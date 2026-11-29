@@ -52,8 +52,9 @@ const IDLE_TTL: Duration = Duration::from_secs(60 * 60);
 /// rendered that way).
 pub const PLUGIN_UI_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; media-src 'self' data: blob:; worker-src 'self' blob:; frame-src blob:; object-src 'none'; base-uri 'self'; form-action 'self'";
 
-/// The largest request a plugin's page may send its API.
-pub const BODY_MAX: usize = 1024 * 1024;
+/// The largest request a plugin's page may send its API: room for a file a
+/// page uploads whole, and half the largest answer.
+pub const BODY_MAX: usize = 16 * 1024 * 1024;
 
 /// The request headers passed on to the plugin. Never a cookie, an
 /// `Origin` or a `Referer`: the caller context says who is asking.

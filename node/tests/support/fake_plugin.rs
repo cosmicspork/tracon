@@ -156,7 +156,12 @@ async fn main() {
     let app = Router::new()
         .route("/", post(mcp))
         .route("/mcp", post(mcp))
-        .route("/api/{*rest}", axum::routing::any(api))
+        // As a plugin that takes uploads does: its own HTTP library's default
+        // (2 MiB here) is below what the node lets a page send.
+        .route(
+            "/api/{*rest}",
+            axum::routing::any(api).layer(axum::extract::DefaultBodyLimit::disable()),
+        )
         .with_state(fake);
     axum::serve(listener, app).await.unwrap();
 }

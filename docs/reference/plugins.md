@@ -1149,8 +1149,11 @@ A plugin whose manifest has `[ui]` gets a page in the interface's **Plugins** se
   that request. Verify it as you would a tool call's context, computing the arguments
   from the request. Its `credentials` are lent by the query parameter each `select`
   names (see [Credentials lent per call](#credentials-lent-per-call)). Only
-  `content-type`, `content-disposition` and `etag` of your answer reach the page, and an
-  answer may be at most 32 MiB.
+  `content-type`, `content-disposition` and `etag` of your answer reach the page. A
+  request's body may be at most 16 MiB, beyond which the node answers 413 and your
+  process is not called, and an answer may be at most 32 MiB. Your own HTTP library may
+  stop sooner (axum refuses a body over 2 MiB unless told otherwise), so raise its limit
+  on the routes that take an upload.
 - **Policy and the log.** A request is decided as `<plugin>__ui`: a signed denial, or
   `deny = ["ui"]` in the plugin's `[[plugin]]` entry, refuses it (the files are still
   served); otherwise it runs, never held. A request that changes something must come

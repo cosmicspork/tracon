@@ -344,6 +344,45 @@ async fn a_token_opens_its_plugins_page_on_its_own_origin_with_the_csp() {
 }
 
 #[tokio::test]
+async fn a_page_request_may_carry_a_body_up_to_the_limit_and_no_more() {
+    let n = node("largo", true, "largo-ch", vec![]).await;
+    let (status, opened) = n.open("largo", "largo-ch").await;
+    assert_eq!(status, 200, "{opened}");
+    let token = token_of(opened["url"].as_str().unwrap());
+    let origin = format!("http://127.0.0.1:{}", n.port);
+    let send = |len: usize| {
+        let body = "a".repeat(len);
+        let (n, token, origin) = (&n, &token, &origin);
+        async move {
+            n.page(
+                "largo",
+                "PUT",
+                &format!("/t/{token}/api/files/big.bin"),
+                &[
+                    ("origin", origin.as_str()),
+                    ("content-type", "application/octet-stream"),
+                ],
+                Some(&body),
+            )
+            .await
+        }
+    };
+
+    // A file of a few MiB, sent whole, reaches the plugin as it was sent.
+    let len = 3 * 1024 * 1024 + 1;
+    let a = send(len).await;
+    assert_eq!(a.status, 200, "{}", String::from_utf8_lossy(&a.body));
+    assert_eq!(a.json()["body"].as_str().map(str::len), Some(len));
+    assert_eq!(n.calls("largo", "largo-ch").len(), 1);
+
+    // One byte past the limit is refused before the plugin hears of it.
+    let a = send(plugin_ui::BODY_MAX + 1).await;
+    assert_eq!(a.status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(n.calls("largo", "largo-ch").len(), 1);
+    n.shutdown().await;
+}
+
+#[tokio::test]
 async fn api_requests_reach_the_plugin_as_the_operators_signed_and_logged() {
     let n = node("parlour", true, "parlour-ch", vec![]).await;
     let (status, opened) = n.open("parlour", "parlour-ch").await;
