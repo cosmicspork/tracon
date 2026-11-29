@@ -10,9 +10,9 @@
     <meta name="theme-color" content="#141517" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <!-- No web fonts: the node serves this from inside its boundary, so a
-         network fetch on every load would leak a request and fail offline. The
-         CSS falls back to system fonts (see app.css). -->
+    <!-- The fonts are @tracon/ui's own files, bundled with the page and served
+         by the node: a font fetched from anywhere else would leak a request on
+         every load and fail offline. -->
   </head>
   <body>
     <div id="app"></div>

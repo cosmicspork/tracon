@@ -1,6 +1,7 @@
 /* The interface's styles. Tracon's tokens and shared primitives come from
    @tracon/ui (packages/ui), which plugin pages build on as well; only what is
    the interface's own is here. */
+@import '@tracon/ui/fonts.css';
 @import '@tracon/ui/tokens.css';
 @import '@tracon/ui/base.css';
 

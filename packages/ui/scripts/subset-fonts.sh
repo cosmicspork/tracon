@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Rebuilds fonts/ from upstream releases. The outputs are committed; run this
+# only to change a family, a weight or the glyphs kept.
+#
+#   scripts/subset-fonts.sh <dir with MonaspiceNeNerdFontMono-*.otf> <dir with the
+#       @fontsource-variable/atkinson-hyperlegible-next package's files/>
+#
+# Monaspice Ne is Monaspace Neon as Nerd Fonts patches it (Monaspace.zip from
+# https://github.com/ryanoasis/nerd-fonts/releases). The whole face is about
+# 1.5 MB a weight as woff2, nearly all of it icon glyphs the interface does not
+# draw, so only these are kept: Latin and Latin-1, punctuation, arrows, maths,
+# box drawing, blocks and shapes, and the powerline glyphs.
+#
+# Atkinson Hyperlegible Next ships as a variable face already cut to Latin, so
+# its two files are copied as they are.
+set -euo pipefail
+
+mono="${1:?the directory holding MonaspiceNeNerdFontMono-*.otf}"
+sans="${2:?the directory holding atkinson-hyperlegible-next-latin-wght-*.woff2}"
+out="$(cd "$(dirname "$0")/.." && pwd)/fonts"
+
+keep="U+0020-007E,U+00A0-00FF,U+2010-2027,U+2030-205E,U+20AC,U+2122"
+keep+=",U+2190-21FF,U+2200-22FF,U+2500-259F,U+25A0-25FF,U+2713-2717"
+keep+=",U+E0A0-E0A3,U+E0B0-E0D7"
+
+for style in Regular Italic Bold; do
+  uvx --from 'fonttools[woff]' pyftsubset \
+    "$mono/MonaspiceNeNerdFontMono-$style.otf" \
+    --unicodes="$keep" --flavor=woff2 \
+    --output-file="$out/MonaspiceNeNerdFontMono-$style.woff2"
+done
+
+cp "$sans/atkinson-hyperlegible-next-latin-wght-normal.woff2" "$out/AtkinsonHyperlegibleNext-wght.woff2"
+cp "$sans/atkinson-hyperlegible-next-latin-wght-italic.woff2" "$out/AtkinsonHyperlegibleNext-Italic-wght.woff2"
