@@ -1172,7 +1172,7 @@ bun add https://github.com/cosmicspork/tracon/releases/download/v<version>/traco
 
 ```ts
 // main.ts, before anything renders
-import '@tracon/ui/index.css' // tokens.css, then base.css
+import '@tracon/ui/index.css' // fonts.css, tokens.css, then base.css
 import { connectTheme } from '@tracon/ui'
 
 connectTheme()
@@ -1180,7 +1180,9 @@ connectTheme()
 
 `tokens.css` gives the custom properties (`--bg`, `--s1`..`--s3`, `--ink`, `--ink2`,
 `--dim`, `--rule`, `--acc`, `--acc-ink`, `--wait`, `--crit`, `--ok`, the `--wash-*`,
-`--sans` and `--mono`) and `base.css` the shared primitives (`.btn` with `.p` and `.d`,
+`--sans` and `--mono`), `fonts.css` the two faces those last two name (Atkinson
+Hyperlegible Next and Monaspice Ne, as files in the package, so a page serves them from
+its own origin), and `base.css` the shared primitives (`.btn` with `.p` and `.d`,
 `.lnk`, `.banner`, `.empty`, `.note`, `.segmented`, `.toggle`, `.chip`, `.tag`, `kbd`).
 Use only the CSS if your page is not written in TypeScript; the files have no framework
 dependency.

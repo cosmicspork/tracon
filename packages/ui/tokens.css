@@ -30,8 +30,8 @@
   --wash-run: rgba(127, 166, 201, 0.07);
   --wash-ok: rgba(127, 181, 154, 0.1);
   --wash-dim: rgba(110, 113, 111, 0.1);
-  --sans: 'Instrument Sans', 'Helvetica Neue', Arial, sans-serif;
-  --mono: 'Fragment Mono', Menlo, Consolas, monospace;
+  --sans: 'Atkinson Hyperlegible Next', 'Helvetica Neue', Arial, sans-serif;
+  --mono: 'MonaspiceNe Nerd Font Mono', Menlo, Consolas, monospace;
   color-scheme: dark;
 }
 

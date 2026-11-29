@@ -18,12 +18,18 @@ bun add https://github.com/cosmicspork/tracon/releases/download/v<version>/traco
 
 ```ts
 // main.ts
-import '@tracon/ui/index.css' // tokens.css, then base.css
+import '@tracon/ui/index.css' // fonts.css, tokens.css, then base.css
 import { connectTheme } from '@tracon/ui'
 
 connectTheme()
 ```
 
+- `fonts.css`: the faces `--sans` and `--mono` name, as files in `fonts/`: Atkinson
+  Hyperlegible Next (variable, weights 200 to 800, with italic) and Monaspice Ne
+  (Monaspace Neon as Nerd Fonts patches it; regular, italic and bold, cut to Latin,
+  arrows, box drawing and the powerline glyphs). `index.css` imports it, and a bundler
+  copies the files beside your page's other assets, so nothing is fetched from another
+  origin. `scripts/subset-fonts.sh` rebuilds them.
 - `tokens.css`: the custom properties (`--bg`, `--s1`..`--s3`, `--ink`, `--ink2`,
   `--dim`, `--rule`, `--acc`, `--acc-ink`, `--wait`, `--crit`, `--ok`, the
   `--wash-*` and `--sans` / `--mono`). Dark by default; light follows the system
@@ -74,3 +80,6 @@ just ui-pack   # from the repository root: target/tracon-ui-<version>.tgz
 ## License
 
 MIT (this directory only; see LICENSE here). The rest of Tracon is AGPL-3.0-only.
+
+The fonts in `fonts/` are not MIT: each is under the SIL Open Font License 1.1, in
+`fonts/AtkinsonHyperlegibleNext-OFL.txt` and `fonts/Monaspace-OFL.txt`.

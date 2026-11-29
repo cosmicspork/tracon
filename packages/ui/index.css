@@ -1,3 +1,4 @@
-/* The common case: Tracon's tokens, then its base styles. */
+/* The common case: Tracon's fonts and tokens, then its base styles. */
+@import './fonts.css';
 @import './tokens.css';
 @import './base.css';

@@ -1,0 +1,45 @@
+/* @tracon/ui fonts: the two faces --sans and --mono name, served from the
+   page's own origin so nothing is fetched from anywhere else. A bundler copies
+   the files beside the page's other assets.
+
+   Atkinson Hyperlegible Next is a variable face, weights 200 to 800, cut to
+   Latin. Monaspice Ne (Monaspace Neon as Nerd Fonts patches it) is cut to
+   Latin, arrows, maths, box drawing and the powerline glyphs; see
+   scripts/subset-fonts.sh. Both are under the SIL Open Font License 1.1
+   (fonts/*-OFL.txt). */
+
+@font-face {
+  font-family: 'Atkinson Hyperlegible Next';
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+  src: url('./fonts/AtkinsonHyperlegibleNext-wght.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Atkinson Hyperlegible Next';
+  font-style: italic;
+  font-weight: 200 800;
+  font-display: swap;
+  src: url('./fonts/AtkinsonHyperlegibleNext-Italic-wght.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'MonaspiceNe Nerd Font Mono';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('./fonts/MonaspiceNeNerdFontMono-Regular.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'MonaspiceNe Nerd Font Mono';
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+  src: url('./fonts/MonaspiceNeNerdFontMono-Italic.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'MonaspiceNe Nerd Font Mono';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('./fonts/MonaspiceNeNerdFontMono-Bold.woff2') format('woff2');
+}

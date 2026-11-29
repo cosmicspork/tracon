@@ -19,7 +19,7 @@ Then, once, before anything renders:
 
 ```ts
 // main.ts
-import '@tracon/ui/index.css' // tokens.css, then base.css
+import '@tracon/ui/index.css' // fonts.css, tokens.css, then base.css
 import { connectTheme } from '@tracon/ui'
 
 connectTheme()
@@ -80,7 +80,11 @@ anything that reads the node's API stays in the interface.
 
 ## Type
 
-- `--sans` for prose: titles, labels, sentences.
+- `--sans` for prose: titles, labels, sentences. It is Atkinson Hyperlegible Next, in
+  any weight from 200 to 800.
+- `--mono` is Monaspice Ne (Monaspace Neon with the powerline glyphs), in regular,
+  italic and bold. Both faces ship in the package and `index.css` loads them, so your
+  page fetches them from its own origin and needs no font of its own.
 - `--mono` for what a person might copy or compare: ids, versions, counts, dates,
   paths, branch names. A row's second line is usually mono.
 
