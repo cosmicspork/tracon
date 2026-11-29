@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.65.0](https://github.com/cosmicspork/tracon/compare/v0.64.0...v0.65.0) (2026-11-29)
+
+
+### Features
+
+* **node:** raise the plugin page request limit to 16 MiB ([#1220](https://github.com/cosmicspork/tracon/issues/1220)) ([4e30d28](https://github.com/cosmicspork/tracon/commit/4e30d28029bce02d61724227171d195f3479937e))
+* **ui:** self-hosted Atkinson Hyperlegible Next and Monaspice fonts ([#1219](https://github.com/cosmicspork/tracon/issues/1219)) ([d57a1d6](https://github.com/cosmicspork/tracon/commit/d57a1d69a1a04d7dd785efcf6dcd109386279b8e))
+
+
+### Bug Fixes
+
+* **node:** retry a failed boundary setup; tracon setup runs it in the running node ([#1218](https://github.com/cosmicspork/tracon/issues/1218)) ([04b1720](https://github.com/cosmicspork/tracon/commit/04b17200935a9c8b3f2a87591478596ef91db9eb))
+* **node:** the sweep leaves a bundle download under way a day to finish ([#1217](https://github.com/cosmicspork/tracon/issues/1217)) ([59b520c](https://github.com/cosmicspork/tracon/commit/59b520cfd7464b6cd6a21dfa85dd2686b53348b8))
+
 ## [0.64.0](https://github.com/cosmicspork/tracon/compare/v0.63.0...v0.64.0) (2026-11-27)
 
 
