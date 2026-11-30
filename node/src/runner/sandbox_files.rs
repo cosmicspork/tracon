@@ -67,11 +67,12 @@
 
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::task::{Context, Poll};
+use std::time::{Duration, Instant};
 
-use tokio::io::AsyncRead;
+use tokio::io::{AsyncRead, ReadBuf};
 use tracon_sandbox::files::{self as tree, Limits};
 use tracon_sandbox::node::SandboxConn;
 use tracon_sandbox::protocol::{Exclusions, TreeSummary};
@@ -84,6 +85,23 @@ pub const SYNC_EVERY: Duration = Duration::from_secs(60);
 /// How long one sync may take before it is abandoned (and the node keeps the
 /// copy it had).
 pub const SYNC_WITHIN: Duration = Duration::from_secs(120);
+
+/// How long past its run's own deadline a last take-back is still given:
+/// enough that the caller holding that deadline is the one that stops it,
+/// and says why in its own terms.
+const PAST_DEADLINE: Duration = Duration::from_secs(5);
+
+/// How long the last take-back of a run may run: [`SYNC_WITHIN`] (or the
+/// store's own bound), or until the run's own `deadline` where that is
+/// later. A preparation's trees come back on its own time, which the
+/// repository sets, not on a fixed cap.
+pub fn exit_within(within: Duration, deadline: Option<tokio::time::Instant>) -> Duration {
+    match deadline {
+        Some(deadline) => within
+            .max(deadline.saturating_duration_since(tokio::time::Instant::now()) + PAST_DEADLINE),
+        None => within,
+    }
+}
 
 /// Why the last take-back of a sandbox runs, as its report says.
 pub const WHY_EXIT: &str = "exit";
@@ -484,6 +502,7 @@ impl FilesStore {
             Vec::new(),
         )
         .await
+        .map(|(summary, _)| summary)
     }
 
     /// [`Self::receive`], releasing `held` (the locks a sync holds) only
@@ -499,7 +518,7 @@ impl FilesStore {
         limits: Limits,
         nested: &[PathBuf],
         held: Vec<Box<dyn Send>>,
-    ) -> Result<TreeSummary, FilesError>
+    ) -> Result<(TreeSummary, Took), FilesError>
     where
         R: AsyncRead + Unpin + Send + 'static,
     {
@@ -518,6 +537,7 @@ impl FilesStore {
             staging.hold(held);
         }
         let mount = Some(PathBuf::from(target));
+        let unpacking = Instant::now();
         let summary = match tree::unpack_staged(reader, &staging, mount, limits).await {
             Ok(summary) => summary,
             Err(error) => {
@@ -529,6 +549,8 @@ impl FilesStore {
         let nested = nested.to_vec();
         let (path, stopped) = (staging.path().to_path_buf(), staging.stopped());
         let volume = volume.to_string();
+        let unpack = unpacking.elapsed();
+        let committing = Instant::now();
         let committed = staging
             .blocking(move || {
                 // Its caller gave up: the node keeps its last copy, as it was
@@ -551,7 +573,13 @@ impl FilesStore {
         match committed {
             Ok(()) => {
                 staging.keep();
-                Ok(summary)
+                Ok((
+                    summary,
+                    Took {
+                        unpack,
+                        commit: committing.elapsed(),
+                    },
+                ))
             }
             Err(error) => {
                 staging.discard().await;
@@ -660,6 +688,7 @@ impl FilesStore {
             Some(Plan {
                 placed,
                 store: self.clone(),
+                deadline: None,
             }),
         ))
     }
@@ -870,9 +899,18 @@ struct Placed {
 pub struct Plan {
     placed: Vec<Placed>,
     store: FilesStore,
+    /// When the run's own time runs out ([`exit_within`]).
+    deadline: Option<tokio::time::Instant>,
 }
 
 impl Plan {
+    /// Give the last take-back until `deadline`, the run's own, where that
+    /// is later than the store's bound.
+    pub fn until(mut self, deadline: Option<tokio::time::Instant>) -> Self {
+        self.deadline = deadline;
+        self
+    }
+
     /// The targets it places, parents first.
     pub fn targets(&self) -> Vec<&str> {
         self.placed.iter().map(|p| p.target.as_str()).collect()
@@ -962,6 +1000,8 @@ impl Plan {
             .collect();
         let inner = Arc::new(Inner {
             within: self.store.within,
+            deadline: self.deadline,
+            kind,
             tracker: Mutex::new(Tracker::default()),
             conn: conn.clone(),
             name: name.to_string(),
@@ -1041,6 +1081,11 @@ struct Inner {
     syncs: Vec<Sync>,
     /// How long one take-back may run.
     within: Duration,
+    /// When the run's own time runs out: the last take-back may run until
+    /// then ([`exit_within`]).
+    deadline: Option<tokio::time::Instant>,
+    /// What the run is, which says how loudly its take-backs are logged.
+    kind: RunKind,
     /// How its take-backs have gone, for the session API and its reports.
     tracker: Mutex<Tracker>,
     /// A turn is running: the periodic sync runs only then.
@@ -1053,7 +1098,25 @@ struct Inner {
 }
 
 impl Inner {
-    async fn sync(&self, why: &str) -> Result<TreeSummary, FilesError> {
+    /// The trees a take-back for `why` brings back: service data only at
+    /// exit.
+    fn taking(&self, why: &str) -> Vec<&Sync> {
+        self.syncs
+            .iter()
+            .filter(|s| !s.at_exit || why == WHY_EXIT)
+            .collect()
+    }
+
+    /// Take the trees back, recording in `progress` how far it has got.
+    /// `progress` is this call's own, counted before anything can fail, so
+    /// a take-back that fails or is given up early says how many trees it
+    /// had, not what an earlier one left.
+    async fn sync(&self, why: &str, progress: &Mutex<Progress>) -> Result<TreeSummary, FilesError> {
+        let syncs = self.taking(why);
+        *progress.lock().unwrap() = Progress {
+            trees: syncs.len(),
+            ..Progress::default()
+        };
         // Shared with each receive, which holds it, and the volume's lock,
         // until its blocking work ends: a sync given up midway still holds
         // both while its unpack stops and while a commit it began finishes.
@@ -1061,9 +1124,9 @@ impl Inner {
         if self.conn.is_closed() {
             return Err(FilesError::Refused("the sandbox is gone".into()));
         }
-        let started = std::time::Instant::now();
+        let started = Instant::now();
         let mut taken = TreeSummary::default();
-        for sync in self.syncs.iter().filter(|s| !s.at_exit || why == WHY_EXIT) {
+        for sync in syncs {
             let guard = crate::workspace::volume_lock(&sync.volume)
                 .lock_owned()
                 .await;
@@ -1073,52 +1136,136 @@ impl Inner {
                     sync.volume
                 )));
             }
+            let streamed = Arc::new(Streamed::default());
+            {
+                let mut progress = progress.lock().unwrap();
+                progress.target = Some(sync.target.clone());
+                progress.streamed = Some(streamed.clone());
+            }
+            let opening = Instant::now();
             let reader = self
                 .conn
                 .export_reader(&sync.target, sync.mode.exclusions())
                 .await?;
-            let got = self
+            let opened = opening.elapsed();
+            let (got, took) = self
                 .store
                 .receive_holding(
                     &sync.volume,
                     &sync.sub_path,
                     &sync.target,
-                    reader,
+                    Watched::new(reader, streamed.clone()),
                     sync.mode,
                     sync.limits,
                     &sync.nested,
                     vec![Box::new(one.clone()), Box::new(guard)],
                 )
                 .await?;
+            // Waiting on the sandbox's stream, unpacking what came, and
+            // committing it: which of them a slow take-back spent its time
+            // on.
+            self.log(
+                "took a tree back",
+                &[
+                    ("volume", &sync.volume),
+                    ("target", &sync.target),
+                    ("mode", &format!("{:?}", sync.mode)),
+                ],
+                why,
+                &[
+                    ("open_ms", opened.as_millis() as u64),
+                    ("wait_ms", streamed.waited().as_millis() as u64),
+                    ("unpack_ms", took.unpack.as_millis() as u64),
+                    ("commit_ms", took.commit.as_millis() as u64),
+                    ("files", got.files),
+                    ("dirs", got.dirs),
+                    ("bytes", got.bytes),
+                ],
+            );
             taken.files += got.files;
             taken.dirs += got.dirs;
             taken.links += got.links;
             taken.bytes += got.bytes;
+            let mut progress = progress.lock().unwrap();
+            progress.done += 1;
+            progress.target = None;
+            progress.streamed = None;
         }
-        tracing::debug!(
-            sandbox = %self.name,
+        self.log(
+            "took the sandbox's trees back",
+            &[],
             why,
-            ms = started.elapsed().as_millis() as u64,
-            "took the sandbox's trees back"
+            &[
+                ("ms", started.elapsed().as_millis() as u64),
+                ("files", taken.files),
+                ("dirs", taken.dirs),
+                ("bytes", taken.bytes),
+            ],
         );
         Ok(taken)
+    }
+
+    /// A take-back's line in the node's log: at info for a preparation's,
+    /// which happens once per preparation and whose time is the
+    /// preparation's, at debug for the rest (a session's come every minute).
+    fn log(&self, what: &str, names: &[(&str, &str)], why: &str, counts: &[(&str, u64)]) {
+        let fields = names
+            .iter()
+            .map(|(name, value)| format!("{name}={value}"))
+            .chain(counts.iter().map(|(name, value)| format!("{name}={value}")))
+            .collect::<Vec<_>>()
+            .join(" ");
+        match self.kind {
+            RunKind::Prepare => {
+                tracing::info!(sandbox = %self.name, why, "{what}: {fields}")
+            }
+            _ => tracing::debug!(sandbox = %self.name, why, "{what}: {fields}"),
+        }
     }
 
     /// `sync`, bounded, logged and reported: a failed sync keeps the node's
     /// last copy, and the session hears of it (see [`Tracker`]).
     async fn sync_logged(&self, why: &str) -> Result<(), FilesError> {
         self.tracker.lock().unwrap().in_flight += 1;
-        let started = std::time::Instant::now();
-        let result = bounded(self.within, self.sync(why)).await;
-        match &result {
-            Ok(_) => {}
-            Err((SyncOutcome::TimedOut, _)) => {
-                tracing::warn!(sandbox = %self.name, why, "taking the sandbox's trees back timed out; the node keeps its last copy")
-            }
-            Err((_, error)) => {
-                tracing::warn!(sandbox = %self.name, why, %error, "could not take the sandbox's trees back; the node keeps its last copy")
+        let started = Instant::now();
+        let within = match why {
+            WHY_EXIT => exit_within(self.within, self.deadline),
+            _ => self.within,
+        };
+        let progress = Mutex::new(Progress::default());
+        let result = bounded(within, self.sync(why, &progress)).await;
+        let ms = started.elapsed().as_millis() as u64;
+        if let Err((outcome, error)) = &result {
+            // How far it got: the trees already back, and how much of the
+            // one in flight had come.
+            let progress = progress.lock().unwrap().said();
+            match outcome {
+                SyncOutcome::TimedOut => tracing::warn!(
+                    sandbox = %self.name,
+                    why,
+                    ms,
+                    within_s = within.as_secs(),
+                    "taking the sandbox's trees back timed out; the node keeps its last copy: {progress}"
+                ),
+                _ => tracing::warn!(
+                    sandbox = %self.name,
+                    why,
+                    ms,
+                    within_s = within.as_secs(),
+                    %error,
+                    "could not take the sandbox's trees back; the node keeps its last copy: {progress}"
+                ),
             }
         }
+        crate::telemetry::telemetry().take_back_finished(
+            self.kind.as_str(),
+            match &result {
+                Ok(_) => SyncOutcome::Ok,
+                Err((outcome, _)) => *outcome,
+            }
+            .as_str(),
+            started.elapsed(),
+        );
         let outcome = match &result {
             Ok(summary) => Ok(*summary),
             Err((outcome, error)) => Err((*outcome, error.to_string())),
@@ -1169,6 +1316,100 @@ impl Inner {
         };
         unregister(self);
         taken
+    }
+}
+
+/// Where one tree's receive spent its time: unpacking what the sandbox
+/// streamed (which includes waiting on it), and committing it.
+#[derive(Debug, Clone, Copy, Default)]
+struct Took {
+    unpack: Duration,
+    commit: Duration,
+}
+
+/// How far a take-back has got.
+#[derive(Default)]
+struct Progress {
+    /// Trees it takes back, and how many are back.
+    trees: usize,
+    done: usize,
+    /// The tree in flight, and how much of it has come.
+    target: Option<String>,
+    streamed: Option<Arc<Streamed>>,
+}
+
+impl Progress {
+    fn said(&self) -> String {
+        let mut said = format!("{} of {} trees back", self.done, self.trees);
+        if let (Some(target), Some(streamed)) = (&self.target, &self.streamed) {
+            said.push_str(&format!(
+                "; {target} in flight, {} bytes of it read after {} ms waiting on the sandbox",
+                streamed.bytes.load(Ordering::Relaxed),
+                streamed.waited().as_millis()
+            ));
+        }
+        said
+    }
+}
+
+/// What a tree's stream from the sandbox has carried so far, and how long
+/// its reader has waited on it.
+#[derive(Default)]
+struct Streamed {
+    bytes: AtomicU64,
+    waited_us: AtomicU64,
+}
+
+impl Streamed {
+    fn waited(&self) -> Duration {
+        Duration::from_micros(self.waited_us.load(Ordering::Relaxed))
+    }
+}
+
+/// A sandbox's export stream, counted: bytes read, and the time each read
+/// spent pending on the sandbox before it had any.
+struct Watched<R> {
+    inner: R,
+    streamed: Arc<Streamed>,
+    pending_since: Option<Instant>,
+}
+
+impl<R> Watched<R> {
+    fn new(inner: R, streamed: Arc<Streamed>) -> Self {
+        Watched {
+            inner,
+            streamed,
+            pending_since: None,
+        }
+    }
+}
+
+impl<R: AsyncRead + Unpin> AsyncRead for Watched<R> {
+    fn poll_read(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        let before = buf.filled().len();
+        let polled = std::pin::Pin::new(&mut self.inner).poll_read(cx, buf);
+        match &polled {
+            Poll::Pending => {
+                self.pending_since.get_or_insert_with(Instant::now);
+            }
+            Poll::Ready(read) => {
+                if let Some(since) = self.pending_since.take() {
+                    self.streamed
+                        .waited_us
+                        .fetch_add(since.elapsed().as_micros() as u64, Ordering::Relaxed);
+                }
+                if read.is_ok() {
+                    self.streamed
+                        .bytes
+                        .fetch_add((buf.filled().len() - before) as u64, Ordering::Relaxed);
+                }
+            }
+        }
+        polled
     }
 }
 
@@ -1396,7 +1637,8 @@ impl Attached {
 
     /// Take the trees back now, as a turn's end does.
     pub async fn sync(&self) -> Result<(), FilesError> {
-        self.inner.sync("asked").await.map(|_| ())
+        let progress = Mutex::new(Progress::default());
+        self.inner.sync("asked", &progress).await.map(|_| ())
     }
 }
 

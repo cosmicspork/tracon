@@ -357,9 +357,40 @@ impl Harness {
     }
 }
 
+/// The node's log, kept for what a test says of its warnings.
+#[derive(Clone, Default)]
+struct Logged(Arc<Mutex<Vec<u8>>>);
+
+impl Logged {
+    fn lines(&self) -> Vec<String> {
+        String::from_utf8_lossy(&self.0.lock().unwrap())
+            .lines()
+            .map(str::to_string)
+            .collect()
+    }
+}
+
+impl std::io::Write for Logged {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+static LOGGED: std::sync::OnceLock<Logged> = std::sync::OnceLock::new();
+
 #[tokio::test]
 async fn files_over_the_protocol_with_a_loopback_sandbox() {
     support::state::isolate();
+    let logged = LOGGED.get_or_init(Logged::default).clone();
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter("tracon::runner::sandbox_files=warn")
+        .with_ansi(false)
+        .with_writer(move || logged.clone())
+        .try_init();
     a_sessions_trees_go_in_come_back_and_resume().await;
     a_preparation_comes_back_whole_and_a_check_not_at_all().await;
     a_snapshots_cache_is_read_and_only_what_was_added_comes_back().await;
@@ -541,6 +572,16 @@ async fn a_sessions_trees_go_in_come_back_and_resume() {
     let _ = tokio::time::timeout(Duration::from_secs(30), harness.done).await;
     tracon::runner::protocol::settled(name).await;
     assert_eq!(read(tree().join("a.txt")), "eight\n");
+    // Its failed exit says how many trees it had and that none came back,
+    // not what the turn's end, which took them all, left behind.
+    let lines = LOGGED.get().unwrap().lines();
+    let failed = lines
+        .iter()
+        .rev()
+        .find(|line| line.contains("could not take the sandbox's trees back"))
+        .unwrap_or_else(|| panic!("no failed take-back logged: {lines:#?}"));
+    assert!(failed.contains("0 of 2 trees back"), "{failed}");
+    assert!(failed.contains("within_s="), "{failed}");
     provider.settle().await;
 
     // A hostile sandbox's tree is refused whole, and the node keeps its copy.

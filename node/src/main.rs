@@ -954,6 +954,18 @@ async fn main() -> Result<()> {
 
     match command {
         Command::Serve { listen } => {
+            #[cfg(unix)]
+            match tracon::fd_limit::raise() {
+                Ok(tracon::fd_limit::Raised::To { from, to }) => {
+                    tracing::info!(from, to, "raised the open-file limit");
+                }
+                Ok(tracon::fd_limit::Raised::Already(limit)) => {
+                    tracing::debug!(limit, "open-file limit already at its hard limit");
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "could not raise the open-file limit");
+                }
+            }
             http::serve(listen).await?;
             // Stopped to be started again (a restart in a pod): exit now,
             // whatever background work is left, so the supervisor sees the

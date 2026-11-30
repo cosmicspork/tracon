@@ -18,6 +18,8 @@ pub mod do_harness;
 pub mod embed;
 pub mod environment;
 pub mod explain;
+#[cfg(unix)]
+pub mod fd_limit;
 pub mod follow;
 pub mod forge;
 pub mod gateway;

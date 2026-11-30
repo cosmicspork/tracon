@@ -232,6 +232,15 @@ impl Run {
     /// Its answer, waiting at most `secs` for it. The run counts as asked
     /// after for as long as the wait lasts.
     pub async fn wait(&self, secs: u64) -> Option<Result<Value, String>> {
+        self.wait_until(tokio::time::Instant::now() + Duration::from_secs(secs))
+            .await
+    }
+
+    /// [`Run::wait`], until `deadline` rather than for a length of time.
+    pub async fn wait_until(
+        &self,
+        deadline: tokio::time::Instant,
+    ) -> Option<Result<Value, String>> {
         struct Waiting<'a>(&'a Run);
         impl Drop for Waiting<'_> {
             fn drop(&mut self) {
@@ -245,7 +254,7 @@ impl Run {
             .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         let _waiting = Waiting(self);
         let mut done = self.done.subscribe();
-        let out = tokio::time::timeout(Duration::from_secs(secs), done.wait_for(Option::is_some))
+        let out = tokio::time::timeout_at(deadline, done.wait_for(Option::is_some))
             .await
             .ok()?
             .ok()?
@@ -338,6 +347,10 @@ async fn start(
     ctx: &CallContext,
     args: &Value,
 ) -> Result<Value, String> {
+    // The client's timeout runs from when it sent the call, so the wait cap
+    // does too: the repository lookups and the snapshot before the run
+    // starts come out of it, not on top of it.
+    let answer_by = tokio::time::Instant::now() + Duration::from_secs(wait::cap(ctx));
     if let Some(why) = manager.restart().refusal() {
         return Err(format!(
             "{CHECK_RUN} is not taken while {}; call it again then",
@@ -451,7 +464,7 @@ async fn start(
                 Ok(answer(&worktree, &head_sha, &candidate, &report))
             }
         });
-    match run.wait(wait::cap(ctx)).await {
+    match run.wait_until(answer_by).await {
         Some(out) => out,
         None => Ok(running_answer(ctx, &candidate.id)),
     }
@@ -688,6 +701,22 @@ mod tests {
         // The answer is kept for the next ask too.
         let again = runs.find("check-run-1", "work").unwrap();
         assert_eq!(again.wait(0).await, Some(Ok(json!({ "passed": true }))));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_first_wait_ends_at_the_calls_deadline_whatever_came_before_it() {
+        let runs = Runs::default();
+        let answer_by = tokio::time::Instant::now() + Duration::from_secs(45);
+        // The lookups and snapshot before the run began took 40 of the 45 s.
+        tokio::time::advance(Duration::from_secs(40)).await;
+        let run = runs.start("check-run-1", "work", until_withdrawn);
+        let began = tokio::time::Instant::now();
+        assert_eq!(run.wait_until(answer_by).await, None);
+        assert_eq!(began.elapsed(), Duration::from_secs(5));
+        // Past its deadline already, it answers at once.
+        assert_eq!(run.wait_until(answer_by).await, None);
+        assert_eq!(began.elapsed(), Duration::from_secs(5));
+        run.withdraw("done");
     }
 
     #[tokio::test]

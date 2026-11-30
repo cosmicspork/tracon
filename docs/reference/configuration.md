@@ -261,7 +261,9 @@ kind = "podman"                     # Linux; or "kubernetes", for a pod-hosted n
 # timeout_secs = 1800               # in place of [supervision] timeout_secs; covers preparation too
 # prepare = ["bun install --frozen-lockfile"]  # run once before a run's checks, on a copy each check
                                     # is then copied from, with a cache writable and `egress` reachable;
-                                    # and on a session's workspace before its harness starts
+                                    # and on a session's workspace before its harness starts.
+                                    # The steps run in order in one sandbox, each under its own
+                                    # `sh -lc`; the first that fails stops the rest
 # egress = ["npm"]                  # what `prepare` and `build` may reach: crates, npm, pypi, packagist,
                                     # github, apt (the stock base's apt sources and Ubuntu's mirrors),
                                     # or a literal host name. Empty is no egress at all

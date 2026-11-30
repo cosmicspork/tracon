@@ -951,3 +951,21 @@ fn the_last_take_back_is_reported_whatever_came_before() {
     assert!(exit.record);
     assert_eq!(exit.outcome, SyncOutcome::Ok);
 }
+
+/// A run's last take-back is bound by its own deadline when that is later
+/// than the store's bound, and by the store's bound otherwise.
+#[tokio::test]
+async fn a_last_take_back_runs_on_its_runs_own_time() {
+    let floor = Duration::from_secs(120);
+    assert_eq!(exit_within(floor, None), floor);
+    let soon = tokio::time::Instant::now() + Duration::from_secs(10);
+    assert_eq!(exit_within(floor, Some(soon)), floor);
+    let past = tokio::time::Instant::now() - Duration::from_secs(10);
+    assert_eq!(exit_within(floor, Some(past)), floor);
+    let later = tokio::time::Instant::now() + Duration::from_secs(2280);
+    let within = exit_within(floor, Some(later));
+    assert!(
+        within > Duration::from_secs(2280) && within <= Duration::from_secs(2285),
+        "{within:?}"
+    );
+}

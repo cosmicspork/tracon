@@ -175,6 +175,7 @@ fn step_command(
         image: None,
         name: name.to_string(),
         labels: RunLabels::of(RunKind::Fetch),
+        deadline: None,
     }
 }
 
