@@ -12,6 +12,13 @@
   :root { --tabbar: calc(57px + env(safe-area-inset-bottom)); }
 }
 
+/* macOS rubber-bands the page past its edges, in the desktop app and in
+   browsers alike, dragging the sticky rail out of place. Only where there is
+   a fine pointer, so a phone keeps its pull-to-refresh. */
+@media (hover: hover) and (pointer: fine) {
+  html, body { overscroll-behavior: none; }
+}
+
 /* A textarea that edits text, sized by use:autogrow (lib/autogrow.ts): three
    lines at least, then as tall as what it holds, up to the window less
    --chrome (the page's header above it and its actions below) and the phone's
