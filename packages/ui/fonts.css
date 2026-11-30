@@ -4,8 +4,8 @@
 
    Atkinson Hyperlegible Next is a variable face, weights 200 to 800, cut to
    Latin. Monaspice Ne (Monaspace Neon as Nerd Fonts patches it) is cut to
-   Latin, arrows, maths, box drawing and the powerline glyphs; see
-   scripts/subset-fonts.sh. Both are under the SIL Open Font License 1.1
+   Latin, arrows, maths, box drawing and the icons the interface draws
+   (spa/src/lib/icons.ts); see scripts/subset-fonts.sh. Both are under the SIL Open Font License 1.1
    (fonts/*-OFL.txt). */
 
 @font-face {

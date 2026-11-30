@@ -3,7 +3,6 @@ import { generatedName } from './names'
 import { readFileSync } from 'node:fs'
 import {
   eventLine,
-  turnEndLine,
   fallbackLine,
   gitFetchLine,
   SILENT,
@@ -14,7 +13,6 @@ import {
   queuedDeliveries,
   queuedStatus,
   groupRunning,
-  groupSummary,
   policyLine,
   providerErrorLine,
   repetitionHint,
@@ -27,6 +25,7 @@ import {
 } from './log'
 import type { Event } from './types'
 import { formatTokens } from './format'
+import { runChips, turnChips, turnSummary } from './timeline'
 
 let seq = 0
 function ev(kind: string, ref_id: string | null = null, payload: Record<string, unknown> = {}): Event {
@@ -67,7 +66,7 @@ test('a permission request breaks the group at its true position', () => {
   expect(log[0].tools![0].result).toBeDefined()
 })
 
-test('summary counts by kind and reports failures', () => {
+test('the run chips count by kind and report failures', () => {
   const log = groupLog([
     ev('tool_call', 'a', { kind: 'read' }),
     ev('tool_result', 'a', { status: 'completed' }),
@@ -76,7 +75,12 @@ test('summary counts by kind and reports failures', () => {
     ev('tool_call', 'c', { kind: 'execute' }),
     ev('tool_result', 'c', { status: 'failed' }),
   ])
-  expect(groupSummary(log[0].tools!)).toBe('Read 2 files, ran 1 shell command · 1 failed')
+  const { chips, failed } = runChips(log[0].tools!)
+  expect(chips.map((c) => [c.icon, c.count])).toEqual([
+    ['read', 2],
+    ['execute', 1],
+  ])
+  expect(failed).toBe(1)
 })
 
 test("a call's policy allow does not split the run, and names what the call did", () => {
@@ -96,7 +100,13 @@ test("a call's policy allow does not split the run, and names what the call did"
   ])
   expect(log.map((l) => l.kind)).toEqual(['tools'])
   expect(log[0].tools!.length).toBe(3)
-  expect(groupSummary(log[0].tools!)).toBe('Read 1 file, ran 1 shell command, called 1 tool · 1 failed')
+  const { chips, failed } = runChips(log[0].tools!)
+  expect(chips.map((c) => [c.icon, c.count])).toEqual([
+    ['read', 1],
+    ['execute', 1],
+    ['other', 1],
+  ])
+  expect(failed).toBe(1)
 })
 
 test('a call the policy would have asked about stays in view', () => {
@@ -278,10 +288,12 @@ function nodeEventKinds(): string[] {
   return [...rust.slice(start, end).matchAll(/pub const [A-Z_]+: &str = "([a-z_]+)";/g)].map((m) => m[1])
 }
 
-// The kinds Log.svelte gives markup of its own.
+// The kinds Log.svelte gives markup of its own, and the ones lib/timeline.ts
+// draws as a header, an ask's card or a milestone row.
 function markedUpKinds(): Set<string> {
-  const svelte = readFileSync(new URL('../components/Log.svelte', import.meta.url), 'utf8')
-  return new Set([...svelte.matchAll(/e\.kind === '([a-z_]+)'/g)].map((m) => m[1]))
+  const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
+  const source = read('../components/Log.svelte') + read('./timeline.ts')
+  return new Set([...source.matchAll(/(?:e\??\.kind === |case )'([a-z_]+)'/g)].map((m) => m[1]))
 }
 
 test('every event kind the node records has a line of its own', () => {
@@ -556,18 +568,22 @@ test("a subagent's calls and asks sit under the spawn, not in the parent's run",
   expect(children[1].event!.kind).toBe('permission_request')
 })
 
-test('a turn says what it spent, and a compaction the harness counted nothing of says what the gateway saw', () => {
-  expect(turnEndLine({ stop_reason: 'end_turn', usage: { total_tokens: 1_200 } })).toBe(`turn ended · ${formatTokens(1_200)} tokens`)
-  expect(turnEndLine({ stop_reason: 'end_turn', compact: true, usage_unreported: true, charged_tokens: 166_933 })).toBe(
-    `turn ended · compacted · ${formatTokens(166_933)} tokens`,
-  )
-  expect(turnEndLine({ stop_reason: 'end_turn', compact: true, usage_unreported: true })).toBe('turn ended · compacted · end_turn')
-  expect(turnEndLine({ stop_reason: 'nothing_to_compact', compact: true, usage: { total_tokens: 0 } })).toBe(
-    'turn ended · nothing to compact',
-  )
-  expect(turnEndLine({ stop_reason: 'max_turn_requests', usage: { total_tokens: 900 } })).toBe(
-    `turn stopped at the harness's request limit · ${formatTokens(900)} tokens · a prompt carries on`,
-  )
+test('a turn header says what it spent, and a compaction the harness counted nothing of says what the gateway saw', () => {
+  const end = (payload: Record<string, unknown>) => ({ ...ev('turn_end', null, payload), at_ms: 5_000 })
+  const chips = (payload: Record<string, unknown>) => turnChips(turnSummary(end(payload), 1_000, null, null))
+  expect(chips({ stop_reason: 'end_turn', usage: { total_tokens: 1_200 } })).toEqual(['4.0s', `${formatTokens(1_200)} in`])
+  expect(chips({ stop_reason: 'end_turn', compact: true, usage_unreported: true, charged_tokens: 166_933 })).toEqual([
+    '4.0s',
+    `${formatTokens(166_933)} in`,
+    'compacted',
+  ])
+  expect(chips({ stop_reason: 'end_turn', compact: true, usage_unreported: true })).toEqual(['4.0s', 'compacted'])
+  expect(chips({ stop_reason: 'nothing_to_compact', compact: true, usage: { total_tokens: 0 } })).toEqual(['4.0s', '0 in', 'nothing to compact'])
+  expect(chips({ stop_reason: 'max_turn_requests', usage: { total_tokens: 900 } })).toEqual([
+    '4.0s',
+    `${formatTokens(900)} in`,
+    "stopped at the harness's request limit · a prompt carries on",
+  ])
 })
 
 test('a saved context says what was saved and before what, or that it was not', () => {

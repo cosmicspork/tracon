@@ -719,7 +719,7 @@ export default [
     act: async (page) => {
       await page.keyboard.press('o')
       await page.locator('details.call.reads > summary').first().click()
-      await page.locator('details.call.crit > summary').first().click()
+      await page.locator('details.call.failed-call > summary').first().click()
     },
   },
   {
@@ -1155,7 +1155,8 @@ export default [
     note: 'Links bar under the header: Task, Plan doc, Sessions, Review published, "PR #418 merged", Branch; Next says done. The first prompt folds as the node\'s prompt for the execute phase; "on the forge · merged · PR #418". Outcome panel open: changed review, checks (one from an earlier commit), claims backed / unbacked.',
     api: page(S.done, {
       events: [
-        ...opening(S.done.id),
+        // Opened just before the work it did, a day ago.
+        ...opening(S.done.id).map((e) => ({ ...e, at_ms: e.at_ms - 90400000 })),
         ...workTurn(S.done.id, -93000000),
         ev(S.done.id, 'check_started', { commands: ['just check', 'just test'] }, -91000000),
         ev(S.done.id, 'check_result', { command: 'just check', ok: true, exit: 0, tail: 'ok', ms: 94000 }, -90900000),

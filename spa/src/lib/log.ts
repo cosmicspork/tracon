@@ -14,7 +14,6 @@ import { exhaustionNote } from './exhaustion'
 import { formatBytes } from './data'
 import { formatDuration, formatTokens } from './format'
 import { toolName } from './nodetools'
-import { callKind } from './transcript'
 import type { Event, SessionExhaustion } from './types'
 
 export interface ToolEntry {
@@ -336,34 +335,6 @@ export function groupRunning(tools: ToolEntry[]): boolean {
   return tools.some((t) => !t.result)
 }
 
-/// "Read 2 files, ran 1 shell command" — the folded summary line.
-export function groupSummary(tools: ToolEntry[]): string {
-  const counts = new Map<string, number>()
-  for (const t of tools) {
-    const kind = callKind(t)
-    counts.set(kind, (counts.get(kind) ?? 0) + 1)
-  }
-  const labels: Record<string, [string, string]> = {
-    read: ['read %d file', 'read %d files'],
-    edit: ['edited %d file', 'edited %d files'],
-    execute: ['ran %d shell command', 'ran %d shell commands'],
-    search: ['ran %d search', 'ran %d searches'],
-    think: ['updated the plan', 'updated the plan'],
-    fetch: ['fetched %d page', 'fetched %d pages'],
-    node: ['called the node once', 'called the node %d times'],
-    other: ['called %d tool', 'called %d tools'],
-  }
-  const parts: string[] = []
-  for (const [kind, n] of counts) {
-    const [one, many] = labels[kind] ?? [`%d ${kind} call`, `%d ${kind} calls`]
-    parts.push((n === 1 ? one : many).replace('%d', String(n)))
-  }
-  const failed = tools.filter((t) => t.result?.payload.status === 'failed').length
-  const text = parts.join(', ')
-  const capitalised = text.charAt(0).toUpperCase() + text.slice(1)
-  return failed > 0 ? `${capitalised} · ${failed} failed` : capitalised
-}
-
 /** One piece of context the node's cap kept out of a session's orientation. */
 export interface MissingContext {
   what: string
@@ -406,22 +377,6 @@ export function missingLine(m: MissingContext): string {
   const scope = m.partial ? 'cut short' : 'not included'
   const size = m.chars > 0 ? `, ${formatTokens(m.chars)} chars` : ''
   return `${m.what} ${scope}${size}${m.fetch ? ` — ${m.fetch}` : ''}`
-}
-
-/// The line a turn ends with: what it spent, as the harness counted it, or
-/// as the gateway did when the harness counted nothing (Claude Code's
-/// `/compact`), and that it compacted when it did, or that a compaction
-/// found nothing to compact.
-export function turnEndLine(p: Record<string, unknown>): string {
-  const usage = p.usage as { total_tokens?: number } | undefined
-  const total = usage?.total_tokens ?? (typeof p.charged_tokens === 'number' ? p.charged_tokens : undefined)
-  const spent = total !== undefined ? ` · ${formatTokens(total)} tokens` : ''
-  if (p.stop_reason === 'max_turn_requests') {
-    return `turn stopped at the harness's request limit${spent} · a prompt carries on`
-  }
-  if (p.stop_reason === 'nothing_to_compact') return 'turn ended · nothing to compact'
-  const compacted = p.compact === true ? ' · compacted' : ''
-  return total !== undefined ? `turn ended${compacted}${spent}` : `turn ended${compacted} · ${p.stop_reason ?? ''}`
 }
 
 /** One line of the log for an event with no markup of its own. */

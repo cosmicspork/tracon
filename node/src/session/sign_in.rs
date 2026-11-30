@@ -343,7 +343,7 @@ impl Manager {
             json!({ "outcome": "resumed", "provider": wait.provider }),
         );
         let _ = self
-            .prompt(
+            .node_prompt(
                 id,
                 format!(
                     "A new sign-in to {label} arrived and the node resumed this session. \

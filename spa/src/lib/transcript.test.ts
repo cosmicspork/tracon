@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test'
 import { generatedName } from './names'
 
-import { groupLog, groupSummary, type ToolEntry } from './log'
+import { groupLog, type ToolEntry } from './log'
+import { runChips, underFold } from './timeline'
 import {
   callKind,
   callTarget,
@@ -10,7 +11,6 @@ import {
   firstErrorLine,
   formatSpan,
   outputTail,
-  runFailures,
   runMs,
   runRunning,
   RUNNING_GRACE_MS,
@@ -143,8 +143,8 @@ test('a failed call carries its first error line and the run names it folded', (
   expect(build.call.state).toBe('failed')
   expect(build.call.error).toBe('error[E0425]: no `window`')
   expect(build.call.ms).toBe(48_200)
-  expect(runFailures(tools, ROOT)).toEqual([{ text: 'Bash cargo build', error: 'error[E0425]: no `window`' }])
-  expect(groupSummary(tools)).toBe('Read 1 file, ran 1 shell command · 1 failed')
+  expect(underFold(tools, new Set()).map((t) => t.call.ref_id)).toEqual(['b1'])
+  expect(runChips(tools).failed).toBe(1)
   expect(runMs(tools)).toBe(49_200)
 })
 
@@ -191,9 +191,7 @@ test("Claude Code's error wrapper is taken off a failed call's output", () => {
   )
   const [row] = transcript(tools, ROOT)
   expect(row.kind === 'call' && row.call.output).toBe('No changes to make: old_string and new_string are exactly the same.')
-  expect(runFailures(tools, ROOT)).toEqual([
-    { text: 'Edit spa/src/x.ts', error: 'No changes to make: old_string and new_string are exactly the same.' },
-  ])
+  expect(row.kind === 'call' && row.call.error).toBe('No changes to make: old_string and new_string are exactly the same.')
 })
 
 test('a running run names its calls still going, and none once they land', () => {
@@ -244,5 +242,8 @@ test("a call to the node's own tools reads as what it does, with its answer's st
   expect(calls[2]?.state).toBe('running')
   expect(calls[3]?.text).toBe('Ping it (probe) https://example.com')
   expect(calls[3]?.kind).toBe('other')
-  expect(groupSummary(tools)).toBe('Called the node 3 times, called 1 tool')
+  expect(runChips(tools).chips.map((c) => [c.icon, c.count])).toEqual([
+    ['node', 3],
+    ['mcp', 1],
+  ])
 })
