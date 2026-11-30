@@ -1139,8 +1139,10 @@ A plugin whose manifest has `[ui]` gets a page in the interface's **Plugins** se
 - **What the page may do.** Its CSP allows scripts and connections to its own origin only
   (`default-src`, `script-src`, `connect-src 'self'`; `frame-src blob:`; `object-src
   'none'`; `form-action 'self'`). The interface frames it in `sandbox="allow-scripts
-  allow-same-origin allow-forms allow-downloads allow-modals"`: no popups, no top-level
-  navigation. It may use its own `localStorage`.
+  allow-same-origin allow-forms allow-downloads allow-modals"` with
+  `allow="clipboard-write"`: no popups, no top-level navigation. It may write the
+  clipboard on a user gesture (`navigator.clipboard.writeText`), never read it. It may
+  use its own `localStorage`.
 - **Its API.** A request to `api/...` reaches your process for that channel, over the
   plugin socket, as an HTTP request to `/api/...`. The node passes the method, path, body
   and a few headers, never a cookie, `Origin` or `Referer`, and adds a `tracon-context`

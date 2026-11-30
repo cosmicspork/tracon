@@ -96,6 +96,9 @@ anything that reads the node's API stays in the interface.
 - Confirm in the page, never with `confirm()`: a dialog from a framed origin is
   blocked or easy to mistake for the interface's own. Show the consequence inline
   with the action that commits it.
+- A copy button may call `navigator.clipboard.writeText` on the click: the frame
+  delegates writing the clipboard. Reading it is not delegated, so don't offer a
+  paste button; let the operator paste into a field.
 
 ## Standalone development
 
