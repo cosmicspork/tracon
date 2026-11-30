@@ -46,3 +46,13 @@ export function pageChannel(search: string, plugin: PluginSummary | undefined, n
 export function pluginTabTitle(title: string, channel: string): string {
   return `${title} · ${channel}`
 }
+
+/** The sandbox a plugin page is framed in: its own origin and scripts, forms,
+    downloads and dialogs, but no popups and no top-level navigation, so the
+    frame cannot take the interface with it. */
+export const PLUGIN_FRAME_SANDBOX = 'allow-scripts allow-same-origin allow-forms allow-downloads allow-modals'
+
+/** What the frame delegates beyond its sandbox: writing the clipboard (on a
+    user gesture), never reading it. Chromium refuses the Clipboard API in a
+    cross-origin frame unless the frame's `allow` names it. */
+export const PLUGIN_FRAME_ALLOW = 'clipboard-write'

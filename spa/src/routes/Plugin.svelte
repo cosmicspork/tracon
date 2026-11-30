@@ -9,10 +9,11 @@
   // a capability token minted here, so its scripts run with neither this
   // interface's origin nor another plugin's; whatever it asks of its API
   // reaches the plugin as the operator's request. Popups and top-level
-  // navigation stay off: the frame cannot take this page with it.
+  // navigation stay off: the frame cannot take this page with it. It may
+  // write the clipboard on a user gesture, never read it.
   import { api } from '../lib/api'
   import { navigation } from '../lib/navigation.svelte'
-  import { pageChannel, pluginTabTitle } from '../lib/plugin-page'
+  import { PLUGIN_FRAME_ALLOW, PLUGIN_FRAME_SANDBOX, pageChannel, pluginTabTitle } from '../lib/plugin-page'
   import { bridgeFrameTheme, currentTheme, themedFrameUrl } from '../lib/plugin-theme'
   import { router } from '../lib/router.svelte'
   import { store } from '../lib/store.svelte'
@@ -94,7 +95,8 @@
       {src}
       class:loaded
       onload={() => (loaded = true)}
-      sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-modals"
+      sandbox={PLUGIN_FRAME_SANDBOX}
+      allow={PLUGIN_FRAME_ALLOW}
     ></iframe>
   {:else}
     <div class="state"><div class="empty">Opening {title}…</div></div>
