@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.66.0](https://github.com/cosmicspork/tracon/compare/v0.65.0...v0.66.0) (2026-11-30)
+
+
+### Features
+
+* **spa:** redesign the session transcript ([#1227](https://github.com/cosmicspork/tracon/issues/1227)) ([d13a4e3](https://github.com/cosmicspork/tracon/commit/d13a4e3660dfba0220ede1ba0126fc9ab164d8a4))
+
+
+### Bug Fixes
+
+* **spa:** plugin pages may write the clipboard ([#1224](https://github.com/cosmicspork/tracon/issues/1224)) ([084d228](https://github.com/cosmicspork/tracon/commit/084d228ee23bb222f22aad03836bacc72da67fc0))
+
 ## [0.65.0](https://github.com/cosmicspork/tracon/compare/v0.64.0...v0.65.0) (2026-11-29)
 
 
