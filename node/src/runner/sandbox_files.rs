@@ -1002,7 +1002,6 @@ impl Plan {
             within: self.store.within,
             deadline: self.deadline,
             kind,
-            progress: Mutex::new(Progress::default()),
             tracker: Mutex::new(Tracker::default()),
             conn: conn.clone(),
             name: name.to_string(),
@@ -1087,8 +1086,6 @@ struct Inner {
     deadline: Option<tokio::time::Instant>,
     /// What the run is, which says how loudly its take-backs are logged.
     kind: RunKind,
-    /// How far the take-back running has got, for what a failed one says.
-    progress: Mutex<Progress>,
     /// How its take-backs have gone, for the session API and its reports.
     tracker: Mutex<Tracker>,
     /// A turn is running: the periodic sync runs only then.
@@ -1101,7 +1098,25 @@ struct Inner {
 }
 
 impl Inner {
-    async fn sync(&self, why: &str) -> Result<TreeSummary, FilesError> {
+    /// The trees a take-back for `why` brings back: service data only at
+    /// exit.
+    fn taking(&self, why: &str) -> Vec<&Sync> {
+        self.syncs
+            .iter()
+            .filter(|s| !s.at_exit || why == WHY_EXIT)
+            .collect()
+    }
+
+    /// Take the trees back, recording in `progress` how far it has got.
+    /// `progress` is this call's own, counted before anything can fail, so
+    /// a take-back that fails or is given up early says how many trees it
+    /// had, not what an earlier one left.
+    async fn sync(&self, why: &str, progress: &Mutex<Progress>) -> Result<TreeSummary, FilesError> {
+        let syncs = self.taking(why);
+        *progress.lock().unwrap() = Progress {
+            trees: syncs.len(),
+            ..Progress::default()
+        };
         // Shared with each receive, which holds it, and the volume's lock,
         // until its blocking work ends: a sync given up midway still holds
         // both while its unpack stops and while a commit it began finishes.
@@ -1111,15 +1126,6 @@ impl Inner {
         }
         let started = Instant::now();
         let mut taken = TreeSummary::default();
-        let syncs: Vec<&Sync> = self
-            .syncs
-            .iter()
-            .filter(|s| !s.at_exit || why == WHY_EXIT)
-            .collect();
-        *self.progress.lock().unwrap() = Progress {
-            trees: syncs.len(),
-            ..Progress::default()
-        };
         for sync in syncs {
             let guard = crate::workspace::volume_lock(&sync.volume)
                 .lock_owned()
@@ -1132,7 +1138,7 @@ impl Inner {
             }
             let streamed = Arc::new(Streamed::default());
             {
-                let mut progress = self.progress.lock().unwrap();
+                let mut progress = progress.lock().unwrap();
                 progress.target = Some(sync.target.clone());
                 progress.streamed = Some(streamed.clone());
             }
@@ -1180,7 +1186,7 @@ impl Inner {
             taken.dirs += got.dirs;
             taken.links += got.links;
             taken.bytes += got.bytes;
-            let mut progress = self.progress.lock().unwrap();
+            let mut progress = progress.lock().unwrap();
             progress.done += 1;
             progress.target = None;
             progress.streamed = None;
@@ -1226,12 +1232,13 @@ impl Inner {
             WHY_EXIT => exit_within(self.within, self.deadline),
             _ => self.within,
         };
-        let result = bounded(within, self.sync(why)).await;
+        let progress = Mutex::new(Progress::default());
+        let result = bounded(within, self.sync(why, &progress)).await;
         let ms = started.elapsed().as_millis() as u64;
         if let Err((outcome, error)) = &result {
             // How far it got: the trees already back, and how much of the
             // one in flight had come.
-            let progress = self.progress.lock().unwrap().said();
+            let progress = progress.lock().unwrap().said();
             match outcome {
                 SyncOutcome::TimedOut => tracing::warn!(
                     sandbox = %self.name,
@@ -1244,6 +1251,7 @@ impl Inner {
                     sandbox = %self.name,
                     why,
                     ms,
+                    within_s = within.as_secs(),
                     %error,
                     "could not take the sandbox's trees back; the node keeps its last copy: {progress}"
                 ),
@@ -1629,7 +1637,8 @@ impl Attached {
 
     /// Take the trees back now, as a turn's end does.
     pub async fn sync(&self) -> Result<(), FilesError> {
-        self.inner.sync("asked").await.map(|_| ())
+        let progress = Mutex::new(Progress::default());
+        self.inner.sync("asked", &progress).await.map(|_| ())
     }
 }
 
