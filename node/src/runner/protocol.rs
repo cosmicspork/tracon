@@ -19,7 +19,7 @@ use tracon_sandbox::protocol::{ExitStatus, SpawnSpec};
 use tracon_sandbox::tls::NodeIdentity;
 
 use super::tunnels::TunnelSpec;
-use super::{Exit, Mount, Runner, RunnerCommand, RunnerError, Sidecar, Spawned};
+use super::{Exit, Mount, OutputWatch, Runner, RunnerCommand, RunnerError, Sidecar, Spawned};
 use crate::provider::{
     Bootstrap, CreateSpec, Handle, ProviderError, Resources, SandboxProvider, Shape, Status,
 };
@@ -587,6 +587,7 @@ impl ProtocolRunner {
                 true => super::RunKind::Session,
                 false => super::RunKind::Probe,
             });
+            let files = files.until(cmd.deadline);
             let attached = match adopted {
                 true => files.readopt(&conn, name, kind).await,
                 false => files.attach(&conn, name, kind).await,
@@ -805,11 +806,12 @@ impl ProtocolRunner {
         &self,
         cmd: RunnerCommand,
         shape: Shape,
+        watch: Option<&OutputWatch<'_>>,
     ) -> Result<std::process::Output, RunnerError> {
         let _in_flight = telemetry().run_started(run_kind(cmd.labels.kind, shape.as_str()));
         let name = self.capture_name(&cmd.name);
         let Started { process, teardown } = self.start(&name, &cmd, shape).await?;
-        let output = process.output().await;
+        let output = output_watched(&process, watch).await;
         // A command whose sandbox was lost or killed may have been put out by
         // its machine for want of room. That is asked before the teardown
         // removes the sandbox and what its provider knew of it, and only of
@@ -959,6 +961,52 @@ async fn teardown(
     taken_back
 }
 
+/// `process`'s output, as [`tracon_sandbox::node::Process::output`]
+/// collects it, with what it writes to stdout handed to `watch` as it
+/// arrives.
+pub(crate) async fn output_watched(
+    process: &tracon_sandbox::node::Process,
+    watch: Option<&OutputWatch<'_>>,
+) -> Result<tracon_sandbox::node::Output, SandboxError> {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let Some(watch) = watch else {
+        return process.output().await;
+    };
+    let stdio = process.stdio().await?;
+    if let Some(mut stdin) = stdio.stdin {
+        stdin.shutdown().await?;
+    }
+    let stdout = async {
+        let mut bytes = Vec::new();
+        if let Some(mut reader) = stdio.stdout {
+            let mut buf = vec![0u8; 16 * 1024];
+            loop {
+                let n = reader.read(&mut buf).await?;
+                if n == 0 {
+                    break;
+                }
+                watch(&buf[..n]);
+                bytes.extend_from_slice(&buf[..n]);
+            }
+        }
+        Ok::<_, std::io::Error>(bytes)
+    };
+    let stderr = async {
+        let mut bytes = Vec::new();
+        if let Some(mut reader) = stdio.stderr {
+            reader.read_to_end(&mut bytes).await?;
+        }
+        Ok::<_, std::io::Error>(bytes)
+    };
+    let (stdout, stderr) = tokio::try_join!(stdout, stderr)?;
+    let status = process.wait().await?;
+    Ok(tracon_sandbox::node::Output {
+        status,
+        stdout,
+        stderr,
+    })
+}
+
 /// An exit as a container's would read: the code, or 128 and the signal.
 pub(crate) fn exit_code(status: ExitStatus) -> i32 {
     match (status.code, status.signal) {
@@ -1026,11 +1074,19 @@ impl Runner for ProtocolRunner {
     }
 
     async fn run_capture(&self, cmd: RunnerCommand) -> Result<std::process::Output, RunnerError> {
-        self.capture(cmd, Shape::Command).await
+        self.capture(cmd, Shape::Command, None).await
+    }
+
+    async fn run_capture_watched(
+        &self,
+        cmd: RunnerCommand,
+        watch: &OutputWatch<'_>,
+    ) -> Result<std::process::Output, RunnerError> {
+        self.capture(cmd, Shape::Command, Some(watch)).await
     }
 
     async fn run_probe(&self, cmd: RunnerCommand) -> Result<std::process::Output, RunnerError> {
-        self.capture(cmd, Shape::Probe).await
+        self.capture(cmd, Shape::Probe, None).await
     }
 
     /// The sandbox the name is running in, else a sandbox of that name (one

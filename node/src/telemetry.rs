@@ -132,6 +132,12 @@ struct PreparationDuration {
 }
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
+struct TakeBack {
+    kind: String,
+    outcome: String,
+}
+
+#[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
 struct ImageBuild {
     image: String,
     repo: String,
@@ -215,6 +221,7 @@ pub struct Telemetry {
     check_duration: Histograms<CheckDuration>,
     preparations: Family<PreparationLabels, Counter>,
     preparation_duration: Histograms<PreparationDuration>,
+    take_back_duration: Histograms<TakeBack>,
     image_builds: Family<ImageBuild, Counter>,
     image_build_duration: Histograms<ImageDuration>,
     gateway_requests: Family<GatewayCall, Counter>,
@@ -322,6 +329,13 @@ impl Telemetry {
             Unit::Seconds,
             Described(preparation_duration.clone()),
         );
+        let take_back_duration = Histograms::<TakeBack>::new_with_constructor(command_histogram);
+        registry.register_with_unit(
+            "tracon_take_back_duration",
+            "Wall time of taking a sandbox's trees back over the files channel",
+            Unit::Seconds,
+            Described(take_back_duration.clone()),
+        );
         let image_builds = Family::<ImageBuild, Counter>::default();
         registry.register(
             "tracon_image_builds",
@@ -369,6 +383,7 @@ impl Telemetry {
             check_duration,
             preparations,
             preparation_duration,
+            take_back_duration,
             image_builds,
             image_build_duration,
             gateway_requests,
@@ -534,6 +549,17 @@ impl Telemetry {
         self.preparation_duration
             .get_or_create(&PreparationDuration {
                 purpose: purpose.as_str().into(),
+                outcome: outcome.into(),
+            })
+            .observe(took.as_secs_f64());
+    }
+
+    /// One take-back of a sandbox's trees by the kind of run it was
+    /// (`RunKind::as_str`); `outcome`: `ok`, `failed` or `timed_out`.
+    pub fn take_back_finished(&self, kind: &str, outcome: &str, took: Duration) {
+        self.take_back_duration
+            .get_or_create(&TakeBack {
+                kind: kind.into(),
                 outcome: outcome.into(),
             })
             .observe(took.as_secs_f64());
@@ -743,6 +769,7 @@ pub(crate) mod tests {
         "tracon_check_duration_seconds",
         "tracon_preparations",
         "tracon_preparation_duration_seconds",
+        "tracon_take_back_duration_seconds",
         "tracon_image_builds",
         "tracon_image_build_duration_seconds",
         "tracon_gateway_requests",

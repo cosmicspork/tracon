@@ -36,6 +36,192 @@ pub fn merged_shell(command: &str) -> Vec<String> {
     ]
 }
 
+/// Runs each step in turn under its own `sh -lc`, as [`merged_shell`] runs
+/// one, stopping at the first that fails with its exit status. Before each
+/// it prints `<marker> <index>` on a line of its own, and `<marker> done`
+/// after the last, so what one run printed can be told apart by step
+/// ([`split_steps`], [`StepWatch`]). The leading newline puts the marker on
+/// a line of its own whatever the step before printed last.
+const STEPS_SCRIPT: &str = r#"exec 2>&1
+m=$1
+shift
+i=0
+for step in "$@"; do
+  printf '\n%s %s\n' "$m" "$i"
+  sh -lc "$step" || exit $?
+  i=$((i+1))
+done
+printf '\n%s done\n' "$m"
+"#;
+
+/// The argv that runs `commands` one after another in one shell, stderr
+/// merged into stdout, each step announced by `marker` ([`STEPS_SCRIPT`]).
+/// The commands are arguments, never part of the script, so no quoting
+/// reaches them.
+pub fn steps_shell(marker: &str, commands: &[String]) -> Vec<String> {
+    let mut argv = vec![
+        "sh".into(),
+        "-c".into(),
+        STEPS_SCRIPT.into(),
+        "sh".into(),
+        marker.into(),
+    ];
+    argv.extend(commands.iter().cloned());
+    argv
+}
+
+/// A marker for [`steps_shell`] no step's output carries by chance.
+pub fn step_marker() -> String {
+    format!("::prepare-step:{}::", uuid::Uuid::now_v7().simple())
+}
+
+/// What a marker line says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StepLine {
+    Step(usize),
+    Done,
+}
+
+/// `line` (without its newline) as a marker line, if it is one.
+fn step_line(line: &[u8], marker: &str) -> Option<StepLine> {
+    let line = line.strip_suffix(b"\r").unwrap_or(line);
+    let rest = line.strip_prefix(marker.as_bytes())?.strip_prefix(b" ")?;
+    match rest {
+        b"done" => Some(StepLine::Done),
+        index => std::str::from_utf8(index)
+            .ok()?
+            .parse()
+            .ok()
+            .map(StepLine::Step),
+    }
+}
+
+/// What one run of [`steps_shell`] printed, by step.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Steps {
+    /// Each step that started, with what it printed, in order. Anything
+    /// printed before the first marker belongs to the first step.
+    pub steps: Vec<(usize, String)>,
+    /// Every step finished.
+    pub done: bool,
+}
+
+impl Steps {
+    /// The step that ran last, and what it printed: the one that failed,
+    /// when the run did. `None` when no marker was printed at all.
+    pub fn last(&self) -> Option<(usize, &str)> {
+        self.steps.last().map(|(step, text)| (*step, text.as_str()))
+    }
+}
+
+/// Take back the separator newline [`STEPS_SCRIPT`] printed before a marker.
+fn drop_separator(text: &mut String) {
+    if text == "\n" || text.ends_with("\n\n") {
+        text.pop();
+    }
+}
+
+/// Split `output` of a [`steps_shell`] run at its marker lines, which are
+/// left out.
+pub fn split_steps(output: &str, marker: &str) -> Steps {
+    let mut before = String::new();
+    let mut split = Steps::default();
+    for line in output.split_inclusive('\n') {
+        let bare = line.strip_suffix('\n').unwrap_or(line);
+        let current = match split.steps.last_mut() {
+            Some((_, text)) => text,
+            None => &mut before,
+        };
+        match step_line(bare.as_bytes(), marker) {
+            Some(StepLine::Step(step)) => {
+                drop_separator(current);
+                split.steps.push((step, String::new()));
+            }
+            Some(StepLine::Done) => {
+                drop_separator(current);
+                split.done = true;
+            }
+            None => current.push_str(line),
+        }
+    }
+    match split.steps.first_mut() {
+        Some((_, first)) => first.insert_str(0, &before),
+        None if !before.is_empty() => split.steps.push((0, before)),
+        None => {}
+    }
+    split
+}
+
+/// Follows a [`steps_shell`] run's stdout as it arrives, for whoever has to
+/// say which step was running when it was stopped. Lines may arrive in any
+/// number of pieces.
+#[derive(Debug)]
+pub struct StepWatch {
+    marker: String,
+    state: std::sync::Mutex<WatchState>,
+}
+
+#[derive(Debug, Default)]
+struct WatchState {
+    /// The line read so far.
+    partial: Vec<u8>,
+    /// The line so far is longer than a marker line can be: the rest of it
+    /// is skipped.
+    skipping: bool,
+    current: Option<usize>,
+    done: bool,
+}
+
+impl StepWatch {
+    pub fn new(marker: impl Into<String>) -> Self {
+        StepWatch {
+            marker: marker.into(),
+            state: Default::default(),
+        }
+    }
+
+    pub fn feed(&self, mut chunk: &[u8]) {
+        // A marker line: the marker, an index and a carriage return.
+        let longest = self.marker.len() + 24;
+        let mut state = self.state.lock().unwrap();
+        while !chunk.is_empty() {
+            let (piece, ended) = match chunk.iter().position(|b| *b == b'\n') {
+                Some(at) => (&chunk[..at], true),
+                None => (chunk, false),
+            };
+            chunk = &chunk[piece.len() + usize::from(ended)..];
+            if !state.skipping {
+                state.partial.extend_from_slice(piece);
+                if state.partial.len() > longest {
+                    state.partial.clear();
+                    state.skipping = true;
+                }
+            }
+            if ended {
+                if !state.skipping {
+                    match step_line(&state.partial, &self.marker) {
+                        Some(StepLine::Step(step)) => state.current = Some(step),
+                        Some(StepLine::Done) => state.done = true,
+                        None => {}
+                    }
+                }
+                state.partial.clear();
+                state.skipping = false;
+            }
+        }
+    }
+
+    /// The step running, or that ran last.
+    pub fn current(&self) -> Option<usize> {
+        self.state.lock().unwrap().current
+    }
+
+    /// Every step finished.
+    pub fn done(&self) -> bool {
+        self.state.lock().unwrap().done
+    }
+}
+
 /// The lines of `output` that say what failed, in the order they were
 /// printed, bounded in size. Empty when nothing recognisable failed.
 ///
@@ -308,6 +494,88 @@ fn bound(lines: Vec<String>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The steps run by the shell they run by in a sandbox, so what the
+    /// split reads is what the script prints.
+    fn run_steps(marker: &str, steps: &[&str]) -> (Option<i32>, String) {
+        let steps: Vec<String> = steps.iter().map(|step| step.to_string()).collect();
+        let argv = steps_shell(marker, &steps);
+        let output = std::process::Command::new(&argv[0])
+            .args(&argv[1..])
+            .output()
+            .unwrap();
+        assert!(output.stderr.is_empty(), "stderr is merged into stdout");
+        (
+            output.status.code(),
+            String::from_utf8(output.stdout).unwrap(),
+        )
+    }
+
+    #[test]
+    fn steps_run_in_order_and_stop_at_the_first_failure() {
+        let marker = step_marker();
+        let (code, out) = run_steps(
+            &marker,
+            &[
+                "printf 'no newline'",
+                "echo \"it's $quoted\"; echo to-stderr >&2; exit 7",
+                "echo never",
+            ],
+        );
+        assert_eq!(code, Some(7));
+        let split = split_steps(&out, &marker);
+        assert!(!split.done);
+        assert_eq!(
+            split.steps,
+            vec![
+                (0, "no newline\n".to_string()),
+                (1, "it's \nto-stderr\n".to_string()),
+            ]
+        );
+        assert_eq!(split.last().map(|(step, _)| step), Some(1));
+
+        let (code, out) = run_steps(&marker, &["echo a", "echo", "true"]);
+        assert_eq!(code, Some(0));
+        let split = split_steps(&out, &marker);
+        assert!(split.done);
+        assert_eq!(
+            split.steps,
+            vec![
+                (0, "a\n".to_string()),
+                (1, "\n".to_string()),
+                (2, String::new())
+            ]
+        );
+    }
+
+    /// Output with no marker in it (a runner that ran something else, or a
+    /// run that died before its first step) is all the first step's.
+    #[test]
+    fn output_with_no_marker_is_the_first_steps() {
+        let split = split_steps("npm ERR! 403\n", "::m::");
+        assert_eq!(split.steps, vec![(0, "npm ERR! 403\n".to_string())]);
+        assert_eq!(split_steps("", "::m::"), Steps::default());
+    }
+
+    #[test]
+    fn a_watch_follows_markers_in_any_number_of_pieces() {
+        let marker = "::prepare-step:abc::";
+        let watch = StepWatch::new(marker);
+        let stream = format!(
+            "\n{marker} 0\nfetching\r\n{}\n::prepare-step:forged:: 9\n  {marker} 8\n\n{marker} 1\nhalf",
+            "x".repeat(10_000)
+        );
+        for byte in stream.as_bytes() {
+            watch.feed(std::slice::from_ref(byte));
+        }
+        assert_eq!(watch.current(), Some(1));
+        assert!(!watch.done());
+        // A marker at the end of an overlong line is no marker.
+        watch.feed(format!("{}{marker} 5\n", "y".repeat(500)).as_bytes());
+        assert_eq!(watch.current(), Some(1));
+        watch.feed(format!("\n{marker} done\n").as_bytes());
+        assert!(watch.done());
+    }
 
     /// `cargo test` on a failing assertion, as `just check` printed it with
     /// both streams merged: the failure is mid-log, cargo's verdict at the end.

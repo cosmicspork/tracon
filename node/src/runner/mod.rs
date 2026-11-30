@@ -258,6 +258,10 @@ pub struct RunnerCommand {
     pub name: String,
     /// What the run is for, for whoever reads the runtime: see `RunLabels`.
     pub labels: RunLabels,
+    /// When the run's own time runs out, for a run that has a budget of its
+    /// own (a preparation's `timeout_secs`): its last take-back of the trees
+    /// it was sent may run until then, rather than only `SYNC_WITHIN`.
+    pub deadline: Option<tokio::time::Instant>,
 }
 
 impl RunnerCommand {
@@ -374,6 +378,9 @@ impl Spawned {
     }
 }
 
+/// What `Runner::run_capture_watched` hands each piece of stdout to.
+pub type OutputWatch<'a> = dyn Fn(&[u8]) + Send + Sync + 'a;
+
 #[async_trait]
 pub trait Runner: Send + Sync {
     /// Spawn a long-lived process with stdin/stdout piped.
@@ -384,6 +391,17 @@ pub trait Runner: Send + Sync {
     /// a repository brings, so a runtime that sizes what it starts may size
     /// it small. The rest run it as any other capture.
     async fn run_probe(&self, cmd: RunnerCommand) -> Result<std::process::Output, RunnerError> {
+        self.run_capture(cmd).await
+    }
+    /// `run_capture`, handing what the command writes to stdout to `watch`
+    /// as it arrives, so a caller that stops it half way still knows how far
+    /// it got. A runner that cannot stream hands nothing and only captures.
+    async fn run_capture_watched(
+        &self,
+        cmd: RunnerCommand,
+        watch: &OutputWatch<'_>,
+    ) -> Result<std::process::Output, RunnerError> {
+        let _ = watch;
         self.run_capture(cmd).await
     }
     /// Force-remove a named process/container.

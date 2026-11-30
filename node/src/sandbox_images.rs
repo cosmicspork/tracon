@@ -1486,15 +1486,14 @@ fn exit_code(status: ExitStatus) -> i32 {
     }
 }
 
-#[async_trait]
-impl Runner for Held {
-    async fn spawn(&self, _cmd: RunnerCommand) -> Result<Spawned, RunnerError> {
-        Err(RunnerError::Other(
-            "a preparation sandbox runs commands to completion only".into(),
-        ))
-    }
-
-    async fn run_capture(&self, cmd: RunnerCommand) -> Result<std::process::Output, RunnerError> {
+impl Held {
+    /// Run `cmd` in the held sandbox to its end, its stdout handed to
+    /// `watch` as it comes when there is one.
+    async fn capture(
+        &self,
+        cmd: RunnerCommand,
+        watch: Option<&crate::runner::OutputWatch<'_>>,
+    ) -> Result<std::process::Output, RunnerError> {
         use std::os::unix::process::ExitStatusExt as _;
         cmd.secret_env.validate()?;
         if cmd.argv.is_empty() {
@@ -1530,7 +1529,7 @@ impl Runner for Held {
             .lock()
             .unwrap()
             .insert(cmd.name.clone(), process.clone());
-        let output = process.output().await;
+        let output = crate::runner::protocol::output_watched(&process, watch).await;
         self.running.lock().unwrap().remove(&cmd.name);
         let output = output.map_err(|e| RunnerError::Other(format!("{}: {e}", cmd.name)))?;
         Ok(std::process::Output {
@@ -1538,6 +1537,27 @@ impl Runner for Held {
             stdout: output.stdout,
             stderr: output.stderr,
         })
+    }
+}
+
+#[async_trait]
+impl Runner for Held {
+    async fn spawn(&self, _cmd: RunnerCommand) -> Result<Spawned, RunnerError> {
+        Err(RunnerError::Other(
+            "a preparation sandbox runs commands to completion only".into(),
+        ))
+    }
+
+    async fn run_capture(&self, cmd: RunnerCommand) -> Result<std::process::Output, RunnerError> {
+        self.capture(cmd, None).await
+    }
+
+    async fn run_capture_watched(
+        &self,
+        cmd: RunnerCommand,
+        watch: &crate::runner::OutputWatch<'_>,
+    ) -> Result<std::process::Output, RunnerError> {
+        self.capture(cmd, Some(watch)).await
     }
 
     async fn kill(&self, name: &str) -> Result<(), RunnerError> {

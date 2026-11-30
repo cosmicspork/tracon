@@ -899,3 +899,97 @@ async fn a_claude_code_session_resumes_after_its_sandbox_ended() {
     backend.remove_volume(&work).await.unwrap();
     backend.remove_volume(&scratch).await.unwrap();
 }
+
+/// A preparation's steps run in one sandbox: its trees go in once and come
+/// back once, each step's output is marked as it streams, a failing step
+/// stops the rest, and the last take-back is logged with what it moved.
+#[tokio::test]
+#[ignore = "needs real Podman; run with TRACON_PODMAN_TESTS=1"]
+async fn a_preparations_steps_run_in_one_sandbox() {
+    use tracon::review::output::{split_steps, step_marker, steps_shell, StepWatch};
+    let Some(rig) = Rig::new("steps") else {
+        return;
+    };
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter("tracon::runner::sandbox_files=info")
+        .with_test_writer()
+        .try_init();
+    let tmp = tempfile::tempdir().unwrap();
+    let seed = seed(tmp.path());
+    let backend = rig.backend(&rig.cfg).await;
+    let work = rig.kept("prep", "s");
+    let cache = rig.kept("prep-cache", "s");
+    backend.import_volume(&work, &seed).await.unwrap();
+    let runner = rig.runner(&rig.cfg, Vec::new());
+    let prepare = |name: &str, marker: &str, steps: &[&str]| RunnerCommand {
+        argv: steps_shell(
+            marker,
+            &steps.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+        ),
+        name: rig.name(name),
+        mounts: vec![
+            Mount::volume(&work, "/work", false),
+            Mount::volume(&cache, "/cache", false),
+        ],
+        workdir: Some("/work".into()),
+        labels: RunLabels::of(RunKind::Prepare),
+        deadline: Some(tokio::time::Instant::now() + Duration::from_secs(600)),
+        ..Default::default()
+    };
+
+    let marker = step_marker();
+    let watch = StepWatch::new(marker.clone());
+    let out = runner
+        .run_capture_watched(
+            prepare(
+                "ok-p",
+                &marker,
+                &[
+                    "echo one > /work/one",
+                    "mkdir -p /cache/x && echo two > /cache/x/two",
+                    // What the steps before left, in `/work` and in `/cache`
+                    // (a Podman volume here, sent over the files channel on
+                    // Apple and Kubernetes), is there for the next.
+                    "test -f /work/one && test -f /cache/x/two && echo three",
+                ],
+            ),
+            &|chunk| watch.feed(chunk),
+        )
+        .await
+        .unwrap();
+    assert!(out.status.success(), "{}", text(&out.stdout));
+    assert!(watch.done());
+    assert_eq!(watch.current(), Some(2));
+    let split = split_steps(&text(&out.stdout), &marker);
+    assert!(split.done);
+    assert_eq!(split.last(), Some((2, "three\n")));
+    let store = FilesStore::for_node();
+    assert_eq!(
+        std::fs::read_to_string(store.tree(&work).unwrap().join("one")).unwrap(),
+        "one\n"
+    );
+
+    let marker = step_marker();
+    let watch = StepWatch::new(marker.clone());
+    let out = runner
+        .run_capture_watched(
+            prepare(
+                "fail-p",
+                &marker,
+                &["true", "echo broke; exit 4", "touch /work/never"],
+            ),
+            &|chunk| watch.feed(chunk),
+        )
+        .await
+        .unwrap();
+    assert_eq!(out.status.code(), Some(4));
+    assert!(!watch.done());
+    assert_eq!(watch.current(), Some(1));
+    assert_eq!(
+        split_steps(&text(&out.stdout), &marker).last(),
+        Some((1, "broke\n"))
+    );
+    assert!(!store.tree(&work).unwrap().join("never").exists());
+    backend.remove_volume(&work).await.unwrap();
+    backend.remove_volume(&cache).await.unwrap();
+}

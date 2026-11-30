@@ -533,6 +533,7 @@ pub async fn run_required_for(
                 repo: environment.repo.clone(),
                 ..RunLabels::of(RunKind::Check)
             },
+            deadline: None,
         };
         let finished = match unprepared {
             Some(stopped) => Err(stopped),
@@ -1220,100 +1221,151 @@ async fn run_steps(
     if let Some(watch) = watch {
         let _ = watch.set(refusals.clone());
     }
-    let stopped = |stop: Option<String>, killed: &str, command: &str| match stop {
+    let prepare = &environment.prepare;
+    if prepare.is_empty() {
+        return Ok(());
+    }
+    // Every step in one sandbox, so `/work` and `/cache` are sent in once and
+    // taken back once: a sandbox per step copied them both ways per step.
+    let marker = output::step_marker();
+    let steps = output::StepWatch::new(marker.clone());
+    // The step running, as far as can be told: a runner that does not
+    // stream says nothing until the run ends, and then only one step is
+    // certain.
+    let running_step = || {
+        steps
+            .current()
+            .or((prepare.len() == 1).then_some(0))
+            .and_then(|step| prepare.get(step))
+    };
+    let name = format!("{runner_name}-p");
+    let running = runner.capture_name(&name);
+    let stopped = |stop: Option<String>| match stop {
         Some(reason) => Stopped::Cancelled {
             reason,
-            killed: killed.to_string(),
+            killed: running.clone(),
         },
+        // Its steps ran; what was left of its time went on taking the trees
+        // back, which only the repository's own time limit bounds.
+        None if steps.done() => Stopped::Unprepared(PrepareFailure::said(format!(
+            "its steps finished, but its trees did not come back before its {}s ran out; \
+             {unprepared}.",
+            environment.timeout_secs
+        ))),
         // A package manager refused a host retries it until the time runs
         // out, printing nothing to say why: the refusal is the reason.
         None => match refusals.hosts() {
             refused if refused.is_empty() => Stopped::TimedOut,
-            refused => Stopped::Unprepared(PrepareFailure {
-                command: Some(command.to_string()),
-                exit: None,
-                message: format!(
-                    "preparation `{command}` timed out after {}s; egress refused {}, which the \
-                     repository's egress does not name; {unprepared}.",
-                    environment.timeout_secs,
-                    refused.join(", ")
-                ),
-                output: String::new(),
-                refused,
-                no_room: None,
-            }),
+            refused => {
+                let command = running_step();
+                let what = match command {
+                    Some(command) => format!("preparation `{command}`"),
+                    None => "preparation".into(),
+                };
+                Stopped::Unprepared(PrepareFailure {
+                    command: command.cloned(),
+                    exit: None,
+                    message: format!(
+                        "{what} timed out after {}s; egress refused {}, which the \
+                         repository's egress does not name; {unprepared}.",
+                        environment.timeout_secs,
+                        refused.join(", ")
+                    ),
+                    output: String::new(),
+                    refused,
+                    no_room: None,
+                })
+            }
         },
     };
-    for (step, command) in environment.prepare.iter().enumerate() {
-        let name = format!("{runner_name}-p{step}");
-        let running = runner.capture_name(&name);
-        // The grant's proxy URL and anything lent are secret environment:
-        // on Kubernetes they reach the pod through a Secret of its own, and
-        // nowhere are they on an argv or in a pod spec.
-        let mut secret_env = egress.secret_env.clone();
-        secret_env.extend(secrets.env().iter().cloned());
-        let cmd = RunnerCommand {
-            argv: output::merged_shell(command),
-            env: cache_env(),
-            secret_env,
-            mounts: vec![
-                Mount::volume(work.to_string(), "/work", false),
-                Mount::volume(cache.to_string(), "/cache", false),
-            ],
-            workdir: Some("/work".into()),
-            name,
-            image: Some(environment.image.clone()),
-            labels: RunLabels {
-                repo: environment.repo.clone(),
-                ..RunLabels::of(RunKind::Prepare)
-            },
-        };
-        let finished: Result<std::process::Output, RunnerError> = until_stopped(
-            runner.run_capture(cmd),
-            deadline,
-            cancel,
-            Some((runner, &running)),
-        )
-        .await
-        .map_err(|stop| stopped(stop, &running, command))?;
-        let output = finished.map_err(|error| {
-            Stopped::Unprepared(PrepareFailure {
-                command: Some(command.clone()),
-                no_room: no_room(&error),
-                ..PrepareFailure::said(format!("could not run preparation `{command}`: {error}"))
-            })
-        })?;
-        if !output.status.success() {
-            let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
-            text.push_str(&String::from_utf8_lossy(&output.stderr));
-            let code = output.status.code();
-            // A package manager reports a refused host as a download error, so
-            // the refusal is said here, where the fix (the entry's egress) is.
-            let refused = egress.refused();
-            let blocked = match refused.is_empty() {
-                true => String::new(),
-                false => format!(
-                    ", and egress refused {}, which the repository's egress does not name",
-                    refused.join(", ")
-                ),
-            };
-            return Err(Stopped::Unprepared(PrepareFailure {
-                command: Some(command.clone()),
-                exit: code,
-                message: format!(
-                    "preparation `{command}` failed (exit {}) in {} ({}){blocked}; {unprepared}.",
-                    code.map(|code| code.to_string())
-                        .unwrap_or_else(|| "none".into()),
-                    environment.image,
-                    environment.image_source,
-                ),
-                output: output::with_failures(&output::failure_lines(&text), &tail(&text)),
-                refused,
-                no_room: None,
-            }));
+    // The grant's proxy URL and anything lent are secret environment: on
+    // Kubernetes they reach the pod through a Secret of its own, and nowhere
+    // are they on an argv or in a pod spec.
+    let mut secret_env = egress.secret_env.clone();
+    secret_env.extend(secrets.env().iter().cloned());
+    let cmd = RunnerCommand {
+        argv: output::steps_shell(&marker, prepare),
+        env: cache_env(),
+        secret_env,
+        mounts: vec![
+            Mount::volume(work.to_string(), "/work", false),
+            Mount::volume(cache.to_string(), "/cache", false),
+        ],
+        workdir: Some("/work".into()),
+        name,
+        image: Some(environment.image.clone()),
+        labels: RunLabels {
+            repo: environment.repo.clone(),
+            ..RunLabels::of(RunKind::Prepare)
+        },
+        deadline: Some(deadline),
+    };
+    let watch = |chunk: &[u8]| steps.feed(chunk);
+    let finished: Result<std::process::Output, RunnerError> = until_stopped(
+        runner.run_capture_watched(cmd, &watch),
+        deadline,
+        cancel,
+        Some((runner, &running)),
+    )
+    .await
+    .map_err(stopped)?;
+    let output = finished.map_err(|error| {
+        let no_room = no_room(&error);
+        if steps.done() {
+            return Stopped::Unprepared(PrepareFailure {
+                no_room,
+                ..PrepareFailure::said(format!(
+                    "its steps finished, but the preparation failed: {error}"
+                ))
+            });
         }
+        let command = running_step();
+        let what = match command {
+            Some(command) => format!("preparation `{command}`"),
+            None => "the preparation".into(),
+        };
+        Stopped::Unprepared(PrepareFailure {
+            command: command.cloned(),
+            no_room,
+            ..PrepareFailure::said(format!("could not run {what}: {error}"))
+        })
+    })?;
+    if output.status.success() {
+        return Ok(());
     }
-    Ok(())
+    let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
+    text.push_str(&String::from_utf8_lossy(&output.stderr));
+    let split = output::split_steps(&text, &marker);
+    // What the failing step printed, not the steps before it. A run that
+    // printed no marker at all failed before its first step, or ran where
+    // nothing marks one; its first step is the one it was running.
+    let (step, said) = split.last().unwrap_or((0, text.as_str()));
+    let command = prepare.get(step).unwrap_or(&prepare[0]);
+    let code = output.status.code();
+    // A package manager reports a refused host as a download error, so the
+    // refusal is said here, where the fix (the entry's egress) is.
+    let refused = egress.refused();
+    let blocked = match refused.is_empty() {
+        true => String::new(),
+        false => format!(
+            ", and egress refused {}, which the repository's egress does not name",
+            refused.join(", ")
+        ),
+    };
+    Err(Stopped::Unprepared(PrepareFailure {
+        command: Some(command.clone()),
+        exit: code,
+        message: format!(
+            "preparation `{command}` failed (exit {}) in {} ({}){blocked}; {unprepared}.",
+            code.map(|code| code.to_string())
+                .unwrap_or_else(|| "none".into()),
+            environment.image,
+            environment.image_source,
+        ),
+        output: output::with_failures(&output::failure_lines(said), &tail(said)),
+        refused,
+        no_room: None,
+    }))
 }
 
 /// The repository a candidate's checks belong to: the one its owning
@@ -3152,5 +3204,205 @@ mod tests {
         assert_eq!(caches[0].volume, caches[1].volume);
         assert_eq!(caches[2].volume, caches[3].volume);
         assert_ne!(caches[0].volume, caches[2].volume);
+    }
+
+    /// Runs a preparation's argv with the host's `sh`, its stdout streamed
+    /// in small pieces as a sandbox's would be. `hang_after` never returns
+    /// once the command has exited, as a take-back that does not finish;
+    /// `fail_after` fails the run once it has.
+    #[derive(Default)]
+    struct ShellRunner {
+        names: std::sync::Mutex<Vec<String>>,
+        deadlines: std::sync::Mutex<Vec<Option<tokio::time::Instant>>>,
+        hang_after: bool,
+        fail_after: Option<&'static str>,
+    }
+
+    #[async_trait::async_trait]
+    impl Runner for ShellRunner {
+        async fn spawn(&self, _cmd: RunnerCommand) -> Result<crate::runner::Spawned, RunnerError> {
+            Err(RunnerError::Other("not used by these tests".into()))
+        }
+        async fn run_capture(
+            &self,
+            cmd: RunnerCommand,
+        ) -> Result<std::process::Output, RunnerError> {
+            self.run_capture_watched(cmd, &|_| {}).await
+        }
+        async fn run_capture_watched(
+            &self,
+            cmd: RunnerCommand,
+            watch: &crate::runner::OutputWatch<'_>,
+        ) -> Result<std::process::Output, RunnerError> {
+            use tokio::io::AsyncReadExt as _;
+            self.names.lock().unwrap().push(cmd.name.clone());
+            self.deadlines.lock().unwrap().push(cmd.deadline);
+            let mut child = tokio::process::Command::new(&cmd.argv[0])
+                .args(&cmd.argv[1..])
+                .stdout(std::process::Stdio::piped())
+                .kill_on_drop(true)
+                .spawn()
+                .unwrap();
+            let mut stdout = child.stdout.take().unwrap();
+            let mut bytes = Vec::new();
+            let mut buf = [0u8; 7];
+            loop {
+                let n = stdout.read(&mut buf).await.unwrap();
+                if n == 0 {
+                    break;
+                }
+                watch(&buf[..n]);
+                bytes.extend_from_slice(&buf[..n]);
+            }
+            let status = child.wait().await.unwrap();
+            if self.hang_after {
+                std::future::pending::<()>().await;
+            }
+            if let Some(error) = self.fail_after {
+                return Err(RunnerError::Other(error.into()));
+            }
+            Ok(std::process::Output {
+                status,
+                stdout: bytes,
+                stderr: Vec::new(),
+            })
+        }
+        async fn kill(&self, _name: &str) -> Result<(), RunnerError> {
+            Ok(())
+        }
+    }
+
+    async fn prepare_in_shell(
+        runner: &ShellRunner,
+        prepare: &[&str],
+        within: Duration,
+    ) -> Result<(), Stopped> {
+        let (store, cfg, _) = prepared_repo("prep-shell");
+        let backend = RecordingBackend(std::sync::Arc::new(Recorded::default()));
+        let mut environment = environment_for(&cfg, &store, Some(Path::new("/src/app")));
+        environment.prepare = prepare.iter().map(|step| step.to_string()).collect();
+        run_preparation(
+            &backend,
+            runner,
+            &environment,
+            ("tracon-prep-x", "tracon-prep-cache-x"),
+            "tracon-p-x",
+            tokio::time::Instant::now() + within,
+            &RunToCompletion,
+            "no check was run",
+            Purpose::Check,
+        )
+        .await
+    }
+
+    /// A preparation's steps run in one sandbox, so its trees are sent in
+    /// and taken back once, and its own time bounds that take-back.
+    #[tokio::test]
+    async fn every_step_runs_in_one_sandbox() {
+        let runner = ShellRunner::default();
+        prepare_in_shell(
+            &runner,
+            &["printf 'no newline'", "echo two >&2", "test -n \"$HOME\""],
+            Duration::from_secs(30),
+        )
+        .await
+        .unwrap_or_else(|stopped| panic!("{stopped}"));
+        assert_eq!(*runner.names.lock().unwrap(), vec!["tracon-p-x-p"]);
+        let deadlines = runner.deadlines.lock().unwrap();
+        assert!(deadlines[0].is_some(), "the run carries its deadline");
+    }
+
+    /// The failing step is named, with its own exit status and only what it
+    /// printed; the steps after it never run.
+    #[tokio::test]
+    async fn a_failing_step_is_named_with_its_own_output() {
+        let runner = ShellRunner::default();
+        let stopped = prepare_in_shell(
+            &runner,
+            &[
+                "echo first-step",
+                "echo second-step; echo 'error: it broke' >&2; exit 3",
+                "echo third-step",
+            ],
+            Duration::from_secs(30),
+        )
+        .await
+        .unwrap_err();
+        let Stopped::Unprepared(failure) = stopped else {
+            panic!("a failed step leaves the candidate unprepared");
+        };
+        assert_eq!(
+            failure.command.as_deref(),
+            Some("echo second-step; echo 'error: it broke' >&2; exit 3")
+        );
+        assert_eq!(failure.exit, Some(3));
+        assert!(failure.output.contains("second-step"), "{failure:?}");
+        assert!(failure.output.contains("error: it broke"), "{failure:?}");
+        assert!(!failure.output.contains("first-step"), "{failure:?}");
+        assert!(!failure.output.contains("third-step"), "{failure:?}");
+        assert!(!failure.output.contains("::prepare-step:"), "{failure:?}");
+        assert_eq!(runner.names.lock().unwrap().len(), 1);
+    }
+
+    /// A run that fails once it has started a step names that step; one
+    /// that fails once every step finished says so instead.
+    #[tokio::test]
+    async fn a_run_that_fails_names_how_far_it_got() {
+        let runner = ShellRunner {
+            fail_after: Some("the sandbox is gone"),
+            ..Default::default()
+        };
+        let stopped =
+            prepare_in_shell(&runner, &["true", "false", "true"], Duration::from_secs(30))
+                .await
+                .unwrap_err();
+        let Stopped::Unprepared(failure) = stopped else {
+            panic!("unprepared");
+        };
+        assert_eq!(failure.command.as_deref(), Some("false"));
+        assert!(
+            failure.message.contains("the sandbox is gone"),
+            "{failure:?}"
+        );
+
+        let stopped = prepare_in_shell(&runner, &["true", "true"], Duration::from_secs(30))
+            .await
+            .unwrap_err();
+        let Stopped::Unprepared(failure) = stopped else {
+            panic!("unprepared");
+        };
+        assert_eq!(failure.command, None);
+        assert!(
+            failure.message.starts_with("its steps finished, but"),
+            "{failure:?}"
+        );
+    }
+
+    /// Time that runs out while the trees come back is said to have; time
+    /// that runs out in a step is the preparation's time limit, as before.
+    #[tokio::test]
+    async fn running_out_of_time_says_where() {
+        let runner = ShellRunner {
+            hang_after: true,
+            ..Default::default()
+        };
+        let stopped = prepare_in_shell(&runner, &["true"], Duration::from_millis(500))
+            .await
+            .unwrap_err();
+        let Stopped::Unprepared(failure) = stopped else {
+            panic!("unprepared: {stopped}");
+        };
+        assert!(
+            failure
+                .message
+                .contains("its steps finished, but its trees did not come back"),
+            "{failure:?}"
+        );
+
+        let runner = ShellRunner::default();
+        let stopped = prepare_in_shell(&runner, &["true", "sleep 2"], Duration::from_millis(300))
+            .await
+            .unwrap_err();
+        assert!(matches!(stopped, Stopped::TimedOut), "{stopped}");
     }
 }

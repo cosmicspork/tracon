@@ -980,6 +980,7 @@ async fn run(
                             repo: environment.repo.clone(),
                             ..crate::runner::RunLabels::of(crate::runner::RunKind::Check)
                         },
+                        deadline: None,
                     };
                     let finished = tokio::select! {
                         finished = tokio::time::timeout(timeout, runner.run_capture(cmd)) => finished,
