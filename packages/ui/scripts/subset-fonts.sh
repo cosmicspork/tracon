@@ -9,7 +9,9 @@
 # https://github.com/ryanoasis/nerd-fonts/releases). The whole face is about
 # 1.5 MB a weight as woff2, nearly all of it icon glyphs the interface does not
 # draw, so only these are kept: Latin and Latin-1, punctuation, arrows, maths,
-# box drawing, blocks and shapes, and the powerline glyphs.
+# box drawing, blocks and shapes, and the icons the interface draws (the
+# session transcript's, named in spa/src/lib/icons.ts). Add an icon's
+# codepoint to `icons` before drawing it.
 #
 # Atkinson Hyperlegible Next ships as a variable face already cut to Latin, so
 # its two files are copied as they are.
@@ -21,7 +23,11 @@ out="$(cd "$(dirname "$0")/.." && pwd)/fonts"
 
 keep="U+0020-007E,U+00A0-00FF,U+2010-2027,U+2030-205E,U+20AC,U+2122"
 keep+=",U+2190-21FF,U+2200-22FF,U+2500-259F,U+25A0-25FF,U+2713-2717"
-keep+=",U+E0A0-E0A3,U+E0B0-E0D7"
+# Codicons (cod-*) and one Octicon (oct-hourglass), as spa/src/lib/icons.ts maps them.
+icons="EA64,EA67,EA6B,EA6C,EA6D,EA70,EA71,EA73,EA76,EA79,EA7B,EA7F,EA82,EA84,EA85,EA87"
+icons+=",EAB2,EAB3,EAB4,EAB6,EABC,EAFC,EAFE,EB01,EB29,EB2D,EB34,EB50,EB53,EBA4,EBA5"
+icons+=",EBD5,EC0F,EC10,EC20,EC6F,F4E3"
+keep+=",U+${icons//,/,U+}"
 
 for style in Regular Italic Bold; do
   uvx --from 'fonttools[woff]' pyftsubset \

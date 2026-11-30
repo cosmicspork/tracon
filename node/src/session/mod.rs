@@ -4329,19 +4329,37 @@ impl Manager {
 
     /// Prompt a session, or hold the prompt for it while its turn runs.
     pub async fn prompt(&self, id: &str, text: String) -> Result<Prompted, SessionError> {
+        self.prompt_as(id, text, false).await
+    }
+
+    /// [`Self::prompt`] with words the node wrote itself, not the
+    /// operator's: its `user_prompt` is recorded with `origin: "node"`. A
+    /// session on another node is prompted as the operator would be.
+    pub async fn node_prompt(&self, id: &str, text: String) -> Result<Prompted, SessionError> {
+        self.prompt_as(id, text, true).await
+    }
+
+    async fn prompt_as(
+        &self,
+        id: &str,
+        text: String,
+        node: bool,
+    ) -> Result<Prompted, SessionError> {
         self.ensure_active(id)?;
         self.refuse_turn_while_restarting(id)?;
         let (ack, wait) = oneshot::channel();
-        match self
-            .send(
-                id,
-                Command::Prompt {
-                    text: text.clone(),
-                    ack,
-                },
-            )
-            .await
-        {
+        let command = if node {
+            Command::NodePrompt {
+                text: text.clone(),
+                ack,
+            }
+        } else {
+            Command::Prompt {
+                text: text.clone(),
+                ack,
+            }
+        };
+        match self.send(id, command).await {
             Ok(()) => wait
                 .await
                 .map_err(|_| SessionError::Rejected("session stopped".into()))?
@@ -5447,7 +5465,7 @@ impl Manager {
                             );
                         }
                         let _ = self
-                            .prompt(
+                            .node_prompt(
                                 &row.session_id,
                                 "The provider's limit has reset and the node resumed this \
                                  session. Your last turn was cut off when the provider \

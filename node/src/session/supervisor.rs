@@ -81,6 +81,13 @@ pub enum Command {
         text: String,
         ack: oneshot::Sender<Result<Prompted, String>>,
     },
+    /// A prompt the node wrote itself (a resume after a sign-in or a reset
+    /// limit), taken as the operator's would be but recorded with
+    /// `origin: "node"`, so the transcript never shows it as theirs.
+    NodePrompt {
+        text: String,
+        ack: oneshot::Sender<Result<Prompted, String>>,
+    },
     /// The operator asked the harness to compact its conversation: a turn of
     /// its own, run only while none is.
     Compact {
@@ -730,6 +737,14 @@ impl Supervisor {
                         Some(Command::Prompt { text, ack }) => {
                             let _ = ack.send(self.on_operator_prompt(text).await);
                         }
+                        Some(Command::NodePrompt { text, ack }) => {
+                            // Sent now, `dispatch` takes the origin; queued, it
+                            // must not label whatever prompt comes next.
+                            self.next_prompt_origin = Some("node");
+                            let prompted = self.on_operator_prompt(text).await;
+                            self.next_prompt_origin = None;
+                            let _ = ack.send(prompted);
+                        }
                         Some(Command::Compact { ack }) => {
                             self.turn_relaunches = 0;
                             let _ = ack.send(self.dispatch(Work::Compact, Vec::new()).await);
@@ -1233,7 +1248,11 @@ impl Supervisor {
         }
         if !wake.is_empty() {
             let text = crate::session::waits::prompt(&wake, &open);
-            match self.on_prompt(text).await {
+            // The node's words, not the operator's: the transcript says so.
+            self.next_prompt_origin = Some("node");
+            let prompted = self.on_prompt(text).await;
+            self.next_prompt_origin = None;
+            match prompted {
                 Ok(()) => {
                     self.delivery_error = None;
                     for wait in &wake {

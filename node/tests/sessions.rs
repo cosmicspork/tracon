@@ -4200,6 +4200,32 @@ async fn a_plan_session_that_ends_its_turn_on_a_question_is_held_and_given_the_a
     assert!(prompt.contains("\"text\": \"left is flooded\""), "{prompt}");
     assert!(prompt.contains("Which way?"), "{prompt}");
     assert!(prompt.contains("Nothing else is waiting"), "{prompt}");
+    // Recorded as the node's words, the operator's own prompt as theirs.
+    let prompts: Vec<_> =
+        h.o.store
+            .events_after(&h.o.row.id, 0, 1000)
+            .unwrap()
+            .into_iter()
+            .filter(|e| e.kind == "user_prompt")
+            .collect();
+    let told = prompts
+        .iter()
+        .find(|e| {
+            e.payload["text"]
+                .as_str()
+                .is_some_and(|t| t.contains("Which way?"))
+        })
+        .expect("the decision's prompt is recorded");
+    assert_eq!(told.payload["origin"], "node", "{}", told.payload);
+    let typed = prompts
+        .iter()
+        .find(|e| {
+            e.payload["text"]
+                .as_str()
+                .is_some_and(|t| t.contains("anything else"))
+        })
+        .expect("the operator's prompt is recorded");
+    assert!(typed.payload.get("origin").is_none(), "{}", typed.payload);
 
     // With nothing left open, the turn that took the answer ends the phase.
     let s = h.until(|s| s.state == "closed", "closed").await;
@@ -6085,6 +6111,7 @@ async fn a_session_refused_by_an_expired_sign_in_waits_for_a_new_one() {
             .into_iter()
             .any(|e| {
                 e.kind == "user_prompt"
+                    && e.payload["origin"] == "node"
                     && e.payload["text"]
                         .as_str()
                         .is_some_and(|t| t.contains("A new sign-in to Anthropic"))

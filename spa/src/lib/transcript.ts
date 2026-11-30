@@ -265,17 +265,6 @@ export function runMs(tools: ToolEntry[], now = 0): number | null {
   return start > 0 && end > 0 ? Math.max(0, end - start) : null
 }
 
-/// The failed calls of a run, each with its first error line: what a folded
-/// run shows under its summary, so a failure is never behind a click.
-export function runFailures(tools: ToolEntry[], root?: string | null): { text: string; error: string }[] {
-  return tools
-    .filter((t) => callState(t) === 'failed')
-    .map((t) => {
-      const row = callRow(t, root)
-      return { text: row.text, error: row.error }
-    })
-}
-
 /// How long a call runs before a folded run shows it under its summary. Most
 /// calls land well inside it; showing each of those for the moment it ran
 /// only flashed it on screen and took it away again.
