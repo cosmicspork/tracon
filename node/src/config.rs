@@ -1541,9 +1541,9 @@ impl Auth {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Supervision {
-    /// One canonical shell command per required check, in operator-configured
-    /// order. An empty list is explicit and does not count as verification.
-    pub checks: Vec<String>,
+    /// The default for a `[[repo]]` entry that sets no `timeout_secs`.
+    /// Required checks themselves come only from `[[repo]] checks`: there is
+    /// no node-wide list (`[supervision] checks` is retired).
     pub timeout_secs: u64,
     /// Operator-declared identities of dependency inputs that influence a
     /// check. Altering one deliberately invalidates reuse.
@@ -1555,7 +1555,6 @@ pub struct Supervision {
 impl Default for Supervision {
     fn default() -> Self {
         Self {
-            checks: vec!["just check".into()],
             timeout_secs: 900,
             dependency_inputs: Default::default(),
             max_snapshot_bytes: 512 * 1024 * 1024,
@@ -1955,6 +1954,17 @@ fn retired_selinux_key(text: &str) -> bool {
     })
 }
 
+/// Whether `text` still sets `[supervision] checks`, the node-wide list of
+/// required checks a repository with no `[[repo]] checks` once fell back on.
+fn retired_supervision_checks(text: &str) -> bool {
+    toml::from_str::<toml::Value>(text).is_ok_and(|value| {
+        value
+            .get("supervision")
+            .and_then(|supervision| supervision.get("checks"))
+            .is_some()
+    })
+}
+
 /// The retired keys `text` still sets, as `table.key`.
 fn retired_boundary_keys(text: &str) -> Vec<String> {
     let Ok(value) = toml::from_str::<toml::Value>(text) else {
@@ -2128,8 +2138,8 @@ pub struct Repo {
     /// The steps reach only `egress`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub build: Vec<String>,
-    /// This repository's required checks, in place of `[supervision] checks`.
-    /// An empty list is explicit, as it is there.
+    /// This repository's required checks: the only ones it runs. Absent or
+    /// empty, it runs none, and its reviews say why.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub checks: Option<Vec<String>>,
     /// In place of `[supervision] timeout_secs`, for a repository whose
@@ -4143,6 +4153,14 @@ impl Config {
                 path.display()
             );
         }
+        if retired_supervision_checks(text) {
+            tracing::warn!(
+                "{}: [supervision] checks is retired and ignored; required checks come only \
+                 from each repository's [[repo]] checks, and a repository with none runs none, \
+                 so the line can go",
+                path.display()
+            );
+        }
         if retired_selinux_key(text) {
             tracing::warn!(
                 "{}: [boundary] selinux_label_disable configured the containers image-only \
@@ -4802,6 +4820,20 @@ mod tests {
         assert!(load(podman).is_ok());
     }
 
+    /// #1236: an old `node.toml` that still sets `[supervision] checks`
+    /// loads; the key is named as retired and runs nothing.
+    #[test]
+    fn a_retired_supervision_checks_key_still_loads_and_is_named() {
+        let text = "[supervision]\nchecks = [\"just check\"]\ntimeout_secs = 120\n";
+        assert!(retired_supervision_checks(text));
+        let cfg = Config::from_toml(text, Path::new("node.toml")).unwrap();
+        assert_eq!(cfg.supervision.timeout_secs, 120);
+        assert!(!retired_supervision_checks(
+            "[supervision]\ntimeout_secs = 120\n"
+        ));
+        assert!(!retired_supervision_checks(""));
+    }
+
     /// The keys only the gateway container and harness images read still
     /// load, are named, and are what an upgraded node finds the old gateway
     /// and images by.
@@ -5186,7 +5218,7 @@ mod tests {
         );
         assert_eq!(parsed.mesh.heartbeat_secs, d.mesh.heartbeat_secs);
         assert_eq!(parsed.memory.promote_at, d.memory.promote_at);
-        assert_eq!(parsed.supervision.checks, d.supervision.checks);
+        assert_eq!(parsed.supervision.timeout_secs, d.supervision.timeout_secs);
         assert_eq!(parsed.review.max_diff_lines, d.review.max_diff_lines);
         assert_eq!(parsed.embed.dim, d.embed.dim);
         assert_eq!(parsed.embed.batch, d.embed.batch);

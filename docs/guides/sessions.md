@@ -256,8 +256,11 @@ submits, and waits: the node snapshots the workspace volume itself, runs the
 project's checks against that snapshot in a throwaway container, and refuses a failure
 or an oversized diff before you ever see it. Which checks, and what they run in, is that
 repository's `[[repo]]` entry in `node.toml`: its own commands and the image its recipe
-builds, or the node-wide `[supervision] checks` and the stock base where you
-named none — and a check whose command is not in the image is reported as *not runnable*,
+builds, or the stock base where you named none. Required checks come only from
+the entry: a repository with no entry, or one whose entry names no `checks`, runs
+none, and its review page and `review_status` say why ("No checks: … has no
+`[[repo]]` entry", "… entry names none", or "this work isn't tied to a
+repository") — and a check whose command is not in the image is reported as *not runnable*,
 naming the missing tool and the image it looked in, rather than as a failing check the
 agent is told to fix.
 

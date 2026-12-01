@@ -6220,6 +6220,7 @@ mod tests {
             session_egress: Vec::new(),
             cache_volume: "tracon-cache-base-unused".into(),
             repo: None,
+            no_checks: None,
         }
     }
 

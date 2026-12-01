@@ -80,7 +80,6 @@ const SENSITIVE: &[&str] = &[
     "repo.image",
     "repo.checks",
     "service.command",
-    "supervision.checks",
     "embed.base_url",
     "embed.api_key_file",
     "embed.provider",

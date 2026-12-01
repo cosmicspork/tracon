@@ -15,7 +15,7 @@ export interface RepoForm {
   context: string
   /** One root step per line. */
   build: string
-  /** Off: the node-wide checks. On: `checks`, which may be empty on purpose. */
+  /** On: `checks`, one per line. Off, or on and empty: no required checks run. */
   ownChecks: boolean
   /** One command per line. */
   checks: string

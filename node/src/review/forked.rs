@@ -195,6 +195,7 @@ async fn forked(
         prepared,
         no_room: None,
         elsewhere,
+        no_checks: None,
     };
     // Nothing new is started for work that has been withdrawn.
     if let Some(reason) = cancel.cancelled() {

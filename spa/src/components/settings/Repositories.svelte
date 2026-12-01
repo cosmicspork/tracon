@@ -331,7 +331,7 @@
 
   {#if loaded}
     {#if forms.length === 0 && removing.length === 0}
-      <p class="dim">None. Every repository uses the harness image and node-wide checks.</p>
+      <p class="dim">None. Every repository uses the harness image and runs no required checks.</p>
     {/if}
     {#each forms as form, index (index)}
       {@const built = builds(form.path)}
@@ -395,12 +395,12 @@
 
           <div class="wide sessions">
             <span class="heading">Required checks</span>
-            <label class="opt-check"><input type="checkbox" bind:checked={form.ownChecks} /> This repository has its own</label>
+            <label class="opt-check"><input type="checkbox" bind:checked={form.ownChecks} /> This repository runs required checks</label>
             {#if form.ownChecks}
               <textarea class="grow" bind:value={form.checks} use:autogrow={form.checks} rows="2" spellcheck="false" placeholder="just check" aria-label="Required checks, one per line"></textarea>
               <small>One per line. Empty: no required checks.</small>
             {:else}
-              <small>The node-wide checks run.</small>
+              <small>No checks run: there are no node-wide ones, and its reviews say so.</small>
             {/if}
           </div>
 

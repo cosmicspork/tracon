@@ -17,6 +17,8 @@ export interface ChecksStatus {
   tone: 'ok' | 'bad' | 'running' | 'none'
   /** It opens to the runs list (or what the node said of them). */
   expands: boolean
+  /** Why there are none, when the node recorded why: the badge's title and a line under it. */
+  why?: string
 }
 
 /**
@@ -40,6 +42,8 @@ export function checksStatus(
     if (runs.some((r) => runTone(r) === 'running')) return running('checks running')
     return { label: `checks ✓ ${runs.length}`, tone: 'ok', expands: true }
   }
+  const none = recorded.length === 1 && recorded[0].outcome === 'none' ? recorded[0] : null
+  if (none) return { label: 'no checks', tone: 'none', expands: false, why: none.tail }
   if (recorded.length) {
     if (recorded.some((c) => c.outcome === 'could_not_run')) {
       return { label: 'checks could not run', tone: 'bad', expands: true }

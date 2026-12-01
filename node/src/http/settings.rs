@@ -50,7 +50,6 @@ pub fn config_view(cfg: &Config) -> Value {
             "models": p.models,
         }))).collect::<serde_json::Map<String, Value>>(),
         "supervision": {
-            "checks": cfg.supervision.checks,
             "timeout_secs": cfg.supervision.timeout_secs,
             "dependency_inputs": cfg.supervision.dependency_inputs,
             "max_snapshot_bytes": cfg.supervision.max_snapshot_bytes,
@@ -207,9 +206,6 @@ pub fn apply(cfg: &Config, patch: &Value) -> Result<Patch, String> {
             "supervision" => {
                 for (k, v) in object(value, "supervision")? {
                     match k.as_str() {
-                        "checks" => {
-                            set_list(&cfg.supervision.checks, v, "supervision.checks", &mut out)?
-                        }
                         "timeout_secs" => set_whole(
                             cfg.supervision.timeout_secs,
                             v,
@@ -653,7 +649,6 @@ mod tests {
         let changed = file
             .apply(&json!({
                 "supervision": {
-                    "checks": ["cargo test --locked"],
                     "timeout_secs": 120,
                     "dependency_inputs": { "lockfile": "sha256:abc" },
                     "max_snapshot_bytes": 1048576,
@@ -663,15 +658,10 @@ mod tests {
         assert_eq!(
             changed,
             vec![
-                "supervision.checks",
                 "supervision.dependency_inputs",
                 "supervision.max_snapshot_bytes",
                 "supervision.timeout_secs",
             ]
-        );
-        assert_eq!(
-            file.cfg.supervision.checks,
-            vec!["cargo test --locked".to_string()]
         );
         assert_eq!(
             file.cfg.supervision.dependency_inputs.get("lockfile"),

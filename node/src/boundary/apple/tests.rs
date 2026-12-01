@@ -324,6 +324,7 @@ async fn a_repository_is_prepared_once_and_its_sessions_start_from_the_snapshot(
         session_egress: Vec::new(),
         cache_volume: crate::config::resource_name("cache-e2e"),
         repo: Some("e2e".into()),
+        no_checks: None,
     };
     let secrets = crate::environment::PrepareSecrets::default();
     let warm =

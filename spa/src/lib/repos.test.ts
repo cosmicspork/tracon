@@ -80,7 +80,7 @@ test('a table read back from the node is not an unsaved change', () => {
   expect(JSON.stringify(forms.map(toEntry))).toBe(canonical(fromNode))
 })
 
-test('explicitly no checks is not the same as the node-wide checks', () => {
+test('a form keeps an absent checks key apart from an empty list', () => {
   const inherited = toForm({ path: '/a', prepare: [], egress: [] })
   expect(inherited.ownChecks).toBe(false)
   expect(toEntry(inherited).checks).toBeUndefined()

@@ -100,14 +100,41 @@ pub struct RepoEnvironment {
     /// names it), for what labels the runs made for it. `None` for work tied
     /// to no repository.
     pub repo: Option<String>,
+    /// Why `checks` is empty, when it is: the line a review with no checks
+    /// shows ([`NoChecks::line`]). `None` when there are checks to run.
+    pub no_checks: Option<NoChecks>,
+}
+
+/// Why a repository runs no required checks. There is no node-wide list:
+/// required checks come only from the repository's own `[[repo]] checks`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NoChecks {
+    /// No `[[repo]]` entry matches the repository, named here.
+    NoEntry(String),
+    /// The repository's entry has no `checks` key, or names none.
+    EntryNamesNone(String),
+    /// The work is tied to no repository.
+    NoRepository,
+}
+
+impl NoChecks {
+    /// What a review with no checks says of them, on its page, in
+    /// `review_status` and on its "no checks" badge.
+    pub fn line(&self) -> String {
+        match self {
+            NoChecks::NoEntry(repo) => format!("No checks: {repo} has no [[repo]] entry"),
+            NoChecks::EntryNamesNone(repo) => {
+                format!("No checks: {repo}'s [[repo]] entry names none")
+            }
+            NoChecks::NoRepository => "No checks: this work isn't tied to a repository".into(),
+        }
+    }
 }
 
 /// The environment for `repo`: the first matching `[[repo]]` entry over the
-/// node-wide defaults, or the defaults alone when nothing matches.
-///
-/// The fallback is what the node did before the table existed, so a node with
-/// no entries behaves exactly as it used to — minus the pretence that a
-/// missing tool was the agent's failing check.
+/// node-wide defaults, or the defaults alone when nothing matches. Required
+/// checks are the exception: only an entry names them, so a repository with
+/// no entry runs none.
 ///
 /// An entry that names a Dockerfile resolves to what this node last built from
 /// it (`repo_image`). This only reads: building is `repo_image::ensure_base`,
@@ -131,9 +158,21 @@ pub fn environment_with(
 ) -> RepoEnvironment {
     // `[supervision]` as it applies now; the rest as the node started.
     let live = cfg.live();
-    let checks = match entry.and_then(|entry| entry.checks.as_ref()) {
-        Some(checks) => checks,
-        None => &live.supervision.checks,
+    // Only the repository's own entry names required checks; without one,
+    // or with an entry that names none, nothing runs.
+    let checks: Vec<String> = entry
+        .and_then(|entry| entry.checks.as_ref())
+        .into_iter()
+        .flatten()
+        .map(|command| command.trim())
+        .filter(|command| !command.is_empty())
+        .map(str::to_string)
+        .collect();
+    let no_checks = match (repo, entry) {
+        _ if !checks.is_empty() => None,
+        (None, _) => Some(NoChecks::NoRepository),
+        (Some(repo), None) => Some(NoChecks::NoEntry(repo.display().to_string())),
+        (Some(repo), Some(_)) => Some(NoChecks::EntryNamesNone(repo.display().to_string())),
     };
     let built = || {
         let repo = repo?.to_string_lossy();
@@ -170,12 +209,8 @@ pub fn environment_with(
         _ => (harness_image(cfg), "harness image"),
     };
     RepoEnvironment {
-        checks: checks
-            .iter()
-            .map(|command| command.trim())
-            .filter(|command| !command.is_empty())
-            .map(str::to_string)
-            .collect(),
+        checks,
+        no_checks,
         timeout_secs: entry
             .and_then(|entry| entry.timeout_secs)
             .unwrap_or(live.supervision.timeout_secs)
@@ -1018,13 +1053,13 @@ mod tests {
 
     /// An entry answers for what it names and nothing else: a repository with
     /// no entry, and an entry that leaves a field out, stay on the node-wide
-    /// answer for it.
+    /// answer for it. Checks are the exception: no entry names none, and none
+    /// run, with why said (#1236).
     #[test]
     fn a_repo_entry_overrides_only_what_it_names() {
         let image =
             "localhost/tc@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
         let mut cfg = Config::pod_hosted();
-        cfg.supervision.checks = vec![" just check ".into(), String::new()];
         cfg.supervision.timeout_secs = 900;
         cfg.repo = vec![
             Repo {
@@ -1078,15 +1113,42 @@ mod tests {
         assert_eq!(notes.image, harness_image(&cfg));
         assert_eq!(notes.image_source, "harness image");
         assert!(notes.checks.is_empty());
+        assert_eq!(
+            notes.no_checks.as_ref().map(NoChecks::line).as_deref(),
+            Some("No checks: /clones/github.com/owner/notes's [[repo]] entry names none")
+        );
+        assert_eq!(app.no_checks, None);
         assert_eq!(notes.timeout_secs, 900);
         assert!(notes.prepare.is_empty() && notes.egress.is_empty());
 
-        for unmatched in [Some(Path::new("/src/other")), None] {
+        for (unmatched, why) in [
+            (
+                Some(Path::new("/src/other")),
+                "No checks: /src/other has no [[repo]] entry",
+            ),
+            (None, "No checks: this work isn't tied to a repository"),
+        ] {
             let other = environment_for(&cfg, &store, unmatched);
             assert_eq!(other.image_source, "harness image");
-            assert_eq!(other.checks, ["just check"]);
+            assert!(other.checks.is_empty(), "no node-wide checks");
+            assert_eq!(
+                other.no_checks.as_ref().map(NoChecks::line).as_deref(),
+                Some(why)
+            );
             assert!(other.prepare.is_empty());
         }
+        // An entry with no `checks` key names none too.
+        cfg.repo[1].checks = None;
+        let keyless = environment_for(
+            &cfg,
+            &store,
+            Some(Path::new("/clones/github.com/owner/notes")),
+        );
+        assert!(keyless.checks.is_empty());
+        assert!(matches!(
+            keyless.no_checks,
+            Some(NoChecks::EntryNamesNone(_))
+        ));
 
         // An entry that names a Dockerfile resolves to what the node built
         // from it, and says so while nothing has been built.

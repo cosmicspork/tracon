@@ -73,6 +73,16 @@ describe('the checks item on the status line', () => {
     })
   })
 
+  test('a record that the repository has no checks reads as no checks, saying why', () => {
+    const none = { ...recorded(false, 'none'), tail: "No checks: /src/app's [[repo]] entry names none" }
+    expect(checksStatus([], [none])).toEqual({
+      label: 'no checks',
+      tone: 'none',
+      expands: false,
+      why: "No checks: /src/app's [[repo]] entry names none",
+    })
+  })
+
   test('the runs win over the older record', () => {
     expect(checksStatus([run('passed')], [recorded(false)]).label).toBe('checks ✓ 1')
   })

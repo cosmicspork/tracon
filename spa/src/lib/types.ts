@@ -1135,7 +1135,7 @@ export interface CheckResult {
   /** A failed check's lines that say what failed, read from its whole output. */
   failures?: string
   ms: number
-  /** `could_not_run` when the node could not run the checks at all, `running` while it runs an external candidate's. */
+  /** `could_not_run` when the node could not run the checks at all, `running` while it runs an external candidate's, `none` when the repository has none configured (its `tail` says why). */
   outcome?: string
 }
 
@@ -2262,7 +2262,7 @@ export interface RepoEntry {
   context?: string
   /** Root steps on the stock base, in place of `image` and `dockerfile`. */
   build?: string[]
-  /** Absent: the node-wide checks. Empty: explicitly none. */
+  /** The repository's required checks. Absent or empty: none run. */
   checks?: string[]
   timeout_secs?: number
   prepare: string[]

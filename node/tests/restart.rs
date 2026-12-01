@@ -206,7 +206,7 @@ async fn live_keys_apply_to_the_running_node_without_a_restart() {
             "expected_hash": read["hash"],
             "session": { "budget_tokens": before + 1 },
             "review": { "max_diff_lines": 1234 },
-            "supervision": { "checks": ["just live"] },
+            "supervision": { "timeout_secs": 321 },
         })),
     )
     .await;
@@ -215,16 +215,18 @@ async fn live_keys_apply_to_the_running_node_without_a_restart() {
     let live = n.state.cfg.live();
     assert_eq!(live.session.budget_tokens, before + 1);
     assert_eq!(live.review.max_diff_lines, 1234);
-    assert_eq!(live.supervision.checks, vec!["just live".to_string()]);
+    assert_eq!(live.supervision.timeout_secs, 321);
     // Seen by every part of the node holding the same config.
     assert_eq!(n.state.manager.cfg().live().review.max_diff_lines, 1234);
-    // And what the node resolves a repository's checks with.
+    // And what the node resolves a repository's check timeout with.
     let env = tracon::environment::environment_for(
         n.state.manager.cfg(),
         n.state.store(),
         Some(std::path::Path::new("/nowhere")),
     );
-    assert_eq!(env.checks, vec!["just live".to_string()]);
+    assert_eq!(env.timeout_secs, 321);
+    // No node-wide checks: a repository with no entry runs none.
+    assert!(env.checks.is_empty());
 
     // An edit made by another process (the CLI, an editor) is taken in once
     // two looks see the same version.

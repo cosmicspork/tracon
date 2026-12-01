@@ -222,7 +222,7 @@ const CONFIG = {
     },
     openai: { shape: 'openai', upstream: 'https://api.openai.com/v1', credential: 'openai', login: null, models: [declared('gpt-5', 'GPT-5', 400000, 128000, true, true)] },
   },
-  supervision: { checks: ['just check'], timeout_secs: 900, dependency_inputs: [], max_snapshot_bytes: 52428800 },
+  supervision: { timeout_secs: 900, dependency_inputs: [], max_snapshot_bytes: 52428800 },
   readonly: { hub_url: 'https://hub.example.net', runtime: 'podman', config_path: '/home/op/.config/tracon/node.toml' },
   running: { harness_id: 'claude', harness_version: '2.5.0', node_name: 'laptop' },
 }
