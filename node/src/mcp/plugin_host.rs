@@ -26,15 +26,19 @@
 //!   its title led by the plugin's name.
 //! - `tools/call` calls another plugin's tool as the plugin itself (caller
 //!   kind `plugin`), decided by the signed policy and the callee's
-//!   `[[plugin]]` entry and logged on the channel: never held, so one that
-//!   would be asked is refused.
+//!   `[[plugin]]` entry and logged on the channel. One that would be asked
+//!   is refused, unless the plugin passes `hold`: then it is held for the
+//!   operator as an agent's call is, and once allowed the node runs it as
+//!   the plugin, with the operator's edit; `approval/status` reads the
+//!   outcome and the result, and `approval/withdraw` takes it back. Any
+//!   policy-decided method takes `hold`, and `on_behalf` with it.
 //! - `work/create`, `work/show` and `work/list` reach the channel's work
 //!   ledger: an item the plugin creates names it as its origin, from the
 //!   socket the call came in on, with an opaque `origin_ref` the plugin
 //!   keeps for it. Each is decided by the signed policy under the node's
 //!   tool name (`work_create`, `work_show`, `work_list`), with the plugin's
 //!   name in the arguments policy reads, and logged on the channel as
-//!   `tools/call` is; one that would be asked is refused.
+//!   `tools/call` is, and held for the operator as it is with `hold`.
 //! - `events/subscribe` waits, at most 45 seconds a call, for changes to the
 //!   work items the plugin created on its channel, here or on a peer, past
 //!   a cursor from the node's own feed (`store::plugin_events`). Each event
@@ -51,8 +55,8 @@ use super::{
 use crate::plugin::host::{self, Error, From, FAILED, INVALID_PARAMS, REFUSED};
 use crate::policy::Verdict;
 use crate::store::approvals::{
-    ApprovalRow, CHANGES_REQUESTED, EXPIRED, PENDING, PLUGIN_CARD_TOOL, REJECTED, RUNNING,
-    SUCCEEDED, WITHDRAWN,
+    ApprovalRow, CHANGES_REQUESTED, EXPIRED, FAILED as FAILED_STATE, PENDING, PLUGIN_CARD_TOOL,
+    REJECTED, RUNNING, SUCCEEDED, UNCERTAIN, WITHDRAWN,
 };
 
 /// The formats a card's content is written in, each rendered by the node.
@@ -91,10 +95,10 @@ impl host::Host for Tools {
             "approval/withdraw" => withdraw(access, from, &params).await,
             "notify" => notify(self, access, from, &params).await,
             "tools/call" => call_tool(self, access, from, &params).await,
-            "work/create" => work_create(self, access, from, &params).await,
-            "work/show" => work_show(self, access, from, &params).await,
-            "work/list" => work_list(self, access, from, &params).await,
-            "events/subscribe" => subscribe(self, access, from, &params).await,
+            "work/create" => node_method(self, access, from, work::WORK_CREATE, &params).await,
+            "work/show" => node_method(self, access, from, work::WORK_SHOW, &params).await,
+            "work/list" => node_method(self, access, from, work::WORK_LIST, &params).await,
+            "events/subscribe" => node_method(self, access, from, EVENTS_SUBSCRIBE, &params).await,
             other => Err(Error::new(
                 host::METHOD_NOT_FOUND,
                 format!("the node has no method {other}"),
@@ -312,17 +316,7 @@ async fn request(
     }
     let blocks = content(map.get("content"))?;
     let request_key = string(map, "request_key", WHAT, false)?;
-    if request_key.is_some_and(|k| {
-        k.is_empty()
-            || k.len() > MAX_REQUEST_KEY
-            || !k
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
-    }) {
-        return Err(Error::params(format!(
-            "request_key is up to {MAX_REQUEST_KEY} letters, digits, '.', '-' or '_'"
-        )));
-    }
+    check_request_key(request_key)?;
     let longest = tools.cfg.live().session.approval_expiry_secs.max(1);
     let expires_secs = match map.get("expires_secs") {
         None | Some(Value::Null) => longest,
@@ -401,6 +395,25 @@ fn raised_by(row: &ApprovalRow, from: &From) -> bool {
             .is_ok_and(|args| args["plugin"] == from.plugin.as_str())
 }
 
+/// What `approval/status` says of a card, or of a call held for the
+/// operator (`held`): one allowed is `approved` either way, and a held
+/// call's carries what running it returned, or the error it failed with.
+pub fn view_of(row: &ApprovalRow, held: bool) -> Value {
+    let mut out = view(row);
+    if held && matches!(row.state.as_str(), SUCCEEDED | FAILED_STATE | UNCERTAIN) {
+        out["state"] = json!("approved");
+        out["result"] = match row.state.as_str() {
+            SUCCEEDED => row
+                .result
+                .as_deref()
+                .and_then(|r| serde_json::from_str(r).ok())
+                .unwrap_or(Value::Null),
+            _ => json!({ "error": row.reason }),
+        };
+    }
+    out
+}
+
 /// What `approval/status` says of one card.
 pub fn view(row: &ApprovalRow) -> Value {
     let state = match row.state.as_str() {
@@ -422,19 +435,28 @@ pub fn view(row: &ApprovalRow) -> Value {
     })
 }
 
-/// The card `id`, if `from`'s plugin raised it on its channel.
-fn own_card(access: &SessionAccess, from: &From, id: &str) -> Result<ApprovalRow, Error> {
-    access
-        .store
-        .get_approval(id)
-        .map_err(|e| Error::failed(e.to_string()))?
-        .filter(|row| raised_by(row, from))
-        .ok_or_else(|| {
-            Error::params(format!(
-                "no card {id} raised by plugin {} on {}",
-                from.plugin, from.channel
-            ))
-        })
+/// The card `id`, if `from`'s plugin raised it on its channel, or a call of
+/// its held there for the operator (then `true`).
+fn own_card(access: &SessionAccess, from: &From, id: &str) -> Result<(ApprovalRow, bool), Error> {
+    let failed = |e: crate::store::StoreError| Error::failed(e.to_string());
+    let row = access.store.get_approval(id).map_err(failed)?;
+    let held = |row: &ApprovalRow| -> Result<bool, Error> {
+        Ok(row.channel == from.channel
+            && access
+                .store
+                .approval_held_for(&row.id)
+                .map_err(failed)?
+                .as_deref()
+                == Some(from.plugin.as_str()))
+    };
+    match row {
+        Some(row) if raised_by(&row, from) => Ok((row, false)),
+        Some(row) if held(&row)? => Ok((row, true)),
+        _ => Err(Error::params(format!(
+            "no card {id} raised by plugin {} on {}",
+            from.plugin, from.channel
+        ))),
+    }
 }
 
 /// Take back a card this plugin raised, while it waits: it settles as
@@ -460,7 +482,7 @@ async fn withdraw(access: &SessionAccess, from: &From, params: &Value) -> Result
         .store
         .withdraw_approval(id, reason)
         .map_err(|e| Error::failed(e.to_string()))?;
-    let row = own_card(access, from, id)?;
+    let (row, held) = own_card(access, from, id)?;
     if withdrew {
         let by = format!("plugin:{}", from.plugin);
         access
@@ -468,7 +490,7 @@ async fn withdraw(access: &SessionAccess, from: &From, params: &Value) -> Result
             .approval_answered(&row, WITHDRAWN, Some(&by))
             .await;
     }
-    let mut out = view(&row);
+    let mut out = view_of(&row, held);
     out["withdrew"] = json!(withdrew);
     Ok(out)
 }
@@ -510,9 +532,9 @@ async fn status(access: &SessionAccess, from: &From, params: &Value) -> Result<V
         }
         let decided = rows
             .iter()
-            .any(|a| a.state != PENDING && a.state != RUNNING);
+            .any(|(a, _)| a.state != PENDING && a.state != RUNNING);
         if decided || tokio::time::Instant::now() >= deadline {
-            let views: Vec<Value> = rows.iter().map(view).collect();
+            let views: Vec<Value> = rows.iter().map(|(a, held)| view_of(a, *held)).collect();
             return Ok(if many {
                 json!({ "approvals": views, "still_waiting": !decided })
             } else {
@@ -566,7 +588,8 @@ async fn call_tool(
 ) -> Result<Value, Error> {
     const WHAT: &str = "tools/call";
     let map = object(params, WHAT)?;
-    only(map, &["name", "arguments"], WHAT)?;
+    only(map, &["name", "arguments", "hold", "on_behalf"], WHAT)?;
+    let hold = hold_of(access, from, map, WHAT)?;
     let name = string(map, "name", WHAT, true)?.unwrap_or_default();
     let Some((callee, _)) = name.split_once(super::upstream::SEPARATOR) else {
         return Err(Error::params(format!(
@@ -586,7 +609,7 @@ async fn call_tool(
     };
     let ctx = CallContext::plugin(&from.plugin, &from.channel, access.manager.node_id());
     tools
-        .call_for_operator(&ctx, name, &arguments)
+        .call_for_plugin(&ctx, name, &arguments, hold.as_ref())
         .await
         .map_err(|e| {
             let (code, decision) = match &e {
@@ -613,17 +636,343 @@ async fn call_tool(
         })
 }
 
+/// A `request_key` as a plugin may write one.
+fn check_request_key(key: Option<&str>) -> Result<(), Error> {
+    if key.is_some_and(|k| {
+        k.is_empty()
+            || k.len() > MAX_REQUEST_KEY
+            || !k
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    }) {
+        return Err(Error::params(format!(
+            "request_key is up to {MAX_REQUEST_KEY} letters, digits, '.', '-' or '_'"
+        )));
+    }
+    Ok(())
+}
+
+/// What a policy-decided node method's `hold` (and `on_behalf`) ask: `None`
+/// when the plugin did not opt in, so an asked call is refused as before.
+fn hold_of(
+    access: &SessionAccess,
+    from: &From,
+    map: &Map<String, Value>,
+    what: &str,
+) -> Result<Option<super::Hold>, Error> {
+    let on = map.get("on_behalf").filter(|v| !v.is_null());
+    let hold = match map.get("hold") {
+        None | Some(Value::Null) => {
+            if on.is_some() {
+                return Err(Error::params(format!(
+                    "{what}: on_behalf says whose a held call's card is; pass it with hold"
+                )));
+            }
+            return Ok(None);
+        }
+        Some(Value::Object(hold)) => hold,
+        Some(_) => return Err(Error::params(format!("{what}: hold is an object"))),
+    };
+    let at = format!("{what}: hold");
+    only(hold, &["request_key", "expires_secs"], &at)?;
+    let request_key = string(hold, "request_key", &at, false)?;
+    check_request_key(request_key)?;
+    let expires_secs = match hold.get("expires_secs") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(
+            v.as_u64()
+                .ok_or_else(|| Error::params("expires_secs is a whole number of seconds"))?,
+        ),
+    };
+    let session_id = match on {
+        None => None,
+        Some(context) => on_behalf(access, from, context)?.0,
+    };
+    Ok(Some(super::Hold {
+        session_id,
+        request_key: request_key.map(str::to_string),
+        expires_secs,
+    }))
+}
+
+/// The arguments policy reads for a plugin's node method: its params, and
+/// the plugin's name as `plugin`, so a rule can scope to one plugin.
+pub(super) fn policy_arguments(plugin: &str, args: &Value) -> Value {
+    let mut out = args.clone();
+    if let Some(map) = out.as_object_mut() {
+        map.insert("plugin".into(), json!(plugin));
+    }
+    out
+}
+
+/// The policy name of `events/subscribe`.
+pub const EVENTS_SUBSCRIBE: &str = "events_subscribe";
+
+/// The node methods decided by policy, by the tool name policy reads, with
+/// the method a plugin calls.
+const NODE_METHOD_TOOLS: &[(&str, &str)] = &[
+    (work::WORK_CREATE, "work/create"),
+    (work::WORK_SHOW, "work/show"),
+    (work::WORK_LIST, "work/list"),
+    (EVENTS_SUBSCRIBE, "events/subscribe"),
+];
+
+/// Whether an approval's tool is one of a plugin's node methods, which the
+/// node runs itself once allowed, rather than a tool it dispatches.
+pub(super) fn is_node_method_tool(name: &str) -> bool {
+    NODE_METHOD_TOOLS.iter().any(|(tool, _)| *tool == name)
+}
+
+fn method_of(tool: &str) -> &str {
+    NODE_METHOD_TOOLS
+        .iter()
+        .find(|(t, _)| *t == tool)
+        .map_or(tool, |(_, method)| method)
+}
+
+/// A node method's params, checked: what runs once policy allows it, now or
+/// when the operator allows a held call (with their edit).
+enum NodeCall {
+    Create {
+        title: String,
+        body: String,
+        priority: Option<i64>,
+        project: Option<String>,
+        origin_ref: Option<String>,
+    },
+    Show(Value),
+    List(Value),
+    Subscribe {
+        cursor: Option<String>,
+        wait: u64,
+    },
+}
+
+/// Check `args` (a node method's params, without `hold` and `on_behalf`)
+/// for the method policy names `tool`.
+fn parse(tools: &Tools, tool: &str, args: &Value) -> Result<NodeCall, Error> {
+    let what = method_of(tool);
+    let map = object(args, what)?;
+    match tool {
+        work::WORK_CREATE => {
+            if map.contains_key("origin_plugin") {
+                return Err(Error::params(
+                    "work/create: origin_plugin is set by the node, from the socket the call \
+                     came in on",
+                ));
+            }
+            only(
+                map,
+                &["title", "body", "priority", "project", "origin_ref"],
+                what,
+            )?;
+            let title = string(map, "title", what, true)?
+                .unwrap_or_default()
+                .trim()
+                .to_string();
+            if title.is_empty() {
+                return Err(Error::params("work/create: title is required"));
+            }
+            let body = string(map, "body", what, false)?
+                .unwrap_or_default()
+                .to_string();
+            let origin_ref = string(map, "origin_ref", what, false)?.map(str::to_string);
+            if origin_ref
+                .as_ref()
+                .is_some_and(|r| r.len() > MAX_ORIGIN_REF)
+            {
+                return Err(Error::params(format!(
+                    "work/create: origin_ref is at most {MAX_ORIGIN_REF} bytes"
+                )));
+            }
+            let project = string(map, "project", what, false)?
+                .map(str::trim)
+                .filter(|p| !p.is_empty())
+                .map(str::to_string);
+            let priority = match map.get("priority") {
+                None | Some(Value::Null) => None,
+                Some(v @ (Value::String(_) | Value::Number(_))) => {
+                    work::plugin_priority(&tools.cfg, v)
+                        .map_err(|e| Error::params(format!("work/create: {e}")))?
+                }
+                Some(_) => {
+                    return Err(Error::params(
+                        "work/create: priority is a level's name or a number",
+                    ))
+                }
+            };
+            Ok(NodeCall::Create {
+                title,
+                body,
+                priority,
+                project,
+                origin_ref,
+            })
+        }
+        work::WORK_SHOW => {
+            only(map, &["id"], what)?;
+            let id = string(map, "id", what, true)?.unwrap_or_default().trim();
+            if id.is_empty() {
+                return Err(Error::params("work/show: id is required"));
+            }
+            Ok(NodeCall::Show(json!({ "id": id })))
+        }
+        work::WORK_LIST => {
+            only(map, &["project", "state", "query", "limit", "origin"], what)?;
+            for key in ["project", "state", "query", "origin"] {
+                string(map, key, what, false)?;
+            }
+            if map
+                .get("limit")
+                .is_some_and(|v| !v.is_null() && v.as_u64().is_none())
+            {
+                return Err(Error::params("work/list: limit is a whole number"));
+            }
+            if let Some(origin) = string(map, "origin", what, false)? {
+                if origin != "self" {
+                    return Err(Error::params(format!(
+                        "work/list: origin {origin:?} is not \"self\""
+                    )));
+                }
+            }
+            Ok(NodeCall::List(args.clone()))
+        }
+        EVENTS_SUBSCRIBE => {
+            only(map, &["topics", "cursor", "wait_secs"], what)?;
+            let topics: Vec<&str> = map
+                .get("topics")
+                .and_then(Value::as_array)
+                .and_then(|t| t.iter().map(Value::as_str).collect::<Option<_>>())
+                .ok_or_else(|| Error::params("events/subscribe: topics is a list of topics"))?;
+            if topics.is_empty() {
+                return Err(Error::params("events/subscribe: topics names none"));
+            }
+            if let Some(other) = topics.iter().find(|t| !TOPICS.contains(t)) {
+                return Err(Error::params(format!(
+                    "events/subscribe: no topic {other:?} (the node serves {})",
+                    TOPICS.join(", ")
+                )));
+            }
+            let cursor = string(map, "cursor", what, false)?.map(str::to_string);
+            let wait = match map.get("wait_secs") {
+                None | Some(Value::Null) => MAX_WAIT_SECS,
+                Some(v) => v
+                    .as_u64()
+                    .ok_or_else(|| Error::params("wait_secs is a whole number of seconds"))?
+                    .min(MAX_WAIT_SECS),
+            };
+            Ok(NodeCall::Subscribe { cursor, wait })
+        }
+        other => Err(Error::new(
+            host::METHOD_NOT_FOUND,
+            format!("the node has no method {other}"),
+        )),
+    }
+}
+
+/// Run a node method policy allowed, as `plugin` on `ctx`'s channel.
+async fn run(
+    tools: &Tools,
+    access: &SessionAccess,
+    ctx: &CallContext,
+    plugin: &str,
+    call: NodeCall,
+) -> Result<Value, Error> {
+    match call {
+        NodeCall::Create {
+            title,
+            body,
+            priority,
+            project,
+            origin_ref,
+        } => {
+            let project_id = match project {
+                Some(p) => Some(
+                    work::plugin_project(&access.store, &ctx.channel, &p)
+                        .map_err(|e| Error::params(format!("work/create: project: {e}")))?,
+                ),
+                None => None,
+            };
+            work::create_for_plugin(
+                &tools.cfg,
+                access,
+                ctx,
+                plugin,
+                work::PluginWork {
+                    title,
+                    body,
+                    priority,
+                    project_id,
+                    origin_ref,
+                },
+            )
+            .await
+            .map_err(Error::failed)
+        }
+        NodeCall::Show(args) => work::call(&tools.cfg, access, ctx, work::WORK_SHOW, &args)
+            .await
+            .map_err(|e| Error::params(format!("work/show: {e}"))),
+        NodeCall::List(args) => work::call(&tools.cfg, access, ctx, work::WORK_LIST, &args)
+            .await
+            .map_err(|e| Error::params(format!("work/list: {e}"))),
+        NodeCall::Subscribe { cursor, wait } => {
+            subscribe(tools, access, ctx, plugin, cursor.as_deref(), wait).await
+        }
+    }
+}
+
+/// Run a plugin's node method the operator allowed after it was held, with
+/// the arguments as they allowed them.
+pub(super) async fn run_held(
+    tools: &Tools,
+    access: &SessionAccess,
+    ctx: &CallContext,
+    plugin: &str,
+    tool: &str,
+    args: &Value,
+) -> Result<Value, String> {
+    let call = parse(tools, tool, args).map_err(|e| e.message)?;
+    run(tools, access, ctx, plugin, call)
+        .await
+        .map_err(|e| e.message)
+}
+
+/// A policy-decided node method `from` calls as the tool `tool`.
+async fn node_method(
+    tools: &Tools,
+    access: &SessionAccess,
+    from: &From,
+    tool: &str,
+    params: &Value,
+) -> Result<Value, Error> {
+    let what = method_of(tool);
+    let map = object(params, what)?;
+    let hold = hold_of(access, from, map, what)?;
+    let mut args = params.clone();
+    if let Some(map) = args.as_object_mut() {
+        map.remove("hold");
+        map.remove("on_behalf");
+    }
+    let call = parse(tools, tool, &args)?;
+    gated(tools, access, from, tool, &args, hold, |ctx| async move {
+        run(tools, access, &ctx, &from.plugin, call).await
+    })
+    .await
+}
+
 /// A node method `from` calls, decided by the signed policy as the node's
 /// tool `name` with `args` (and the plugin's name, under `plugin`, so a rule
 /// can scope to one plugin) and logged on the channel under the plugin's
 /// lane, as its `tools/call` is: run when allowed, refused with
-/// `data.decision` when denied or asked.
+/// `data.decision` when denied, and when asked refused too, or held for the
+/// operator when the plugin passed `hold`.
 async fn gated<F, Fut>(
     tools: &Tools,
     access: &SessionAccess,
     from: &From,
     name: &str,
     args: &Value,
+    hold: Option<super::Hold>,
     run: F,
 ) -> Result<Value, Error>
 where
@@ -641,11 +990,7 @@ where
         None,
         json!({ "title": super::summarize(name, args), "kind": super::TOOL_KIND }),
     );
-    let mut policy_args = args.clone();
-    if let Some(map) = policy_args.as_object_mut() {
-        map.insert("plugin".into(), json!(from.plugin));
-    }
-    let decision = tools.decide(&ctx, name, &policy_args);
+    let decision = tools.decide(&ctx, name, &policy_arguments(&from.plugin, args));
     let decided_by = tools.decided_by(&decision);
     let refused = |decision: &str, message: String| {
         let mut error = Error::new(REFUSED, message);
@@ -673,25 +1018,47 @@ where
             };
             (gate, Err(refused("denied", super::refusal(decision))))
         }
-        Verdict::Ask => {
-            let why = decision
-                .reason
-                .as_deref()
-                .map(|r| format!(" ({r})"))
-                .unwrap_or_default();
-            let message = format!(
-                "{name} would be put to the operator{why}, and a call from plugin {} is never \
-                 held: allow it with a policy bundle rule",
-                from.plugin
-            );
-            let gate = audit::Gate {
-                decided_by,
-                rule: decision.rule_id.clone(),
-                reason: Some(message.clone()),
-                ..Default::default()
-            };
-            (gate, Err(refused("asked", message)))
-        }
+        Verdict::Ask => match hold {
+            Some(hold) => match tools
+                .request_approval_as(&ctx, name, args, Some(&hold))
+                .await
+            {
+                Ok((row, new)) => {
+                    let gate = audit::Gate {
+                        decision: audit::ASKED,
+                        decided_by,
+                        rule: decision.rule_id.clone(),
+                        reason: decision.reason.clone(),
+                        approval_id: Some(row.id.clone()),
+                    };
+                    (
+                        gate,
+                        Ok(json!({ "approval_id": row.id, "state": "pending", "new": new })),
+                    )
+                }
+                Err(e) => (audit::Gate::default(), Err(Error::failed(e))),
+            },
+            None => {
+                let why = decision
+                    .reason
+                    .as_deref()
+                    .map(|r| format!(" ({r})"))
+                    .unwrap_or_default();
+                let message = format!(
+                    "{name} would be put to the operator{why}, and a call from plugin {} is \
+                     not held without `hold`: pass hold to have it held for the operator, or \
+                     allow it with a policy bundle rule",
+                    from.plugin
+                );
+                let gate = audit::Gate {
+                    decided_by,
+                    rule: decision.rule_id.clone(),
+                    reason: Some(message.clone()),
+                    ..Default::default()
+                };
+                (gate, Err(refused("asked", message)))
+            }
+        },
     };
     let outcome = result
         .as_ref()
@@ -704,161 +1071,6 @@ where
         audit::record(name, args, &gate, &outcome),
     );
     result
-}
-
-async fn work_create(
-    tools: &Tools,
-    access: &SessionAccess,
-    from: &From,
-    params: &Value,
-) -> Result<Value, Error> {
-    const WHAT: &str = "work/create";
-    let map = object(params, WHAT)?;
-    if map.contains_key("origin_plugin") {
-        return Err(Error::params(
-            "work/create: origin_plugin is set by the node, from the socket the call came in on",
-        ));
-    }
-    only(
-        map,
-        &["title", "body", "priority", "project", "origin_ref"],
-        WHAT,
-    )?;
-    let title = string(map, "title", WHAT, true)?
-        .unwrap_or_default()
-        .trim()
-        .to_string();
-    if title.is_empty() {
-        return Err(Error::params("work/create: title is required"));
-    }
-    let body = string(map, "body", WHAT, false)?
-        .unwrap_or_default()
-        .to_string();
-    let origin_ref = string(map, "origin_ref", WHAT, false)?.map(str::to_string);
-    if origin_ref
-        .as_ref()
-        .is_some_and(|r| r.len() > MAX_ORIGIN_REF)
-    {
-        return Err(Error::params(format!(
-            "work/create: origin_ref is at most {MAX_ORIGIN_REF} bytes"
-        )));
-    }
-    let project = string(map, "project", WHAT, false)?
-        .map(str::trim)
-        .filter(|p| !p.is_empty())
-        .map(str::to_string);
-    let priority = match map.get("priority") {
-        None | Some(Value::Null) => None,
-        Some(v @ (Value::String(_) | Value::Number(_))) => work::plugin_priority(&tools.cfg, v)
-            .map_err(|e| Error::params(format!("work/create: {e}")))?,
-        Some(_) => {
-            return Err(Error::params(
-                "work/create: priority is a level's name or a number",
-            ))
-        }
-    };
-    gated(
-        tools,
-        access,
-        from,
-        work::WORK_CREATE,
-        params,
-        |ctx| async move {
-            let project_id = match project {
-                Some(p) => Some(
-                    work::plugin_project(&access.store, &ctx.channel, &p)
-                        .map_err(|e| Error::params(format!("work/create: project: {e}")))?,
-                ),
-                None => None,
-            };
-            work::create_for_plugin(
-                &tools.cfg,
-                access,
-                &ctx,
-                &from.plugin,
-                work::PluginWork {
-                    title,
-                    body,
-                    priority,
-                    project_id,
-                    origin_ref,
-                },
-            )
-            .await
-            .map_err(Error::failed)
-        },
-    )
-    .await
-}
-
-async fn work_show(
-    tools: &Tools,
-    access: &SessionAccess,
-    from: &From,
-    params: &Value,
-) -> Result<Value, Error> {
-    const WHAT: &str = "work/show";
-    let map = object(params, WHAT)?;
-    only(map, &["id"], WHAT)?;
-    let id = string(map, "id", WHAT, true)?.unwrap_or_default().trim();
-    if id.is_empty() {
-        return Err(Error::params("work/show: id is required"));
-    }
-    let args = json!({ "id": id });
-    let shown = args.clone();
-    gated(
-        tools,
-        access,
-        from,
-        work::WORK_SHOW,
-        &args,
-        |ctx| async move {
-            work::call(&tools.cfg, access, &ctx, work::WORK_SHOW, &shown)
-                .await
-                .map_err(|e| Error::params(format!("work/show: {e}")))
-        },
-    )
-    .await
-}
-
-async fn work_list(
-    tools: &Tools,
-    access: &SessionAccess,
-    from: &From,
-    params: &Value,
-) -> Result<Value, Error> {
-    const WHAT: &str = "work/list";
-    let map = object(params, WHAT)?;
-    only(map, &["project", "state", "query", "limit", "origin"], WHAT)?;
-    for key in ["project", "state", "query", "origin"] {
-        string(map, key, WHAT, false)?;
-    }
-    if map
-        .get("limit")
-        .is_some_and(|v| !v.is_null() && v.as_u64().is_none())
-    {
-        return Err(Error::params("work/list: limit is a whole number"));
-    }
-    if let Some(origin) = string(map, "origin", WHAT, false)? {
-        if origin != "self" {
-            return Err(Error::params(format!(
-                "work/list: origin {origin:?} is not \"self\""
-            )));
-        }
-    }
-    gated(
-        tools,
-        access,
-        from,
-        work::WORK_LIST,
-        params,
-        |ctx| async move {
-            work::call(&tools.cfg, access, &ctx, work::WORK_LIST, params)
-                .await
-                .map_err(|e| Error::params(format!("work/list: {e}")))
-        },
-    )
-    .await
 }
 
 /// The topics `events/subscribe` serves.
@@ -902,95 +1114,64 @@ fn read_cursor(access: &SessionAccess, cursor: Option<&str>) -> Result<i64, Erro
     Ok(seq)
 }
 
+/// `events/subscribe`, once policy allowed it: wait up to `wait` seconds
+/// for changes to `plugin`'s items on the channel after `cursor`.
 async fn subscribe(
     tools: &Tools,
     access: &SessionAccess,
-    from: &From,
-    params: &Value,
+    ctx: &CallContext,
+    plugin: &str,
+    cursor: Option<&str>,
+    wait: u64,
 ) -> Result<Value, Error> {
-    const WHAT: &str = "events/subscribe";
-    let map = object(params, WHAT)?;
-    only(map, &["topics", "cursor", "wait_secs"], WHAT)?;
-    let topics: Vec<&str> = map
-        .get("topics")
-        .and_then(Value::as_array)
-        .and_then(|t| t.iter().map(Value::as_str).collect::<Option<_>>())
-        .ok_or_else(|| Error::params("events/subscribe: topics is a list of topics"))?;
-    if topics.is_empty() {
-        return Err(Error::params("events/subscribe: topics names none"));
-    }
-    if let Some(other) = topics.iter().find(|t| !TOPICS.contains(t)) {
-        return Err(Error::params(format!(
-            "events/subscribe: no topic {other:?} (the node serves {})",
-            TOPICS.join(", ")
-        )));
-    }
-    let cursor = string(map, "cursor", WHAT, false)?.map(str::to_string);
-    let wait = match map.get("wait_secs") {
-        None | Some(Value::Null) => MAX_WAIT_SECS,
-        Some(v) => v
-            .as_u64()
-            .ok_or_else(|| Error::params("wait_secs is a whole number of seconds"))?
-            .min(MAX_WAIT_SECS),
-    };
-    gated(
-        tools,
-        access,
-        from,
-        "events_subscribe",
-        params,
-        |ctx| async move {
-            // Listening before the first read, so a change between the
-            // read and the wait still wakes it.
-            let mut changes = access.manager.bus().subscribe();
-            let mut after = read_cursor(access, cursor.as_deref())?;
-            let tag = cursor_tag(access.manager.node_id()).to_string();
-            let deadline = tokio::time::Instant::now() + Duration::from_secs(wait);
-            loop {
-                let rows = access
-                    .store
-                    .plugin_work_events_after(&ctx.channel, &from.plugin, after, MAX_EVENTS)
-                    .map_err(|e| Error::failed(e.to_string()))?;
-                if let Some(last) = rows.last() {
-                    after = last.seq;
-                    let events = work_events(tools, access, &ctx, &rows).await;
-                    return Ok(json!({
-                        "events": events,
-                        "cursor": format!("{tag}.{after}"),
-                        "still_waiting": false,
-                    }));
-                }
-                let now = tokio::time::Instant::now();
-                if now >= deadline {
-                    return Ok(json!({
-                        "events": [],
-                        "cursor": format!("{tag}.{after}"),
-                        "still_waiting": true,
-                    }));
-                }
-                // Woken by a change on the channel, or after a second at
-                // most: a session taking an item publishes no change.
-                let tick = (now + Duration::from_secs(1)).min(deadline);
-                tokio::select! {
-                    _ = tokio::time::sleep_until(tick) => {}
-                    _ = async {
-                        loop {
-                            match changes.recv().await {
-                                Ok(crate::stream::Frame::Changes { channel, .. })
-                                    if channel == ctx.channel => break,
-                                Ok(_) => {}
-                                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => break,
-                                Err(tokio::sync::broadcast::error::RecvError::Closed) => {
-                                    std::future::pending::<()>().await
-                                }
-                            }
+    // Listening before the first read, so a change between the read and
+    // the wait still wakes it.
+    let mut changes = access.manager.bus().subscribe();
+    let mut after = read_cursor(access, cursor)?;
+    let tag = cursor_tag(access.manager.node_id()).to_string();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(wait);
+    loop {
+        let rows = access
+            .store
+            .plugin_work_events_after(&ctx.channel, plugin, after, MAX_EVENTS)
+            .map_err(|e| Error::failed(e.to_string()))?;
+        if let Some(last) = rows.last() {
+            after = last.seq;
+            let events = work_events(tools, access, ctx, &rows).await;
+            return Ok(json!({
+                "events": events,
+                "cursor": format!("{tag}.{after}"),
+                "still_waiting": false,
+            }));
+        }
+        let now = tokio::time::Instant::now();
+        if now >= deadline {
+            return Ok(json!({
+                "events": [],
+                "cursor": format!("{tag}.{after}"),
+                "still_waiting": true,
+            }));
+        }
+        // Woken by a change on the channel, or after a second at most: a
+        // session taking an item publishes no change.
+        let tick = (now + Duration::from_secs(1)).min(deadline);
+        tokio::select! {
+            _ = tokio::time::sleep_until(tick) => {}
+            _ = async {
+                loop {
+                    match changes.recv().await {
+                        Ok(crate::stream::Frame::Changes { channel, .. })
+                            if channel == ctx.channel => break,
+                        Ok(_) => {}
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => break,
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                            std::future::pending::<()>().await
                         }
-                    } => {}
+                    }
                 }
-            }
-        },
-    )
-    .await
+            } => {}
+        }
+    }
 }
 
 /// The feed's rows as events: one per item, in the order of its last

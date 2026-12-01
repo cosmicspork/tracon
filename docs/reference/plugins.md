@@ -665,8 +665,9 @@ harness through the external door (`harness: "external"`). An `operator` call is
 request from the plugin's own page (tool `tracon/ui`), which the operator opened: it is
 decided by policy and the `[[plugin]]` entry as a call to `<plugin>__ui`, never held for
 approval, and runs unless one of them denies `ui`. A `plugin` call came from another
-plugin's `tools/call`, decided by policy and the callee's entry but never held: one that
-would be asked is refused instead. A plugin that ignores the context
+plugin's `tools/call`, decided by policy and the callee's entry: one that would be asked
+is refused, unless the calling plugin asked for it to be held, in which case it runs only
+once the operator allows it, with `approval_id` set. A plugin that ignores the context
 still runs; a plugin that records authors, or that gates writes on an approval, must
 verify it.
 
@@ -1043,7 +1044,7 @@ The operator can allow the card, reject it, or ask for changes. They can't edit 
 
 You can also pass `approval_ids` with a list of ids.
 
-It only covers cards your plugin raised on this channel. It waits up to `wait_secs` seconds (at most 45, which is also the default) for a decision, as an agent's status call does.
+It only covers cards your plugin raised on this channel, and calls of yours held for the operator there (see [Holding an asked call](#holding-an-asked-call)). It waits up to `wait_secs` seconds (at most 45, which is also the default) for a decision, as an agent's status call does.
 
 **Returns** `{ approval_id, state, notes, reason, decided_ms }`. `state` is one of:
 
@@ -1056,6 +1057,8 @@ It only covers cards your plugin raised on this channel. It waits up to `wait_se
 
 `finished_ms` is when it expired or was withdrawn, or when an allowed or refused card was settled.
 
+For a held call, `approved` also carries `result`: what running the call returned (the tool's MCP result, or the node method's return value), or `{ "error": "…" }` when it failed. The node ran it already: don't send it again.
+
 With `approval_ids`, it returns `{ approvals: [...], still_waiting }` and comes back as soon as any card is decided.
 
 Keep the ids of the cards you are waiting on in your data directory, so you can ask again after a restart.
@@ -1066,7 +1069,7 @@ Keep the ids of the cards you are waiting on in your data directory, so you can 
 { "approval_id": "…", "reason": "Accepted in hoja's page." }
 ```
 
-Takes back a card your plugin raised on this channel while it is still waiting, once it is moot. The usual case: the person decided the same request in your plugin's own page.
+Takes back a card your plugin raised on this channel, or a call of yours held there, while it is still waiting, once it is moot. The usual case: the person decided the same request in your plugin's own page.
 
 **Params**
 
@@ -1096,7 +1099,7 @@ Calls another plugin's tool as your plugin.
 - The callee's caller context has `caller.kind = "plugin"` and `caller.plugin = "<your name>"`.
 - The signed policy and the callee's `[[plugin]]` entry decide the call, as they do for the operator API's calls.
 - The call is logged on the channel's external log under `plugin:<your name>`.
-- It is never held for the operator. A call that would be asked is refused with `data.decision = "asked"`. If you need the operator's say, raise a card yourself.
+- A call that would be asked is refused with `data.decision = "asked"`, unless you pass `hold`: see [Holding an asked call](#holding-an-asked-call).
 - Calling your own tools through the node is refused.
 - A tool of a plugin that is not installed, or one its manifest does not declare, is
   refused before policy with `-32602` and `no tool named <name> on channel <channel>;
@@ -1202,9 +1205,43 @@ The arguments a rule reads are your params plus `plugin`, your plugin's name, so
 rule can be scoped to one plugin with `args = { plugin = ["workboard"] }`. The shipped
 working agreements allow all four (`work_create`, `work_show` and `work_list` from bundle
 v30, `events_subscribe` from v31), so a plugin that declares them needs no policy change. A denied call is refused with `-32003` and `data.decision = "denied"`. A
-call that would be asked is refused with `data.decision = "asked"`: it is never held for
-the operator. Each call is logged on the channel's external log under `plugin:<your name>`.
+call that would be asked is refused with `data.decision = "asked"`, unless you pass `hold`. Each call is logged on the channel's external log under `plugin:<your name>`.
 Policy decides only the methods your manifest names; the rest get `-32601`.
+
+### Holding an asked call
+
+By default, a call through the node that policy would ask the operator about is refused
+with `data.decision = "asked"`. To have it put to the operator instead, the way an agent's
+asked call is, pass `hold` with any policy-decided method (`tools/call`, `work/create`,
+`work/show`, `work/list`, `events/subscribe`):
+
+```json
+{ "name": "jira-review__transition",
+  "arguments": { "key": "DEV-1234", "to": "Done", "operation_id": "dev-1234-done" },
+  "hold": { "request_key": "dev-1234-done", "expires_secs": 3600 },
+  "on_behalf": { "...": "the _meta.tracon of the call you are serving, optional" } }
+```
+
+- Without `hold`, nothing changes.
+- With `hold`, an asked call returns `{ "approval_id", "state": "pending", "new" }` at once,
+  having run nothing. A call policy allows runs as usual, and one it denies is refused:
+  `hold` never turns a denial into a card. A grant naming the exact call allows it with no
+  card.
+- `hold.request_key` and `hold.expires_secs` work as they do on
+  [`approval/request`](#approvalrequest): the same key while the card waits returns the
+  same card (`new: false`; without a key, the same call does), and the expiry can shorten
+  the wait but not lengthen it. `on_behalf`, checked as it is there, makes the card that
+  agent's session's as well. It is refused without `hold`.
+- The card is the one an agent's call gets: the callee's preview (`tracon/preview`), the
+  operator's argument editing, and a grant target. It names your plugin as the requester.
+- When the operator allows it, the node runs the call itself, with their edited arguments,
+  against the preview they saw, and with the callee's context saying `caller.kind =
+  "plugin"`. Don't send the call again: read the outcome with
+  [`approval/status`](#approvalstatus), whose `approved` carries `result`. Keep the
+  `approval_id` in your data directory; it still reads after a restart.
+- Rejected and changes-requested calls read as they do for your cards, and nothing ran.
+  [`approval/withdraw`](#approvalwithdraw) takes back a held call while it waits.
+- You can't approve, edit or decide a card yourself, through any method.
 
 ## Plugin pages
 

@@ -41,7 +41,7 @@ pub const INVALID_PARAMS: i64 = -32602;
 /// The token is not this instance's.
 pub const UNAUTHORIZED: i64 = -32001;
 /// The node refused: by policy, by the operator's entry, or because the
-/// call would be asked and a plugin's call is never held.
+/// call would be asked and the plugin did not ask for it to be held.
 pub const REFUSED: i64 = -32003;
 /// The node could not do it: a plugin it called failed, a store error.
 pub const FAILED: i64 = -32000;
