@@ -3195,6 +3195,20 @@ impl Manager {
         }
     }
 
+    /// Why a review's checks may not run on this node's own runtime
+    /// (`placing::checks_unsuitable`), if they may not.
+    pub fn checks_unsuitable_here(
+        &self,
+        channel: &str,
+        origin: Option<&std::path::Path>,
+    ) -> Option<String> {
+        let resolved = placing::resolve(&self.cfg, channel, origin);
+        let kind = crate::provider::ProviderKind::of_backend(self.backend.kind())?;
+        let node = self.store.get_node(&self.node_id).ok().flatten();
+        let here = placing::checks_candidate(kind, placing::node_health(node.as_ref()), None);
+        placing::checks_unsuitable(&here, &resolved)
+    }
+
     /// Prepare a starting session's workspace (`prepare_session_workspace`)
     /// and record how it went. `None` when the entry prepares nothing.
     #[allow(clippy::too_many_arguments)]
