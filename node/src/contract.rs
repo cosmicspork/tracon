@@ -207,6 +207,14 @@ pub const OMITTED_TABLES: &[(&str, &str)] = &[
     ),
     ("memory_fts", "the full-text index: derived from memories"),
     ("plugin", "installed plugin builds: programs, not records"),
+    (
+        "plugin_work_event",
+        "the feed plugins follow: derived from work items, its cursors node-local",
+    ),
+    (
+        "plugin_work_event_pruned",
+        "the feed plugins follow: how far it was pruned",
+    ),
 ];
 
 /// Columns left out of tables that are otherwise exported.

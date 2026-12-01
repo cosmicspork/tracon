@@ -268,14 +268,14 @@ since it is served under `/t/<token>/`.
 ### A plugin calling the node
 
 A plugin can call the node back, as itself, for what it cannot do alone: put a card in
-front of you, push you a notification, use another plugin's tool, or create and read work
-items on its channel's ledger. It names the
+front of you, push you a notification, use another plugin's tool, or create, read and follow
+work items on its channel's ledger. It names the
 methods it calls in its manifest, and the install card lists them under **Calls the
 node**:
 
 ```toml
 node_methods = ["approval/request", "approval/status", "approval/withdraw", "notify", "tools/call",
-                "work/create", "work/show", "work/list"]
+                "work/create", "work/show", "work/list", "events/subscribe"]
 ```
 
 A plugin that names any is started with `--node-socket <path>` as well: a socket the node
@@ -336,6 +336,15 @@ or a `work/*` call),
   `work_show` and `work_list`, with the plugin's name as the `plugin` argument, logged
   like `tools/call`, and never held. The shipped working agreements (from bundle v30)
   allow them.
+- **`events/subscribe`** takes `topics` (`["work"]`), a `cursor` (`null` to start from
+  now) and `wait_secs` (at most 45), and returns as soon as an item the plugin created
+  on its channel changes, here or on a peer: when it is created, edited, taken by a
+  session, planned, published, merged, closed or deleted. Each event carries the whole
+  item as `work/show` renders it, and changes to one item since the cursor come as one.
+  The cursor is the node's own and survives restarts for a week; an older one, or one
+  from another node, is refused with `data.reason = "cursor_expired"`, and the plugin
+  resyncs with `work/list { origin: "self" }`. Decided by policy as `events_subscribe`,
+  which the shipped working agreements allow from bundle v31.
 
 ### SQL
 

@@ -48,6 +48,10 @@ pub const NODE_METHODS: &[(&str, &str)] = &[
         "work/list",
         "lists the work items on its channel, under policy",
     ),
+    (
+        "events/subscribe",
+        "follows changes to the work items it created, under policy",
+    ),
 ];
 
 /// Formats the node renders itself, which no plugin may own.

@@ -935,8 +935,8 @@ mod tests {
         assert_eq!(
             (policy().version, sha.as_str()),
             (
-                30,
-                "00d4de19d6d8eaa77920725724d6279c1786a17b35ac2a57e981f92e832be417"
+                31,
+                "81899834ade39f7cf12be2bdc303538025f2d6e72466049609eae93b733b8f2b"
             ),
             "working-agreements.toml changed: raise its version and pin the new hash"
         );

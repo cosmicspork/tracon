@@ -35,6 +35,11 @@
 //!   tool name (`work_create`, `work_show`, `work_list`), with the plugin's
 //!   name in the arguments policy reads, and logged on the channel as
 //!   `tools/call` is; one that would be asked is refused.
+//! - `events/subscribe` waits, at most 45 seconds a call, for changes to the
+//!   work items the plugin created on its channel, here or on a peer, past
+//!   a cursor from the node's own feed (`store::plugin_events`). Each event
+//!   carries the item as `work/show` renders it. Decided by policy as
+//!   `events_subscribe`, like the `work/*` methods.
 
 use std::time::Duration;
 
@@ -89,6 +94,7 @@ impl host::Host for Tools {
             "work/create" => work_create(self, access, from, &params).await,
             "work/show" => work_show(self, access, from, &params).await,
             "work/list" => work_list(self, access, from, &params).await,
+            "events/subscribe" => subscribe(self, access, from, &params).await,
             other => Err(Error::new(
                 host::METHOD_NOT_FOUND,
                 format!("the node has no method {other}"),
@@ -853,6 +859,188 @@ async fn work_list(
         },
     )
     .await
+}
+
+/// The topics `events/subscribe` serves.
+const TOPICS: &[&str] = &["work"];
+/// The most feed rows one `events/subscribe` reads.
+const MAX_EVENTS: usize = 200;
+
+/// What a cursor names it the node's by: the start of its id, so a cursor
+/// from another node's database is not read as this one's.
+fn cursor_tag(node_id: &str) -> &str {
+    &node_id[..node_id.len().min(16)]
+}
+
+fn cursor_expired(why: &str) -> Error {
+    let mut error = Error::params(format!(
+        "events/subscribe: {why}; resync with work/list {{ origin: \"self\" }} and subscribe \
+         from a null cursor"
+    ));
+    error.data = Some(json!({ "reason": "cursor_expired" }));
+    error
+}
+
+/// The feed position a cursor names, if this node's feed still has it.
+fn read_cursor(access: &SessionAccess, cursor: Option<&str>) -> Result<i64, Error> {
+    let (pruned, last) = access
+        .store
+        .plugin_work_feed_bounds()
+        .map_err(|e| Error::failed(e.to_string()))?;
+    let Some(cursor) = cursor else {
+        return Ok(last);
+    };
+    let tag = cursor_tag(access.manager.node_id());
+    let seq = cursor
+        .split_once('.')
+        .filter(|(t, _)| *t == tag)
+        .and_then(|(_, seq)| seq.parse::<i64>().ok())
+        .ok_or_else(|| cursor_expired("the cursor is not one this node gave"))?;
+    if seq < pruned || seq > last {
+        return Err(cursor_expired("the node no longer has that cursor"));
+    }
+    Ok(seq)
+}
+
+async fn subscribe(
+    tools: &Tools,
+    access: &SessionAccess,
+    from: &From,
+    params: &Value,
+) -> Result<Value, Error> {
+    const WHAT: &str = "events/subscribe";
+    let map = object(params, WHAT)?;
+    only(map, &["topics", "cursor", "wait_secs"], WHAT)?;
+    let topics: Vec<&str> = map
+        .get("topics")
+        .and_then(Value::as_array)
+        .and_then(|t| t.iter().map(Value::as_str).collect::<Option<_>>())
+        .ok_or_else(|| Error::params("events/subscribe: topics is a list of topics"))?;
+    if topics.is_empty() {
+        return Err(Error::params("events/subscribe: topics names none"));
+    }
+    if let Some(other) = topics.iter().find(|t| !TOPICS.contains(t)) {
+        return Err(Error::params(format!(
+            "events/subscribe: no topic {other:?} (the node serves {})",
+            TOPICS.join(", ")
+        )));
+    }
+    let cursor = string(map, "cursor", WHAT, false)?.map(str::to_string);
+    let wait = match map.get("wait_secs") {
+        None | Some(Value::Null) => MAX_WAIT_SECS,
+        Some(v) => v
+            .as_u64()
+            .ok_or_else(|| Error::params("wait_secs is a whole number of seconds"))?
+            .min(MAX_WAIT_SECS),
+    };
+    gated(
+        tools,
+        access,
+        from,
+        "events_subscribe",
+        params,
+        |ctx| async move {
+            // Listening before the first read, so a change between the
+            // read and the wait still wakes it.
+            let mut changes = access.manager.bus().subscribe();
+            let mut after = read_cursor(access, cursor.as_deref())?;
+            let tag = cursor_tag(access.manager.node_id()).to_string();
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(wait);
+            loop {
+                let rows = access
+                    .store
+                    .plugin_work_events_after(&ctx.channel, &from.plugin, after, MAX_EVENTS)
+                    .map_err(|e| Error::failed(e.to_string()))?;
+                if let Some(last) = rows.last() {
+                    after = last.seq;
+                    let events = work_events(tools, access, &ctx, &rows).await;
+                    return Ok(json!({
+                        "events": events,
+                        "cursor": format!("{tag}.{after}"),
+                        "still_waiting": false,
+                    }));
+                }
+                let now = tokio::time::Instant::now();
+                if now >= deadline {
+                    return Ok(json!({
+                        "events": [],
+                        "cursor": format!("{tag}.{after}"),
+                        "still_waiting": true,
+                    }));
+                }
+                // Woken by a change on the channel, or after a second at
+                // most: a session taking an item publishes no change.
+                let tick = (now + Duration::from_secs(1)).min(deadline);
+                tokio::select! {
+                    _ = tokio::time::sleep_until(tick) => {}
+                    _ = async {
+                        loop {
+                            match changes.recv().await {
+                                Ok(crate::stream::Frame::Changes { channel, .. })
+                                    if channel == ctx.channel => break,
+                                Ok(_) => {}
+                                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => break,
+                                Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                                    std::future::pending::<()>().await
+                                }
+                            }
+                        }
+                    } => {}
+                }
+            }
+        },
+    )
+    .await
+}
+
+/// The feed's rows as events: one per item, in the order of its last
+/// change, carrying the item as it stands now. An item created and changed
+/// since the cursor is `created`; one deleted is `deleted`, with no item.
+async fn work_events(
+    tools: &Tools,
+    access: &SessionAccess,
+    ctx: &CallContext,
+    rows: &[crate::store::plugin_events::WorkEvent],
+) -> Vec<Value> {
+    use crate::store::plugin_events::{CREATED, DELETED, UPDATED};
+    let mut order: Vec<&str> = Vec::new();
+    let mut kinds: std::collections::HashMap<&str, (&str, &str)> = Default::default();
+    for row in rows {
+        let id = row.item_id.as_str();
+        let first = kinds.get(id).map_or(row.kind.as_str(), |(first, _)| first);
+        kinds.insert(id, (first, row.kind.as_str()));
+        order.retain(|o| *o != id);
+        order.push(id);
+    }
+    let mut events = Vec::with_capacity(order.len());
+    for id in order {
+        let (first, last) = kinds[id];
+        let item = if last == DELETED {
+            None
+        } else {
+            work::call(
+                &tools.cfg,
+                access,
+                ctx,
+                work::WORK_SHOW,
+                &json!({ "id": id }),
+            )
+            .await
+            .ok()
+        };
+        let kind = match (&item, first) {
+            (None, _) => DELETED,
+            (Some(_), CREATED) => CREATED,
+            (Some(_), _) => UPDATED,
+        };
+        events.push(json!({
+            "topic": "work",
+            "kind": kind,
+            "id": id,
+            "item": item,
+        }));
+    }
+    events
 }
 
 #[cfg(test)]

@@ -574,8 +574,16 @@ impl Store {
         row: Value,
     ) -> Result<Change> {
         let mut conn = self.conn.lock().unwrap();
-        tracon_sync::write_change(&mut conn, site, channel, table, op, id, row, now_ms())
-            .map_err(sync_err)
+        let was_live = (table == "work_item")
+            .then(|| super::plugin_events::work_live(&conn, id))
+            .transpose()?;
+        let change =
+            tracon_sync::write_change(&mut conn, site, channel, table, op, id, row, now_ms())
+                .map_err(sync_err)?;
+        if let Some(was) = was_live {
+            super::plugin_events::record_work(&conn, id, was)?;
+        }
+        Ok(change)
     }
 
     /// Check a document edit precondition and write its replicated change
@@ -1005,7 +1013,27 @@ impl Store {
         changes: &[Change],
     ) -> Result<Vec<Applied>> {
         let mut conn = self.conn.lock().unwrap();
-        tracon_sync::apply_changes(&mut conn, sender, channel, changes, now_ms()).map_err(sync_err)
+        let was_live = changes
+            .iter()
+            .map(|c| {
+                (c.table == "work_item")
+                    .then(|| super::plugin_events::work_live(&conn, &c.id))
+                    .transpose()
+            })
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let results = tracon_sync::apply_changes(&mut conn, sender, channel, changes, now_ms())
+            .map_err(sync_err)?;
+        // A plugin following the items it created hears of a peer's change
+        // as of a local one.
+        let mut stored = std::collections::HashSet::new();
+        for ((change, result), was) in changes.iter().zip(&results).zip(was_live) {
+            if let (Some(was), Applied::Stored) = (was, result) {
+                let was = was || stored.contains(change.id.as_str());
+                super::plugin_events::record_work(&conn, &change.id, was)?;
+                stored.insert(change.id.as_str());
+            }
+        }
+        Ok(results)
     }
 
     pub fn changes_of_site_after(

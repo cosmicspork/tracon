@@ -22,7 +22,7 @@
 # refuses a different bundle under the version it already runs, and offers
 # the shipped one only when its version is higher.
 
-version = 30
+version = 31
 
 # --- 1. The harness and Git's internals stay the node's ---------------------
 # The harness's own configuration is the node's to write, not the session's.
@@ -180,18 +180,20 @@ matches = [
     "work_close",
 ]
 
-# A plugin reaches the ledger through the node's `work/create`, `work/show`
-# and `work/list` methods, decided here under those tool names, with the
-# plugin's name in the arguments as `plugin`. No agent is offered
-# `work_create`, so this rule allows only plugins: creating an item records
-# work, which is what `work_discover` already does unasked. A bundle that
-# wants one plugin kept off the ledger denies `work_create` for it.
+# A plugin reaches the ledger through the node's `work/create`, `work/show`,
+# `work/list` and `events/subscribe` methods, decided here under the tool
+# names `work_create`, `work_show`, `work_list` and `events_subscribe`, with
+# the plugin's name in the arguments as `plugin`. No agent is offered
+# `work_create` or `events_subscribe`, so this rule allows only plugins:
+# creating an item records work, which `work_discover` already does unasked,
+# and following the items a plugin created reads what it already may. A
+# bundle that wants one plugin kept off the ledger denies `work_create` for it.
 [[rule]]
 id = "plugin-ledger"
 verdict = "allow"
-reason = "A plugin creating or reading items on its own channel's ledger records work and changes nothing the operator has not agreed to."
+reason = "A plugin creating, reading or following items on its own channel's ledger records work and changes nothing the operator has not agreed to."
 kinds = ["tool"]
-matches = ["work_create", "work_show", "work_list"]
+matches = ["work_create", "work_show", "work_list", "events_subscribe"]
 
 # Rewriting or deleting an item is not named above: `work_update` and
 # `work_delete` change what the operator wrote down or agreed to, so each one

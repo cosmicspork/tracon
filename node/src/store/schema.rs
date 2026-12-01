@@ -1983,6 +1983,28 @@ const MIGRATIONS: &[&str] = &[
     );
     CREATE INDEX review_dependency_after ON review_dependency(after_id);
     "#,
+    // 96: the node-local feed `events/subscribe` serves a plugin
+    // (`store::plugin_events`): one row per change to a work item a plugin
+    // created, local or a peer's, in the order it landed here. `seq` never
+    // repeats, so it is the plugin's cursor; rows past a week are pruned, and
+    // `plugin_work_event_pruned` remembers the last one dropped so an older
+    // cursor reads as expired.
+    r#"
+    CREATE TABLE plugin_work_event (
+        seq     INTEGER PRIMARY KEY AUTOINCREMENT,
+        channel TEXT NOT NULL,
+        plugin  TEXT NOT NULL,
+        item_id TEXT NOT NULL,
+        kind    TEXT NOT NULL,
+        at_ms   INTEGER NOT NULL
+    );
+    CREATE INDEX plugin_work_event_plugin ON plugin_work_event(channel, plugin, seq);
+    CREATE INDEX plugin_work_event_at ON plugin_work_event(at_ms);
+    CREATE TABLE plugin_work_event_pruned (
+        id      INTEGER PRIMARY KEY CHECK (id = 1),
+        through INTEGER NOT NULL
+    );
+    "#,
 ];
 
 /// Migrations that SQL alone cannot express, run right after the numbered
