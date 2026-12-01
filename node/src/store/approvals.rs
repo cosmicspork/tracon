@@ -600,6 +600,32 @@ impl Store {
             .flatten())
     }
 
+    /// Record that a call is a plugin's, held for the operator at its
+    /// asking (`hold`): approved, it runs as that plugin, and the plugin
+    /// reads it with `approval/status`.
+    pub fn set_approval_held_for(&self, id: &str, plugin: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE approval SET held_for_plugin=?2 WHERE id=?1",
+            rusqlite::params![id, plugin],
+        )?;
+        Ok(())
+    }
+
+    /// The plugin a held call is that plugin's; `None` for any other
+    /// approval.
+    pub fn approval_held_for(&self, id: &str) -> Result<Option<String>> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn
+            .query_row(
+                "SELECT held_for_plugin FROM approval WHERE id=?1",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .flatten())
+    }
+
     /// Expire one pending approval before its time, with why: what it asked
     /// for was superseded. False when it was no longer pending.
     pub fn expire_approval(&self, id: &str, reason: &str) -> Result<bool> {

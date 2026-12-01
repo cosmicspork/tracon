@@ -299,6 +299,21 @@ pub struct UiAnswer {
     pub body: axum::body::Bytes,
 }
 
+/// What a plugin asks of an asked call it opts to have held for the
+/// operator (`hold` on a node method), rather than refused.
+#[derive(Debug, Clone, Default)]
+pub struct Hold {
+    /// The session the card also belongs to, from a checked `on_behalf`.
+    pub session_id: Option<String>,
+    /// The plugin's own key: a repeat while the card waits is that card.
+    pub request_key: Option<String>,
+    /// How long the card waits, shortened from the node's default only.
+    pub expires_secs: Option<u64>,
+}
+
+/// The shortest a plugin may ask a held call's card to wait, in seconds.
+pub const MIN_HOLD_SECS: u64 = 60;
+
 /// Why a call through [`Tools::call_for_operator`], or a plugin's through
 /// its node socket, did not run.
 #[derive(Debug)]
@@ -321,8 +336,8 @@ pub enum OperatorCallError {
     Unreachable(String),
     /// Refused by a rule or the operator's entry.
     Denied(String),
-    /// The call would be asked, and an operator API or plugin call is never
-    /// held.
+    /// The call would be asked, and an operator API call is never held, nor
+    /// a plugin's without `hold`.
     Asked(String),
     /// The plugin answered with an error, or could not be called.
     Tool(String),
@@ -1217,6 +1232,30 @@ impl Tools {
         name: &str,
         args: &Value,
     ) -> Result<Value, OperatorCallError> {
+        self.call_held_or_not(ctx, name, args, None).await
+    }
+
+    /// [`Self::call_for_operator`] for a plugin's `tools/call`: with `hold`,
+    /// a call that would be asked is held for the operator as an agent's is,
+    /// and `{approval_id, state: "pending", new}` is returned at once with
+    /// nothing run. A denial is refused either way.
+    pub async fn call_for_plugin(
+        &self,
+        ctx: &CallContext,
+        name: &str,
+        args: &Value,
+        hold: Option<&Hold>,
+    ) -> Result<Value, OperatorCallError> {
+        self.call_held_or_not(ctx, name, args, hold).await
+    }
+
+    async fn call_held_or_not(
+        &self,
+        ctx: &CallContext,
+        name: &str,
+        args: &Value,
+        hold: Option<&Hold>,
+    ) -> Result<Value, OperatorCallError> {
         let access = self.session.get().ok_or(OperatorCallError::Unavailable)?;
         // The external Stop fences harnesses, not the operator's own API.
         access
@@ -1230,7 +1269,7 @@ impl Tools {
             json!({ "title": summarize(name, args), "kind": TOOL_KIND }),
         );
         let mut gate = audit::Gate::default();
-        let result = self.operator_gated(ctx, name, args, &mut gate).await;
+        let result = self.operator_gated(ctx, name, args, hold, &mut gate).await;
         if gate.decision == audit::REFUSED && gate.reason.is_none() {
             gate.reason = result.as_ref().err().map(ToString::to_string);
         }
@@ -1253,6 +1292,7 @@ impl Tools {
         ctx: &CallContext,
         name: &str,
         args: &Value,
+        hold: Option<&Hold>,
         gate: &mut audit::Gate,
     ) -> Result<Value, OperatorCallError> {
         let Some(pt) = self.plugin_tool(name) else {
@@ -1293,6 +1333,20 @@ impl Tools {
                 };
                 return Err(OperatorCallError::Denied(refusal(decision)));
             }
+            Verdict::Ask if hold.is_some() => {
+                let (row, new) = self
+                    .request_approval_as(ctx, name, args, hold)
+                    .await
+                    .map_err(OperatorCallError::Request)?;
+                *gate = audit::Gate {
+                    decision: audit::ASKED,
+                    decided_by,
+                    rule: decision.rule_id.clone(),
+                    reason: decision.reason.clone(),
+                    approval_id: Some(row.id.clone()),
+                };
+                return Ok(json!({ "approval_id": row.id, "state": "pending", "new": new }));
+            }
             Verdict::Ask => {
                 let why = decision
                     .reason
@@ -1305,8 +1359,8 @@ impl Tools {
                 };
                 let refused = format!(
                     "{name} would be put to the operator{why}, and a call from {from} \
-                     is never held: allow it with [[plugin]] name = \"{}\" and allow = [\"{}\"] \
-                     in node.toml, or with a policy bundle that allows it",
+                     is not held without `hold`: allow it with [[plugin]] name = \"{}\" and \
+                     allow = [\"{}\"] in node.toml, or with a policy bundle that allows it",
                     pt.plugin, pt.tool
                 );
                 *gate = audit::Gate {
@@ -3453,12 +3507,53 @@ impl Tools {
         name: &str,
         args: &Value,
     ) -> Result<Value, String> {
+        let (approval, _) = self.request_approval_as(ctx, name, args, None).await?;
+        Ok(json!({
+            "state": "awaiting_operator",
+            "approval_id": approval.id,
+            "summary": approval.title,
+            "message": format!(
+                "Nothing has run yet. The operator decides this call; once allowed, the node \
+                 runs it and keeps the result. Call {} with this approval_id to wait for the \
+                 outcome.",
+                approvals::STATUS
+            ),
+        }))
+    }
+
+    /// [`Self::request_approval`]'s card, and whether it is new. A plugin's
+    /// call held for the operator (`hold`) is the plugin's: keyed by it (and
+    /// by its `request_key` when it gives one), recorded as held for it so
+    /// the approved call runs as the plugin and `approval/status` reads it,
+    /// for the session `on_behalf` named, and expiring no later than the
+    /// node's default.
+    pub(crate) async fn request_approval_as(
+        &self,
+        ctx: &CallContext,
+        name: &str,
+        args: &Value,
+        hold: Option<&Hold>,
+    ) -> Result<(crate::store::approvals::ApprovalRow, bool), String> {
         use crate::store::approvals::{ApprovalRow, PENDING};
         let access = self
             .session
             .get()
             .ok_or("this call needs the operator's approval and this node cannot hold one")?;
-        let request_key = request_key(name, args);
+        let held_for = match (&ctx.caller, hold) {
+            (Caller::Plugin { plugin, .. }, Some(_)) => Some(plugin.clone()),
+            (_, Some(_)) => return Err("only a plugin's call is held by `hold`".into()),
+            _ => None,
+        };
+        let request_key = match (&held_for, hold) {
+            (Some(plugin), Some(hold)) => {
+                let asked = hold
+                    .request_key
+                    .clone()
+                    .unwrap_or_else(|| request_key(name, args));
+                crate::corpus::hash_body(&format!("held\u{1f}{plugin}\u{1f}{name}\u{1f}{asked}"))
+            }
+            _ => request_key(name, args),
+        };
         // A plugin's tool is asked about on the build active now, which its
         // card shows and an approved run must still be.
         let build = self.plugin_tool(name).map(|pt| pt.digest);
@@ -3492,14 +3587,23 @@ impl Tools {
             }
         }
         let approval = match existing {
-            Some(approval) => approval,
+            Some(approval) => (approval, false),
             None => {
                 let title = self.approval_title(ctx, name, args).await;
                 let now = crate::store::now_ms();
+                let longest = self.cfg.live().session.approval_expiry_secs.max(1);
+                let wait = match hold.and_then(|h| h.expires_secs) {
+                    Some(secs) => secs.clamp(MIN_HOLD_SECS.min(longest), longest),
+                    None => longest,
+                };
+                let session_id = match hold {
+                    Some(hold) => hold.session_id.clone(),
+                    None => ctx.session_id().map(str::to_string),
+                };
                 let row = ApprovalRow {
                     id: uuid::Uuid::now_v7().to_string(),
                     channel: ctx.channel.clone(),
-                    session_id: ctx.session_id().map(str::to_string),
+                    session_id,
                     node_id: ctx.node_id.clone(),
                     lane: ctx.lane().map(str::to_string),
                     tool: name.to_string(),
@@ -3516,13 +3620,19 @@ impl Tools {
                     created_ms: now,
                     decided_ms: None,
                     finished_ms: None,
-                    expires_ms: now
-                        + (self.cfg.live().session.approval_expiry_secs.max(1) as i64) * 1000,
+                    expires_ms: now + (wait as i64) * 1000,
                 };
                 access
                     .store
                     .insert_approval(&row)
                     .map_err(|e| e.to_string())?;
+                if let Some(plugin) = &held_for {
+                    if let Err(e) = access.store.set_approval_held_for(&row.id, plugin) {
+                        // Unrecorded, it would run as no plugin, or not at all.
+                        let _ = access.store.expire_approval(&row.id, &e.to_string());
+                        return Err(e.to_string());
+                    }
+                }
                 if let Some(build) = &build {
                     if let Err(e) = access.store.set_approval_plugin_digest(&row.id, build) {
                         // Unrecorded, the card could not be held to its build.
@@ -3531,20 +3641,10 @@ impl Tools {
                     }
                 }
                 access.manager.approval_requested(&row).await;
-                row
+                (row, true)
             }
         };
-        Ok(json!({
-            "state": "awaiting_operator",
-            "approval_id": approval.id,
-            "summary": approval.title,
-            "message": format!(
-                "Nothing has run yet. The operator decides this call; once allowed, the node \
-                 runs it and keeps the result. Call {} with this approval_id to wait for the \
-                 outcome.",
-                approvals::STATUS
-            ),
-        }))
+        Ok(approval)
     }
 
     /// What the operator reads on the card and in the push for a held call:
@@ -3619,9 +3719,16 @@ impl Tools {
                 .flatten()
                 .is_some_and(|s| s.harness_id == crate::session::external::HARNESS_ID)
         });
-        let caller = match session {
-            Some(session_id) => Caller::Session(session_id),
-            None => Caller::External {
+        // A plugin's call held for the operator runs as that plugin, also
+        // when the card is an agent's session's too.
+        let held_for = access.store.approval_held_for(&approval.id).ok().flatten();
+        let caller = match (held_for, session) {
+            (Some(plugin), _) => Caller::Plugin {
+                lane: format!("plugin:{plugin}"),
+                plugin,
+            },
+            (None, Some(session_id)) => Caller::Session(session_id),
+            (None, None) => Caller::External {
                 lane: approval.lane.clone(),
                 wait_budget: None,
             },
@@ -4235,11 +4342,27 @@ impl Tools {
         args: &Value,
         approval: &str,
     ) -> Result<Value, String> {
+        let access = self.session.get().ok_or("approvals are not available")?;
+        if let Caller::Plugin { plugin, .. } = &ctx.caller {
+            // Decided again as it was asked: a denial signed since still
+            // wins. The operator API's fence, not the external harnesses'.
+            let decision = self.decide(ctx, name, &plugin_host::policy_arguments(plugin, args));
+            if decision.verdict == Verdict::Deny {
+                return Err(refusal(decision));
+            }
+            access
+                .manager
+                .channel_usable(&ctx.channel)
+                .map_err(|e| e.to_string())?;
+            if plugin_host::is_node_method_tool(name) {
+                return plugin_host::run_held(self, access, ctx, plugin, name, args).await;
+            }
+            return self.dispatch(ctx, name, args, Some(approval)).await;
+        }
         let decision = self.decide(ctx, name, args);
         if decision.verdict == Verdict::Deny {
             return Err(refusal(decision));
         }
-        let access = self.session.get().ok_or("approvals are not available")?;
         access
             .manager
             .approval_runnable(ctx)

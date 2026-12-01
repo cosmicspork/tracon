@@ -322,8 +322,16 @@ or a `work/*` call),
   and calls it as the plugin: its caller context names kind `plugin` with
   `caller.plugin` set. It is decided as the operator API's calls are, by the signed
   policy and the callee's `[[plugin]]` entry, logged on the channel's external log under
-  `plugin:<name>`, and never held: one that would be asked is refused, naming the allow
-  that would let it run.
+  `plugin:<name>`. One that would be asked is refused, naming the allow that would let it
+  run, unless the plugin passes `hold`.
+- **`hold`**, on any of the policy-decided methods (`tools/call`, `work/*`,
+  `events/subscribe`), has a call that would be asked put to you as an agent's is,
+  instead of refused: the plugin gets an `approval_id` at once, with `request_key` and
+  `expires_secs` as on `approval/request` and `on_behalf` too. The card shows the callee's
+  preview and takes your edit; once you allow it, the node runs the call as the plugin,
+  with your edit, and the plugin reads the outcome and the call's `result` with
+  `approval/status`. A denial is never turned into a card, and a grant naming the call
+  still allows it with no card.
 - **`work/create`** creates a work item on the plugin's channel: `title`, and optionally
   `body`, `priority` (a level's name or a number), `project` (a repository's remote URL,
   which resolves to the project a session there would use, or a project's name or id)
@@ -334,7 +342,7 @@ or a `work/*` call),
   plugin's channel; `work/list` also takes `origin: "self"` for only the items this
   plugin created. All three are decided by the signed policy as `work_create`,
   `work_show` and `work_list`, with the plugin's name as the `plugin` argument, logged
-  like `tools/call`, and never held. The shipped working agreements (from bundle v30)
+  like `tools/call`, and held only with `hold`. The shipped working agreements (from bundle v30)
   allow them.
 - **`events/subscribe`** takes `topics` (`["work"]`), a `cursor` (`null` to start from
   now) and `wait_secs` (at most 45), and returns as soon as an item the plugin created

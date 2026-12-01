@@ -2005,6 +2005,14 @@ const MIGRATIONS: &[&str] = &[
         through INTEGER NOT NULL
     );
     "#,
+    // 97: the plugin whose node call an approval holds, when a plugin asked
+    // for an asked call to be held for the operator (`hold`) rather than
+    // refused: approved, the call runs as that plugin, and the plugin reads
+    // the outcome with `approval/status`. NULL for every other approval. A
+    // column, not the lane, since an external harness names its own lane.
+    r#"
+    ALTER TABLE approval ADD COLUMN held_for_plugin TEXT;
+    "#,
 ];
 
 /// Migrations that SQL alone cannot express, run right after the numbered

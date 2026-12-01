@@ -58,6 +58,11 @@ exec = ["bin/open"]
 [[tool]]
 name = "query"
 hint = "read"
+
+[[tool]]
+name = "transition"
+hint = "write"
+consequential = true
 "#;
 
 /// One that declares a credential, so it is offered only on a channel that
@@ -124,6 +129,9 @@ fn rig(channel: &str, entries: Vec<PluginEntry>, policy: Policy) -> Rig {
         std::fs::create_dir_all(&data).unwrap();
         std::fs::write(data.join("tools"), "node\n").unwrap();
     }
+    let data = install::data_dir(&state, "open").join(channel);
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(data.join("tools"), "query\ntransition\n").unwrap();
     let cfg = Arc::new(Config {
         plugin: entries,
         ..Default::default()
@@ -545,7 +553,7 @@ async fn a_plugin_calls_another_plugins_tool_as_itself_decided_by_policy() {
     assert!(error(&out)["message"]
         .as_str()
         .unwrap()
-        .contains("from plugin caller is never held"));
+        .contains("from plugin caller is not held without `hold`"));
     assert!(rig
         .store
         .approvals_of_session("p2p-asked")
@@ -1318,5 +1326,287 @@ async fn a_plugin_hears_only_of_its_own_items_and_a_lost_cursor_is_expired() {
         .await;
     assert_eq!(error(&out)["code"], tracon::plugin::host::REFUSED);
     assert_eq!(error(&out)["data"]["decision"], "denied", "{out}");
+    rig.manager.plugins().shutdown().await;
+}
+
+/// The status of held call `id`, waiting up to 10 seconds for it to settle.
+async fn settled(rig: &Rig, id: &str) -> Value {
+    for _ in 0..40 {
+        let out = rig
+            .node(
+                "approval/status",
+                json!({ "approval_id": id, "wait_secs": 0 }),
+            )
+            .await;
+        let view = result(&out).clone();
+        if view["state"] != "still_waiting" {
+            return view;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
+    panic!("{id} never settled");
+}
+
+#[tokio::test]
+async fn a_plugins_asked_call_is_held_for_the_operator_when_it_asks_and_runs_once_allowed() {
+    let rig = rig("held", vec![], allowing(&["caller__node"]));
+    std::fs::create_dir_all(rig.data("open")).unwrap();
+    std::fs::write(rig.data("open").join("preview"), "on").unwrap();
+
+    // Held: an approval at once, nothing run.
+    let call = json!({
+        "name": "open__query",
+        "arguments": { "sql": "SELECT 1" },
+        "hold": { "request_key": "q-1", "expires_secs": 120 },
+    });
+    let out = rig.node("tools/call", call.clone()).await;
+    let held = result(&out).clone();
+    assert_eq!(held["state"], "pending", "{out}");
+    assert_eq!(held["new"], true);
+    let id = held["approval_id"].as_str().unwrap().to_string();
+    let row = rig.store.get_approval(&id).unwrap().unwrap();
+    assert_eq!(row.tool, "open__query");
+    assert_eq!(row.lane.as_deref(), Some("plugin:caller"));
+    assert_eq!(row.session_id, None);
+    assert!(row.expires_ms - row.created_ms <= 120_000);
+    assert_eq!(
+        rig.store.approval_held_for(&id).unwrap().as_deref(),
+        Some("caller")
+    );
+    assert!(
+        !rig.data("open").join("calls.jsonl").exists(),
+        "nothing ran"
+    );
+    // The same key while it waits is the same card.
+    let again = rig.node("tools/call", call).await;
+    assert_eq!(result(&again)["approval_id"], id.as_str());
+    assert_eq!(result(&again)["new"], false);
+    let waiting = settled_now(&rig, &id).await;
+    assert_eq!(waiting["state"], "still_waiting");
+
+    // The card shows the callee's preview, asked as the plugin, of the call
+    // as the operator edits it.
+    let preview = rig
+        .tools
+        .approval_preview(&row, &json!({ "sql": "SELECT 2" }))
+        .await;
+    assert!(preview.is_some());
+    let asked = std::fs::read_to_string(rig.data("open").join("previews.jsonl")).unwrap();
+    let asked: Value = serde_json::from_str(asked.lines().last().unwrap()).unwrap();
+    assert_eq!(asked["caller"]["kind"], "plugin", "{asked}");
+    assert_eq!(asked["caller"]["plugin"], "caller");
+
+    // Allowed with an edit: the node runs it as the plugin, with the edit,
+    // and the plugin reads the tool's result.
+    rig.answer(&id, "allow_once", None, Some(json!({ "sql": "SELECT 2" })))
+        .await
+        .unwrap();
+    let done = settled(&rig, &id).await;
+    assert_eq!(done["state"], "approved", "{done}");
+    let echo: Value =
+        serde_json::from_str(done["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(echo["tool"], "query");
+    assert_eq!(echo["arguments"]["sql"], "SELECT 2");
+    assert_eq!(echo["meta"]["caller"]["kind"], "plugin");
+    assert_eq!(echo["meta"]["caller"]["plugin"], "caller");
+    assert_eq!(echo["meta"]["approval_id"], id.as_str());
+
+    // After the plugin restarts, its saved id still reads the outcome.
+    rig.manager.plugins().stop_plugin("caller").await;
+    let after = settled(&rig, &id).await;
+    assert_eq!(after["state"], "approved");
+    assert_eq!(after["result"], done["result"]);
+
+    // Rejected, or withdrawn while it waits: nothing runs.
+    let out = rig
+        .node(
+            "tools/call",
+            json!({ "name": "open__query", "arguments": { "sql": "SELECT 3" }, "hold": {} }),
+        )
+        .await;
+    let rejected = result(&out)["approval_id"].as_str().unwrap().to_string();
+    rig.answer(&rejected, "reject_once", None, None)
+        .await
+        .unwrap();
+    assert_eq!(settled(&rig, &rejected).await["state"], "rejected");
+    let out = rig
+        .node(
+            "tools/call",
+            json!({ "name": "open__query", "arguments": { "sql": "SELECT 4" }, "hold": {} }),
+        )
+        .await;
+    let withdrawn = result(&out)["approval_id"].as_str().unwrap().to_string();
+    let out = rig
+        .node(
+            "approval/withdraw",
+            json!({ "approval_id": withdrawn, "reason": "moot" }),
+        )
+        .await;
+    assert_eq!(result(&out)["state"], "withdrawn", "{out}");
+    assert_eq!(result(&out)["withdrew"], true);
+    let calls = std::fs::read_to_string(rig.data("open").join("calls.jsonl")).unwrap();
+    assert_eq!(
+        calls.lines().count(),
+        1,
+        "only the allowed call ran: {calls}"
+    );
+
+    // Another plugin does not read this one's held call.
+    let out = rig
+        .node_as(
+            "caller",
+            "approval/status",
+            json!({ "approval_id": "not-a-card", "wait_secs": 0 }),
+            json!({}),
+        )
+        .await;
+    assert_eq!(error(&out)["code"], -32602);
+    let others = rig.store.get_approval(&id).unwrap().unwrap();
+    assert_eq!(others.channel, "held");
+    rig.manager.plugins().shutdown().await;
+}
+
+/// `approval/status` at once, without waiting.
+async fn settled_now(rig: &Rig, id: &str) -> Value {
+    let out = rig
+        .node(
+            "approval/status",
+            json!({ "approval_id": id, "wait_secs": 0 }),
+        )
+        .await;
+    result(&out).clone()
+}
+
+#[tokio::test]
+async fn a_held_node_method_runs_once_allowed_and_hold_never_turns_a_denial_into_a_card() {
+    // No rule allows work_create here, so it is asked.
+    let rig = rig("held-work", vec![], allowing(&["caller__node"]));
+    let out = rig
+        .node_as(
+            "caller",
+            "work/create",
+            json!({ "title": "Held item", "origin_ref": "t-9", "hold": {} }),
+            json!({ "on_behalf": true }),
+        )
+        .await;
+    // `on_behalf` from the fake rides in params as the call's own context.
+    let id = result(&out)["approval_id"].as_str().unwrap().to_string();
+    let row = rig.store.get_approval(&id).unwrap().unwrap();
+    assert_eq!(row.tool, "work_create");
+    assert_eq!(
+        row.session_id.as_deref(),
+        Some("held-work"),
+        "the agent's session the plugin was serving waits on it too"
+    );
+    let args: Value = serde_json::from_str(&row.arguments).unwrap();
+    assert!(
+        args.get("hold").is_none() && args.get("on_behalf").is_none(),
+        "{args}"
+    );
+    assert!(rig.store.work_status("held-work", None).unwrap().is_empty());
+    rig.answer(&id, "allow_once", None, None).await.unwrap();
+    let done = settled(&rig, &id).await;
+    assert_eq!(done["state"], "approved", "{done}");
+    assert_eq!(done["result"]["title"], "Held item");
+    assert_eq!(done["result"]["origin"]["plugin"], "caller");
+    let items = rig.store.work_status("held-work", None).unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].item.origin_ref.as_deref(), Some("t-9"));
+
+    // Without hold, the same call is refused as before.
+    let out = rig.node("work/create", json!({ "title": "x" })).await;
+    assert_eq!(error(&out)["data"]["decision"], "asked", "{out}");
+    // on_behalf says whose a held call's card is, so only with hold.
+    let out = rig
+        .node_as(
+            "caller",
+            "work/create",
+            json!({ "title": "x" }),
+            json!({ "on_behalf": true }),
+        )
+        .await;
+    assert_eq!(error(&out)["code"], -32602, "{out}");
+    let out = rig
+        .node(
+            "work/create",
+            json!({ "title": "x", "hold": { "colour": 1 } }),
+        )
+        .await;
+    assert_eq!(error(&out)["code"], -32602, "{out}");
+    rig.manager.plugins().shutdown().await;
+
+    // Denied, with hold: refused, never carded.
+    let rig = rig_with(
+        "held-denied",
+        vec![PluginEntry {
+            name: "open".into(),
+            deny: vec!["query".into()],
+            ..Default::default()
+        }],
+        shipped_with(
+            "[[rule]]\nid = \"no-work\"\nverdict = \"deny\"\nreason = \"No.\"\nkinds = [\"tool\"]\nmatches = [\"work_create\"]\n",
+        ),
+    );
+    let out = rig
+        .node("work/create", json!({ "title": "x", "hold": {} }))
+        .await;
+    assert_eq!(error(&out)["data"]["decision"], "denied", "{out}");
+    let out = rig
+        .node(
+            "tools/call",
+            json!({ "name": "open__query", "arguments": {}, "hold": {} }),
+        )
+        .await;
+    assert_eq!(error(&out)["data"]["decision"], "denied", "{out}");
+    assert!(rig.store.open_approval_cards("[]").unwrap().is_empty());
+    rig.manager.plugins().shutdown().await;
+}
+
+#[tokio::test]
+async fn a_grant_naming_a_held_consequential_call_runs_it_without_a_card() {
+    let rig = rig("held-granted", vec![], allowing(&["caller__node"]));
+    let granted = json!({ "key": "WRK-2", "to": "Done" });
+    rig.store
+        .authority_grant_insert(&tracon::store::AuthorityGrantRow {
+            id: "g-held".into(),
+            action: tracon::authority::PLUGIN_CALL.into(),
+            verdict: "allow".into(),
+            target: format!(
+                "plugin:open__transition:{}",
+                tracon::corpus::hash_body(&granted.to_string())
+            ),
+            channel: "held-granted".into(),
+            session_id: None,
+            revision: None,
+            expires_ms: None,
+            revoked_ms: None,
+            reason: "under test".into(),
+            created_ms: tracon::store::now_ms(),
+        })
+        .unwrap();
+    let mut with_id = granted.clone();
+    with_id["operation_id"] = json!("wrk-2-done");
+    let out = rig
+        .node(
+            "tools/call",
+            json!({ "name": "open__transition", "arguments": with_id, "hold": {} }),
+        )
+        .await;
+    let ran = result(&out);
+    assert!(ran.get("approval_id").is_none(), "{out}");
+    let echo: Value = serde_json::from_str(ran["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(echo["tool"], "transition");
+    assert!(rig.store.open_approval_cards("[]").unwrap().is_empty());
+
+    // Another call of it is held: the grant names that one call only.
+    let mut other = json!({ "key": "WRK-3", "to": "Done" });
+    other["operation_id"] = json!("wrk-3-done");
+    let out = rig
+        .node(
+            "tools/call",
+            json!({ "name": "open__transition", "arguments": other, "hold": {} }),
+        )
+        .await;
+    assert_eq!(result(&out)["state"], "pending", "{out}");
     rig.manager.plugins().shutdown().await;
 }
