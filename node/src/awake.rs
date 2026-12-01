@@ -177,6 +177,11 @@ impl Awake {
             );
         }
         self.manager.publish_queue().await;
+        // Peers decided cards of theirs shown here while this host slept:
+        // ask each for what it holds now.
+        if let Some(mesh) = self.manager.mesh() {
+            mesh.relist(None);
+        }
         let changed = {
             let mut status = self.status.lock().unwrap();
             status.last_suspend = Some(Suspend {

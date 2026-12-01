@@ -701,6 +701,16 @@ pub enum Command {
         transfer_id: String,
         session_id: String,
     },
+    /// The receiver's open state on `channel` as it holds it now, answered
+    /// `{ snapshot }` with the same `snapshot` payload it lists there, for a
+    /// co-member of the channel. How a peer settles cards and questions of
+    /// the receiver's it still shows waiting after a resume or a hub
+    /// reconnect, rather than waiting for the receiver's queue to change or
+    /// its hourly snapshot. An older peer cannot read this op and answers
+    /// that it runs an older build.
+    ListingRead {
+        channel: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

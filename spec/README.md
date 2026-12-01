@@ -205,6 +205,13 @@ watches nothing. `review_unwatch` `{ request }` ends a watch. `review_read`
 `{ request }` answers `{ review, outcome }`, the metadata row and, once the review
 left the queue, its outcome. A version 4 node cannot read these, so the two cannot
 share a mesh.
+A `listing_read` command `{ channel }` answers `{ snapshot }`, the `snapshot` payload
+the receiver lists on that channel as it holds it now, for a co-member of the channel.
+A node asks each peer that has cards or questions held open there when the hub becomes
+reachable again, when the peer is heard from again, and after the host resumes from a
+suspend, and applies the answer as that peer's snapshot. The contract version is
+unmoved: an older peer cannot read the op and answers that it runs an older build, and
+its copies settle at its next listing as before.
 A peer mirrors a session-less card by the channel it was listed on and sends an
 `answer` for it to the card's node, which decides and runs it for a co-member of the
 channel. An `answer` that is an admin action on the card's node (allowing a repository
