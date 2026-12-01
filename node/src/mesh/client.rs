@@ -263,6 +263,7 @@ impl MeshClient {
                 store,
                 bus,
                 self_id,
+                deferred: Default::default(),
             },
             pull_wake: Notify::new(),
             drain_wake: Notify::new(),
@@ -866,6 +867,7 @@ impl MeshClient {
     /// Re-open the frames parked for `channel`, now that a key may have
     /// arrived. A frame that still cannot be opened stays parked.
     pub fn apply_held(&self, channel: &str) -> usize {
+        let _batch = self.mirror.batch();
         let mut applied = 0;
         for (id, envelope) in self.store.held_list(channel).unwrap_or_default() {
             let Ok(env) = serde_json::from_str::<Envelope>(&envelope) else {
@@ -894,6 +896,9 @@ impl MeshClient {
     }
 
     async fn pull_channel(&self, channel: &str) -> Result<usize, HubError> {
+        // The queue goes to the bus once, settled, when the whole backlog
+        // is applied (or the pull fails partway).
+        let _batch = self.mirror.batch();
         let mut applied = 0;
         loop {
             let after = self
