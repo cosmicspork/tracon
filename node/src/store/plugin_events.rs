@@ -175,11 +175,14 @@ mod tests {
     use crate::corpus::work::{create, remove, NewWork};
     use crate::stream::Bus;
 
-    fn new(origin: Option<&str>) -> NewWork {
+    /// Each with a title of its own: an item's id is made from its channel,
+    /// site, title and the millisecond, so two alike made in one millisecond
+    /// are one item, and the second create reads as an update of the first.
+    fn new(origin: Option<&str>, title: &str) -> NewWork {
         NewWork {
             channel: "personal".into(),
             project_id: None,
-            title: "An item".into(),
+            title: title.into(),
             body: String::new(),
             deps: vec![],
             priority: 2,
@@ -201,8 +204,8 @@ mod tests {
         let (mine, last) = {
             let store = Store::open(&path).unwrap();
             assert_eq!(store.plugin_work_feed_bounds().unwrap(), (0, 0));
-            create(&store, &bus, "s", new(None)).unwrap();
-            let mine = create(&store, &bus, "s", new(Some("workboard"))).unwrap();
+            create(&store, &bus, "s", new(None, "Someone's")).unwrap();
+            let mine = create(&store, &bus, "s", new(Some("workboard"), "A plugin's")).unwrap();
             remove(&store, &bus, "s", &mine.id).unwrap();
             let events = store
                 .plugin_work_events_after("personal", "workboard", 0, 10)
@@ -225,7 +228,13 @@ mod tests {
         // never reused.
         store.prune_plugin_work_events(now_ms() + 1).unwrap();
         assert_eq!(store.plugin_work_feed_bounds().unwrap(), (last, last));
-        create(&store, &bus, "s", new(Some("workboard"))).unwrap();
+        create(
+            &store,
+            &bus,
+            "s",
+            new(Some("workboard"), "The plugin's next"),
+        )
+        .unwrap();
         let after = store
             .plugin_work_events_after("personal", "workboard", 0, 10)
             .unwrap();
