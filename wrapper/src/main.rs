@@ -46,9 +46,9 @@ fn desktop_managed_local() -> bool {
 #[derive(Default)]
 pub struct State {
     pub queue: Mutex<queue::Queue>,
-    /// What has already been announced, so a reconnect does not re-announce
-    /// the same approvals.
-    pub announced: Mutex<std::collections::HashSet<String>>,
+    /// What has been announced and what is waiting to be, so a reconnect
+    /// or a catch-up does not announce the same approvals again.
+    pub announcer: Mutex<queue::Announcer>,
     pub connected: Mutex<bool>,
     /// Why the node is not running, when the service should be running it.
     pub node_error: Mutex<Option<String>>,

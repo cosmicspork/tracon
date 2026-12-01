@@ -4,8 +4,9 @@
 //! reader of the same stream the browser uses. No state is kept that the node
 //! does not have: a dropped connection is a reconnect and a refetch.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
 use serde::de::DeserializeOwned;
@@ -227,30 +228,134 @@ async fn fetch(http: &reqwest::Client) -> Option<Queue> {
     Some(body.into_queue())
 }
 
-/// Announce anything that has appeared since the last look.
-fn announce(app: &AppHandle, state: &State, queue: &Queue, first: bool) {
-    let mut announced = state.announced.lock().unwrap();
-    let present: HashSet<String> = queue.waiting.iter().map(|i| i.id.clone()).collect();
-    // Anything gone is forgotten, so a re-ask under a new id is news again.
-    announced.retain(|id| present.contains(id));
+/// How long a newly waiting item is gathered before it is announced, matching
+/// the node's push debounce: an item gone again by then is not news.
+const DEBOUNCE: Duration = Duration::from_secs(2);
+/// After a (re)connect, the longest the standing queue is waited for to
+/// settle before what appears counts as news.
+const SETTLE_MAX: Duration = Duration::from_secs(30);
+/// How long an announced item is remembered once it leaves the queue, so one
+/// that flickers out and back is not announced twice. A re-ask under a new
+/// id is still news.
+const REMEMBER: Duration = Duration::from_secs(10 * 60);
 
-    let fresh: Vec<&Item> = queue
-        .waiting
-        .iter()
-        .filter(|i| !announced.contains(&i.id))
-        .collect();
-    for i in &fresh {
-        announced.insert(i.id.clone());
+/// What the tray has announced, and what it is waiting to.
+///
+/// The queue can churn without anything new waiting: after the app starts or
+/// the machine wakes, the node catches up on mesh activity and the queue
+/// passes through every intermediate state. So the first settled queue after
+/// each (re)connect is the standing queue, not news, and an item is announced
+/// only once it has stayed waiting for [`DEBOUNCE`].
+#[derive(Default)]
+pub struct Announcer {
+    /// Items announced or taken as standing, with when each was last seen
+    /// waiting.
+    known: HashMap<String, Instant>,
+    /// Items new since the last look, with when each first appeared.
+    candidates: HashMap<String, Instant>,
+    /// What the latest look found waiting.
+    latest: Vec<Item>,
+    /// While the queue settles after a (re)connect: when that began and when
+    /// what is waiting last changed.
+    settling: Option<(Instant, Instant)>,
+}
+
+impl Announcer {
+    /// A (re)connect: what is waiting until the queue settles is the
+    /// standing queue.
+    pub fn connected(&mut self, now: Instant) {
+        self.settling = Some((now, now));
+        self.candidates.clear();
     }
-    // The first look after connecting is the standing queue, not news: the
-    // window shows it, and announcing it on every start trains you to dismiss.
-    if first || fresh.is_empty() {
+
+    /// One look at the queue.
+    pub fn observe(&mut self, queue: &Queue, now: Instant) {
+        let present: HashSet<&str> = queue.waiting.iter().map(|i| i.id.as_str()).collect();
+        let before: HashSet<&str> = self.latest.iter().map(|i| i.id.as_str()).collect();
+        if let Some((_, changed)) = &mut self.settling {
+            if present != before {
+                *changed = now;
+            }
+        }
+        // Forget what left the queue long enough ago; what was waiting at
+        // the last look is still waiting until this one says otherwise.
+        self.known
+            .retain(|id, seen| before.contains(id.as_str()) || now - *seen < REMEMBER);
+        for id in &present {
+            if self.settling.is_some() {
+                self.known.insert(id.to_string(), now);
+            } else if let Some(seen) = self.known.get_mut(*id) {
+                *seen = now;
+            } else {
+                self.candidates.entry(id.to_string()).or_insert(now);
+            }
+        }
+        // A candidate gone again before it was announced was never news.
+        self.candidates
+            .retain(|id, _| present.contains(id.as_str()));
+        self.latest = queue.waiting.clone();
+    }
+
+    /// What is due to be announced now: what has stayed waiting for the
+    /// whole debounce. Nothing while the queue settles.
+    pub fn due(&mut self, now: Instant) -> Vec<Item> {
+        if let Some((began, changed)) = self.settling {
+            if now - changed >= DEBOUNCE || now - began >= SETTLE_MAX {
+                self.settling = None;
+            }
+            return Vec::new();
+        }
+        let due: Vec<Item> = self
+            .latest
+            .iter()
+            .filter(|i| {
+                self.candidates
+                    .get(&i.id)
+                    .is_some_and(|first| now - *first >= DEBOUNCE)
+            })
+            .cloned()
+            .collect();
+        for i in &due {
+            self.candidates.remove(&i.id);
+            self.known.insert(i.id.clone(), now);
+        }
+        due
+    }
+
+    /// When [`Self::due`] should next be asked, if anything is pending.
+    pub fn next_check(&self) -> Option<Instant> {
+        match self.settling {
+            Some((began, changed)) => Some((changed + DEBOUNCE).min(began + SETTLE_MAX)),
+            None => self
+                .candidates
+                .values()
+                .min()
+                .map(|first| *first + DEBOUNCE),
+        }
+    }
+}
+
+/// Take a look at the queue into the tray and the announcer.
+fn look(app: &AppHandle, state: &Arc<State>, queue: Queue) {
+    state
+        .announcer
+        .lock()
+        .unwrap()
+        .observe(&queue, Instant::now());
+    *state.queue.lock().unwrap() = queue;
+    tray::refresh(app, state);
+}
+
+/// Announce whatever has stayed waiting through the debounce.
+fn announce_due(app: &AppHandle, state: &State) {
+    let due = state.announcer.lock().unwrap().due(Instant::now());
+    if due.is_empty() {
         return;
     }
-    let body = if fresh.len() == 1 {
-        fresh[0].label.clone()
+    let body = if due.len() == 1 {
+        due[0].label.clone()
     } else {
-        format!("{} things are waiting on you", fresh.len())
+        format!("{} things are waiting on you", due.len())
     };
     let _ = app
         .notification()
@@ -260,20 +365,25 @@ fn announce(app: &AppHandle, state: &State, queue: &Queue, first: bool) {
         .show();
 }
 
+/// Until the announcer next has something to check, or forever.
+async fn until(at: Option<Instant>) {
+    match at {
+        Some(at) => tokio::time::sleep_until(tokio::time::Instant::from_std(at)).await,
+        None => std::future::pending().await,
+    }
+}
+
 /// Follow the node's event stream, refetching the queue when it changes.
 /// Returns only when the app is going away.
 pub async fn watch(app: AppHandle, state: Arc<State>) {
     let http = client();
-    let mut first = true;
     loop {
+        state.announcer.lock().unwrap().connected(Instant::now());
         // The stream says *that* something changed; the queue endpoint says
         // what. Fetching keeps one shape of the queue rather than two.
         if let Some(q) = fetch(&http).await {
-            announce(&app, &state, &q, first);
-            *state.queue.lock().unwrap() = q;
             *state.connected.lock().unwrap() = true;
-            first = false;
-            tray::refresh(&app, &state);
+            look(&app, &state, q);
         }
 
         match http
@@ -285,8 +395,16 @@ pub async fn watch(app: AppHandle, state: Arc<State>) {
             Ok(res) if res.status().is_success() => {
                 let mut stream = res.bytes_stream();
                 let mut buf = String::new();
-                while let Some(chunk) = stream.next().await {
-                    let Ok(bytes) = chunk else { break };
+                loop {
+                    let check = state.announcer.lock().unwrap().next_check();
+                    let chunk = tokio::select! {
+                        chunk = stream.next() => chunk,
+                        _ = until(check) => {
+                            announce_due(&app, &state);
+                            continue;
+                        }
+                    };
+                    let Some(Ok(bytes)) = chunk else { break };
                     buf.push_str(&String::from_utf8_lossy(&bytes));
                     // Only the event names matter here; the payload is fetched.
                     let interesting = buf.contains("event: queue")
@@ -300,9 +418,7 @@ pub async fn watch(app: AppHandle, state: Arc<State>) {
                     if interesting {
                         buf.clear();
                         if let Some(q) = fetch(&http).await {
-                            announce(&app, &state, &q, false);
-                            *state.queue.lock().unwrap() = q;
-                            tray::refresh(&app, &state);
+                            look(&app, &state, q);
                         }
                     }
                 }
@@ -450,5 +566,99 @@ mod tests {
         let q = parsed.into_queue();
         let ids: Vec<&str> = q.waiting.iter().map(|i| i.id.as_str()).collect();
         assert_eq!(ids, ["perm:p2", "review:r1", "promo:m1"]);
+    }
+
+    fn waiting(ids: &[&str]) -> Queue {
+        Queue {
+            waiting: ids
+                .iter()
+                .map(|id| Item {
+                    id: id.to_string(),
+                    label: format!("card {id}"),
+                    path: "/".into(),
+                    session_id: None,
+                })
+                .collect(),
+            running: Vec::new(),
+        }
+    }
+
+    fn ids(items: Vec<Item>) -> Vec<String> {
+        items.into_iter().map(|i| i.id).collect()
+    }
+
+    /// #1231: a card that comes and goes and comes back while the queue
+    /// settles after a (re)connect is the standing queue, not news; one that
+    /// arrives once it has settled and stays is announced once.
+    #[test]
+    fn a_catch_up_after_connecting_is_not_announced() {
+        let t0 = Instant::now();
+        let ms = |n: u64| t0 + Duration::from_millis(n);
+        let mut a = Announcer::default();
+        a.connected(t0);
+        a.observe(&waiting(&[]), ms(0));
+        a.observe(&waiting(&["x"]), ms(300));
+        a.observe(&waiting(&[]), ms(600));
+        a.observe(&waiting(&["x"]), ms(900));
+        assert!(a.due(ms(1_500)).is_empty());
+        // Settled once nothing changed for the debounce.
+        assert_eq!(a.next_check(), Some(ms(2_900)));
+        assert!(a.due(ms(2_900)).is_empty());
+        assert_eq!(a.next_check(), None);
+
+        a.observe(&waiting(&["x", "y"]), ms(3_000));
+        assert!(a.due(ms(4_000)).is_empty(), "announced inside the debounce");
+        assert_eq!(ids(a.due(ms(5_000))), ["y"]);
+        assert!(a.due(ms(9_000)).is_empty(), "announced twice");
+    }
+
+    /// A card gone before the debounce ends is never announced.
+    #[test]
+    fn a_card_gone_inside_the_debounce_is_not_announced() {
+        let t0 = Instant::now();
+        let ms = |n: u64| t0 + Duration::from_millis(n);
+        let mut a = Announcer::default();
+        a.connected(t0);
+        a.observe(&waiting(&[]), ms(0));
+        a.due(ms(2_000));
+        a.observe(&waiting(&["x"]), ms(2_100));
+        a.observe(&waiting(&[]), ms(2_500));
+        assert!(a.due(ms(5_000)).is_empty());
+        assert_eq!(a.next_check(), None);
+    }
+
+    /// An announced card that flickers out and back is remembered for a
+    /// while; long gone, its id would be news again.
+    #[test]
+    fn an_announced_card_that_flickers_is_not_announced_again() {
+        let t0 = Instant::now();
+        let at = |n: u64| t0 + Duration::from_secs(n);
+        let mut a = Announcer::default();
+        a.connected(t0);
+        a.observe(&waiting(&[]), at(0));
+        a.due(at(2));
+        a.observe(&waiting(&["x"]), at(3));
+        assert_eq!(ids(a.due(at(5))), ["x"]);
+        a.observe(&waiting(&[]), at(6));
+        a.observe(&waiting(&["x"]), at(7));
+        assert!(a.due(at(10)).is_empty(), "a flicker re-announced");
+        a.observe(&waiting(&[]), at(8));
+        a.observe(&waiting(&["x"]), at(8 + 11 * 60));
+        assert_eq!(ids(a.due(at(10 + 11 * 60))), ["x"]);
+    }
+
+    /// The queue settles even when it never stops changing.
+    #[test]
+    fn a_queue_that_never_settles_stops_being_the_baseline() {
+        let t0 = Instant::now();
+        let at = |n: u64| t0 + Duration::from_secs(n);
+        let mut a = Announcer::default();
+        a.connected(t0);
+        for s in 0..31 {
+            let id = format!("c{}", s % 2);
+            a.observe(&waiting(&[&id]), at(s));
+        }
+        assert!(a.due(at(30)).is_empty());
+        assert_eq!(a.next_check(), None, "still settling after the cap");
     }
 }

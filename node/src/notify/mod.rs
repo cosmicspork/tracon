@@ -653,9 +653,37 @@ impl Notifier {
         out
     }
 
+    /// Whether what `n` announces is still waiting, as the latest frames
+    /// said. A card that came and went inside the debounce (a mesh catch-up
+    /// replaying old listings, say) is not worth a buzz once it is gone.
+    /// Notifications not about a queue item always stand.
+    fn still_waiting(&self, n: &Notification) -> bool {
+        let id = |prefix: &str| n.tag.strip_prefix(prefix).unwrap_or_default().to_string();
+        match n.kind {
+            Kind::Permission => self.seen.permissions.contains(&id("tracon-perm-")),
+            Kind::Review => self.seen.reviews.contains_key(&id("tracon-review-")),
+            Kind::Report => self.seen.reviews.contains_key(&id("tracon-report-")),
+            Kind::Promotion => self.seen.promotions.contains(&id("tracon-promo-")),
+            Kind::Question => self.seen.questions.contains(&id("tracon-question-")),
+            Kind::Operator | Kind::Forge => true,
+        }
+    }
+
+    /// What gathered over the window is still worth sending: each item once,
+    /// and only while it is still waiting.
+    fn settle(&mut self) {
+        let mut tags = HashSet::new();
+        let pending = std::mem::take(&mut self.pending);
+        self.pending = pending
+            .into_iter()
+            .filter(|n| self.still_waiting(n) && tags.insert(n.tag.clone()))
+            .collect();
+    }
+
     /// Seal everything gathered for every live device and send, without
     /// waiting on any of it.
     fn flush(&mut self) {
+        self.settle();
         let pending = std::mem::take(&mut self.pending);
         if pending.is_empty() {
             return;
