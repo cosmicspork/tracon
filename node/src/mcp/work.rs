@@ -22,6 +22,9 @@ pub const WORK_LIST: &str = "work_list";
 pub const WORK_SHOW: &str = "work_show";
 pub const WORK_UPDATE: &str = "work_update";
 pub const WORK_DELETE: &str = "work_delete";
+/// No agent is offered it: the name policy decides a plugin's `work/create`
+/// under ([`create_for_plugin`]).
+pub const WORK_CREATE: &str = "work_create";
 
 pub fn definitions() -> Vec<Value> {
     vec![
@@ -242,6 +245,9 @@ fn item_json(
         "holder": view.session_id,
         "acceptance": item.acceptance,
     });
+    if item.origin_plugin.is_some() {
+        v["origin"] = json!({ "plugin": item.origin_plugin, "ref": item.origin_ref });
+    }
     if !blocked_by.is_empty() {
         v["blocked_by"] = json!(blocked_by);
     }
@@ -320,6 +326,90 @@ pub(crate) async fn external_project(
         })
         .map_err(|e| e.to_string())?;
     Ok(id)
+}
+
+/// The project a plugin's `work/create` names: a remote URL, resolved to
+/// the id [`corpus::project`] mints for that repository on the channel (so
+/// it is the project a session there would use, before any has run), or a
+/// project's name or id on the channel.
+pub fn plugin_project(
+    store: &crate::store::Store,
+    channel: &str,
+    text: &str,
+) -> Result<String, String> {
+    let text = text.trim();
+    let remote = (text.contains("://") || text.contains('@'))
+        .then(|| corpus::project::canonical_remote(text))
+        .flatten();
+    let Some(canonical) = remote else {
+        return corpus::work::find_project(store, channel, text);
+    };
+    let id = corpus::project::project_id(channel, &canonical);
+    let known = store
+        .project_list(channel)
+        .map_err(|e| e.to_string())?
+        .iter()
+        .any(|p| p.id == id);
+    if !known {
+        // Named as a session on a checkout of it would name it: its
+        // directory, which is the remote's last segment.
+        let name = canonical.rsplit('/').next().unwrap_or(&canonical);
+        store
+            .project_put(&crate::store::ProjectRow {
+                id: id.clone(),
+                channel: channel.to_string(),
+                name: name.to_string(),
+                remote_url: Some(canonical.clone()),
+                created_ms: crate::store::now_ms(),
+            })
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(id)
+}
+
+/// What a plugin's `work/create` asks for, checked before policy reads it.
+pub struct PluginWork {
+    pub title: String,
+    pub body: String,
+    pub priority: Option<i64>,
+    pub project_id: Option<String>,
+    pub origin_ref: Option<String>,
+}
+
+/// Create an item for `plugin` on `ctx`'s channel, stamped with the plugin
+/// as its origin, and render it as `work_show` does.
+pub async fn create_for_plugin(
+    cfg: &Config,
+    access: &SessionAccess,
+    ctx: &CallContext,
+    plugin: &str,
+    w: PluginWork,
+) -> Result<Value, String> {
+    let item = corpus::work::create(
+        &access.store,
+        access.manager.bus(),
+        &ctx.node_id,
+        corpus::work::NewWork {
+            channel: ctx.channel.clone(),
+            project_id: w.project_id,
+            title: w.title,
+            body: w.body,
+            deps: Vec::new(),
+            priority: w.priority.unwrap_or(cfg.live().work.default_priority),
+            discovered_from: None,
+            discovered_by_session: None,
+            discovered_by_lane: None,
+            origin_plugin: Some(plugin.to_string()),
+            origin_ref: w.origin_ref,
+        },
+    )
+    .map_err(|e| e.to_string())?;
+    call(cfg, access, ctx, WORK_SHOW, &json!({ "id": item.id })).await
+}
+
+/// A priority a plugin sent, parsed as `work_update` parses an agent's.
+pub fn plugin_priority(cfg: &Config, v: &Value) -> Result<Option<i64>, String> {
+    priority_arg(cfg, v)
 }
 
 /// Why a session's `work_update` closing the item it holds is refused, or
@@ -443,6 +533,8 @@ pub async fn call(
                     // An unlabelled harness is still not the operator.
                     discovered_by_lane: external
                         .then(|| ctx.lane().unwrap_or("external").to_string()),
+                    origin_plugin: None,
+                    origin_ref: None,
                 },
             )
             .map_err(|e| e.to_string())?;
@@ -522,6 +614,19 @@ pub async fn call(
                 args["query"].as_str(),
             )
             .map_err(|e| e.to_string())?;
+            let items = match args["origin"].as_str() {
+                None => items,
+                Some("self") => {
+                    let super::Caller::Plugin { plugin, .. } = &ctx.caller else {
+                        return Err("origin \"self\" is for a plugin's work/list".into());
+                    };
+                    items
+                        .into_iter()
+                        .filter(|v| v.item.origin_plugin.as_deref() == Some(plugin.as_str()))
+                        .collect()
+                }
+                Some(other) => return Err(format!("origin {other:?} is not \"self\"")),
+            };
             let names = project_names(&access.store, &ctx.channel);
             let total = items.len();
             let out: Vec<Value> = items

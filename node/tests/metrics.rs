@@ -191,6 +191,8 @@ async fn approvals_and_tokens_per_accepted_change_are_numbers_you_can_read() {
             discovered_from: None,
             discovered_by_session: None,
             discovered_by_lane: None,
+            origin_plugin: None,
+            origin_ref: None,
         },
     )
     .unwrap();
@@ -807,6 +809,8 @@ fn a_session_row_says_what_the_session_was_for_and_how_its_change_was_judged() {
             discovered_from: None,
             discovered_by_session: None,
             discovered_by_lane: None,
+            origin_plugin: None,
+            origin_ref: None,
         },
     )
     .unwrap();

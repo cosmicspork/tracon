@@ -28,13 +28,23 @@
 //!   kind `plugin`), decided by the signed policy and the callee's
 //!   `[[plugin]]` entry and logged on the channel: never held, so one that
 //!   would be asked is refused.
+//! - `work/create`, `work/show` and `work/list` reach the channel's work
+//!   ledger: an item the plugin creates names it as its origin, from the
+//!   socket the call came in on, with an opaque `origin_ref` the plugin
+//!   keeps for it. Each is decided by the signed policy under the node's
+//!   tool name (`work_create`, `work_show`, `work_list`), with the plugin's
+//!   name in the arguments policy reads, and logged on the channel as
+//!   `tools/call` is; one that would be asked is refused.
 
 use std::time::Duration;
 
 use serde_json::{json, Map, Value};
 
-use super::{wait::MAX_WAIT_SECS, CallContext, OperatorCallError, SessionAccess, Tools};
+use super::{
+    audit, wait::MAX_WAIT_SECS, work, CallContext, OperatorCallError, SessionAccess, Tools,
+};
 use crate::plugin::host::{self, Error, From, FAILED, INVALID_PARAMS, REFUSED};
+use crate::policy::Verdict;
 use crate::store::approvals::{
     ApprovalRow, CHANGES_REQUESTED, EXPIRED, PENDING, PLUGIN_CARD_TOOL, REJECTED, RUNNING,
     SUCCEEDED, WITHDRAWN,
@@ -55,6 +65,8 @@ const MAX_CONTENT: usize = 512 * 1024;
 const MAX_REQUEST_KEY: usize = 128;
 /// The shortest a plugin may ask its card to wait, in seconds.
 const MIN_EXPIRY_SECS: u64 = 60;
+/// The longest `origin_ref`, in bytes.
+const MAX_ORIGIN_REF: usize = 256;
 /// The longest reason a plugin gives for withdrawing a card, in characters.
 const MAX_WITHDRAW_REASON: usize = 1_000;
 /// How old a caller context may be to say whom a card is for: a card is
@@ -74,6 +86,9 @@ impl host::Host for Tools {
             "approval/withdraw" => withdraw(access, from, &params).await,
             "notify" => notify(self, access, from, &params).await,
             "tools/call" => call_tool(self, access, from, &params).await,
+            "work/create" => work_create(self, access, from, &params).await,
+            "work/show" => work_show(self, access, from, &params).await,
+            "work/list" => work_list(self, access, from, &params).await,
             other => Err(Error::new(
                 host::METHOD_NOT_FOUND,
                 format!("the node has no method {other}"),
@@ -590,6 +605,254 @@ async fn call_tool(
             }
             error
         })
+}
+
+/// A node method `from` calls, decided by the signed policy as the node's
+/// tool `name` with `args` (and the plugin's name, under `plugin`, so a rule
+/// can scope to one plugin) and logged on the channel under the plugin's
+/// lane, as its `tools/call` is: run when allowed, refused with
+/// `data.decision` when denied or asked.
+async fn gated<F, Fut>(
+    tools: &Tools,
+    access: &SessionAccess,
+    from: &From,
+    name: &str,
+    args: &Value,
+    run: F,
+) -> Result<Value, Error>
+where
+    F: FnOnce(CallContext) -> Fut,
+    Fut: std::future::Future<Output = Result<Value, Error>>,
+{
+    let ctx = CallContext::plugin(&from.plugin, &from.channel, access.manager.node_id());
+    access
+        .manager
+        .channel_usable(&ctx.channel)
+        .map_err(|e| Error::new(REFUSED, e.to_string()))?;
+    access.manager.record_for(
+        &ctx,
+        crate::session::state::event_kind::TOOL_CALL,
+        None,
+        json!({ "title": super::summarize(name, args), "kind": super::TOOL_KIND }),
+    );
+    let mut policy_args = args.clone();
+    if let Some(map) = policy_args.as_object_mut() {
+        map.insert("plugin".into(), json!(from.plugin));
+    }
+    let decision = tools.decide(&ctx, name, &policy_args);
+    let decided_by = tools.decided_by(&decision);
+    let refused = |decision: &str, message: String| {
+        let mut error = Error::new(REFUSED, message);
+        error.data = Some(json!({ "decision": decision }));
+        error
+    };
+    let (gate, result) = match decision.verdict {
+        Verdict::Allow => {
+            let gate = audit::Gate {
+                decision: audit::POLICY_ALLOWED,
+                decided_by,
+                rule: decision.rule_id.clone(),
+                reason: decision.reason.clone(),
+                approval_id: None,
+            };
+            (gate, run(ctx.clone()).await)
+        }
+        Verdict::Deny => {
+            let gate = audit::Gate {
+                decision: audit::DENIED,
+                decided_by,
+                rule: decision.rule_id.clone(),
+                reason: decision.reason.clone(),
+                approval_id: None,
+            };
+            (gate, Err(refused("denied", super::refusal(decision))))
+        }
+        Verdict::Ask => {
+            let why = decision
+                .reason
+                .as_deref()
+                .map(|r| format!(" ({r})"))
+                .unwrap_or_default();
+            let message = format!(
+                "{name} would be put to the operator{why}, and a call from plugin {} is never \
+                 held: allow it with a policy bundle rule",
+                from.plugin
+            );
+            let gate = audit::Gate {
+                decided_by,
+                rule: decision.rule_id.clone(),
+                reason: Some(message.clone()),
+                ..Default::default()
+            };
+            (gate, Err(refused("asked", message)))
+        }
+    };
+    let outcome = result
+        .as_ref()
+        .map(|_| Value::Null)
+        .map_err(|e| e.message.clone());
+    access.manager.record_for(
+        &ctx,
+        crate::session::state::event_kind::TOOL_DECIDED,
+        None,
+        audit::record(name, args, &gate, &outcome),
+    );
+    result
+}
+
+async fn work_create(
+    tools: &Tools,
+    access: &SessionAccess,
+    from: &From,
+    params: &Value,
+) -> Result<Value, Error> {
+    const WHAT: &str = "work/create";
+    let map = object(params, WHAT)?;
+    if map.contains_key("origin_plugin") {
+        return Err(Error::params(
+            "work/create: origin_plugin is set by the node, from the socket the call came in on",
+        ));
+    }
+    only(
+        map,
+        &["title", "body", "priority", "project", "origin_ref"],
+        WHAT,
+    )?;
+    let title = string(map, "title", WHAT, true)?
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    if title.is_empty() {
+        return Err(Error::params("work/create: title is required"));
+    }
+    let body = string(map, "body", WHAT, false)?
+        .unwrap_or_default()
+        .to_string();
+    let origin_ref = string(map, "origin_ref", WHAT, false)?.map(str::to_string);
+    if origin_ref
+        .as_ref()
+        .is_some_and(|r| r.len() > MAX_ORIGIN_REF)
+    {
+        return Err(Error::params(format!(
+            "work/create: origin_ref is at most {MAX_ORIGIN_REF} bytes"
+        )));
+    }
+    let project = string(map, "project", WHAT, false)?
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .map(str::to_string);
+    let priority = match map.get("priority") {
+        None | Some(Value::Null) => None,
+        Some(v @ (Value::String(_) | Value::Number(_))) => work::plugin_priority(&tools.cfg, v)
+            .map_err(|e| Error::params(format!("work/create: {e}")))?,
+        Some(_) => {
+            return Err(Error::params(
+                "work/create: priority is a level's name or a number",
+            ))
+        }
+    };
+    gated(
+        tools,
+        access,
+        from,
+        work::WORK_CREATE,
+        params,
+        |ctx| async move {
+            let project_id = match project {
+                Some(p) => Some(
+                    work::plugin_project(&access.store, &ctx.channel, &p)
+                        .map_err(|e| Error::params(format!("work/create: project: {e}")))?,
+                ),
+                None => None,
+            };
+            work::create_for_plugin(
+                &tools.cfg,
+                access,
+                &ctx,
+                &from.plugin,
+                work::PluginWork {
+                    title,
+                    body,
+                    priority,
+                    project_id,
+                    origin_ref,
+                },
+            )
+            .await
+            .map_err(Error::failed)
+        },
+    )
+    .await
+}
+
+async fn work_show(
+    tools: &Tools,
+    access: &SessionAccess,
+    from: &From,
+    params: &Value,
+) -> Result<Value, Error> {
+    const WHAT: &str = "work/show";
+    let map = object(params, WHAT)?;
+    only(map, &["id"], WHAT)?;
+    let id = string(map, "id", WHAT, true)?.unwrap_or_default().trim();
+    if id.is_empty() {
+        return Err(Error::params("work/show: id is required"));
+    }
+    let args = json!({ "id": id });
+    let shown = args.clone();
+    gated(
+        tools,
+        access,
+        from,
+        work::WORK_SHOW,
+        &args,
+        |ctx| async move {
+            work::call(&tools.cfg, access, &ctx, work::WORK_SHOW, &shown)
+                .await
+                .map_err(|e| Error::params(format!("work/show: {e}")))
+        },
+    )
+    .await
+}
+
+async fn work_list(
+    tools: &Tools,
+    access: &SessionAccess,
+    from: &From,
+    params: &Value,
+) -> Result<Value, Error> {
+    const WHAT: &str = "work/list";
+    let map = object(params, WHAT)?;
+    only(map, &["project", "state", "query", "limit", "origin"], WHAT)?;
+    for key in ["project", "state", "query", "origin"] {
+        string(map, key, WHAT, false)?;
+    }
+    if map
+        .get("limit")
+        .is_some_and(|v| !v.is_null() && v.as_u64().is_none())
+    {
+        return Err(Error::params("work/list: limit is a whole number"));
+    }
+    if let Some(origin) = string(map, "origin", WHAT, false)? {
+        if origin != "self" {
+            return Err(Error::params(format!(
+                "work/list: origin {origin:?} is not \"self\""
+            )));
+        }
+    }
+    gated(
+        tools,
+        access,
+        from,
+        work::WORK_LIST,
+        params,
+        |ctx| async move {
+            work::call(&tools.cfg, access, &ctx, work::WORK_LIST, params)
+                .await
+                .map_err(|e| Error::params(format!("work/list: {e}")))
+        },
+    )
+    .await
 }
 
 #[cfg(test)]

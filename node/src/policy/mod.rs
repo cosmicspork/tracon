@@ -490,7 +490,7 @@ fn prose_fields(action: &str) -> &'static [&'static str] {
         ],
         review::SUBMIT_REPORT => &["title", "body"],
         // A work item describes work, which may well be a push or a merge.
-        work::WORK_DISCOVER | work::WORK_UPDATE => &["title", "body"],
+        work::WORK_DISCOVER | work::WORK_UPDATE | work::WORK_CREATE => &["title", "body"],
         // A plugin's tool has the prose its schema marks stripped by the node
         // (`mcp::Tools::policy_arguments`) before it gets here.
         github::PR_COMMENT
@@ -935,8 +935,8 @@ mod tests {
         assert_eq!(
             (policy().version, sha.as_str()),
             (
-                29,
-                "3a8be28cbc74ca06760da73e0c775905d2a98c4a23c6f313c445130388a7d4e1"
+                30,
+                "00d4de19d6d8eaa77920725724d6279c1786a17b35ac2a57e981f92e832be417"
             ),
             "working-agreements.toml changed: raise its version and pin the new hash"
         );

@@ -46,6 +46,15 @@ pub struct WorkItem {
     /// operator or a node-started session made.
     #[serde(default)]
     pub discovered_by_lane: Option<String>,
+    /// The plugin that created the item through the node's `work/create`
+    /// method, named by the socket the call arrived on, never by the call.
+    /// Null for an item an agent, a session or the operator made.
+    #[serde(default)]
+    pub origin_plugin: Option<String>,
+    /// What the creating plugin calls the item in its own records: opaque to
+    /// the node, which stores and returns it and never reads it.
+    #[serde(default)]
+    pub origin_ref: Option<String>,
     pub phase_plan_slug: Option<String>,
     pub closed_by_session: Option<String>,
     /// `merge` (the default) or `operator`: whether the item closes when its
@@ -85,6 +94,8 @@ impl Default for WorkItem {
             discovered_from: None,
             discovered_by_session: None,
             discovered_by_lane: None,
+            origin_plugin: None,
+            origin_ref: None,
             phase_plan_slug: None,
             closed_by_session: None,
             acceptance: accept_on_merge(),
@@ -324,6 +335,8 @@ mod tests {
             discovered_from: None,
             discovered_by_session: None,
             discovered_by_lane: None,
+            origin_plugin: None,
+            origin_ref: None,
             phase_plan_slug: None,
             closed_by_session: None,
             created_ms,

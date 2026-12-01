@@ -187,6 +187,8 @@ async fn a_channel_binds_a_model_to_each_phase() {
                 discovered_from: None,
                 discovered_by_session: None,
                 discovered_by_lane: None,
+                origin_plugin: None,
+                origin_ref: None,
             },
         )
         .unwrap()
@@ -313,6 +315,8 @@ async fn a_session_needs_a_ready_item_and_execute_needs_its_plan() {
                 discovered_from: None,
                 discovered_by_session: None,
                 discovered_by_lane: None,
+                origin_plugin: None,
+                origin_ref: None,
             },
         )
         .unwrap()
@@ -669,6 +673,8 @@ async fn a_waiting_request_carries_the_intent_of_the_session_that_asked() {
             discovered_from: None,
             discovered_by_session: None,
             discovered_by_lane: None,
+            origin_plugin: None,
+            origin_ref: None,
         },
     )
     .unwrap();
@@ -3421,6 +3427,8 @@ async fn orientation_on(
             discovered_from: None,
             discovered_by_session: None,
             discovered_by_lane: None,
+            origin_plugin: None,
+            origin_ref: None,
         },
     )
     .unwrap();
@@ -3580,6 +3588,8 @@ async fn an_execute_session_starts_on_its_plan_without_a_nudge() {
             discovered_from: None,
             discovered_by_session: None,
             discovered_by_lane: None,
+            origin_plugin: None,
+            origin_ref: None,
         },
     )
     .unwrap();
@@ -7725,6 +7735,8 @@ async fn a_moved_session_takes_over_a_peers_item_and_project_but_not_its_review(
             discovered_from: None,
             discovered_by_session: None,
             discovered_by_lane: None,
+            origin_plugin: None,
+            origin_ref: None,
         },
     )
     .unwrap();
@@ -8042,6 +8054,8 @@ async fn a_fork_on_the_same_node_branches_from_the_sources_workspace_and_leaves_
             discovered_from: None,
             discovered_by_session: None,
             discovered_by_lane: None,
+            origin_plugin: None,
+            origin_ref: None,
         },
     )
     .unwrap();

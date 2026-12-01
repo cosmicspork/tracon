@@ -91,6 +91,8 @@ pub const TABLES: &[(&str, &[&str])] = &[
             "discovered_from",
             "discovered_by_session",
             "discovered_by_lane",
+            "origin_plugin",
+            "origin_ref",
             "phase_plan_slug",
             "closed_by_session",
             "acceptance",

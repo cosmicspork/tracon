@@ -99,7 +99,7 @@ Top level:
 | `exec` | array of strings | required | The program and its arguments. The first is a plain relative path under `bin/`, and must be a regular, executable file in the archive. No argument may be empty or hold a NUL, or be `--socket`, `--data` or `--node-socket` (or `--socket=…`), which the node appends. |
 | `egress` | array of strings | `[]` | `host` or `host:port`: a DNS name or IPv4 address, port 1-65535, or `*.domain` (optionally with a port) for every host under a domain of at least two labels, such as `*.atlassian.net:443`. Shown on cards, never enforced. Nodes before 0.56 refuse a wildcard. |
 | `formats` | array of strings | `[]` | Document formats this plugin owns: 1-32 lowercase letters, digits or `_`, each listed once. `markdown` and `source` are the node's own. |
-| `node_methods` | array of strings | `[]` | The node methods the plugin calls back (see [Calling the node back](#calling-the-node-back)): `approval/request`, `approval/status`, `approval/withdraw`, `notify`, `tools/call`, each listed once. Naming any adds `--node-socket` to the start. |
+| `node_methods` | array of strings | `[]` | The node methods the plugin calls back (see [Calling the node back](#calling-the-node-back)): `approval/request`, `approval/status`, `approval/withdraw`, `notify`, `tools/call`, `work/create`, `work/show`, `work/list`, each listed once. Naming any adds `--node-socket` to the start. |
 
 `[[credential]]`, one per broker credential the plugin may be lent (see
 [Credentials](#credentials-lent-per-call)):
@@ -937,14 +937,15 @@ jira-review's `transition` is the first consequential plugin tool.
 
 ## Calling the node back
 
-A plugin can call the node to raise an approval card, wait on it and withdraw it, push a notification to the operator, or call another plugin's tool. It always does this as itself.
+A plugin can call the node to raise an approval card, wait on it and withdraw it, push a notification to the operator, call another plugin's tool, or create and read work items on its channel's ledger. It always does this as itself.
 
 ### Declare the methods
 
 Name the methods your plugin calls in `tracon-plugin.toml`. The install card lists them under **Calls the node**, and an update's card shows any that are added or removed.
 
 ```toml
-node_methods = ["approval/request", "approval/status", "approval/withdraw", "notify", "tools/call"]
+node_methods = ["approval/request", "approval/status", "approval/withdraw", "notify", "tools/call",
+                "work/create", "work/show", "work/list"]
 ```
 
 Name only the methods you use. The node answers no others.
@@ -984,7 +985,7 @@ The node works out which plugin and channel a request comes from by the socket i
 | `-32001` | Wrong token (HTTP 401) |
 | `-32601` | The node has no such method, or your manifest doesn't name it |
 | `-32602` | The method doesn't take those params, including unknown keys |
-| `-32003` | Refused. For `tools/call`, `data.decision` is `denied` or `asked` |
+| `-32003` | Refused. For `tools/call` and the `work/*` methods, `data.decision` is `denied` or `asked` |
 | `-32000` | Failed: the called tool errored (`data.tool_error`), or the node couldn't do it |
 
 ### `approval/request`
@@ -1103,6 +1104,65 @@ Calls another plugin's tool as your plugin.
   channel is refused with `-32003`, naming the credential it needs.
 
 **Returns** the tool's MCP result, `{ content, structuredContent? }`.
+
+### `work/create`
+
+```json
+{ "title": "DEV-1234: Rotate the SIS feed credentials",
+  "body": "Markdown",
+  "priority": "Planned",
+  "project": "https://gitlab.example.edu/group/repo.git",
+  "origin_ref": "task:0190c1..." }
+```
+
+Creates a work item on your channel, as your plugin.
+
+**Params**
+
+- `title`: required, not blank.
+- `body`: optional Markdown.
+- `priority`: optional. A level's name or a number, as `work_update` takes it. Left out,
+  the item gets `[work] default_priority`.
+- `project`: optional. A repository's remote URL (any spelling: `https://…`, `git@host:…`,
+  `ssh://…`), a project's name, or a project's id. A remote resolves to the same project
+  id a session on a checkout of that repository uses, so it works before any session has
+  run there. Left out, the item belongs to the whole channel.
+- `origin_ref`: optional, at most 256 bytes. Your own reference for the item. The node
+  stores it and gives it back, and never reads it.
+
+The node sets the item's `origin.plugin` to your plugin's name, from the socket the call
+arrived on. Sending `origin_plugin` is refused with `-32602`. The task page shows
+"Created by plugin `<name>`" with your `origin_ref`.
+
+**Returns** the item as [`work/show`](#workshow-and-worklist) does.
+
+### `work/show` and `work/list`
+
+```json
+{ "id": "3f2a91" }
+```
+
+```json
+{ "state": "open", "project": "tracon", "query": "credentials", "limit": 25, "origin": "self" }
+```
+
+Read your channel's ledger. They return what the `work_show` and `work_list` agent tools
+return, scoped to your channel. `work/show` takes an item's `id` (6 or more characters of
+it). `work/list` takes the agent tool's filters (`project`, `state`, `query`, `limit`) and
+`origin: "self"`, which lists only the items your plugin created. An item a plugin created
+carries `origin: { plugin, ref }`.
+
+### Policy for the `work/*` methods
+
+The signed policy decides each call as the node's tool of the same name: `work_create`,
+`work_show` and `work_list`. Rules and grants match them as they match an agent's calls.
+The arguments a rule reads are your params plus `plugin`, your plugin's name, so an allow
+rule can be scoped to one plugin with `args = { plugin = ["workboard"] }`. The shipped
+working agreements (from bundle v30) allow all three, so a plugin that declares them needs
+no policy change. A denied call is refused with `-32003` and `data.decision = "denied"`. A
+call that would be asked is refused with `data.decision = "asked"`: it is never held for
+the operator. Each call is logged on the channel's external log under `plugin:<your name>`.
+Policy decides only the methods your manifest names; the rest get `-32601`.
 
 ## Plugin pages
 

@@ -268,6 +268,15 @@ const STEPS: &[&str] = &[
     ALTER TABLE work_item ADD COLUMN change_state TEXT;
     ALTER TABLE work_item ADD COLUMN accepted_candidate TEXT;
     "#,
+    // Step 12: the plugin that created an item through the node's
+    // `work/create` method, and the plugin's own opaque reference for it.
+    // Null for every item an agent or the operator made. A peer that
+    // predates the columns leaves the fields out of its rows, so a row from
+    // one keeps whatever this replica already holds.
+    r#"
+    ALTER TABLE work_item ADD COLUMN origin_plugin TEXT;
+    ALTER TABLE work_item ADD COLUMN origin_ref TEXT;
+    "#,
 ];
 
 /// Install or upgrade the replicated schema. Safe to call on every open.

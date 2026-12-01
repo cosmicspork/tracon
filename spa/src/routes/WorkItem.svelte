@@ -210,6 +210,10 @@
       <dt>Discovered by</dt>
       <dd class="m">lane {item.discovered_by_lane} · a harness you run yourself</dd>
     {/if}
+    {#if item.origin_plugin}
+      <dt>Origin</dt>
+      <dd class="m">Created by plugin <code>{item.origin_plugin}</code>{#if item.origin_ref}{` · ${item.origin_ref}`}{/if}</dd>
+    {/if}
     {#if item.closed_by_session}
       <dt>Closed</dt>
       <dd class="m">by <Name kind="session" id={item.closed_by_session} href="/sessions/{item.closed_by_session}" /> · {formatAge(item.updated_ms, clock.now)} ago</dd>
