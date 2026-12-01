@@ -4525,10 +4525,7 @@ impl Manager {
             if approval.node_id == self.node_id {
                 return self.tools.answer_approval(id, answer).await;
             }
-            return self
-                .forward(&approval.node_id, answer.into_frame(id), false)
-                .await
-                .map(|_| ());
+            return self.forward_answer(&approval.node_id, id, answer).await;
         }
         let perm = self
             .store
@@ -4546,10 +4543,7 @@ impl Manager {
             // A peer's approval card with no session behind it: the peer
             // holds the approval, decides it and runs it.
             if perm.node_id != self.node_id {
-                return self
-                    .forward(&perm.node_id, answer.into_frame(id), false)
-                    .await
-                    .map(|_| ());
+                return self.forward_answer(&perm.node_id, id, answer).await;
             }
             return Err(SessionError::NotFound);
         };
@@ -4570,12 +4564,44 @@ impl Manager {
                 .await
                 .map_err(|_| SessionError::Rejected("session stopped".into()))?
                 .map_err(SessionError::Rejected),
-            Err(SessionError::Remote(node, _)) => self
-                .forward(&node, answer.into_frame(id), false)
-                .await
-                .map(|_| ()),
+            Err(SessionError::Remote(node, _)) => self.forward_answer(&node, id, answer).await,
             Err(e) => Err(e),
         }
+    }
+
+    /// Answer a peer's card `id` on `owner`, which decides it. An owner that
+    /// says the card is no longer waiting there (decided, expired, unknown)
+    /// also closes the copy here, so it leaves this queue now rather than at
+    /// the owner's next listing; the operator is told whose it was.
+    async fn forward_answer(
+        &self,
+        owner: &str,
+        id: &str,
+        answer: OperatorAnswer,
+    ) -> Result<(), SessionError> {
+        match self.forward(owner, answer.into_frame(id), false).await {
+            Err(SessionError::Rejected(why)) if crate::mesh::forward::no_longer_waiting(&why) => {
+                if self.store.expire_mirrored_permission(id, &self.node_id)? {
+                    self.publish_queue().await;
+                }
+                Err(SessionError::Rejected(format!(
+                    "no longer waiting on {}: {why}",
+                    self.node_name(owner)
+                )))
+            }
+            answered => answered.map(|_| ()),
+        }
+    }
+
+    /// A node's name as the operator knows it, or its id.
+    fn node_name(&self, node_id: &str) -> String {
+        self.store
+            .get_node(node_id)
+            .ok()
+            .flatten()
+            .map(|n| n.name)
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| node_id.to_string())
     }
 
     /// An approval's history goes to the log of whoever asked: the session,

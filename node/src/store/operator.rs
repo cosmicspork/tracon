@@ -299,6 +299,18 @@ impl Store {
         Ok(n)
     }
 
+    /// Close a peer's question mirrored here that its owner says is no
+    /// longer waiting there. Returns whether a copy was open.
+    pub fn cancel_mirrored_operator_question(&self, id: &str, self_id: &str) -> Result<bool> {
+        let conn = self.conn.lock().unwrap();
+        let n = conn.execute(
+            "UPDATE operator_question SET state='cancelled', answered_ms=?3
+             WHERE id=?1 AND node_id<>?2 AND state='unanswered'",
+            params![id, self_id, now_ms()],
+        )?;
+        Ok(n == 1)
+    }
+
     /// Record on a mirrored question the answer its owner accepted from
     /// here, ahead of the owner's next list saying so. No event is written:
     /// the owner records the intervention, and its event mirrors back.

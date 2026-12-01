@@ -171,6 +171,10 @@ pub struct MeshClient {
     /// listings arrive meanwhile, and not on every listing while the owner
     /// cannot be reached.
     rereading: Mutex<HashMap<String, i64>>,
+    /// Owners asked again for their listing on a channel (`owner/channel`),
+    /// by when each may be asked again: once per return, not once per
+    /// trigger when several fire together.
+    relisting: Mutex<HashMap<String, i64>>,
     /// Per channel, the snapshot last sent: its hash, when, and to which other
     /// members. A snapshot goes out again only when one of those changed or
     /// [`SNAPSHOT_REFRESH_MS`] has passed.
@@ -200,6 +204,9 @@ const HANDOFF_REFRESH_MS: i64 = 60_000;
 /// How long an unlisted review the owner could not be read for waits before
 /// the next listing asks again.
 const REREAD_BACKOFF_MS: i64 = 5 * 60_000;
+/// How long after asking an owner for its listing on a channel it is not
+/// asked again.
+const RELIST_BACKOFF_MS: i64 = 60_000;
 /// How many of an owner's reviews held gone here but never confirmed gone
 /// one listing starts reading again, so a peer with a long history of them
 /// is repaired over several listings rather than all at once.
@@ -280,6 +287,7 @@ impl MeshClient {
             vouch: std::sync::OnceLock::new(),
             handoff_refresh: Mutex::new(HashMap::new()),
             rereading: Mutex::new(HashMap::new()),
+            relisting: Mutex::new(HashMap::new()),
             snapshots_sent: Mutex::new(HashMap::new()),
             watches: Arc::new(super::review_events::Watches::default()),
             review_sent: Mutex::new(review_sent),
@@ -1603,6 +1611,74 @@ impl MeshClient {
         }
     }
 
+    /// Ask each reachable peer that has cards or questions held open here
+    /// (only `owner`, when named) for its listing on that channel as it
+    /// holds it now, and apply it as a snapshot: what it no longer lists
+    /// closes here. A copy decided on its owner while this node slept or
+    /// could not pull, or reopened by a frame applied late, then leaves the
+    /// queue without waiting for the owner's queue to change or its hourly
+    /// snapshot.
+    pub fn relist(&self, owner: Option<&str>) {
+        let Some(this) = self.weak.upgrade() else {
+            return;
+        };
+        let held = match self.store.open_mirrored_listings(&self.node_id()) {
+            Ok(held) => held,
+            Err(error) => {
+                tracing::warn!(%error, "peers' open cards not read for relisting");
+                return;
+            }
+        };
+        let now = now_ms();
+        for (node, channel) in held {
+            if owner.is_some_and(|owner| owner != node) || !self.peer_reachable(&node) {
+                continue;
+            }
+            {
+                let key = format!("{node}/{channel}");
+                let mut relisting = self.relisting.lock().unwrap();
+                if relisting.get(&key).is_some_and(|after| *after > now) {
+                    continue;
+                }
+                relisting.insert(key, now + RELIST_BACKOFF_MS);
+            }
+            let this = this.clone();
+            tokio::spawn(async move { this.relist_from(&node, &channel).await });
+        }
+    }
+
+    /// [`Self::relist`] for one owner and channel.
+    async fn relist_from(&self, owner: &str, channel: &str) {
+        let answer = self
+            .command(
+                owner,
+                proto::frame::Command::ListingRead {
+                    channel: channel.to_string(),
+                },
+                Duration::from_secs(self.cfg.mesh.command_timeout_secs.max(1)),
+            )
+            .await;
+        let read = match answer {
+            Ok(read) => read,
+            // An older owner, one asleep again, or one no longer on the
+            // channel: its next listing settles the copies, as before.
+            Err(error) => {
+                tracing::debug!(%error, from = %owner, %channel, "owner's listing not read");
+                return;
+            }
+        };
+        let snapshot = read.get("snapshot").cloned().unwrap_or_default();
+        match serde_json::from_value::<Payload>(snapshot) {
+            Ok(payload @ Payload::Snapshot { .. }) => {
+                let applied = self.mirror.apply(owner, channel, payload);
+                if applied != super::mirror::Applied::Stored {
+                    tracing::warn!(?applied, from = %owner, %channel, "owner's listing not applied");
+                }
+            }
+            _ => tracing::warn!(from = %owner, %channel, "owner's listing is not a snapshot"),
+        }
+    }
+
     /// Hold off reading review `id` again from its owner until `until_ms`,
     /// as a failed read does: for tests that need the owner to have been
     /// unreachable when it was last asked.
@@ -1963,6 +2039,7 @@ impl MeshClient {
                 if reachable {
                     self.reconcile_deliveries(Some(&n.id));
                     self.reread_after_return(&n.id);
+                    self.relist(Some(&n.id));
                 }
             }
         }
@@ -2335,6 +2412,9 @@ impl MeshClient {
             self.members_wake.notify_one();
             self.presence_tick();
             self.reconcile_deliveries(None);
+            // Cards a peer decided while this node could not pull may still
+            // show waiting here; ask each owner for what it holds now.
+            self.relist(None);
         }
     }
 

@@ -2147,6 +2147,40 @@ impl Store {
         Ok(n)
     }
 
+    /// Each peer and channel with a card or question of that peer's held
+    /// open here: whom to ask for its current listing after this node could
+    /// not hear from it for a while. A card is placed the way its owner
+    /// lists it, by its session's channel or else the channel it was
+    /// mirrored on.
+    pub fn open_mirrored_listings(&self, self_id: &str) -> Result<Vec<(String, String)>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT p.node_id, COALESCE(s.channel, p.channel) AS c
+             FROM permission_request p LEFT JOIN session s ON s.id = p.session_id
+             WHERE p.state='new' AND p.node_id<>?1 AND COALESCE(s.channel, p.channel) IS NOT NULL
+             UNION
+             SELECT node_id, channel FROM operator_question
+             WHERE state='unanswered' AND node_id<>?1 AND session_id IS NOT NULL
+             ORDER BY 1, 2",
+        )?;
+        let rows = stmt
+            .query_map([self_id], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<std::result::Result<_, _>>()?;
+        Ok(rows)
+    }
+
+    /// Close a peer's card mirrored here that its owner says is no longer
+    /// waiting there. Returns whether a copy was open.
+    pub fn expire_mirrored_permission(&self, id: &str, self_id: &str) -> Result<bool> {
+        let conn = self.conn.lock().unwrap();
+        let n = conn.execute(
+            "UPDATE permission_request SET state='expired'
+             WHERE id=?1 AND node_id<>?2 AND state='new'",
+            [id, self_id],
+        )?;
+        Ok(n == 1)
+    }
+
     /// Open permission rows of `node_id` placed on a channel it is no longer
     /// a member of are expired: an owner that left a channel stops listing
     /// on it, so [`Self::expire_absent_permissions`] never runs there again,

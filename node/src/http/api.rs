@@ -3931,6 +3931,19 @@ pub async fn forwarded_review_read(
     Ok(json!({ "review": ReviewMeta::of(&r, claimers), "outcome": outcome }))
 }
 
+/// This node's snapshot of `channel`, as it lists it there, for a member
+/// whose copies of its cards may be stale (`Command::ListingRead`).
+pub fn forwarded_listing_read(s: &AppState, channel: &str) -> ApiResult<serde_json::Value> {
+    let snapshot = crate::mesh::frames::snapshots(s.store(), &s.node_id)
+        .into_iter()
+        .find_map(|(c, payload)| (c == channel).then_some(payload))
+        .ok_or(ApiError(
+            StatusCode::NOT_FOUND,
+            "this node lists nothing on that channel".into(),
+        ))?;
+    Ok(json!({ "snapshot": snapshot }))
+}
+
 /// Push each watching peer what changed in the detail of a review this node
 /// owns, now: one frame per watcher whose last detail differs, without the
 /// diff when it already holds that head's. A review that left the queue
@@ -5828,7 +5841,29 @@ async fn answer_question(
             text: answer["text"].as_str().map(str::to_string),
         };
         let timeout = std::time::Duration::from_secs(s.cfg.mesh.command_timeout_secs.max(1));
-        peer_command(s, &question.node_id, command, timeout).await?;
+        match peer_command(s, &question.node_id, command, timeout).await {
+            Ok(_) => {}
+            // The owner no longer has it waiting: the copy here closes now
+            // rather than at the owner's next list.
+            Err(ApiError(_, why)) if crate::mesh::forward::no_longer_waiting(&why) => {
+                if s.store()
+                    .cancel_mirrored_operator_question(id, &s.node_id)?
+                {
+                    crate::mcp::operator::publish_questions(s.store(), s.manager.bus());
+                }
+                let owner = s
+                    .store()
+                    .get_node(&question.node_id)?
+                    .map(|n| n.name)
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or_else(|| question.node_id.clone());
+                return Err(ApiError(
+                    StatusCode::CONFLICT,
+                    format!("no longer waiting on {owner}: {why}"),
+                ));
+            }
+            Err(error) => return Err(error),
+        }
         // The owner's next list says so too; this shows it answered now.
         if s.store()
             .answer_mirrored_operator_question(id, &s.node_id, &answer.to_string())?
@@ -8733,6 +8768,8 @@ fn forwarded_scope(s: &AppState, sender: &str, command: &proto::frame::Command) 
             owned_here(s, &review.node_id, "review")?;
             sender_in_channel(s, sender, &review.channel, "review")
         }
+        // What this node lists on a channel goes to its members only.
+        C::ListingRead { channel } => sender_in_channel(s, sender, channel, "listing"),
         _ => Ok(()),
     }
 }
@@ -8966,6 +9003,7 @@ impl crate::mesh::forward::CommandExecutor for AppState {
             C::ReviewWatch { request } => forwarded_review_watch(self, sender, request).await,
             C::ReviewUnwatch { request } => forwarded_review_unwatch(self, sender, request).await,
             C::ReviewRead { request } => forwarded_review_read(self, sender, request).await,
+            C::ListingRead { channel } => forwarded_listing_read(self, &channel),
             // Scoped by `forwarded_scope`: owned here, the sender on its channel.
             C::ReviewThread { review_id, change } => {
                 super::threads::forwarded(self, &review_id, change).await

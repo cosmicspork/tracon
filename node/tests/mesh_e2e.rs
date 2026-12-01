@@ -967,6 +967,79 @@ async fn a_sessionless_approval_on_b_is_shown_on_a_and_decided_on_b() {
     .await;
 }
 
+/// #1232: a peer's card decided on its owner while this node heard nothing
+/// of it leaves the queue here when an answer to it is refused for that, and
+/// when the owner is asked for its listing again (as after a hub reconnect),
+/// without the owner's queue changing.
+#[tokio::test]
+async fn a_peers_card_decided_unheard_leaves_the_queue_when_refused_or_relisted() {
+    state::isolate();
+    let (a, b) = pair().await;
+    let bi = b.id.node_id();
+    let approval = |id: &str| tracon::store::approvals::ApprovalRow {
+        id: id.into(),
+        channel: "personal".into(),
+        session_id: None,
+        node_id: bi.clone(),
+        lane: Some("laptop".into()),
+        tool: "pr_comment".into(),
+        arguments: r#"{"repo":"o/r","number":7,"body":"ship it"}"#.into(),
+        request_key: id.into(),
+        title: "pr_comment o/r#7".into(),
+        state: tracon::store::approvals::PENDING.into(),
+        answer_option_id: None,
+        edited_arguments: None,
+        result: None,
+        reason: None,
+        operator_note: None,
+        claimed_ms: None,
+        created_ms: tracon::store::now_ms(),
+        decided_ms: None,
+        finished_ms: None,
+        expires_ms: tracon::store::now_ms() + 600_000,
+    };
+    b.store.insert_approval(&approval("x")).unwrap();
+    b.store.insert_approval(&approval("y")).unwrap();
+    b.bus.publish(tracon::stream::Frame::Queue {
+        waiting: b.store.open_permission_views().unwrap(),
+    });
+    let open_on_a = |id: &'static str| {
+        let store = a.store.clone();
+        move || {
+            store
+                .open_permission_views()
+                .is_ok_and(|open| open.iter().any(|p| p.id == id))
+        }
+    };
+    wait_for("A to show B's cards", open_on_a("x")).await;
+    wait_for("A to show B's cards", open_on_a("y")).await;
+
+    // B decides both without telling the channel, as while A was asleep.
+    assert!(b.store.expire_approval("x", "decided elsewhere").unwrap());
+    assert!(b.store.expire_approval("y", "decided elsewhere").unwrap());
+
+    // Answering X on A is refused by B, and X leaves A's queue.
+    let (st, v) = call(
+        &a.app,
+        "POST",
+        "/api/permissions/x/answer",
+        Some(json!({ "option_id": "allow_once" })),
+    )
+    .await;
+    assert!(st.is_client_error(), "{st} {v}");
+    assert!(
+        v.to_string().contains("no longer waiting on"),
+        "the refusal names whose card it was: {v}"
+    );
+    assert!(!open_on_a("x")(), "the refused card is still waiting on A");
+    assert!(open_on_a("y")(), "nothing has told A about Y yet");
+
+    // Asked again, as after a hub reconnect, B's listing closes Y on A.
+    a.client.note_hub_presence(&bi, true);
+    a.client.relist(Some(&bi));
+    wait_for("A to close Y from B's listing", || !open_on_a("y")()).await;
+}
+
 /// A card A closed because B left its channel is not relayed when answered
 /// late: B would refuse an answer from a node no longer beside it, and the
 /// operator would be told nothing useful (#610).

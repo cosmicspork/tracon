@@ -77,6 +77,34 @@ pub enum CommandError {
     Local(String),
 }
 
+/// What an owner says, refusing an answer to one of its cards or questions,
+/// when that card or question is no longer waiting there: unknown, decided,
+/// expired, or on a session that ended. These are the owner's own words
+/// (`forwarded_scope` and `answer_question` in `http::api`,
+/// `Tools::answer_approval`, the supervisor's answer, `SessionManager::send`),
+/// which older builds use too. A refusal for any other reason (a channel the
+/// sender left, an answer that does not fit) is not one.
+const NOT_WAITING: [&str; 11] = [
+    "no such permission",
+    "no such approval",
+    "this approval is no longer waiting",
+    "this approval has expired",
+    "no open permission request with that id",
+    "permission request is no longer open",
+    "session is not running on this node",
+    "session is no longer running",
+    "no such operator question",
+    "this question was already answered or cancelled",
+    "this question's session ended",
+];
+
+/// Whether an owner's `refusal` of a forwarded answer says the card or
+/// question is no longer waiting there ([`NOT_WAITING`]), so the copy held
+/// here can close.
+pub fn no_longer_waiting(refusal: &str) -> bool {
+    NOT_WAITING.iter().any(|words| refusal.starts_with(words))
+}
+
 impl MeshClient {
     /// Queue a command for `node_id` without waiting for its answer. It
     /// carries no deadline: the operator asked for it to wait in the outbox
@@ -563,7 +591,32 @@ fn older_build(peer: &str, local: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::older_build;
+    use super::{no_longer_waiting, older_build};
+
+    /// #1232: the owner's words for a card it no longer has waiting close
+    /// the copy here; any other refusal does not.
+    #[test]
+    fn an_owners_refusal_says_whether_its_card_is_still_waiting() {
+        for refusal in [
+            "no such permission",
+            "this approval is no longer waiting",
+            "this approval is no longer waiting (rejected)",
+            "this approval has expired",
+            "permission request is no longer open",
+            "this question was already answered or cancelled",
+            "this question's session ended; it remains inspectable but cannot be answered",
+        ] {
+            assert!(no_longer_waiting(refusal), "{refusal}");
+        }
+        for refusal in [
+            "sender is not a member of this approval's channel",
+            "the preview changed since you read it; nothing was decided. Open it again",
+            "the owner did not answer in time (unreachable, or on an older build)",
+            "",
+        ] {
+            assert!(!no_longer_waiting(refusal), "{refusal}");
+        }
+    }
 
     #[test]
     fn only_a_readable_earlier_release_is_older() {
