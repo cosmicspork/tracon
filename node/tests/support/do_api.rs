@@ -36,6 +36,11 @@ pub struct Api {
     pub deleted_configs: Vec<String>,
     pub deleted_checkpoints: Vec<String>,
     pub deleted_templates: Vec<String>,
+    /// Every registry manifest removed: `<registry>/<repository>@<digest>`.
+    pub deleted_manifests: Vec<String>,
+    /// Removing a registry manifest answers 403, as a token without the
+    /// registry's scope gets.
+    pub manifest_delete_refused: bool,
     /// Gets a template answers BUILDING before it is READY.
     pub template_builds: u32,
     /// The size catalog answers 503, as an API that cannot be read.
@@ -128,6 +133,10 @@ impl FakeDo {
                 get(templates).post(template_create),
             )
             .route(&format!("{P}/templates/{{id}}"), delete(template_delete))
+            .route(
+                "/v2/registries/{registry}/repositories/{repository}/digests/{digest}",
+                delete(manifest_delete),
+            )
             .route(&format!("{P}/sessions"), get(sessions).post(session_create))
             .route(
                 &format!("{P}/sessions/{{id}}"),
@@ -183,13 +192,22 @@ async fn templates(State(s): State<S>) -> Response {
 async fn template_create(State(s): State<S>, Json(body): Json<Value>) -> Response {
     let mut api = s.api.lock().unwrap();
     let id = api.id("tt");
-    let digest = body["source_oci_ref"]
+    // As the live API records a source: the registry's host, the
+    // repository under it, and the digest.
+    let source = body["source_oci_ref"]
         .as_str()
-        .and_then(|r| r.rsplit_once('@'))
-        .map(|(_, d)| d.to_string());
+        .and_then(|r| r.rsplit_once('@'));
+    let digest = source.map(|(_, d)| d.to_string());
+    let (registry, repository) = match source.and_then(|(name, _)| name.split_once('/')) {
+        Some((host, repository)) => (Some(host.to_string()), Some(repository.to_string())),
+        None => (None, None),
+    };
     let template = json!({
         "template_id": id, "name": body["name"], "status": "TEMPLATE_STATUS_BUILDING",
-        "spec": {"base_template": body["base_template"], "image": {"digest": digest}},
+        "spec": {
+            "base_template": body["base_template"],
+            "image": {"registry": registry, "repository": repository, "digest": digest},
+        },
     });
     api.templates.insert(id, template.clone());
     Json(json!({"template": template})).into_response()
@@ -205,6 +223,23 @@ async fn template_delete(State(s): State<S>, Path(id): Path<String>) -> Response
         }
         None => not_found(),
     }
+}
+
+async fn manifest_delete(
+    State(s): State<S>,
+    Path((registry, repository, digest)): Path<(String, String, String)>,
+) -> Response {
+    let mut api = s.api.lock().unwrap();
+    if api.manifest_delete_refused {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({"id": "forbidden", "message": "You are not authorized to perform this operation"})),
+        )
+            .into_response();
+    }
+    api.deleted_manifests
+        .push(format!("{registry}/{repository}@{digest}"));
+    StatusCode::NO_CONTENT.into_response()
 }
 
 async fn sessions(State(s): State<S>) -> Response {

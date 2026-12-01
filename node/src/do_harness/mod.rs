@@ -676,6 +676,49 @@ impl Client {
             .await
     }
 
+    // ---- container registry ----
+
+    /// Removes one manifest, and every tag on it, from the team's container
+    /// registry: `registry` is its name, `repository` one repository in it.
+    /// One already gone is not an error. The registry is the account's, not
+    /// a region's, so a regional client asks the default host.
+    pub async fn delete_registry_manifest(
+        &self,
+        registry: &str,
+        repository: &str,
+        digest: &str,
+    ) -> Result<(), DoError> {
+        let hex = digest.strip_prefix("sha256:").unwrap_or_default();
+        if hex.len() != 64 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Err(DoError::Invalid(format!("not a digest: {digest:?}")));
+        }
+        let url = format!(
+            "{}/v2/registries/{}/repositories/{}/digests/{digest}",
+            self.account_base(),
+            segment(registry)?,
+            segment(repository)?,
+        );
+        let req = self
+            .http
+            .request(Method::DELETE, url)
+            .bearer_auth(&self.token)
+            .header(reqwest::header::ACCEPT, "application/json");
+        self.send_idempotent_delete(req, "registry manifest delete")
+            .await
+    }
+
+    /// The host that answers for the account rather than one region.
+    fn account_base(&self) -> &str {
+        let regional = self
+            .base
+            .strip_prefix("https://api-")
+            .is_some_and(|rest| rest.ends_with(".digitalocean.com"));
+        match regional {
+            true => DEFAULT_BASE_URL,
+            false => &self.base,
+        }
+    }
+
     pub async fn list_template_builds(
         &self,
         template: &str,

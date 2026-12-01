@@ -101,6 +101,11 @@ pub struct Settings {
     /// protocol builds on its BuildKit and pushes with the builder's
     /// credential, so it must be `[runtime.kubernetes.builder] registry`.
     pub registry: String,
+    /// Keep each template source the node pushed to `registry`. Left off,
+    /// one is removed once its template is ready: the runtime built its own
+    /// image from it, and the registry bills for what it holds.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub keep_sources: bool,
     /// The runtime's base template the image is rebased onto.
     pub base_template: String,
     /// The sandbox size slug; empty for the cheapest in the runtime's
@@ -151,6 +156,7 @@ impl Default for Settings {
             api_url: String::new(),
             image: String::new(),
             registry: String::new(),
+            keep_sources: false,
             base_template: "coding-base".into(),
             size: String::new(),
             limit: 4,

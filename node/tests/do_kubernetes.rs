@@ -183,10 +183,96 @@ async fn a_kubernetes_node_builds_its_templates_on_its_builder() {
     );
     assert!(built[0].1.contains(&format!("ARG BASE={SNAPSHOT}\n")));
 
+    // Its source stays in the registry while the runtime builds from it.
+    assert!(fake.api.lock().unwrap().deleted_manifests.is_empty());
+
     // Found from then on, never built again.
     let state = templates.ensure(&client, "unused", SNAPSHOT).await.unwrap();
     assert!(matches!(state, TemplateState::Ready { .. }), "{state:?}");
     assert_eq!(builder.built.lock().unwrap().len(), 1);
+
+    // Ready, so the runtime holds its own image: the source is removed
+    // from the registry, by the digest that was pushed, once.
+    let removed = vec![format!("acme/tracon-do-sandbox@{PUSHED}")];
+    assert_eq!(fake.api.lock().unwrap().deleted_manifests, removed);
+    templates.ensure(&client, "unused", SNAPSHOT).await.unwrap();
+    assert_eq!(fake.api.lock().unwrap().deleted_manifests, removed);
+}
+
+/// Registers `image`'s template on the fake and sees it ready.
+async fn ready(fake: &FakeDo, templates: &Templates, image: &str) {
+    let client = fake.client();
+    templates.ensure(&client, "unused", image).await.unwrap();
+    let state = templates.ensure(&client, "unused", image).await.unwrap();
+    assert!(matches!(state, TemplateState::Ready { .. }), "{state:?}");
+}
+
+/// `[digitalocean] keep_sources` leaves a ready template's source where it
+/// was pushed.
+#[tokio::test]
+async fn a_kept_source_stays_in_the_registry() {
+    support::state::isolate();
+    let fake = FakeDo::start().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let templates = Templates::new(built(tmp.path()), "coding-base", "tracon-tabcd1234")
+        .unwrap()
+        .with_builder(Arc::new(FakeBuildKit {
+            scratch: tmp.path().join("state/tmp"),
+            ..Default::default()
+        }))
+        .keeping_sources(true);
+    ready(&fake, &templates, SNAPSHOT).await;
+    assert!(fake.api.lock().unwrap().deleted_manifests.is_empty());
+}
+
+/// A source another template is still being built from is not removed
+/// under it, and one the registry will not remove leaves the template
+/// ready and is not asked for again.
+#[tokio::test]
+async fn a_source_is_removed_only_when_nothing_builds_from_it() {
+    support::state::isolate();
+    let fake = FakeDo::start().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let templates = Templates::new(built(tmp.path()), "coding-base", "tracon-tabcd1234")
+        .unwrap()
+        .with_builder(Arc::new(FakeBuildKit {
+            scratch: tmp.path().join("state/tmp"),
+            ..Default::default()
+        }));
+    let client = fake.client();
+    let other = client
+        .create_template(
+            "tracon-tffff0000-elsewhere",
+            "coding-base",
+            &format!("{REGISTRY}/tracon-do-sandbox@{PUSHED}"),
+        )
+        .await
+        .unwrap();
+    // The other stays BUILDING through the next two listings: the fake
+    // readies what it lists only once no build is pending.
+    fake.api.lock().unwrap().template_builds = 2;
+    templates.ensure(&client, "unused", SNAPSHOT).await.unwrap();
+    {
+        let mut api = fake.api.lock().unwrap();
+        let name = templates.name_for(SNAPSHOT).unwrap();
+        for template in api.templates.values_mut() {
+            if template["name"] == name.as_str() {
+                template["status"] = "TEMPLATE_STATUS_READY".into();
+            }
+        }
+    }
+    let state = templates.ensure(&client, "unused", SNAPSHOT).await.unwrap();
+    assert!(matches!(state, TemplateState::Ready { .. }), "{state:?}");
+    assert!(fake.api.lock().unwrap().deleted_manifests.is_empty());
+
+    // The other is done with it; the registry refuses the removal.
+    client.delete_template(&other.template_id).await.unwrap();
+    fake.api.lock().unwrap().manifest_delete_refused = true;
+    let state = templates.ensure(&client, "unused", SNAPSHOT).await.unwrap();
+    assert!(matches!(state, TemplateState::Ready { .. }), "{state:?}");
+    fake.api.lock().unwrap().manifest_delete_refused = false;
+    templates.ensure(&client, "unused", SNAPSHOT).await.unwrap();
+    assert!(fake.api.lock().unwrap().deleted_manifests.is_empty());
 }
 
 /// A Kubernetes node over the sandbox protocol can take sessions there once

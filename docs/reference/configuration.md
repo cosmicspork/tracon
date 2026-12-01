@@ -374,6 +374,12 @@ kind = "podman"                     # Linux; or "kubernetes", for a pod-hosted n
                                     # offer first), lists each such template in its hello, names it
                                     # <prefix>-tp-<key> (its own sessions in that image start from it
                                     # too) and keeps it 14 days past the last peer's request
+# keep_sources = false              # a pushed source is removed from the registry once its template
+                                    # is ready: the runtime rebased it into an image of its own, and
+                                    # the registry bills for what it holds. Only from DigitalOcean's
+                                    # registry, with the API token, and only <prefix>-do-sandbox by
+                                    # the digest the template records. The registry frees the space
+                                    # at its next garbage collection. true keeps every source
 # templates = "own"                 # own (image or registry) | peer: a node that cannot build amd64,
                                     # which is all the runtime runs (an Apple node), takes ready
                                     # templates a peer with registry lists for its keys, and asks it
