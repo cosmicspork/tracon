@@ -1,5 +1,8 @@
 <script lang="ts">
   import { api } from '../lib/api'
+  import { clock } from '../lib/clock.svelte'
+  import { formatAge } from '../lib/format'
+  import { ICON } from '../lib/icons'
   import { renderMessage } from '../lib/markdown'
   import type { OperatorIssue } from '../lib/types'
   let { issue, done }: { issue: OperatorIssue; done?: () => void } = $props()
@@ -32,6 +35,9 @@
   }
 </script>
 <article class="card">
+  <span class="age">{formatAge(issue.created_ms, clock.now)}</span>
+  <span class="gi" aria-hidden="true">{ICON.forge}</span>
+  <div class="col">
   <div class="label"><em>Issue draft</em> · {issue.state}{#if issue.session_id}{' · '}<a href="/sessions/{issue.session_id}">session</a>{/if}</div>
   <h3>{issue.title}</h3>
   <details><summary>Exact outgoing issue body</summary><pre>{outgoingBody}</pre></details>
@@ -45,20 +51,34 @@
   {/if}
   {#if issue.publish_error}<div class="error">Last publication failed: {issue.publish_error}</div>{/if}
   {#if error}<div class="error">{error}</div>{/if}
+  </div>
 </article>
 <style>
   /* Waiting on you, like the rows beside it: the amber bar and wash. */
   .card {
-    background: linear-gradient(90deg, var(--wash-wait), var(--s1) 42%);
-    border-left: 3px solid var(--wait);
-    border-radius: 4px;
+    background: linear-gradient(90deg, var(--wash-wait), transparent 38%), var(--s1);
+    box-shadow: inset 3px 0 0 var(--wait);
+    border-radius: 0 6px 6px 0;
     padding: 10px 14px;
+    display: grid;
+    grid-template-columns: 52px 22px minmax(0, 1fr);
+    column-gap: 10px;
+    align-items: start;
+  }
+  /* The transcript's gutter: age, then the icon, then the card. */
+  .age { font: 12px var(--mono); color: var(--dim); padding-top: 2px; white-space: nowrap; }
+  .gi { font: 14px/20px var(--mono); text-align: center; color: var(--wait); }
+  @media (max-width: 700px) {
+    .card { grid-template-columns: 40px 18px minmax(0, 1fr); padding: 10px; }
+  }
+  .col {
+    min-width: 0;
     display: flex;
     flex-direction: column;
     align-items: flex-start;
     gap: 4px;
   }
-  .card > * { max-width: 100%; }
+  .col > * { max-width: 100%; }
   .label { font: 12px var(--mono); color: var(--dim); }
   .label em { font: 500 14px var(--sans); font-style: normal; color: var(--wait); }
   h3 { margin: .2rem 0; font: 600 15px var(--sans); overflow-wrap: anywhere; }

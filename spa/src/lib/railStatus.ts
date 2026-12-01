@@ -14,6 +14,9 @@ export interface Light {
   state: string
   /** Everything else worth a hover: the node name, keep-awake, a recent sleep. */
   detail: string[]
+  /** The rail's short word after the name: `node` and `hub` when all is well,
+   *  else what is wrong in a word (`offline`, `setup`, `down`). */
+  word: string
 }
 
 // Checks queued for room are the node's work pending, not the operator's.
@@ -44,10 +47,10 @@ export function nodeLight(o: {
   if (slept && o.now - slept.woke_ms < 3_600_000) {
     detail.push(`slept ${Math.round(slept.asleep_ms / 60_000)} min, woke ${formatAge(slept.woke_ms, o.now)} ago`)
   }
-  const light = (tone: Tone, state: string): Light => ({ tone, state, detail })
-  if (!o.connected) return light('crit', 'disconnected')
-  if (o.node?.state === 'refused') return light('crit', 'failed its isolation check')
-  if (o.cannotRun) return light('crit', 'cannot run tasks')
+  const light = (tone: Tone, state: string, word = 'node'): Light => ({ tone, state, detail, word })
+  if (!o.connected) return light('crit', 'disconnected', 'offline')
+  if (o.node?.state === 'refused') return light('crit', 'failed its isolation check', 'setup')
+  if (o.cannotRun) return light('crit', 'cannot run tasks', 'setup')
   if (o.waiting > 0) return light('wait', `${o.waiting} waiting on you`)
   if (o.running > 0) return light('ok', `${o.running} session${o.running === 1 ? '' : 's'} running`)
   return light('idle', 'idle')
@@ -57,6 +60,6 @@ export function nodeLight(o: {
 export function hubLight(mesh: MeshState | null, now: number): Light | null {
   const hub = mesh?.hub
   if (!hub || hub.state === 'disabled') return null
-  if (hub.state === 'connected') return { tone: 'ok', state: 'connected', detail: [] }
-  return { tone: 'crit', state: `unreachable for ${formatAge(hub.since_ms, now)}`, detail: [] }
+  if (hub.state === 'connected') return { tone: 'ok', state: 'connected', detail: [], word: 'hub' }
+  return { tone: 'crit', state: `unreachable for ${formatAge(hub.since_ms, now)}`, detail: [], word: 'hub · down' }
 }

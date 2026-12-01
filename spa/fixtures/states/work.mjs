@@ -198,8 +198,10 @@ const launchApi = (it, o = {}) => ({
   '/api/preparation': o.preparation ?? prepClean,
   ...(o.api ?? {}),
 })
-const openAdjust = async (page) => {
-  await page.getByRole('button', { name: 'adjust' }).click()
+// Opens one of the composer bar's popovers (`channel`, `runner`, `model`,
+// `mode`, `repo`, `branch`, `budget`).
+const openSegment = (key) => async (page) => {
+  await page.locator(`.cmp [data-seg="${key}"]`).click()
   await page.waitForTimeout(500)
 }
 const openDetails = (selector) => async (page) => {
@@ -879,27 +881,27 @@ const states = [
     id: 'work-launch-plan',
     area: 'work',
     route: `/?item=${ID.export}&phase=plan`,
-    title: 'Launch a plan from an item, adjust open',
+    title: 'Launch a plan from an item, repository popover open',
     since: '#387',
-    note: 'item header in the composer, no readiness banner (all ready), preparation line under the repository, phase segment',
+    note: 'item header in the composer, no readiness line (all ready), preparation line in the repository popover, mode segment',
     api: launchApi(ledger.find((i) => i.id === ID.export)),
-    act: openAdjust,
+    act: openSegment('repo'),
   },
   {
     id: 'work-launch-needs-plan',
     area: 'work',
     route: `/?item=${ID.export}&phase=execute`,
     title: 'Execute asked of an item with no plan',
-    note: 'Start disabled; the crit line under Phase',
+    note: 'Start disabled; the crit line in the box and in the mode popover',
     api: launchApi(ledger.find((i) => i.id === ID.export)),
-    act: openAdjust,
+    act: openSegment('mode'),
   },
   {
     id: 'work-launch-needs-plan-collapsed',
     area: 'work',
     route: `/?item=${ID.export}&phase=execute`,
-    title: 'Execute asked of an item with no plan, composer collapsed',
-    note: 'Start is disabled; is the reason visible without opening adjust?',
+    title: 'Execute asked of an item with no plan, no popover open',
+    note: 'Start is disabled; the reason is the red line at the top of the box.',
     api: launchApi(ledger.find((i) => i.id === ID.export)),
   },
   {
@@ -908,7 +910,7 @@ const states = [
     route: `/?item=${ID.limits}&phase=execute`,
     title: 'Launch: verify and publish not ready',
     since: '#387',
-    note: 'readiness banner above the composer: each gap once under the first path it stops, with where to close it',
+    note: 'readiness note at the top of the composer box: each gap once under the first path it stops, with where to close it',
     api: launchApi(planned, {
       readiness: {
         channel: 'personal',
@@ -931,7 +933,7 @@ const states = [
         },
       },
     }),
-    act: async (page) => page.locator('.banner.ready').waitFor(),
+    act: async (page) => page.locator('[data-testid=readiness]').waitFor(),
   },
   {
     id: 'work-launch-not-investigable',
@@ -964,7 +966,7 @@ const states = [
         },
       },
     }),
-    act: async (page) => page.locator('.banner.ready').waitFor(),
+    act: async (page) => page.locator('[data-testid=readiness]').waitFor(),
   },
   {
     id: 'work-launch-preparation-incompatible',
@@ -977,7 +979,7 @@ const states = [
       preparation: PREP_BLOCKED,
     }),
     act: async (page) => {
-      await openAdjust(page)
+      await openSegment('repo')(page)
       await openDetails('.prep details')(page)
     },
   },
@@ -985,8 +987,8 @@ const states = [
     id: 'work-launch-preparation-blocked-closed',
     area: 'work',
     route: `/?item=${ID.limits}&phase=execute`,
-    title: 'Launch: preparation would refuse, adjust closed',
-    note: 'Start is disabled and the first thing that would stop preparation shows above Start, with a link that opens adjust.',
+    title: 'Launch: preparation would refuse, no popover open',
+    note: 'Start is disabled and the first thing that would stop preparation is a red line at the top of the box, with a link that opens the repository popover.',
     api: launchApi(planned, { preparation: PREP_BLOCKED }),
   },
   {

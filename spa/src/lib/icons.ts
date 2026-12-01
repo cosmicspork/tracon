@@ -1,4 +1,5 @@
-// The icons the session transcript draws, by what they stand for: Nerd Fonts'
+// The icons the interface draws (the session transcript, Home's composer and
+// queue), by what they stand for: Nerd Fonts'
 // Codicons (and one Octicon), drawn in --mono, whose subset keeps exactly
 // these codepoints (packages/ui/scripts/subset-fonts.sh). Add a codepoint
 // there before adding one here, or it draws as a blank box.
@@ -44,6 +45,14 @@ export const ICON = {
   dot: cp(0xEA71), // cod-circle_filled
   ring_or_spinner: cp(0xEABC), // cod-circle
   submitted: cp(0xEC0F), // cod-send
+  repo: cp(0xEA62), // cod-repo
+  runner: cp(0xEA7A), // cod-vm
+  budget_or_home: cp(0xEACD), // cod-dashboard
+  usage: cp(0xEB03), // cod-graph
+  upload_folder: cp(0xEA80), // cod-new_folder
+  memory: cp(0xEA61), // cod-lightbulb
+  more: cp(0xEA7C), // cod-ellipsis
+  stale_page: cp(0xEA77), // cod-sync
 } as const
 
 export type IconName = keyof typeof ICON

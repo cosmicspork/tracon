@@ -1183,8 +1183,8 @@ import { connectTheme } from '@tracon/ui'
 connectTheme()
 ```
 
-`tokens.css` gives the custom properties (`--bg`, `--s1`..`--s3`, `--ink`, `--ink2`,
-`--dim`, `--rule`, `--acc`, `--acc-ink`, `--wait`, `--crit`, `--ok`, the `--wash-*`,
+`tokens.css` gives the custom properties (`--bg`, `--s1`..`--s4`, `--ink`, `--ink2`,
+`--dim`, `--rule`, `--acc`, `--acc-ink`, `--seg-on`, `--seg-bad`, `--wait`, `--crit`, `--ok`, the `--wash-*`,
 `--sans` and `--mono`), `fonts.css` the two faces those last two name (Atkinson
 Hyperlegible Next and Monaspice Ne, as files in the package, so a page serves them from
 its own origin), and `base.css` the shared primitives (`.btn` with `.p` and `.d`,

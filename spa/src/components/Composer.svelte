@@ -1,20 +1,41 @@
 <script lang="ts">
   // A plain session is the default: its first message is queued after the
   // harness starts. Creating durable work items and plans is explicit.
-  import Help from './Help.svelte'
-  import ModelPicker from './ModelPicker.svelte'
-  import PreparationPreview from './PreparationPreview.svelte'
+  //
+  // The prompt, then one bar of segments: each choice a start makes, left to
+  // right in the order they depend on each other, each opening its own
+  // popover. A value at its default is quiet; one the operator changed reads
+  // in ink. What stops a start is said on the segment at fault and at the top
+  // of the box (lib/composerBar.ts has the rules).
   import ReadinessBanner from './ReadinessBanner.svelte'
+  import PreparationPreview from './PreparationPreview.svelte'
   import RepoPicker from './RepoPicker.svelte'
   import { api, ApiError } from '../lib/api'
   import { autogrow } from '../lib/autogrow'
-  import { modelLabel, phaseDefaults } from '../lib/bindings'
+  import { phaseDefaults } from '../lib/bindings'
   import { defaultChannel, rememberChannel, rememberedChannel } from '../lib/channel'
+  import {
+    BUDGET_CHIPS,
+    CEILING_RESETS,
+    SEGMENT_LABEL,
+    bindingLine,
+    branchText,
+    budgetText,
+    resolvedModel,
+    runnerVisible,
+    segmentAria,
+    segmentFill,
+    stepSegment,
+    usageText,
+    type Segment,
+    type SegmentKey,
+  } from '../lib/composerBar'
   import { digits, formatGrouped, formatTokens } from '../lib/format'
-  import { recentModelValues } from '../lib/models'
+  import { ICON } from '../lib/icons'
+  import { filterModels, orderModels, recentModelValues } from '../lib/models'
   import { preparationBlock } from '../lib/preparation'
-  import { cannotWork } from '../lib/readiness'
-  import { eligibleNodes, harnessChoice, modelsForChannel, nodeHarnesses, nodeReadiness } from '../lib/nodes'
+  import { cannotWork, headline, unready } from '../lib/readiness'
+  import { eligibleNodes, harnessChoice, harnessTag, modelsForChannel, nodeHarnesses, nodeReadiness } from '../lib/nodes'
   import { defaultRepo, managedFor, projectRepo, repoLabel } from '../lib/repo'
   import { StartRequest } from '../lib/requestId'
   import { router } from '../lib/router.svelte'
@@ -26,12 +47,15 @@
     phase = $bindable('execute'),
     preferredNodeId = null,
     preferredChannel = null,
+    labels = false,
     ontargetchange = undefined,
   }: {
     item?: WorkView | null
     phase?: 'plan' | 'execute'
     preferredNodeId?: string | null
     preferredChannel?: string | null
+    /** Show every segment's label at once (the first task, before any session). */
+    labels?: boolean
     ontargetchange?: (target: { nodeId: string | null; channel: string }) => void
   } = $props()
 
@@ -48,11 +72,15 @@
   let harness = $state('')
   let budget = $state('')
   let nodeId = $state<string | null>(null)
-  let open = $state(false)
   let busy = $state(false)
   let error = $state<string | null>(null)
   let savedItem = $state<string | null>(null)
   let structured = $state(false)
+  let modelQuery = $state('')
+  // The phase an item was sent here to start: the mode segment's default.
+  const initialPhase = phase
+  // The channel first settled on: the channel segment's default.
+  let initialChannel = $state<string | null>(null)
   $effect(() => {
     if (item) structured = true
   })
@@ -64,14 +92,14 @@
   const eligible = $derived(
     eligibleNodes(store.nodes, memberships, channel).filter((node) => modelsForChannel(node, channel, store.providers, channelInfo?.bindings).length > 0),
   )
-  const selectedNode = $derived(
-    eligible.find((node) => node.id === nodeId) ?? eligible.find((node) => node.is_self) ?? eligible[0] ?? null,
-  )
+  const fallbackNode = $derived(eligible.find((node) => node.is_self) ?? eligible[0] ?? null)
+  const selectedNode = $derived(eligible.find((node) => node.id === nodeId) ?? fallbackNode)
   // `node` keeps the operator's own row visible when no target is usable;
   // only `selectedNode` is ever sent to the API.
   const node = $derived(selectedNode ?? store.node)
   const atCeiling = $derived(channelInfo?.ceiling.state === 'at')
   const blocked = $derived(selectedNode === null)
+  const offline = $derived(store.connectionLost)
   const sessionPhase = $derived(structured ? phase : 'execute')
   const bound = $derived(phaseDefaults(channelInfo?.bindings, sessionPhase))
   const models = $derived(selectedNode ? modelsForChannel(selectedNode, channel, store.providers, channelInfo?.bindings) : [])
@@ -80,8 +108,9 @@
   // credential decides, and the node says why if it is asked otherwise.
   const harnessOptions = $derived(harnessChoice(models.find((candidate) => candidate.value === model)))
   const defaultHarness = $derived(selectedNode ? nodeHarnesses(selectedNode).find((h) => h.default)?.id ?? null : null)
-  const planLabel = $derived(modelLabel(phaseDefaults(channelInfo?.bindings, 'plan').model, models))
-  const execLabel = $derived(modelLabel(phaseDefaults(channelInfo?.bindings, 'execute').model, models))
+  // The one model the start runs for the phase it begins.
+  const shownModel = $derived(resolvedModel({ chosen: model, bindings: channelInfo?.bindings, phase: sessionPhase, models }))
+  const autoModel = $derived(resolvedModel({ chosen: '', bindings: channelInfo?.bindings, phase: sessionPhase, models }))
   const needsPlan = $derived(structured && phase === 'execute' && item !== null && !item.phase_plan_slug)
   // This node's own answers about a checkout here: readiness says whether a
   // session could work in it at all, preparation whether it could even be
@@ -112,14 +141,16 @@
   })
   const notWorkable = $derived(local ? cannotWork(readiness) : null)
   const prepBlocked = $derived(local ? preparationBlock(preparation) : null)
+  const hasRepo = $derived(repo.trim() !== '' || workspaceId !== null)
   const ready = $derived(
     !blocked &&
       !atCeiling &&
+      !offline &&
       !needsPlan &&
       notWorkable === null &&
       prepBlocked === null &&
       channel !== '' &&
-      (repo.trim() !== '' || workspaceId !== null) &&
+      hasRepo &&
       (item !== null || prompt.trim() !== '') &&
       (model === '' || models.some((candidate) => candidate.value === model)) &&
       !busy,
@@ -138,8 +169,8 @@
     repo = selection.repo
     // An upload stays on this node; a peer is only ever sent a repository.
     workspaceId = selectedNode.is_self ? selection.workspaceId : null
+    close()
   }
-
 
   $effect(() => {
     if (preferredChannel !== null) channel = preferredChannel
@@ -172,7 +203,6 @@
     repo = ''
   })
 
-
   // The channel the node actually has; the item's own channel when there is one.
   $effect(() => {
     if (item) {
@@ -187,6 +217,9 @@
         sessions: [...store.sessions.values()].filter((s) => s.node_id === store.node?.id),
       })
     }
+  })
+  $effect(() => {
+    if (initialChannel === null && channel) initialChannel = channel
   })
   // The repository this channel worked in last is a local convenience only:
   // what this node has cloned says nothing about what a peer has.
@@ -248,6 +281,167 @@
     if (bound.budget_tokens && !budget) budget = String(bound.budget_tokens)
   })
 
+  // ---- the bar ----
+
+  let openKey = $state<SegmentKey | null>(null)
+  let root = $state<HTMLElement | null>(null)
+  let textarea = $state<HTMLTextAreaElement | null>(null)
+  const segEls: Partial<Record<SegmentKey, HTMLButtonElement>> = $state({})
+
+  const usage = $derived(usageText(channelInfo?.ceiling))
+  const modeValue = $derived(item ? phase : structured ? 'plan first' : 'session')
+  const repoValue = $derived(
+    workspaceId ? 'uploaded folder' : repo.trim() ? repoLabel(repo.trim()) : 'choose a repository',
+  )
+  // A gap the start can still go ahead with: the segment carries the warning.
+  const repoGap = $derived(local && readiness !== null && notWorkable === null && unready(readiness).length > 0)
+  const left = $derived.by<Segment[]>(() => {
+    const out: Segment[] = [
+      {
+        key: 'channel',
+        label: SEGMENT_LABEL.channel,
+        icon: ICON.node_tool,
+        value: channel || 'no channel',
+        changed: initialChannel !== null && channel !== initialChannel,
+        bad: atCeiling,
+      },
+    ]
+    if (runnerVisible({ eligible: eligible.length, selectedIsSelf: selectedNode ? selectedNode.is_self : null })) {
+      out.push({
+        key: 'runner',
+        label: SEGMENT_LABEL.runner,
+        icon: ICON.runner,
+        value: selectedNode?.name ?? 'no runner',
+        changed: selectedNode !== null && selectedNode.id !== fallbackNode?.id,
+        bad: selectedNode === null,
+      })
+    }
+    out.push(
+      {
+        key: 'model',
+        label: SEGMENT_LABEL.model,
+        icon: ICON.thought_or_model,
+        value: shownModel.label ?? 'automatic',
+        changed: shownModel.chosen,
+        bad: selectedNode !== null && models.length === 0,
+      },
+      {
+        key: 'mode',
+        label: SEGMENT_LABEL.mode,
+        icon: sessionPhase === 'plan' ? ICON.plan_update : ICON.execute,
+        value: modeValue,
+        changed: item ? phase !== initialPhase : structured,
+      },
+      {
+        key: 'repo',
+        label: SEGMENT_LABEL.repo,
+        icon: notWorkable || prepBlocked || repoGap ? ICON.warning : ICON.repo,
+        value: repoValue,
+        changed: hasRepo,
+        want: !hasRepo,
+        bad: notWorkable !== null || prepBlocked !== null,
+      },
+      {
+        key: 'branch',
+        label: SEGMENT_LABEL.branch,
+        icon: ICON.branch,
+        value: branchText(branch, base, baseBranches?.default ?? null),
+        changed: branch.trim() !== '' || (base.trim() !== '' && base.trim() !== baseBranches?.default),
+      },
+    )
+    return out
+  })
+  const right = $derived.by<Segment[]>(() => {
+    const out: Segment[] = []
+    if (usage) {
+      out.push({ key: 'usage', label: SEGMENT_LABEL.usage, icon: ICON.usage, value: usage, changed: false, readonly: true, bad: atCeiling })
+    }
+    out.push({
+      key: 'budget',
+      label: SEGMENT_LABEL.budget,
+      icon: ICON.budget_or_home,
+      value: budgetText(budget),
+      changed: budget !== (bound.budget_tokens ? String(bound.budget_tokens) : ''),
+    })
+    return out
+  })
+  const order = $derived([...left, ...right].filter((s) => !s.readonly).map((s) => s.key))
+  function toggle(key: SegmentKey) {
+    if (offline) return
+    openKey = openKey === key ? null : key
+    modelQuery = ''
+  }
+  function close(refocus = false) {
+    const was = openKey
+    openKey = null
+    if (refocus && was) segEls[was]?.focus()
+  }
+  // Under its own segment; the budget's is flipped to end at its right edge.
+  let popStyle = $state('')
+  $effect(() => {
+    const key = openKey
+    const el = key ? segEls[key] : null
+    if (!key || !el || !root) {
+      popStyle = ''
+      return
+    }
+    const box = root.getBoundingClientRect()
+    const seg = el.getBoundingClientRect()
+    popStyle =
+      key === 'budget'
+        ? `right: ${Math.max(0, Math.round(box.right - seg.right))}px`
+        : `left: ${Math.max(0, Math.min(Math.round(seg.left - box.left), Math.round(box.width - 340)))}px`
+  })
+  // A segment's and a popover's own clicks stop short of the window, so any
+  // click that gets here is outside both.
+  function onwindowclick() {
+    if (openKey) close()
+  }
+  function onwindowkey(e: KeyboardEvent) {
+    if (openKey && e.key === 'Escape') {
+      e.preventDefault()
+      close(true)
+    }
+  }
+  function onsegkey(e: KeyboardEvent, key: SegmentKey) {
+    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+      e.preventDefault()
+      segEls[stepSegment(order, key, e.key === 'ArrowRight' ? 1 : -1)]?.focus()
+    } else if (e.key === 'ArrowUp' && e.altKey) {
+      e.preventDefault()
+      textarea?.focus()
+    }
+  }
+  // The popover takes focus when a key opened it, so arrows and Enter work in it.
+  function focusIn(node: HTMLElement) {
+    if (document.activeElement && root?.contains(document.activeElement) && document.activeElement.classList.contains('seg')) {
+      const first = node.querySelector<HTMLElement>('input, button.opt.sel, button.opt, button.pchip')
+      first?.focus()
+    }
+  }
+
+  function pickChannel(name: string) {
+    if (item) return
+    channel = name
+    close()
+  }
+  function pickRunner(id: string) {
+    nodeId = id
+    close()
+  }
+  function pickModel(value: string) {
+    model = value
+    close()
+  }
+  function pickMode(next: 'session' | 'plan' | 'execute') {
+    if (item) phase = next === 'plan' ? 'plan' : 'execute'
+    else {
+      structured = next === 'plan'
+      phase = structured ? 'plan' : 'execute'
+    }
+    close()
+  }
+
   // Not reactive: only the next start reads it.
   const startRequest = new StartRequest()
 
@@ -257,6 +451,7 @@
     busy = true
     error = null
     savedItem = null
+    openKey = null
     try {
       const common = {
         channel,
@@ -295,275 +490,460 @@
 
   function onkeydown(e: KeyboardEvent) {
     // Enter sends; a newline needs a modifier, as it does everywhere else a
-    // message is typed.
+    // message is typed. Alt+↓ goes to the bar.
+    if (e.key === 'ArrowDown' && e.altKey) {
+      e.preventDefault()
+      segEls[order[0]]?.focus()
+      return
+    }
     if (e.key === 'Enter' && !e.shiftKey && !e.altKey) {
       e.preventDefault()
       ;(e.currentTarget as HTMLElement).closest('form')?.requestSubmit()
     }
   }
+
+  const startLabel = $derived(
+    busy
+      ? 'Starting…'
+      : offline
+        ? 'Offline'
+        : atCeiling
+          ? 'At ceiling'
+          : !hasRepo
+            ? 'Choose a repository'
+            : notWorkable
+              ? 'Cannot run here'
+              : prepBlocked
+                ? 'Cannot prepare'
+                : item
+                  ? `Start ${phase}`
+                  : structured
+                    ? 'Plan it'
+                    : 'Start',
+  )
+  const plainStart = $derived(!busy && !offline && !atCeiling && hasRepo && !notWorkable && !prepBlocked && !item)
+  const modelRows = $derived.by(() => {
+    const { recent, rest } = orderModels(filterModels(models, modelQuery), recentModels)
+    return [...recent.map((m) => ({ ...m, recent: true })), ...rest.map((m) => ({ ...m, recent: false }))]
+  })
+  // The default and a few more; any other base is typed.
+  const BASE_CHIPS = 8
+  const shownChips = $derived.by(() => {
+    if (!baseBranches) return []
+    const rest = baseBranches.branches.filter((b) => b !== baseBranches!.default)
+    return [baseBranches.default, ...rest].slice(0, BASE_CHIPS)
+  })
 </script>
 
-<!-- Readiness is this node's answer about its own clone; a peer's is not
-     readable from here. A gap is a banner in the main column, above
-     the composer it concerns. -->
-{#if local}
-  <ReadinessBanner {channel} {repo} workItem={item?.id ?? null} bind:view={readiness} />
-{/if}
+<svelte:window onclick={onwindowclick} onkeydown={onwindowkey} />
 
-<form class="comp" onsubmit={start}>
-  {#if item}
-    <div class="on-item">
-      <span class="lbl">{phase === 'plan' ? 'Plan' : 'Execute'}</span>
-      <span class="ttl">{item.title}</span>
-      <a href="/tasks/{item.id}">open task</a>
-    </div>
-  {:else}
-    <textarea
-      class="grow compact"
-      bind:value={prompt}
-      use:autogrow={prompt}
-      {onkeydown}
-      rows="2"
-      placeholder={structured ? 'What should this plan cover?' : 'What should get done?'}
-      spellcheck="false"
-      disabled={busy}
-    ></textarea>
-  {/if}
+<form class="cmp" class:offline class:labels onsubmit={start} bind:this={root}>
+  <div class="cbox">
+    {#if atCeiling && channelInfo?.ceiling.ceiling}
+      <div class="cbanner crit" data-testid="ceiling">
+        <span class="gi" aria-hidden="true">{ICON.failed}</span>
+        <span class="txt"
+          >{channel} is at its daily ceiling ({formatTokens(channelInfo.ceiling.ceiling)} tokens); new sessions are refused until {CEILING_RESETS}.
+          {#if !item && channelNames.length > 1}<button type="button" class="lnk" onclick={(e) => { e.stopPropagation(); toggle('channel') }}>Use another channel</button>{/if}</span
+        >
+      </div>
+    {:else if local}
+      <!-- Readiness is this node's answer about its own clone; a peer's is not
+           readable from here. -->
+      <ReadinessBanner {channel} {repo} workItem={item?.id ?? null} bind:view={readiness} inbox />
+    {/if}
+    {#if prepBlocked}
+      <div class="cbanner crit">
+        <span class="gi" aria-hidden="true">{ICON.failed}</span>
+        <span class="txt">{prepBlocked} · <button type="button" class="lnk" onclick={(e) => { e.stopPropagation(); toggle('repo') }}>show why</button></span>
+      </div>
+    {/if}
+    {#if needsPlan}
+      <div class="cbanner crit">
+        <span class="gi" aria-hidden="true">{ICON.failed}</span>
+        <span class="txt">This task has no plan yet: run a plan session first.</span>
+      </div>
+    {/if}
 
-  <div class="line">
-    <div class="ctx">
-      {#if channel}<span>{channel}</span>{/if}
-      {#if repo}<span title={repo}>{repoLabel(repo)}</span>{/if}
-      {#if planLabel || execLabel}
-        <span>Plan: {planLabel || 'none'}</span>
-        {#if execLabel}<span>Build: {execLabel}</span>{/if}
-      {/if}
-      <button type="button" class="lnk" onclick={() => (open = !open)}>{open ? 'close' : 'adjust'}</button>
+    {#if item}
+      <div class="on-item">
+        <span class="lbl">{phase === 'plan' ? 'Plan' : 'Execute'}</span>
+        <span class="ttl">{item.title}</span>
+        <a href="/tasks/{item.id}">open task</a>
+      </div>
+    {:else}
+      <textarea
+        class="cta grow"
+        bind:this={textarea}
+        bind:value={prompt}
+        use:autogrow={prompt}
+        {onkeydown}
+        rows="2"
+        placeholder={structured ? 'What should this plan cover?' : 'What should get done?'}
+        aria-label={structured ? 'What should this plan cover?' : 'What should get done?'}
+        spellcheck="false"
+        disabled={busy || offline}
+      ></textarea>
+    {/if}
+
+    <div class="bar">
+      <div class="segrow" role="toolbar" aria-label="Start options">
+        <div class="segs">
+          {#each left as s, i (s.key)}
+            {@const bg = segmentFill({ index: i, open: openKey === s.key, bad: !!s.bad && (s.key === 'channel' || s.key === 'runner'), lead: i === 0 })}
+            {@const next = i + 1 < left.length ? segmentFill({ index: i + 1, open: openKey === left[i + 1].key, bad: !!left[i + 1].bad && (left[i + 1].key === 'channel' || left[i + 1].key === 'runner'), lead: false }) : 'transparent'}
+            <button
+              type="button"
+              class="seg"
+              class:first={i === 0}
+              class:lead={i === 0 && openKey !== s.key && !s.bad}
+              class:set={s.changed}
+              class:on={openKey === s.key}
+              class:bad={!!s.bad}
+              class:want={!!s.want && openKey !== s.key}
+              style="background: {bg}"
+              bind:this={segEls[s.key]}
+              onclick={(e) => {
+                e.stopPropagation()
+                toggle(s.key)
+              }}
+              onkeydown={(e) => onsegkey(e, s.key)}
+              aria-label={segmentAria(s)}
+              aria-haspopup="dialog"
+              aria-expanded={openKey === s.key}
+              disabled={offline}
+              data-seg={s.key}
+            >
+              <span class="tag" aria-hidden="true">{s.label}</span>
+              <span class="ic" aria-hidden="true">{s.icon}</span>
+              <span class="val">{s.value}</span>
+            </button>
+            <span class="pl" style="background: {next}" aria-hidden="true"><i style="background: {bg}"></i></span>
+          {/each}
+        </div>
+        <div class="segs right">
+          {#each right as s, i (s.key)}
+            {@const bg = segmentFill({ index: i, open: openKey === s.key, bad: !!s.bad, lead: false })}
+            {@const prev = i > 0 ? segmentFill({ index: i - 1, open: openKey === right[i - 1].key, bad: !!right[i - 1].bad, lead: false }) : 'transparent'}
+            <span class="pl r" class:static={s.readonly} style="background: {prev}" aria-hidden="true"><i style="background: {bg}"></i></span>
+            {#if s.readonly}
+              <span
+                class="seg static"
+                class:bad={!!s.bad}
+                class:last={i === right.length - 1}
+                style="background: {bg}"
+                role="note"
+                aria-label={segmentAria(s)}
+                title="Today's usage on {channel} against its ceiling"
+                data-seg={s.key}
+              >
+                <span class="tag" aria-hidden="true">{s.label}</span>
+                <span class="ic" aria-hidden="true">{s.icon}</span>
+                <span class="val">{s.value}</span>
+              </span>
+            {:else}
+              <button
+                type="button"
+                class="seg"
+                class:last={i === right.length - 1}
+                class:set={s.changed}
+                class:on={openKey === s.key}
+                style="background: {bg}"
+                bind:this={segEls[s.key]}
+                onclick={(e) => {
+                  e.stopPropagation()
+                  toggle(s.key)
+                }}
+                onkeydown={(e) => onsegkey(e, s.key)}
+                aria-label={segmentAria(s)}
+                aria-haspopup="dialog"
+                aria-expanded={openKey === s.key}
+                disabled={offline}
+                data-seg={s.key}
+              >
+                <span class="tag" aria-hidden="true">{s.label}</span>
+                <span class="ic" aria-hidden="true">{s.icon}</span>
+                <span class="val">{s.value}</span>
+              </button>
+            {/if}
+          {/each}
+        </div>
+      </div>
+      <button class="go" type="submit" disabled={!ready} aria-label={startLabel}>
+        <span class="gl">{startLabel}</span>
+        {#if plainStart}<span class="k" aria-hidden="true">↵</span>{/if}
+        <span class="gs" aria-hidden="true">{sessionPhase === 'plan' ? ICON.plan_update : ICON.submitted}</span>
+      </button>
     </div>
-    <button class="btn p" type="submit" disabled={!ready}>
-      {#if busy}Starting…{:else if atCeiling}{channel} is at its ceiling{:else if notWorkable}Cannot run here{:else if prepBlocked}Cannot prepare{:else if structured}Start {item ? phase : 'plan'}{:else}Start session{/if}
-    </button>
   </div>
 
-  {#if needsPlan && !open}
-    <small class="crit">This task has no plan yet: run a plan session first.</small>
-  {/if}
-  {#if prepBlocked && !open}
-    <small class="crit">{prepBlocked} · <button type="button" class="lnk" onclick={() => (open = true)}>show why</button></small>
-  {/if}
-
-  {#if open}
-    <div class="adjust">
-      <label>
-        <span>Channel</span>
-        <select bind:value={channel} disabled={item !== null}>
-          {#each channelNames as c (c)}<option value={c}>{c}</option>{/each}
-        </select>
-        {#if channelInfo?.ceiling.ceiling}
-          <small class:crit={atCeiling}
-            >{formatTokens(channelInfo.ceiling.usage_today)} of {formatTokens(channelInfo.ceiling.ceiling)} tokens
-            today{atCeiling ? ' · at its ceiling: new sessions are refused' : ''}</small
-          >
-        {/if}
-      </label>
-      {#if selectedNode && !selectedNode.is_self}
-        <div class="field">
-          <label>
-            <span
-              >Forge repository <Help label="About the forge repository"
-                >{selectedNode.name} clones it with its own forge credential if it has not yet. Files uploaded here stay on
-                {store.node?.name ?? 'this controller'}.</Help
-              ></span
-            >
-            <input bind:value={repo} placeholder="github.com/owner/name" spellcheck="false" />
-          </label>
-          <RepoPicker
-            bind:value={repo}
-            {channel}
-            targetId={selectedNode.id}
-            peer={selectedNode.name}
-            onselect={selectRepository}
-          />
-        </div>
-      {:else if selectedNode?.is_self}
-        <div class="field">
-          <span>Repository</span>
-          <RepoPicker
-            bind:value={repo}
-            bind:workspaceId
-            {channel}
-            targetId={selectedNode.id}
-            onselect={selectRepository}
-          />
-          {#if repo && !workspaceId}<PreparationPreview view={preparation} />{/if}
-        </div>
-      {:else}
-        <div class="field">
-          <span>Repository</span>
-          <small class="crit">Choose a usable runner before selecting a repository.</small>
-        </div>
-      {/if}
-      <label>
-        <span>Branch</span>
-        <input bind:value={branch} placeholder="feat/…  (optional)" spellcheck="false" />
-      </label>
-      <label>
-        <span
-          >Base <Help label="About the base"
-            >A new branch starts from this forge branch instead of the default. A branch the forge already has is
-            continued as it is.</Help
-          ></span
-        >
-        <input
-          bind:value={base}
-          list="composer-base-branches"
-          placeholder={baseBranches ? `${baseBranches.default}  (default)` : 'default branch'}
-          spellcheck="false"
-        />
-        {#if baseBranches}
-          <datalist id="composer-base-branches">
-            {#each baseBranches.branches as name (name)}<option value={name}></option>{/each}
-          </datalist>
-        {/if}
-      </label>
-      {#if !item}
-        <div class="field">
-          <span>Workflow</span>
-          <div class="seg" role="radiogroup">
-            <button
-              type="button"
-              class:on={!structured}
-              onclick={() => {
-                structured = false
-                phase = 'execute'
-              }}>Plain session</button>
-            <button
-              type="button"
-              class:on={structured}
-              onclick={() => {
-                structured = true
-                phase = 'plan'
-              }}>Plan task</button>
-          </div>
-          <small>{structured ? 'Creates a task, then plans it.' : 'No task or plan.'}</small>
-        </div>
-      {/if}
-      {#if item}
-        <div class="field">
-          <span>Phase</span>
-          <div class="seg" role="radiogroup">
-            <button type="button" class:on={phase === 'plan'} onclick={() => (phase = 'plan')}>Plan</button>
-            <button type="button" class:on={phase === 'execute'} onclick={() => (phase = 'execute')}>Execute</button>
-          </div>
-          <small>{phase === 'plan' ? 'Writes the plan.' : 'Follows the plan, then submits for review.'}</small>
-          {#if needsPlan}<small class="crit">This task has no plan yet: run a plan session first.</small>{/if}
-        </div>
-      {/if}
-      <label>
-        <span>Model <em>{bound.model ? `bound by ${channel}` : 'automatic'}</em></span>
-        <ModelPicker bind:value={model} {models} recent={recentModels} none="Automatic (channel or node default)" harnessTags />
-        {#if models.length === 0}
-          <small class="crit">No model for this channel · declare one on a provider</small>
-        {/if}
-      </label>
-      {#if harnessOptions.length > 1}
-        <label>
-          <span>Harness</span>
-          <select bind:value={harness}>
-            <option value="">Automatic{defaultHarness ? ` (node default: ${defaultHarness})` : ''}</option>
-            {#each harnessOptions as option (option)}
-              <option value={option}>{option}</option>
+  {#if openKey}
+    <div class="pops">
+      <!-- svelte-ignore a11y_click_events_have_key_events -->
+      <div
+        class="pop"
+        class:wide={openKey === 'repo'}
+        style={popStyle}
+        role="dialog"
+        tabindex="-1"
+        aria-label={SEGMENT_LABEL[openKey]}
+        onclick={(e) => e.stopPropagation()}
+        use:focusIn
+        data-pop={openKey}
+      >
+        {#if openKey === 'channel'}
+          <div class="hd">Channel</div>
+          {#if item}
+            <p class="note">This task belongs to {item.channel}; it starts there.</p>
+          {/if}
+          {#each channelNames as name (name)}
+            {@const info = store.channels.find((c) => c.name === name)}
+            {@const full = info?.ceiling.state === 'at'}
+            <button type="button" class="opt" class:sel={name === channel} disabled={item !== null && name !== channel} onclick={() => pickChannel(name)}>
+              <span class="ck">{name === channel ? ICON.check_mark : ''}</span>
+              <span
+                ><span class="nm">{name}</span>{#if full}<span class="sub crit">at its ceiling: refused until {CEILING_RESETS}</span>{:else if !info?.ceiling.ceiling}<span class="sub">no daily ceiling</span>{/if}</span
+              >
+              <span class="mt">{info?.ceiling.ceiling ? `${formatTokens(info.ceiling.usage_today)} / ${formatTokens(info.ceiling.ceiling)}` : info ? formatTokens(info.ceiling.usage_today) : ''}</span>
+            </button>
+          {/each}
+          <div class="ft">Remembered from your last start on this node.</div>
+        {:else if openKey === 'runner'}
+          <div class="hd">Runs on</div>
+          {#each store.nodes as n (n.id)}
+            {@const reason = nodeBlock(n)}
+            <button type="button" class="opt" class:sel={selectedNode?.id === n.id} class:no={reason !== null} disabled={reason !== null} onclick={() => pickRunner(n.id)}>
+              <span class="ck">{selectedNode?.id === n.id ? ICON.check_mark : ''}</span>
+              <span
+                ><span class="nm">{n.name}</span><span class="sub" class:crit={reason !== null}
+                  >{reason ?? `${n.is_self ? 'this node' : 'peer'} · ready · ${nodeHarnesses(n).map((h) => h.id).join(', ')}`}</span
+                ></span
+              >
+              <span class="mt">{n.is_self ? 'this node' : 'peer'}</span>
+            </button>
+          {/each}
+          <div class="ft">Changing the runner clears the repository: each node has its own clones.</div>
+        {:else if openKey === 'model'}
+          <div class="hd">Model</div>
+          {#if models.length > 8}
+            <label class="pin">
+              <span class="ic" aria-hidden="true">{ICON.search}</span>
+              <input bind:value={modelQuery} placeholder="Search models" aria-label="Search models" spellcheck="false" />
+            </label>
+          {/if}
+          {#if models.length === 0}
+            <p class="note crit">No model for this channel · declare one on a provider</p>
+          {:else}
+            {#if modelQuery.trim() === ''}
+              <button type="button" class="opt" class:sel={model === ''} onclick={() => pickModel('')}>
+                <span class="ck">{model === '' ? ICON.check_mark : ''}</span>
+                <span><span class="nm">automatic</span><span class="sub">{bindingLine(channel, channelInfo?.bindings, models)}</span></span>
+                <span class="mt">→ {autoModel.label ?? 'node default'}</span>
+              </button>
+            {/if}
+            {#each modelRows as m (m.value)}
+              {@const tag = harnessTag(m)}
+              <button type="button" class="opt" class:sel={model === m.value} onclick={() => pickModel(m.value)}>
+                <span class="ck">{model === m.value ? ICON.check_mark : ''}</span>
+                <span><span class="nm">{m.name}</span>{#if m.name.toLowerCase() !== m.value.toLowerCase()}<span class="sub">{m.value}</span>{/if}</span>
+                <span class="mt">{[m.recent ? 'recent' : '', tag ?? ''].filter(Boolean).join(' · ')}</span>
+              </button>
             {/each}
-          </select>
-        </label>
-      {/if}
-      <label>
-        <span
-          >Budget <em>{budget.trim() === '' ? 'channel or node default' : Number(budget) ? `${formatTokens(Number(budget))} tokens` : 'no cap'}</em>
-          <Help label="About the budget">Counts input, output and cached-read tokens. The session stops when it reaches the cap.</Help></span
-        >
-        <input
-          value={budget ? formatGrouped(Number(budget)) : ''}
-          placeholder="No cap"
-          inputmode="numeric"
-          spellcheck="false"
-          oninput={(e) => {
-            const raw = (e.currentTarget as HTMLInputElement).value
-            budget = raw.replace(/\D/g, '') ? String(digits(raw)) : ''
-          }}
-        />
-      </label>
-      <div class="field">
-        <span>Runs on</span>
-        {#if store.nodes.length > 1}
-          <div class="pick">
-            {#each store.nodes as n (n.id)}
-              {@const reason = nodeBlock(n)}
-              {@const readiness = nodeReadiness(n)}
-              <label class:no={reason !== null}>
-                <input
-                  type="radio"
-                  name="node"
-                  value={n.id}
-                  disabled={reason !== null}
-                  checked={selectedNode?.id === n.id}
-                  onchange={() => (nodeId = n.id)}
-                />
-                <span class="chip" class:bad={!readiness.canRun} class:off={!n.reachable}>{n.name}</span>
-                {#if reason}<small class="crit">{readiness.label} · {reason}</small>{/if}
-              </label>
+          {/if}
+          <div class="ft">
+            <span class="dim full">Resets to the channel default on each start.</span>
+            {#if harnessOptions.length > 1}
+              <span>Harness</span>
+              <button type="button" class="pchip" class:sel={harness === ''} onclick={() => (harness = '')}
+                >auto{defaultHarness ? ` · ${defaultHarness}` : ''}</button
+              >
+              {#each harnessOptions as option (option)}
+                <button type="button" class="pchip" class:sel={harness === option} onclick={() => (harness = option)}>{option}</button>
+              {/each}
+            {/if}
+          </div>
+        {:else if openKey === 'mode'}
+          <div class="hd">Mode</div>
+          {#if item}
+            <button type="button" class="opt" class:sel={phase === 'plan'} onclick={() => pickMode('plan')}>
+              <span class="ck">{phase === 'plan' ? ICON.check_mark : ''}</span>
+              <span><span class="nm">plan</span><span class="sub">Writes the plan.</span></span>
+              <span class="mt"></span>
+            </button>
+            <button type="button" class="opt" class:sel={phase === 'execute'} onclick={() => pickMode('execute')}>
+              <span class="ck">{phase === 'execute' ? ICON.check_mark : ''}</span>
+              <span><span class="nm">execute</span><span class="sub">Follows the plan, then submits for review.</span></span>
+              <span class="mt"></span>
+            </button>
+            {#if needsPlan}<p class="note crit">This task has no plan yet: run a plan session first.</p>{/if}
+          {:else}
+            <button type="button" class="opt" class:sel={!structured} onclick={() => pickMode('session')}>
+              <span class="ck">{!structured ? ICON.check_mark : ''}</span>
+              <span><span class="nm">session</span><span class="sub">Start on it now. No task or plan.</span></span>
+              <span class="mt"></span>
+            </button>
+            <button type="button" class="opt" class:sel={structured} onclick={() => pickMode('plan')}>
+              <span class="ck">{structured ? ICON.check_mark : ''}</span>
+              <span><span class="nm">plan first</span><span class="sub">Creates a task, then plans it.</span></span>
+              <span class="mt"></span>
+            </button>
+          {/if}
+        {:else if openKey === 'repo'}
+          {#if selectedNode}
+            <RepoPicker
+              bind:value={repo}
+              bind:workspaceId
+              {channel}
+              targetId={selectedNode.id}
+              peer={selectedNode.is_self ? null : selectedNode.name}
+              nodeName={selectedNode.name}
+              onselect={selectRepository}
+            />
+            {#if (repo && !workspaceId && preparation) || (local && readiness)}
+              <div class="ready-in">
+                {#if local && readiness && headline(readiness)}<p class="note">{headline(readiness)}</p>{/if}
+                {#if repo && !workspaceId}<PreparationPreview view={preparation} />{/if}
+              </div>
+            {/if}
+          {:else}
+            <p class="note crit">Choose a usable runner before selecting a repository.</p>
+          {/if}
+        {:else if openKey === 'branch'}
+          <div class="fld">
+            <label for="composer-branch">Branch</label>
+            <div class="pin">
+              <span class="ic" aria-hidden="true">{ICON.branch}</span>
+              <input id="composer-branch" bind:value={branch} placeholder="named by the agent" spellcheck="false" />
+            </div>
+          </div>
+          <div class="fld">
+            <label for="composer-base">From</label>
+            {#if shownChips.length}
+              <div class="chips">
+                {#each shownChips as name (name)}
+                  {@const isDefault = name === baseBranches?.default}
+                  <button
+                    type="button"
+                    class="pchip"
+                    class:sel={base.trim() === name || (isDefault && base.trim() === '')}
+                    onclick={() => (base = isDefault ? '' : name)}>{name}{isDefault ? ' · default' : ''}</button
+                  >
+                {/each}
+              </div>
+            {/if}
+            <div class="pin">
+              <input
+                id="composer-base"
+                bind:value={base}
+                placeholder={baseBranches ? `${baseBranches.default}  (default)` : 'default branch'}
+                spellcheck="false"
+              />
+            </div>
+          </div>
+          <div class="ft">A branch the forge already has is continued as it is.</div>
+        {:else if openKey === 'budget'}
+          <div class="hd">Token budget</div>
+          <div class="chips">
+            {#each BUDGET_CHIPS as c (c.label)}
+              <button type="button" class="pchip" class:sel={budget === c.value} onclick={() => (budget = c.value)}>{c.label}</button>
             {/each}
           </div>
-        {:else if node && nodeBlock(node)}
-          <span class="chip bad" class:off={!node.reachable}>{node.name}</span>
-          <small class="crit">{nodeReadiness(node).label} · {nodeBlock(node)}</small>
-        {:else if node}
-          <span class="chip">{node.name}</span>
-          <small>{nodeHarnesses(node).map((h) => `${h.id} ${h.found ?? h.pinned}`).join(' · ')}</small>
-        {:else}
-          <small class="crit">No node has reported a usable isolated runtime for {channel || 'this channel'}.</small>
+          <div class="fld">
+            <div class="pin">
+              <input
+                value={budget ? formatGrouped(Number(budget)) : ''}
+                placeholder="custom, e.g. 750,000"
+                inputmode="numeric"
+                aria-label="Custom budget"
+                spellcheck="false"
+                oninput={(e) => {
+                  const raw = (e.currentTarget as HTMLInputElement).value
+                  budget = raw.replace(/\D/g, '') ? String(digits(raw)) : ''
+                }}
+              />
+              <span class="dim">tokens</span>
+            </div>
+          </div>
+          <div class="ft">Counts input, output and cached-read tokens. The session stops at the cap. Resets to the channel default on each start.</div>
         {/if}
       </div>
     </div>
   {/if}
 
   {#if error}
-    <div class="banner crit">
-      could not start <b>· {error}</b>
+    <div class="cerr" role="alert">
+      <b>could not start</b> · {error}
       {#if savedItem}<i>What you typed is saved as a task · <a href="/tasks/{savedItem}">open it</a></i>{/if}
     </div>
   {/if}
 </form>
 
 <style>
-  .comp {
+  .cmp {
+    position: relative;
+    min-width: 0;
+  }
+  .cbox {
     background: var(--s1);
-    border-radius: 6px;
-    padding: 12px 14px;
+    border-radius: 10px;
+    box-shadow: inset 0 0 0 1px var(--rule);
+    min-width: 0;
+  }
+  .cbanner {
     display: grid;
-    /* One column that never grows past the form: a long repository name in
-       the picker would otherwise widen it, and the page with it, on a phone. */
-    grid-template-columns: minmax(0, 1fr);
-    gap: 10px;
+    grid-template-columns: 18px minmax(0, 1fr);
+    gap: 8px;
+    align-items: baseline;
+    padding: 9px 14px;
+    font: 12px/1.5 var(--mono);
+    border-radius: 10px 10px 0 0;
   }
-  textarea {
-    background: var(--s2);
-    border: 0;
-    border-radius: 5px;
+  .cbanner + .cbanner {
+    border-radius: 0;
+  }
+  .cbanner.crit {
+    background: var(--wash-crit);
+    box-shadow: inset 3px 0 0 var(--crit);
     color: var(--ink);
-    padding: 11px 13px;
-    font: 15px var(--sans);
   }
-  textarea::placeholder {
+  .cbanner.crit .gi {
+    color: var(--crit);
+  }
+  .cbanner .gi {
+    text-align: center;
+  }
+  .cbanner .txt {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .cbanner .lnk {
+    font-size: 12px;
+    margin-left: 6px;
+  }
+  .cta {
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+    min-height: 76px;
+    resize: none;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    color: var(--ink);
+    font: 15px/1.5 var(--sans);
+    padding: 14px 16px 6px;
+  }
+  .cta:focus-visible {
+    outline: none;
+  }
+  .cta::placeholder {
     color: var(--dim);
   }
   .on-item {
     display: flex;
     gap: 10px;
     align-items: baseline;
-    background: var(--s2);
-    border-radius: 5px;
-    padding: 11px 13px;
+    padding: 14px 16px 8px;
     min-width: 0;
   }
   .on-item .lbl {
@@ -584,149 +964,511 @@
   .on-item a {
     font: 12.5px var(--sans);
   }
-  .line {
+  .bar {
     display: flex;
-    gap: 12px;
     align-items: center;
-  }
-  .ctx {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 3px 10px;
-    align-items: baseline;
-    font: 12px var(--mono);
-    color: var(--ink2);
-  }
-  /* A middot between each fact, drawn rather than typed so the list can wrap. */
-  .ctx > span + span::before,
-  .ctx > span + .lnk::before {
-    content: '· ';
-    color: var(--dim);
-  }
-  /* A flex link drops the trailing space, so the gap is a margin instead. */
-  .ctx > span + .lnk::before {
-    content: '·';
-    margin-right: 1ch;
-  }
-  .ctx .lnk {
-    font: 12px var(--mono);
-  }
-  .adjust {
-    background: var(--s2);
-    border-radius: 5px;
-    padding: 13px 14px;
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: 13px;
-  }
-  label,
-  .field {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: 5px;
-    min-width: 0;
-  }
-  label > span,
-  .field > span {
-    font: 500 11px var(--mono);
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--ink2);
-    display: flex;
     gap: 10px;
-    align-items: baseline;
+    padding: 8px 10px 10px 12px;
+    min-width: 0;
   }
-  label > span em {
-    color: var(--dim);
-    font: 11px var(--mono);
-    font-style: normal;
-    letter-spacing: 0;
-    text-transform: none;
+  /* When the bar is wider than the box, the right-hand group (usage and
+     budget) goes to a line of its own rather than cutting values short. */
+  .segrow {
+    display: flex;
+    flex: 1;
+    flex-wrap: wrap;
+    min-width: 0;
+    gap: 8px 10px;
   }
-  select,
-  input {
-    background: var(--s1);
-    border: 0;
-    border-radius: 4px;
-    color: var(--ink);
-    padding: 8px 10px;
-    font: 13.5px var(--sans);
+  .labels .segrow {
+    row-gap: 24px;
   }
-  small {
-    font-size: 12.5px;
-    color: var(--dim);
+  .segs {
+    display: flex;
+    align-items: stretch;
+    height: 26px;
+    font: 12px var(--mono);
+    min-width: 0;
   }
-  small.crit {
-    color: var(--crit);
+  .segs.right {
+    margin-left: auto;
+    flex: none;
   }
   .seg {
+    position: relative;
     display: flex;
-    background: var(--s1);
-    border-radius: 4px;
-    padding: 3px;
-    gap: 3px;
-    width: max-content;
-  }
-  .seg button {
-    padding: 5px 12px;
-    border-radius: 3px;
-    font: 500 13px var(--sans);
-    color: var(--ink2);
-    background: none;
+    align-items: center;
+    gap: 6px;
+    padding: 0 10px;
+    height: 26px;
+    white-space: nowrap;
     border: 0;
+    border-radius: 0;
+    font: 12px var(--mono);
+    color: var(--ink2);
     cursor: pointer;
+    transition: filter 0.12s;
+    min-width: 0;
   }
-  .seg button.on {
-    background: var(--s3);
+  .seg .val {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 28ch;
+  }
+  .seg.set,
+  .seg.on {
     color: var(--ink);
   }
-  .pick {
+  .seg.lead {
+    color: var(--acc-ink);
+  }
+  .seg.want {
+    color: var(--acc);
+  }
+  .seg.bad {
+    color: var(--crit);
+  }
+  .seg:hover,
+  .seg:focus-visible {
+    filter: brightness(1.18);
+  }
+  .seg:focus-visible {
+    outline: none;
+    box-shadow: inset 0 0 0 2px var(--ink);
+  }
+  .seg:disabled {
+    cursor: default;
+  }
+  .seg.first {
+    border-radius: 13px 0 0 13px;
+    padding-left: 12px;
+  }
+  .seg.last {
+    border-radius: 0 13px 13px 0;
+    padding-right: 12px;
+  }
+  .seg.static {
+    cursor: default;
+  }
+  .seg.static:hover {
+    filter: none;
+  }
+  /* The arrow between two segments: the left one's fill as a triangle on
+     the right one's. Drawn, not a glyph. */
+  .pl {
+    width: 10px;
+    height: 26px;
+    flex: none;
+    position: relative;
+  }
+  .pl > i {
+    position: absolute;
+    inset: 0;
+    clip-path: polygon(0 0, 100% 50%, 0 100%);
+  }
+  .pl.r > i {
+    clip-path: polygon(100% 0, 0 50%, 100% 100%);
+  }
+  .tag {
+    position: absolute;
+    left: 8px;
+    bottom: calc(100% + 5px);
+    font: 10px var(--mono);
+    letter-spacing: 0.04em;
+    color: var(--dim);
+    background: var(--s1);
+    padding: 0 4px;
+    border-radius: 3px;
+    opacity: 0;
+    transform: translateY(2px);
+    transition:
+      opacity 0.12s,
+      transform 0.12s;
+    pointer-events: none;
+    white-space: nowrap;
+  }
+  .seg:hover .tag,
+  .seg:focus-visible .tag,
+  .labels .tag {
+    opacity: 1;
+    transform: none;
+  }
+  .labels .bar {
+    padding-top: 22px;
+  }
+  .go {
     display: flex;
-    flex-wrap: wrap;
-    gap: 8px 16px;
     align-items: center;
-  }
-  .pick label {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    gap: 2px 7px;
-    align-items: center;
-    max-width: 320px;
-    font: 13px var(--sans);
-    color: var(--ink);
+    gap: 8px;
+    height: 30px;
+    padding: 0 14px 0 12px;
+    border-radius: 15px;
+    border: 0;
+    background: var(--acc);
+    color: var(--acc-ink);
+    font: 600 13px var(--sans);
+    flex: none;
     cursor: pointer;
   }
-  .pick label small {
-    grid-column: 2;
-    color: var(--dim);
-    font: 11px/1.35 var(--mono);
+  .go .k {
+    font: 11px var(--mono);
+    opacity: 0.7;
   }
-  .pick label.no {
-    color: var(--dim);
-    cursor: not-allowed;
+  .go .gs {
+    display: none;
+    font: 17px var(--mono);
   }
-  .pick input {
-    accent-color: var(--acc);
+  .go:disabled {
+    background: var(--s3);
+    color: var(--dim);
+    cursor: default;
+  }
+  .offline .cta,
+  .offline .segrow {
+    opacity: 0.45;
+    pointer-events: none;
+  }
+
+  /* popovers */
+  .pops {
+    position: relative;
+    height: 0;
+    z-index: 5;
+  }
+  .pop {
+    position: absolute;
+    top: -4px;
+    width: 340px;
+    max-width: 100%;
+    max-height: min(440px, 70vh);
+    overflow: auto;
+    box-sizing: border-box;
+    background: var(--s2);
+    border-radius: 8px;
+    box-shadow:
+      0 0 0 1px var(--rule),
+      0 12px 32px rgba(0, 0, 0, 0.35);
+    padding: 6px;
+    font-size: 13px;
+  }
+  .pop.wide {
+    width: 380px;
+  }
+  .pop:focus {
+    outline: none;
+  }
+  .hd {
+    font: 10px var(--mono);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--dim);
+    padding: 8px 8px 4px;
+  }
+  .opt {
+    display: grid;
+    grid-template-columns: 18px minmax(0, 1fr) auto;
+    gap: 8px;
+    align-items: baseline;
+    width: 100%;
+    text-align: left;
+    padding: 7px 8px;
+    border: 0;
+    border-radius: 5px;
+    background: none;
+    color: var(--ink);
+    font: inherit;
+    cursor: pointer;
+  }
+  .opt:hover,
+  .opt:focus-visible {
+    background: var(--s3);
+    outline: none;
+  }
+  .opt.sel {
+    background: var(--seg-on);
+  }
+  .opt:disabled {
+    cursor: default;
+    opacity: 0.72;
+  }
+  .opt:disabled:hover {
+    background: none;
+  }
+  .opt > span:nth-child(2) {
+    min-width: 0;
+  }
+  .ck {
+    color: var(--acc);
+    font: 12px var(--mono);
+  }
+  .nm {
+    display: block;
+    font: 12.5px var(--mono);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .sub {
+    display: block;
+    font: 12px var(--sans);
+    color: var(--ink2);
+    margin-top: 1px;
+  }
+  .sub.crit {
+    color: var(--crit);
+  }
+  .mt {
+    font: 11px var(--mono);
+    color: var(--dim);
+    white-space: nowrap;
+  }
+  .note {
+    margin: 0;
+    padding: 6px 8px;
+    font: 12px var(--sans);
+    color: var(--dim);
+  }
+  .note.crit {
+    color: var(--crit);
+  }
+  .ft {
+    border-top: 1px solid var(--rule);
+    margin-top: 6px;
+    padding: 8px 8px 4px;
+    font-size: 12px;
+    color: var(--ink2);
+    display: flex;
+    gap: 8px 10px;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  .ft .full {
+    flex-basis: 100%;
+  }
+  .dim {
+    color: var(--dim);
+  }
+  .pin {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 2px 2px 4px;
+    padding: 0 10px;
+    height: 32px;
+    border-radius: 6px;
+    background: var(--bg);
+    font: 12px var(--mono);
+    color: var(--ink);
+  }
+  .pin .ic {
+    color: var(--dim);
+  }
+  .pin input {
+    flex: 1;
+    min-width: 0;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    color: var(--ink);
+    font: inherit;
+    padding: 0;
+    min-height: 0;
+  }
+  .pin input::placeholder {
+    color: var(--dim);
+  }
+  .fld {
+    padding: 4px 8px 8px;
+    display: grid;
+    gap: 4px;
+  }
+  .fld label {
+    display: block;
+    font: 10px var(--mono);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--dim);
+  }
+  .fld .pin {
     margin: 0;
   }
-  .banner i a {
+  .chips {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    padding: 4px 8px 6px;
+  }
+  .fld .chips {
+    padding: 0 0 4px;
+  }
+  .pchip {
+    font: 12px var(--mono);
+    padding: 4px 9px;
+    border: 0;
+    border-radius: 12px;
+    background: var(--s3);
+    color: var(--ink2);
+    cursor: pointer;
+  }
+  .pchip.sel {
+    background: var(--seg-on);
+    color: var(--ink);
+  }
+  .ready-in {
+    border-top: 1px solid var(--rule);
+    margin-top: 6px;
+    padding: 6px 8px 4px;
+    display: grid;
+    gap: 4px;
+  }
+  .ready-in .note {
+    padding: 0;
+  }
+  .cerr {
+    margin-top: 8px;
+    font: 12px var(--mono);
+    padding: 8px 12px;
+    background: var(--wash-crit);
+    box-shadow: inset 3px 0 0 var(--crit);
+    border-radius: 0 6px 6px 0;
+    color: var(--ink);
+    overflow-wrap: anywhere;
+  }
+  .cerr b {
+    color: var(--crit);
+    font-weight: 400;
+  }
+  .cerr i {
+    display: block;
+    font-style: normal;
+    margin-top: 3px;
+    color: var(--ink2);
+  }
+  .cerr a {
     color: inherit;
   }
-  /* The phone types here too: 16px keeps iOS from zooming the field. */
+  /* Light: the popover is the page's own surface, and hover a step down. */
+  :global(:root[data-theme='light']) .pop {
+    background: var(--s1);
+    box-shadow:
+      0 0 0 1px var(--rule),
+      0 12px 28px rgba(30, 30, 30, 0.14);
+  }
+  :global(:root[data-theme='light']) .seg:hover,
+  :global(:root[data-theme='light']) .seg:focus-visible {
+    filter: brightness(0.94);
+  }
+  :global(:root[data-theme='light']) .opt:hover,
+  :global(:root[data-theme='light']) .pin,
+  :global(:root[data-theme='light']) .pchip {
+    background: var(--s2);
+  }
+  @media (prefers-color-scheme: light) {
+    :global(:root:not([data-theme='dark'])) .pop {
+      background: var(--s1);
+      box-shadow:
+        0 0 0 1px var(--rule),
+        0 12px 28px rgba(30, 30, 30, 0.14);
+    }
+    :global(:root:not([data-theme='dark'])) .seg:hover,
+    :global(:root:not([data-theme='dark'])) .seg:focus-visible {
+      filter: brightness(0.94);
+    }
+    :global(:root:not([data-theme='dark'])) .opt:hover,
+    :global(:root:not([data-theme='dark'])) .pin,
+    :global(:root:not([data-theme='dark'])) .pchip {
+      background: var(--s2);
+    }
+  }
+  :global(:root[data-theme='light']) .pchip.sel,
+  :global(:root[data-theme='light']) .opt.sel {
+    background: var(--seg-on);
+  }
+  @media (prefers-color-scheme: light) {
+    :global(:root:not([data-theme='dark'])) .pchip.sel,
+    :global(:root:not([data-theme='dark'])) .opt.sel {
+      background: var(--seg-on);
+    }
+  }
+
+  /* Phone: the segments wrap as pills with no arrows, usage leaves for the
+     channel's popover, Start is a round button in the box's corner, and a
+     popover is a sheet under the box. */
   @media (max-width: 700px) {
-    textarea,
-    select,
-    input {
+    .cbox {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+    }
+    .cbanner {
+      grid-column: 1 / -1;
+    }
+    .cta,
+    .on-item {
+      grid-column: 1;
+      min-height: 56px;
+      padding: 12px 8px 4px 14px;
       font-size: 16px;
     }
-    .line {
-      flex-direction: column;
-      align-items: stretch;
+    .bar {
+      display: contents;
     }
-    .line .btn {
-      padding: 11px 14px;
+    .segrow {
+      grid-column: 1 / -1;
+      grid-row: auto;
+      order: 3;
+      padding: 6px 10px 10px;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .segs {
+      display: contents;
+    }
+    .pl,
+    .tag,
+    .seg.static {
+      display: none;
+    }
+    .seg,
+    .seg.first,
+    .seg.last {
+      border-radius: 13px;
+      padding: 0 11px;
+    }
+    .labels .bar {
+      padding-top: 0;
+    }
+    .go {
+      grid-column: 2;
+      align-self: end;
+      justify-content: center;
+      width: 40px;
+      height: 40px;
+      min-height: 40px;
+      padding: 0;
+      border-radius: 50%;
+      margin: 0 10px 2px 0;
+    }
+    .go .gl,
+    .go .k {
+      display: none;
+    }
+    .go .gs {
+      display: inline;
+    }
+    .pops {
+      height: auto;
+    }
+    .pop,
+    .pop.wide {
+      position: static;
+      width: auto;
+      max-width: none;
+      max-height: none;
+      margin: 6px 0 0;
+    }
+    .pin input,
+    .fld input {
+      font-size: 16px;
     }
   }
 </style>

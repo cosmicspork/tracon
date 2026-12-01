@@ -10,6 +10,7 @@
   import { api } from '../lib/api'
   import { clock } from '../lib/clock.svelte'
   import { formatAge } from '../lib/format'
+  import { ICON } from '../lib/icons'
   import { managedFor, repoIdentity, repoLabel, repoMatches } from '../lib/repo'
   import type { ForgeList, ManagedRepo, RecentRepo } from '../lib/types'
 
@@ -19,6 +20,7 @@
     channel = '',
     targetId = '',
     peer = null,
+    nodeName = 'this node',
     onselect = undefined,
   }: {
     value?: string
@@ -26,6 +28,8 @@
     channel?: string
     targetId?: string
     peer?: string | null
+    /** The runner's name, for "Recent on <node>". */
+    nodeName?: string
     onselect?: (selection: { targetId: string; channel: string; repo: string; workspaceId: string | null }) => void
   } = $props()
 
@@ -50,12 +54,9 @@
 
   let browsing = $state(false)
   let forges = $state<ForgeList[] | null>(null)
-  // A forge repository chosen that this node has not cloned yet.
-  let chosenForge = $state<{ full_name: string; host: string } | null>(null)
   let loadingMore = $state<string | null>(null)
   let uploading = $state(false)
   let error = $state<string | null>(null)
-  let showRecents = $state(false)
   let query = $state('')
   // Not render state: it identifies the channel snapshot an async response is
   // allowed to install.
@@ -84,10 +85,10 @@
   }
 
 
-  // Search is always available while more provider pages remain: a result may
-  // be on the next bounded page even when the loaded rows do not match.
-  const forgeCount = $derived((forges ?? []).reduce((n, f) => n + f.repos.length, 0))
-  const searchable = $derived(forgeCount > 6 || (forges ?? []).some((f) => !f.complete))
+  // A typed identity is a choice of its own: a listing can be partial, and a
+  // peer is sent only the name, so `owner/name` or `host/owner/name` is
+  // enough to start on.
+  const typed = $derived(query.trim().includes('/') && !/\s/.test(query.trim()) ? query.trim() : null)
   // Only a recent repository that is still one of the node's clones is
   // offered: anything else (a host checkout an older session ran in) is not
   // a source a session can start from, so it is not shown at all rather than
@@ -101,10 +102,16 @@
   const shownRecents = $derived(
     recentClones.filter(({ recent }) => repoMatches(query, repoLabel(recent.repo_path), recent.repo_path)),
   )
+  // A forge repository already listed as recent here is not listed twice.
+  const recentIds = $derived(new Set([...recentClones.map(({ clone }) => repoIdentity(clone)), ...managed.map((m) => repoIdentity(m))]))
   const shownForges = $derived(
-    (forges ?? []).map((f) => ({ ...f, repos: f.repos.filter((r) => repoMatches(query, r.full_name, r.host)) })),
+    (forges ?? []).map((f) => ({
+      ...f,
+      repos: f.repos.filter((r) => !recentIds.has(repoIdentity(r)) && repoMatches(query, r.full_name, r.host)),
+    })),
   )
   const shownManaged = $derived(managed.filter((m) => repoMatches(query, m.full_name, m.host)))
+  const incomplete = $derived((forges ?? []).some((f) => !f.complete && !f.next_cursor && !f.error))
   $effect(() => {
     // A channel change re-scopes what the forges answer, so ask again.
     const requestChannel = channel
@@ -162,17 +169,10 @@
       }
     }
   }
-  const known = $derived([...recentClones, ...managed])
-  const chosenManaged = $derived(managedFor(value, allManaged))
-  const chosenUncloned = $derived(
-    chosenManaged === null && chosenForge !== null && repoIdentity(chosenForge) === value ? chosenForge : null,
-  )
-
   // Nothing is cloned here: the session clones what it names when it starts,
   // with the channel's forge credential, so choosing stays instant.
   function choose(r: { host: string; full_name: string }) {
     error = null
-    chosenForge = { host: r.host, full_name: r.full_name }
     selectRepository(repoIdentity(r), null)
     browsing = false
   }
@@ -201,243 +201,258 @@
   }
 </script>
 
-{#if browsing && forges === null}
-  <small>Asking the forges…</small>
-{:else if forges !== null && forges.length === 0}
-  <small>
-    No forge credential is bound to {channel || 'this channel'} here, so no repositories are listed.
-    <a href="/settings#connections">Add a GitHub or GitLab token in Settings › Connections.</a>
-    {#if peer !== null}
-      Name the repository above; {peer} clones it with its own credential, or anonymously.
-    {:else}
-      Upload a checkout with the file picker below. Managed repositories, if available, are listed under Recently used.
-    {/if}
-  </small>
-{:else if forges !== null}
-  {#if searchable}
-    <input class="search" bind:value={query} placeholder="Search repositories" spellcheck="false" />
-  {/if}
-  <div class="picker forge">
-    {#each shownForges as f (f.forge)}
-      {#if f.error}
-        <small class="crit">{f.forge}: {f.error}</small>
-      {/if}
-      {#each f.repos as r (f.forge + r.full_name)}
-        <button
-          type="button"
-          class:on={value === repoIdentity(r)}
-          disabled={loadingMore !== null}
-          onclick={() => choose(r)}
-        >
-          <i></i>
-          <span>{r.full_name} <small>{r.host}{r.private ? ' · private' : ''}</small></span>
-          <small>{f.forge}</small>
-        </button>
-      {/each}
-      {#if f.next_cursor}
-        <button
-          type="button"
-          class="more"
-          disabled={loadingMore !== null}
-          onclick={() => loadMore(f)}
-        >
-          {loadingMore === f.forge
-            ? `Loading ${f.forge} repositories…`
-            : query
-              ? `Load more ${f.forge} repositories to keep searching`
-              : `Load more ${f.forge} repositories`}
-        </button>
-      {:else if !f.complete}
-        <small class="crit">{f.forge}: repository listing is incomplete</small>
-      {/if}
-    {/each}
-    {#if query && shownForges.every((f) => f.repos.length === 0)}
-      <small>
-        {(forges ?? []).some((f) => f.next_cursor)
-          ? 'No match yet · load more'
-          : (forges ?? []).some((f) => !f.complete)
-            ? 'No match · listing incomplete'
-            : 'No repository matches'}
-      </small>
-    {/if}
-  </div>
+<label class="pin">
+  <span class="ic" aria-hidden="true">{ICON.search}</span>
+  <input
+    bind:value={query}
+    placeholder={peer === null ? 'owner/name or a path' : 'github.com/owner/name'}
+    aria-label="Search repositories"
+    spellcheck="false"
+    onkeydown={(e) => {
+      if (e.key === 'Enter' && typed) {
+        e.preventDefault()
+        selectRepository(typed, null)
+      }
+    }}
+  />
+</label>
+{#if typed}
+  <button type="button" class="opt" class:sel={value === typed} onclick={() => selectRepository(typed, null)}>
+    <span class="ck">{value === typed ? ICON.check_mark : ''}</span>
+    <span><span class="nm">{typed}</span><span class="sub">{peer === null ? 'as typed · clones on start' : `as typed · ${peer} clones it on start`}</span></span>
+    <span class="mt">↵</span>
+  </button>
 {/if}
 
-{#if known.length > 0}
-  <span
-    ><button type="button" class="lnk" onclick={() => (showRecents = !showRecents)}
-      >{showRecents ? 'Hide' : `Recently used on this node (${known.length})`}</button
-    ></span
-  >
-  {#if showRecents}
-    <div class="picker" role="radiogroup">
-      {#each shownRecents as { recent: r, clone } (r.repo_path)}
-        <button
-          type="button"
-          class:on={value === repoIdentity(clone)}
-          onclick={() => selectRepository(repoIdentity(clone), null)}
+{#if peer === null && (shownRecents.length || shownManaged.length)}
+  <div class="hd">Recent on {nodeName}</div>
+  {#each shownRecents as { recent: r, clone } (r.repo_path)}
+    {@const id = repoIdentity(clone)}
+    <button type="button" class="opt" class:sel={value === id && !workspaceId} onclick={() => selectRepository(id, null)}>
+      <span class="ck">{value === id && !workspaceId ? ICON.check_mark : ''}</span>
+      <span><span class="nm">{repoLabel(r.repo_path, clone.full_name)}</span><span class="sub">cloned here · {r.sessions} session{r.sessions === 1 ? '' : 's'}</span></span>
+      <span class="mt">{formatAge(r.last_used_ms, clock.now)}</span>
+    </button>
+  {/each}
+  {#each shownManaged as m (m.repo_path)}
+    {@const id = repoIdentity(m)}
+    <button type="button" class="opt" class:sel={value === id && !workspaceId} onclick={() => selectRepository(id, null)}>
+      <span class="ck">{value === id && !workspaceId ? ICON.check_mark : ''}</span>
+      <span><span class="nm">{m.full_name}</span><span class="sub">{m.host} · cloned here</span></span>
+      <span class="mt"></span>
+    </button>
+  {/each}
+{/if}
+
+{#if browsing && forges === null}
+  <p class="note">Asking the forges…</p>
+{:else if forges !== null && forges.length === 0}
+  <p class="note">
+    No forge credential is bound to {channel || 'this channel'} here, so no repositories are listed.
+    <a class="lnk" href="/settings#connections">Add a GitHub or GitLab token in Settings › Connections.</a>
+    {#if peer !== null}
+      Type the repository above; {peer} clones it with its own credential, or anonymously.
+    {/if}
+  </p>
+{:else if forges !== null}
+  {#each shownForges as f (f.forge)}
+    {#if f.repos.length || f.error || f.next_cursor}<div class="hd">{f.forge}</div>{/if}
+    {#if f.error}
+      <p class="note">{f.forge}: {f.error}</p>
+    {/if}
+    {#each f.repos as r (f.forge + r.full_name)}
+      {@const id = repoIdentity(r)}
+      <button type="button" class="opt" class:sel={value === id && !workspaceId} disabled={loadingMore !== null} onclick={() => choose(r)}>
+        <span class="ck">{value === id && !workspaceId ? ICON.check_mark : ''}</span>
+        <span
+          ><span class="nm">{r.full_name}</span><span class="sub"
+            >{r.host}{r.private ? ' · private' : ''} · {managedFor(id, allManaged) ? 'cloned here' : peer === null ? 'clones on start' : `${peer} clones it on start`}</span
+          ></span
         >
-          <i></i>
-          <span>{repoLabel(r.repo_path)}</span>
-          <small>{r.sessions} session{r.sessions === 1 ? '' : 's'} · {formatAge(r.last_used_ms, clock.now)}</small>
-        </button>
-      {/each}
-      {#each shownManaged as m (m.repo_path)}
-        <button
-          type="button"
-          class:on={value === repoIdentity(m)}
-          onclick={() => selectRepository(repoIdentity(m), null)}
-        >
-          <i></i>
-          <span>{m.full_name} <small>{m.host}</small></span>
-          <small>cloned</small>
-        </button>
-      {/each}
-    </div>
+        <span class="mt"></span>
+      </button>
+    {/each}
+    {#if f.next_cursor}
+      <button type="button" class="more" disabled={loadingMore !== null} onclick={() => loadMore(f)}>
+        {loadingMore === f.forge
+          ? `Loading ${f.forge} repositories…`
+          : query
+            ? `Load more ${f.forge} repositories to keep searching`
+            : `Load more ${f.forge} repositories`}
+      </button>
+    {/if}
+  {/each}
+  {#if query && !typed && shownForges.every((f) => f.repos.length === 0) && shownRecents.length === 0 && shownManaged.length === 0}
+    <p class="note">
+      {(forges ?? []).some((f) => f.next_cursor)
+        ? 'No match yet · load more'
+        : (forges ?? []).some((f) => !f.complete)
+          ? 'No match · listing incomplete: type owner/name'
+          : 'No repository matches'}
+    </p>
   {/if}
 {/if}
 {#if error}
-  <small class="crit">{error}</small>
+  <p class="note crit">{error}</p>
 {/if}
 
-{#if workspaceId}
-  <div class="chosen">
-    <span>Uploaded workspace <small>copied into this node</small></span>
-    <button type="button" class="lnk" onclick={() => (workspaceId = null)}>change</button>
-  </div>
-{:else if chosenManaged}
-  <div class="chosen">
-    <span>{chosenManaged.full_name} <small>{chosenManaged.host} · cloned on this node</small></span>
-    <button type="button" class="lnk" onclick={() => (value = '')}>change</button>
-  </div>
-{:else if chosenUncloned}
-  <div class="chosen">
-    <span
-      >{chosenUncloned.full_name}
-      <small
-        >{chosenUncloned.host} · {peer === null ? 'clones at start' : `${peer} clones at start`}</small
-      ></span
-    >
-    <button type="button" class="lnk" onclick={() => (value = '')}>change</button>
-  </div>
-{/if}
-
-{#if peer === null}
-  <label class="upload">
-    <span>{uploading ? 'Copying selected files…' : 'Copy files or folder into managed workspace'}</span>
-    <input type="file" multiple webkitdirectory onchange={importFiles} disabled={uploading} />
-  </label>
-{/if}
+<div class="ft">
+  {#if peer === null}
+    <span class="ic" aria-hidden="true">{ICON.upload_folder}</span>
+    <label class="lnk upload">
+      {uploading ? 'Copying selected files…' : workspaceId ? 'Uploaded folder chosen · upload another' : 'Upload a folder instead'}
+      <input type="file" multiple webkitdirectory onchange={importFiles} disabled={uploading} />
+    </label>
+  {:else}
+    <span>{peer} is sent the name only; uploads stay on this node.</span>
+  {/if}
+  {#if incomplete}<span class="dim">listing may be partial: type owner/name</span>{/if}
+</div>
 
 <style>
-  .picker {
+  .pin {
     display: flex;
-    flex-direction: column;
-    gap: 3px;
-    background: var(--s1);
-    border-radius: 4px;
-    padding: 4px;
-    max-height: 220px;
-    overflow: auto;
-  }
-  .picker button {
-    display: grid;
-    grid-template-columns: 16px minmax(0, 1fr) auto;
-    gap: 10px;
     align-items: center;
-    padding: 6px 8px;
-    border-radius: 3px;
-    font: 13px var(--sans);
+    gap: 8px;
+    margin: 2px 2px 4px;
+    padding: 0 10px;
+    height: 32px;
+    border-radius: 6px;
+    background: var(--bg);
+    font: 12px var(--mono);
     color: var(--ink);
+  }
+  .pin .ic {
+    color: var(--dim);
+  }
+  .pin input {
+    flex: 1;
+    min-width: 0;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    color: var(--ink);
+    font: inherit;
+    padding: 0;
+  }
+  .pin input::placeholder {
+    color: var(--dim);
+  }
+  .hd {
+    font: 10px var(--mono);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--dim);
+    padding: 8px 8px 4px;
+  }
+  .opt {
+    display: grid;
+    grid-template-columns: 18px minmax(0, 1fr) auto;
+    gap: 8px;
+    align-items: baseline;
+    width: 100%;
+    text-align: left;
+    padding: 7px 8px;
+    border-radius: 5px;
     background: none;
     border: 0;
-    text-align: left;
+    color: var(--ink);
     cursor: pointer;
+    font: inherit;
   }
-  .picker button:disabled {
-    color: var(--dim);
-    cursor: default;
-  }
-  .picker button.on {
+  .opt:hover,
+  .opt:focus-visible {
     background: var(--s3);
+    outline: none;
   }
-  .picker button > span {
+  .opt.sel {
+    background: var(--seg-on);
+  }
+  .opt:disabled {
+    cursor: default;
+    opacity: 0.72;
+  }
+  .ck {
+    color: var(--acc);
+    font: 12px var(--mono);
+  }
+  .opt > span:nth-child(2) {
     min-width: 0;
-    white-space: nowrap;
+  }
+  .nm {
+    font: 12.5px var(--mono);
+    display: block;
     overflow: hidden;
     text-overflow: ellipsis;
+    white-space: nowrap;
   }
-  .picker i {
-    width: 12px;
-    height: 12px;
-    border-radius: 50%;
-    border: 1.5px solid var(--dim);
-    display: inline-block;
+  .sub {
+    display: block;
+    font: 12px var(--sans);
+    color: var(--ink2);
+    margin-top: 1px;
   }
-  .picker button.on i {
-    border-color: var(--acc);
-    background: var(--acc);
-    box-shadow: inset 0 0 0 2px var(--s3);
-  }
-  .forge i {
-    border-radius: 3px;
-  }
-  .picker small,
-  small {
+  .mt {
     font: 11px var(--mono);
     color: var(--dim);
   }
-  small.crit {
-    color: var(--crit);
-  }
-  .picker button.more {
+  .more {
     display: block;
-    color: var(--acc);
-    text-align: center;
-  }
-  .lnk {
+    width: 100%;
+    padding: 6px 8px;
     background: none;
     border: 0;
-    padding: 0;
-    font: 12.5px var(--sans);
     color: var(--acc);
+    font: 12.5px var(--sans);
     cursor: pointer;
+    text-align: left;
   }
-  input {
-    background: var(--s1);
-    border: 0;
-    border-radius: 4px;
-    color: var(--ink);
-    padding: 8px 10px;
-    font: 13.5px var(--sans);
-    width: 100%;
-    box-sizing: border-box;
-  }
-  input.search {
-    margin-bottom: 4px;
-  }
-  .chosen {
-    display: flex;
-    gap: 10px;
-    align-items: baseline;
-    background: var(--s1);
-    border-radius: 4px;
-    padding: 8px 10px;
-    font: 13.5px var(--sans);
-    color: var(--ink);
-  }
-  .upload {
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
+  .note {
+    margin: 0;
+    padding: 6px 8px;
+    font: 12px var(--sans);
     color: var(--dim);
+  }
+  .note.crit {
+    color: var(--crit);
+  }
+  .ft {
+    border-top: 1px solid var(--rule);
+    margin-top: 6px;
+    padding: 8px 8px 4px;
+    font-size: 12px;
+    color: var(--ink2);
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  .ft .lnk {
     font-size: 12px;
   }
-  .chosen span {
-    flex: 1;
-    min-width: 0;
+  .ft .dim {
+    color: var(--dim);
+  }
+  .ft .ic {
+    font-family: var(--mono);
+    color: var(--dim);
+  }
+  .upload {
+    cursor: pointer;
+  }
+  .upload input {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
     overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+  }
+  :global(:root[data-theme='light']) .opt:hover {
+    background: var(--s2);
+  }
+  @media (prefers-color-scheme: light) {
+    :global(:root:not([data-theme='dark'])) .opt:hover {
+      background: var(--s2);
+    }
   }
 </style>

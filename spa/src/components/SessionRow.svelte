@@ -4,9 +4,10 @@
   import { humanizeError } from '../lib/errors'
   import { externalAgent, formatAge, formatBudget, formatDuration } from '../lib/format'
   import { nameOf } from '../lib/names'
-  import { chipLabel, nodeById } from '../lib/nodes'
+  import { nodeById, nodeLabel } from '../lib/nodes'
   import { store } from '../lib/store.svelte'
-  import { sessionTone } from '../lib/tone'
+  import { meterShare, sessionIcon, sessionTone } from '../lib/tone'
+  import { ICON } from '../lib/icons'
   import type { Session } from '../lib/types'
 
   let {
@@ -71,198 +72,154 @@
     session.state === 'closed' || session.state === 'failed' || session.state === 'killed_budget',
   )
   const when = $derived(new Date(session.updated_ms).toLocaleString())
+  const used = $derived(spent(session))
+  const share = $derived(external ? null : meterShare(used, session.budget_tokens))
+  const icon = $derived(sessionIcon(session))
+  const runner = $derived(nodeLabel(store.nodes, session.node_id))
 </script>
 
-<div class="line">
-<a class="row {tone}" class:stale href="/sessions/{session.id}">
-  <span class="bar"></span>
-  <span class="chip" class:self={owner?.is_self} class:off={stale}>{chipLabel(store.nodes, session.node_id)}</span>
-  {#if ended}
-    <span class="mono age" title="ended {when}">ran {formatDuration(session.updated_ms - session.created_ms)}</span>
-  {:else}
-    <!-- Time since it started: the last update moves with every refetch and
-         every event, which reads as a timer restarting. -->
-    <span class="mono age" title="started {new Date(session.created_ms).toLocaleString()} · last update {when}"
-      >{formatAge(session.created_ms, clock.now)}</span
-    >
-  {/if}
-  <span class="t">
-    <em>{kind}</em>
-    {session.branch}
-    <span class="nm" title={session.id}>{nameOf('session', session.id)}</span>
-    <small
-      >{stale && owner?.last_seen_ms ? `last seen ${formatAge(owner.last_seen_ms, clock.now)} · ` : ''}{external
-        ? ['your own harness', externalAgent(session.harness_session_id, session.harness_agent), session.channel].filter(Boolean).join(' · ')
-        : `${repo} · ${session.phase} · ${session.model.split('/').at(-1)} · ${session.channel}`}{failure
-        ? ` · ${failure}`
-        : ''}</small
-    >
+<!-- The row is the transcript's gutter: age | icon | what it is | spend.
+     The archive control sits on the same surface, after the link. -->
+<div class="line qrow {tone}" class:stale>
+  <a class="row" href="/sessions/{session.id}">
+    {#if ended}
+      <span class="age" title="ended {when}">ran {formatDuration(session.updated_ms - session.created_ms)}</span>
+    {:else}
+      <!-- Time since it started: the last update moves with every refetch and
+           every event, which reads as a timer restarting. -->
+      <span class="age" title="started {new Date(session.created_ms).toLocaleString()} · last update {when}"
+        >{formatAge(session.created_ms, clock.now)}</span
+      >
+    {/if}
+    <span class="gi" aria-hidden="true">{icon}</span>
+    <span class="body">
+      <span class="ti"><em>{kind}</em><span class="br">{session.branch}</span><span class="sid" title={session.id}>{nameOf('session', session.id)}</span></span>
+      <span class="qmeta">
+        {#if stale && owner?.last_seen_ms}<span>last seen {formatAge(owner.last_seen_ms, clock.now)}</span>{/if}
+        {#if external}
+          <span>your own harness</span>
+          {#if externalAgent(session.harness_session_id, session.harness_agent)}<span><span class="i">{ICON.subagent}</span>{externalAgent(session.harness_session_id, session.harness_agent)}</span>{/if}
+          <span><span class="i">{ICON.node_tool}</span>{session.channel}</span>
+        {:else}
+          <span><span class="i">{ICON.repo}</span>{repo}</span>
+          <span><span class="i">{ICON.thought_or_model}</span>{session.model.split('/').at(-1)}</span>
+          <span><span class="i">{session.phase === 'plan' ? ICON.plan_update : ICON.execute}</span>{session.phase}</span>
+          <span><span class="i">{ICON.node_tool}</span>{session.channel}</span>
+        {/if}
+        <span><span class="i">{ICON.runner}</span>{runner}</span>
+        {#if failure}<span class="fail">{failure}</span>{/if}
+      </span>
+    </span>
+  </a>
+  <span class="side">
+    {#if !external}
+      {#if share !== null}<span class="meter" aria-hidden="true"><i style="width: {share}%"></i></span>{/if}
+      <span>{formatBudget(used, session.budget_tokens)}</span>
+    {/if}
+    {#if onarchive && !legacy}
+      <button
+        class="arch"
+        type="button"
+        title={session.archived_ms ? 'Put this session back on the home' : 'Put this session away'}
+        onclick={() => onarchive(session)}>{session.archived_ms ? 'unarchive' : 'archive'}</button
+      >
+    {/if}
   </span>
-  <span class="mono">{external ? '' : formatBudget(spent(session), session.budget_tokens)}</span>
-</a>
-{#if onarchive && !legacy}
-  <button
-    class="arch"
-    type="button"
-    title={session.archived_ms ? 'Put this session back on the home' : 'Put this session away'}
-    onclick={() => onarchive(session)}>{session.archived_ms ? 'unarchive' : 'archive'}</button
-  >
-{:else}
-  <!-- Rows with and without the button sit in one list; the gap keeps their
-       columns where the archived rows' are. -->
-  <span class="arch gap" aria-hidden="true"></span>
-{/if}
 </div>
 
 <style>
+  /* The link covers the gutter and the title; the spend and the archive
+     button are the row's last column. */
   .line {
-    display: flex;
-    align-items: stretch;
-    gap: 4px;
-    min-width: 0;
-  }
-  .line > a {
-    flex: 1;
-    min-width: 0;
-  }
-  .arch {
-    flex: none;
-    width: 84px;
-    background: var(--s1);
-    border: 0;
-    border-radius: 4px;
-    color: var(--dim);
-    font: 12.5px var(--sans);
-    padding: 0 12px;
-    cursor: pointer;
-  }
-  .arch.gap {
-    background: none;
-    cursor: default;
-  }
-  button.arch:hover {
-    color: var(--ink);
-    background: var(--s2);
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding: 0;
   }
   .row {
     display: grid;
-    grid-template-columns: 3px 84px 68px minmax(0, 1fr) 84px;
-    gap: 0 14px;
-    align-items: center;
-    background: var(--s1);
-    border-radius: 4px;
-    padding: 10px 14px 10px 0;
-    overflow: hidden;
-    text-decoration: none;
+    grid-template-columns: 52px 22px minmax(0, 1fr);
+    column-gap: 10px;
+    align-items: start;
+    padding: 10px 0 10px 14px;
     color: inherit;
-  }
-  .bar {
-    align-self: stretch;
-    border-radius: 2px 0 0 2px;
-  }
-  .row.wait .bar {
-    background: var(--wait);
-  }
-  .row.crit .bar {
-    background: var(--crit);
-  }
-  .row.run .bar {
-    background: var(--acc);
-  }
-  .row.ok .bar {
-    background: var(--ok);
-  }
-  .row.dim .bar {
-    background: var(--dim);
-  }
-  .row.wait {
-    background: linear-gradient(90deg, var(--wash-wait), var(--s1) 42%);
-  }
-  .row.crit {
-    background: linear-gradient(90deg, var(--wash-crit), var(--s1) 42%);
-  }
-  .row.run {
-    background: linear-gradient(90deg, var(--wash-run), var(--s1) 42%);
-  }
-  .row.ok {
-    background: linear-gradient(90deg, var(--wash-ok), var(--s1) 42%);
-  }
-  .row.dim {
-    background: linear-gradient(90deg, var(--wash-dim), var(--s1) 42%);
-  }
-  .t {
-    font-weight: 500;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    text-decoration: none;
     min-width: 0;
   }
-  .t em {
-    font-style: normal;
-    font-weight: 400;
-    color: var(--ink2);
+  .row:hover .br {
+    text-decoration: underline;
+    text-underline-offset: 2px;
   }
-  .row.wait .t em {
-    color: var(--wait);
-  }
-  .row.crit .t em {
-    color: var(--crit);
-  }
-  .row.run .t em {
-    color: var(--acc);
-  }
-  .row.ok .t em {
-    color: var(--ok);
-  }
-  .t small {
-    display: block;
+  .row > .age {
     font: 12px var(--mono);
     color: var(--dim);
+    padding-top: 2px;
     white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    margin-top: 2px;
+  }
+  .row > .gi {
+    font: 14px/20px var(--mono);
+    text-align: center;
+  }
+  .wait .gi,
+  .wait .ti em {
+    color: var(--wait);
+  }
+  .run .gi,
+  .run .ti em {
+    color: var(--acc);
+  }
+  .ok .gi,
+  .ok .ti em {
+    color: var(--ok);
+  }
+  .crit .gi,
+  .crit .ti em,
+  .fail {
+    color: var(--crit);
+  }
+  .dim .gi {
+    color: var(--dim);
+  }
+  .body {
+    min-width: 0;
+    display: block;
+  }
+  .ti {
+    display: block;
+  }
+  .side {
+    padding: 0 14px 0 10px;
+  }
+  .arch {
+    background: none;
+    border: 0;
+    color: var(--ink2);
+    font: 13px var(--sans);
+    padding: 6px 4px 6px 10px;
+    cursor: pointer;
+  }
+  .arch:hover {
+    color: var(--ink);
   }
   /* The owner has not been heard from: the row keeps its place but dims. */
-  .row.stale .bar {
-    background: var(--dim);
+  .line.stale {
+    box-shadow: inset 3px 0 0 var(--dim);
+    background: var(--s1);
   }
-  .row.stale .t em {
+  .line.stale .gi,
+  .line.stale .ti em {
     color: var(--dim);
   }
-  /* A phone gives the title the width: the owner chip takes only what its
-     name needs, the title wraps rather than cut the branch to "feat/…", and
-     a row with no button keeps no room for one. */
   @media (max-width: 700px) {
+    .line {
+      grid-template-columns: minmax(0, 1fr);
+    }
     .row {
-      grid-template-columns: 3px auto minmax(0, 1fr);
-      gap: 0 10px;
+      grid-template-columns: 40px 18px minmax(0, 1fr);
+      padding: 10px 10px 0;
     }
-    .chip {
-      max-width: 9ch;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
+    .side {
+      grid-column: 1;
+      padding: 6px 10px 10px 78px;
+      margin-top: 0;
     }
-    .t {
-      white-space: normal;
-      overflow-wrap: anywhere;
-    }
-    .arch.gap {
-      display: none;
-    }
-    .age,
-    .row > .mono:last-child {
-      display: none;
-    }
-    .arch {
-      width: 64px;
-      padding: 0;
-    }
-  }
-  .nm {
-    font: 11.5px var(--mono);
-    color: var(--dim);
-    margin-left: 6px;
   }
 </style>
