@@ -249,6 +249,8 @@ async fn a_session_at_its_snapshots_commit_skips_prepare_and_another_prepares_on
         session_egress: Vec::new(),
         cache_volume: tracon::config::resource_name("cache-base-app"),
         repo: None,
+
+        no_checks: None,
     };
     let store = tracon::store::Store::open_in_memory().unwrap();
     let began = Instant::now();

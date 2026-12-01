@@ -1128,7 +1128,7 @@
           onclick={() => expand('checks')}>{checkStatus.label}</button
         >
       {:else}
-        <span class="dim">{checkStatus.label}</span>
+        <span class="dim" title={checkStatus.why}>{checkStatus.label}</span>
       {/if}
     </span>
     {#if reviewerItem}
@@ -1200,6 +1200,9 @@
       <span class="item dim">submitted by {review.lane ?? 'an external agent'}</span>
     {/if}
   </div>
+  {#if checkStatus.why}
+    <div class="note dim" aria-label="Why no checks ran">{checkStatus.why}</div>
+  {/if}
   {#if reviewerRefusal}
     <div class="note">{reviewerRefusal}</div>
   {/if}

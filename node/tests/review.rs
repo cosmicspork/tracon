@@ -232,6 +232,11 @@ async fn fixture_on(
         .into_owned();
 
     let store = Arc::new(Store::open_in_memory().unwrap());
+    // The workspace was imported from the clone, as a session's is from the
+    // repository it starts on.
+    store
+        .record_workspace_origin(&workspace_id, Some(&dir.join("wt").to_string_lossy()))
+        .unwrap();
     store
         .put_node(&{
             let mut r = support::rows::node_row("n1", "t");
@@ -265,9 +270,15 @@ async fn fixture_on(
     let mut cfg = Config::default();
     cfg.publish.gh = bin.join("gh").to_string_lossy().into_owned();
     cfg.publish.git = bin.join("git-remote-stub").to_string_lossy().into_owned();
-    // Checks run through the local runner in the worktree itself; the
-    // default `just check` is not what a test fixture has.
-    cfg.supervision.checks = vec!["test -f a.txt".into()];
+    // Required checks come only from a repository's `[[repo]]` entry: the
+    // fixture's workspace traces back to its clone (`workspace_origin`,
+    // below), which names one. Checks run through the local runner in the
+    // worktree itself. A test changes them through `c.repo[0].checks`.
+    cfg.repo = vec![tracon::config::Repo {
+        path: dir.join("wt"),
+        checks: Some(vec!["test -f a.txt".into()]),
+        ..Default::default()
+    }];
     // These tests hold publication to the exact reviewed commit; squashing
     // it into one commit of the same tree has tests of its own.
     cfg.publish.commits = tracon::config::Commits::Keep;
@@ -1387,10 +1398,10 @@ async fn operator_required_checks_refuse_submission_and_record_each_outcome() {
     // a second command that only passes once the agent has done more work
     // stands in for that policy gate.
     let f = fixture_with(test_name!(), WITH_GH, |c| {
-        c.supervision.checks = vec![
+        c.repo[0].checks = Some(vec![
             "test -f a.txt".into(),
             "test -f .tracon/allowed || (echo boom >&2; exit 3)".into(),
-        ];
+        ]);
     })
     .await;
     let v = f.tool("s1", "submit_review", f.submit_args()).await;
@@ -1493,7 +1504,7 @@ async fn a_placeholder_branch_renamed_by_submit_is_the_sessions_branch_from_then
 async fn a_check_the_image_has_no_tool_for_is_not_the_agents_failure() {
     state::isolate();
     let f = fixture_with(test_name!(), WITH_GH, |c| {
-        c.supervision.checks = vec!["tracon-no-such-tool --check".into()];
+        c.repo[0].checks = Some(vec!["tracon-no-such-tool --check".into()]);
     })
     .await;
     let v = f.tool("s1", "submit_review", f.submit_args()).await;
@@ -1544,11 +1555,11 @@ async fn a_check_the_image_has_no_tool_for_is_not_the_agents_failure() {
 async fn a_failed_check_says_what_failed_ahead_of_its_tail() {
     state::isolate();
     let f = fixture_with(test_name!(), WITH_GH, |c| {
-        c.supervision.checks = vec![r#"echo 'test limiter::refills_to_capacity ... FAILED'
+        c.repo[0].checks = Some(vec![r#"echo 'test limiter::refills_to_capacity ... FAILED'
 echo 'test result: FAILED. 9 passed; 1 failed' >&2
 i=0; while [ $i -lt 300 ]; do echo "   Compiling crate-$i v1.0.0"; i=$((i+1)); done
 exit 101"#
-            .into()];
+            .into()]);
     })
     .await;
     let v = f.tool("s1", "submit_review", f.submit_args()).await;
@@ -1660,11 +1671,10 @@ async fn a_failed_preparation_is_reported_as_itself_and_runs_no_check() {
     );
 }
 
-/// A repository's `[[repo]]` entry replaces the node-wide checks for work
-/// that came from it, and its `prepare` commands run first on the very copy
-/// the check then sees. The node-wide check here can only fail, and the
-/// repository's check passes only if preparation ran before it in the same
-/// directory — so a review opening proves both.
+/// A repository's `[[repo]]` entry names the checks for work that came from
+/// it, and its `prepare` commands run first on the very copy the check then
+/// sees. The repository's check passes only if preparation ran before it in
+/// the same directory, so a review opening proves both.
 ///
 /// The session is on a workspace, as every resumed session is, so this also
 /// proves the entry is found through the session that first imported it.
@@ -1672,7 +1682,6 @@ async fn a_failed_preparation_is_reported_as_itself_and_runs_no_check() {
 async fn a_repo_entry_names_its_own_checks_and_prepares_before_them() {
     state::isolate();
     let f = fixture_with(test_name!(), WITH_GH, |c| {
-        c.supervision.checks = vec!["false".into()];
         c.repo = vec![tracon::config::Repo {
             path: "owner/prepared-app".into(),
             checks: Some(vec!["test -f fetched.txt".into()]),
@@ -1711,7 +1720,7 @@ async fn a_repo_entry_names_its_own_checks_and_prepares_before_them() {
     assert_eq!(
         started.payload["commands"],
         json!(["test -f fetched.txt"]),
-        "the repository's checks, never the node-wide list"
+        "the repository's checks"
     );
     let results: Vec<_> = events.iter().filter(|e| e.kind == "check_result").collect();
     assert_eq!(results.len(), 1);
@@ -1755,7 +1764,7 @@ async fn a_worktree_mutated_after_capture_is_not_what_the_checks_ran_on() {
     // The check prints the file it read, so what it saw is recoverable from
     // the evidence rather than inferred from an exit code.
     let f = fixture_with(test_name!(), WITH_GH, |c| {
-        c.supervision.checks = vec!["cat marker.txt".into()];
+        c.repo[0].checks = Some(vec!["cat marker.txt".into()]);
     })
     .await;
     let wt = std::path::Path::new(&f.worktree);
@@ -1833,7 +1842,9 @@ async fn a_worktree_mutated_after_capture_is_not_what_the_checks_ran_on() {
 async fn an_agent_cannot_weaken_the_operators_required_checks() {
     state::isolate();
     let f = fixture_with(test_name!(), WITH_GH, |c| {
-        c.supervision.checks = vec!["test -f .tracon/allowed || (echo boom >&2; exit 3)".into()];
+        c.repo[0].checks = Some(vec![
+            "test -f .tracon/allowed || (echo boom >&2; exit 3)".into()
+        ]);
         c.supervision.timeout_secs = 600;
     })
     .await;
@@ -1904,7 +1915,10 @@ async fn an_agent_cannot_weaken_the_operators_required_checks() {
 async fn check_run_evidence_returns_the_configured_command() {
     state::isolate();
     let f = fixture_with(test_name!(), WITH_GH, |c| {
-        c.supervision.checks = vec!["sh -c 'test -f a.txt'".into(), "sh -c 'exit 0'".into()];
+        c.repo[0].checks = Some(vec![
+            "sh -c 'test -f a.txt'".into(),
+            "sh -c 'exit 0'".into(),
+        ]);
     })
     .await;
     let v = f.tool("s1", "submit_review", f.submit_args()).await;
@@ -2229,6 +2243,7 @@ async fn a_reviewer_starts_in_the_image_of_the_repository_under_review() {
         c.repo = vec![tracon::config::Repo {
             path: "owner/reviewed-app".into(),
             build: vec!["apt-get install -y jq".into()],
+            checks: Some(vec!["test -f a.txt".into()]),
             ..Default::default()
         }];
     })
@@ -2302,6 +2317,7 @@ async fn an_external_submission_gets_the_repositorys_checks_run_on_its_candidate
         c.external.check_submissions = true;
     })
     .await;
+    with_repo_entry(&f, &["test -f a.txt"]);
     bind_review_model_for_external(&f);
     let mut args = f.submit_args();
     args["branch"] = json!("feat/x");
@@ -2366,6 +2382,7 @@ async fn an_external_submission_of_a_commit_a_session_captured_first_gets_its_ch
         c.external.check_submissions = true;
     })
     .await;
+    with_repo_entry(&f, &["test -f a.txt"]);
     let v = f.tool("s1", "submit_review", f.submit_args()).await;
     assert!(v["error"].is_null(), "{v}");
     let head = f
@@ -2427,9 +2444,9 @@ async fn a_node_that_checks_external_submissions_reviews_them_unless_told_not_to
     let f = fixture_with(test_name!(), WITH_GH, |c| {
         c.external.repo_roots = vec![Config::state_dir()];
         c.external.check_submissions = true;
-        c.supervision.checks = vec![SLOW_CHECK.into()];
     })
     .await;
+    with_repo_entry(&f, &[SLOW_CHECK]);
     // A model, and no trigger at all.
     bind_review_model(&f);
     let v = submit_externally(&f, json!({})).await;
@@ -2491,6 +2508,7 @@ async fn an_explicit_manual_trigger_holds_even_when_the_node_checks_external_sub
         c.external.check_submissions = true;
     })
     .await;
+    with_repo_entry(&f, &["test -f a.txt"]);
     bind_review(
         &f,
         json!({"model": "m/reviewer", "trigger": {"external": "manual"}}),
@@ -2558,6 +2576,7 @@ async fn check_run_and_check_submissions_each_do_only_their_own_part() {
     for (check_run, check_submissions, tweak) in tweaks {
         let name = format!("{}-{check_run}-{check_submissions}", test_name!());
         let f = fixture_with(&name, WITH_GH, tweak).await;
+        with_repo_entry(&f, &["test -f a.txt"]);
         let offered = f
             .tools
             .list_for("work", "n1", tracon::mcp::Audience::External)
@@ -2690,15 +2709,24 @@ async fn a_reviewer_on_an_unchecked_submission_with_no_repo_entry_says_why_none_
             .expect("the card says why no checks ran"),
     )
     .unwrap();
-    assert_eq!(checks[0]["outcome"], "could_not_run", "{checks}");
+    assert_eq!(checks[0]["outcome"], "none", "{checks}");
     assert!(
         checks[0]["tail"]
             .as_str()
             .unwrap_or_default()
-            .contains("no [[repo]] entry"),
+            .contains("has no [[repo]] entry"),
         "{checks}"
     );
     assert!(node_runs(&f, &head).is_empty());
+    // `review_status` says the same (#1236).
+    let external = tracon::mcp::CallContext::external(None, "work", "n1");
+    let s = external_status(&f, &external, &id, 0).await;
+    assert_eq!(s["checks"]["state"], "none", "{s}");
+    let why = s["checks"]["why"].as_str().unwrap_or_default();
+    assert!(
+        why.starts_with("No checks: ") && why.ends_with(" has no [[repo]] entry"),
+        "{s}"
+    );
 }
 
 /// A submission from the harness the operator runs: `f`'s branch and
@@ -2780,9 +2808,9 @@ async fn a_resubmission_while_checks_run_starts_its_reviewer_on_its_own_checks()
     let f = fixture_with(test_name!(), WITH_GH, |c| {
         c.external.repo_roots = vec![Config::state_dir()];
         c.external.check_submissions = true;
-        c.supervision.checks = vec![SLOW_CHECK.into()];
     })
     .await;
+    with_repo_entry(&f, &[SLOW_CHECK]);
     bind_review_model_for_external(&f);
     let v = submit_externally(&f, json!({})).await;
     let id = v["review_id"]
@@ -2854,9 +2882,9 @@ async fn a_resubmission_of_the_commit_being_checked_runs_its_checks_once() {
     let f = fixture_with(test_name!(), WITH_GH, |c| {
         c.external.repo_roots = vec![Config::state_dir()];
         c.external.check_submissions = true;
-        c.supervision.checks = vec![SLOW_CHECK.into()];
     })
     .await;
+    with_repo_entry(&f, &[SLOW_CHECK]);
     bind_review_model_for_external(&f);
     let v = submit_externally(&f, json!({})).await;
     let id = v["review_id"]
@@ -2902,9 +2930,9 @@ async fn an_external_caller_is_shown_the_nodes_checks_and_their_failure_once() {
     let f = fixture_with(test_name!(), WITH_GH, |c| {
         c.external.repo_roots = vec![Config::state_dir()];
         c.external.check_submissions = true;
-        c.supervision.checks = vec![FAILING_CHECK.into()];
     })
     .await;
+    with_repo_entry(&f, &[FAILING_CHECK]);
     let v = submit_externally(&f, json!({})).await;
     let id = v["review_id"]
         .as_str()
@@ -3197,9 +3225,9 @@ async fn a_commit_submitted_again_after_another_gets_its_checks_and_its_reviewer
     let f = fixture_with(test_name!(), WITH_GH, |c| {
         c.external.repo_roots = vec![Config::state_dir()];
         c.external.check_submissions = true;
-        c.supervision.checks = vec![SLOW_CHECK.into()];
     })
     .await;
+    with_repo_entry(&f, &[SLOW_CHECK]);
     bind_review_model_for_external(&f);
     let worktree = std::path::Path::new(&f.worktree);
     let v = submit_externally(&f, json!({})).await;
@@ -3337,9 +3365,9 @@ async fn a_failed_check_behind_an_external_submission_shows_on_its_card() {
     let f = fixture_with(test_name!(), WITH_GH, |c| {
         c.external.repo_roots = vec![Config::state_dir()];
         c.external.check_submissions = true;
-        c.supervision.checks = vec!["echo it broke; exit 3".into()];
     })
     .await;
+    with_repo_entry(&f, &["echo it broke; exit 3"]);
     let v = submit_externally(&f, json!({})).await;
     let id = v["review_id"]
         .as_str()
@@ -3365,11 +3393,13 @@ async fn a_failed_check_behind_an_external_submission_shows_on_its_card() {
 /// anything.
 fn with_repo_entry(f: &Fixture, checks: &[&str]) {
     let path = std::fs::canonicalize(&f.worktree).unwrap();
-    f.manager.cfg().live_repo.set(vec![tracon::config::Repo {
+    let mut repos = (*f.manager.cfg().repos()).clone();
+    repos.push(tracon::config::Repo {
         path,
         checks: Some(checks.iter().map(|c| c.to_string()).collect()),
         ..Default::default()
-    }]);
+    });
+    f.manager.cfg().live_repo.set(repos);
 }
 
 async fn check_run(f: &Fixture, args: Value) -> Result<Value, String> {
@@ -3454,6 +3484,29 @@ async fn check_run_runs_one_command_on_the_commit() {
     assert_eq!(v["passed"], false, "{v}");
     assert_eq!(v["results"][0]["outcome"], "failed", "{v}");
     assert_eq!(v["results"][0]["exit"], 4, "{v}");
+}
+
+/// #1236: a repository whose entry names no checks has nothing for
+/// `check_run` to run by default: refused, pointing to `command`, never the
+/// node-wide `just check` it once fell back on. `command` still runs.
+#[tokio::test]
+async fn check_run_refuses_a_repository_with_no_configured_checks() {
+    state::isolate();
+    let f = fixture_with(test_name!(), WITH_GH, |c| {
+        c.external.repo_roots = vec![Config::state_dir()];
+        c.external.check_run = true;
+    })
+    .await;
+    let path = std::fs::canonicalize(&f.worktree).unwrap();
+    f.manager.cfg().live_repo.set(vec![tracon::config::Repo {
+        path,
+        ..Default::default()
+    }]);
+    let refused = check_run(&f, json!({})).await.unwrap_err();
+    assert!(refused.contains("has no checks configured"), "{refused}");
+    assert!(refused.contains("`command`"), "{refused}");
+    let v = check_run(&f, json!({ "command": "true" })).await.unwrap();
+    assert_eq!(v["passed"], true, "{v}");
 }
 
 /// A repository the operator has not described has no image or checks to
@@ -5563,7 +5616,7 @@ async fn stopping_a_session_mid_check_cancels_the_run_and_kills_its_process_grou
         // running, reparented and alive; killing the group takes it too.
         // Written relative to the check's own workdir, which is the scratch
         // copy of the candidate the runner mounts at /work.
-        c.supervision.checks = vec!["sleep 30 & echo $! > child.pid; wait".into()];
+        c.repo[0].checks = Some(vec!["sleep 30 & echo $! > child.pid; wait".into()]);
     })
     .await;
     let f = Arc::new(f);
@@ -5716,7 +5769,7 @@ fn head_candidate(f: &Fixture) -> String {
 async fn a_slow_check_returns_checking_and_review_status_sees_it_pass() {
     state::isolate();
     let f = fixture_with(test_name!(), WITH_GH, |c| {
-        c.supervision.checks = vec!["sleep 3 && test -f a.txt".into()];
+        c.repo[0].checks = Some(vec!["sleep 3 && test -f a.txt".into()]);
     })
     .await;
     let started = std::time::Instant::now();
@@ -5776,8 +5829,9 @@ async fn a_slow_check_returns_checking_and_review_status_sees_it_pass() {
 async fn a_slow_check_that_fails_is_reported_by_review_status() {
     state::isolate();
     let f = fixture_with(test_name!(), WITH_GH, |c| {
-        c.supervision.checks =
-            vec!["sleep 2; test -f .tracon/allowed || (echo boom >&2; exit 3)".into()];
+        c.repo[0].checks = Some(vec![
+            "sleep 2; test -f .tracon/allowed || (echo boom >&2; exit 3)".into(),
+        ]);
     })
     .await;
     let v = f.tool("s1", "submit_review", submit_waiting(&f, 0)).await;
@@ -5823,7 +5877,7 @@ async fn an_abandoned_submission_does_not_take_its_checks_with_it() {
     state::isolate();
     let f = Arc::new(
         fixture_with(test_name!(), WITH_GH, |c| {
-            c.supervision.checks = vec!["sleep 3 && test -f a.txt".into()];
+            c.repo[0].checks = Some(vec!["sleep 3 && test -f a.txt".into()]);
         })
         .await,
     );
@@ -5874,7 +5928,7 @@ async fn an_abandoned_submission_does_not_take_its_checks_with_it() {
 async fn a_retried_submission_attaches_to_the_running_checks() {
     state::isolate();
     let f = fixture_with(test_name!(), WITH_GH, |c| {
-        c.supervision.checks = vec!["sleep 3 && test -f a.txt".into()];
+        c.repo[0].checks = Some(vec!["sleep 3 && test -f a.txt".into()]);
     })
     .await;
     let first = f.tool("s1", "submit_review", submit_waiting(&f, 0)).await;
@@ -6230,7 +6284,7 @@ async fn checks_queued_for_room_run_one_after_another() {
     state::isolate();
     let backend = ShortOfRoom::new(&["evicted"]);
     let f = short_fixture(test_name!(), backend.clone(), |c| {
-        c.supervision.checks = vec!["sleep 1 && test -f a.txt".into()];
+        c.repo[0].checks = Some(vec!["sleep 1 && test -f a.txt".into()]);
     })
     .await;
     let first = f.tool("s1", "submit_review", submit_waiting(&f, 0)).await;
@@ -6284,7 +6338,7 @@ async fn a_refusal_not_about_room_still_rejects() {
 async fn a_submission_without_required_checks_is_answered_at_once() {
     state::isolate();
     let f = fixture_with(test_name!(), WITH_GH, |c| {
-        c.supervision.checks = Vec::new();
+        c.repo[0].checks = Some(Vec::new());
     })
     .await;
     let v = f.tool("s1", "submit_review", submit_waiting(&f, 0)).await;
@@ -6292,6 +6346,54 @@ async fn a_submission_without_required_checks_is_answered_at_once() {
     let id = v["review_id"].as_str().unwrap();
     assert!(f.store.get_review(id).unwrap().is_some());
     assert_eq!(session_state(&f), "running");
+    // The review says why none ran (#1236).
+    let why = tracon::mcp::review::no_checks_reason(
+        f.store
+            .get_review(id)
+            .unwrap()
+            .unwrap()
+            .checks_json
+            .as_deref(),
+    )
+    .expect("the review records why it has no checks");
+    assert!(why.ends_with("'s [[repo]] entry names none"), "{why}");
+}
+
+/// #1236: a repository with no `[[repo]]` entry runs no checks, not a
+/// node-wide `just check`, and its review says so; so does an entry with no
+/// `checks` key.
+#[tokio::test]
+async fn a_repository_with_no_configured_checks_runs_none_and_its_review_says_why() {
+    state::isolate();
+    for (tweak, says) in [
+        (
+            (|c: &mut Config| c.repo.clear()) as fn(&mut Config),
+            " has no [[repo]] entry",
+        ),
+        (
+            (|c: &mut Config| c.repo[0].checks = None) as fn(&mut Config),
+            "'s [[repo]] entry names none",
+        ),
+    ] {
+        let f = fixture_with(&format!("{}-{}", test_name!(), says.len()), WITH_GH, tweak).await;
+        let v = f.tool("s1", "submit_review", submit_waiting(&f, 0)).await;
+        assert_eq!(v["state"], "new", "{v}");
+        let review = f
+            .store
+            .get_review(v["review_id"].as_str().unwrap())
+            .unwrap()
+            .unwrap();
+        let candidate = tracon::store::candidate_id(&review.head_sha, "work");
+        assert!(f
+            .store
+            .check_runs_for_candidate(&candidate)
+            .unwrap()
+            .is_empty());
+        let why = tracon::mcp::review::no_checks_reason(review.checks_json.as_deref())
+            .expect("the review records why it has no checks");
+        assert!(why.starts_with("No checks: "), "{why}");
+        assert!(why.ends_with(says), "{why}");
+    }
 }
 
 /// What a submission abandoned before this node ran its checks on its own

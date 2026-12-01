@@ -644,7 +644,7 @@ mod tests {
         cfg.set_boot_text(boot);
         let mut previous = None;
         // A live edit the node has not taken in yet is not kept.
-        let live = "node_name = \"n\"\n[supervision]\nchecks = [\"just check\"]\n";
+        let live = "node_name = \"n\"\n[supervision]\ntimeout_secs = 120\n";
         write(&p.config, live);
         keep_current(&p, &cfg, &mut previous);
         keep_current(&p, &cfg, &mut previous);

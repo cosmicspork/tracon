@@ -17,7 +17,7 @@ use axum::http::StatusCode;
 use serde_json::Value;
 
 use tracon::broker::Credential;
-use tracon::config::{Config, Repo, Supervision};
+use tracon::config::{Config, Repo};
 
 const PINNED: &str = "img@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
@@ -81,14 +81,7 @@ async fn each_path_asks_only_for_what_it_needs() {
     let repo = "github.com/readiness-paths/repo".to_string();
 
     // No checks, and no credential at all.
-    let h = harness_with(Config {
-        supervision: Supervision {
-            checks: Vec::new(),
-            ..Supervision::default()
-        },
-        ..Config::default()
-    })
-    .await;
+    let h = harness_with(Config::default()).await;
     ready_node(&h).await;
     let v = readiness(&h, &repo).await;
     assert_eq!(v["investigate"]["ready"], true, "{v}");

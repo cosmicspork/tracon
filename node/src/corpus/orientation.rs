@@ -956,7 +956,13 @@ fn push_evidence(
         } else {
             ""
         };
-        let none = if review.checks_configured {
+        // Why the repository has none, as the node recorded it then.
+        let recorded = (r.head_sha == head)
+            .then_some(r.checks_json.as_deref())
+            .and_then(crate::mcp::review::no_checks_reason);
+        let none = if let Some(why) = recorded {
+            format!("{why}, so the node ran none on this candidate{who}, and nothing was shown. Run its tests yourself")
+        } else if review.checks_configured {
             format!(
                 "No checks ran for this candidate{who} and nothing was shown. Run the \
                  repository's checks yourself"

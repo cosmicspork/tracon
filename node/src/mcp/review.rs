@@ -977,6 +977,7 @@ async fn submit(
             prepared: None,
             no_room: None,
             elsewhere: None,
+            no_checks: None,
         };
         let recorded = submission.record(store, manager, ctx, checks).await?;
         return publish_if_granted(manager, ctx, recorded).await;
@@ -1308,8 +1309,7 @@ impl Submission {
         } else {
             Source::Session
         };
-        let checks_json = (!external)
-            .then(|| serde_json::to_string(&checks.results).unwrap_or_else(|_| "[]".into()));
+        let checks_json = (!external).then(|| checks_record(&checks));
 
         // Requirements shown on the review screen are what this revision was
         // actually checked against, read once here and pinned to the revision —
@@ -2399,9 +2399,7 @@ async fn check_kept_candidate(
             },
         );
     }
-    serde_json::to_string(&report.results)
-        .map(Some)
-        .map_err(|error| error.to_string())
+    Ok(Some(checks_record(&report)))
 }
 
 /// Checks the node runs for no session, for a harness the operator runs:
@@ -2525,13 +2523,15 @@ fn unrun_checks(why: &str) -> String {
 }
 
 /// The one-entry checks record that says why no check ran on a candidate
-/// the node had none to run for: `could_not_run`, with `why` as it is.
+/// whose repository has none configured: [`CHECKS_NONE`], with `why`
+/// ([`crate::environment::NoChecks::line`]) as it is. Not a pass: an empty
+/// list verifies nothing, and readers say so rather than count it.
 fn no_checks(why: &str) -> String {
     let entry = review::checks::CheckResult {
         command: "required checks".into(),
         ok: false,
         exit: None,
-        outcome: COULD_NOT_RUN.into(),
+        outcome: CHECKS_NONE.into(),
         tail: why.to_string(),
         failures: String::new(),
         ms: 0,
@@ -2543,6 +2543,29 @@ fn no_checks(why: &str) -> String {
 
 /// The outcome [`record_unrun_checks`] records.
 pub const COULD_NOT_RUN: &str = "could_not_run";
+
+/// The outcome [`no_checks`] records.
+pub const CHECKS_NONE: &str = "none";
+
+/// What a review's checks record says of `report`: its results, or, when the
+/// repository has no checks configured, the one entry saying why
+/// ([`no_checks`]).
+fn checks_record(report: &review::checks::CheckReport) -> String {
+    match (&report.no_checks, report.results.is_empty()) {
+        (Some(why), true) => no_checks(why),
+        _ => serde_json::to_string(&report.results).unwrap_or_else(|_| "[]".into()),
+    }
+}
+
+/// Why a review's checks record says there are none ([`no_checks`]), when
+/// that is what it says.
+pub fn no_checks_reason(checks_json: Option<&str>) -> Option<String> {
+    let results: Vec<review::checks::CheckResult> = serde_json::from_str(checks_json?).ok()?;
+    match results.as_slice() {
+        [only] if only.outcome == CHECKS_NONE => Some(only.tail.clone()),
+        _ => None,
+    }
+}
 
 /// A candidate's tree on disk, built from its kept `files`, for a check run
 /// or a reviewer's workspace. `writable_top` leaves its top directory
@@ -3938,7 +3961,7 @@ async fn start_claimed(
 /// run of them already under way is waited on, not doubled. `None` when
 /// there is nothing to run first: a review from a session, one checked
 /// already, one no reviewer could start on anyway, or one whose repository
-/// has no `[[repo]]` entry, on which the card is told why none ran and the
+/// has no checks configured, on which the card is told why none ran and the
 /// reviewer reads the diff alone.
 fn check_before_reviewer(
     store: &Arc<Store>,
@@ -3969,22 +3992,13 @@ fn check_before_reviewer(
     let repo = crate::environment::review_repo(store, &review)
         .ok()
         .flatten();
-    let repos = manager.cfg().repos();
-    let entry = repo
-        .as_deref()
-        .is_some_and(|repo| repos.iter().any(|entry| entry.matches(repo)));
-    if !entry {
-        let why = match &repo {
-            Some(repo) => format!(
-                "{} has no [[repo]] entry on this node, so it has no required checks to run; \
-                 the reviewer reads the diff alone",
-                repo.display()
-            ),
-            None => "the review names no repository, so there are no required checks to run; \
-                     the reviewer reads the diff alone"
-                .to_string(),
-        };
-        if let Err(error) = store.set_checks_at(review_id, &candidate.head_sha, &no_checks(&why)) {
+    // A repository with no checks configured has none to run first: the
+    // card says why, and the reviewer reads the diff alone.
+    let environment = crate::environment::environment_for(manager.cfg(), store, repo.as_deref());
+    if let Some(none) = environment.no_checks {
+        if let Err(error) =
+            store.set_checks_at(review_id, &candidate.head_sha, &no_checks(&none.line()))
+        {
             tracing::warn!(%error, review_id, "could not record why no check ran");
         }
         return None;
@@ -5663,10 +5677,12 @@ impl SubmissionChecks {
         };
         let (state, results, why) = match results.as_slice() {
             [only] if only.outcome == CHECKS_RUNNING => ("running", Vec::new(), None),
+            [only] if only.outcome == CHECKS_NONE => ("none", Vec::new(), Some(only.tail.clone())),
             _ if running() => ("running", Vec::new(), None),
             [] => {
                 let why = if manager.cfg().external.check_submissions {
-                    "no checks are recorded for this revision yet: the node runs them once its                      files are kept, and none when the repository has no [[repo]] entry"
+                    "no checks are recorded for this revision yet: the node runs them once its \
+                     files are kept, and says here why when the repository has none configured"
                 } else {
                     "[external] check_submissions is off on this node, so it runs no checks                      behind a submission; a reviewer started on it runs them first"
                 };

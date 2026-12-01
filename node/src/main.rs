@@ -269,7 +269,8 @@ enum RepoCommand {
         /// A required check; repeat for several. Replaces the entry's list.
         #[arg(long = "check")]
         checks: Vec<String>,
-        /// Go back to the node-wide `[supervision] checks`.
+        /// Remove the entry's `checks` key. There is no node-wide list to
+        /// fall back on: the repository then runs no required checks.
         #[arg(long, conflicts_with = "checks")]
         inherit_checks: bool,
         /// A preparation command; repeat for several. Replaces the entry's

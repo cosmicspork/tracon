@@ -336,7 +336,6 @@ pub const KEYS: &[KeySpec] = &[
     // [memory]
     live("memory.promote_at"),
     // [supervision]
-    live("supervision.checks"),
     live("supervision.timeout_secs"),
     live("supervision.dependency_inputs.*"),
     live("supervision.max_snapshot_bytes"),

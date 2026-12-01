@@ -409,7 +409,7 @@ mod tests {
              [embed]\nenabled = true\n\
              [mesh]\nhub_url = \"https://hub.example.com\"\n\
              [[service]]\nname = \"pg\"\nbundle = \"/srv/pg/amd64\"\nport = 5432\n\
-             [supervision]\nchecks = [\"just check\"]\n[supervision.dependency_inputs]\nlock = \"Cargo.lock\"\n",
+             [supervision]\ntimeout_secs = 120\n[supervision.dependency_inputs]\nlock = \"Cargo.lock\"\n",
         ] {
             let cfg = load(text);
             let merged = overlay(&cfg, &cfg).unwrap();

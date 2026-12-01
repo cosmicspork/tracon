@@ -359,6 +359,8 @@ async fn checks_are_prepared_once_and_forked_per_check() {
         session_egress: Vec::new(),
         cache_volume: "tracon-cache-base-app".into(),
         repo: Some("app".into()),
+
+        no_checks: None,
     };
     let first = candidate(&store, "sha1");
     let forked = run_forked(

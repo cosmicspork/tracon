@@ -3,8 +3,9 @@
 //! read-only rather than the agent's mutable worktree.
 //!
 //! Which checks, and what they run *in*, is the repository's `[[repo]]` entry:
-//! its own commands and toolchain image, or the node-wide checks and the
-//! harness image where the operator has named none — and evidence is pinned
+//! its own commands and toolchain image, or the harness image where the
+//! operator has named none. A repository whose entry names no checks, or
+//! that has no entry, runs none — and evidence is pinned
 //! only on the identity the runtime confirmed for that image. A command the
 //! image has no tool for is `not_runnable`: the environment's failing, never
 //! the candidate's.
@@ -143,6 +144,11 @@ pub struct CheckReport {
     /// what that provider confirmed they ran in.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub elsewhere: Option<Elsewhere>,
+    /// Why no required check ran because the repository has none
+    /// ([`crate::environment::NoChecks::line`]); `None` when it has some, or
+    /// when what ran was asked for rather than required.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub no_checks: Option<String>,
 }
 
 /// Checks run off the node's own runtime: by which provider, and the image
@@ -231,22 +237,6 @@ impl std::fmt::Display for PrepareFailure {
 pub(crate) struct CheckDefinition {
     pub command: String,
     pub timeout_secs: u64,
-}
-
-/// The trusted required definitions. Candidate files never alter this list.
-///
-/// This is the node-wide list. A repository's `[[repo]]` entry may name its
-/// own in its place; `candidate_environment` is what a candidate actually
-/// answers to.
-pub fn required_definitions(cfg: &Config) -> Vec<String> {
-    cfg.live()
-        .supervision
-        .checks
-        .iter()
-        .map(|command| command.trim())
-        .filter(|command| !command.is_empty())
-        .map(str::to_string)
-        .collect()
 }
 
 /// Run every configured required check against a pre-captured candidate. Exact
@@ -744,6 +734,11 @@ pub async fn run_required_for(
         cancelled,
         no_room: short_of_room,
         elsewhere: None,
+        no_checks: environment
+            .no_checks
+            .as_ref()
+            .filter(|_| evidence && commands.is_empty())
+            .map(crate::environment::NoChecks::line),
         prepared: prepared.map(|(outcome, ms)| Preparation {
             ok: outcome.is_ok(),
             ms,
@@ -1377,9 +1372,10 @@ pub fn candidate_origin(store: &Store, candidate: &CandidateRow) -> Option<std::
 }
 
 /// What this candidate answers to: the `[[repo]]` entry for the repository its
-/// session was working in, over the node-wide defaults. Resolved once per
-/// report, from the candidate, so the run path and the approval path cannot
-/// disagree about which checks ran or what they ran in.
+/// session was working in, over the node-wide defaults (which name no
+/// checks). Resolved once per report, from the candidate, so the run path and
+/// the approval path cannot disagree about which checks ran or what they ran
+/// in.
 pub fn candidate_environment(
     store: &Store,
     cfg: &Config,
@@ -1449,7 +1445,7 @@ pub async fn review_required_checks_current(
         .candidate(&revision.candidate_id)
         .map_err(|error| error.to_string())?;
     // The candidate names the repository, and the repository names the checks.
-    // One the store no longer has answers to the node-wide list.
+    // One the store no longer has is tied to no repository, so it has none.
     let environment = match &candidate {
         Some(candidate) => candidate_environment(store, cfg, candidate)?,
         None => environment_for(cfg, store, None),
@@ -1645,6 +1641,7 @@ mod tests {
             session_egress: Vec::new(),
             cache_volume: "tracon-cache-base-unused".into(),
             repo: None,
+            no_checks: None,
         };
         assert!(check_inputs(&cfg, &environment).get("env").is_none());
 
@@ -1658,13 +1655,6 @@ mod tests {
                 .contains(&json!(["UV_NO_CACHE", "1"])),
             "{inputs}"
         );
-    }
-
-    #[test]
-    fn required_commands_are_operator_configuration_only() {
-        let mut cfg = Config::pod_hosted();
-        cfg.supervision.checks = vec!["  cargo test  ".into(), "".into()];
-        assert_eq!(required_definitions(&cfg), vec!["cargo test".to_string()]);
     }
 
     /// The missing tool is read out of the shell's own report, because that is
@@ -1966,7 +1956,10 @@ mod tests {
             async fn reconcile(&self, _names: &[String]) {}
         }
 
-        let store = Store::open_in_memory().unwrap();
+        let store = store_with_node();
+        store
+            .insert_session(&session_row("s1", "/src/app"))
+            .unwrap();
         let candidate = CandidateRow {
             id: "cand1".into(),
             head_sha: "sha1".into(),
@@ -1990,7 +1983,11 @@ mod tests {
         // Deliberately a mutable tag, never pinnable on its own: the backend's
         // confirmed identity is what must grant reuse, not this string.
         cfg.sandbox.base_image = Some("registry/example:latest".into());
-        cfg.supervision.checks = vec!["true".into()];
+        cfg.repo = vec![crate::config::Repo {
+            path: "/src/app".into(),
+            checks: Some(vec!["true".into()]),
+            ..Default::default()
+        }];
         let backend = FakeBackend::default();
 
         let first = run_required(
@@ -2206,7 +2203,10 @@ mod tests {
     /// contain a digest-shaped string for an image that backend never runs.
     #[tokio::test]
     async fn a_backend_with_no_confirmed_image_is_never_treated_as_pinned() {
-        let store = Store::open_in_memory().unwrap();
+        let store = store_with_node();
+        store
+            .insert_session(&session_row("s1", "/src/app"))
+            .unwrap();
         let candidate = CandidateRow {
             id: "cand2".into(),
             head_sha: "sha2".into(),
@@ -2232,7 +2232,11 @@ mod tests {
         cfg.sandbox.base_image = Some(
             "registry/example@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".into(),
         );
-        cfg.supervision.checks = vec!["true".into()];
+        cfg.repo = vec![crate::config::Repo {
+            path: "/src/app".into(),
+            checks: Some(vec!["true".into()]),
+            ..Default::default()
+        }];
         let backend = crate::runner::local::LocalBackend;
 
         let first = run_required(
@@ -2515,7 +2519,6 @@ mod tests {
         };
         store.insert_candidate(&candidate).unwrap();
         let mut cfg = Config::pod_hosted();
-        cfg.supervision.checks = vec!["node-wide check".into()];
         cfg.repo = vec![crate::config::Repo {
             path: "/src/app".into(),
             build: vec!["apt-get install -y bun".into()],
@@ -2556,7 +2559,7 @@ mod tests {
         assert_eq!(report.results.len(), 1);
         assert_eq!(
             report.results[0].command, "just check",
-            "the repository's own check, never the node-wide one"
+            "the repository's own check"
         );
         assert_eq!(report.image, TOOLCHAIN);
         assert_eq!(report.image_source, crate::environment::REPOSITORY_BUILD);
@@ -2674,6 +2677,7 @@ mod tests {
             session_egress: Vec::new(),
             cache_volume: "tracon-cache-base-app".into(),
             repo: None,
+            no_checks: None,
         };
         for carries in [true, false] {
             let recorded = std::sync::Arc::new(Recorded {

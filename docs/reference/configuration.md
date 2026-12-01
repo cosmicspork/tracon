@@ -257,7 +257,9 @@ kind = "podman"                     # Linux; or "kubernetes", for a pod-hosted n
                                     # They reach only `egress`, over HTTPS. Rebuilt when the base,
                                     # a step or the egress changes (see "Repository recipes on the
                                     # stock base")
-# checks = ["just check"]           # in place of [supervision] checks
+# checks = ["just check"]           # the repository's required checks, the only ones there are:
+                                    # with no entry, no `checks` key, or `checks = []`, none run,
+                                    # and the review says why
 # timeout_secs = 1800               # in place of [supervision] timeout_secs; covers preparation too
 # prepare = ["bun install --frozen-lockfile"]  # run once before a run's checks, on a copy each check
                                     # is then copied from, with a cache writable and `egress` reachable;
@@ -568,9 +570,9 @@ command_timeout_secs = 15
 [memory]
 promote_at = "02:00"                # the nightly promotion batch
 
-[supervision]
-checks = ["just check"]             # run against a snapshot of the workspace before a review is accepted
-timeout_secs = 900
+[supervision]                       # required checks themselves are each [[repo]] entry's `checks`;
+                                    # a retired `checks` key here is ignored, with a warning at load
+timeout_secs = 900                  # the default for an entry that sets none
 # max_snapshot_bytes = 536870912    # the largest Git snapshot imported for one check run (512 MiB)
 # dependency_inputs = {}            # named identities of inputs a check depends on ("node" = "22.11");
                                     # changing one deliberately invalidates reuse of a check's result
@@ -827,7 +829,7 @@ redirection, substitution or variable asked. For a file action, an allow pattern
 ending in `/` covers what is under it.
 
 Two things are allowed without a rule, which matters under a narrower bundle. One
-of your required checks (`[supervision] checks`), run exactly as configured, does
+of your required checks (a `[[repo]]` entry's `checks`), run exactly as configured, does
 not ask before it runs. And a card offers **Allow … for this session** beside Allow
 and Deny: the call is answered once, and later calls in the same scope run unasked
 until the session ends — a command by its tool and subcommand (`cargo test …`), a

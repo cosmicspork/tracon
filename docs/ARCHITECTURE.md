@@ -1296,8 +1296,9 @@ the repository's `[[repo]]` entry in the node's own configuration — never a fi
 candidate, which could then choose its own gate, and a table a running node takes in
 live rather than waiting for a restart, so an entry saved from Settings or the CLI
 applies to the next session and check without ending the ones in progress — over the
-node-wide checks and the
-stock base where the entry names none; a command that image has no tool for is
+stock base where the entry names no image. There is no node-wide list of checks: a
+repository with no entry, or an entry naming none, runs none, and its review records
+why; a command that image has no tool for is
 recorded `not_runnable` — never a pass, never reusable evidence, and never a failure
 the agent is asked to fix. The checks belong to the node, not to the tool call that
 asked for them: `submit_review` starts them in a task of its own and waits only as long
