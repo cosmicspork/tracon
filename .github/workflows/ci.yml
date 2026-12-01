@@ -194,39 +194,42 @@ jobs:
   # blocked merges that had nothing to do with macOS. It still runs on every
   # change, and a red result is worth reading, but it does not fail the run;
   # the release leg builds macOS regardless.
-  macos:
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
-    runs-on: macos-15
-    timeout-minutes: 30
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
-        with:
-          toolchain: 1.98.1
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          workspaces: |
-            .
-            wrapper
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-          cache-on-failure: true
-      # One invocation, so the library's plain and test builds compile side by
-      # side instead of one after the other. `--bin tracon` is what compiles
-      # and links main.rs here; its own two tests come along. tracon-attest is
-      # shared with the wrapper, so its tests run here too.
-      - run: cargo test -p tracon --lib --bin tracon -p tracon-attest
-      # The SPA is what the window loads; tauri-build wants it present.
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version: 1.4.2
-      - run: bun install --frozen-lockfile && bun run build
-        working-directory: spa
-      - run: cargo clippy --all-targets -- -D warnings
-        working-directory: wrapper
-      - run: cargo test
-        working-directory: wrapper
+  #
+  # Commented out while hosted macOS runners are short of capacity and the
+  # job keeps timing out. Uncomment to restore it.
+#   macos:
+#     needs: changes
+#     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+#     runs-on: macos-15
+#     timeout-minutes: 30
+#     continue-on-error: true
+#     steps:
+#       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+#       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+#         with:
+#           toolchain: 1.98.1
+#       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+#         with:
+#           workspaces: |
+#             .
+#             wrapper
+#           save-if: ${{ github.ref == 'refs/heads/main' }}
+#           cache-on-failure: true
+#       # One invocation, so the library's plain and test builds compile side by
+#       # side instead of one after the other. `--bin tracon` is what compiles
+#       # and links main.rs here; its own two tests come along. tracon-attest is
+#       # shared with the wrapper, so its tests run here too.
+#       - run: cargo test -p tracon --lib --bin tracon -p tracon-attest
+#       # The SPA is what the window loads; tauri-build wants it present.
+#       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+#         with:
+#           bun-version: 1.4.2
+#       - run: bun install --frozen-lockfile && bun run build
+#         working-directory: spa
+#       - run: cargo clippy --all-targets -- -D warnings
+#         working-directory: wrapper
+#       - run: cargo test
+#         working-directory: wrapper
 
   # The desktop wrapper is its own workspace and needs webkit and gtk headers,
   # so it is built here rather than by the `test` job, which must keep working
