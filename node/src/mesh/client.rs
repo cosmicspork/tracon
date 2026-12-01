@@ -2041,7 +2041,17 @@ impl MeshClient {
                 if let Ok(Some(row)) = self.store.get_node(&n.id) {
                     self.bus.publish_untapped(Frame::Node(row.to_json()));
                 }
+                crate::provider::digitalocean::peers::presence(&n.id, reachable);
                 if reachable {
+                    // A node that just came may have started since this one
+                    // last said which templates it holds for peers, and
+                    // hears nothing of them until the next hello: say it
+                    // again at the next heartbeat.
+                    let builds = crate::provider::digitalocean::runtime::global()
+                        .is_some_and(|rt| rt.advertised().is_some());
+                    if builds {
+                        *self.hello_sent.lock().unwrap() = None;
+                    }
                     self.reconcile_deliveries(Some(&n.id));
                     self.reread_after_return(&n.id);
                     self.relist(Some(&n.id));
