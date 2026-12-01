@@ -1150,15 +1150,27 @@ async fn submit(
                         }
                     },
                 };
-                let checked = run_checks(
-                    &store,
-                    &manager,
-                    &session_id,
-                    &submission.candidate,
-                    &snapshot.root,
-                    rerun,
-                )
-                .await;
+                // Not on a runtime the channel or repository rules out: they
+                // go back in the line, as checks short of room do, and
+                // DigitalOcean is asked again when their turn comes.
+                let checked = match manager.checks_unsuitable_here(&ctx.channel, origin.as_deref())
+                {
+                    Some(why) => {
+                        stay_here = no_checks;
+                        Checked::NoRoom(why)
+                    }
+                    None => {
+                        run_checks(
+                            &store,
+                            &manager,
+                            &session_id,
+                            &submission.candidate,
+                            &snapshot.root,
+                            rerun,
+                        )
+                        .await
+                    }
+                };
                 drop(slot);
                 match checked {
                     Checked::NoRoom(why) => {
@@ -2410,8 +2422,11 @@ async fn check_kept_candidate(
 /// node's runtime stopped short of room, back in the line, or on
 /// DigitalOcean where placement allows it then. Checks that stopped short
 /// [`checking::MAX_SHORT`](crate::mcp::checking::MAX_SHORT) times are not
-/// tried again: that run's report, which says so, stands. `None` when
-/// `cancel` withdrew them while they waited their turn.
+/// tried again: that run's report, which says so, stands. Where the node's
+/// own runtime is one the channel or repository rules out, they do not run
+/// on it: each turn that DigitalOcean has not taken them counts as a stop
+/// short, and held, they could not be run, with why. `None` when `cancel`
+/// withdrew them while they waited their turn.
 pub(crate) async fn run_placed<Here, HereRan, There, ThereRan>(
     manager: &Manager,
     channel: &str,
@@ -2470,6 +2485,20 @@ where
                 Err(_) => return None,
             },
         };
+        // Not on a runtime the channel or repository rules out: they go
+        // back in the line, as checks short of room do, and DigitalOcean is
+        // asked again when their turn comes. Held, they could not be run.
+        if let Some(why) = manager.checks_unsuitable_here(channel, repo) {
+            drop(running);
+            stay_here = false;
+            let now = checking.stopped_short(entry, why.clone());
+            if now.held.is_some() {
+                checking.leave(entry);
+                return Some(Err(why));
+            }
+            short = Some(why);
+            continue;
+        }
         let report = here().await;
         drop(running);
         let why = match &report {

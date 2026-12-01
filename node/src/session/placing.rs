@@ -158,7 +158,8 @@ pub fn checks_candidate(
 /// never placed there, whatever else allows it. Asking the operator is for
 /// sessions: checks on a node whose boundary is not verified run where
 /// they always have, and checks nowhere else can take wait in the node's
-/// line.
+/// line. They wait there without running while the node's own runtime is
+/// one their channel or repository rules out ([`checks_unsuitable`]).
 pub fn place_checks(providers: &[Candidate], resolved: &Resolved, mode: DoMode) -> Placement {
     crate::provider::place(
         providers,
@@ -166,6 +167,21 @@ pub fn place_checks(providers: &[Candidate], resolved: &Resolved, mode: DoMode) 
         mode,
         resolved.forbid_digitalocean || resolved.client,
     )
+}
+
+/// Why a review's checks may not run on the node's own runtime, `here`:
+/// it does not give what their channel and repository require of a sandbox
+/// provider, which holds for checks as it does for the session they are
+/// for. `None` where it does, or nothing is required. Checks no provider
+/// that does has taken wait in the node's line; they do not run where a
+/// session would be refused.
+pub fn checks_unsuitable(here: &Candidate, resolved: &Resolved) -> Option<String> {
+    let why = resolved.requirements.check(&here.capabilities).err()?;
+    Some(format!(
+        "{} sandboxes on this node do not meet what the channel or repository requires \
+         ({why}), and nowhere that does has taken the checks yet",
+        here.kind.as_str()
+    ))
 }
 
 /// Whether `decision` sends a review's checks to DigitalOcean.
@@ -404,6 +420,36 @@ mod tests {
         assert_eq!(floor.requirements.memory.as_deref(), Some("4Gi"));
         assert!(!in_play(false, &floor));
         assert!(in_play(true, &floor));
+    }
+
+    /// A channel that requires a microVM rules a Kubernetes node's own
+    /// sandboxes out for its checks as for its sessions, however much room
+    /// the node has; with nothing required they run there as ever.
+    #[test]
+    fn checks_do_not_run_on_a_runtime_their_channel_rules_out() {
+        let here = checks_candidate(ProviderKind::Kubernetes, node("ready"), None);
+        let microvm = placement("[channel.personal.require]\ntier = [\"microvm\"]\n")
+            .resolve("personal", Some(Path::new("/src/blog")));
+        // Placement finds nowhere for them (DigitalOcean absent, or full),
+        // which used to mean the node's own runtime.
+        assert!(!checks_elsewhere(&place_checks(
+            std::slice::from_ref(&here),
+            &microvm,
+            DoMode::Prefer
+        )));
+        let why = checks_unsuitable(&here, &microvm).expect("ruled out");
+        assert!(
+            why.starts_with("kubernetes sandboxes on this node do not meet"),
+            "{why}"
+        );
+        assert!(why.contains("tier"), "{why}");
+
+        let any = placement("").resolve("personal", Some(Path::new("/src/blog")));
+        assert_eq!(checks_unsuitable(&here, &any), None);
+        // Another channel's requirement is not this one's.
+        let other = placement("[channel.work.require]\ntier = [\"microvm\"]\n")
+            .resolve("personal", Some(Path::new("/src/blog")));
+        assert_eq!(checks_unsuitable(&here, &other), None);
     }
 
     #[test]

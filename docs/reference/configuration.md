@@ -303,7 +303,11 @@ kind = "podman"                     # Linux; or "kubernetes", for a pod-hosted n
                                     # requires of the sandbox provider. Decided as each session starts
                                     # once DigitalOcean is on or a requirement is set; the session's
                                     # log says where it runs and why. A review's checks overflow the
-                                    # same way when the node has no room for them, client work never
+                                    # same way when the node has no room for them, client work never.
+                                    # Checks never run on a runtime their channel or repository's
+                                    # `require` rules out: until a provider that meets it takes them
+                                    # they wait in the node's check queue, and are held after three
+                                    # tries
 # digitalocean = "off"              # off | overflow (only once every local provider is full) | prefer.
                                     # A node whose own boundary is not verified asks first: a card
                                     # offers DigitalOcean, and nothing moves without it
