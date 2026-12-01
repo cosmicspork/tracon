@@ -3,19 +3,24 @@
 //! holds, and which of them this node has asked for.
 //!
 //! Only a hello the mirror verified as the sender's own is recorded (a node
-//! speaks only for itself), and only while the sender keeps saying hello:
-//! one not heard from within [`FRESH`] is taken to hold nothing.
+//! speaks only for itself). A builder says hello when what it holds changes,
+//! not on a timer, so its last word stands until its next one: a template it
+//! called ready is DigitalOcean's to keep and stays usable while the builder
+//! is asleep or this node restarts (the word is kept in [`FILE`]). One that
+//! turns out to be gone is forgotten when a create is refused for it
+//! ([`forget_template`]). Only a builder the hub sees connected is asked to
+//! make anything.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::Duration;
 
 use super::shared::{Advert, AdvertState, Adverts};
 use super::templates::TemplateState;
 
-/// How long a builder's word stands without another hello: a few of its
-/// heartbeats.
-pub const FRESH: Duration = Duration::from_secs(5 * 60);
+/// The file under the state directory that holds what builders last said.
+pub const FILE: &str = "digitalocean/peer-templates.json";
 
 /// How often a template that is not ready, or that no builder holds, is
 /// asked for again.
@@ -27,10 +32,12 @@ pub const ASK_AFTER_FAILURE: Duration = Duration::from_secs(3600);
 /// How often a ready one in use is asked for, so its builder keeps it.
 pub const TOUCH_EVERY: Duration = Duration::from_secs(24 * 3600);
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct Builder {
     name: String,
-    seen_ms: i64,
+    /// Whether the hub sees it connected: never read back from the file.
+    #[serde(skip)]
+    reachable: bool,
     templates: Vec<Advert>,
 }
 
@@ -46,6 +53,46 @@ struct Asked {
 struct Peers {
     builders: HashMap<String, Builder>,
     asked: HashMap<String, Asked>,
+    /// Where the builders' words are kept, once [`load`] named it.
+    path: Option<PathBuf>,
+}
+
+impl Peers {
+    fn save(&self) {
+        let Some(path) = &self.path else { return };
+        let write = || -> std::io::Result<()> {
+            if let Some(dir) = path.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
+            let tmp = path.with_extension("json.tmp");
+            std::fs::write(&tmp, serde_json::to_vec_pretty(&self.builders)?)?;
+            std::fs::rename(&tmp, path)
+        };
+        if let Err(error) = write() {
+            tracing::warn!(%error, path = %path.display(), "what builders said of their templates not saved");
+        }
+    }
+}
+
+/// Take up what builders last said from `path`, and keep it there from now
+/// on. None of them counts as connected until the hub says so. A file that
+/// is missing or unreadable holds nothing.
+pub fn load(path: PathBuf) {
+    let mut builders = std::fs::read(&path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<HashMap<String, Builder>>(&bytes).ok())
+        .unwrap_or_default();
+    for builder in builders.values_mut() {
+        builder
+            .templates
+            .retain(|a| super::portable::valid_key(&a.key) && template_name(&a.name));
+    }
+    let mut peers = peers().lock().unwrap();
+    // A hello that arrived before the file was read is the newer word.
+    for (id, builder) in builders {
+        peers.builders.entry(id).or_insert(builder);
+    }
+    peers.path = Some(path);
 }
 
 fn peers() -> &'static Mutex<Peers> {
@@ -54,8 +101,10 @@ fn peers() -> &'static Mutex<Peers> {
 }
 
 /// Record `sender`'s word from its verified hello: `adverts` is its
-/// `do_templates`, absent for a node that builds none.
-pub fn record(sender: &str, name: &str, adverts: Option<&serde_json::Value>, now: i64) {
+/// `do_templates`, absent for a node that builds none. `reachable` is
+/// whether the hub sees it connected now; a hello read from the hub's
+/// backlog may be from a node that has since gone.
+pub fn record(sender: &str, name: &str, adverts: Option<&serde_json::Value>, reachable: bool) {
     let mut peers = peers().lock().unwrap();
     match adverts.and_then(|v| serde_json::from_value::<Adverts>(v.clone()).ok()) {
         Some(adverts) => {
@@ -68,7 +117,7 @@ pub fn record(sender: &str, name: &str, adverts: Option<&serde_json::Value>, now
                 sender.to_string(),
                 Builder {
                     name: name.to_string(),
-                    seen_ms: now,
+                    reachable,
                     templates,
                 },
             );
@@ -76,6 +125,30 @@ pub fn record(sender: &str, name: &str, adverts: Option<&serde_json::Value>, now
         None => {
             peers.builders.remove(sender);
         }
+    }
+    peers.save();
+}
+
+/// The hub's word on whether the node `id` is connected.
+pub fn presence(id: &str, reachable: bool) {
+    if let Some(builder) = peers().lock().unwrap().builders.get_mut(id) {
+        builder.reachable = reachable;
+    }
+}
+
+/// Forget the template `name`, which DigitalOcean no longer has, whichever
+/// builder called it ready: it is asked for again, and its builder says so
+/// when it has made it anew.
+pub fn forget_template(name: &str) {
+    let mut peers = peers().lock().unwrap();
+    let mut changed = false;
+    for builder in peers.builders.values_mut() {
+        let before = builder.templates.len();
+        builder.templates.retain(|a| a.name != name);
+        changed |= builder.templates.len() != before;
+    }
+    if changed {
+        peers.save();
     }
 }
 
@@ -94,30 +167,27 @@ fn names(id: &str, builder: &Builder, wanted: &str) -> bool {
     id == wanted || builder.name == wanted
 }
 
-fn fresh(builder: &Builder, now: i64) -> bool {
-    now - builder.seen_ms < FRESH.as_millis() as i64
-}
-
-/// The builders heard from lately that `only` allows, by id.
+/// The builders `only` allows, by id: every one whose word is held, or
+/// with `connected` only those the hub sees now.
 fn candidates<'a>(
     peers: &'a Peers,
     only: Option<&'a str>,
-    now: i64,
+    connected: bool,
 ) -> impl Iterator<Item = (&'a String, &'a Builder)> + 'a {
     let mut found: Vec<_> = peers
         .builders
         .iter()
-        .filter(move |(id, b)| fresh(b, now) && only.is_none_or(|w| names(id, b, w)))
+        .filter(move |(id, b)| (b.reachable || !connected) && only.is_none_or(|w| names(id, b, w)))
         .collect();
     found.sort_by(|a, b| a.0.cmp(b.0));
     found.into_iter()
 }
 
-/// A ready template for `key` and the builder holding it, `(id, name,
-/// template)`.
-pub fn ready(key: &str, only: Option<&str>, now: i64) -> Option<(String, String, String)> {
+/// A ready template for `key` and the builder that made it, `(id, name,
+/// template)`, whether or not that builder is connected now.
+pub fn ready(key: &str, only: Option<&str>) -> Option<(String, String, String)> {
     let peers = peers().lock().unwrap();
-    let found = candidates(&peers, only, now).find_map(|(id, b)| {
+    let found = candidates(&peers, only, false).find_map(|(id, b)| {
         b.templates
             .iter()
             .find(|a| a.key == key && a.state == AdvertState::Ready)
@@ -126,11 +196,11 @@ pub fn ready(key: &str, only: Option<&str>, now: i64) -> Option<(String, String,
     found
 }
 
-/// The builder to ask for `key`, `(id, name)`: the one `only` names, else
-/// one that already lists it, else the first heard from.
-pub fn builder_for(key: &str, only: Option<&str>, now: i64) -> Option<(String, String)> {
+/// The builder to ask for `key`, `(id, name)`, among those connected now:
+/// the one `only` names, else one that already lists it, else the first.
+pub fn builder_for(key: &str, only: Option<&str>) -> Option<(String, String)> {
     let peers = peers().lock().unwrap();
-    let all: Vec<_> = candidates(&peers, only, now).collect();
+    let all: Vec<_> = candidates(&peers, only, true).collect();
     all.iter()
         .find(|(_, b)| b.templates.iter().any(|a| a.key == key))
         .or_else(|| all.first())
@@ -139,10 +209,11 @@ pub fn builder_for(key: &str, only: Option<&str>, now: i64) -> Option<(String, S
 
 /// Where `key`'s template stands, as the builders say and as this node
 /// asked.
-pub fn state(key: &str, only: Option<&str>, now: i64) -> TemplateState {
+pub fn state(key: &str, only: Option<&str>) -> TemplateState {
     let peers = peers().lock().unwrap();
-    let all: Vec<_> = candidates(&peers, only, now).collect();
-    let listed = all.iter().find_map(|(_, b)| {
+    let held: Vec<_> = candidates(&peers, only, false).collect();
+    let all: Vec<_> = candidates(&peers, only, true).collect();
+    let listed = held.iter().find_map(|(_, b)| {
         b.templates
             .iter()
             .filter(|a| a.key == key)
@@ -255,74 +326,131 @@ mod tests {
         ]})
     }
 
-    /// A builder's word, while it keeps saying hello, is what the template's
-    /// state is; asking is paced by it; and a builder named in the settings
-    /// is the only one taken.
+    /// The static is one per process, and these tests each start from an
+    /// empty one.
+    fn alone() -> std::sync::MutexGuard<'static, ()> {
+        static ONE: Mutex<()> = Mutex::new(());
+        let guard = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        clear();
+        guard
+    }
+
+    /// A builder's last word is what the template's state is; asking is
+    /// paced by it; and a builder named in the settings is the only one
+    /// taken.
     #[test]
     fn a_builders_hello_says_where_a_template_stands() {
-        clear();
+        let _alone = alone();
         let now = 1_000_000;
+        assert_eq!(state(KEY, None), TemplateState::NoBuilder { named: None });
+        record("node-b", "builder", Some(&advert("building")), true);
         assert_eq!(
-            state(KEY, None, now),
-            TemplateState::NoBuilder { named: None }
-        );
-        record("node-b", "builder", Some(&advert("building")), now);
-        assert_eq!(
-            state(KEY, None, now),
+            state(KEY, None),
             TemplateState::OnPeer {
                 peer: "builder".into(),
                 detail: "building".into()
             }
         );
-        assert_eq!(ready(KEY, None, now), None);
-        assert!(should_ask(KEY, &state(KEY, None, now), now));
+        assert_eq!(ready(KEY, None), None);
+        assert!(should_ask(KEY, &state(KEY, None), now));
         asked(KEY, "builder", now);
-        assert!(!should_ask(KEY, &state(KEY, None, now), now + 1));
+        assert!(!should_ask(KEY, &state(KEY, None), now + 1));
 
-        record("node-b", "builder", Some(&advert("ready")), now);
+        record("node-b", "builder", Some(&advert("ready")), true);
         assert_eq!(
-            ready(KEY, None, now),
+            ready(KEY, None),
             Some((
                 "node-b".into(),
                 "builder".into(),
                 "tracon-tp-0123456789abcdef".into()
             ))
         );
-        assert_eq!(ready(KEY, Some("builder"), now).unwrap().0, "node-b");
-        assert_eq!(ready(KEY, Some("node-b"), now).unwrap().0, "node-b");
-        assert_eq!(ready(KEY, Some("other"), now), None);
+        assert_eq!(ready(KEY, Some("builder")).unwrap().0, "node-b");
+        assert_eq!(ready(KEY, Some("node-b")).unwrap().0, "node-b");
+        assert_eq!(ready(KEY, Some("other")), None);
         let touched = now + TOUCH_EVERY.as_millis() as i64;
-        assert!(!should_ask(KEY, &state(KEY, None, now), now + 1));
-        assert!(should_ask(KEY, &state(KEY, None, touched), touched));
-        // Gone quiet: its word lapses.
-        let later = now + FRESH.as_millis() as i64;
-        assert_eq!(ready(KEY, None, later), None);
+        assert!(!should_ask(KEY, &state(KEY, None), now + 1));
+        assert!(should_ask(KEY, &state(KEY, None), touched));
         // Builds no more.
-        record("node-b", "builder", None, now);
-        assert_eq!(builder_for(KEY, None, now), None);
+        record("node-b", "builder", None, true);
+        assert_eq!(builder_for(KEY, None), None);
 
         record(
             "node-c",
             "other",
             Some(&serde_json::json!({"templates": []})),
-            now,
+            true,
         );
         assert_eq!(
-            builder_for(KEY, None, now),
+            builder_for(KEY, None),
             Some(("node-c".into(), "other".into()))
         );
         answered(KEY, "other", Some("no recipe".into()));
         // Asked of another peer: its answer is not this one's.
-        assert!(matches!(
-            state(KEY, None, now),
-            TemplateState::OnPeer { .. }
-        ));
+        assert!(matches!(state(KEY, None), TemplateState::OnPeer { .. }));
         asked(KEY, "other", now);
         answered(KEY, "other", Some("no recipe".into()));
-        assert!(matches!(
-            state(KEY, None, now),
-            TemplateState::Failed { .. }
-        ));
+        assert!(matches!(state(KEY, None), TemplateState::Failed { .. }));
+        clear();
+    }
+
+    /// A builder says hello when something changes, not on a timer, and a
+    /// laptop that builds sleeps: the template it called ready stays the
+    /// one to start from however long ago that was, but nothing is asked of
+    /// a builder the hub does not see.
+    #[test]
+    fn a_ready_template_outlasts_its_builders_presence() {
+        let _alone = alone();
+        record("node-b", "builder", Some(&advert("ready")), true);
+        presence("node-b", false);
+        assert_eq!(
+            ready(KEY, None).map(|(_, _, template)| template),
+            Some("tracon-tp-0123456789abcdef".into())
+        );
+        assert!(matches!(state(KEY, None), TemplateState::Ready { .. }));
+        assert_eq!(builder_for(KEY, None), None);
+        // A hello read from the hub's backlog, from a node that has gone.
+        record("node-c", "other", Some(&advert("building")), false);
+        assert_eq!(builder_for(KEY, None), None);
+        presence("node-c", true);
+        assert_eq!(
+            builder_for(KEY, None),
+            Some(("node-c".into(), "other".into()))
+        );
+        // The hub's word on a node that builds nothing changes nothing.
+        presence("node-z", true);
+        assert_eq!(builder_for(KEY, Some("node-z")), None);
+
+        // DigitalOcean no longer has it: no one's word for it stands.
+        forget_template("tracon-tp-0123456789abcdef");
+        assert_eq!(ready(KEY, None), None);
+        clear();
+    }
+
+    /// What builders said is kept across a restart of this node, with no
+    /// builder taken as connected until the hub says so; a hello that came
+    /// first is the newer word.
+    #[test]
+    fn a_builders_word_is_kept_across_a_restart() {
+        let _alone = alone();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE);
+        load(path.clone());
+        record("node-b", "builder", Some(&advert("ready")), true);
+        record("node-c", "other", Some(&advert("ready")), true);
+        assert!(path.is_file());
+
+        clear();
+        record("node-c", "other", Some(&advert("building")), true);
+        load(path.clone());
+        assert_eq!(ready(KEY, Some("node-b")).unwrap().1, "builder");
+        assert_eq!(builder_for(KEY, Some("node-b")), None);
+        assert_eq!(ready(KEY, Some("node-c")), None);
+
+        forget_template("tracon-tp-0123456789abcdef");
+        clear();
+        load(path);
+        assert_eq!(ready(KEY, None), None);
         clear();
     }
 }

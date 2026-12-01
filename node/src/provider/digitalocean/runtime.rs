@@ -302,6 +302,7 @@ impl DoRuntime {
             builder,
         )?;
         if peer {
+            super::peers::load(crate::config::Config::state_dir().join(super::peers::FILE));
             let _ = runtime.peer_base.set(PeerBase::of(cfg));
         }
         runtime.set_node(backend, store);
@@ -546,11 +547,11 @@ impl DoRuntime {
             return;
         };
         let now = crate::store::now_ms();
-        let state = super::peers::state(key, builder.as_deref(), now);
+        let state = super::peers::state(key, builder.as_deref());
         if !super::peers::should_ask(key, &state, now) {
             return;
         }
-        let Some((peer, name)) = super::peers::builder_for(key, builder.as_deref(), now) else {
+        let Some((peer, name)) = super::peers::builder_for(key, builder.as_deref()) else {
             return;
         };
         let Some(mesh) = self.mesh.get().cloned() else {

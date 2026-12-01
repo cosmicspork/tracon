@@ -386,7 +386,7 @@ impl Templates {
     pub fn state(&self, image: &str) -> TemplateState {
         if let Source::Peer { builder, .. } = &self.source {
             return match super::portable::key_of(image) {
-                Some(key) => super::peers::state(key, builder.as_deref(), crate::store::now_ms()),
+                Some(key) => super::peers::state(key, builder.as_deref()),
                 None => TemplateState::Unknown,
             };
         }
@@ -405,7 +405,7 @@ impl Templates {
         }
         if let Source::Peer { builder, .. } = &self.source {
             let key = super::portable::key_of(image).unwrap_or_default();
-            return super::peers::ready(key, builder.as_deref(), crate::store::now_ms())
+            return super::peers::ready(key, builder.as_deref())
                 .map(|(_, _, template)| template)
                 .ok_or_else(|| self.state(image).describe());
         }

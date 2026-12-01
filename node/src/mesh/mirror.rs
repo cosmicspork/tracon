@@ -12,7 +12,7 @@ use proto::frame::{Payload, ReviewEvent};
 use serde_json::Value;
 
 use crate::store::{
-    now_ms, NewEvent, NodeRow, OperatorQuestionRow, PermissionRow, ReviewOutcome, SessionRow, Store,
+    NewEvent, NodeRow, OperatorQuestionRow, PermissionRow, ReviewOutcome, SessionRow, Store,
 };
 use crate::stream::{Bus, Frame};
 
@@ -84,11 +84,17 @@ impl Mirror {
                 // verified word; a hello without them says it holds none.
                 if applied == Applied::Stored {
                     let name = node["name"].as_str().map(super::recipe::without_hidden);
+                    let reachable = self
+                        .store
+                        .get_node(sender)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|row| row.reachable != 0);
                     crate::provider::digitalocean::peers::record(
                         sender,
                         name.as_deref().unwrap_or(sender),
                         node.get("do_templates"),
-                        now_ms(),
+                        reachable,
                     );
                 }
                 applied
@@ -568,6 +574,7 @@ impl Mirror {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::now_ms;
     use crate::store::ReviewRow;
 
     fn terminal_session() -> SessionRow {

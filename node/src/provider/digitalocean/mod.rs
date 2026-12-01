@@ -984,6 +984,8 @@ impl SandboxProvider for DoProvider {
             Err(error) if error.is_template_gone() => {
                 tracing::warn!(%template, image = %spec.image, %error, "a DigitalOcean template this node saw ready is gone; forgetting it");
                 self.templates.forget(std::slice::from_ref(&template));
+                // A peer's word that it is ready is no longer true.
+                peers::forget_template(&template);
                 return Err(ProviderError::Refused {
                     reason: TEMPLATE_GONE,
                     message: format!(
