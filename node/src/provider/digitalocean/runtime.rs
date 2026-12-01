@@ -364,7 +364,8 @@ impl DoRuntime {
         let mut templates =
             Templates::new(source, &settings.base_template, &owner.template_stem())?
                 .with_team(&super::portable::team_stem(&owner.prefix))
-                .with_shared(shared);
+                .with_shared(shared)
+                .keeping_sources(settings.keep_sources);
         if let Some(builder) = builder {
             templates = templates.with_builder(builder);
         }

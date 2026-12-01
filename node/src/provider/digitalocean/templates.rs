@@ -181,7 +181,17 @@ pub struct Templates {
     /// What builds and pushes a built source where the node's own Podman
     /// does not: a Kubernetes node's BuildKit.
     builder: Option<Arc<dyn ImageBuilder>>,
+    /// Leave each pushed source in the registry (`[digitalocean]
+    /// keep_sources`).
+    keep_sources: bool,
+    /// The templates, by name, whose source this process has dealt with:
+    /// removed, or left because the registry would not remove it.
+    cleaned: Mutex<HashSet<String>>,
 }
+
+/// The host of DigitalOcean's container registry, whose manifests the API
+/// token removes.
+const DOCR_HOST: &str = "registry.digitalocean.com";
 
 impl Templates {
     /// `stem` is the node's own (`<prefix>-t<node>`); a template's name adds
@@ -200,7 +210,15 @@ impl Templates {
             states: Mutex::new(HashMap::new()),
             ready: Mutex::new(HashMap::new()),
             builder: None,
+            keep_sources: false,
+            cleaned: Mutex::new(HashSet::new()),
         })
+    }
+
+    /// Leave each pushed source in the registry once its template is ready.
+    pub fn keeping_sources(mut self, keep: bool) -> Self {
+        self.keep_sources = keep;
+        self
     }
 
     /// Build and push each built source on `builder` rather than Podman.
@@ -473,11 +491,8 @@ impl Templates {
         let name = self.name_for(image).map_err(DoError::Invalid)?;
         // Taken with the name, which is named for them.
         let services = self.current_services();
-        let found = client
-            .list_templates()
-            .await?
-            .into_iter()
-            .find(|t| t.name == name);
+        let listed = client.list_templates().await?;
+        let found = listed.iter().find(|t| t.name == name).cloned();
         let template = match found {
             Some(template) => template,
             None => {
@@ -558,8 +573,75 @@ impl Templates {
                 },
             );
         }
-        self.states.lock().unwrap().insert(name, state.clone());
+        self.states
+            .lock()
+            .unwrap()
+            .insert(name.clone(), state.clone());
+        if let TemplateState::Ready { .. } = state {
+            self.remove_source(client, &template, &listed).await;
+        }
         Ok(state)
+    }
+
+    /// Remove the source `template` was built from, once: the runtime
+    /// rebased it into an image of its own, so the pushed one is only
+    /// storage the registry bills for. Only a source this node pushes
+    /// (`<registry>/<prefix>-do-sandbox`, in DigitalOcean's registry), by
+    /// the digest the template records, and not while another template is
+    /// still being built from the same one. A registry that refuses is left
+    /// alone until the node starts again.
+    async fn remove_source(&self, client: &Client, template: &Template, listed: &[Template]) {
+        if self.keep_sources || self.cleaned.lock().unwrap().contains(&template.name) {
+            return;
+        }
+        let Source::Built {
+            registry, prefix, ..
+        } = &self.source
+        else {
+            return;
+        };
+        let Some(account) = registry
+            .trim_end_matches('/')
+            .strip_prefix(DOCR_HOST)
+            .and_then(|rest| rest.strip_prefix('/'))
+            .filter(|account| !account.contains('/'))
+        else {
+            return;
+        };
+        let repository = format!("{prefix}-do-sandbox");
+        let source = |t: &Template| {
+            let image = t.spec.as_ref()?.image.as_ref()?;
+            let ours = image
+                .repository
+                .as_deref()
+                .is_none_or(|r| r == repository || r == format!("{account}/{repository}"));
+            image.digest.clone().filter(|_| ours)
+        };
+        let Some(digest) = source(template) else {
+            return;
+        };
+        let in_use = listed.iter().any(|other| {
+            other.name != template.name
+                && other.status != TemplateStatus::Ready
+                && source(other).as_deref() == Some(digest.as_str())
+        });
+        if in_use {
+            return;
+        }
+        match client
+            .delete_registry_manifest(account, &repository, &digest)
+            .await
+        {
+            Ok(()) => tracing::info!(
+                template = %template.name, %digest,
+                "removed a ready DigitalOcean template's source from the registry"
+            ),
+            Err(error) => tracing::warn!(
+                template = %template.name, %digest, %error,
+                "could not remove a ready DigitalOcean template's source from the registry"
+            ),
+        }
+        self.cleaned.lock().unwrap().insert(template.name.clone());
     }
 }
 

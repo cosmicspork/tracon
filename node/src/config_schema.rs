@@ -431,6 +431,7 @@ pub const KEYS: &[KeySpec] = &[
     restart("digitalocean.api_url").host_only(),
     restart("digitalocean.image"),
     restart("digitalocean.registry").host_only(),
+    restart("digitalocean.keep_sources"),
     restart("digitalocean.base_template"),
     restart("digitalocean.size"),
     restart("digitalocean.limit"),
