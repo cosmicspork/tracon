@@ -254,6 +254,8 @@ async fn published_item(
             discovered_from: None,
             discovered_by_session: None,
             discovered_by_lane: None,
+            origin_plugin: None,
+            origin_ref: None,
         },
     )
     .unwrap();

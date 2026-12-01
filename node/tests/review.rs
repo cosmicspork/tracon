@@ -3679,6 +3679,8 @@ async fn a_reviewer_starts_on_a_task_its_submitter_still_holds() {
             discovered_from: None,
             discovered_by_session: None,
             discovered_by_lane: None,
+            origin_plugin: None,
+            origin_ref: None,
         },
     )
     .unwrap();
@@ -4443,6 +4445,8 @@ async fn publishing_leaves_the_item_open_until_the_operator_closes_the_task() {
             discovered_from: None,
             discovered_by_session: None,
             discovered_by_lane: None,
+            origin_plugin: None,
+            origin_ref: None,
         },
     )
     .unwrap();
@@ -4618,6 +4622,8 @@ async fn requirements_shown_on_review_are_pinned_to_the_revision() {
             discovered_from: None,
             discovered_by_session: None,
             discovered_by_lane: None,
+            origin_plugin: None,
+            origin_ref: None,
         },
     )
     .unwrap();
@@ -5389,6 +5395,8 @@ async fn a_same_commit_resubmission_with_new_prose_requires_a_fresh_reading() {
             discovered_from: None,
             discovered_by_session: None,
             discovered_by_lane: None,
+            origin_plugin: None,
+            origin_ref: None,
         },
     )
     .unwrap();

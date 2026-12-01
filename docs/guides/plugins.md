@@ -268,12 +268,14 @@ since it is served under `/t/<token>/`.
 ### A plugin calling the node
 
 A plugin can call the node back, as itself, for what it cannot do alone: put a card in
-front of you, push you a notification, or use another plugin's tool. It names the
+front of you, push you a notification, use another plugin's tool, or create and read work
+items on its channel's ledger. It names the
 methods it calls in its manifest, and the install card lists them under **Calls the
 node**:
 
 ```toml
-node_methods = ["approval/request", "approval/status", "approval/withdraw", "notify", "tools/call"]
+node_methods = ["approval/request", "approval/status", "approval/withdraw", "notify", "tools/call",
+                "work/create", "work/show", "work/list"]
 ```
 
 A plugin that names any is started with `--node-socket <path>` as well: a socket the node
@@ -283,7 +285,8 @@ start ends. Each request is a JSON-RPC 2.0 call, `POST /` with a JSON body and
 included, is refused with HTTP 401 (`-32001`), and a method the manifest does not name
 with `-32601`. The node knows which plugin and channel a request is from by the socket it
 arrived on, never by what the request says. Errors: `-32602` for params the method does
-not take, `-32003` for a refusal (`data.decision` is `denied` or `asked` for a tool call),
+not take, `-32003` for a refusal (`data.decision` is `denied` or `asked` for a tool call
+or a `work/*` call),
 `-32000` for a failure.
 
 - **`approval/request`** puts a card in your queue: `title` (one line, up to 200
@@ -321,6 +324,18 @@ not take, `-32003` for a refusal (`data.decision` is `denied` or `asked` for a t
   policy and the callee's `[[plugin]]` entry, logged on the channel's external log under
   `plugin:<name>`, and never held: one that would be asked is refused, naming the allow
   that would let it run.
+- **`work/create`** creates a work item on the plugin's channel: `title`, and optionally
+  `body`, `priority` (a level's name or a number), `project` (a repository's remote URL,
+  which resolves to the project a session there would use, or a project's name or id)
+  and `origin_ref` (the plugin's own reference for it, up to 256 bytes, which the node
+  keeps and never reads). The node stamps the item with the plugin's name as its origin,
+  from the socket, and the task page shows "Created by plugin `<name>`". **`work/show`**
+  and **`work/list`** return what the `work_show` and `work_list` tools return on the
+  plugin's channel; `work/list` also takes `origin: "self"` for only the items this
+  plugin created. All three are decided by the signed policy as `work_create`,
+  `work_show` and `work_list`, with the plugin's name as the `plugin` argument, logged
+  like `tools/call`, and never held. The shipped working agreements (from bundle v30)
+  allow them.
 
 ### SQL
 

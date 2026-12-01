@@ -23,6 +23,10 @@ pub struct NewWork {
     pub discovered_by_session: Option<String>,
     /// The lane of the harness outside the boundary that recorded it.
     pub discovered_by_lane: Option<String>,
+    /// The plugin that created it through `work/create`, and what that
+    /// plugin calls it. `None` on every agent and operator path.
+    pub origin_plugin: Option<String>,
+    pub origin_ref: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -69,6 +73,8 @@ pub fn create(store: &Store, bus: &Bus, site: &str, w: NewWork) -> Result<WorkIt
         discovered_from: w.discovered_from,
         discovered_by_session: w.discovered_by_session,
         discovered_by_lane: w.discovered_by_lane,
+        origin_plugin: w.origin_plugin,
+        origin_ref: w.origin_ref,
         phase_plan_slug: None,
         closed_by_session: None,
         created_ms: now,
@@ -483,6 +489,8 @@ mod search_tests {
             discovered_from: None,
             discovered_by_session: None,
             discovered_by_lane: None,
+            origin_plugin: None,
+            origin_ref: None,
             phase_plan_slug: None,
             closed_by_session: None,
             created_ms: 0,
@@ -499,5 +507,47 @@ mod search_tests {
         // The bare kind is in every task's name, so it is not a match.
         assert!(!matches(&item, "task-"));
         assert!(!matches(&item, "zzzz-nothing"));
+    }
+}
+
+#[cfg(test)]
+mod origin_tests {
+    use super::*;
+
+    /// A plugin's origin on an item replicates: a peer applying the change
+    /// reads the same `origin_plugin` and `origin_ref`.
+    #[test]
+    fn an_items_plugin_origin_survives_replication() {
+        let here = Store::open_in_memory().unwrap();
+        let there = Store::open_in_memory().unwrap();
+        let bus = Bus::new();
+        let item = create(
+            &here,
+            &bus,
+            "site-a",
+            NewWork {
+                channel: "personal".into(),
+                project_id: None,
+                title: "From a plugin".into(),
+                body: String::new(),
+                deps: vec![],
+                priority: 2,
+                discovered_from: None,
+                discovered_by_session: None,
+                discovered_by_lane: None,
+                origin_plugin: Some("workboard".into()),
+                origin_ref: Some("task:0190c1".into()),
+            },
+        )
+        .unwrap();
+        let changes = here
+            .changes_of_site_after("site-a", "personal", 0, 100)
+            .unwrap();
+        assert!(!changes.is_empty());
+        there.apply_changes("site-a", "personal", &changes).unwrap();
+        let copy = there.work_get(&item.id).unwrap().unwrap();
+        assert_eq!(copy.origin_plugin.as_deref(), Some("workboard"));
+        assert_eq!(copy.origin_ref.as_deref(), Some("task:0190c1"));
+        assert_eq!(copy, item);
     }
 }

@@ -36,6 +36,18 @@ pub const NODE_METHODS: &[(&str, &str)] = &[
         "tools/call",
         "calls other plugins' tools, as itself, under policy",
     ),
+    (
+        "work/create",
+        "creates work items on its channel, as itself, under policy",
+    ),
+    (
+        "work/show",
+        "reads a work item on its channel, under policy",
+    ),
+    (
+        "work/list",
+        "lists the work items on its channel, under policy",
+    ),
 ];
 
 /// Formats the node renders itself, which no plugin may own.

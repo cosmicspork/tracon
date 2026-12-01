@@ -30,7 +30,7 @@ const CALLER: &str = r#"name = "caller"
 version = "1.0.0"
 contract = 1
 exec = ["bin/caller"]
-node_methods = ["approval/request", "approval/status", "approval/withdraw", "notify", "tools/call"]
+node_methods = ["approval/request", "approval/status", "approval/withdraw", "notify", "tools/call", "work/create", "work/show", "work/list"]
 
 [[tool]]
 name = "node"
@@ -827,5 +827,224 @@ async fn a_plugin_withdraws_a_card_it_raised_and_nobody_is_said_to_have_decided_
         rig.store.get_approval(&theirs).unwrap().unwrap().state,
         approvals::PENDING
     );
+    rig.manager.plugins().shutdown().await;
+}
+
+/// The shipped working agreements, with the fake's own `node` tool allowed
+/// so the agent's call that drives it runs.
+fn shipped_with(extra: &str) -> Policy {
+    let mut policy: Policy = toml::from_str(&format!(
+        "{}\n[[rule]]\nid = \"test-allow\"\nverdict = \"allow\"\nreason = \"Under test.\"\nkinds = [\"tool\"]\nmatches = [\"caller__node\", \"modest__node\"]\n{extra}",
+        tracon::policy::WORKING_AGREEMENTS
+    ))
+    .unwrap();
+    policy.trusted = true;
+    policy
+}
+
+#[tokio::test]
+async fn a_plugin_creates_shows_and_lists_work_items_stamped_with_its_origin() {
+    let rig = rig("ledger", vec![], shipped_with(""));
+    let out = rig
+        .node(
+            "work/create",
+            json!({
+                "title": "DEV-1234: Rotate the SIS feed credentials",
+                "body": "Rotate them.",
+                "priority": "Urgent",
+                "project": "https://gitlab.example.edu/group/repo.git",
+                "origin_ref": "task:0190c1",
+            }),
+        )
+        .await;
+    let item = result(&out).clone();
+    let id = item["id"].as_str().unwrap().to_string();
+    assert_eq!(item["title"], "DEV-1234: Rotate the SIS feed credentials");
+    assert_eq!(item["body"], "Rotate them.");
+    assert_eq!(item["priority"], 4);
+    assert_eq!(
+        item["origin"],
+        json!({ "plugin": "caller", "ref": "task:0190c1" })
+    );
+    // The project a session on a checkout of that repository would use.
+    let project = tracon::corpus::project::project_id("ledger", "gitlab.example.edu/group/repo");
+    assert_eq!(item["project"]["id"], project.as_str(), "{item}");
+    assert_eq!(item["project"]["name"], "repo");
+    let row = rig.store.work_get(&id).unwrap().unwrap();
+    assert_eq!(row.origin_plugin.as_deref(), Some("caller"));
+    assert_eq!(row.origin_ref.as_deref(), Some("task:0190c1"));
+    assert_eq!(row.channel, "ledger");
+
+    // The default priority, no project, and a different spelling of the
+    // same remote naming the same project.
+    let out = rig
+        .node(
+            "work/create",
+            json!({ "title": "Second", "project": "git@gitlab.example.edu:group/repo" }),
+        )
+        .await;
+    assert_eq!(result(&out)["priority"], 2);
+    assert_eq!(result(&out)["project"]["id"], project.as_str());
+    let out = rig.node("work/create", json!({ "title": "Third" })).await;
+    assert_eq!(result(&out)["project"], Value::Null);
+    assert_eq!(result(&out)["origin"]["ref"], Value::Null);
+
+    // An item the operator made has no origin, and `origin: self` leaves it
+    // out.
+    let theirs = tracon::corpus::work::create(
+        &rig.store,
+        rig.manager.bus(),
+        rig.manager.node_id(),
+        tracon::corpus::work::NewWork {
+            channel: "ledger".into(),
+            project_id: None,
+            title: "The operator's".into(),
+            body: String::new(),
+            deps: vec![],
+            priority: 2,
+            discovered_from: None,
+            discovered_by_session: None,
+            discovered_by_lane: None,
+            origin_plugin: None,
+            origin_ref: None,
+        },
+    )
+    .unwrap();
+    let out = rig.node("work/list", json!({})).await;
+    assert_eq!(result(&out)["total"], 4, "{out}");
+    let out = rig.node("work/list", json!({ "origin": "self" })).await;
+    let listed: Vec<&str> = result(&out)["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(listed.len(), 3, "{out}");
+    assert!(!listed.contains(&"The operator's"));
+    let out = rig
+        .node("work/list", json!({ "origin": "self", "query": "SIS" }))
+        .await;
+    assert_eq!(result(&out)["total"], 1);
+
+    let out = rig.node("work/show", json!({ "id": id })).await;
+    assert_eq!(result(&out)["origin"]["plugin"], "caller");
+    assert_eq!(result(&out)["body"], "Rotate them.");
+    let out = rig.node("work/show", json!({ "id": theirs.id })).await;
+    assert!(result(&out).get("origin").is_none(), "{out}");
+
+    // Logged on the channel under the plugin's lane.
+    let events = rig.store.external_events_after("ledger", 0, 100).unwrap();
+    assert!(
+        events
+            .iter()
+            .any(|e| e.lane.as_deref() == Some("plugin:caller")
+                && e.kind == "tool_decided"
+                && e.payload["tool"] == "work_create"
+                && e.payload["decision"] == "policy_allowed"),
+        "{events:?}"
+    );
+    rig.manager.plugins().shutdown().await;
+}
+
+#[tokio::test]
+async fn a_plugins_work_calls_are_refused_as_their_params_and_policy_say() {
+    let rig = rig("ledger-refused", vec![], shipped_with(""));
+    // The origin is the node's to say, and bad params are params.
+    for params in [
+        json!({ "title": "x", "origin_plugin": "someone-else" }),
+        json!({ "title": " " }),
+        json!({ "body": "no title" }),
+        json!({ "title": "x", "colour": "red" }),
+        json!({ "title": "x", "origin_ref": "r".repeat(257) }),
+        json!({ "title": "x", "priority": "Whenever" }),
+        json!({ "title": "x", "priority": true }),
+        json!({ "title": "x", "project": "no-such-project" }),
+    ] {
+        let out = rig.node("work/create", params.clone()).await;
+        assert_eq!(error(&out)["code"], -32602, "{params}: {out}");
+    }
+    let out = rig.node("work/list", json!({ "origin": "everyone" })).await;
+    assert_eq!(error(&out)["code"], -32602, "{out}");
+    let out = rig.node("work/show", json!({ "id": "nothing" })).await;
+    assert_eq!(error(&out)["code"], -32602, "{out}");
+    assert!(rig
+        .store
+        .work_status("ledger-refused", None)
+        .unwrap()
+        .is_empty());
+
+    // A manifest that does not name the method is not answered.
+    let out = rig
+        .node_as("modest", "work/create", json!({ "title": "x" }), json!({}))
+        .await;
+    assert_eq!(error(&out)["code"], -32601, "{out}");
+    rig.manager.plugins().shutdown().await;
+
+    // A bundle rule denying it for this plugin refuses it.
+    let rig = rig_with(
+        "ledger-denied",
+        vec![],
+        shipped_with(
+            "[[rule]]\nid = \"no-caller-work\"\nverdict = \"deny\"\nreason = \"Not this one.\"\nkinds = [\"tool\"]\nmatches = [\"work_create\"]\n",
+        ),
+    );
+    let out = rig.node("work/create", json!({ "title": "x" })).await;
+    assert_eq!(error(&out)["code"], tracon::plugin::host::REFUSED);
+    assert_eq!(error(&out)["data"]["decision"], "denied", "{out}");
+    assert!(error(&out)["message"]
+        .as_str()
+        .unwrap()
+        .contains("no-caller-work"));
+    assert!(rig
+        .store
+        .work_status("ledger-denied", None)
+        .unwrap()
+        .is_empty());
+    rig.manager.plugins().shutdown().await;
+
+    // One no rule allows is asked, and a plugin's call is never held.
+    let rig = rig_with("ledger-asked", vec![], allowing(&["caller__node"]));
+    let out = rig.node("work/create", json!({ "title": "x" })).await;
+    assert_eq!(error(&out)["code"], tracon::plugin::host::REFUSED);
+    assert_eq!(error(&out)["data"]["decision"], "asked", "{out}");
+    assert!(rig
+        .store
+        .work_status("ledger-asked", None)
+        .unwrap()
+        .is_empty());
+    assert!(rig
+        .store
+        .approvals_of_session("ledger-asked")
+        .unwrap()
+        .is_empty());
+    rig.manager.plugins().shutdown().await;
+
+    // An allow scoped to another plugin by the `plugin` argument does not
+    // allow this one.
+    let rig = rig_with("ledger-scoped", vec![], {
+        let mut p: Policy = toml::from_str(
+            r#"
+                version = 9
+                [[rule]]
+                id = "test-allow"
+                verdict = "allow"
+                reason = "Under test."
+                kinds = ["tool"]
+                matches = ["caller__node"]
+                [[rule]]
+                id = "workboard-ledger"
+                verdict = "allow"
+                reason = "Only workboard."
+                kinds = ["tool"]
+                matches = ["work_create"]
+                args = { plugin = ["workboard"] }
+                "#,
+        )
+        .unwrap();
+        p.trusted = true;
+        p
+    });
+    let out = rig.node("work/create", json!({ "title": "x" })).await;
+    assert_eq!(error(&out)["data"]["decision"], "asked", "{out}");
     rig.manager.plugins().shutdown().await;
 }

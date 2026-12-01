@@ -1253,6 +1253,10 @@ export interface WorkItem {
   discovered_by_session: string | null
   /** The lane of the harness outside the boundary that recorded the item, if one did. */
   discovered_by_lane?: string | null
+  /** The plugin that created the item through the node's `work/create`. */
+  origin_plugin?: string | null
+  /** That plugin's own reference for the item; opaque to the node. */
+  origin_ref?: string | null
   phase_plan_slug: string | null
   closed_by_session: string | null
   /** `merge`: the item closes when its change merges. `operator`: it waits

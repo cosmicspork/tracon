@@ -298,6 +298,8 @@ async fn peer_compose_applies_its_scoped_work_before_the_mesh_tap_arrives() {
             discovered_from: None,
             discovered_by_session: None,
             discovered_by_lane: None,
+            origin_plugin: None,
+            origin_ref: None,
         },
     )
     .unwrap();
