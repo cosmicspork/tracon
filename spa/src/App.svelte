@@ -22,7 +22,7 @@
   import DeviceApproval from './routes/DeviceApproval.svelte'
   import PasskeyOffer from './components/PasskeyOffer.svelte'
   import StepUpPrompt from './components/StepUpPrompt.svelte'
-  import RestartBanner from './components/RestartBanner.svelte'
+  import StatusStrip from './components/StatusStrip.svelte'
   import OutcomeToasts from './components/OutcomeToasts.svelte'
   import { attention } from './lib/attention'
   import { stashToken, tokenFromHash } from './lib/auth'
@@ -31,7 +31,9 @@
   import { clock } from './lib/clock.svelte'
   import { servingBanner } from './lib/nodes'
   import { hubLight, nodeLight, runningHere } from './lib/railStatus'
-  import { remedy } from './lib/refusal'
+  import { providerCardHref, providerLabel, signInsNeeded } from './lib/providers'
+  import { restartBanner } from './lib/restart'
+  import { statusLines as linesFor } from './lib/statusStrip'
   import { router } from './lib/router.svelte'
   import { nameLookup, screenFor } from './lib/routes'
   import NameLookup from './components/NameLookup.svelte'
@@ -143,6 +145,34 @@
     }),
   )
   const hubStatus = $derived(hubLight(store.mesh, clock.now))
+  // Home also carries the sign-ins that need renewing and a newer bundle of
+  // working agreements than the one installed, as lines of the same strip.
+  const home = $derived(screen.name === 'home' && !lookup)
+  const policyBehind = $derived.by(() => {
+    const policy = store.node?.policy
+    return home && policy?.trusted && policy.shipped > policy.running ? policy : null
+  })
+  const statusLines = $derived(
+    linesFor({
+      connectionLost: store.connectionLost,
+      node: store.node,
+      cannotRun,
+      stale: staleVersion
+        ? { running: staleVersion, page: versionLabel(__TRACON_VERSION__, __TRACON_BUILD__) }
+        : null,
+      restart: restartBanner(store.restart),
+      hubDown,
+      reconnected: store.reconnected,
+      signIns: home
+        ? signInsNeeded(store.nodes, store.providers).map((entry) => ({
+            provider: providerLabel(entry.provider),
+            nodes: entry.nodes.map((node) => node.name),
+            href: providerCardHref(entry.nodes[0].id),
+          }))
+        : [],
+      policy: policyBehind,
+    }),
+  )
 </script>
 
 {#if store.authRequired}
@@ -178,15 +208,15 @@
       <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3" /><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1" /></svg>
       <span class="lbl">Settings</span>
     </a>
-    <!-- The name is in Settings; a long one would wrap here. What is wrong is
-         in the banners; the light only says that something is. -->
+    <!-- A long name is cut rather than wrapped. What is wrong is in the
+         strip; the light and its word only say that something is. -->
     <div class="foot">
       <span class="light" title={[`node: ${nodeStatus.state}`, ...nodeStatus.detail].join('\n')} aria-label="node: {nodeStatus.state}"
-        ><i class="dot {nodeStatus.tone}"></i><span class="lbl">node</span></span
+        ><i class="dot {nodeStatus.tone}"></i><span class="lbl">{store.node?.name ? `${store.node.name} · ` : ''}{nodeStatus.word}</span></span
       >
       {#if hubStatus}
         <span class="light" title="hub: {hubStatus.state}" aria-label="hub: {hubStatus.state}"
-          ><i class="dot {hubStatus.tone}"></i><span class="lbl">hub</span></span
+          ><i class="dot {hubStatus.tone}"></i><span class="lbl">{hubStatus.word}</span></span
         >
       {/if}
     </div>
@@ -197,38 +227,7 @@
   </nav>
 
   <main class:full={fullPage}>
-    {#if store.connectionLost}
-      <div class="banner crit">Connection lost <b>· reconnecting. Saved work remains on the node; keep this page open to preserve unsent text.</b></div>
-    {/if}
-    {#if store.node?.state === 'refused' && store.node.reconciling}
-      <div class="banner dim">Setting up the isolated runtime <b>· local tasks start once its checks pass.</b> <a href="/settings#system">Details</a></div>
-    {:else if store.node?.state === 'refused'}
-      <div class="banner crit">
-        Local tasks unavailable <b>· this node failed its isolation check.</b>
-        <a href="/settings#system">Review setup</a>
-        <details>
-          <summary>Technical details</summary>
-          <p>{store.node.failed_check}: {store.node.failed_detail}</p>
-          <p>{remedy(store.node.failed_check)}</p>
-        </details>
-      </div>
-    {/if}
-    {#if cannotRun}
-      <div class="banner">This node cannot run tasks <b>· {cannotRun.detail}</b> <a href={cannotRun.href}>{cannotRun.action}</a></div>
-    {/if}
-    {#if staleVersion}
-      <div class="banner">
-        tracon {staleVersion} is running <b>· this page is still {versionLabel(__TRACON_VERSION__, __TRACON_BUILD__)}.</b>
-        <button class="lnk" type="button" onclick={() => location.reload()}>Reload</button>
-      </div>
-    {/if}
-    <RestartBanner />
-    <!-- Degraded is a state, not an error: quiet, persistent, not dismissable. -->
-    {#if hubDown}
-      <div class="banner dim">Hub unavailable <b>· local sessions continue. Queued shared updates are not yet confirmed on peers.</b></div>
-    {:else if store.reconnected !== null}
-      <div class="banner ok">Hub reconnected <b>· {store.reconnected} queued update{store.reconnected === 1 ? '' : 's'} handed to the hub</b></div>
-    {/if}
+    <StatusStrip lines={statusLines} onretry={() => store.retry()} />
     {#if lookup}
       <NameLookup {lookup} />
     {:else if screen.name === 'review'}
@@ -308,7 +307,8 @@
   /* Sits at the bottom because `sp` above it grows; this must not. */
   .foot { padding: 8px 16px; font: 11.5px var(--mono); color: var(--dim); display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: none; }
   /* The dot centred under the nav icons, the word under their labels. */
-  .light { display: flex; align-items: center; gap: 15px; padding-left: 5px; cursor: default; }
+  .light { display: flex; align-items: center; gap: 15px; padding-left: 5px; cursor: default; min-width: 0; }
+  .light .lbl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink2); }
   .light .dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--dim); opacity: 0.6; }
   .light .dot.ok { background: var(--ok); opacity: 1; }
   .light .dot.wait { background: var(--wait); opacity: 1; }

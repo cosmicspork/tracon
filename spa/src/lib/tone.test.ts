@@ -1,5 +1,7 @@
 import { expect, test } from 'bun:test'
-import { sessionTone } from './tone'
+import { meterShare, sessionIcon, sessionTone } from './tone'
+import { ICON } from './icons'
+import type { Session } from './types'
 
 test('an ended session is green only when its work landed', () => {
   expect(sessionTone({ state: 'closed', end_reason: 'phase_done' })).toBe('ok')
@@ -26,4 +28,23 @@ test('a live session is waiting on you or running', () => {
   expect(sessionTone({ state: 'paused', end_reason: null })).toBe('wait')
   expect(sessionTone({ state: 'running', end_reason: null })).toBe('run')
   expect(sessionTone({ state: 'suspended', end_reason: null })).toBe('run')
+})
+
+test('each session state has its gutter icon', () => {
+  const at = (state: Session['state'], end_reason: Session['end_reason'] = null, phase = 'execute') =>
+    sessionIcon({ state, end_reason, phase } as Pick<Session, 'state' | 'end_reason' | 'phase'>)
+  expect(at('waiting_on_you')).toBe(ICON.waiting)
+  expect(at('running')).toBe(ICON.ring_or_spinner)
+  expect(at('starting')).toBe(ICON.ring_or_spinner)
+  expect(at('closed', 'phase_done')).toBe(ICON.merged)
+  expect(at('closed', 'phase_done', 'plan')).toBe(ICON.plan_update)
+  expect(at('closed', 'item_close')).toBe(ICON.closed)
+  expect(at('closed', 'harness_died')).toBe(ICON.failed)
+  expect(at('failed')).toBe(ICON.failed)
+})
+
+test('the meter is the share of the budget spent, capped, and absent with no budget', () => {
+  expect(meterShare(412_000, 2_000_000)).toBe(21)
+  expect(meterShare(3_000_000, 2_000_000)).toBe(100)
+  expect(meterShare(5, 0)).toBeNull()
 })

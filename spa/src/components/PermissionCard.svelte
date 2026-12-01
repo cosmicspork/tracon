@@ -8,6 +8,7 @@
   import { argumentsHash, cardRequest, editableFields, editedArguments, isApproval, isEgress, isWarmUpEgress, peerAdminCard, withheldOptions } from '../lib/permission'
   import { permissionOptions, type Permission } from '../lib/types'
   import { store } from '../lib/store.svelte'
+  import { ICON } from '../lib/icons'
 
   let { permission, inline = false }: { permission: Permission; inline?: boolean } = $props()
 
@@ -90,12 +91,14 @@
   <span class="bar"></span>
   {#if !inline}
     <span class="mono head">{formatAge(permission.created_ms, clock.now)}</span>
+    <span class="gi" aria-hidden="true">{egress ? ICON.fetch : ICON.ask}</span>
   {/if}
   <span class="t">
     <em>{approval ? 'Approval' : 'Permission'}</em>
     {permission.title}
     <small
-      ><span class="chip" class:self={owner?.is_self} class:off={held !== null}>{chipLabel(store.nodes, permission.node_id)}</span> · {permission.kind ?? 'tool'} · {lapsed
+      >{#if inline}<span class="chip" class:self={owner?.is_self} class:off={held !== null}>{chipLabel(store.nodes, permission.node_id)}</span>{:else}<span
+          class="i">{ICON.runner}</span>{nodeLabel(store.nodes, permission.node_id)}{/if} · {permission.kind ?? 'tool'} · {lapsed
         ? approval
           ? 'expired · nothing ran'
           : 'expired · denied by default'
@@ -216,6 +219,42 @@
 </div>
 
 <style>
+  /* On Home: the transcript's gutter (age | icon | request | answers), the
+     state a 3px bar plus wash. Inline in a session it keeps its own bar. */
+  .card:not(.inline) {
+    grid-template-columns: 52px 22px minmax(0, 1fr) auto;
+    column-gap: 10px;
+    align-items: start;
+    padding: 10px 14px;
+    background: linear-gradient(90deg, var(--wash-wait), transparent 38%), var(--s1);
+    box-shadow: inset 3px 0 0 var(--wait);
+    border-radius: 0 6px 6px 0;
+  }
+  .card:not(.inline) > .bar {
+    display: none;
+  }
+  .card:not(.inline) > .head {
+    font-size: 12px;
+    padding-top: 2px;
+  }
+  .card:not(.inline) > .act {
+    align-self: center;
+  }
+  .gi {
+    font: 14px/20px var(--mono);
+    text-align: center;
+    color: var(--wait);
+  }
+  .i {
+    margin-right: 4px;
+  }
+  .card:not(.inline).held {
+    background: linear-gradient(90deg, var(--wash-dim), transparent 38%), var(--s1);
+    box-shadow: inset 3px 0 0 var(--dim);
+  }
+  .card.held .gi {
+    color: var(--dim);
+  }
   .card {
     display: grid;
     grid-template-columns: 3px 72px minmax(0, 1fr) auto;
@@ -355,12 +394,22 @@
   /* A phone has no room for the title beside up to four answers: the answers
      take their own row and wrap. */
   @media (max-width: 700px) {
-    .card,
     .card.inline {
       grid-template-columns: 3px minmax(0, 1fr);
     }
-    .head {
+    .card:not(.inline) {
+      grid-template-columns: 40px 18px minmax(0, 1fr);
+      padding: 10px;
+    }
+    .inline .head {
       display: none;
+    }
+    .card:not(.inline) .act {
+      grid-column: 3;
+    }
+    .card:not(.inline) .request,
+    .card:not(.inline) .fields {
+      grid-column: 3 / -1;
     }
     /* Wrapped, not cut: the expiry, an answer's error and the links into the
        session are all past where one line ends on a phone. */

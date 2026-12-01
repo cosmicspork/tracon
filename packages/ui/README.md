@@ -27,11 +27,11 @@ connectTheme()
 - `fonts.css`: the faces `--sans` and `--mono` name, as files in `fonts/`: Atkinson
   Hyperlegible Next (variable, weights 200 to 800, with italic) and Monaspice Ne
   (Monaspace Neon as Nerd Fonts patches it; regular, italic and bold, cut to Latin,
-  arrows, box drawing and the powerline glyphs). `index.css` imports it, and a bundler
+  arrows, box drawing and the icons the interface draws). `index.css` imports it, and a bundler
   copies the files beside your page's other assets, so nothing is fetched from another
   origin. `scripts/subset-fonts.sh` rebuilds them.
-- `tokens.css`: the custom properties (`--bg`, `--s1`..`--s3`, `--ink`, `--ink2`,
-  `--dim`, `--rule`, `--acc`, `--acc-ink`, `--wait`, `--crit`, `--ok`, the
+- `tokens.css`: the custom properties (`--bg`, `--s1`..`--s4`, `--ink`, `--ink2`,
+  `--dim`, `--rule`, `--acc`, `--acc-ink`, `--seg-on`, `--seg-bad`, `--wait`, `--crit`, `--ok`, the
   `--wash-*` and `--sans` / `--mono`). Dark by default; light follows the system
   unless `:root[data-theme]` says otherwise.
 - `base.css`: the reset and shared primitives (`.btn`, `.lnk`, `.banner`,

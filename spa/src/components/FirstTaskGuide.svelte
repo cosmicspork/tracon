@@ -1,231 +1,173 @@
 <script lang="ts">
-  import { formatTokens } from '../lib/format'
-  import { nodeReadiness } from '../lib/nodes'
-  import type { ChannelInfo, NodeInfo } from '../lib/types'
+  // Above the composer until the first session starts: what to do, in three
+  // steps, each pointing at the part of the bar it means. Where it runs is the
+  // bar's runner segment, shown whenever there is a choice.
+  import { ICON } from '../lib/icons'
 
-  let {
-    local,
-    localChannels = [],
-    peers,
-    selectedNodeId = null,
-    selectedChannel = null,
-    channel = null,
-    onchoose,
-  }: {
-    local: NodeInfo | null
-    localChannels?: string[]
-    peers: { node: NodeInfo; channel: string }[]
-    selectedNodeId?: string | null
-    selectedChannel?: string | null
-    channel?: ChannelInfo | null
-    onchoose: (nodeId: string, channel: string) => void
-  } = $props()
+  let { node }: { node: string } = $props()
 
-  const localReadiness = $derived(local ? nodeReadiness(local) : null)
-  const selected = $derived(
-    [
-      ...(local ? localChannels.map((channel) => ({ node: local, channel })) : []),
-      ...peers,
-    ].find((target) => target.node.id === selectedNodeId && target.channel === selectedChannel) ?? null,
-  )
-  const dailyLimit = $derived.by(() => {
-    const activeChannel = channel
-    const ceiling = activeChannel?.ceiling.ceiling
-    if (!activeChannel || ceiling === null || ceiling === undefined) return 'No daily channel ceiling is configured.'
-    const { usage_today: usage, state } = activeChannel.ceiling
-    return `${formatTokens(usage)} of ${formatTokens(ceiling)} tokens today${state === 'at' ? ' — new sessions are refused' : ''}.`
-  })
+  const KEY = 'tracon-first-task-dismissed'
+  let dismissed = $state(false)
+  try {
+    dismissed = localStorage.getItem(KEY) === '1'
+  } catch {
+    /* blocked storage */
+  }
+  function dismiss() {
+    dismissed = true
+    try {
+      localStorage.setItem(KEY, '1')
+    } catch {
+      /* blocked storage */
+    }
+  }
+  let more = $state(false)
 </script>
 
-<section class="guide" aria-labelledby="first-task-title">
-  <div class="heading">
-    <div>
+{#if !dismissed}
+  <section class="card" aria-labelledby="first-task-title">
+    <div class="top">
       <span class="eyebrow">First task</span>
-      <h2 id="first-task-title">Choose where it runs</h2>
+      <span class="acts">
+        <button type="button" class="lnk" aria-expanded={more} onclick={() => (more = !more)}>Budgets, approvals and recovery</button>
+        <button type="button" class="dis" onclick={dismiss}>dismiss</button>
+      </span>
     </div>
-  </div>
-
-  <div class="targets">
-    <div class="target-group">
-      <span class="label">Run here</span>
-      {#if local && localReadiness?.canRun && localChannels.length}
-        <div class="peer-list">
-          {#each localChannels as localChannel (localChannel)}
-            <button
-              class:selected={selectedNodeId === local.id && selectedChannel === localChannel}
-              type="button"
-              onclick={() => onchoose(local.id, localChannel)}
-            >
-              <b>{local.name}</b>
-              <small>{localChannel} · Ready to run</small>
-            </button>
-          {/each}
-        </div>
-      {:else}
-        <p>
-          {#if localReadiness?.canRun}
-            This ready node is not a member of an open channel. Add it to one before starting work here.
-          {:else}
-            This node is not a task runner yet{localReadiness ? `: ${localReadiness.label.toLowerCase()}.` : '.'}
-            <a href="/settings#system">Prepare it</a> if you want to run work here.
-          {/if}
-        </p>
-      {/if}
-    </div>
-
-    <div class="target-group">
-      <span class="label">Use an existing setup</span>
-      {#if peers.length}
-        <div class="peer-list">
-          {#each peers as peer (peer.node.id + ':' + peer.channel)}
-            <button
-              class:selected={selectedNodeId === peer.node.id && selectedChannel === peer.channel}
-              type="button"
-              onclick={() => onchoose(peer.node.id, peer.channel)}
-            >
-              <b>{peer.node.name}</b>
-              <small>{peer.channel} · Ready to run</small>
-            </button>
-          {/each}
-        </div>
-      {:else}
-        <p>
-          No channel member can run work. <a href="/settings#mesh">Connect a node</a>.
-        </p>
-      {/if}
-    </div>
-  </div>
-
-  {#if selected}
-    <div class="route">
-      <h3>{selected.node.name} is selected</h3>
-      <ol>
-        <li>
-          {#if selected.node.is_self}
-            Choose a forge repository, which {selected.node.name} clones if it has not yet, or copy files into a workspace there.
-          {:else}
-            Choose or name a forge repository (github.com/owner/name); {selected.node.name} clones it with its own forge credential if it has not yet. Local imports are not sent to a peer.
-          {/if}
-        </li>
-        <li>Start the task, then open its session for progress and permission requests.</li>
-      </ol>
-      <p><b>{channel?.name ?? 'Selected channel'}</b> · {dailyLimit}</p>
-      <details class="device">
-        <summary>Budgets, approvals and recovery</summary>
-        <p>Token caps are set in the composer.</p>
+    <h2 id="first-task-title">Say what should get done</h2>
+    <ol class="hints">
+      <li>
+        <span class="sn">1</span>
+        <span
+          >Pick a repository in <span class="mini want"><span aria-hidden="true">{ICON.repo}</span> choose a repository</span>. {node} clones it
+          if it has not yet, or upload a folder from the same picker.</span
+        >
+      </li>
+      <li>
+        <span class="sn">2</span>
+        <span>Write the task and press <span class="mini">Start ↵</span>. The rest of the bar has defaults; each label names what it sets.</span>
+      </li>
+      <li>
+        <span class="sn">3</span>
+        <span>Follow it in its session. Permission requests and reviews come back here, under <span class="wait">waiting on you</span>.</span>
+      </li>
+    </ol>
+    {#if more}
+      <div class="more">
+        <p>Token caps are set in the bar's budget. A session stops when it reaches its cap.</p>
         <p>Denied actions don't run. Allowing a request covers only that request.</p>
         <p><b>Stop</b> ends the harness; the workspace and records stay. Nothing publishes before review.</p>
-      </details>
-    </div>
-  {/if}
-
-  <details class="device">
-    <summary>Optional device setup</summary>
-    <p><a href="/settings#access">Register this browser for notifications</a> for permission and review prompts.</p>
-  </details>
-</section>
+      </div>
+    {/if}
+  </section>
+{/if}
 
 <style>
-  .guide {
-    display: grid;
-    gap: 14px;
-    max-width: 760px;
-    padding: 16px;
-    border: 1px solid var(--rule);
-    border-radius: 6px;
+  .card {
     background: var(--s1);
+    border-radius: 10px;
+    box-shadow: inset 0 0 0 1px var(--rule);
+    padding: 16px 18px 14px;
   }
-  .heading {
+  .top {
     display: flex;
-    align-items: start;
-    justify-content: space-between;
+    align-items: baseline;
     gap: 12px;
   }
-  .eyebrow,
-  .label {
-    display: block;
-    color: var(--dim);
-    font: 11px var(--mono);
-    letter-spacing: 0.04em;
+  .eyebrow {
+    font: 10.5px var(--mono);
+    letter-spacing: 0.08em;
     text-transform: uppercase;
+    color: var(--dim);
   }
-  h2,
-  h3,
-  p,
-  ol {
-    margin: 0;
+  .acts {
+    margin-left: auto;
+    display: flex;
+    gap: 16px;
+    align-items: baseline;
   }
-  h2 {
-    margin-top: 2px;
-    font: 600 19px var(--sans);
+  .acts .lnk {
+    font-size: 12.5px;
   }
-  h3 {
-    font: 600 14px var(--sans);
-  }
-  .targets {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 10px;
-  }
-  .target-group {
-    display: grid;
-    align-content: start;
-    gap: 6px;
-  }
-  button {
-    display: grid;
-    gap: 2px;
-    min-height: 52px;
-    padding: 9px 10px;
-    color: var(--ink);
-    text-align: left;
-    background: var(--s2);
-    border: 1px solid var(--rule);
-    border-radius: 4px;
+  .dis {
+    background: none;
+    border: 0;
+    padding: 0;
+    color: var(--dim);
+    font: 12.5px var(--sans);
     cursor: pointer;
   }
-  button:hover,
-  button.selected {
-    border-color: var(--acc);
-    background: var(--s3);
+  .dis:hover {
+    color: var(--ink);
   }
-  button b {
-    font: 600 13.5px var(--sans);
+  h2 {
+    margin: 4px 0 2px;
+    font: 700 18px var(--sans);
   }
-  small,
-  p,
-  li {
-    color: var(--ink2);
-    font: 12.5px/1.45 var(--sans);
-  }
-  .peer-list {
+  .hints {
+    list-style: none;
+    padding: 0;
     display: grid;
-    gap: 5px;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px;
+    margin: 10px 0 2px;
   }
-  .route {
+  .hints li {
     display: grid;
+    grid-template-columns: 22px minmax(0, 1fr);
     gap: 8px;
-    padding: 12px;
-    border-left: 2px solid var(--acc);
-    background: var(--s2);
+    font-size: 13px;
+    color: var(--ink2);
+    line-height: 1.55;
   }
-  ol {
+  .sn {
+    display: inline-flex;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    align-items: center;
+    justify-content: center;
+    font: 11px var(--mono);
+    background: var(--s3);
+    color: var(--ink);
+  }
+  .mini {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 20px;
+    padding: 0 8px;
+    border-radius: 10px;
+    font: 11.5px var(--mono);
+    background: var(--s3);
+    color: var(--ink);
+    vertical-align: 1px;
+    white-space: nowrap;
+  }
+  .mini.want {
+    color: var(--acc);
+  }
+  .wait {
+    color: var(--wait);
+  }
+  .more {
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px dashed var(--rule);
     display: grid;
     gap: 4px;
-    padding-left: 20px;
-  }
-  .device {
+    font-size: 12.5px;
     color: var(--ink2);
-    font: 12.5px/1.45 var(--sans);
   }
-  .device p {
-    margin-top: 6px;
+  .more p {
+    margin: 0;
   }
-  @media (max-width: 640px) {
-    .heading,
-    .targets {
-      grid-template-columns: 1fr;
-      display: grid;
+  @media (max-width: 700px) {
+    .hints {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 8px;
+    }
+    .top {
+      flex-wrap: wrap;
     }
   }
 </style>

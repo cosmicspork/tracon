@@ -18,13 +18,14 @@
   import ReviewCard from '../components/ReviewCard.svelte'
   import SessionRow from '../components/SessionRow.svelte'
   import SetupCard from '../components/SetupCard.svelte'
-  import SignInBanner from '../components/SignInBanner.svelte'
+  import LaneHeader from '../components/LaneHeader.svelte'
   import { api } from '../lib/api'
   import { feed, notRunLine, NOT_RUN_SHOWN } from '../lib/allowed-outcome'
   import { attention, type Thread } from '../lib/attention'
   import { defaultChannel, rememberedChannel } from '../lib/channel'
   import { clock } from '../lib/clock.svelte'
-  import { formatAge } from '../lib/format'
+  import { formatAge, formatTokens } from '../lib/format'
+  import { ICON } from '../lib/icons'
   import { combineLoads, hasAnswer, loadPhase } from '../lib/load'
   import { eligibleNodes, modelsForChannel } from '../lib/nodes'
   import { router } from '../lib/router.svelte'
@@ -123,16 +124,8 @@
     }),
   )
   const refetch = () => void store.refetch()
-  // A build can ship newer working agreements than the signed bundle the node
-  // runs; nothing else says so until a read the newer one allows asks.
-  const policyBehind = $derived.by(() => {
-    const policy = store.node?.policy
-    return policy?.trusted && policy.shipped > policy.running ? policy : null
-  })
-  function selectTask(nodeId: string, channel: string) {
-    selectedNodeId = nodeId
-    selectedChannel = channel
-  }
+  // How attention words a thread whose owning node cannot be reached.
+  const HELD_SUFFIX = 'cannot be decided until it returns'
   function syncComposerTarget(target: { nodeId: string | null; channel: string }) {
     selectedNodeId = target.nodeId
     selectedChannel = target.nodeId === null ? null : target.channel
@@ -159,6 +152,9 @@
   // Addressed with an item: the work screen sending a phase here to start.
   const params = $derived(new URLSearchParams(router.search))
   const itemId = $derived(params.get('item'))
+  // Nothing has run anywhere yet: the first-task card, every segment's label,
+  // and the lanes' empty lines.
+  const firstTask = $derived(!itemId && hasAnswer(store.loads.sessions) && store.sessions.size === 0)
   const phase = $derived<'plan' | 'execute'>(params.get('phase') === 'execute' ? 'execute' : 'plan')
   let item = $state<WorkView | null>(null)
   $effect(() => {
@@ -179,25 +175,20 @@
 {#if loadPhase(known) !== 'ready'}
   <LoadGate status={known} what="this node" onretry={refetch} retrying={store.refetching} />
 {/if}
-<SignInBanner />
-{#if policyBehind}
-  <div class="banner">This build ships working agreements v{policyBehind.shipped} <b>· v{policyBehind.running} is installed and still decides requests.</b> <a href="/settings#policies">Review and apply</a></div>
-{/if}
 {#if known.loaded}
   {#if canCompose}
-    {#if !itemId && hasAnswer(store.loads.sessions) && store.sessions.size === 0}
-      <FirstTaskGuide
-        local={store.node}
-        localChannels={localTaskTargets.map((target) => target.channel)}
-        peers={peerTaskTargets}
-        selectedNodeId={composerNodeId}
-        selectedChannel={composerChannel}
-        channel={composerChannelInfo}
-        onchoose={selectTask}
-      />
+    {#if firstTask}
+      <FirstTaskGuide node={store.node?.name ?? 'this node'} />
     {/if}
     {#key itemId}
-      <Composer {item} {phase} preferredNodeId={composerNodeId} preferredChannel={composerChannel} ontargetchange={syncComposerTarget} />
+      <Composer
+        {item}
+        {phase}
+        preferredNodeId={composerNodeId}
+        preferredChannel={composerChannel}
+        labels={firstTask}
+        ontargetchange={syncComposerTarget}
+      />
     {/key}
   {:else}
     <SetupCard />
@@ -220,17 +211,27 @@
   {/if}
 {/snippet}
 
-{#snippet lane(threads: Thread[], heading: string, note: string)}
+{#snippet lane(threads: Thread[], heading: string, note: string, empty: string | null = null)}
   {#if threads.length}
-    <div class="h4">{heading} <b>{threads.length} · {note}</b></div>
-    <div class="rows">
-      {#each threads as thread (thread.key)}
-        <div class="thread">
-          {#if thread.reason}<span class="why">{thread.reason}</span>{/if}
-          {@render card(thread)}
-        </div>
-      {/each}
-    </div>
+    <section>
+      <LaneHeader {heading} count={threads.length} hint={note} />
+      <div class="rows">
+        {#each threads as thread (thread.key)}
+          <!-- Off the decision lane: dimmed, with why on the right. A card
+               whose owner is out of reach already says so in its own
+               actions column, so it is not said twice. -->
+          <div class="thread" class:held={!!thread.reason}>
+            {@render card(thread)}
+            {#if thread.reason && !thread.reason.endsWith(HELD_SUFFIX)}<span class="why">{thread.reason}</span>{/if}
+          </div>
+        {/each}
+      </div>
+    </section>
+  {:else if empty !== null}
+    <section>
+      <LaneHeader {heading} count={0} />
+      <div class="empty-line">{empty}</div>
+    </section>
   {/if}
 {/snippet}
 
@@ -241,20 +242,28 @@
   <LoadGate status={store.loads.queue} what="what is waiting on you" onretry={refetch} retrying={store.refetching} />
 {/if}
 
-{@render lane(bay.decisions, 'Waiting on you', 'questions and requests before reviews · oldest first')}
-{@render lane(bay.agent, 'With the agent', 'nothing to decide until it comes back')}
-{@render lane(bay.external, 'Outside this node', 'in flight, or waiting on something to return')}
+{@render lane(
+  bay.decisions,
+  'waiting on you',
+  'questions and requests before reviews · oldest first',
+  firstTask ? 'nothing yet · requests from sessions and your own agents land here' : null,
+)}
+{@render lane(bay.agent, 'with the agent', 'nothing to decide until it comes back')}
+{@render lane(bay.external, 'outside this node', 'in flight, or waiting on something to return')}
 
 {#if notRun.length}
-  <div class="h4">Allowed, didn't run <b>{notRun.length} · until you open it</b></div>
-  <div class="rows">
-    {#each notRun as o (o.id)}
-      <a class="notrun" href="/approvals/{o.id}">
-        <span>{notRunLine(o)}</span>
-        <span class="mono">{formatAge(o.at_ms, clock.now)} ago</span>
-      </a>
-    {/each}
-  </div>
+  <section>
+    <LaneHeader heading="allowed, didn't run" count={notRun.length} hint="until you open it" />
+    <div class="rows">
+      {#each notRun as o (o.id)}
+        <a class="qrow crit" href="/approvals/{o.id}">
+          <span class="age">{formatAge(o.at_ms, clock.now)}</span>
+          <span class="gi" aria-hidden="true">{ICON.failed}</span>
+          <span class="ti">{notRunLine(o)}</span>
+        </a>
+      {/each}
+    </div>
+  </section>
 {/if}
 
 {#if notifications.length}
@@ -268,30 +277,42 @@
 {/if}
 
 {#if running.length}
-  <div class="h4">Running <b>{running.length}</b></div>
-  <div class="rows">
-    {#each running as s (s.id)}
-      <SessionRow session={s} />
-    {/each}
-  </div>
+  <section>
+    <LaneHeader heading="running" count={running.length} />
+    <div class="rows">
+      {#each running as s (s.id)}
+        <SessionRow session={s} />
+      {/each}
+    </div>
+  </section>
+{:else if firstTask}
+  <section>
+    <LaneHeader heading="running" count={0} />
+    <div class="empty-line">
+      no sessions yet{composerChannelInfo?.ceiling.ceiling
+        ? ` · ${composerChannelInfo.name} allows ${formatTokens(composerChannelInfo.ceiling.ceiling)} tokens a day`
+        : ''}
+    </div>
+  </section>
 {/if}
 
 <ExternalAgents />
 
 {#if landed.length}
-  <div class="h4">
-    Landed recently <b>{landed.length}</b>
-    <span class="r">
-      <button class="lnk" onclick={archiveAll} disabled={busy}>{busy ? 'Archiving…' : 'archive all'}</button>
-      <a href="/sessions">all sessions</a>
-      <a href="/reviews">all reviews</a>
-    </span>
-  </div>
-  <div class="rows">
-    {#each landed as s (s.id)}
-      <SessionRow session={s} onarchive={archive} />
-    {/each}
-  </div>
+  <section>
+    <LaneHeader heading="landed recently" count={landed.length}>
+      {#snippet aside()}
+        <button class="lnk" onclick={archiveAll} disabled={busy}>{busy ? 'Archiving…' : 'archive all'}</button>
+        <a class="lnk" href="/sessions">all sessions</a>
+        <a class="lnk" href="/reviews">all reviews</a>
+      {/snippet}
+    </LaneHeader>
+    <div class="rows">
+      {#each landed as s (s.id)}
+        <SessionRow session={s} onarchive={archive} />
+      {/each}
+    </div>
+  </section>
 {/if}
 
 <style>
@@ -300,43 +321,34 @@
     flex-direction: column;
     gap: 4px;
   }
+  section {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    min-width: 0;
+  }
   /* A thread off the decision lane keeps its card and says why it is there;
      nothing is hidden to make the count smaller. */
   .thread {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    min-width: 0;
+  }
+  .thread.held > :global(:first-child) {
+    opacity: 0.62;
   }
   .thread .why {
     font: 11.5px var(--mono);
+    color: var(--ink2);
+    text-align: right;
+    padding: 3px 14px 0;
+  }
+  .empty-line {
+    font: 12px var(--mono);
     color: var(--dim);
-  }
-  .h4 .r {
-    margin-left: auto;
-    display: flex;
-    gap: 14px;
-    align-items: baseline;
-    font: 12.5px var(--sans);
-    letter-spacing: 0;
-    text-transform: none;
-  }
-  .h4 .r .lnk {
-    font-size: 12.5px;
-  }
-  .notrun {
-    display: flex;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 8px 12px;
+    padding: 10px 14px;
+    border-radius: 0 6px 6px 0;
+    box-shadow: inset 3px 0 0 var(--s3);
     background: var(--s1);
-    box-shadow: inset 2px 0 0 var(--crit);
-    color: var(--ink);
-    text-decoration: none;
-    font: 13px var(--sans);
-  }
-  .notrun .mono {
-    color: var(--dim);
-    font: 11.5px var(--mono);
-    flex: none;
   }
 </style>

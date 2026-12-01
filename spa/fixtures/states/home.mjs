@@ -546,12 +546,14 @@ export default [
     id: 'home-first-task-peer-selected',
     area: 'home',
     route: '/',
-    title: 'First task guide, a peer chosen, details open',
-    note: 'Choosing a peer target: the route section, the work channel ceiling line, the expanded budgets/approvals details.',
+    title: 'First task guide, the work channel: a peer runs it',
+    note: 'Choosing work, which only work-pod runs: the runner segment appears (the start goes to a peer) and its popover lists both nodes, this one disabled with why. The guide\'s "Budgets, approvals and recovery" is open.',
     api: base({ '/api/queue': queue() }),
     act: async (page) => {
-      await page.locator('.guide button', { hasText: 'work-pod' }).first().click()
-      await page.locator('.guide .route details summary').click()
+      await page.getByRole('button', { name: 'Budgets, approvals and recovery' }).click()
+      await page.locator('.cmp [data-seg="channel"]').click()
+      await page.locator('.pop .opt', { hasText: 'work' }).click()
+      await page.locator('.cmp [data-seg="runner"]').click()
     },
   },
   {
@@ -559,7 +561,7 @@ export default [
     area: 'home',
     route: '/',
     title: 'First task guide, this node cannot run',
-    note: 'This node refused isolation, so only the peer is offered; "Run here" explains why with a Prepare link.',
+    note: 'This node refused isolation, so the peer runs it: the runner segment shows work-pod, and the strip says why this node cannot.',
     api: base({
       '/api/queue': queue(),
       '/api/nodes': [
@@ -587,13 +589,12 @@ export default [
     area: 'home',
     route: '/',
     title: 'Setup checklist, two steps left',
-    note: 'Provider connected and a channel exists, but this node is not a member and no model is offered to it. Expand the optional device setup.',
+    note: 'Provider connected and a channel exists, but this node is not a member and no model is offered to it: the current step carries its button.',
     api: base({
       '/api/queue': queue(),
       '/api/nodes': [node(), peer({ reachable: false, last_seen_ms: -7200000 })],
       '/api/channels': [channel('work', [PEER])],
     }),
-    act: clickText('Optional device setup'),
   },
   {
     id: 'home-loading',
@@ -703,7 +704,7 @@ export default [
         peer(),
       ],
     }),
-    act: clickText('Technical details'),
+    act: clickText('technical details'),
   },
   {
     id: 'home-node-cannot-run',
@@ -1200,7 +1201,7 @@ export default [
         ),
       }),
     }),
-    act: async (page) => page.locator('.banner.ready').waitFor(),
+    act: async (page) => page.locator('[data-testid=readiness]').waitFor(),
   },
   {
     id: 'home-readiness-not-a-repo',
@@ -1224,18 +1225,53 @@ export default [
       '/api/queue': queue({ ended: [session({ id: 's-gone', repo_path: LONG_REPO, branch: 'feat/old', state: 'closed', end_reason: 'item_close', created_ms: -100000, updated_ms: -50000 })] }),
       '/api/sessions': [session({ id: 's-gone', repo_path: LONG_REPO, branch: 'feat/old', state: 'closed', end_reason: 'item_close', created_ms: -100000, updated_ms: -50000 })],
     }),
-    act: async (page) => page.locator('.banner.ready').waitFor(),
+    act: async (page) => page.locator('[data-testid=readiness]').waitFor(),
   },
   {
-    id: 'home-composer-help-open',
+    id: 'home-composer-model-open',
     area: 'home',
     route: '/',
-    title: 'Composer: a help icon opened',
-    note: 'The circled ? beside Budget opens a short note under it; Esc or a click elsewhere closes it.',
+    title: 'Composer: the model popover',
+    note: '"automatic" names what it resolves to and the channel\'s binding; recent models marked; harness chips only when the model leaves a choice.',
     api: base(),
     act: async (page) => {
-      await page.getByRole('button', { name: 'adjust' }).click()
-      await page.getByRole('button', { name: 'About the budget' }).click()
+      await page.locator('.cmp [data-seg="model"]').click()
+    },
+  },
+  {
+    id: 'home-composer-repo-open',
+    area: 'home',
+    route: '/',
+    title: 'Composer: the repository popover',
+    note: 'Search, recent clones on this node, then the forge; upload is a link in the footer, a partial listing a dim note.',
+    api: base(),
+    act: async (page) => {
+      await page.locator('.cmp [data-seg="repo"]').click()
+    },
+  },
+  {
+    id: 'home-composer-budget-open',
+    area: 'home',
+    route: '/',
+    title: 'Composer: the budget popover',
+    note: 'Chips and a custom amount; the popover ends at the segment\'s right edge.',
+    api: base(),
+    act: async (page) => {
+      await page.locator('.cmp [data-seg="budget"]').click()
+    },
+  },
+  {
+    id: 'home-composer-keyboard',
+    area: 'home',
+    route: '/',
+    title: 'Composer: keyboard focus on a segment',
+    note: 'Alt+↓ from the prompt reaches the bar, → moves on; the focused segment shows a ring and its label.',
+    api: base(),
+    sizes: ['desktop'],
+    act: async (page) => {
+      await page.locator('.cmp textarea').focus()
+      await page.keyboard.press('Alt+ArrowDown')
+      await page.keyboard.press('ArrowRight')
     },
   },
   {
@@ -1249,7 +1285,7 @@ export default [
     }),
     act: async (page) => {
       await page.locator('textarea').first().fill('Add a burst test for the per-token limiter')
-      await page.getByRole('button', { name: 'Start session' }).click()
+      await page.getByRole('button', { name: 'Start', exact: true }).click()
     },
   },
 

@@ -145,6 +145,16 @@ class Store {
     this.openStream()
   }
 
+  /** The strip's "Retry now": open the stream again at once instead of waiting out the browser's backoff. */
+  retry() {
+    if (this.authRequired) return
+    if (!this.source) return this.connect()
+    if (this.source.readyState === EventSource.OPEN) return
+    this.source.close()
+    this.source = null
+    this.openStream()
+  }
+
   /** Counts down to saying the connection is lost, unless the stream opens first. */
   private armLost() {
     if (this.lostTimer !== undefined) return

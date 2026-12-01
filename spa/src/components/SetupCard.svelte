@@ -4,6 +4,7 @@
   import { setupSteps } from '../lib/firstrun'
   import { modelsForChannel } from '../lib/nodes'
   import { store } from '../lib/store.svelte'
+  import { ICON } from '../lib/icons'
 
   const localChannels = $derived.by(() => {
     const node = store.node
@@ -25,115 +26,165 @@
     }),
   )
   const left = $derived(steps.filter((s) => !s.done).length)
+  const current = $derived(steps.findIndex((s) => !s.done))
+  const name = $derived(store.node?.name ?? 'this node')
+  const words = ['No', 'One', 'Two', 'Three', 'Four', 'Five']
 </script>
 
-  <div class="setup">
-    <div>
-      <span class="eyebrow">Run here</span>
-      <p>
-        Set up this node to run work locally. {left === 1 ? 'One local step remains.' : `${left} local steps remain.`}
-      </p>
-    </div>
+<section class="card" aria-labelledby="setup-title">
+  <span class="eyebrow">Run here</span>
+  <h2 id="setup-title">Set up {name} to run work</h2>
+  <p class="lede">
+    {words[left] ?? left} step{left === 1 ? '' : 's'} left. The composer appears once a model is offered to a channel this node belongs to.
+  </p>
+  <ol class="steps">
     {#each steps as s, i (s.title)}
-      <a href={s.href} class:done={s.done}>
-        <i>{s.done ? '✓' : i + 1}</i>
-        <span>{s.title}<small>{s.detail}</small></span>
-      </a>
+      <li class="step" class:done={s.done} class:now={i === current} class:todo={!s.done && i !== current}>
+        <span class="si" aria-hidden="true">{#if s.done}{ICON.passed}{:else}<span class="sn">{i + 1}</span>{/if}</span>
+        <span class="tx">
+          <a class="st" href={s.href}>{s.title}</a>
+          <span class="sd">{s.detail}</span>
+        </span>
+        {#if i === current}<a class="btn p" href={s.href}>{s.action}</a>{:else}<span></span>{/if}
+      </li>
     {/each}
-    <div class="existing">
-      <span class="eyebrow">Use an existing setup</span>
-      <p>
-        Have a node already? <a class="optional" href="/settings#mesh">Connect it to this mesh</a>.
-      </p>
-    </div>
-    <details>
-      <summary>Optional device setup</summary>
-      <p><a class="optional" href="/settings#access">Register this browser for notifications</a> for prompts.</p>
-    </details>
+  </ol>
+  <div class="alt">
+    <span>Have a node already? <a class="lnk" href="/settings#mesh">Connect {name} to its mesh</a></span>
+    <span
+      ><span class="ic" aria-hidden="true">{ICON.more}</span> Optional:
+      <a class="lnk" href="/settings#access">get prompts as notifications in this browser</a></span
+    >
   </div>
+</section>
 
 <style>
-  .setup {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
+  .card {
     background: var(--s1);
-    border-radius: 6px;
-    padding: 14px 16px;
-    max-width: 560px;
-  }
-  p {
-    margin: 0;
-    color: var(--ink2);
-    font-size: 13.5px;
-    line-height: 1.5;
+    border-radius: 10px;
+    box-shadow: inset 0 0 0 1px var(--rule);
+    padding: 16px 18px 14px;
+    max-width: 760px;
   }
   .eyebrow {
-    display: block;
-    margin-bottom: 2px;
-    color: var(--dim);
-    font: 11px var(--mono);
-    letter-spacing: 0.05em;
+    font: 10.5px var(--mono);
+    letter-spacing: 0.08em;
     text-transform: uppercase;
+    color: var(--dim);
   }
-  a {
+  h2 {
+    margin: 4px 0 2px;
+    font: 700 18px var(--sans);
+  }
+  .lede {
+    color: var(--ink2);
+    font-size: 13.5px;
+    margin: 0 0 10px;
+  }
+  .steps {
+    list-style: none;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin: 6px 0 4px;
+  }
+  .step {
     display: grid;
-    grid-template-columns: 22px minmax(0, 1fr);
-    gap: 10px;
-    align-items: baseline;
-    padding: 7px 8px;
-    border-radius: 3px;
+    grid-template-columns: 30px minmax(0, 1fr) auto;
+    column-gap: 10px;
+    align-items: center;
+    padding: 8px 10px;
+    border-radius: 6px;
+  }
+  .si {
+    font: 14px var(--mono);
+    text-align: center;
+  }
+  .sn {
+    display: inline-flex;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    align-items: center;
+    justify-content: center;
+    font: 11.5px var(--mono);
+    box-shadow: inset 0 0 0 1px var(--rule);
+    color: var(--dim);
+  }
+  .tx {
+    min-width: 0;
+  }
+  .st {
+    display: block;
+    font-size: 14px;
     color: var(--ink);
     text-decoration: none;
-    font: 500 13.5px var(--sans);
   }
-  a:hover {
-    background: var(--s2);
+  .st:hover {
+    text-decoration: underline;
   }
-  a i {
-    font: 12px var(--mono);
-    font-style: normal;
-    color: var(--acc);
-    text-align: center;
-    border: 1.5px solid var(--acc);
-    border-radius: 50%;
-    width: 20px;
-    height: 20px;
-    line-height: 18px;
-    box-sizing: border-box;
-  }
-  a.done {
-    color: var(--dim);
-  }
-  a.done i {
-    color: var(--ok);
-    border-color: var(--ok);
-  }
-  small {
+  .sd {
     display: block;
-    font: 12px var(--mono);
-    color: var(--dim);
-    font-weight: 400;
-    margin-top: 1px;
-  }
-  .existing {
-    display: grid;
-    gap: 2px;
-    margin-top: 6px;
-    padding-top: 10px;
-    border-top: 1px solid var(--rule);
-  }
-  details {
+    font: 11.5px var(--mono);
     color: var(--ink2);
+    margin-top: 2px;
+  }
+  .step.done .st {
+    color: var(--ink2);
+  }
+  .step.done .si {
+    color: var(--ok);
+  }
+  .step.now {
+    background: linear-gradient(90deg, var(--wash-run), transparent 60%);
+    box-shadow: inset 3px 0 0 var(--acc);
+    border-radius: 0 6px 6px 0;
+  }
+  .step.now .sn {
+    box-shadow: none;
+    background: var(--acc);
+    color: var(--acc-ink);
+  }
+  .step.now .st {
+    font-weight: 700;
+  }
+  .step.todo {
+    opacity: 0.7;
+  }
+  .step.todo .st {
+    color: var(--ink2);
+  }
+  .btn {
+    text-decoration: none;
+    white-space: nowrap;
+  }
+  .alt {
+    border-top: 1px dashed var(--rule);
+    margin-top: 10px;
+    padding-top: 10px;
+    display: flex;
+    gap: 6px 18px;
+    flex-wrap: wrap;
+    font-size: 13px;
+    color: var(--ink2);
+    align-items: baseline;
+  }
+  .alt .lnk {
     font-size: 13px;
   }
-  details p {
-    margin-top: 4px;
+  .ic {
+    font-family: var(--mono);
+    color: var(--dim);
   }
-  a.optional {
-    display: inline;
-    padding: 0;
-    text-decoration: underline;
-    font: inherit;
+  @media (max-width: 700px) {
+    .step {
+      grid-template-columns: 26px minmax(0, 1fr);
+    }
+    .step .btn {
+      grid-column: 2;
+      justify-self: start;
+      margin-top: 8px;
+    }
   }
 </style>

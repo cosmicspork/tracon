@@ -4,13 +4,15 @@ Work starts by typing what needs doing. A plain prompt starts an execute session
 with no work item at all: the text is held as a durable draft and sent once the
 harness comes up, so a closed tab or a lost connection loses nothing. Turning that
 same prompt into a tracked work item — with a title, a plan phase, and a place other
-sessions can pick it up from — is explicit, through **Adjust → Plan work item**
-or `/api/compose`. Either way nothing about the workflow is mandatory: the channel's
+sessions can pick it up from — is explicit, through the composer's **mode** segment
+(**plan first**) or `/api/compose`. Either way nothing about the workflow is mandatory: the channel's
 phase bindings are presets, not requirements, supplying a model and budget only when
 the session does not name its own; if neither does, the node falls back to a model
 already in its catalogue and records which source actually won as the session's
-`model_source`. **Adjust** opens repository, phase, model, and node as fields when a
-session needs something other than the usual. `POST /api/sessions` and `/api/compose`
+`model_source`. Under the prompt, one bar of segments holds every choice a start
+makes (channel, runs on, model, mode, repository, branch, and the budget); each opens
+its own picker when a session needs something other than the usual. The model segment
+names the model that will actually run for the phase the start begins. `POST /api/sessions` and `/api/compose`
 refuse a key they do not know with a 422 that names it (`error.kind` is
 `unknown_field`), and suggest the field it was probably meant for: a plan session's
 task goes in `work_item_id`, not `work_item`. A session that spends its budget is

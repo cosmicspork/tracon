@@ -1,7 +1,8 @@
 <script lang="ts">
   import { clock } from '../lib/clock.svelte'
   import { formatAge } from '../lib/format'
-  import { chipLabel, nodeById, unreachableReason } from '../lib/nodes'
+  import { ICON } from '../lib/icons'
+  import { nodeLabel, unreachableReason } from '../lib/nodes'
   import { isNarrativeReport } from '../lib/reports'
   import { store } from '../lib/store.svelte'
   import { publicationFailure, reviewChecks, reviewVerdict, type Review } from '../lib/types'
@@ -11,7 +12,6 @@
   let { review }: { review: Review } = $props()
 
   const noun = $derived(review.provider === 'gitlab' ? 'MR' : 'PR')
-  const owner = $derived(nodeById(store.nodes, review.node_id))
   const held = $derived(unreachableReason(store.nodes, store.mesh, review.node_id))
   const verdict = $derived(reviewVerdict(review))
   const checks = $derived(checksState(reviewChecks(review)))
@@ -36,122 +36,95 @@
     if (failed !== null) return 'Publication failed'
     return review.state === 'revising' ? 'Changes requested' : review.state === 'publishing' ? 'Publishing — reconcile' : 'Review'
   })
+  // Waiting on you is amber; waiting on the agent the accent; refused red; a
+  // review its owner holds while out of reach is quiet.
+  const tone = $derived(held !== null ? 'dim' : failed !== null ? 'crit' : review.state === 'revising' ? 'run' : 'wait')
 </script>
 
-<a class="row" class:revising={review.state === 'revising'} class:failed={failed !== null} class:held={held !== null} href="/reviews/{review.id}">
-  <span class="bar"></span>
-  <span class="mono">{formatAge(review.created_ms, clock.now)}</span>
-  <span class="t">
-    <em>{label}</em>
-    {review.title}
-    <small>
-      <span class="chip" class:self={owner?.is_self} class:off={held !== null}>{chipLabel(store.nodes, review.node_id)}</span>
+<a class="qrow {tone}" href="/reviews/{review.id}">
+  <span class="age">{formatAge(review.created_ms, clock.now)}</span>
+  <span class="gi" aria-hidden="true">{narrative ? ICON.report_message : ICON.pull_request}</span>
+  <span class="body">
+    <span class="ti"
+      ><em>{label}</em>{review.title}{#if review.lane}<span class="lane" title="Submitted by your own agent {review.lane}"
+          ><span aria-hidden="true">{ICON.subagent}</span> {review.lane}</span
+        >{/if}</span
+    >
+    <span class="qmeta">
       {#if narrative}
-        · Narrative report · no code publication · {review.channel}{review.claimed_ms ? ' · claimed' : ''}
+        <span>Narrative report · no code publication</span>
+        <span><span class="i">{ICON.runner}</span>{nodeLabel(store.nodes, review.node_id)}</span>
+        <span><span class="i">{ICON.node_tool}</span>{review.channel}</span>
+        {#if review.claimed_ms}<span>claimed</span>{/if}
       {:else}
-        {#if direct}· <span class="chip warn">{direct}</span>{/if}
-        · {direct ? 'no ' + noun : noun} · {files} file{files === 1 ? '' : 's'} · +{review.added} −{review.removed} · {review.channel}{review.claimed_ms
-          ? ' · claimed'
-          : ''}{#if checks}{' · '}{checks === 'running' ? 'checks running' : checks === 'passed' ? 'checks ✓' : 'checks ✗'}{/if}{#if verdict}{' · '}<span class="chip" class:warn={verdict.verdict === 'request_changes'} class:ok={verdict.verdict === 'approve'}>{verdict.verdict === 'approve' ? 'approves' : 'changes suggested'}</span>{:else if review.review_session_id}{' · '}reviewing{/if}{#if after}{' · '}{after}{/if}{#if failed}{' · '}<span class="why">{failed}</span>{/if}
+        <span class="cnt" title="{files} file{files === 1 ? '' : 's'}"><span aria-hidden="true">{ICON.read}</span> {files}</span>
+        <span class="cnt"><span class="ok-t">+{review.added}</span><span class="crit-t">−{review.removed}</span></span>
+        {#if checks}
+          <span class="cnt" class:run={checks === 'running'}
+            ><span class={checks === 'passed' ? 'ok-t' : checks === 'running' ? '' : 'crit-t'} aria-hidden="true"
+              >{checks === 'passed' ? ICON.passed : checks === 'running' ? ICON.ring_or_spinner : ICON.failed}</span
+            >
+            {checks === 'running' ? 'checks running' : checks === 'passed' ? 'checks' : 'checks failed'}</span
+          >
+        {/if}
+        <span><span class="i">{ICON.runner}</span>{nodeLabel(store.nodes, review.node_id)}</span>
+        <span><span class="i">{ICON.node_tool}</span>{review.channel}</span>
+        <span>{direct ? 'no ' + noun : noun}</span>
+        {#if direct}<span class="warn">{direct}</span>{/if}
+        {#if review.claimed_ms}<span>claimed</span>{/if}
+        {#if verdict}
+          <span class:ok={verdict.verdict === 'approve'} class:warn={verdict.verdict === 'request_changes'}
+            >{verdict.verdict === 'approve' ? 'reviewer approves' : 'reviewer suggests changes'}</span
+          >
+        {:else if review.review_session_id}
+          <span>reviewing</span>
+        {/if}
+        {#if after}<span>{after}</span>{/if}
+        {#if failed}<span class="why">{failed}</span>{/if}
       {/if}
-    </small>
+    </span>
   </span>
-  <span class="act">{held !== null ? `${held} · cannot be decided until it returns` : narrative ? 'Open report' : review.state === 'publishing' ? 'Reconcile' : 'Open'}</span>
+  <span class="side"
+    ><span class="act" class:quiet={held !== null}
+      >{held !== null ? `${held} · cannot be decided until it returns` : narrative ? 'Open report' : review.state === 'publishing' ? 'Reconcile' : 'Open'}</span
+    ></span
+  >
 </a>
 
 <style>
-  .row {
-    display: grid;
-    grid-template-columns: 3px 72px minmax(0, 1fr) auto;
-    gap: 0 14px;
-    align-items: center;
-    background: linear-gradient(90deg, var(--wash-wait), var(--s1) 42%);
-    border-radius: 4px;
-    padding: 10px 14px 10px 0;
-    overflow: hidden;
-    text-decoration: none;
-    color: inherit;
-  }
-  .bar {
-    align-self: stretch;
-    background: var(--wait);
-    border-radius: 2px 0 0 2px;
-  }
-  /* Waiting on the agent, not on you: the accent, not amber. */
-  .row.revising {
-    background: linear-gradient(90deg, var(--wash-run), var(--s1) 42%);
-  }
-  .row.revising .bar {
-    background: var(--acc);
-  }
-  .row.revising .t em {
-    color: var(--acc);
-  }
-  /* Back with you after the forge refused it: say so in the alarm colour. */
-  .row.failed {
-    background: linear-gradient(90deg, var(--wash-crit), var(--s1) 42%);
-  }
-  .row.failed .bar {
-    background: var(--crit);
-  }
-  .row.failed .t em,
-  .why {
-    color: var(--crit);
-  }
-  .t {
-    font-weight: 500;
-    min-width: 0;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .t em {
-    font-style: normal;
-    font-weight: 400;
-    color: var(--wait);
-  }
-  .t small {
+  .body,
+  .ti {
     display: block;
-    font: 12px var(--mono);
-    color: var(--dim);
-    margin-top: 2px;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    min-width: 0;
+  }
+  .lane {
+    font: 10.5px var(--mono);
+    letter-spacing: 0.04em;
+    color: var(--acc);
+    background: var(--wash-run);
+    padding: 1px 6px;
+    border-radius: 4px;
+    margin-left: 8px;
+    vertical-align: 1px;
   }
   .act {
+    font: 600 13px var(--sans);
     color: var(--acc);
-    font-weight: 500;
-    white-space: nowrap;
+    padding: 0 6px;
   }
-  .row.held {
-    background: linear-gradient(90deg, var(--wash-dim), var(--s1) 42%);
-  }
-  .row.held .bar {
-    background: var(--dim);
-  }
-  .row.held .t em,
-  .row.held .act {
-    color: var(--dim);
+  .act.quiet {
     font: 11.5px var(--mono);
+    color: var(--ink2);
+    white-space: normal;
+    text-align: right;
   }
-  .t small .chip {
-    vertical-align: baseline;
-  }
-  .chip.ok {
-    background: var(--wash-ok);
+  .ok {
     color: var(--ok);
   }
-  .chip.warn {
-    background: var(--wash-wait);
+  .warn {
     color: var(--wait);
   }
-  @media (max-width: 700px) {
-    .row {
-      grid-template-columns: 3px minmax(0, 1fr);
-    }
-    .row > .mono,
-    .act {
-      display: none;
-    }
+  .why {
+    color: var(--crit);
   }
 </style>

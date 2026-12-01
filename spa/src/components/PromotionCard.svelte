@@ -1,6 +1,7 @@
 <script lang="ts">
   import { clock } from '../lib/clock.svelte'
   import { formatAge } from '../lib/format'
+  import { ICON } from '../lib/icons'
   import { promotionItems, type Promotion } from '../lib/types'
 
   let { promotion }: { promotion: Promotion } = $props()
@@ -21,66 +22,25 @@
 </script>
 
 <!-- After reviews: a batch neither expires nor blocks an agent. -->
-<a class="row" href="/promotions/{promotion.id}">
-  <span class="bar"></span>
-  <span class="mono">{formatAge(promotion.created_ms, clock.now)}</span>
-  <span class="t">
-    <em>Memory batch</em>
-    {items.length} proposed for {promotion.channel}
-    <small>{kinds}{decided ? ` · ${decided} of ${items.length} decided` : ''}</small>
+<a class="qrow wait" href="/promotions/{promotion.id}">
+  <span class="age">{formatAge(promotion.created_ms, clock.now)}</span>
+  <span class="gi" aria-hidden="true">{ICON.memory}</span>
+  <span class="body">
+    <span class="ti"><em>Memory batch</em>{items.length} proposed for {promotion.channel}</span>
+    <span class="qmeta"><span>{kinds}</span>{#if decided}<span>{decided} of {items.length} decided</span>{/if}</span>
   </span>
-  <span class="act">Review</span>
+  <span class="side"><span class="act">Review</span></span>
 </a>
 
 <style>
-  .row {
-    display: grid;
-    grid-template-columns: 3px 72px minmax(0, 1fr) auto;
-    gap: 0 14px;
-    align-items: center;
-    background: linear-gradient(90deg, var(--wash-wait), var(--s1) 42%);
-    border-radius: 4px;
-    padding: 11px 14px 11px 0;
-    color: inherit;
-    text-decoration: none;
-    overflow: hidden;
-  }
-  .bar {
-    align-self: stretch;
-    border-radius: 2px 0 0 2px;
-    background: var(--wait);
-  }
-  .mono {
-    font: 12.5px var(--mono);
-    color: var(--dim);
-    white-space: nowrap;
-  }
-  .t {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .t em {
-    font-style: normal;
-    color: var(--wait);
-    margin-right: 6px;
-  }
-  .t small {
+  .body,
+  .ti {
     display: block;
-    font: 11.5px var(--mono);
-    color: var(--dim);
+    min-width: 0;
   }
   .act {
-    font: 12.5px var(--mono);
+    font: 600 13px var(--sans);
     color: var(--acc);
-  }
-  @media (max-width: 700px) {
-    .row {
-      grid-template-columns: 3px minmax(0, 1fr) auto;
-    }
-    .mono {
-      display: none;
-    }
+    padding: 0 6px;
   }
 </style>
