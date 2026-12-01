@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.67.0](https://github.com/cosmicspork/tracon/compare/v0.66.0...v0.67.0) (2026-12-01)
+
+
+### Features
+
+* **digitalocean:** remove a template's source from the registry once it is ready ([#1255](https://github.com/cosmicspork/tracon/issues/1255)) ([ba3c4e3](https://github.com/cosmicspork/tracon/commit/ba3c4e35533f15356ea334e07b5d6104228efa90))
+* **plugins:** events/subscribe for work items a plugin created ([#1251](https://github.com/cosmicspork/tracon/issues/1251)) ([fd8861f](https://github.com/cosmicspork/tracon/commit/fd8861fdf0f2645970053bd7eadf54f015dadbcf))
+* **plugins:** hold a plugin's asked node call for the operator ([#1252](https://github.com/cosmicspork/tracon/issues/1252)) ([a6f6d0e](https://github.com/cosmicspork/tracon/commit/a6f6d0e55e84e398876c3e02f77a200b5a400417))
+* **plugins:** work/create, work/show and work/list node methods ([#1250](https://github.com/cosmicspork/tracon/issues/1250)) ([0f15092](https://github.com/cosmicspork/tracon/commit/0f150929e47c732c6ec02a7ddac311a336579653))
+* **spa:** redesign the home page and its composer ([#1248](https://github.com/cosmicspork/tracon/issues/1248)) ([68f52ac](https://github.com/cosmicspork/tracon/commit/68f52aca761bccfb62c3625ee9677f5a465ba1ec))
+
+
+### Bug Fixes
+
+* **checks:** run a preparation's steps in one sandbox ([#1235](https://github.com/cosmicspork/tracon/issues/1235)) ([2afc5ed](https://github.com/cosmicspork/tracon/commit/2afc5ed5e057f58345b48e01a76c47b4a658962e))
+* **checks:** run no node-wide checks; say why a review has none ([#1249](https://github.com/cosmicspork/tracon/issues/1249)) ([1f05cbf](https://github.com/cosmicspork/tracon/commit/1f05cbfb520995e375eef20271066dc74aafa42b))
+* **checks:** wait in line rather than run where the channel rules the runtime out ([#1258](https://github.com/cosmicspork/tracon/issues/1258)) ([7dd4596](https://github.com/cosmicspork/tracon/commit/7dd459636221cf928a72ad456b6af4ebffadaf0c))
+* **digitalocean:** keep a builder's ready templates while it is away ([#1257](https://github.com/cosmicspork/tracon/issues/1257)) ([e25d9bf](https://github.com/cosmicspork/tracon/commit/e25d9bf3f85fcd02b3788f6940b321cf9af9dad4))
+* **mesh:** close a peer's card here once its owner says it is no longer waiting ([#1247](https://github.com/cosmicspork/tracon/issues/1247)) ([19219f8](https://github.com/cosmicspork/tracon/commit/19219f82cd2107991aebc2cd5696f50482685087))
+* **mesh:** never reopen a closed peer card from a replayed listing ([#1241](https://github.com/cosmicspork/tracon/issues/1241)) ([1662bd8](https://github.com/cosmicspork/tracon/commit/1662bd827f5b4927a71c0b41029530b11fdb4a48))
+* **notify:** announce only what is still waiting once the queue settles ([#1245](https://github.com/cosmicspork/tracon/issues/1245)) ([95b65a6](https://github.com/cosmicspork/tracon/commit/95b65a60905889819205c27c78181feaf7c31253))
+* **spa:** stop the page rubber-banding on desktop ([#1233](https://github.com/cosmicspork/tracon/issues/1233)) ([7d3cd52](https://github.com/cosmicspork/tracon/commit/7d3cd529bf9dff4d09d5889e77085a6471612a1a))
+* **ui:** register the bun test svelte loader synchronously ([#1228](https://github.com/cosmicspork/tracon/issues/1228)) ([09da8ff](https://github.com/cosmicspork/tracon/commit/09da8ffec782b039982a22d296d670af00aa6c2c))
+
 ## [0.66.0](https://github.com/cosmicspork/tracon/compare/v0.65.0...v0.66.0) (2026-11-30)
 
 
