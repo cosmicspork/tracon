@@ -39,6 +39,7 @@ pub mod operator;
 pub mod outcome;
 pub mod passkeys;
 pub mod pipeline_follow;
+pub mod plugin_events;
 pub mod plugins;
 pub mod policy_rollouts;
 pub mod publication;
@@ -379,6 +380,10 @@ impl Store {
                 s.request_id
             ],
         )?;
+        // A session taking an item a plugin created changes who holds it.
+        if let Some(item) = s.work_item_id.as_deref().filter(|_| s.phase != "review") {
+            plugin_events::record_held(&conn, item)?;
+        }
         Ok(())
     }
 
