@@ -6,7 +6,7 @@
 //! payload whose rows name another `node_id` than the verified sender is
 //! dropped, so a compromised peer cannot rewrite a third node's state.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use proto::frame::{Payload, ReviewEvent};
 use serde_json::Value;
@@ -22,6 +22,45 @@ pub struct Mirror {
     pub store: Arc<Store>,
     pub bus: Bus,
     pub self_id: String,
+    /// Queue and question publishes held back while a pull applies a
+    /// backlog, so the bus carries the settled state once rather than every
+    /// intermediate one.
+    pub deferred: Mutex<Deferred>,
+}
+
+/// See [`Mirror::batch`].
+#[derive(Debug, Default)]
+pub struct Deferred {
+    depth: u32,
+    queue: bool,
+    questions: bool,
+}
+
+/// Holds a [`Mirror`]'s publishes until dropped; see [`Mirror::batch`].
+pub struct Batch<'a> {
+    mirror: &'a Mirror,
+}
+
+impl Drop for Batch<'_> {
+    fn drop(&mut self) {
+        let (queue, questions) = {
+            let mut d = self.mirror.deferred.lock().unwrap();
+            d.depth -= 1;
+            if d.depth > 0 {
+                return;
+            }
+            (
+                std::mem::take(&mut d.queue),
+                std::mem::take(&mut d.questions),
+            )
+        };
+        if queue {
+            self.mirror.send_queue();
+        }
+        if questions {
+            self.mirror.send_questions();
+        }
+    }
 }
 
 /// What applying a payload did, for counters and logs.
@@ -475,14 +514,47 @@ impl Mirror {
         Applied::Stored
     }
 
+    /// Hold queue and question publishes until the returned guard drops,
+    /// then publish each once if anything asked for it meanwhile. A pull
+    /// applies a channel's backlog inside one, so catching up after a sleep
+    /// does not announce every intermediate state of the queue as news.
+    /// Batches nest; the outermost one publishes.
+    pub fn batch(&self) -> Batch<'_> {
+        self.deferred.lock().unwrap().depth += 1;
+        Batch { mirror: self }
+    }
+
+    /// Whether a batch is open; if so, `mark` records what to publish when
+    /// it closes.
+    fn defer(&self, mark: impl FnOnce(&mut Deferred)) -> bool {
+        let mut d = self.deferred.lock().unwrap();
+        if d.depth == 0 {
+            return false;
+        }
+        mark(&mut d);
+        true
+    }
+
     /// Questions reach the notifier by frame; the interface polls for them.
     fn publish_questions(&self) {
+        if !self.defer(|d| d.questions = true) {
+            self.send_questions();
+        }
+    }
+
+    fn send_questions(&self) {
         if let Ok(waiting) = self.store.open_operator_questions() {
             self.bus.publish_untapped(Frame::Questions { waiting });
         }
     }
 
     pub(super) fn publish_queue(&self) {
+        if !self.defer(|d| d.queue = true) {
+            self.send_queue();
+        }
+    }
+
+    fn send_queue(&self) {
         if let Ok(waiting) = self.store.open_permission_views() {
             self.bus.publish_untapped(Frame::Queue { waiting });
         }
@@ -606,6 +678,7 @@ mod tests {
             store: peer.clone(),
             bus: Bus::new(),
             self_id: "peer".into(),
+            deferred: Default::default(),
         };
         assert_eq!(mirror.apply("owner", "personal", payload), Applied::Stored);
 
@@ -635,6 +708,7 @@ mod tests {
             store: peer.clone(),
             bus,
             self_id: "peer".into(),
+            deferred: Default::default(),
         };
         let row = SessionRow {
             state: "running".into(),
@@ -705,6 +779,7 @@ mod tests {
             store: here.clone(),
             bus: Bus::new(),
             self_id: "here".into(),
+            deferred: Default::default(),
         };
         let announce = |version: &str| {
             let mut row = here.get_node("peer").unwrap().unwrap();
@@ -756,6 +831,7 @@ mod tests {
             store: here.clone(),
             bus: Bus::new(),
             self_id: "here".into(),
+            deferred: Default::default(),
         };
 
         assert_eq!(
@@ -786,6 +862,7 @@ mod tests {
             store: peer.clone(),
             bus: Bus::new(),
             self_id: "peer".into(),
+            deferred: Default::default(),
         };
         let snapshot = |store: &Store| {
             crate::mesh::frames::snapshots(store, "owner")
@@ -876,6 +953,7 @@ mod tests {
             store: peer.clone(),
             bus: Bus::new(),
             self_id: "peer".into(),
+            deferred: Default::default(),
         };
         let listed = |store: &Store| {
             crate::mesh::frames::to_payloads(
@@ -938,6 +1016,7 @@ mod tests {
             store: peer.clone(),
             bus: Bus::new(),
             self_id: "peer".into(),
+            deferred: Default::default(),
         };
         let listed = |store: &Store| {
             crate::mesh::frames::to_payloads(
@@ -1006,6 +1085,7 @@ mod tests {
             store: peer.clone(),
             bus: Bus::new(),
             self_id: "peer".into(),
+            deferred: Default::default(),
         };
         let session = owner.get_session("report-session").unwrap().unwrap();
         assert_eq!(
@@ -1043,6 +1123,7 @@ mod tests {
             store: peer.clone(),
             bus: Bus::new(),
             self_id: "peer".into(),
+            deferred: Default::default(),
         };
         let row = ReviewRow {
             id: "code".into(),
@@ -1134,5 +1215,187 @@ mod tests {
         assert_eq!(held().state, "approved");
         assert_eq!(held().publish_result.as_deref(), Some("https://forge/pr/1"));
         assert!(peer.open_reviews().unwrap().is_empty());
+    }
+
+    /// The owner's listing of its open cards on `personal`, as a `Queue`.
+    fn queue_of(owner: &Store) -> Payload {
+        crate::mesh::frames::to_payloads(
+            &Frame::Queue {
+                waiting: owner.open_permission_views().unwrap(),
+            },
+            owner,
+            "owner",
+        )
+        .into_iter()
+        .find_map(|(channel, payload)| (channel == "personal").then_some(payload))
+        .unwrap()
+    }
+
+    /// #1230: a listing replayed during catch-up is older than the one that
+    /// closed the card here, so it never reopens it; and a listed card past
+    /// its expiry is never opened.
+    #[test]
+    fn a_replayed_listing_does_not_reopen_a_closed_card_nor_open_an_expired_one() {
+        let owner = Store::open_in_memory().unwrap();
+        owner.ensure_peer_node("owner").unwrap();
+        owner.channel_put("personal", b"", "{}").unwrap();
+        owner.node_channel_add("owner", "personal").unwrap();
+        owner
+            .insert_approval(&sessionless_approval("x", "owner"))
+            .unwrap();
+        let peer = Arc::new(Store::open_in_memory().unwrap());
+        let mirror = Mirror {
+            store: peer.clone(),
+            bus: Bus::new(),
+            self_id: "peer".into(),
+            deferred: Default::default(),
+        };
+        let open = || {
+            peer.open_permission_views()
+                .unwrap()
+                .into_iter()
+                .map(|p| p.id.clone())
+                .collect::<Vec<_>>()
+        };
+
+        let listing_x = queue_of(&owner);
+        assert_eq!(
+            mirror.apply("owner", "personal", listing_x.clone()),
+            Applied::Stored
+        );
+        assert_eq!(open(), ["x"]);
+        assert_eq!(
+            mirror.apply("owner", "personal", Payload::Queue { waiting: vec![] }),
+            Applied::Stored
+        );
+        assert!(open().is_empty());
+        assert_eq!(
+            mirror.apply("owner", "personal", listing_x.clone()),
+            Applied::Stored,
+            "a stale listing is not an impersonation"
+        );
+        assert!(open().is_empty(), "the replay reopened the card");
+        assert_eq!(peer.get_permission("x").unwrap().unwrap().state, "expired");
+
+        // A card listed after its expiry is held closed.
+        let Payload::Queue { mut waiting } = listing_x else {
+            panic!("expected a queue");
+        };
+        waiting[0]["id"] = "y".into();
+        waiting[0]["expires_ms"] = (now_ms() - 1_000).into();
+        assert_eq!(
+            mirror.apply("owner", "personal", Payload::Queue { waiting }),
+            Applied::Stored
+        );
+        assert!(open().is_empty());
+        assert_eq!(peer.get_permission("y").unwrap().unwrap().state, "expired");
+    }
+
+    /// #1230: the same for questions: one answered or withdrawn here stays so
+    /// when an older listing is replayed.
+    #[test]
+    fn a_replayed_listing_does_not_reopen_a_closed_question() {
+        let owner = owner_with_acknowledged_report();
+        owner
+            .insert_operator_question(&OperatorQuestionRow {
+                id: "question".into(),
+                session_id: Some("report-session".into()),
+                channel: "personal".into(),
+                node_id: "owner".into(),
+                request_key: Some("remote".into()),
+                prompt: "which remote?".into(),
+                choices_json: r#"["origin","fork"]"#.into(),
+                state: "unanswered".into(),
+                answer_json: None,
+                created_ms: now_ms(),
+                answered_ms: None,
+            })
+            .unwrap();
+        let peer = Arc::new(Store::open_in_memory().unwrap());
+        let mirror = Mirror {
+            store: peer.clone(),
+            bus: Bus::new(),
+            self_id: "peer".into(),
+            deferred: Default::default(),
+        };
+        let listed = |store: &Store| {
+            crate::mesh::frames::to_payloads(
+                &Frame::Questions {
+                    waiting: store.open_operator_questions().unwrap(),
+                },
+                store,
+                "owner",
+            )
+            .into_iter()
+            .find_map(|(channel, payload)| (channel == "personal").then_some(payload))
+            .unwrap()
+        };
+
+        let first = listed(&owner);
+        assert_eq!(
+            mirror.apply("owner", "personal", first.clone()),
+            Applied::Stored
+        );
+        assert_eq!(peer.open_operator_questions().unwrap().len(), 1);
+        owner.cancel_operator_question("question").unwrap();
+        mirror.apply("owner", "personal", listed(&owner));
+        assert!(peer.open_operator_questions().unwrap().is_empty());
+
+        assert_eq!(mirror.apply("owner", "personal", first), Applied::Stored);
+        assert!(
+            peer.open_operator_questions().unwrap().is_empty(),
+            "the replay reopened the question"
+        );
+        assert_eq!(
+            peer.operator_question("question").unwrap().unwrap().state,
+            "cancelled"
+        );
+    }
+
+    /// #1230: frames applied inside a batch, as a pull applies a channel's
+    /// backlog, publish the queue once when the batch ends, with the settled
+    /// state; outside a batch each frame publishes as before.
+    #[test]
+    fn a_batch_publishes_the_queue_once_when_it_ends() {
+        let owner = Store::open_in_memory().unwrap();
+        owner.ensure_peer_node("owner").unwrap();
+        owner.channel_put("personal", b"", "{}").unwrap();
+        owner.node_channel_add("owner", "personal").unwrap();
+        owner
+            .insert_approval(&sessionless_approval("x", "owner"))
+            .unwrap();
+        let peer = Arc::new(Store::open_in_memory().unwrap());
+        let bus = Bus::new();
+        let mut frames = bus.subscribe();
+        let mirror = Mirror {
+            store: peer.clone(),
+            bus,
+            self_id: "peer".into(),
+            deferred: Default::default(),
+        };
+        let mut queues = || {
+            let mut seen = Vec::new();
+            while let Ok(frame) = frames.try_recv() {
+                if let Frame::Queue { waiting } = frame {
+                    seen.push(waiting.len());
+                }
+            }
+            seen
+        };
+        let listing = queue_of(&owner);
+        {
+            let _outer = mirror.batch();
+            let _inner = mirror.batch();
+            for _ in 0..3 {
+                mirror.apply("owner", "personal", listing.clone());
+                mirror.apply("owner", "personal", Payload::Queue { waiting: vec![] });
+            }
+            drop(_inner);
+            assert!(queues().is_empty(), "published inside a batch");
+        }
+        assert_eq!(queues(), [0], "one publish, of the settled queue");
+
+        mirror.apply("owner", "personal", Payload::Queue { waiting: vec![] });
+        assert_eq!(queues(), [0]);
     }
 }

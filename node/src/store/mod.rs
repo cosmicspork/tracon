@@ -2080,6 +2080,14 @@ impl Store {
             .flatten())
     }
 
+    /// Upsert a permission or approval an owner listed to us. Returns
+    /// `false` only when the id is already bound to another node or is one
+    /// of this node's own approvals.
+    ///
+    /// A listing is the owner's open cards at the time it was sent, so one
+    /// replayed or delivered late is stale against a copy already closed
+    /// here: a closed copy is never set back to waiting. A listed card past
+    /// its `expires_ms` is held as expired rather than opened.
     pub fn upsert_permission_mirror(&self, p: &PermissionRow, channel: &str) -> Result<bool> {
         let conn = self.conn.lock().unwrap();
         let own: bool = conn.query_row(
@@ -2090,6 +2098,24 @@ impl Store {
         if own {
             return Ok(false);
         }
+        let held: Option<(String, String)> = conn
+            .query_row(
+                "SELECT node_id, state FROM permission_request WHERE id = ?1",
+                [&p.id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        match &held {
+            Some((node_id, _)) if *node_id != p.node_id => return Ok(false),
+            // Closed here: a listing that still calls it waiting is stale.
+            Some((_, state)) if state != "new" && p.state == "new" => return Ok(true),
+            _ => {}
+        }
+        let state = if p.state == "new" && p.expires_ms > 0 && p.expires_ms < now_ms() {
+            "expired"
+        } else {
+            p.state.as_str()
+        };
         let changed = conn.execute(
             "INSERT INTO permission_request (id, session_id, node_id, rpc_id, tool_call_id, title,
                 kind, raw_input, options, state, answer_option_id, created_ms, created_mono_ms,
@@ -2108,7 +2134,7 @@ impl Store {
                 p.kind,
                 p.raw_input,
                 p.options,
-                p.state,
+                state,
                 p.answer_option_id,
                 p.created_ms,
                 p.created_mono_ms,
@@ -2156,11 +2182,11 @@ impl Store {
     ///
     /// A frame the owner queued before it left can still be pulled after
     /// this runs, since the hub checks only that the reader is on the
-    /// channel, and [`Self::upsert_permission_mirror`] reopens the card until
-    /// the next member list closes it again. That window is by design: an
-    /// answer meanwhile is still refused, and gating mirrored rows on the
-    /// sender's current channels would drop a newly admitted peer's first
-    /// cards, which arrive before the member list that names it.
+    /// channel. It no longer reopens the card: [`Self::upsert_permission_mirror`]
+    /// never sets a copy closed here back to waiting, and an answer would be
+    /// refused anyway. Gating mirrored rows on the sender's current channels
+    /// would drop a newly admitted peer's first cards, which arrive before the
+    /// member list that names it; those are inserts, not reopens.
     pub fn expire_permissions_off_channels(&self, node_id: &str) -> Result<usize> {
         let conn = self.conn.lock().unwrap();
         conn.execute(

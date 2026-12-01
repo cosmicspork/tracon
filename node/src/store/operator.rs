@@ -247,8 +247,28 @@ impl Store {
     }
     /// Upsert a question a peer mirrored to us. An id already held for
     /// another node or channel is never rewritten: that is `false`.
+    ///
+    /// A listing is the owner's open questions when it was sent, so one
+    /// replayed or delivered late never reopens a copy already answered or
+    /// cancelled here.
     pub fn upsert_operator_question_mirror(&self, row: &OperatorQuestionRow) -> Result<bool> {
         let conn = self.conn.lock().unwrap();
+        let held: Option<(String, String, String)> = conn
+            .query_row(
+                "SELECT node_id, channel, state FROM operator_question WHERE id = ?1",
+                [&row.id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        match &held {
+            Some((node_id, channel, _)) if *node_id != row.node_id || *channel != row.channel => {
+                return Ok(false)
+            }
+            Some((_, _, state)) if state != "unanswered" && row.state == "unanswered" => {
+                return Ok(true)
+            }
+            _ => {}
+        }
         let changed = conn.execute(
             "INSERT INTO operator_question (id, session_id, channel, node_id, request_key, prompt, choices_json, state, answer_json, created_ms, answered_ms)
              VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)
