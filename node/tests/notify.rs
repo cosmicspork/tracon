@@ -357,6 +357,35 @@ async fn a_re_ask_pages_again() {
     assert_eq!(svc.wait(2, 2_000).await.len(), 2);
 }
 
+/// #1231: a card that appears and goes again inside the debounce, as a mesh
+/// catch-up replays old listings, is not pushed; one that flickers and stays
+/// is pushed once.
+#[tokio::test]
+async fn a_card_gone_before_the_window_closes_is_not_pushed() {
+    state::isolate();
+    let (svc, store, bus) = rig("{}", StatusCode::CREATED).await;
+
+    let x = permission("x");
+    store.insert_permission(&x).unwrap();
+    bus.publish(Frame::Queue {
+        waiting: vec![x.clone()],
+    });
+    bus.publish(Frame::Queue { waiting: vec![] });
+    quiet().await;
+    assert!(svc.sent().is_empty(), "a card already gone was pushed");
+
+    let y = permission("y");
+    store.insert_permission(&y).unwrap();
+    for waiting in [vec![y.clone()], vec![], vec![y.clone()]] {
+        bus.publish(Frame::Queue { waiting });
+    }
+    svc.wait(1, 2_000).await;
+    quiet().await;
+    let sent = svc.sent();
+    assert_eq!(sent.len(), 1, "a flicker is one push: {sent:?}");
+    assert_eq!(sent[0].payload["tag"], "tracon-perm-y");
+}
+
 /// A held call opens on its own page, where it can be read and edited.
 #[tokio::test]
 async fn an_approval_card_links_to_its_own_page() {
