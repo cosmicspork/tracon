@@ -28,6 +28,8 @@ connectTheme()
 `connectTheme()` applies the `tracon_theme` the interface puts in the frame's
 query, so the first paint is right, then each theme message the interface posts
 when the operator changes it. Opened outside Tracon it does nothing.
+`connectChrome()`, beside it, gives your page the full height of a phone's
+screen; see "Or take the whole height" under Layout before you call it.
 
 A Svelte 5 page can also use the components (Svelte is a peer dependency, so a page
 that is not on Svelte keeps the CSS alone):
@@ -63,9 +65,20 @@ anything that reads the node's API stays in the interface.
   a heading that says "Workboard · personal" again only pushes the content down.
 - **Leave the phone's navigation mark to the interface.** On a phone the
   interface's navigation is a round mark in a bottom corner of the screen (the
-  right one unless the operator chose left). Your frame ends 82px above the
-  bottom of the screen, over a strip that holds the mark, so nothing of yours
-  needs to reserve space for it or draw over it.
+  right one unless the operator chose left). Until your page calls
+  `connectChrome()`, its frame ends 82px above the bottom of the screen, over a
+  strip that holds the mark, so nothing of yours needs to reserve space for it
+  or draw over it.
+- **Or take the whole height.** Call `connectChrome()` beside `connectTheme()`
+  and the interface drops the strip: your page fills the screen and the mark
+  floats over its bottom corner. Do this only once nothing of yours is pinned
+  in either bottom corner (a floating button, a save bar's end, a toast), and
+  nothing that comes last in a scroll can end up under the mark: the operator
+  can put it on either side. Put `.page-end` on your scroll container (and on a
+  full-screen dialog's) so its last line scrolls clear of the mark; it pads by
+  `--tracon-inset-bottom`, which is 0 at desktop width and outside Tracon. To
+  place a bar of your own, read `data-tracon-mark` (`left` or `right`, absent
+  with no mark) on the root element.
 - **One column on a phone.** At 700px and below the interface stacks; a table
   that cannot fit becomes rows.
 

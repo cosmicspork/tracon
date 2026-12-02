@@ -13,10 +13,13 @@
   // write the clipboard on a user gesture, never read it.
   import { api } from '../lib/api'
   import { navigation } from '../lib/navigation.svelte'
+  import { markSide } from '../lib/markSide.svelte'
+  import { bridgeFrameChrome, browserChromeEnv, currentMark, markedFrameUrl } from '../lib/plugin-chrome'
   import { PLUGIN_FRAME_ALLOW, PLUGIN_FRAME_SANDBOX, pageChannel, pluginTabTitle } from '../lib/plugin-page'
   import { bridgeFrameTheme, currentTheme, themedFrameUrl } from '../lib/plugin-theme'
   import { router } from '../lib/router.svelte'
   import { store } from '../lib/store.svelte'
+  import { surface } from '../lib/surface.svelte'
   import type { PluginUiOpen } from '../lib/types'
 
   let { name }: { name: string } = $props()
@@ -31,6 +34,10 @@
       page's background: WKWebView paints a framed page white until its first
       styled paint, which on a cold load is long enough to flash. */
   let loaded = $state(false)
+  /** Whether the page in the frame answered the chrome message
+      (lib/plugin-chrome.ts): it keeps the mark's corner clear itself, so on
+      a phone it gets the full height, with the mark floating over it. */
+  let full = $state(false)
 
   // What the node says of its plugins now, not what it said when the
   // navigation first read them.
@@ -52,12 +59,13 @@
     opened = null
     error = null
     loaded = false
+    full = false
     if (!on) return
     api
       .pluginUi(plugin, on)
       .then((o) => {
         if (plugin !== name || on !== channel) return
-        src = themedFrameUrl(o.url, currentTheme())
+        src = markedFrameUrl(themedFrameUrl(o.url, currentTheme()), currentMark(markSide.side, surface.phone))
         opened = o
       })
       .catch((e) => {
@@ -78,10 +86,19 @@
     if (frame && opened) return bridgeFrameTheme(frame, opened.url)
   })
 
+  $effect(() => {
+    if (!frame || !opened) return
+    const env = browserChromeEnv(
+      () => markSide.side,
+      (fn) => markSide.onChange(fn),
+    )
+    return bridgeFrameChrome(frame, opened.url, (answered) => (full = answered), env)
+  })
+
   const problem = $derived(choice && 'error' in choice ? choice.error : error)
 </script>
 
-<div class="plugin">
+<div class="plugin" class:full>
   {#if problem}
     <div class="state" role="alert">
       <div class="banner crit">{title} <b>· {problem}</b></div>
@@ -107,7 +124,8 @@
   /* main gives this screen no padding (App.svelte, .full), so the frame
      fills everything beside the rail. On a phone it ends above a --bg strip
      that holds the navigation mark, so the mark never covers the plugin's own
-     controls. */
+     controls, unless the page answered the chrome message (.full): then it
+     keeps that corner clear itself and has the whole height. */
   .plugin {
     display: grid;
     height: 100dvh;
@@ -116,6 +134,9 @@
   @media (max-width: 700px) {
     .plugin {
       height: calc(100dvh - 82px - env(safe-area-inset-bottom));
+    }
+    .plugin.full {
+      height: 100dvh;
     }
   }
   iframe {
