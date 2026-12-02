@@ -1,7 +1,8 @@
 <script lang="ts" generics="T extends string">
   // `.segmented`: a choice of a few, as a radiogroup. Arrow keys move the
   // choice (and focus) and wrap; Home and End go to the ends. Only the
-  // chosen one is in the tab order.
+  // chosen one is in the tab order. `compact` is the small mono one, as the
+  // transcript's density.
   import { segmentedKey } from '../segmented'
 
   let {
@@ -9,12 +10,14 @@
     value,
     label,
     onchange,
+    compact = false,
   }: {
     options: { value: T; label: string }[]
     value: T
     /** What is being chosen, for the radiogroup's aria-label. */
     label: string
     onchange: (value: T) => void
+    compact?: boolean
   } = $props()
 
   let group: HTMLDivElement | undefined = $state()
@@ -29,7 +32,7 @@
   }
 </script>
 
-<div class="segmented" role="radiogroup" aria-label={label} bind:this={group}>
+<div class="segmented" class:compact role="radiogroup" aria-label={label} bind:this={group}>
   {#each options as o, i (o.value)}
     <button
       type="button"

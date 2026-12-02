@@ -103,6 +103,11 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, summary:focus
     min-height: 0;
     display: inline;
   }
+  /* A banner's own action column keeps the full target. */
+  .banner > .act .lnk {
+    min-height: 44px;
+    display: inline-flex;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -141,6 +146,105 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, summary:focus
   background: linear-gradient(90deg, var(--wash-dim), var(--s1) 50%);
   border-left-color: var(--dim);
   color: var(--ink2);
+}
+/* News, not a problem: the accent bar and the running wash. */
+.banner.info {
+  background: linear-gradient(90deg, var(--wash-run), var(--s1) 50%);
+  border-left-color: var(--acc);
+  color: var(--acc);
+}
+/* With an icon, a banner is a status line, as the interface's strip of
+   conditions: the icon (.gi) in its own column and in the tone's colour, the
+   text (.txt) in ink with an optional <strong> lead in the tone's colour, an
+   action (.act) on the right, and anything more (.more, technical details)
+   under the text. Its tones: crit, info (news, the accent), ok (it came
+   right, green), dim (degraded, quiet), and amber by default. */
+.banner:has(> .gi) {
+  display: grid;
+  grid-template-columns: var(--banner-icon, 22px) minmax(0, 1fr) auto;
+  column-gap: 10px;
+  align-items: baseline;
+  padding: 8px 14px;
+  border-left: 0;
+  font: 12px/1.45 var(--mono);
+  color: var(--ink);
+  background: linear-gradient(90deg, var(--wash-wait), transparent 50%), var(--s1);
+  box-shadow: inset 3px 0 0 var(--wait);
+}
+.banner.crit:has(> .gi) {
+  background: linear-gradient(90deg, var(--wash-crit), transparent 50%), var(--s1);
+  box-shadow: inset 3px 0 0 var(--crit);
+}
+.banner.info:has(> .gi) {
+  background: linear-gradient(90deg, var(--wash-run), transparent 50%), var(--s1);
+  box-shadow: inset 3px 0 0 var(--acc);
+}
+.banner.ok:has(> .gi) {
+  background: linear-gradient(90deg, var(--wash-ok), transparent 50%), var(--s1);
+  box-shadow: inset 3px 0 0 var(--ok);
+}
+.banner.dim:has(> .gi) {
+  background: var(--s1);
+  box-shadow: inset 3px 0 0 var(--dim);
+  color: var(--ink2);
+}
+.banner > .gi { text-align: center; font-size: 13px; color: var(--wait); }
+.banner > .txt { min-width: 0; overflow-wrap: anywhere; }
+.banner > .txt > strong { font-weight: 700; margin-right: 2px; color: var(--wait); }
+.banner.crit > .gi, .banner.crit > .txt > strong { color: var(--crit); }
+.banner.info > .gi, .banner.info > .txt > strong { color: var(--acc); }
+.banner.ok > .gi, .banner.ok > .txt > strong { color: var(--ok); }
+.banner.dim > .gi, .banner.dim > .txt > strong { color: var(--ink2); }
+.banner > .act {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  white-space: nowrap;
+  font: 12.5px var(--sans);
+}
+.banner > .more { grid-column: 2 / -1; }
+@media (max-width: 700px) {
+  .banner:has(> .gi) {
+    grid-template-columns: var(--banner-icon-phone, 18px) minmax(0, 1fr);
+    padding: 8px 10px;
+  }
+  .banner > .act {
+    grid-column: 2;
+    margin-top: 4px;
+    white-space: normal;
+  }
+}
+
+/* A row's state: a 3px bar in the tone's colour plus a wash over the row's
+   surface (--tone-ground, --s1 unless the row sets it). Amber (wait) only
+   for waiting on the operator; red (crit) only for refusal and failure; run
+   for working, ok for landed, dim for held or gone quiet. A row with no
+   state in a list of toned rows keeps a --s3 bar (tone-none). Each sets
+   --tone and --tone-wash, so a part that carries the row's bar on (a log
+   under it) can read them. */
+.tone-wait { --tone: var(--wait); --tone-wash: var(--wash-wait); }
+.tone-run { --tone: var(--acc); --tone-wash: var(--wash-run); }
+.tone-ok { --tone: var(--ok); --tone-wash: var(--wash-ok); }
+.tone-crit { --tone: var(--crit); --tone-wash: var(--wash-crit); }
+.tone-dim { --tone: var(--dim); --tone-wash: var(--wash-dim); }
+.tone-none { --tone: var(--s3); --tone-wash: transparent; }
+.tone-wait, .tone-run, .tone-ok, .tone-crit, .tone-dim, .tone-none {
+  background: linear-gradient(90deg, var(--tone-wash), transparent 38%), var(--tone-ground, var(--s1));
+  box-shadow: inset 3px 0 0 var(--tone);
+}
+/* The wash alone, flat and with no bar: a line inside a transcript. */
+.tone-flat:is(.tone-wait, .tone-run, .tone-ok, .tone-crit, .tone-dim, .tone-none) {
+  background: var(--tone-wash);
+  box-shadow: none;
+  border-radius: 4px;
+}
+
+/* The gutter rows line up on: lead (an age or a time) | icon | content |
+   side. A list sets the two widths it needs. */
+.gutter {
+  display: grid;
+  grid-template-columns: var(--gutter-lead, 52px) var(--gutter-icon, 22px) minmax(0, 1fr) auto;
+  column-gap: 10px;
 }
 
 /* A row's state: a 3px bar in the tone's colour plus a wash over the row's
@@ -197,6 +301,57 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, summary:focus
 .chip.bad { color: var(--crit); }
 .chip.bad::before { background: var(--crit); }
 .chip.warn::before { background: var(--wait); }
+/* A filled chip: a count, a fact or a choice beside a title, as Home's rows
+   count files and lines. A leading icon is a first child span (aria-hidden);
+   .ok and .crit colour the whole chip, or one part of it. No status dot. */
+.chip.solid {
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--s2);
+  font: 11px var(--mono);
+  color: var(--ink2);
+  white-space: nowrap;
+}
+.chip.solid::before { content: none; }
+.chip.solid.ok, .chip.solid .ok { color: var(--ok); }
+.chip.solid.crit, .chip.solid .crit { color: var(--crit); }
+
+/* A share of a budget as a short bar: the track, and an <i> filled to
+   --meter-fill (a percentage) of it. */
+.meter-bar {
+  display: inline-block;
+  flex: none;
+  width: var(--meter-width, 64px);
+  height: 4px;
+  border-radius: 2px;
+  background: var(--s3);
+  overflow: hidden;
+}
+.meter-bar > i {
+  display: block;
+  width: var(--meter-fill, 0%);
+  height: 100%;
+  background: var(--ink2);
+}
+
+/* A floating surface: a menu, a picker, a help panel. Placing it is the
+   page's; --popover-bg and --popover-shadow follow the theme. */
+.popover {
+  background: var(--popover-bg);
+  border-radius: 8px;
+  box-shadow: var(--popover-shadow);
+}
+
+/* Something still working: a glyph or a ring that turns. --spin-duration
+   sets the pace. */
+.spin {
+  display: inline-block;
+  animation: spin var(--spin-duration, 1.2s) linear infinite;
+}
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
 /* A plain label beside a thing, where a chip's status dot would claim a state. */
 .tag {
   display: inline-block;
@@ -288,6 +443,31 @@ kbd {
   border-radius: 3px;
   padding: 1px 5px;
   color: var(--ink2);
+}
+/* A key named in passing, as a hint beside a control: an outline, no fill. */
+kbd.outline {
+  font: 11px/1 var(--mono);
+  background: none;
+  border: 1px solid var(--rule);
+  padding: 2px 5px;
+}
+
+/* A compact segmented choice, in mono, as the transcript's density: a --s1
+   track and a --s3 chosen segment. */
+.segmented.compact {
+  background: var(--s1);
+  border-radius: 4px;
+  padding: 2px;
+}
+.segmented.compact button {
+  font: 12px/1 var(--mono);
+  padding: 8px 12px;
+  min-height: 32px;
+  border-radius: 3px;
+}
+.segmented.compact button.on {
+  background: var(--s3);
+  box-shadow: none;
 }
 
 /* The bottom of a framed page's scroll container, or of a full-screen

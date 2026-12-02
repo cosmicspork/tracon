@@ -57,7 +57,7 @@
     >
   </button>
   {#if open}
-    <span class="panel" {id} role="note" bind:this={panel} style:translate="{shift}px 0">
+    <span class="panel popover" {id} role="note" bind:this={panel} style:translate="{shift}px 0">
       {@render children()}
     </span>
   {/if}
@@ -104,10 +104,6 @@
     width: max-content;
     max-width: min(320px, calc(100vw - 16px));
     padding: 10px 12px;
-    background: var(--s3);
-    border: 1px solid var(--rule);
-    border-radius: 6px;
-    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25);
     font: 400 12.5px/1.5 var(--sans);
     color: var(--ink2);
     text-transform: none;

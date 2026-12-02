@@ -25,6 +25,10 @@
       "svelte": "./svelte/index.js",
       "default": "./svelte/index.js"
     },
+    "./icons": {
+      "types": "./dist/icons.d.ts",
+      "default": "./dist/icons.js"
+    },
     "./bloom": {
       "types": "./dist/bloom.d.ts",
       "default": "./dist/bloom.js"
@@ -42,6 +46,7 @@
     "tokens.css",
     "base.css",
     "index.css",
+    "icons.ts",
     "load.ts",
     "segmented.ts",
     "word-diff.ts",

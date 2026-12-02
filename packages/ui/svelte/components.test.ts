@@ -71,6 +71,42 @@ test('SectionHeader puts its detail in bold and its aside to the right', () => {
   expect(html(SectionHeader, { children: text('Running') })).not.toContain('<b>')
 })
 
+test('Banner with an icon is a status line: icon, text, action, then more', () => {
+  const out = html(Banner, {
+    tone: 'info',
+    icon: '!',
+    children: text('<strong>Restart</strong> to finish'),
+    action: text('Restart now'),
+    more: text('details'),
+    'data-line': 'restart',
+  })
+  expect(out).toMatch(/class="banner info[^"]*"/)
+  expect(out).toContain('data-line="restart"')
+  expect(out).toContain('<span class="gi" aria-hidden="true">!</span>')
+  const at = (s: string) => out.indexOf(s)
+  expect(at('class="gi"')).toBeLessThan(at('class="txt"'))
+  expect(at('class="txt"')).toBeLessThan(at('class="act"'))
+  expect(at('class="act"')).toBeLessThan(at('class="more"'))
+  // Without an icon the markup is as it was: no columns.
+  expect(html(Banner, { tone: 'info', children: text('news') })).not.toContain('class="gi"')
+  // A page's own class joins the banner's.
+  expect(html(Banner, { tone: 'crit', class: 'cerr', children: text('x') })).toMatch(/class="banner crit cerr[ "]/)
+})
+
+test('SectionHeader as a pill: the heading, its count, a rule, a hint and the aside', () => {
+  const out = html(SectionHeader, { variant: 'pill', detail: 0, hint: 'until you open it', children: text('running'), aside: text('all') })
+  expect(out).toMatch(/^<div class="tr-sec[^"]*"><h2 class="tr-pill">/)
+  expect(out).toContain('<span class="tr-n">0</span>')
+  expect(out).toContain('<span class="tr-rule" aria-hidden="true">')
+  expect(out).toContain('<span class="tr-hint">until you open it</span>')
+  expect(out.indexOf('tr-hint')).toBeLessThan(out.indexOf('tr-acts'))
+  const turn = html(SectionHeader, { variant: 'pill', tag: 'span', rule: 'solid', id: 't-1', class: 'turn', children: text('turn 1') })
+  expect(turn).toMatch(/^<div class="tr-sec turn[^"]*" id="t-1"><span class="tr-pill">/)
+  expect(turn).toContain('class="tr-rule solid"')
+  expect(turn).not.toContain('tr-n')
+  expect(turn).not.toContain('tr-hint')
+})
+
 describe('Segmented', () => {
   const options = [
     { value: 'auto', label: 'Match system' },
@@ -84,6 +120,11 @@ describe('Segmented', () => {
     expect(out.match(/role="radio"/g)?.length).toBe(3)
     expect(out).toMatch(/aria-checked="true" tabindex="0" class="on">Light/)
     expect(out.match(/tabindex="0"/g)?.length).toBe(1)
+  })
+
+  test('compact is the small mono one', () => {
+    expect(html(Segmented, { options, value: 'dark', label: 'Density', onchange: () => {}, compact: true })).toMatch(/^<div class="segmented compact"/)
+    expect(html(Segmented, { options, value: 'dark', label: 'Density', onchange: () => {} })).toMatch(/^<div class="segmented"/)
   })
 
   test('arrow keys move the choice and wrap; Home and End go to the ends', () => {

@@ -25,7 +25,7 @@
   <ol class="pub-steps" aria-label="Publication" aria-live="polite">
     {#each rows as row (row.step)}
       <li class={row.state} data-step={row.step}>
-        <span class="mark" aria-hidden="true">{#if row.state === 'running'}<span class="spin"></span>{:else}{MARK[row.state]}{/if}</span>
+        <span class="mark" aria-hidden="true">{#if row.state === 'running'}<span class="spin ring"></span>{:else}{MARK[row.state]}{/if}</span>
         <span class="label">
           {#if row.url}<a href={row.url} target="_blank" rel="noopener">{row.label}</a>{:else}{row.label}{/if}
           {#if row.elapsed}<span class="elapsed">{row.elapsed}</span>{/if}
@@ -82,22 +82,17 @@
     color: var(--dim);
     font-variant-numeric: tabular-nums;
   }
-  .spin {
-    display: inline-block;
+  /* @tracon/ui's .spin, as a ring. */
+  .ring {
+    --spin-duration: 0.8s;
     width: 9px;
     height: 9px;
     border: 2px solid var(--dim);
     border-top-color: transparent;
     border-radius: 50%;
-    animation: spin 0.8s linear infinite;
-  }
-  @keyframes spin {
-    to {
-      transform: rotate(360deg);
-    }
   }
   @media (prefers-reduced-motion: reduce) {
-    .spin {
+    .ring {
       animation: none;
       border-top-color: var(--dim);
     }

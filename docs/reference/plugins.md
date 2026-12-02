@@ -792,6 +792,24 @@ upstream and writes nothing. Answer:
   keeps it with the approval and never reads it; the page sees only its hash.
 - `previewable: false` says the plugin cannot show the effect (a read, a DDL statement);
   `body` says why, and the token is ignored.
+- `changes` and `table` (both optional) say the same effect in a shape the approval
+  page draws itself, in place of `body`; keep `body` too, for an older interface and the
+  push. A member that does not match the shapes below is dropped and the page shows
+  `body`; `body`, `changes` and `table` together stay within the 256 KiB, or the answer is
+  refused.
+  - `changes` is a list, one entry per field the call changes: `field` (its name, as the
+    operator knows it), `kind` and `before` / `after`. `text` and `prose` take strings
+    (`before` `null` for a field that had none), `set` lists of strings. `format` names
+    the `x-tracon-format` a prose field is written in (Markdown when absent); the page
+    renders it through the owner's `tracon/format/convert` and marks each word put in or
+    taken out. `argument` names the call argument an edit of the field writes to; a field without
+    one is not editable on the page, and neither is a locked argument.
+  - `table` is the rows a statement changes, as they are now: `columns`, `rows` (one
+    string, number, boolean or `null` per column) and `set`, keyed by changed column,
+    each `{"after": value}` or `{"expression": "…"}` for a value computed per row.
+  - The cases the node checks, kept and dropped, are in
+    `node/tests/fixtures/plugin_contract/preview_shapes.json`; check your answers
+    against them.
 - `-32601` (method not found) gives the generic card. Any other error is shown on the
   card as your refusal, and the operator can still decide. jira-review uses `-32003` for
   a write that would be refused.
@@ -1328,8 +1346,14 @@ connectChrome() // optional: see "The navigation mark" below
 `--sans` and `--mono`), `fonts.css` the two faces those last two name (Atkinson
 Hyperlegible Next and Monaspice Ne, as files in the package, so a page serves them from
 its own origin), and `base.css` the shared primitives (`.btn` with `.p` and `.d`,
-`.lnk`, `.banner`, `.empty`, `.note`, `.segmented`, `.toggle`, `.chip`, `.tag`, `.page-end`,
-`kbd`). Use only the CSS if your page is not written in TypeScript; the files have no framework
+`.lnk`, `.banner`, `.empty`, `.note`, `.segmented`, `.toggle`, `.chip`, `.tag`, `.page-end`, `kbd`).
+It also has `.chip.solid` (a filled count chip), `.meter-bar` (a share of a budget,
+filled to `--meter-fill`), `.popover` (on the `--popover-bg` and `--popover-shadow`
+tokens), `.spin`, `.banner.info` and a banner with an icon column (a status line),
+`kbd.outline` and `.segmented.compact`. `@tracon/ui/icons` names the icon glyphs the
+fonts keep (`ICON`, `CALL_ICON`), so a page draws one without copying a codepoint. Each
+of these is an addition: nothing existing was renamed or removed.
+Use only the CSS if your page is not written in TypeScript; the files have no framework
 dependency.
 
 - **The theme.** The interface opens a page with `tracon_theme=light` or `dark` in its

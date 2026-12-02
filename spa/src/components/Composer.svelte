@@ -7,6 +7,7 @@
   // popover. A value at its default is quiet; one the operator changed reads
   // in ink. What stops a start is said on the segment at fault and at the top
   // of the box (lib/composerBar.ts has the rules).
+  import { Banner } from '@tracon/ui/svelte'
   import ReadinessBanner from './ReadinessBanner.svelte'
   import PreparationPreview from './PreparationPreview.svelte'
   import RepoPicker from './RepoPicker.svelte'
@@ -540,29 +541,22 @@
 <form class="cmp" class:offline class:labels onsubmit={start} bind:this={root}>
   <div class="cbox">
     {#if atCeiling && channelInfo?.ceiling.ceiling}
-      <div class="cbanner crit" data-testid="ceiling">
-        <span class="gi" aria-hidden="true">{ICON.failed}</span>
-        <span class="txt"
-          >{channel} is at its daily ceiling ({formatTokens(channelInfo.ceiling.ceiling)} tokens); new sessions are refused until {CEILING_RESETS}.
-          {#if !item && channelNames.length > 1}<button type="button" class="lnk" onclick={(e) => { e.stopPropagation(); toggle('channel') }}>Use another channel</button>{/if}</span
-        >
-      </div>
+      <Banner tone="crit" icon={ICON.failed} class="cbanner" data-testid="ceiling"
+        >{channel} is at its daily ceiling ({formatTokens(channelInfo.ceiling.ceiling)} tokens); new sessions are refused until {CEILING_RESETS}.
+        {#if !item && channelNames.length > 1}<button type="button" class="lnk" onclick={(e) => { e.stopPropagation(); toggle('channel') }}>Use another channel</button>{/if}</Banner
+      >
     {:else if local}
       <!-- Readiness is this node's answer about its own clone; a peer's is not
            readable from here. -->
       <ReadinessBanner {channel} {repo} workItem={item?.id ?? null} bind:view={readiness} inbox />
     {/if}
     {#if prepBlocked}
-      <div class="cbanner crit">
-        <span class="gi" aria-hidden="true">{ICON.failed}</span>
-        <span class="txt">{prepBlocked} · <button type="button" class="lnk" onclick={(e) => { e.stopPropagation(); toggle('repo') }}>show why</button></span>
-      </div>
+      <Banner tone="crit" icon={ICON.failed} class="cbanner"
+        >{prepBlocked} · <button type="button" class="lnk" onclick={(e) => { e.stopPropagation(); toggle('repo') }}>show why</button></Banner
+      >
     {/if}
     {#if needsPlan}
-      <div class="cbanner crit">
-        <span class="gi" aria-hidden="true">{ICON.failed}</span>
-        <span class="txt">This task has no plan yet: run a plan session first.</span>
-      </div>
+      <Banner tone="crit" icon={ICON.failed} class="cbanner">This task has no plan yet: run a plan session first.</Banner>
     {/if}
 
     {#if item}
@@ -681,7 +675,7 @@
     <div class="pops">
       <!-- svelte-ignore a11y_click_events_have_key_events -->
       <div
-        class="pop"
+        class="pop popover"
         class:wide={openKey === 'repo'}
         style={popStyle}
         role="dialog"
@@ -754,11 +748,11 @@
             <span class="dim full">Resets to the channel default on each start.</span>
             {#if harnessOptions.length > 1}
               <span>Harness</span>
-              <button type="button" class="pchip" class:sel={harness === ''} onclick={() => (harness = '')}
+              <button type="button" class="chip solid pchip" class:sel={harness === ''} onclick={() => (harness = '')}
                 >auto{defaultHarness ? ` · ${defaultHarness}` : ''}</button
               >
               {#each harnessOptions as option (option)}
-                <button type="button" class="pchip" class:sel={harness === option} onclick={() => (harness = option)}>{option}</button>
+                <button type="button" class="chip solid pchip" class:sel={harness === option} onclick={() => (harness = option)}>{option}</button>
               {/each}
             {/if}
           </div>
@@ -824,7 +818,7 @@
                   {@const isDefault = name === baseBranches?.default}
                   <button
                     type="button"
-                    class="pchip"
+                    class="chip solid pchip"
                     class:sel={base.trim() === name || (isDefault && base.trim() === '')}
                     onclick={() => (base = isDefault ? '' : name)}>{name}{isDefault ? ' · default' : ''}</button
                   >
@@ -845,7 +839,7 @@
           <div class="hd">Token budget</div>
           <div class="chips">
             {#each BUDGET_CHIPS as c (c.label)}
-              <button type="button" class="pchip" class:sel={budget === c.value} onclick={() => (budget = c.value)}>{c.label}</button>
+              <button type="button" class="chip solid pchip" class:sel={budget === c.value} onclick={() => (budget = c.value)}>{c.label}</button>
             {/each}
           </div>
           <div class="fld">
@@ -871,10 +865,10 @@
   {/if}
 
   {#if error}
-    <div class="cerr" role="alert">
-      <b>could not start</b> · {error}
-      {#if savedItem}<i>What you typed is saved as a task · <a href="/tasks/{savedItem}">open it</a></i>{/if}
-    </div>
+    <Banner tone="crit" role="alert" class="cerr"
+      >could not start <b>· {error}</b>
+      {#if savedItem}<i>What you typed is saved as a task · <a href="/tasks/{savedItem}">open it</a></i>{/if}</Banner
+    >
   {/if}
 </form>
 
@@ -889,34 +883,23 @@
     box-shadow: inset 0 0 0 1px var(--rule);
     min-width: 0;
   }
-  .cbanner {
-    display: grid;
+  /* The box's own lines are @tracon/ui's banner with an icon, flat on the
+     box's surface and rounded to its top. */
+  .cbox > :global(.banner.cbanner) {
     grid-template-columns: 18px minmax(0, 1fr);
     gap: 8px;
-    align-items: baseline;
     padding: 9px 14px;
     font: 12px/1.5 var(--mono);
     border-radius: 10px 10px 0 0;
+    background: var(--wash-crit);
   }
-  .cbanner + .cbanner {
+  .cbox > :global(.banner.cbanner + .banner.cbanner) {
     border-radius: 0;
   }
-  .cbanner.crit {
-    background: var(--wash-crit);
-    box-shadow: inset 3px 0 0 var(--crit);
-    color: var(--ink);
+  .cbox > :global(.banner.cbanner > .gi) {
+    font-size: inherit;
   }
-  .cbanner.crit .gi {
-    color: var(--crit);
-  }
-  .cbanner .gi {
-    text-align: center;
-  }
-  .cbanner .txt {
-    min-width: 0;
-    overflow-wrap: anywhere;
-  }
-  .cbanner .lnk {
+  .cbox > :global(.banner.cbanner .lnk) {
     font-size: 12px;
     margin-left: 6px;
   }
@@ -1143,11 +1126,6 @@
     max-height: min(440px, 70vh);
     overflow: auto;
     box-sizing: border-box;
-    background: var(--s2);
-    border-radius: 8px;
-    box-shadow:
-      0 0 0 1px var(--rule),
-      0 12px 32px rgba(0, 0, 0, 0.35);
     padding: 6px;
     font-size: 13px;
   }
@@ -1301,14 +1279,15 @@
   .fld .chips {
     padding: 0 0 4px;
   }
-  .pchip {
+  /* @tracon/ui's solid chip, as a rounder button. */
+  .chip.pchip {
     font: 12px var(--mono);
     padding: 4px 9px;
     border: 0;
     border-radius: 12px;
     background: var(--s3);
-    color: var(--ink2);
     cursor: pointer;
+    white-space: normal;
   }
   .pchip.sel {
     background: var(--seg-on);
@@ -1324,36 +1303,20 @@
   .ready-in .note {
     padding: 0;
   }
-  .cerr {
+  /* A start that failed: @tracon/ui's crit banner, flat, under the box. */
+  .cmp > :global(.banner.cerr) {
     margin-top: 8px;
-    font: 12px var(--mono);
-    padding: 8px 12px;
+    font-size: 12px;
     background: var(--wash-crit);
+    border-left: 0;
     box-shadow: inset 3px 0 0 var(--crit);
     border-radius: 0 6px 6px 0;
-    color: var(--ink);
     overflow-wrap: anywhere;
   }
-  .cerr b {
-    color: var(--crit);
-    font-weight: 400;
-  }
-  .cerr i {
-    display: block;
-    font-style: normal;
-    margin-top: 3px;
-    color: var(--ink2);
-  }
-  .cerr a {
+  .cmp > :global(.banner.cerr a) {
     color: inherit;
   }
-  /* Light: the popover is the page's own surface, and hover a step down. */
-  :global(:root[data-theme='light']) .pop {
-    background: var(--s1);
-    box-shadow:
-      0 0 0 1px var(--rule),
-      0 12px 28px rgba(30, 30, 30, 0.14);
-  }
+  /* Light: hover a step down (the popover's own surface is its token's). */
   :global(:root[data-theme='light']) .seg:hover,
   :global(:root[data-theme='light']) .seg:focus-visible {
     filter: brightness(0.94);
@@ -1364,12 +1327,6 @@
     background: var(--s2);
   }
   @media (prefers-color-scheme: light) {
-    :global(:root:not([data-theme='dark'])) .pop {
-      background: var(--s1);
-      box-shadow:
-        0 0 0 1px var(--rule),
-        0 12px 28px rgba(30, 30, 30, 0.14);
-    }
     :global(:root:not([data-theme='dark'])) .seg:hover,
     :global(:root:not([data-theme='dark'])) .seg:focus-visible {
       filter: brightness(0.94);
@@ -1399,8 +1356,14 @@
       display: grid;
       grid-template-columns: minmax(0, 1fr) auto;
     }
-    .cbanner {
+    .cbox > :global(.banner.cbanner) {
       grid-column: 1 / -1;
+      grid-template-columns: 18px minmax(0, 1fr);
+      padding: 9px 14px;
+    }
+    .cbox > :global(.banner.cbanner .lnk) {
+      min-height: 44px;
+      display: inline-flex;
     }
     .cta,
     .on-item {

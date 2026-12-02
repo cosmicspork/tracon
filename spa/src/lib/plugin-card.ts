@@ -82,5 +82,7 @@ export function askedBy(card: PluginCard): string {
   const who = `plugin ${card.plugin}${card.version ? ` ${card.version}` : ''}`
   if (!card.requestedFor) return who
   const agent = card.requestedFor.harness ?? 'an agent'
-  return `${who}, for ${agent}${card.requestedFor.session ? '' : ' (external)'}`
+  // The external door's harness is called "external" already: say it once.
+  const outside = !card.requestedFor.session && agent !== 'external'
+  return `${who}, for ${agent}${outside ? ' (external)' : ''}`
 }

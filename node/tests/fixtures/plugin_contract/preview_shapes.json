@@ -1,0 +1,72 @@
+{
+  "about": "tracon/preview answers and what the node keeps of them: `changes` and `table` when well formed, neither when malformed (the page shows `body`), and the refusals. The node's preview_shapes_match_the_contract_fixtures test reads this file; a plugin can check its own answers against the same cases.",
+  "cases": [
+    {
+      "name": "body only, as every plugin sends today",
+      "answer": { "previewable": true, "summary": "update WRK-12 on acme.atlassian.net", "body": "```diff\n  - a\n  + b\n```\n", "token": "t" },
+      "keeps_changes": false,
+      "keeps_table": false
+    },
+    {
+      "name": "changes: text, prose with a format and an argument, and a set",
+      "answer": {
+        "previewable": true, "summary": "update WRK-2210 on acme.atlassian.net", "body": "…", "token": "t",
+        "changes": [
+          { "field": "summary", "kind": "text", "before": "old", "after": "new", "argument": "summary" },
+          { "field": "description", "kind": "prose", "format": "jira_wiki", "argument": "description", "before": "h2. Context", "after": "h2. Context\nMore." },
+          { "field": "labels", "kind": "set", "before": ["backend", "export"], "after": ["backend", "export", "reporting"] }
+        ]
+      },
+      "keeps_changes": true,
+      "keeps_table": false
+    },
+    {
+      "name": "changes: a field that had no value has a null before",
+      "answer": { "previewable": true, "summary": "s", "body": "b", "changes": [{ "field": "assignee", "kind": "text", "before": null, "after": "dana" }] },
+      "keeps_changes": true,
+      "keeps_table": false
+    },
+    {
+      "name": "changes: an unknown kind drops the member",
+      "answer": { "previewable": true, "summary": "s", "body": "b", "changes": [{ "field": "x", "kind": "html", "before": "a", "after": "b" }] },
+      "keeps_changes": false,
+      "keeps_table": false
+    },
+    {
+      "name": "changes: a set whose after is not a list drops the member",
+      "answer": { "previewable": true, "summary": "s", "body": "b", "changes": [{ "field": "labels", "kind": "set", "before": [], "after": "reporting" }] },
+      "keeps_changes": false,
+      "keeps_table": false
+    },
+    {
+      "name": "table: the rows as they are now, a set column and a computed one",
+      "answer": {
+        "previewable": true, "summary": "write on books: 3 rows", "body": "…", "token": "t",
+        "table": {
+          "columns": ["id", "vendor_id", "status", "voided_reason", "total"],
+          "rows": [["90211", 418, "draft", null, "1240.00"], ["90377", 418, "draft", null, "86.50"]],
+          "set": { "status": { "after": "void" }, "voided_reason": { "after": "duplicate import" }, "total": { "expression": "total * 1.1" } }
+        }
+      },
+      "keeps_changes": false,
+      "keeps_table": true
+    },
+    {
+      "name": "table: a row with a value missing drops the member",
+      "answer": { "previewable": true, "summary": "s", "body": "b", "table": { "columns": ["id", "status"], "rows": [["1"]] } },
+      "keeps_changes": false,
+      "keeps_table": false
+    },
+    {
+      "name": "table: set naming a column the table does not have drops the member",
+      "answer": { "previewable": true, "summary": "s", "body": "b", "table": { "columns": ["id"], "rows": [["1"]], "set": { "status": { "after": "void" } } } },
+      "keeps_changes": false,
+      "keeps_table": false
+    },
+    {
+      "name": "a body that is not a string is refused, whatever else it carries",
+      "answer": { "previewable": true, "summary": "s", "body": 3, "changes": [] },
+      "refused": "body is not a string"
+    }
+  ]
+}

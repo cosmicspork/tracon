@@ -21,3 +21,8 @@ the file's `seed` and nonce by `generate_preview_token_vectors` in
 `plugin_contract.rs` (`--ignored`). Once a plugin's `contract_vectors.json`
 carries `valid_preview_token` of its own, replace its file here verbatim and
 name the new commit.
+
+`preview_shapes.json` is the node's own: `tracon/preview` answers with and
+without the optional `changes` and `table` members, and which of them the node
+keeps, drops (the page then shows `body`) or refuses. The unit test
+`preview_shapes_match_the_contract_fixtures` in `node/src/mcp/mod.rs` reads it.

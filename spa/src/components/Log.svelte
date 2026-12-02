@@ -5,6 +5,7 @@
   // mono one. Turns open with a header that says what the turn cost; a run of
   // calls folds to a chip per kind; an ask and its answer are one card; a long
   // quiet is a dashed row. lib/timeline.ts decides what goes where.
+  import { SectionHeader, Segmented } from '@tracon/ui/svelte'
   import Name from './Name.svelte'
   import PlanLink from './PlanLink.svelte'
   import SavedContext from './SavedContext.svelte'
@@ -102,10 +103,10 @@
   /** How much of the transcript to show. Not kept: each visit starts on the default. */
   type Density = 'milestones' | 'notes' | 'every'
   let density = $state<Density>('notes')
-  const DENSITIES: [Density, string][] = [
-    ['milestones', 'Milestones'],
-    ['notes', 'Notes + runs'],
-    ['every', 'Every call'],
+  const DENSITY_OPTIONS: { value: Density; label: string }[] = [
+    { value: 'milestones', label: 'Milestones' },
+    { value: 'notes', label: 'Notes + runs' },
+    { value: 'every', label: 'Every call' },
   ]
 
   // Only a session still going reads the clock, so a finished one does not
@@ -533,14 +534,10 @@
 
 <div class="transcript">
   <div class="bar">
-    <div class="seg" role="group" aria-label="How much of the transcript to show">
-      {#each DENSITIES as [value, label] (value)}
-        <button type="button" aria-pressed={density === value} onclick={() => (density = value)}>{label}</button>
-      {/each}
-    </div>
+    <Segmented compact label="How much of the transcript to show" options={DENSITY_OPTIONS} value={density} onchange={(d) => (density = d)} />
     <div class="keys">
-      <span><span class="kbd">o</span> fold runs</span>
-      <span><span class="kbd">f</span> next failure</span>
+      <span><kbd class="outline">o</kbd> fold runs</span>
+      <span><kbd class="outline">f</kbd> next failure</span>
     </div>
   </div>
 
@@ -552,16 +549,19 @@
         {:else if item.type === 'boot'}
           <div class="boot">{@render boot(item.events)}</div>
         {:else if item.type === 'turn'}
-          <div class="turn" id={item.id}>
-            <span class="lab">turn {item.n}</span><span class="ln"></span>
-            {#if item.summary}
-              <span class="chips">
-                {#each turnChips(item.summary) as chip, k (k)}
-                  <span class="tchip">{#if k === 0 && item.summary.ms !== null}<span class="dim">{ICON.duration}</span>{/if}{chip}</span>
-                {/each}
-              </span>
-            {/if}
-          </div>
+          {@const summary = item.summary}
+          <SectionHeader variant="pill" tag="span" rule="solid" class="turn" id={item.id}>
+            turn {item.n}
+            {#snippet aside()}
+              {#if summary}
+                <span class="chips">
+                  {#each turnChips(summary) as chip, k (k)}
+                    <span class="chip solid tchip">{#if k === 0 && summary.ms !== null}<span class="dim">{ICON.duration}</span>{/if}{chip}</span>
+                  {/each}
+                </span>
+              {/if}
+            {/snippet}
+          </SectionHeader>
         {:else if item.type === 'gap'}
           <div class="gap" class:waiting={item.gap.waiting}><span class="ln"></span><span>{#if item.gap.waiting}{ICON.waiting}{' '}{/if}{gapText(item.gap)}</span><span class="ln"></span></div>
         {:else if item.type === 'ask'}
@@ -689,9 +689,9 @@
                 <span class="i chev"></span>
                 <span class="chips">
                   {#each chips as chip (chip.icon)}
-                    <span class="tchip"><span class:acc={['node', 'write', 'mcp'].includes(chip.icon)}>{chip.glyph}</span>{chip.count}</span>
+                    <span class="chip solid tchip"><span class:acc={['node', 'write', 'mcp'].includes(chip.icon)}>{chip.glyph}</span>{chip.count}</span>
                   {/each}
-                  {#if failed}<span class="tchip"><span class="crit">{ICON.failed}</span>{failed} failed</span>{/if}
+                  {#if failed}<span class="chip solid tchip"><span class="crit">{ICON.failed}</span>{failed} failed</span>{/if}
                 </span>
                 <span class="m">{ms !== null ? formatSpan(ms) : ''}</span>
               </summary>
@@ -759,11 +759,11 @@
 
   {#if live}
     <div class="strip">
-      <span class="tchip"><span class="acc spin">{ICON.ring_or_spinner}</span>turn {live.turn} · running {formatElapsed(live.ms)}</span>
+      <span class="chip solid tchip"><span class="acc spin">{ICON.ring_or_spinner}</span>turn {live.turn} · running {formatElapsed(live.ms)}</span>
       {#each live.chips as chip (chip.icon)}
-        <span class="tchip"><span class:acc={['node', 'write', 'mcp'].includes(chip.icon)}>{chip.glyph}</span>{chip.count}</span>
+        <span class="chip solid tchip"><span class:acc={['node', 'write', 'mcp'].includes(chip.icon)}>{chip.glyph}</span>{chip.count}</span>
       {/each}
-      {#if live.asks}<span class="tchip"><span class="wait">{ICON.ask}</span>{live.asks} waiting on you</span>{/if}
+      {#if live.asks}<span class="chip solid tchip"><span class="wait">{ICON.ask}</span>{live.asks} waiting on you</span>{/if}
     </div>
   {/if}
 </div>
@@ -784,40 +784,12 @@
     align-items: center;
     justify-content: space-between;
   }
-  .seg {
-    display: flex;
-    gap: 2px;
-    background: var(--s1);
-    border-radius: 4px;
-    padding: 2px;
-  }
-  .seg button {
-    font: 12px/1 var(--mono);
-    color: var(--ink2);
-    background: transparent;
-    border: 0;
-    padding: 8px 12px;
-    min-height: 32px;
-    cursor: pointer;
-    border-radius: 3px;
-  }
-  .seg button[aria-pressed='true'] {
-    background: var(--s3);
-    color: var(--ink);
-  }
   .keys {
     display: flex;
     gap: 14px;
     align-items: center;
     font: 11.5px/1 var(--mono);
     color: var(--dim);
-  }
-  .kbd {
-    font: 11px/1 var(--mono);
-    color: var(--ink2);
-    border: 1px solid var(--rule);
-    border-radius: 3px;
-    padding: 2px 5px;
   }
   .body-wrap {
     display: flex;
@@ -1016,28 +988,27 @@
     color: var(--dim);
   }
 
-  /* Turn headers. */
-  .turn {
-    display: flex;
+  /* Turn headers: @tracon/ui's pill header, a step denser, with the turn's
+     chips where a lane has its hint. */
+  .log :global(.tr-sec.turn) {
     flex-wrap: wrap;
-    align-items: center;
     gap: 8px 12px;
     margin: 22px 0 8px;
   }
-  .turn:first-child {
+  .log :global(.tr-sec.turn:first-child) {
     margin-top: 8px;
   }
-  .turn .lab {
+  .log :global(.turn > .tr-pill) {
     font: 700 12px/1.8 var(--mono);
-    color: var(--ink);
     background: var(--s3);
     padding: 0 9px;
     border-radius: 3px;
   }
-  .turn .ln {
-    flex: 1;
-    border-top: 1px solid var(--rule);
+  .log :global(.turn > .tr-rule) {
     min-width: 24px;
+  }
+  .log :global(.turn > .tr-acts) {
+    display: contents;
   }
   .chips {
     display: flex;
@@ -1045,16 +1016,13 @@
     gap: 6px;
     align-items: baseline;
   }
-  .tchip {
-    display: inline-flex;
+  /* @tracon/ui's solid chip, a size up. */
+  .chip.tchip {
     gap: 6px;
     align-items: baseline;
     padding: 0 7px;
     border-radius: 3px;
-    background: var(--s2);
     font: 11.5px/1.7 var(--mono);
-    color: var(--ink2);
-    white-space: nowrap;
   }
 
   /* A long quiet. */
@@ -1168,15 +1136,6 @@
   .check {
     display: inline-flex;
     gap: 4px;
-  }
-  .spin {
-    display: inline-block;
-    animation: spin 1.2s linear infinite;
-  }
-  @keyframes spin {
-    to {
-      transform: rotate(360deg);
-    }
   }
 
   /* The outline beside the transcript; above it on a narrow screen. */
@@ -1304,8 +1263,7 @@
     }
   }
   @media (prefers-reduced-motion: reduce) {
-    .cursor,
-    .spin {
+    .cursor {
       animation: none;
     }
   }
