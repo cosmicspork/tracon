@@ -123,7 +123,7 @@ describe('the approval page source', () => {
     const allow = answer.indexOf("if (optionId === 'allow_once'")
     expect(allow).toBeGreaterThan(-1)
     expect(answer.indexOf('await follow()')).toBeGreaterThan(allow)
-    expect(answer.indexOf('await follow()')).toBeLessThan(answer.indexOf('leaveAfterVerdict('))
+    expect(answer.indexOf('await follow()')).toBeLessThan(answer.indexOf('leave()'))
   })
 
   test('a stale 409 reloads with the fresh preview and says so, ahead of any other 409', () => {

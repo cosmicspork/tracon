@@ -221,6 +221,10 @@ export type PluginPreview =
        * there is none.
        */
       token_sha256: string | null
+      /** The fields the call changes, when the plugin sent them (lib/approval-page.ts reads them). */
+      changes?: unknown
+      /** The rows a statement changes, as they are now, when the plugin sent them. */
+      table?: unknown
     }
   | {
       status: 'refused'
@@ -233,6 +237,8 @@ export interface ShownPreview {
   previewable: boolean
   summary: string
   body: string
+  changes?: unknown
+  table?: unknown
 }
 
 /**
