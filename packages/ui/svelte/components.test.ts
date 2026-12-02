@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { createRawSnippet } from 'svelte'
 import { render } from 'svelte/server'
 import { segmentedKey } from '../segmented'
-import { Banner, Empty, LoadGate, Row, SectionHeader, Segmented, SideButton, Toggle, WordDiff } from './index.js'
+import { Banner, Bloom, Empty, LoadGate, Row, SectionHeader, Segmented, SideButton, Toggle, WordDiff } from './index.js'
 
 const html = (component: unknown, props: Record<string, unknown> = {}) =>
   render(component as never, { props } as never)
@@ -128,4 +128,36 @@ test('WordDiff marks what was taken out and put in', () => {
   expect(out).toContain('<ins>slow</ins>')
   expect(out).toContain('aria-label="Word diff: 1 words out, 1 in"')
   expect(html(WordDiff, { before: 'same', after: 'same' })).toContain('no change ·')
+})
+
+describe('Bloom', () => {
+  const items = [
+    { key: 'home', label: 'Home', href: '/', dot: true },
+    { key: 'tasks', label: 'Tasks', href: '/tasks', current: true },
+    { key: 'more', label: 'More', href: '/more', more: true },
+  ]
+
+  test('a mark that names what it does, and one link per petal, inert while closed', () => {
+    const out = html(Bloom, { items })
+    expect(out).toContain('aria-label="Navigate"')
+    expect(out).toContain('aria-expanded="false"')
+    expect(out.match(/<a /g)).toHaveLength(3)
+    expect(out.match(/ inert/g)).toHaveLength(3)
+    expect(out).toContain('aria-current="page"')
+    expect(out).toMatch(/class="petal[^"]* more/)
+    expect(out).toContain('>home<')
+  })
+
+  test('open, the petals are links; the mark carries the dot only when told', () => {
+    const open = html(Bloom, { items, open: true, dot: true })
+    expect(open).toContain('aria-expanded="true"')
+    expect(open).not.toContain(' inert')
+    expect(open.match(/class="dot/g)).toHaveLength(2)
+    expect(html(Bloom, { items }).match(/class="dot/g)).toHaveLength(1)
+  })
+
+  test('a left-hand mark is marked for the mirrored layout', () => {
+    expect(html(Bloom, { items, side: 'left' })).toMatch(/class="tr-bloom[^"]* left/)
+    expect(html(Bloom, { items })).not.toMatch(/class="tr-bloom[^"]* left/)
+  })
 })

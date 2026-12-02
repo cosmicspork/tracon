@@ -1317,9 +1317,10 @@ bun add https://github.com/cosmicspork/tracon/releases/download/v<version>/traco
 ```ts
 // main.ts, before anything renders
 import '@tracon/ui/index.css' // fonts.css, tokens.css, then base.css
-import { connectTheme } from '@tracon/ui'
+import { connectChrome, connectTheme } from '@tracon/ui'
 
 connectTheme()
+connectChrome() // optional: see "The navigation mark" below
 ```
 
 `tokens.css` gives the custom properties (`--bg`, `--s1`..`--s4`, `--ink`, `--ink2`,
@@ -1327,8 +1328,8 @@ connectTheme()
 `--sans` and `--mono`), `fonts.css` the two faces those last two name (Atkinson
 Hyperlegible Next and Monaspice Ne, as files in the package, so a page serves them from
 its own origin), and `base.css` the shared primitives (`.btn` with `.p` and `.d`,
-`.lnk`, `.banner`, `.empty`, `.note`, `.segmented`, `.toggle`, `.chip`, `.tag`, `kbd`).
-Use only the CSS if your page is not written in TypeScript; the files have no framework
+`.lnk`, `.banner`, `.empty`, `.note`, `.segmented`, `.toggle`, `.chip`, `.tag`, `.page-end`,
+`kbd`). Use only the CSS if your page is not written in TypeScript; the files have no framework
 dependency.
 
 - **The theme.** The interface opens a page with `tracon_theme=light` or `dark` in its
@@ -1339,6 +1340,29 @@ dependency.
   `connectTheme()` applies both, and ignores any message whose `source` is not the parent
   window or whose `type` is another. Opened outside the interface (for example your own
   dev server), it changes nothing and the page follows the system setting.
+- **The navigation mark.** On a phone the interface's navigation is a 56px round mark,
+  22px from a side and 26px above the bottom edge (plus the screen's safe area), on the
+  side the operator chose. A page that says nothing ends above an 82px strip that holds
+  the mark. The interface opens a page with `tracon_mark=left`, `right` or `none` (no
+  mark: desktop width) in its query, beside `tracon_theme`, and posts
+  `{ type: "tracon/chrome", insetBottom, mark }` to the frame, with the frame's origin
+  as the target, when the frame loads, when the operator moves the mark to the other
+  side, and when the viewport crosses the phone breakpoint (700px). `insetBottom` is
+  the height in px a page should leave free at its bottom edge: 82 plus the bottom
+  safe area on a phone, 0 at desktop width, where `mark` is `null`; `mark` is
+  `{ side: "left" | "right", size: 56, offsetSide: 22, offsetBottom: 26 }`.
+  `connectChrome()` applies both, as `--tracon-inset-bottom` (a length) and
+  `data-tracon-mark="left|right"` on the root element, ignores any message whose
+  `source` is not the parent window or whose `type` is another, and answers the parent
+  with `{ type: "tracon/chrome-ready" }`. When that answer comes from the frame's own
+  window and origin, the interface drops the strip: the frame fills the screen's
+  height and the mark floats over its corner. A page that never answers keeps the
+  strip, and each new page loaded in the frame starts with it again until it answers.
+  `.page-end` pads a scroll container's end by `var(--tracon-inset-bottom, 0px)`.
+  Opened outside the interface, `connectChrome()` sets nothing and the variable is
+  `0px`. The message, the query value, the answer and the variable are additions: no
+  existing page changes until it calls `connectChrome()`, so this is not a breaking
+  change.
 - **Colour.** Amber (`--wait`) means waiting on the operator and nothing else. Red
   (`--crit`) is refusal and failure. State is a 3px bar plus a wash (`--wash-*`), never an
   outline or a border.

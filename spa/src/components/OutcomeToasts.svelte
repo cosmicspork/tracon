@@ -84,7 +84,7 @@
     .toasts {
       left: 12px;
       right: 12px;
-      bottom: calc(68px + env(safe-area-inset-bottom));
+      bottom: calc(94px + env(safe-area-inset-bottom) + var(--dock));
       max-width: none;
     }
   }

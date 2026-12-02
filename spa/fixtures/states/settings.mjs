@@ -837,6 +837,14 @@ export default [
   S('general', '/settings', 'General: appearance and versions', {
     note: 'Theme segmented control and the per-node version list, including a peer last reported on an older release.',
   }),
+  S('general-mark-side', '/settings', 'General on a phone: the mark side and the petals note', {
+    note: 'Navigation gains "Mark side": Left / Right, shown only at phone width, kept per device. The note says the first six shown are petals.',
+    since: '#1263',
+    sizes: ['phone'],
+    act: async (page) => {
+      await scrollTo(page, 'Mark side')
+    },
+  }),
   S('general-desktop', '/settings', 'General in the desktop app', {
     note: 'Desktop-only cards: app preferences (macOS toggles), version and updates with an update ready and an older CLI to replace.',
     init: tauriStub({ update: { state: 'available', current_version: '0.28.0', available_version: '0.29.0' }, setup: SETUP, prefs: { open_window_at_launch: false, cmd_q_quits: true, hide_dock_when_closed: true } }),
