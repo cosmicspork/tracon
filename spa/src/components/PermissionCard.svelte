@@ -87,7 +87,7 @@
   }
 </script>
 
-<div class="card" class:inline class:held={held !== null || lapsed}>
+<div class="card {inline ? '' : held !== null || lapsed ? 'tone-dim' : 'tone-wait'}" class:inline class:held={held !== null || lapsed}>
   <span class="bar"></span>
   {#if !inline}
     <span class="mono head">{formatAge(permission.created_ms, clock.now)}</span>
@@ -226,8 +226,6 @@
     column-gap: 10px;
     align-items: start;
     padding: 10px 14px;
-    background: linear-gradient(90deg, var(--wash-wait), transparent 38%), var(--s1);
-    box-shadow: inset 3px 0 0 var(--wait);
     border-radius: 0 6px 6px 0;
   }
   .card:not(.inline) > .bar {
@@ -248,10 +246,6 @@
   .i {
     margin-right: 4px;
   }
-  .card:not(.inline).held {
-    background: linear-gradient(90deg, var(--wash-dim), transparent 38%), var(--s1);
-    box-shadow: inset 3px 0 0 var(--dim);
-  }
   .card.held .gi {
     color: var(--dim);
   }
@@ -260,10 +254,14 @@
     grid-template-columns: 3px 72px minmax(0, 1fr) auto;
     gap: 0 14px;
     align-items: center;
-    background: linear-gradient(90deg, var(--wash-wait), var(--s1) 42%);
     border-radius: 4px;
     padding: 10px 14px 10px 0;
     overflow: hidden;
+  }
+  /* Inline in a session: its own bar column and wash. On Home the row's
+     tone class draws them. */
+  .card.inline {
+    background: linear-gradient(90deg, var(--wash-wait), var(--s1) 42%);
   }
   .card.inline {
     grid-template-columns: 3px minmax(0, 1fr) auto;
@@ -379,7 +377,7 @@
     color: var(--dim);
   }
   /* Held: the owner cannot be reached, so nothing here is on you yet. */
-  .card.held {
+  .card.inline.held {
     background: linear-gradient(90deg, var(--wash-dim), var(--s1) 42%);
   }
   .card.held .bar {

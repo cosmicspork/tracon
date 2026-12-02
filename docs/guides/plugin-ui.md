@@ -40,7 +40,7 @@ that is not on Svelte keeps the CSS alone):
 
 | Component | For |
 |---|---|
-| `Row` | A list line: a link (`href`), a button (`onclick`) or plain (`off`), with a `lead` snippet (a status dot, an icon), its content, and side buttons in `actions`. With no side buttons it takes the whole line. |
+| `Row` | A list line: a link (`href`), a button (`onclick`) or plain (`off`), with a `lead` snippet (a status dot, an icon), its content, and side buttons in `actions`. With no side buttons it takes the whole line. `tone` (`wait`, `run`, `ok`, `crit`, `dim`, `none`) gives it a state's bar and wash. |
 | `SideButton` | The quiet button beside a row: dismiss, archive, open on another channel. |
 | `Banner` | A line across the page: `tone` `crit` (refusal, failure), `ok`, `dim`, or plain; a bold `detail`; an `action` snippet. |
 | `Empty` | Nothing to show, said in words, with an optional `action`; `loading` while it is not known yet. |
@@ -72,9 +72,29 @@ anything that reads the node's API stays in the interface.
   "warning", not "in progress".
 - **Red (`--crit`) is refusal and failure.** A thing that could not be done, or
   was not allowed.
-- **State is a 3px bar plus a wash, never an outline or a border.** Use the
-  `--wash-*` tokens for a row's background and a 3px bar of the matching colour at
-  its left edge.
+- **State is a 3px bar plus a wash, never an outline or a border.** Put it on a
+  row with `Row`'s `tone`, or on any element with a `.tone-*` class from
+  `base.css`; don't draw the bar and the wash yourself:
+
+  | Tone | When |
+  |---|---|
+  | `wait` | Waiting on the operator, and only that (amber). |
+  | `run` | Working, or ready to work (the accent). |
+  | `ok` | Done, landed, healthy. |
+  | `crit` | Refused or failed (red), and only that. |
+  | `dim` | Held, paused, gone quiet, unreachable. |
+  | `none` | No state, in a list of rows that have one: a grey bar, no wash. |
+
+  The wash goes over `--s1`; a row on another surface sets `--tone-ground`
+  (`--s2`, say). Each class sets `--tone` (the bar's colour) and `--tone-wash`, so
+  a part that carries the row's bar on, such as a log under it, can read them, and
+  a row that wants the bar without the wash sets `--tone-wash: transparent`.
+  `.tone-flat` with a tone is the wash alone, flat and with no bar, for a line
+  inside a log.
+- **Rows that line up share a gutter.** `.gutter` is the grid the interface's
+  queue and transcript rows use: lead (an age or a time) | icon | content |
+  side, the first two as wide as `--gutter-lead` and `--gutter-icon` (52px and
+  22px unless set).
 - **Surfaces step up by `--s1`, `--s2`, `--s3`,** not by borders. A row is `--s1`
   on the page's `--bg`, and `--s2` under the pointer.
 
@@ -133,8 +153,7 @@ side button, and the loading and empty states said:
 
 <LoadGate {status} what="the board">
   {#each items as item (item.id)}
-    <Row href={item.url}>
-      {#snippet lead()}<span class="bar {item.waiting ? 'wait' : ''}"></span>{/snippet}
+    <Row href={item.url} tone={item.waiting ? 'wait' : 'none'}>
       <span class="t">{item.title}<small>{item.key} · {item.state}</small></span>
       {#snippet actions()}<SideButton onclick={() => archive(item)}>archive</SideButton>{/snippet}
     </Row>
@@ -144,8 +163,6 @@ side button, and the loading and empty states said:
 </LoadGate>
 
 <style>
-  .bar { align-self: stretch; width: 3px; border-radius: 2px; background: var(--dim); }
-  .bar.wait { background: var(--wait); }
   .t { display: grid; gap: 2px; min-width: 0; }
   .t small { font: 12px var(--mono); color: var(--dim); }
 </style>

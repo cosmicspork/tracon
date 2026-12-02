@@ -51,6 +51,13 @@
     </Row>
   </div>
 
+  <SectionHeader detail={6}>Row tones</SectionHeader>
+  <div class="rows">
+    {#each ['wait', 'run', 'ok', 'crit', 'dim', 'none'] as const as tone (tone)}
+      <Row href="#{tone}" {tone}><span class="t">tone="{tone}"<small>a 3px bar plus a wash</small></span></Row>
+    {/each}
+  </div>
+
   <SectionHeader>Banner</SectionHeader>
   <Banner detail="every external agent's calls on it are refused">broker access stopped on personal
     {#snippet action()}<button class="lnk" type="button">Start broker access</button>{/snippet}

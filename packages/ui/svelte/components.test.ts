@@ -32,6 +32,14 @@ describe('Row', () => {
     expect(bare).toMatch(/^<div class="tr-line"><a [^>]*><span>body<\/span><\/a>\s*<\/div>$/)
   })
 
+  test('a tone puts its bar-and-wash class on the row, and no tone renders as before', () => {
+    expect(html(Row, { href: '/x', tone: 'wait', children: text('t') })).toMatch(/<a class="tr-row tone-wait[ "]/)
+    expect(html(Row, { onclick: () => {}, tone: 'run', children: text('t') })).toMatch(/<button class="tr-row tone-run[ "]/)
+    expect(html(Row, { tone: 'none', children: text('t') })).toMatch(/<div class="tr-row tone-none[ "]/)
+    expect(html(Row, { href: '/x', off: true, tone: 'crit' })).toMatch(/class="tr-row tone-crit[^"]* off/)
+    expect(html(Row, { href: '/x', children: text('t') })).not.toContain('tone-')
+  })
+
   test('takes a gap and a height floor', () => {
     expect(html(Row, { href: '/x', gap: 14, minHeight: 52 })).toContain('style="gap: 0 14px; min-height: 52px;"')
   })

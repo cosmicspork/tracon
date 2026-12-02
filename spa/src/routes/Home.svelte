@@ -230,7 +230,7 @@
   {:else if empty !== null}
     <section>
       <LaneHeader {heading} count={0} />
-      <div class="empty-line">{empty}</div>
+      <div class="empty-line tone-none">{empty}</div>
     </section>
   {/if}
 {/snippet}
@@ -256,7 +256,7 @@
     <LaneHeader heading="allowed, didn't run" count={notRun.length} hint="until you open it" />
     <div class="rows">
       {#each notRun as o (o.id)}
-        <a class="qrow crit" href="/approvals/{o.id}">
+        <a class="qrow gutter tone-crit" href="/approvals/{o.id}">
           <span class="age">{formatAge(o.at_ms, clock.now)}</span>
           <span class="gi" aria-hidden="true">{ICON.failed}</span>
           <span class="ti">{notRunLine(o)}</span>
@@ -288,7 +288,7 @@
 {:else if firstTask}
   <section>
     <LaneHeader heading="running" count={0} />
-    <div class="empty-line">
+    <div class="empty-line tone-none">
       no sessions yet{composerChannelInfo?.ceiling.ceiling
         ? ` · ${composerChannelInfo.name} allows ${formatTokens(composerChannelInfo.ceiling.ceiling)} tokens a day`
         : ''}
@@ -348,7 +348,5 @@
     color: var(--dim);
     padding: 10px 14px;
     border-radius: 0 6px 6px 0;
-    box-shadow: inset 3px 0 0 var(--s3);
-    background: var(--s1);
   }
 </style>

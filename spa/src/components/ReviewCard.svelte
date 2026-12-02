@@ -41,7 +41,7 @@
   const tone = $derived(held !== null ? 'dim' : failed !== null ? 'crit' : review.state === 'revising' ? 'run' : 'wait')
 </script>
 
-<a class="qrow {tone}" href="/reviews/{review.id}">
+<a class="qrow gutter tone-{tone}" href="/reviews/{review.id}">
   <span class="age">{formatAge(review.created_ms, clock.now)}</span>
   <span class="gi" aria-hidden="true">{narrative ? ICON.report_message : ICON.pull_request}</span>
   <span class="body">
