@@ -58,7 +58,20 @@ boundary like any other harness.
   permission.
 - The operator's scarce work is understanding the problem and judging the result;
   tracon's job is to take the implementation mechanics off their plate reliably.
-  Follow-through stays an optional extension of ordinary work, never process.
+  Follow-through after publication is opt-in for each channel and ends at the review
+  gate: a failed check may bring the work back to its session, and what that session
+  produces is reviewed like any other revision.
+- Work may be started by something other than the operator's hand: a schedule kept on
+  the node that will run it, or another session. Either starts an ordinary session,
+  with the authority and the gates of one the operator starts. Triggers come from
+  inside the mesh and from the operator's own API and CLI calls; the node takes no
+  inbound webhooks.
+- An agent that coordinates other agents is a session with tools for starting,
+  reading, messaging and stopping sessions. It is not a loop in the node.
+- One operator. Every node answers to a single operator identity, and what a node
+  holds (credentials, repositories, documents) is decided by the channels it is given.
+  The always-on node is the mesh's meeting point. Until that is built, *The hub* and
+  *Mesh frames* below describe what runs.
 - Build on the existing ledger, documents, workspace snapshots, evidence, scoped grants
   and launch manifests. Do not replace the store, and keep any agent loop out of the
   node: `tracon-agent` is a separate harness binary run inside the boundary.
@@ -76,9 +89,9 @@ One configuration is what daily use runs on, and what a defect has to be in to c
 first: the desktop app, on Linux with rootless Podman or on macOS with Apple
 Containerization, Claude Code as the managed harness, a single node. Everything else
 (the native harness, the Kubernetes runtime, the DigitalOcean sandbox provider, the hub
-and mesh, the installed phone app, moving work between nodes) is built and tested but
-*experimental* until that configuration is boring. The homelab node keeps running the
-hub and serving the phone.
+and mesh, the installed phone app, moving work between nodes) is built, tested and in
+daily use. The distinction orders defects; it is not a warning about the rest. The
+homelab node keeps running the hub and serving the phone.
 
 ## Topology
 
@@ -535,8 +548,7 @@ holds no credential, catalogue or settings, reaches models through the gateway, 
 the node at the permission gate. Its wire protocol is `adapter/types.rs` itself, so its
 adapter has nothing to translate: `adapter/native.rs` is the retired omp adapter's
 handshake and pump over that shared vocabulary (the `acp` crate). Every node runs it,
-since a model that is not Claude has no other harness, and it stays experimental until
-it has done a week of real work. See `agent/README.md`. It speaks Chat Completions to an
+since a model that is not Claude has no other harness. See `agent/README.md`. It speaks Chat Completions to an
 `openai`-shaped provider and the Responses API to the Codex backend (`openai-codex`). The
 wire is the harness's concern: the gateway forwards either body untouched, adding only the
 credential and, for Codex, the account id.
@@ -2633,6 +2645,8 @@ Three surfaces, three answers, and the differences are the point.
   supervises and brokers; it never runs in the node or draws its approval surface.
 - A model or agent loop inside the node. `tracon-agent` runs its loop in the boundary,
   as `claude` does.
+- Inbound webhooks. Nothing outside the mesh starts work by calling the node; an
+  operator who wants that calls the API or the CLI from their own automation.
 - A general-purpose multi-harness framework: a few concrete adapters behind one trait,
   not a plugin system for harnesses.
 - Required tracon configuration files installed into project repositories, or any other

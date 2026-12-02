@@ -68,15 +68,15 @@ a separate binary in the boundary in the same trust position as `claude`, for lo
 llama.cpp models over Chat Completions and the Codex subscription over the Responses API:
 six tools with hash-anchored edits, every call asked of the node, a journal that lets the
 node restart a dead process and carry its session on, compaction, and subagents that run
-together. It is experimental until it has done a week of real work;
-[agent/README.md](agent/README.md) has the details. Subscription sign-in does not run in
+together. [agent/README.md](agent/README.md) has the details. Subscription sign-in does not run in
 any harness: the node speaks the Anthropic and ChatGPT OAuth flows itself.
 
 **The supported configuration** is the desktop app, on Linux with rootless Podman or on
-macOS with Apple Containerization, Claude Code, one node. Everything beyond that — `tracon-agent`, the Kubernetes runtime,
-the hub and mesh, the installed phone app, handoff between nodes — is built and tested
-but experimental until that configuration is boring;
-[the architecture](docs/ARCHITECTURE.md#the-supported-configuration) says why.
+macOS with Apple Containerization, Claude Code, one node. Everything beyond that (`tracon-agent`, the Kubernetes runtime,
+the DigitalOcean sandbox provider, the hub and mesh, the installed phone app, handoff
+between nodes) is built, tested and in daily use;
+[the architecture](docs/ARCHITECTURE.md#the-supported-configuration) says what the
+distinction is for.
 
 ## Five minutes to a running node
 
