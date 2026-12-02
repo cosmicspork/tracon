@@ -50,6 +50,41 @@ const ICONS = {
   '/api/plugins/hoja/icon': ICON('#7fb59a'),
 }
 
+// A plugin page that keeps the mark's corner clear and says so, as one built
+// on @tracon/ui does with connectChrome(): served by the audit from another
+// origin than the interface's, so the bridge's origin checks hold.
+const CHROME_PAGE_URL = 'http://127.0.0.1:7440/api/audit/chrome-page'
+const CHROME_PAGE = `<!doctype html><meta charset="utf-8">
+<style>
+  :root { color-scheme: light dark; --bg: #101114; --ink: #e8e9ec; --rule: #2a2c33; --tracon-inset-bottom: 0px }
+  @media (prefers-color-scheme: light) { :root { --bg: #fafafa; --ink: #16171a; --rule: #dcdde1 } }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font: 15px system-ui, sans-serif }
+  main { box-sizing: border-box; height: 100%; overflow: auto; padding: 16px 16px var(--tracon-inset-bottom) }
+  .card { border: 1px solid var(--rule); border-radius: 8px; padding: 12px 14px; margin-bottom: 10px }
+  .end { border-top: 1px dashed var(--rule); padding-top: 8px; opacity: .7 }
+</style>
+<main class="page-end">
+  ${Array.from({ length: 14 }, (_, i) => `<div class="card">Card ${i + 1}</div>`).join('')}
+  <div class="end">End of the page: padded clear of the mark</div>
+</main>
+<script>
+  const root = document.documentElement
+  const apply = (inset, side) => {
+    root.style.setProperty('--tracon-inset-bottom', inset + 'px')
+    if (side) root.setAttribute('data-tracon-mark', side)
+    else root.removeAttribute('data-tracon-mark')
+  }
+  const first = new URLSearchParams(location.search).get('tracon_mark')
+  if (first === 'left' || first === 'right') apply(82, first)
+  const ready = () => parent.postMessage({ type: 'tracon/chrome-ready' }, '*')
+  addEventListener('message', (e) => {
+    if (e.source !== parent || !e.data || e.data.type !== 'tracon/chrome') return
+    apply(e.data.insetBottom, e.data.mark && e.data.mark.side)
+    ready()
+  })
+  ready()
+</script>`
+
 const opened = (name, title) => ({
   url: 'about:blank',
   origin: 'http://127.0.0.1:7440',
@@ -83,6 +118,41 @@ export default [
     note: 'The frame fills main: no heading, no padding, no border. The tab title names the channel.',
     since: '#1150',
     api: { '/api/plugins': PLUGINS, 'POST /api/plugins/workboard/ui': opened('workboard', 'Workboard'), ...ICONS },
+  },
+  {
+    id: 'plugins-page-mark-strip',
+    area: 'plugins',
+    route: '/plugins/workboard',
+    title: 'Plugin page on a phone: the frame ends above the mark\'s strip',
+    note: 'The frame stops 82px (plus the safe area) above the bottom; the --bg strip under it holds the mark, so the mark covers none of the plugin\'s controls.',
+    since: '#1263',
+    api: { '/api/plugins': PLUGINS, 'POST /api/plugins/workboard/ui': opened('workboard', 'Workboard'), ...ICONS },
+    sizes: ['phone'],
+    full: false,
+  },
+  {
+    id: 'plugins-page-mark-full',
+    area: 'plugins',
+    route: '/plugins/workboard',
+    title: 'Plugin page on a phone that answers the chrome message: full height, the mark over it',
+    note: 'The framed page (served on its own origin by the audit) does what connectChrome does: applies tracon_mark and the tracon/chrome message as --tracon-inset-bottom, and answers tracon/chrome-ready. The strip goes, the frame runs to the bottom edge, and the page pads its last line clear of the mark.',
+    since: '#1264',
+    api: {
+      '/api/plugins': PLUGINS,
+      'POST /api/plugins/workboard/ui': { ...opened('workboard', 'Workboard'), url: CHROME_PAGE_URL },
+      '/api/audit/chrome-page': { status: 200, type: 'text/html', body: CHROME_PAGE },
+      ...ICONS,
+    },
+    sizes: ['phone'],
+    full: false,
+    // Scrolled to its end: the last line sits clear of the mark.
+    act: async (page) => {
+      const frame = page.frames().find((f) => f.url().includes('/api/audit/chrome-page'))
+      await frame?.evaluate(() => {
+        const main = document.querySelector('main')
+        if (main) main.scrollTop = main.scrollHeight
+      })
+    },
   },
   {
     id: 'plugins-page-channel',

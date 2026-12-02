@@ -19,9 +19,10 @@ bun add https://github.com/cosmicspork/tracon/releases/download/v<version>/traco
 ```ts
 // main.ts
 import '@tracon/ui/index.css' // fonts.css, tokens.css, then base.css
-import { connectTheme } from '@tracon/ui'
+import { connectChrome, connectTheme } from '@tracon/ui'
 
 connectTheme()
+connectChrome() // only once nothing sits in a bottom corner (see below)
 ```
 
 - `fonts.css`: the faces `--sans` and `--mono` name, as files in `fonts/`: Atkinson
@@ -52,19 +53,30 @@ connectTheme()
     `.txt` with an optional `<strong>` lead, `.act` and `.more`);
   - `kbd.outline`, a key named in passing, and `.segmented.compact`, the small
     mono choice.
-- `theme`: `applyTheme(theme)`, `connectTheme()` and `THEME_MESSAGE`.
+- `theme`: `applyTheme(theme)`, `connectTheme()` and `THEME_MESSAGE`;
+  `connectChrome()`, `CHROME_MESSAGE`, `CHROME_READY` and `MARK_PARAM`.
 - `icons`: `ICON`, the glyphs `fonts/` keeps, by name (`ICON.repo`,
   `ICON.failed`, ...), and `CALL_ICON` for the kinds of tool call. Draw one in
   `var(--mono)`. `scripts/subset-fonts.sh` reads the codepoints from `icons.ts`.
-- `word-diff`, `load`, `segmented`: the framework-free helpers behind the
-  components (`wordDiff` / `wordCounts`, `loadPhase`, `segmentedKey`).
+- `word-diff`, `load`, `segmented`, `bloom`: the framework-free helpers behind the
+  components (`wordDiff` / `wordCounts`, `loadPhase`, `segmentedKey`, and the
+  bloom's `petalPlan`, `bloomRadius`, `petalPosition`, `bloomHit`,
+  `bloomRelease`).
 - `svelte` (needs `svelte` ^5): the interface's own `Row` (with an optional
-  `tone`), `SideButton`,
-  `Banner`, `Empty`, `SectionHeader`, `Segmented`, `Toggle`, `LoadGate` and
-  `WordDiff`. The interface uses these same files, so a plugin page built with
-  them matches it. `Banner` takes an `icon` (the status line), the `info` tone
-  and a `more` snippet; `SectionHeader` a `variant="pill"` (Home's lanes and the
-  transcript's turns, with `rule`, `hint` and `tag`); `Segmented` `compact`.
+  `tone`), `SideButton`, `Banner`, `Empty`, `SectionHeader`, `Segmented`,
+  `Toggle`, `LoadGate`, `WordDiff` and `Bloom`. The interface uses these same
+  files, so a plugin page built with them matches it. `Banner` takes an `icon`
+  (the status line), the `info` tone and a `more` snippet; `SectionHeader` a
+  `variant="pill"` (Home's lanes and the transcript's turns, with `rule`, `hint`
+  and `tag`); `Segmented` `compact`.
+- `Bloom` is the phone's navigation: a 56px round mark in the thumb corner
+  (`side` `right` or `left`) that fans its `items` (`key`, `label`, `href`,
+  `current`, `dot`, `more`) out on a 90° arc. Press, slide toward one and let go,
+  or tap the mark to leave the fan open and tap a petal. `onselect` is called with
+  the item chosen (the link is followed without it), `icon` draws each petal's
+  icon, `dot` puts the amber dot on the mark, and `bind:open` reads or sets
+  whether it is open. It sits above `var(--dock, 0px)`, the height of anything
+  pinned to the bottom of the viewport.
 
 ```svelte
 <script lang="ts">
@@ -78,6 +90,17 @@ connectTheme()
 a plugin frame's URL, then every `{ type: "tracon/theme", theme: "light" | "dark" }`
 message posted by the parent window. Anything from another source is ignored.
 Opened standalone, it changes nothing and the page follows the system setting.
+
+On a phone the interface's navigation mark floats in a bottom corner, and a
+framed page ends above a strip that holds it. `connectChrome()` tells the
+interface the page keeps that corner clear, and the page is given the whole
+height. It applies the `tracon_mark` query parameter (`left`, `right` or
+`none`), then every `{ type: "tracon/chrome", insetBottom, mark }` message from
+the parent window, as `--tracon-inset-bottom` and `data-tracon-mark="left|right"`
+on the root element, and answers `{ type: "tracon/chrome-ready" }`. Put
+`.page-end` on the page's scroll container (and a full-screen dialog's) to pad
+its end clear of the mark. Opened standalone it sets nothing, and the variable
+falls back to `0px`.
 
 Colour rules: amber (`--wait`) means waiting on the operator and nothing else, red
 (`--crit`) is refusal and failure, and state is a 3px bar plus a wash, never an

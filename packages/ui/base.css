@@ -469,3 +469,8 @@ kbd.outline {
   background: var(--s3);
   box-shadow: none;
 }
+
+/* The bottom of a framed page's scroll container, or of a full-screen
+   dialog's: padded clear of the interface's navigation mark on a phone
+   (connectChrome sets the variable; elsewhere it is 0). */
+.page-end { padding-bottom: var(--tracon-inset-bottom, 0px); }

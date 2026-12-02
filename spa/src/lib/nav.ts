@@ -1,4 +1,4 @@
-// The navigation: the rail on a desktop, the bottom bar and More on a phone,
+// The navigation: the rail on a desktop, the mark's petals and More on a phone,
 // all drawn from one ordered list of entries. The operator can reorder,
 // hide and show entries and add plugin pages (Settings › General ›
 // Navigation, and Settings › Plugins). The list is per device, in
@@ -10,6 +10,7 @@
 // the waiting-approvals badge is always reachable. Everything else can be
 // moved, hidden and shown again. Nothing saved is today's navigation.
 
+import { BLOOM_PETALS, petalPlan } from '@tracon/ui/bloom'
 import type { PluginSummary } from './types'
 
 export type BuiltIn = 'home' | 'tasks' | 'sessions' | 'docs' | 'memories' | 'plugins' | 'usage'
@@ -203,11 +204,46 @@ export function drawNav(list: NavEntry[], plugins: PluginSummary[] | null): Draw
   return out
 }
 
-/** The phone's split: the first four visible entries fill the bar; More lists the rest, then Settings. */
-export const PHONE_BAR = 4
+/**
+ * The phone's split: the first six visible entries are the mark's petals
+ * (@tracon/ui's BLOOM_PETALS); More lists the rest, then Settings.
+ */
+export const PHONE_BAR = BLOOM_PETALS
 
 export function phoneNav(drawn: DrawnEntry[]): { bar: DrawnEntry[]; more: DrawnEntry[] } {
   return { bar: drawn.slice(0, PHONE_BAR), more: drawn.slice(PHONE_BAR) }
+}
+
+/** One petal of the phone's mark: an entry, or More. */
+export type Petal = {
+  key: string
+  label: string
+  href: string
+  current: boolean
+  dot: boolean
+  more: boolean
+  /** The entry it stands for, for its icon; null for More. */
+  entry: DrawnEntry | null
+}
+
+/**
+ * The mark's petals: the bar's entries in the operator's order, then a More
+ * petal that is current whenever the screen is none of theirs. Home carries
+ * the dot while anything waits on the operator.
+ */
+export function petals(drawn: DrawnEntry[], active: string, waiting: number): Petal[] {
+  const { bar } = phoneNav(drawn)
+  const shown: Petal[] = bar.map((e) => ({
+    key: e.key,
+    label: e.label,
+    href: e.href,
+    current: e.key === active,
+    dot: e.key === 'home' && waiting > 0,
+    more: false,
+    entry: e,
+  }))
+  const more: Petal = { key: 'more', label: 'More', href: '/more', current: !bar.some((e) => e.key === active), dot: false, more: true, entry: null }
+  return petalPlan(shown, more)
 }
 
 /**

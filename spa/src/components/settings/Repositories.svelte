@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { dock } from '../../lib/dock'
   import Help from '../Help.svelte'
   import Card from './Card.svelte'
   import DecidedOffer from './DecidedOffer.svelte'
@@ -555,7 +556,7 @@
     </div>
 
     {#if dirty}
-      <div class="savebar" role="region" aria-label="Unsaved repository changes">
+      <div class="savebar" role="region" aria-label="Unsaved repository changes" use:dock>
         <span class="count" class:bad={moved}>
           {moved ? `Not saved: node.toml changed; review and save · ${changes}` : changes}
         </span>

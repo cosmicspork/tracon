@@ -1,4 +1,4 @@
-// Home and the shell around it: the rail and its footer, the phone tabs, every
+// Home and the shell around it: the rail and its footer, the phone's mark, every
 // banner App.svelte can raise, each card the home's lanes render, the
 // first-run guide and setup checklist, readiness under the composer, plus the
 // login gate, a device approval, /nodes/enroll, the desktop app's setup page,
@@ -514,6 +514,21 @@ const LONG_REPO = '/home/op/src/clients/acme-corporation/internal-platform-servi
 
 // ---------------------------------------------------------------------------
 
+// The phone's navigation mark (#1263): press, hold and slide from it.
+const mark = (page) => page.getByRole('button', { name: 'Navigate' })
+const tapMark = async (page) => {
+  await mark(page).click()
+}
+const holdToward = (dx, dy) => async (page) => {
+  const box = await mark(page).boundingBox()
+  const x = box.x + box.width / 2
+  const y = box.y + box.height / 2
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x + dx, y + dy, { steps: 8 })
+}
+const leftMark = () => localStorage.setItem('tracon-mark-side', 'left')
+
 export default [
   // --- Home: typical, empty, loading, failures ------------------------------
   {
@@ -720,10 +735,58 @@ export default [
     id: 'home-more',
     area: 'home',
     route: '/more',
-    title: 'More: the destinations the phone bar has no room for',
-    note: 'Memories, Usage and Settings; the More tab is lit.',
+    title: 'More: the destinations the mark has no petal for',
+    note: 'Usage and Settings: the entries past the sixth, then Settings.',
     api: base(),
     sizes: ['phone'],
+  },
+  {
+    id: 'home-mark-waiting',
+    area: 'home',
+    route: '/',
+    title: 'Phone: the navigation mark, closed, with something waiting',
+    note: 'No bottom bar: the round mark in the right thumb corner carries the amber dot while anything waits on you. The page ends clear of it.',
+    since: '#1263',
+    api: base(),
+    sizes: ['phone'],
+    full: false,
+  },
+  {
+    id: 'home-mark-open',
+    area: 'home',
+    route: '/',
+    title: 'Phone: the mark tapped open',
+    note: 'A quick tap leaves the fan open: six petals in the operator\'s order on a 90° arc, then a dashed More. Home has the dot and the accent border (current). The scrim covers the page.',
+    since: '#1263',
+    api: base(),
+    sizes: ['phone'],
+    full: false,
+    act: tapMark,
+  },
+  {
+    id: 'home-mark-selected',
+    area: 'home',
+    route: '/',
+    title: 'Phone: holding the mark and sliding toward a petal',
+    note: 'Still held: the petal the thumb heads for (Sessions) grows and fills with the accent, its label too, and the mark\'s hand points at it.',
+    since: '#1263',
+    api: base(),
+    sizes: ['phone'],
+    full: false,
+    act: holdToward(-60, -130),
+  },
+  {
+    id: 'home-mark-left',
+    area: 'home',
+    route: '/',
+    title: 'Phone: the mark on the left, open',
+    note: 'Settings › General › Navigation › Mark side: Left mirrors the mark, the arc and the labels.',
+    since: '#1263',
+    api: base(),
+    sizes: ['phone'],
+    full: false,
+    init: leftMark,
+    act: tapMark,
   },
   {
     id: 'home-stale-version',

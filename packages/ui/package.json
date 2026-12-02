@@ -29,6 +29,10 @@
       "types": "./dist/icons.d.ts",
       "default": "./dist/icons.js"
     },
+    "./bloom": {
+      "types": "./dist/bloom.d.ts",
+      "default": "./dist/bloom.js"
+    },
     "./word-diff": {
       "types": "./dist/word-diff.d.ts",
       "default": "./dist/word-diff.js"
@@ -46,6 +50,7 @@
     "load.ts",
     "segmented.ts",
     "word-diff.ts",
+    "bloom.ts",
     "!svelte/*.test.ts",
     "!svelte/test-plugin.ts",
     "README.md",

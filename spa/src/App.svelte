@@ -38,7 +38,9 @@
   import { nameLookup, screenFor } from './lib/routes'
   import NameLookup from './components/NameLookup.svelte'
   import NavIcon from './components/NavIcon.svelte'
-  import { activeKey, drawNav, phoneNav } from './lib/nav'
+  import { activeKey, drawNav, petals } from './lib/nav'
+  import { Bloom } from '@tracon/ui/svelte'
+  import { markSide } from './lib/markSide.svelte'
   import { navigation } from './lib/navigation.svelte'
   import { store } from './lib/store.svelte'
   import { surface } from './lib/surface.svelte'
@@ -116,11 +118,10 @@
   // same on the rail, the phone bar and More.
   $effect(() => navigation.use(store.node?.id))
   const drawn = $derived(drawNav(navigation.list, navigation.plugins))
-  const phone = $derived(phoneNav(drawn))
   /** Which entry the screen belongs to. Enrolling a node is part of Settings. */
   const nav = $derived(activeKey(router.path, drawn))
-  /** The phone's More tab stands for every entry its bar has no room for. */
-  const more = $derived(!phone.bar.some((e) => e.key === nav))
+  /** The phone's mark: the first six entries as petals, then More. */
+  const marked = $derived(petals(drawn, nav, waiting))
   /** A plugin's page has the whole of main: no padding, no gap. */
   const fullPage = $derived(screen.name === 'plugin')
   const cannotRun = $derived(servingBanner(store.nodes))
@@ -269,20 +270,16 @@
     {/if}
   </main>
 
-  <!-- Bottom tabs keep every primary destination within thumb reach. -->
-  <nav class="tabs">
-    {#each phone.bar as e (e.key)}
-      <a href={e.href} class:on={nav === e.key}>
-        <NavIcon entry={e} size={19} />
-        <span>{e.label}</span>
-        {#if e.key === 'home' && waiting > 0}<i class="dot"></i>{/if}
-      </a>
-    {/each}
-    <a href="/more" class:on={more}>
-      <svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.3" /><circle cx="12" cy="12" r="1.3" /><circle cx="18" cy="12" r="1.3" /></svg>
-      <span>More</span>
-    </a>
-  </nav>
+  <!-- On a phone the mark in the thumb corner is the navigation: hold, slide
+       to a destination, release. Its scrim covers plugin frames too, so it
+       belongs to the shell. The rail stays the desktop's. -->
+  {#if surface.phone}
+    <Bloom items={marked} side={markSide.side} dot={waiting > 0} onselect={(p) => router.go(p.href)}>
+      {#snippet icon(p)}
+        {#if p.entry}<NavIcon entry={p.entry} size={19} />{:else}<svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.3" /><circle cx="12" cy="12" r="1.3" /><circle cx="18" cy="12" r="1.3" /></svg>{/if}
+      {/snippet}
+    </Bloom>
+  {/if}
 </div>
 {/if}
 <!-- Above every screen: the passkey a remote admin action waits on, and the
@@ -323,46 +320,12 @@
   .narrow .collapse svg { transform: rotate(180deg); }
   main { padding: 18px 22px 22px; display: flex; flex-direction: column; gap: 16px; min-width: 0; }
   main.full { padding: 0; gap: 0; }
-  /* Bottom tabs are the phone's navigation; the rail is the desktop's. */
-  .tabs { display: none; }
-
   @media (max-width: 700px) {
     .shell, .shell.narrow { grid-template-columns: minmax(0, 1fr); }
     .rail { display: none; }
-    main { padding: 14px 12px calc(72px + env(safe-area-inset-bottom)); }
-    /* The frame sits above the tab bar, which stays. */
+    /* The last control of any page scrolls clear of the mark. */
+    main { padding: 14px 12px calc(96px + env(safe-area-inset-bottom) + var(--dock)); }
+    /* A plugin's frame ends above the strip that holds the mark (Plugin.svelte). */
     main.full { padding: 0; }
-    .tabs {
-      display: grid;
-      grid-auto-flow: column;
-      grid-auto-columns: minmax(0, 1fr);
-      position: fixed;
-      inset: auto 0 0 0;
-      background: var(--s1);
-      border-top: 1px solid var(--rule);
-      padding-bottom: env(safe-area-inset-bottom);
-      z-index: 10;
-    }
-    .tabs a {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 3px;
-      min-height: 56px;
-      padding: 6px 0 7px;
-      color: var(--dim);
-      text-decoration: none;
-      font: 500 11px/1.2 var(--sans);
-      position: relative;
-    }
-    .tabs a.on { color: var(--ink); box-shadow: inset 0 2px 0 var(--acc); }
-    .tabs :global(svg), .tabs :global(img) {
-      width: 19px; height: 19px; stroke: currentColor; fill: none;
-      stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round;
-    }
-    .tabs .dot {
-      position: absolute; top: 7px; right: 50%; margin-right: -16px;
-      width: 6px; height: 6px; border-radius: 50%; background: var(--wait);
-    }
   }
 </style>
