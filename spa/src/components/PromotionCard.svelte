@@ -27,7 +27,7 @@
   <span class="gi" aria-hidden="true">{ICON.memory}</span>
   <span class="body">
     <span class="ti"><em>Memory batch</em>{items.length} proposed for {promotion.channel}</span>
-    <span class="qmeta"><span>{kinds}</span>{#if decided}<span>{decided} of {items.length} decided</span>{/if}</span>
+    <span class="qrow-meta"><span>{kinds}</span>{#if decided}<span>{decided} of {items.length} decided</span>{/if}</span>
   </span>
   <span class="side"><span class="act">Review</span></span>
 </a>

@@ -50,7 +50,7 @@
           ><span aria-hidden="true">{ICON.subagent}</span> {review.lane}</span
         >{/if}</span
     >
-    <span class="qmeta">
+    <span class="qrow-meta">
       {#if narrative}
         <span>Narrative report · no code publication</span>
         <span><span class="i">{ICON.runner}</span>{nodeLabel(store.nodes, review.node_id)}</span>

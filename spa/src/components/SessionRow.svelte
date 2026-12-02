@@ -94,7 +94,7 @@
     <span class="gi" aria-hidden="true">{icon}</span>
     <span class="body">
       <span class="ti"><em>{kind}</em><span class="br">{session.branch}</span><span class="sid" title={session.id}>{nameOf('session', session.id)}</span></span>
-      <span class="qmeta">
+      <span class="qrow-meta">
         {#if stale && owner?.last_seen_ms}<span>last seen {formatAge(owner.last_seen_ms, clock.now)}</span>{/if}
         {#if external}
           <span>your own harness</span>
@@ -113,7 +113,7 @@
   </a>
   <span class="side">
     {#if !external}
-      {#if share !== null}<span class="meter" aria-hidden="true"><i style="width: {share}%"></i></span>{/if}
+      {#if share !== null}<span class="qmeter" aria-hidden="true"><i style="width: {share}%"></i></span>{/if}
       <span>{formatBudget(used, session.budget_tokens)}</span>
     {/if}
     {#if onarchive && !legacy}

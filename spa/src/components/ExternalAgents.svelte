@@ -137,7 +137,7 @@
         <span class="age"></span>
         <span class="gi" aria-hidden="true">{ICON.failed}</span>
         <span class="body"
-          ><span class="ti">broker access stopped on {channel}</span><span class="qmeta"
+          ><span class="ti">broker access stopped on {channel}</span><span class="qrow-meta"
             ><span>every external agent's calls on it are refused</span></span
           ></span
         >
@@ -160,7 +160,7 @@
               <span class="ti"
                 ><span class="fold" aria-hidden="true">{ICON.fold_closed}</span><span class="br">{lane.lane ?? 'unlabelled'}</span></span
               >
-              <span class="qmeta">
+              <span class="qrow-meta">
                 <span><span class="i">{ICON.node_tool}</span>{lane.channel}</span>
                 <span class="cnt"><span aria-hidden="true">{ICON.mcp_or_plugin_tool}</span> {lane.calls} call{lane.calls === 1 ? '' : 's'}</span>
                 <span
