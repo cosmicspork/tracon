@@ -12,6 +12,7 @@
     title,
     expanded,
     off = false,
+    tone,
     gap = 12,
     minHeight,
     lead,
@@ -27,6 +28,8 @@
     expanded?: boolean
     /** Not available: dimmed, and neither link nor button. */
     off?: boolean
+    /** The row's state, as a 3px bar plus a wash (base.css's `.tone-*`). */
+    tone?: 'wait' | 'run' | 'ok' | 'crit' | 'dim' | 'none'
     /** Space between the lead and the content, in px. */
     gap?: number
     /** A floor for the row's height, in px. */
@@ -37,18 +40,19 @@
     children?: Snippet
   } = $props()
 
+  const toned = $derived(tone ? `tr-row tone-${tone}` : 'tr-row')
   const style = $derived(`gap: 0 ${gap}px;${minHeight ? ` min-height: ${minHeight}px;` : ''}`)
 </script>
 
 <div class="tr-line">
   {#if href && !off}
-    <a class="tr-row" {href} {title} {style}>{@render lead?.()}{@render children?.()}</a>
+    <a class={toned} {href} {title} {style}>{@render lead?.()}{@render children?.()}</a>
   {:else if onclick && !off}
-    <button class="tr-row" type="button" {onclick} {title} aria-expanded={expanded} {style}
+    <button class={toned} type="button" {onclick} {title} aria-expanded={expanded} {style}
       >{@render lead?.()}{@render children?.()}</button
     >
   {:else}
-    <div class="tr-row" class:off {title} aria-disabled={off || undefined} {style}>{@render lead?.()}{@render children?.()}</div>
+    <div class={toned} class:off {title} aria-disabled={off || undefined} {style}>{@render lead?.()}{@render children?.()}</div>
   {/if}
   {@render actions?.()}
 </div>
@@ -66,13 +70,16 @@
     display: flex;
     align-items: center;
     padding: 10px 14px;
-    background: var(--s1);
     border: 0;
     border-radius: 4px;
     color: inherit;
     font: inherit;
     text-align: left;
     text-decoration: none;
+  }
+  /* Without specificity, so a tone's bar and wash win over the plain ground. */
+  :where(.tr-row) {
+    background: var(--s1);
   }
   button.tr-row {
     cursor: pointer;

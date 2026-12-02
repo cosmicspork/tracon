@@ -538,6 +538,13 @@
   const initial = $derived(target?.initial === true)
   /** Approval fast-forwards the base itself and opens no change. */
   const direct = $derived(target?.direct === true)
+  /** The fork the branch is pushed to, when the change is opened on another repository. */
+  const fork = $derived<string | null>(
+    typeof target?.head_project === 'string' &&
+      target.head_project.toLowerCase() !== String(target?.project ?? '').toLowerCase()
+      ? target.head_project
+      : null,
+  )
   /**
    * Whether the review's title and body are only your summary. They describe
    * a new change when it has no description of its own, as every review did
@@ -1290,6 +1297,8 @@
         → {target?.project} · {target?.branch}
       {:else if direct}
         → {target?.project} · {target?.base} from {intent.lease?.slice(0, 8)}
+      {:else if fork}
+        → push to {fork}:{outputs.branch ?? target?.branch}, open {noun} on {target?.project}:{target?.base}
       {:else}
         → {target?.project} · {outputs.branch ?? target?.branch} into {target?.base}
       {/if}

@@ -313,7 +313,7 @@
   {@const failed = c.state === 'failed'}
   {@const running = c.state === 'running'}
   <details class="call" class:failed-call={failed} id={callId(c.entry)}>
-    <summary class="r" class:wash-crit={failed}>
+    <summary class="r gutter" class:tone-flat={failed} class:tone-crit={failed}>
       <span class="t">{time}</span>
       <span class="i" class:crit={failed} class:wait={running} class:acc={!failed && !running && ['node', 'write', 'edit', 'mcp', 'subagent'].includes(icon)}
         >{#if running}<span class="spin">{ICON.ring_or_spinner}</span>{:else if failed}{ICON.failed}{:else}{CALL_ICON[icon]}{/if}</span
@@ -342,10 +342,10 @@
             {/if}
           {/each}
         {:else if sub.event?.kind === 'permission_request'}
-          <div class="r"><span class="t"></span><span class="i wait">{ICON.ask}</span><span class="c wait">permission · {sub.event.payload.title}</span><span class="m"></span></div>
+          <div class="r gutter"><span class="t"></span><span class="i wait">{ICON.ask}</span><span class="c wait">permission · {sub.event.payload.title}</span><span class="m"></span></div>
         {:else if sub.event}
           {@const line = eventLine(sub.event) ?? fallbackLine(sub.event)}
-          <div class="r"><span class="t"></span><span class="i"></span><span class="c {line.tone}">{line.text}</span><span class="m"></span></div>
+          <div class="r gutter"><span class="t"></span><span class="i"></span><span class="c {line.tone}">{line.text}</span><span class="m"></span></div>
         {/if}
       {/each}
     </div>
@@ -363,7 +363,7 @@
       {@render callLine(row.call, times[j])}
     {:else}
       <details class="call reads">
-        <summary class="r" class:wash-crit={row.state === 'failed'}>
+        <summary class="r gutter" class:tone-flat={row.state === 'failed'} class:tone-crit={row.state === 'failed'}>
           <span class="t">{times[j]}</span>
           <span class="i" class:crit={row.state === 'failed'}>{ICON.read}</span>
           <span class="c">{row.text.replace(/^Read \d+ files · /, '')}</span>
@@ -385,7 +385,7 @@
   {#if e.kind === 'check_result'}
     {@const verified = verifiedFor(events, e)}
     <details class="fold ms" id={rowId(e)} open={p.ok !== true}>
-      <summary class="r wash-{look.wash}">
+      <summary class="r gutter {look.wash ? `tone-flat tone-${look.wash}` : ''}">
         <span class="t">{at(e.at_ms)}</span><span class="i {look.tone}">{look.glyph}</span>
         <span class="c"
           ><span class="ink">{p.command}</span> <span class={p.ok ? 'ok' : 'crit'}>{p.ok ? 'passed' : 'failed'}</span>
@@ -404,7 +404,7 @@
       {/if}
     </details>
   {:else}
-    <div class="r ms wash-{look.wash}" id={rowId(e)}>
+    <div class="r gutter ms {look.wash ? `tone-flat tone-${look.wash}` : ''}" id={rowId(e)}>
       <span class="t">{at(e.at_ms)}</span><span class="i {look.tone}">{look.glyph}</span>
       <span class="c">
         {#if e.kind === 'check_started'}
@@ -470,20 +470,20 @@
       .join('\n\n')}
     {#if detail}
       <details class="fold" open={failed || notes.length > 0}>
-        <summary class="r">
+        <summary class="r gutter">
           <span class="t">{at(first.at_ms)}</span><span class="i" class:crit={failed}>{ICON.branch}</span>
           <span class="c" class:crit={failed}>{line} <span class="chev"></span></span><span class="m"></span>
         </summary>
         <div class="body">{detail}</div>
       </details>
     {:else}
-      <div class="r"><span class="t">{at(first.at_ms)}</span><span class="i">{ICON.branch}</span><span class="c">{line}</span><span class="m"></span></div>
+      <div class="r gutter"><span class="t">{at(first.at_ms)}</span><span class="i">{ICON.branch}</span><span class="c">{line}</span><span class="m"></span></div>
     {/if}
   {/if}
   {#if orientation}
     {@const missing = missingContext(orientation.payload)}
     <details class="fold">
-      <summary class="r">
+      <summary class="r gutter">
         <span class="t"></span><span class="i">{ICON.orientation}</span>
         <span class="c" class:wait={missing.length > 0}>{orientationLine(orientation.payload)} <span class="chev"></span></span><span class="m"></span>
       </summary>
@@ -503,7 +503,7 @@
   {/if}
   {#if started}
     {@const p = started.payload}
-    <div class="r">
+    <div class="r gutter">
       <span class="t"></span><span class="i">{ICON.harness}</span>
       <span class="c">harness started <span class="op">·</span> {p.model}{p.phase ? ` · ${p.phase}` : ''}{p.policy_version != null ? ` · policy v${p.policy_version}` : ''}{sessionImage(p)}</span>
       <span class="m"></span>
@@ -515,7 +515,7 @@
   {@const anchor = a.refused ?? a.request}
   {@const pending = a.state === 'pending'}
   {@const settled = a.answer ?? a.expired}
-  <div class="r ms ask wash-{pending ? 'wait' : a.state === 'allowed' ? 'ok' : 'crit'}" id={anchor ? rowId(anchor) : undefined}>
+  <div class="r gutter ms ask tone-flat tone-{pending ? 'wait' : a.state === 'allowed' ? 'ok' : 'crit'}" id={anchor ? rowId(anchor) : undefined}>
     <span class="t">{at(a.at_ms)}</span>
     <span class="i {pending ? 'wait' : a.state === 'allowed' ? 'ok' : 'crit'}">{ICON.ask}</span>
     <span class="c">
@@ -570,11 +570,11 @@
           {@const e = item.entry.event!}
           {#if e.kind === 'user_prompt' && queuedCount(e) > 0}
             <!-- The text is on the queued lines above, each saying where it went. -->
-            <div class="r" id={rowId(e)}><span class="t">{at(e.at_ms)}</span><span class="i acc">{ICON.operator}</span><span class="c">{queuedCount(e) === 1 ? 'your queued message' : `your ${queuedCount(e)} queued messages`} sent as the next prompt</span><span class="m"></span></div>
+            <div class="r gutter" id={rowId(e)}><span class="t">{at(e.at_ms)}</span><span class="i acc">{ICON.operator}</span><span class="c">{queuedCount(e) === 1 ? 'your queued message' : `your ${queuedCount(e)} queued messages`} sent as the next prompt</span><span class="m"></span></div>
           {:else if e.kind === 'user_prompt' && !operatorPrompt(e)}
             <!-- Not the operator's words: what the node told the session, in its own lane. -->
             <details class="fold" id={rowId(e)}>
-              <summary class="r">
+              <summary class="r gutter">
                 <span class="t">{at(e.at_ms)}</span><span class="i">{ICON.node_tool}</span>
                 <span class="c"
                   >{#if e.payload.origin === 'kickoff'}{phase ? `the node's prompt for the ${phase} phase` : "the node's first prompt"}{:else}the node told the session: <span class="ink">{firstSentence(text(e))}</span>{/if}
@@ -584,44 +584,44 @@
               <div class="body md">{@html renderMessage(text(e))}</div>
             </details>
           {:else if e.kind === 'user_prompt'}
-            <div class="r you" id={rowId(e)}><span class="t">{at(e.at_ms)}</span><span class="i acc">{ICON.operator}</span><div class="say md">{@html renderMessage(text(e))}</div><span class="m"></span></div>
+            <div class="r gutter you" id={rowId(e)}><span class="t">{at(e.at_ms)}</span><span class="i acc">{ICON.operator}</span><div class="say md">{@html renderMessage(text(e))}</div><span class="m"></span></div>
           {:else if e.kind === 'prompt_queued'}
-            <div class="r you" id={rowId(e)}>
+            <div class="r gutter you" id={rowId(e)}>
               <span class="t">{at(e.at_ms)}</span><span class="i acc">{ICON.operator}</span>
               <div class="say md">{@html renderMessage(text(e))}<div class="qmeta" class:wait={!deliveries.has(String(e.payload.message_id ?? ''))}>{queuedLine(e)}</div></div>
               <span class="m"></span>
             </div>
           {:else if e.kind === 'message'}
-            <div class="r" class:report={item.report} id={rowId(e)}>
+            <div class="r gutter" class:report={item.report} id={rowId(e)}>
               <span class="t">{at(e.at_ms)}</span><span class="i acc">{item.report ? ICON.report_message : ''}</span>
               <div class="md {item.report ? 'rep' : 'say'}">{@html renderMessage(text(e))}</div><span class="m"></span>
             </div>
           {:else if e.kind === 'thought'}
-            <div class="r" id={rowId(e)}><span class="t">{at(e.at_ms)}</span><span class="i dim">{ICON.thought_or_model}</span><div class="th">{text(e)}</div><span class="m"></span></div>
+            <div class="r gutter" id={rowId(e)}><span class="t">{at(e.at_ms)}</span><span class="i dim">{ICON.thought_or_model}</span><div class="th">{text(e)}</div><span class="m"></span></div>
           {:else if MILESTONES.has(e.kind)}
             {#if e.kind !== 'forge_follow' || (Array.isArray(e.payload.changes) && e.payload.changes.length)}
               {@render milestone(e)}
             {/if}
           {:else if e === finalState}
-            <div class="r ms" class:wash-crit={lastState !== 'closed'} id={rowId(e)}>
+            <div class="r gutter ms" class:tone-flat={lastState !== 'closed'} class:tone-crit={lastState !== 'closed'} id={rowId(e)}>
               <span class="t">{at(e.at_ms)}</span><span class="i" class:crit={lastState !== 'closed'}>{lastState === 'closed' ? ICON.closed : ICON.failed}</span>
               <span class="c">session {lastState === 'killed_budget' ? 'stopped at its budget' : lastState.replaceAll('_', ' ')}</span><span class="m"></span>
             </div>
           {:else if e.kind === 'cloning'}
-            <div class="r"><span class="t">{at(e.at_ms)}</span><span class="i">{ICON.branch}</span><span class="c dim">cloning {e.payload.repo} from its forge · once on this node, before the workspace is made</span><span class="m"></span></div>
+            <div class="r gutter"><span class="t">{at(e.at_ms)}</span><span class="i">{ICON.branch}</span><span class="c dim">cloning {e.payload.repo} from its forge · once on this node, before the workspace is made</span><span class="m"></span></div>
           {:else if e.kind === 'repo_image'}
-            <div class="r"><span class="t">{at(e.at_ms)}</span><span class="i">{ICON.cost_or_image}</span><span class="c dim">building the repository's image · the harness starts in it when it is ready, which takes minutes the first time</span><span class="m"></span></div>
+            <div class="r gutter"><span class="t">{at(e.at_ms)}</span><span class="i">{ICON.cost_or_image}</span><span class="c dim">building the repository's image · the harness starts in it when it is ready, which takes minutes the first time</span><span class="m"></span></div>
           {:else if e.kind === 'check_prepared' && e.payload.ok !== true && (e.payload.message || e.payload.tail)}
             <!-- A failed preparation keeps what it said behind the line. -->
             <details class="fold" open>
-              <summary class="r wash-crit"><span class="t">{at(e.at_ms)}</span><span class="i crit">{ICON.failed}</span><span class="c crit">{eventLine(e)?.text} <span class="chev"></span></span><span class="m"></span></summary>
+              <summary class="r gutter tone-flat tone-crit"><span class="t">{at(e.at_ms)}</span><span class="i crit">{ICON.failed}</span><span class="c crit">{eventLine(e)?.text} <span class="chev"></span></span><span class="m"></span></summary>
               <div class="body">{[e.payload.message, e.payload.tail].filter(Boolean).join('\n\n')}</div>
             </details>
           {:else if e.kind === 'context_saved' && !e.payload.error && typeof e.payload.index === 'number'}
             <!-- The conversation as it was before the compaction or restart,
                  read from the session's harness-state package when opened. -->
             <details class="fold" ontoggle={(ev) => toggleSaved(e.seq, (ev.currentTarget as HTMLDetailsElement).open)}>
-              <summary class="r"><span class="t">{at(e.at_ms)}</span><span class="i"></span><span class="c dim">{eventLine(e)?.text} <span class="chev"></span></span><span class="m"></span></summary>
+              <summary class="r gutter"><span class="t">{at(e.at_ms)}</span><span class="i"></span><span class="c dim">{eventLine(e)?.text} <span class="chev"></span></span><span class="m"></span></summary>
               {#if openSaves.has(e.seq)}
                 <div class="body"><SavedContext sessionId={e.session_id} index={e.payload.index} /></div>
               {/if}
@@ -629,20 +629,20 @@
           {:else if e.kind === 'context_compacted' && e.payload.summary}
             <!-- What the model now works from in place of the earlier transcript. -->
             <details class="fold">
-              <summary class="r"><span class="t">{at(e.at_ms)}</span><span class="i"></span><span class="c dim">{eventLine(e)?.text} <span class="chev"></span></span><span class="m"></span></summary>
+              <summary class="r gutter"><span class="t">{at(e.at_ms)}</span><span class="i"></span><span class="c dim">{eventLine(e)?.text} <span class="chev"></span></span><span class="m"></span></summary>
               <div class="body">{e.payload.summary}</div>
             </details>
           {:else if e.kind === 'provider_error' && typeof e.payload.frame === 'string' && e.payload.frame}
             <!-- A retry that named no cause keeps what the harness sent. -->
             <details class="fold">
-              <summary class="r"><span class="t">{at(e.at_ms)}</span><span class="i wait">{ICON.warning}</span><span class="c wait">{providerErrorLine(e.payload)} <span class="chev"></span></span><span class="m"></span></summary>
+              <summary class="r gutter"><span class="t">{at(e.at_ms)}</span><span class="i wait">{ICON.warning}</span><span class="c wait">{providerErrorLine(e.payload)} <span class="chev"></span></span><span class="m"></span></summary>
               <div class="body raw">{e.payload.frame}</div>
             </details>
           {:else if e.kind === 'pipeline_follow'}
             {@const changes = Array.isArray(e.payload.changes) ? (e.payload.changes as string[]) : []}
             {@const url = typeof e.payload.url === 'string' ? e.payload.url : null}
             {#if changes.length}
-              <div class="r" id={rowId(e)}>
+              <div class="r gutter" id={rowId(e)}>
                 <span class="t">{at(e.at_ms)}</span><span class="i" class:crit={e.payload.status === 'failed'}>{ICON.forge}</span>
                 <span class="c" class:crit={e.payload.status === 'failed'}>{e.payload.provider === 'github' ? 'run' : 'pipeline'} {e.payload.pipeline_id} · {changes.join(' · ')}{#if url}{' · '}<a href={url} target="_blank" rel="noopener">open</a>{/if}</span>
                 <span class="m"></span>
@@ -652,7 +652,7 @@
             {@const special = specialLine(e)}
             {@const line = special ? { ...special, href: undefined, link: undefined, id: undefined } : (eventLine(e) ?? fallbackLine(e))}
             {@const external = line.href?.startsWith('http') ?? false}
-            <div class="r" class:wash-crit={line.tone === 'crit'} id={rowId(e)}>
+            <div class="r gutter" class:tone-flat={line.tone === 'crit'} class:tone-crit={line.tone === 'crit'} id={rowId(e)}>
               <span class="t">{at(e.at_ms)}</span>
               <span class="i {line.tone}">{line.tone === 'crit' ? ICON.failed : line.tone === 'wait' ? ICON.warning : line.tone === 'ok' ? ICON.passed : ''}</span>
               <span class="c {line.tone}"
@@ -684,7 +684,7 @@
                  binding `open` to the run still going sprang it open at every
                  call and shut at every result. -->
             <details class="run" open={density === 'every'}>
-              <summary class="r" title="o opens or folds every run">
+              <summary class="r gutter" title="o opens or folds every run">
                 <span class="t">{at(tools[0].call.at_ms)}</span>
                 <span class="i chev"></span>
                 <span class="chips">
@@ -711,9 +711,9 @@
       {/each}
       {#each [...openChunks.values()] as chunk, i (i)}
         {#if chunk.kind === 'message'}
-          <div class="r"><span class="t"></span><span class="i"></span><div class="say live">{chunk.text}<span class="cursor">▍</span></div><span class="m"></span></div>
+          <div class="r gutter"><span class="t"></span><span class="i"></span><div class="say live">{chunk.text}<span class="cursor">▍</span></div><span class="m"></span></div>
         {:else}
-          <div class="r"><span class="t"></span><span class="i dim">{ICON.thought_or_model}</span><div class="th live">{chunk.text}</div><span class="m"></span></div>
+          <div class="r gutter"><span class="t"></span><span class="i dim">{ICON.thought_or_model}</span><div class="th live">{chunk.text}</div><span class="m"></span></div>
         {/if}
       {/each}
     </div>
@@ -842,10 +842,10 @@
   }
 
   /* One row: time, icon, content, meta. */
+  /* @tracon/ui's .gutter: time | icon | content | meta. */
   .r {
-    display: grid;
-    grid-template-columns: 58px 20px minmax(0, 1fr) auto;
-    column-gap: 10px;
+    --gutter-lead: 58px;
+    --gutter-icon: 20px;
     align-items: baseline;
     padding: 2px 0;
   }
@@ -897,22 +897,6 @@
   .ms {
     border-radius: 4px;
     padding: 5px 0;
-  }
-  .wash-ok {
-    background: var(--wash-ok);
-    border-radius: 4px;
-  }
-  .wash-crit {
-    background: var(--wash-crit);
-    border-radius: 4px;
-  }
-  .wash-run {
-    background: var(--wash-run);
-    border-radius: 4px;
-  }
-  .wash-wait {
-    background: var(--wash-wait);
-    border-radius: 4px;
   }
   .ask {
     padding: 6px 0;
@@ -1286,7 +1270,8 @@
   }
   @media (max-width: 560px) {
     .r {
-      grid-template-columns: 44px 16px minmax(0, 1fr) auto;
+      --gutter-lead: 44px;
+      --gutter-icon: 16px;
       column-gap: 6px;
     }
     .body,

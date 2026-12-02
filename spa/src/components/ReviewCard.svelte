@@ -41,7 +41,7 @@
   const tone = $derived(held !== null ? 'dim' : failed !== null ? 'crit' : review.state === 'revising' ? 'run' : 'wait')
 </script>
 
-<a class="qrow {tone}" href="/reviews/{review.id}">
+<a class="qrow gutter tone-{tone}" href="/reviews/{review.id}">
   <span class="age">{formatAge(review.created_ms, clock.now)}</span>
   <span class="gi" aria-hidden="true">{narrative ? ICON.report_message : ICON.pull_request}</span>
   <span class="body">
@@ -50,7 +50,7 @@
           ><span aria-hidden="true">{ICON.subagent}</span> {review.lane}</span
         >{/if}</span
     >
-    <span class="qmeta">
+    <span class="qrow-meta">
       {#if narrative}
         <span>Narrative report · no code publication</span>
         <span><span class="i">{ICON.runner}</span>{nodeLabel(store.nodes, review.node_id)}</span>

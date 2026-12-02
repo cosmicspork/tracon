@@ -83,9 +83,15 @@ impl Provider {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Target {
     pub provider: String,
+    /// The repository the change is opened on.
     pub project: String,
     pub base: String,
     pub branch: String,
+    /// GitHub only: the fork `branch` is pushed to, when it is not `project`
+    /// itself. The change is opened on `project` from `<owner>:<branch>`.
+    /// Fixed at first submit, which checked that it is a fork of `project`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head_project: Option<String>,
     /// External worktree provenance only. Publication still imports its
     /// immutable candidate into a distinct publisher repository.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -134,6 +140,43 @@ pub struct Checkout {
 }
 
 impl Target {
+    /// The repository `branch` is pushed to: the fork when there is one,
+    /// otherwise `project`.
+    pub fn head(&self) -> &str {
+        self.head_project.as_deref().unwrap_or(&self.project)
+    }
+
+    /// The fork `branch` is pushed to, when it is not `project`.
+    pub fn fork(&self) -> Option<&str> {
+        self.head_project
+            .as_deref()
+            .filter(|head| !head.eq_ignore_ascii_case(&self.project))
+    }
+
+    /// The owner of the repository `branch` is pushed to.
+    pub fn head_owner(&self) -> &str {
+        self.head().split('/').next().unwrap_or_default()
+    }
+
+    /// The branch as the forge names it on `project`: `<owner>:<branch>` from
+    /// a fork, the bare branch otherwise.
+    pub fn head_ref(&self) -> String {
+        match self.fork() {
+            Some(_) => format!("{}:{}", self.head_owner(), self.branch),
+            None => self.branch.clone(),
+        }
+    }
+
+    /// Where approval pushes and what it opens, in words: the operator sees
+    /// a change that goes to a repository other than the one pushed to.
+    pub fn destination(&self) -> Option<String> {
+        let fork = self.fork()?;
+        Some(format!(
+            "push to {fork}:{}, open the change on {}:{}",
+            self.branch, self.project, self.base
+        ))
+    }
+
     /// The target after publication opened the change at `url`: what a
     /// resubmission of the same review updates rather than opening another.
     pub fn opened(mut self, url: &str) -> Self {
@@ -376,7 +419,7 @@ impl ChangeState {
         } else if self.cross_repository {
             Some(format!(
                 "{noun} {number} comes from another repository; only a branch of {} can be updated",
-                target.project
+                target.head()
             ))
         } else if self.source_branch != target.branch {
             Some(format!(
@@ -858,13 +901,24 @@ async fn attempt(
         return Err(PublishError::IdentityChanged);
     }
 
-    let remote = remote_url(provider, &env, &p.target.project)?;
+    // The branch goes to the fork when there is one; the change is still
+    // opened on `project`, whose base is read through `upstream`.
+    let remote = remote_url(provider, &env, p.target.head())?;
     publisher_git(
         &cfg.publish.git,
         &publisher,
         ["remote", "add", "origin", &remote],
     )
     .await?;
+    if let Some(_fork) = p.target.fork() {
+        let upstream = remote_url(provider, &env, &p.target.project)?;
+        publisher_git(
+            &cfg.publish.git,
+            &publisher,
+            ["remote", "add", "upstream", &upstream],
+        )
+        .await?;
+    }
 
     // From here on every Git command speaks to the forge, and it does so with
     // the credential the broker bound to this channel and node — never a
@@ -995,7 +1049,12 @@ async fn attempt(
             // its branch on the forge with nothing for a change to open into.
             if p.target.change.is_none() && !p.target.initial && !p.target.direct {
                 let base = format!("refs/heads/{}", p.target.base);
-                if ls_remote(cfg, &publisher, &credential, &base)
+                let holder = if p.target.fork().is_some() {
+                    "upstream"
+                } else {
+                    "origin"
+                };
+                if ls_remote_of(cfg, &publisher, &credential, holder, &base)
                     .await?
                     .is_none()
                 {
@@ -1206,6 +1265,63 @@ pub fn inspection_dir() -> Result<PathBuf, PublishError> {
     Ok(dir)
 }
 
+/// Why `head` cannot carry a change opened on `project`, if it can't: it
+/// must be a fork in `project`'s network, which GitHub's `repos/{head}`
+/// answers with `parent` (the repository it was forked from) and `source`
+/// (the root of the network).
+pub fn fork_refusal(head: &str, project: &str, repo: &Value) -> Option<String> {
+    let named = |key: &str| {
+        repo.pointer(&format!("/{key}/full_name"))
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    };
+    let (parent, source) = (named("parent"), named("source"));
+    let paired = [&parent, &source]
+        .into_iter()
+        .flatten()
+        .any(|name| name.eq_ignore_ascii_case(project));
+    if paired {
+        return None;
+    }
+    let is = match (parent, source) {
+        (None, None) => "is not a fork".to_string(),
+        (Some(parent), _) => format!("is a fork of {parent}"),
+        (None, Some(source)) => format!("is a fork of {source}"),
+    };
+    Some(format!(
+        "head_project {head} {is}, not of {project}: a pull request on {project} can only come \
+         from a fork in its network"
+    ))
+}
+
+/// Whether `head` is a fork `project`'s changes can come from, asked of the
+/// forge before anything is reviewed. GitHub only.
+pub async fn check_fork(
+    cfg: &Config,
+    dir: &Path,
+    env: &BTreeMap<String, String>,
+    head: &str,
+    project: &str,
+) -> Result<(), String> {
+    let repo = forge_api(
+        Provider::Github,
+        cfg,
+        dir,
+        env,
+        "GET",
+        &format!("repos/{head}"),
+        &[],
+    )
+    .await
+    .map_err(|error| {
+        format!("could not ask GitHub whether {head} is a fork of {project}: {error}")
+    })?;
+    match fork_refusal(head, project, &repo) {
+        Some(refusal) => Err(refusal),
+        None => Ok(()),
+    }
+}
+
 /// What the forge holds for an existing change.
 pub async fn change_state(
     provider: Provider,
@@ -1239,7 +1355,7 @@ pub async fn change_state(
                 || v.get("merged_at").is_some_and(Value::is_string),
             source_branch: text("/head/ref"),
             target_branch: text("/base/ref"),
-            cross_repository: !text("/head/repo/full_name").eq_ignore_ascii_case(&target.project),
+            cross_repository: !text("/head/repo/full_name").eq_ignore_ascii_case(target.head()),
             head_sha: text("/head/sha"),
             draft: v.get("draft").and_then(Value::as_bool).unwrap_or(false),
         },
@@ -1294,7 +1410,7 @@ pub async fn branch_head(
 ) -> Result<Option<String>, PublishError> {
     let (path, pointer) = match provider {
         Provider::Github => (
-            format!("repos/{}/git/ref/heads/{}", target.project, target.branch),
+            format!("repos/{}/git/ref/heads/{}", target.head(), target.branch),
             "/object/sha",
         ),
         Provider::Gitlab => (
@@ -1329,10 +1445,11 @@ pub async fn open_change_for_branch(
 ) -> Result<Option<(u64, String)>, PublishError> {
     let path = match provider {
         Provider::Github => {
-            let owner = target.project.split('/').next().unwrap_or_default();
             format!(
-                "repos/{}/pulls?state=open&head={owner}:{}",
-                target.project, target.branch
+                "repos/{}/pulls?state=open&head={}:{}",
+                target.project,
+                target.head_owner(),
+                target.branch
             )
         }
         Provider::Gitlab => format!(
@@ -1634,7 +1751,7 @@ fn open_change_args_ready(
             "--base".into(),
             target.base.clone(),
             "--head".into(),
-            target.branch.clone(),
+            target.head_ref(),
             "--title".into(),
             title.to_string(),
             "--body".into(),
@@ -2099,11 +2216,23 @@ async fn ls_remote(
     credential: &Credential<'_>,
     refname: &str,
 ) -> Result<Option<String>, PublishError> {
+    ls_remote_of(cfg, publisher, credential, "origin", refname).await
+}
+
+/// What `remote`'s `refname` holds: `origin` is where the branch is pushed,
+/// `upstream` the repository a fork's change is opened on.
+async fn ls_remote_of(
+    cfg: &Config,
+    publisher: &Path,
+    credential: &Credential<'_>,
+    remote: &str,
+    refname: &str,
+) -> Result<Option<String>, PublishError> {
     let listed = publisher_git_with_credential(
         &cfg.publish.git,
         publisher,
         credential,
-        ["ls-remote", "origin", refname],
+        ["ls-remote", remote, refname],
     )
     .await?;
     Ok(listed
@@ -2143,7 +2272,7 @@ async fn existing_change(
             "--limit".into(),
             "50".into(),
             "--json".into(),
-            "url,title,body,headRefOid,baseRefName,isCrossRepository".into(),
+            "url,title,body,headRefOid,baseRefName,isCrossRepository,headRepositoryOwner".into(),
         ],
         Provider::Gitlab => vec![
             "mr".into(),
@@ -2199,6 +2328,8 @@ struct Listed {
     head_sha: String,
     base: String,
     cross_repository: bool,
+    /// Whose repository the change's branch is in, where the list says.
+    head_owner: Option<String>,
 }
 
 impl Listed {
@@ -2221,6 +2352,10 @@ impl Listed {
                     .get("isCrossRepository")
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
+                head_owner: change
+                    .pointer("/headRepositoryOwner/login")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
             },
             Provider::Gitlab => Listed {
                 url: text("web_url"),
@@ -2230,6 +2365,7 @@ impl Listed {
                 base: text("target_branch"),
                 cross_repository: change.get("source_project_id")
                     != change.get("target_project_id"),
+                head_owner: None,
             },
         }
     }
@@ -2247,9 +2383,19 @@ fn recognise(changes: &[Listed], p: &Publication<'_>, pushed: &str) -> Recognise
     if let Some(change) = changes.iter().find(|c| c.body.contains(&marker)) {
         return Recognised::Ours(change.url.clone());
     }
+    // `gh pr list --head` matches the branch name alone, so a change from
+    // another fork's branch of the same name is listed too: only one from
+    // the repository this pushed to is this publication's.
+    let fork = p.target.fork().is_some();
+    let from_head = |c: &Listed| {
+        c.cross_repository == fork
+            && c.head_owner
+                .as_deref()
+                .is_none_or(|owner| owner.eq_ignore_ascii_case(p.target.head_owner()))
+    };
     let at_head: Vec<&Listed> = changes
         .iter()
-        .filter(|c| !c.cross_repository && c.base == p.target.base && c.head_sha == pushed)
+        .filter(|c| from_head(c) && c.base == p.target.base && c.head_sha == pushed)
         .collect();
     if at_head.is_empty() {
         return Recognised::None;
@@ -2791,6 +2937,7 @@ encoding ISO-8859-1\n\nsubject\n";
             head_sha: head.into(),
             base: "main".into(),
             cross_repository: false,
+            head_owner: None,
         }
     }
 
@@ -2798,6 +2945,7 @@ encoding ISO-8859-1\n\nsubject\n";
         let target = Target {
             provider: "github".into(),
             project: "owner/name".into(),
+            head_project: None,
             base: "main".into(),
             branch: "feat/x".into(),
             worktree: None,
@@ -2885,6 +3033,115 @@ encoding ISO-8859-1\n\nsubject\n";
         );
     }
 
+    fn forked() -> (Target, Outputs) {
+        let (mut target, outputs) = approved();
+        target.project = "laravel/rust-framework".into();
+        target.head_project = Some("cosmicspork/rust-framework".into());
+        target.base = "0.x".into();
+        (target, outputs)
+    }
+
+    #[test]
+    fn a_fork_pull_request_is_opened_upstream_from_the_forks_owner() {
+        let (target, _) = forked();
+        let args = open_change_args(Provider::Github, &target, "fix: x", "b".into(), true);
+        let after = |flag: &str| {
+            let at = args.iter().position(|a| a == flag).unwrap();
+            args[at + 1].as_str()
+        };
+        assert_eq!(after("--repo"), "laravel/rust-framework");
+        assert_eq!(after("--base"), "0.x");
+        assert_eq!(after("--head"), "cosmicspork:feat/x");
+        assert_eq!(target.head(), "cosmicspork/rust-framework");
+        assert_eq!(
+            target.destination().as_deref(),
+            Some(
+                "push to cosmicspork/rust-framework:feat/x, open the change on \
+                 laravel/rust-framework:0.x"
+            )
+        );
+    }
+
+    #[test]
+    fn without_a_fork_the_branch_and_destination_are_unchanged() {
+        let (mut target, _) = approved();
+        let args = open_change_args(Provider::Github, &target, "fix: x", "b".into(), false);
+        let at = args.iter().position(|a| a == "--head").unwrap();
+        assert_eq!(args[at + 1], "feat/x");
+        assert_eq!(target.head(), "owner/name");
+        assert_eq!(target.destination(), None);
+        // Naming the project itself as the head is no fork.
+        target.head_project = Some("Owner/Name".into());
+        assert_eq!(target.fork(), None);
+        assert_eq!(target.head_ref(), "feat/x");
+        assert_eq!(target.destination(), None);
+    }
+
+    #[test]
+    fn a_fork_publication_recognises_only_its_own_forks_change() {
+        let (target, outputs) = forked();
+        let journal = NoJournal;
+        let p = publication(&target, &outputs, &journal);
+        let from = |url: &str, owner: &str| {
+            let mut change = listed(url, "feat: x", "why\nand how", "deadbeef");
+            change.base = "0.x".into();
+            change.cross_repository = true;
+            change.head_owner = Some(owner.into());
+            change
+        };
+        // Another fork's branch of the same name, at the same commit and
+        // with the same text, is not ours; ours is.
+        let changes = [from("u/1", "someone-else"), from("u/2", "cosmicspork")];
+        assert_eq!(
+            recognise(&changes, &p, p.head_sha),
+            Recognised::Ours("u/2".into())
+        );
+        assert_eq!(recognise(&changes[..1], &p, p.head_sha), Recognised::None);
+        // Nor is a branch of the upstream repository itself.
+        let mut upstream = from("u/3", "laravel");
+        upstream.cross_repository = false;
+        assert_eq!(recognise(&[upstream], &p, p.head_sha), Recognised::None);
+    }
+
+    #[test]
+    fn a_change_from_another_owner_is_not_taken_without_a_fork_either() {
+        let (target, outputs) = approved();
+        let journal = NoJournal;
+        let p = publication(&target, &outputs, &journal);
+        let mut theirs = listed("u/1", "feat: x", "why\nand how", "deadbeef");
+        theirs.head_owner = Some("someone-else".into());
+        let mut ours = listed("u/2", "feat: x", "why\nand how", "deadbeef");
+        ours.head_owner = Some("owner".into());
+        assert_eq!(
+            recognise(&[theirs, ours], &p, p.head_sha),
+            Recognised::Ours("u/2".into())
+        );
+    }
+
+    #[test]
+    fn only_a_fork_in_the_projects_network_may_carry_its_change() {
+        let project = "laravel/rust-framework";
+        let fork = "cosmicspork/rust-framework";
+        let parent = serde_json::json!({ "fork": true, "parent": { "full_name": "Laravel/Rust-Framework" } });
+        assert_eq!(fork_refusal(fork, project, &parent), None);
+        // A fork of a fork: its network's root is the project.
+        let source = serde_json::json!({
+            "fork": true,
+            "parent": { "full_name": "middle/rust-framework" },
+            "source": { "full_name": project },
+        });
+        assert_eq!(fork_refusal(fork, project, &source), None);
+        let elsewhere =
+            serde_json::json!({ "fork": true, "parent": { "full_name": "other/repo" } });
+        let refusal = fork_refusal(fork, project, &elsewhere).unwrap();
+        assert!(
+            refusal.contains(fork) && refusal.contains(project) && refusal.contains("other/repo")
+        );
+        let not_a_fork = serde_json::json!({ "fork": false });
+        let refusal = fork_refusal(fork, project, &not_a_fork).unwrap();
+        assert!(refusal.contains("is not a fork") && refusal.contains(project));
+    }
+
     #[test]
     fn a_commit_is_read_raw_and_exactly() {
         let raw = b"tree t1\nparent p1\nparent p2\n\
@@ -2912,6 +3169,7 @@ encoding ISO-8859-1\n\nsubject\n";
         let target = Target {
             provider: "gitlab".into(),
             project: "group/app".into(),
+            head_project: None,
             base: "master".into(),
             branch: "fix/x".into(),
             worktree: None,
@@ -2961,6 +3219,7 @@ encoding ISO-8859-1\n\nsubject\n";
         let target = Target {
             provider: "gitlab".into(),
             project: "custom-development/integrations".into(),
+            head_project: None,
             base: "main".into(),
             branch: "feat/x".into(),
             worktree: None,
@@ -2986,6 +3245,7 @@ encoding ISO-8859-1\n\nsubject\n";
         let target = Target {
             provider: "bitbucket".into(),
             project: "x/y".into(),
+            head_project: None,
             base: "main".into(),
             branch: "feat/x".into(),
             worktree: None,
@@ -3019,6 +3279,7 @@ encoding ISO-8859-1\n\nsubject\n";
         let target = Target {
             provider: "github".into(),
             project: "owner/name".into(),
+            head_project: None,
             base: "main".into(),
             branch: "feat/x".into(),
             worktree: None,
@@ -3078,6 +3339,7 @@ encoding ISO-8859-1\n\nsubject\n";
         let target = Target {
             provider: "github".into(),
             project: "owner/name".into(),
+            head_project: None,
             base: "main".into(),
             branch: "feat/x".into(),
             worktree: None,

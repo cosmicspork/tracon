@@ -75,6 +75,7 @@ pub fn definitions() -> Vec<Value> {
                     "note": { "type": "string", "description": "What you changed, what you verified, what you did not, and anything you want checked. Markdown, for the operator on the review at this commit; pass a new one with each resubmission." },
                     "provider": { "type": "string", "enum": ["github", "gitlab"], "description": "In a session on a GitHub or GitLab repository, defaults to that repository's forge; required outside a session." },
                     "project": { "type": "string", "description": "owner/name on GitHub, the project path on GitLab. In a session on a GitHub or GitLab repository, defaults to that repository; required outside a session. Give both or neither when publishing somewhere else." },
+                    "head_project": { "type": "string", "description": "GitHub only: owner/name of your fork, when the branch is pushed there and the pull request is opened on `project` (a repository you cannot push to). It must be a fork in `project`'s network. Omitted, the branch is pushed to `project`. Fixed by a review's first submit." },
                     "base": { "type": "string", "description": "Branch to merge into. Defaults to the branch the worktree was created from, or on a resubmission to the base it was last submitted with. Naming another base on a resubmission moves the change's base." },
                     "review_id": { "type": "string", "description": "Set to resubmit an existing review after changes were requested, or after it was published to update the change it opened. A rejected review is final: submit the work again without review_id." },
                     "rerun_checks": { "type": "boolean", "description": "Run configured required checks again even when exact immutable evidence exists. This cannot alter which checks are required." },
@@ -256,7 +257,9 @@ pub async fn call(
 ) -> Result<Value, String> {
     match name {
         SUBMIT => submit(store, manager, ctx, args).await,
-        STATUS => status(store, manager, ctx, args).await,
+        STATUS => status(store, manager, ctx, args)
+            .await
+            .map(|view| with_destination(store, view)),
         SUBMIT_REPORT => submit_report(store, manager, ctx, args).await,
         REPORT_STATUS => report_status(store, manager, ctx, args).await,
         VERDICT => verdict(store, manager, ctx, args).await,
@@ -350,6 +353,7 @@ async fn submit(
             "{provider} is not a provider this node publishes to"
         ));
     }
+    let head_project = head_project_arg(args, &provider, &project)?;
     // Validate resubmission ownership before capturing or executing anything
     // from this worktree. A review id cannot be used as a way to make another
     // session's candidate consume a check runner.
@@ -623,6 +627,14 @@ async fn submit(
     // of a change not yet opened may move.
     let mut target = match stored {
         Some(target) => {
+            if let Some(asked) = &head_project {
+                if !target.head().eq_ignore_ascii_case(asked) {
+                    return Err(format!(
+                        "this review pushes to {}; head_project is fixed by its first submit",
+                        target.head()
+                    ));
+                }
+            }
             if asked_change.is_some() && asked_change != target.change.as_ref().map(|c| c.number) {
                 return Err(
                     "a review updates the change it was first submitted for; submit a new review \
@@ -653,6 +665,7 @@ async fn submit(
         None => Target {
             provider: provider.clone(),
             project: project.clone(),
+            head_project: head_project.clone(),
             base: base.clone(),
             branch: branch.clone(),
             worktree: external.then(|| worktree.clone()),
@@ -737,6 +750,18 @@ async fn submit(
     // A branch named as a base the forge has asks to push straight to it:
     // approval fast-forwards the base and opens no change.
     target.direct = !target.initial && target.branch == target.base;
+    if let Some(fork) = target.fork().map(str::to_string) {
+        if target.initial || target.direct {
+            return Err(format!(
+                "head_project {fork} opens a pull request on {}, which needs a branch other \
+                 than {} and a {} that exists there to merge into",
+                target.project, target.base, target.base
+            ));
+        }
+        if resubmission.is_none() {
+            fork_pairing(manager, ctx, &fork, &target.project).await?;
+        }
+    }
     target.warn_direct = target.direct
         && review::prose::warn_direct(
             &manager.cfg().live(),
@@ -901,6 +926,9 @@ async fn submit(
         }
     }
     let mut ships = what_ships(&intent);
+    if let Some(destination) = target.destination() {
+        ships["publishes_to"] = json!(destination);
+    }
     if target.direct {
         ships["direct"] = json!({
             "base": target.base,
@@ -2991,6 +3019,70 @@ fn draft_why(
     }
     mark.and_then(|mark| mark["reason"].as_str())
         .map(str::to_string)
+}
+
+/// `head_project`: the fork a pull request's branch is pushed to. Naming
+/// `project` itself is the same as leaving it out. GitHub only for now.
+fn head_project_arg(args: &Value, provider: &str, project: &str) -> Result<Option<String>, String> {
+    let Some(head) = args
+        .get("head_project")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|head| !head.is_empty())
+    else {
+        return Ok(None);
+    };
+    if head.eq_ignore_ascii_case(project) {
+        return Ok(None);
+    }
+    if Provider::parse(provider) != Some(Provider::Github) {
+        return Err(
+            "head_project is not supported for GitLab yet: push the branch to the project the \
+             merge request is opened on"
+                .into(),
+        );
+    }
+    let parts: Vec<&str> = head.split('/').collect();
+    if parts.len() != 2 || parts.iter().any(|part| part.is_empty()) {
+        return Err(format!("head_project {head} is not owner/name"));
+    }
+    Ok(Some(head.to_string()))
+}
+
+/// Refuse a fork that is not in `project`'s network before anything is
+/// reviewed: the pull request could never be opened from it.
+async fn fork_pairing(
+    manager: &Manager,
+    ctx: &CallContext,
+    fork: &str,
+    project: &str,
+) -> Result<(), String> {
+    let env = manager
+        .broker()
+        .read()
+        .unwrap()
+        .env_for(Provider::Github.credential(), &ctx.channel, &ctx.node_id)
+        .map_err(|error| {
+            format!("checking that {fork} is a fork of {project} needs the forge credential on this channel: {error}")
+        })?;
+    let dir = review::publish::inspection_dir().map_err(|e| e.to_string())?;
+    let live = manager.cfg().live();
+    review::publish::check_fork(&live, &dir, &env, fork, project).await
+}
+
+/// A review_status answer for a review whose branch goes to a fork says
+/// where it pushes and where the change is opened, separately.
+fn with_destination(store: &Store, mut view: Value) -> Value {
+    let destination = view
+        .get("review_id")
+        .and_then(Value::as_str)
+        .and_then(|id| store.get_review(id).ok().flatten())
+        .and_then(|review| serde_json::from_str::<Target>(&review.target).ok())
+        .and_then(|target| target.destination());
+    if let (Some(destination), Some(object)) = (destination, view.as_object_mut()) {
+        object.insert("publishes_to".into(), json!(destination));
+    }
+    view
 }
 
 /// Whether a review of a repository with nothing on the forge yet can be
@@ -5875,6 +5967,27 @@ fn str_arg(args: &Value, key: &str) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn head_project_is_owner_name_on_github_and_refused_on_gitlab() {
+        let args = |head: &str| serde_json::json!({ "head_project": head });
+        assert_eq!(
+            head_project_arg(&args("cosmicspork/fork"), "github", "up/stream"),
+            Ok(Some("cosmicspork/fork".into()))
+        );
+        assert_eq!(
+            head_project_arg(&serde_json::json!({}), "github", "up/stream"),
+            Ok(None)
+        );
+        // The project itself is no fork.
+        assert_eq!(
+            head_project_arg(&args("Up/Stream"), "github", "up/stream"),
+            Ok(None)
+        );
+        assert!(head_project_arg(&args("cosmicspork"), "github", "up/stream").is_err());
+        let gitlab = head_project_arg(&args("me/fork"), "gitlab", "group/app").unwrap_err();
+        assert!(gitlab.contains("not supported for GitLab yet"));
+    }
+
     use super::*;
 
     #[test]

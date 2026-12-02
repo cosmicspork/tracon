@@ -1383,6 +1383,7 @@ mod tests {
         let target = publish::Target {
             provider: "github".into(),
             project: "owner/name".into(),
+            head_project: None,
             base: "main".into(),
             branch: "feat/x".into(),
             worktree: None,

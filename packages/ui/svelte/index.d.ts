@@ -11,3 +11,6 @@ export { default as Toggle } from './Toggle.svelte'
 export { default as LoadGate } from './LoadGate.svelte'
 export { default as WordDiff } from './WordDiff.svelte'
 export { default as Bloom } from './Bloom.svelte'
+
+/** A row's state, as `Row`'s `tone` and base.css's `.tone-*` classes draw it. */
+export type RowTone = 'wait' | 'run' | 'ok' | 'crit' | 'dim' | 'none'

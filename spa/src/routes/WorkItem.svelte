@@ -75,6 +75,7 @@
   })
 
   const ws = $derived(item ? workState(item) : 'ready')
+  const HEAD_TONE = { ready: 'run', blocked: 'dim', insession: 'wait', published: 'run', closed: 'ok' } as const
   const parent = $derived(item?.discovered_from ? titles.get(item.discovered_from) : undefined)
 
   async function act(f: () => Promise<unknown>) {
@@ -156,8 +157,7 @@
   <div class="banner crit">not found <b>· {error ?? `no task ${taskName(id)}`}</b></div>
 {:else}
   <div class="h4"><a class="lnk" href="/tasks">‹ Tasks</a></div>
-  <div class="head {ws}">
-    <span class="bar"></span>
+  <div class="head {ws} tone-{HEAD_TONE[ws]}">
     <span class="t">
       <em>{workLabel(item)}</em>
       {item.title}
@@ -361,36 +361,11 @@
   }
   .head {
     display: grid;
-    grid-template-columns: 3px minmax(0, 1fr);
-    gap: 0 14px;
+    grid-template-columns: minmax(0, 1fr);
     align-items: center;
-    background: linear-gradient(90deg, var(--wash-run), var(--s1) 42%);
     border-radius: 4px;
-    padding: 10px 14px 10px 0;
+    padding: 10px 14px 10px 17px;
     overflow: hidden;
-  }
-  .head .bar {
-    align-self: stretch;
-    border-radius: 2px 0 0 2px;
-    background: var(--acc);
-  }
-  .head.blocked {
-    background: linear-gradient(90deg, var(--wash-dim), var(--s1) 42%);
-  }
-  .head.blocked .bar {
-    background: var(--dim);
-  }
-  .head.insession {
-    background: linear-gradient(90deg, var(--wash-wait), var(--s1) 42%);
-  }
-  .head.insession .bar {
-    background: var(--wait);
-  }
-  .head.closed {
-    background: linear-gradient(90deg, var(--wash-ok), var(--s1) 42%);
-  }
-  .head.closed .bar {
-    background: var(--ok);
   }
   .t {
     font-weight: 500;

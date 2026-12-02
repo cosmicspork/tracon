@@ -36,17 +36,21 @@ connectChrome() // only once nothing sits in a bottom corner (see below)
   `--wash-*` and `--sans` / `--mono`). Dark by default; light follows the system
   unless `:root[data-theme]` says otherwise.
 - `base.css`: the reset and shared primitives (`.btn`, `.lnk`, `.banner`,
-  `.empty`, `.note`, `.segmented`, `.toggle`, `.chip`, `.tag`, `kbd`, ...).
+  `.empty`, `.note`, `.segmented`, `.toggle`, `.chip`, `.tag`, `kbd`, ...), a
+  row's state as a 3px bar plus a wash (`.tone-wait`, `.tone-run`, `.tone-ok`,
+  `.tone-crit`, `.tone-dim`, `.tone-none`; `.tone-flat` for the wash alone), and
+  `.gutter`, the grid rows line up on (`--gutter-lead` | `--gutter-icon` |
+  content | side).
 - `theme`: `applyTheme(theme)`, `connectTheme()` and `THEME_MESSAGE`;
   `connectChrome()`, `CHROME_MESSAGE`, `CHROME_READY` and `MARK_PARAM`.
 - `word-diff`, `load`, `segmented`, `bloom`: the framework-free helpers behind the
   components (`wordDiff` / `wordCounts`, `loadPhase`, `segmentedKey`, and the
   bloom's `petalPlan`, `bloomRadius`, `petalPosition`, `bloomHit`,
   `bloomRelease`).
-- `svelte` (needs `svelte` ^5): the interface's own `Row`, `SideButton`,
-  `Banner`, `Empty`, `SectionHeader`, `Segmented`, `Toggle`, `LoadGate`,
-  `WordDiff` and `Bloom`. The interface uses these same files, so a plugin page
-  built with them matches it.
+- `svelte` (needs `svelte` ^5): the interface's own `Row` (with an optional
+  `tone`), `SideButton`, `Banner`, `Empty`, `SectionHeader`, `Segmented`,
+  `Toggle`, `LoadGate`, `WordDiff` and `Bloom`. The interface uses these same
+  files, so a plugin page built with them matches it.
 - `Bloom` is the phone's navigation: a 56px round mark in the thumb corner
   (`side` `right` or `left`) that fans its `items` (`key`, `label`, `href`,
   `current`, `dot`, `more`) out on a 90° arc. Press, slide toward one and let go,
@@ -82,7 +86,9 @@ falls back to `0px`.
 
 Colour rules: amber (`--wait`) means waiting on the operator and nothing else, red
 (`--crit`) is refusal and failure, and state is a 3px bar plus a wash, never an
-outline.
+outline: `tone` on a `Row`, or a `.tone-*` class (`run` for working, `ok` for
+done, `dim` for held or gone quiet, `none` for a row with no state among rows
+that have one). The wash goes over `--s1` unless the row sets `--tone-ground`.
 
 See docs/guides/plugin-ui.md, "Make your plugin look native", for which
 component to use where, and docs/reference/plugins.md, "Looking native".
