@@ -19,9 +19,10 @@ bun add https://github.com/cosmicspork/tracon/releases/download/v<version>/traco
 ```ts
 // main.ts
 import '@tracon/ui/index.css' // fonts.css, tokens.css, then base.css
-import { connectTheme } from '@tracon/ui'
+import { connectChrome, connectTheme } from '@tracon/ui'
 
 connectTheme()
+connectChrome() // only once nothing sits in a bottom corner (see below)
 ```
 
 - `fonts.css`: the faces `--sans` and `--mono` name, as files in `fonts/`: Atkinson
@@ -36,7 +37,8 @@ connectTheme()
   unless `:root[data-theme]` says otherwise.
 - `base.css`: the reset and shared primitives (`.btn`, `.lnk`, `.banner`,
   `.empty`, `.note`, `.segmented`, `.toggle`, `.chip`, `.tag`, `kbd`, ...).
-- `theme`: `applyTheme(theme)`, `connectTheme()` and `THEME_MESSAGE`.
+- `theme`: `applyTheme(theme)`, `connectTheme()` and `THEME_MESSAGE`;
+  `connectChrome()`, `CHROME_MESSAGE`, `CHROME_READY` and `MARK_PARAM`.
 - `word-diff`, `load`, `segmented`, `bloom`: the framework-free helpers behind the
   components (`wordDiff` / `wordCounts`, `loadPhase`, `segmentedKey`, and the
   bloom's `petalPlan`, `bloomRadius`, `petalPosition`, `bloomHit`,
@@ -66,6 +68,17 @@ connectTheme()
 a plugin frame's URL, then every `{ type: "tracon/theme", theme: "light" | "dark" }`
 message posted by the parent window. Anything from another source is ignored.
 Opened standalone, it changes nothing and the page follows the system setting.
+
+On a phone the interface's navigation mark floats in a bottom corner, and a
+framed page ends above a strip that holds it. `connectChrome()` tells the
+interface the page keeps that corner clear, and the page is given the whole
+height. It applies the `tracon_mark` query parameter (`left`, `right` or
+`none`), then every `{ type: "tracon/chrome", insetBottom, mark }` message from
+the parent window, as `--tracon-inset-bottom` and `data-tracon-mark="left|right"`
+on the root element, and answers `{ type: "tracon/chrome-ready" }`. Put
+`.page-end` on the page's scroll container (and a full-screen dialog's) to pad
+its end clear of the mark. Opened standalone it sets nothing, and the variable
+falls back to `0px`.
 
 Colour rules: amber (`--wait`) means waiting on the operator and nothing else, red
 (`--crit`) is refusal and failure, and state is a 3px bar plus a wash, never an

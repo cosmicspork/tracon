@@ -12,9 +12,18 @@ export function parseSide(raw: string | null | undefined): Side {
 
 class MarkSide {
   side = $state<Side>(read())
+  #listeners = new Set<() => void>()
+
+  /** Calls `fn` after each change of side; returns a function that stops it. */
+  onChange(fn: () => void): () => void {
+    this.#listeners.add(fn)
+    return () => void this.#listeners.delete(fn)
+  }
 
   set(side: Side) {
+    const changed = side !== this.side
     this.side = side
+    if (changed) for (const fn of this.#listeners) fn()
     try {
       if (side === 'right') localStorage.removeItem(MARK_SIDE_KEY)
       else localStorage.setItem(MARK_SIDE_KEY, side)
