@@ -37,12 +37,22 @@ connectTheme()
 - `base.css`: the reset and shared primitives (`.btn`, `.lnk`, `.banner`,
   `.empty`, `.note`, `.segmented`, `.toggle`, `.chip`, `.tag`, `kbd`, ...).
 - `theme`: `applyTheme(theme)`, `connectTheme()` and `THEME_MESSAGE`.
-- `word-diff`, `load`, `segmented`: the framework-free helpers behind the
-  components (`wordDiff` / `wordCounts`, `loadPhase`, `segmentedKey`).
+- `word-diff`, `load`, `segmented`, `bloom`: the framework-free helpers behind the
+  components (`wordDiff` / `wordCounts`, `loadPhase`, `segmentedKey`, and the
+  bloom's `petalPlan`, `bloomRadius`, `petalPosition`, `bloomHit`,
+  `bloomRelease`).
 - `svelte` (needs `svelte` ^5): the interface's own `Row`, `SideButton`,
-  `Banner`, `Empty`, `SectionHeader`, `Segmented`, `Toggle`, `LoadGate` and
-  `WordDiff`. The interface uses these same files, so a plugin page built with
-  them matches it.
+  `Banner`, `Empty`, `SectionHeader`, `Segmented`, `Toggle`, `LoadGate`,
+  `WordDiff` and `Bloom`. The interface uses these same files, so a plugin page
+  built with them matches it.
+- `Bloom` is the phone's navigation: a 56px round mark in the thumb corner
+  (`side` `right` or `left`) that fans its `items` (`key`, `label`, `href`,
+  `current`, `dot`, `more`) out on a 90° arc. Press, slide toward one and let go,
+  or tap the mark to leave the fan open and tap a petal. `onselect` is called with
+  the item chosen (the link is followed without it), `icon` draws each petal's
+  icon, `dot` puts the amber dot on the mark, and `bind:open` reads or sets
+  whether it is open. It sits above `var(--dock, 0px)`, the height of anything
+  pinned to the bottom of the viewport.
 
 ```svelte
 <script lang="ts">

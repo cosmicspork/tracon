@@ -85,6 +85,17 @@ export default [
     api: { '/api/plugins': PLUGINS, 'POST /api/plugins/workboard/ui': opened('workboard', 'Workboard'), ...ICONS },
   },
   {
+    id: 'plugins-page-mark-strip',
+    area: 'plugins',
+    route: '/plugins/workboard',
+    title: 'Plugin page on a phone: the frame ends above the mark\'s strip',
+    note: 'The frame stops 82px (plus the safe area) above the bottom; the --bg strip under it holds the mark, so the mark covers none of the plugin\'s controls.',
+    since: '#1263',
+    api: { '/api/plugins': PLUGINS, 'POST /api/plugins/workboard/ui': opened('workboard', 'Workboard'), ...ICONS },
+    sizes: ['phone'],
+    full: false,
+  },
+  {
     id: 'plugins-page-channel',
     area: 'plugins',
     route: '/plugins/workboard?channel=work',

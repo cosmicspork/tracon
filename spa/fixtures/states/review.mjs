@@ -1072,8 +1072,8 @@ export default [
     },
   }),
 
-  state('phone-bar-in-view', 'The verdict bar on a phone, as it sits over the tab bar', {
-    note: 'Viewport only, phone: all three verdicts should be reachable above the bottom navigation.',
+  state('phone-bar-in-view', 'The verdict bar on a phone, with the navigation mark docked above it', {
+    note: 'Viewport only, phone: all three verdicts reachable at the bottom; the mark sits above the bar (use:dock writes its height to --dock), not over its buttons.',
     since: '#397',
     sizes: ['phone'],
     full: false,

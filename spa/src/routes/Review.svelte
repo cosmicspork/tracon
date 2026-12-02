@@ -83,6 +83,7 @@
   } from '../lib/verdicts'
   import { openAiRequest, sentReason, withFinding } from '../lib/reviewerChanges'
   import { failuresOf, outcomeLabel, runDuration, runTone, runsSummary } from '../lib/checkRuns'
+  import { dock } from '../lib/dock'
 
   let { id }: { id: string } = $props()
 
@@ -1775,7 +1776,7 @@
   {:else}
   <!-- Everything that answers a verdict sits in the bar, so it is in view
        wherever on the page the verdict was given. -->
-  <div class="decide" role="group" aria-label="Verdict">
+  <div class="decide" role="group" aria-label="Verdict" use:dock>
     {#if error}
       <div class="banner crit">refused <b>· {error}</b></div>
     {/if}
@@ -2489,11 +2490,11 @@
     color: inherit;
     border-color: currentColor;
   }
-  /* However long the review, the verdict stays on screen, above the phone's
-     bottom tabs. */
+  /* However long the review, the verdict stays on screen. On a phone it docks
+     the navigation mark above it (use:dock). */
   .decide {
     position: sticky;
-    bottom: var(--tabbar);
+    bottom: 0;
     z-index: 5;
     display: grid;
     gap: 8px;

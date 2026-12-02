@@ -105,11 +105,18 @@
 
 <style>
   /* main gives this screen no padding (App.svelte, .full), so the frame
-     fills everything beside the rail, or above the phone's tab bar. */
+     fills everything beside the rail. On a phone it ends above a --bg strip
+     that holds the navigation mark, so the mark never covers the plugin's own
+     controls. */
   .plugin {
     display: grid;
-    height: calc(100dvh - var(--tabbar));
+    height: 100dvh;
     min-height: 0;
+  }
+  @media (max-width: 700px) {
+    .plugin {
+      height: calc(100dvh - 82px - env(safe-area-inset-bottom));
+    }
   }
   iframe {
     display: block;

@@ -5,12 +5,10 @@
 @import '@tracon/ui/tokens.css';
 @import '@tracon/ui/base.css';
 
-/* What the phone's fixed bottom tabs (App.svelte) cover: a 56px row, its 1px
-   rule and the safe area. Anything sticky at the bottom sits above it. */
-:root { --tabbar: 0px; }
-@media (max-width: 700px) {
-  :root { --tabbar: calc(57px + env(safe-area-inset-bottom)); }
-}
+/* The height of whatever is pinned to the bottom of a phone's viewport (the
+   review's verdict bar, a save bar), written by `use:dock` (lib/dock.ts):
+   the navigation mark sits above it. 0 when nothing is. */
+:root { --dock: 0px; }
 
 /* macOS rubber-bands the page past its edges, in the desktop app and in
    browsers alike, dragging the sticky rail out of place. Only where there is
@@ -28,7 +26,7 @@
 textarea.grow {
   min-height: 5.5em;
   min-height: calc(3lh + 18px);
-  max-height: calc(100dvh - var(--chrome, 160px) - var(--tabbar));
+  max-height: calc(100dvh - var(--chrome, 160px) - var(--dock));
   overflow-y: auto;
   resize: none;
 }

@@ -10,6 +10,8 @@ import {
   loadNav,
   moveEntry,
   normalizeNav,
+  petals,
+  PHONE_BAR,
   phoneNav,
   removePlugin,
   saveNav,
@@ -118,13 +120,34 @@ test('a plugin without an icon falls back to the generic glyph', () => {
   expect(drawn.at(-1)?.icon).toBeNull()
 })
 
-test('the phone bar takes the first four visible entries, and More lists the rest', () => {
+test("the mark's petals are the first six visible entries, and More lists the rest", () => {
   let list = setHidden(defaultNav(), 2, true) // Sessions hidden
   list = addPlugin(list, 'workboard')
-  list = moveEntry(list, list.length - 1, -(list.length - 2)) // Workboard second
-  const { bar, more } = phoneNav(drawNav(list, [plugin('workboard')]))
-  expect(keys(bar)).toEqual(['home', 'plugin:workboard', 'tasks', 'docs'])
-  expect(keys(more)).toEqual(['memories', 'plugins', 'usage'])
+  list = addPlugin(list, 'hora')
+  list = moveEntry(list, list.length - 2, -(list.length - 3)) // Workboard second
+  const { bar, more } = phoneNav(drawNav(list, [plugin('workboard'), plugin('hora')]))
+  expect(bar).toHaveLength(PHONE_BAR)
+  expect(keys(bar)).toEqual(['home', 'plugin:workboard', 'tasks', 'docs', 'memories', 'plugins'])
+  expect(keys(more)).toEqual(['usage', 'plugin:hora'])
+})
+
+test('the petals end with More, which is current for any screen not on them', () => {
+  const drawn = drawNav(addPlugin(defaultNav(), 'hora'), [plugin('hora')])
+  const p = petals(drawn, 'tasks', 0)
+  expect(p.map((x) => x.key)).toEqual(['home', 'tasks', 'sessions', 'docs', 'memories', 'plugins', 'more'])
+  expect(p.find((x) => x.current)?.key).toBe('tasks')
+  expect(p.at(-1)).toMatchObject({ more: true, href: '/more', current: false, entry: null })
+  expect(petals(drawn, 'usage', 0).find((x) => x.current)?.key).toBe('more')
+  expect(petals(drawn, 'plugin:hora', 0).at(-1)?.current).toBe(true)
+})
+
+test('Home carries the dot while something waits, and fewer entries make fewer petals', () => {
+  const drawn = drawNav(defaultNav(), [])
+  expect(petals(drawn, 'home', 2).filter((x) => x.dot).map((x) => x.key)).toEqual(['home'])
+  expect(petals(drawn, 'home', 0).some((x) => x.dot)).toBe(false)
+  let few = defaultNav()
+  for (const i of [6, 5, 4, 3]) few = setHidden(few, i, true)
+  expect(petals(drawNav(few, []), 'home', 0).map((x) => x.key)).toEqual(['home', 'tasks', 'sessions', 'more'])
 })
 
 test("a plugin's page is its entry's while it has one, on any channel; Plugins' otherwise", () => {

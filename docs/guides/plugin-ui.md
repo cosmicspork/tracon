@@ -61,8 +61,11 @@ anything that reads the node's API stays in the interface.
 - **Don't repeat what the interface already says.** The tab title and the
   navigation name the plugin, and the channel it was opened on is in its address;
   a heading that says "Workboard · personal" again only pushes the content down.
-- **Leave the phone's tab bar to the interface.** The frame already sits above
-  it; nothing of yours needs to reserve space for it or draw over it.
+- **Leave the phone's navigation mark to the interface.** On a phone the
+  interface's navigation is a round mark in a bottom corner of the screen (the
+  right one unless the operator chose left). Your frame ends 82px above the
+  bottom of the screen, over a strip that holds the mark, so nothing of yours
+  needs to reserve space for it or draw over it.
 - **One column on a phone.** At 700px and below the interface stacks; a table
   that cannot fit becomes rows.
 
