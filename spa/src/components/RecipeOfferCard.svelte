@@ -15,7 +15,7 @@
   <span class="gi" aria-hidden="true">{ICON.cost_or_image}</span>
   <span class="body">
     <span class="ti"><em>Recipe offer</em>{offer.sender_name} offers a recipe for <code>{offer.repo}</code></span>
-    <span class="qmeta"
+    <span class="qrow-meta"
       ><span><span class="i">{ICON.node_tool}</span>{offer.channel}</span><span
         >lapses in {formatDuration(Math.max(0, offer.expires_ms - clock.now))}</span
       ></span
