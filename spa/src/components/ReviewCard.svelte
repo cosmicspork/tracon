@@ -57,11 +57,11 @@
         <span><span class="i">{ICON.node_tool}</span>{review.channel}</span>
         {#if review.claimed_ms}<span>claimed</span>{/if}
       {:else}
-        <span class="cnt" title="{files} file{files === 1 ? '' : 's'}"><span aria-hidden="true">{ICON.read}</span> {files}</span>
-        <span class="cnt"><span class="ok-t">+{review.added}</span><span class="crit-t">−{review.removed}</span></span>
+        <span class="chip solid" title="{files} file{files === 1 ? '' : 's'}"><span aria-hidden="true">{ICON.read}</span> {files}</span>
+        <span class="chip solid"><span class="ok">+{review.added}</span><span class="crit">−{review.removed}</span></span>
         {#if checks}
-          <span class="cnt" class:run={checks === 'running'}
-            ><span class={checks === 'passed' ? 'ok-t' : checks === 'running' ? '' : 'crit-t'} aria-hidden="true"
+          <span class="chip solid" class:run={checks === 'running'}
+            ><span class={checks === 'passed' ? 'ok' : checks === 'running' ? '' : 'crit'} aria-hidden="true"
               >{checks === 'passed' ? ICON.passed : checks === 'running' ? ICON.ring_or_spinner : ICON.failed}</span
             >
             {checks === 'running' ? 'checks running' : checks === 'passed' ? 'checks' : 'checks failed'}</span

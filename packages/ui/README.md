@@ -39,15 +39,32 @@ connectTheme()
   row's state as a 3px bar plus a wash (`.tone-wait`, `.tone-run`, `.tone-ok`,
   `.tone-crit`, `.tone-dim`, `.tone-none`; `.tone-flat` for the wash alone), and
   `.gutter`, the grid rows line up on (`--gutter-lead` | `--gutter-icon` |
-  content | side).
+  content | side). Also:
+  - `.chip.solid`: a filled chip for a count or a fact (mono 11px on `--s2`, 4px
+    radius, no status dot), with an optional leading icon span and `.ok` / `.crit`
+    text, on the chip or on one part of it;
+  - `.meter-bar`: a share of a budget, `<span class="meter-bar" style="--meter-fill:
+    40%"><i></i></span>`, 64px long unless `--meter-width` says otherwise;
+  - `.popover`: a floating surface, `--popover-bg` with `--popover-shadow` (both
+    in `tokens.css`, for either theme) and an 8px radius;
+  - `.spin` and `@keyframes spin`: something still working (`--spin-duration`);
+  - `.banner.info`, and a banner with an icon: a status line (a `.gi` child, then
+    `.txt` with an optional `<strong>` lead, `.act` and `.more`);
+  - `kbd.outline`, a key named in passing, and `.segmented.compact`, the small
+    mono choice.
 - `theme`: `applyTheme(theme)`, `connectTheme()` and `THEME_MESSAGE`.
+- `icons`: `ICON`, the glyphs `fonts/` keeps, by name (`ICON.repo`,
+  `ICON.failed`, ...), and `CALL_ICON` for the kinds of tool call. Draw one in
+  `var(--mono)`. `scripts/subset-fonts.sh` reads the codepoints from `icons.ts`.
 - `word-diff`, `load`, `segmented`: the framework-free helpers behind the
   components (`wordDiff` / `wordCounts`, `loadPhase`, `segmentedKey`).
 - `svelte` (needs `svelte` ^5): the interface's own `Row` (with an optional
   `tone`), `SideButton`,
   `Banner`, `Empty`, `SectionHeader`, `Segmented`, `Toggle`, `LoadGate` and
   `WordDiff`. The interface uses these same files, so a plugin page built with
-  them matches it.
+  them matches it. `Banner` takes an `icon` (the status line), the `info` tone
+  and a `more` snippet; `SectionHeader` a `variant="pill"` (Home's lanes and the
+  transcript's turns, with `rule`, `hint` and `tag`); `Segmented` `compact`.
 
 ```svelte
 <script lang="ts">

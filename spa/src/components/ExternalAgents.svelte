@@ -162,7 +162,7 @@
               >
               <span class="qrow-meta">
                 <span><span class="i">{ICON.node_tool}</span>{lane.channel}</span>
-                <span class="cnt"><span aria-hidden="true">{ICON.mcp_or_plugin_tool}</span> {lane.calls} call{lane.calls === 1 ? '' : 's'}</span>
+                <span class="chip solid"><span aria-hidden="true">{ICON.mcp_or_plugin_tool}</span> {lane.calls} call{lane.calls === 1 ? '' : 's'}</span>
                 <span
                   class:acc={state === 'running'}
                   title={state === 'running'

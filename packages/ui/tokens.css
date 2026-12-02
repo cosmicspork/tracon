@@ -34,6 +34,9 @@
   --wash-run: rgba(127, 166, 201, 0.07);
   --wash-ok: rgba(127, 181, 154, 0.1);
   --wash-dim: rgba(110, 113, 111, 0.1);
+  /* A floating surface (.popover): a menu, a picker, a tooltip's panel. */
+  --popover-bg: var(--s2);
+  --popover-shadow: 0 0 0 1px var(--rule), 0 12px 32px rgba(0, 0, 0, 0.35);
   --sans: 'Atkinson Hyperlegible Next', 'Helvetica Neue', Arial, sans-serif;
   --mono: 'MonaspiceNe Nerd Font Mono', Menlo, Consolas, monospace;
   color-scheme: dark;
@@ -47,7 +50,6 @@
     --s1: #ffffff;
     --s2: #ebebe8;
     --s3: #dededa;
-  --s4: #d0d0cb;
     --s4: #d0d0cb;
     --ink: #1d1e21;
     --ink2: #54565b;
@@ -55,8 +57,6 @@
     --rule: #d6d6d2;
     --acc: #315f89;
     --acc-ink: #ffffff;
-  --seg-on: #c9d9e8;
-  --seg-bad: #f2d8d3;
     --seg-on: #c9d9e8;
     --seg-bad: #f2d8d3;
     --wait: #83570d;
@@ -67,6 +67,8 @@
     --wash-run: rgba(61, 110, 154, 0.07);
     --wash-ok: rgba(59, 127, 94, 0.09);
     --wash-dim: rgba(138, 140, 144, 0.12);
+    --popover-bg: var(--s1);
+    --popover-shadow: 0 0 0 1px var(--rule), 0 12px 28px rgba(30, 30, 30, 0.14);
     color-scheme: light;
   }
 }
@@ -93,5 +95,7 @@
   --wash-run: rgba(61, 110, 154, 0.07);
   --wash-ok: rgba(59, 127, 94, 0.09);
   --wash-dim: rgba(138, 140, 144, 0.12);
+  --popover-bg: var(--s1);
+  --popover-shadow: 0 0 0 1px var(--rule), 0 12px 28px rgba(30, 30, 30, 0.14);
   color-scheme: light;
 }

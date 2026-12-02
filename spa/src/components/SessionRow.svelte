@@ -113,7 +113,7 @@
   </a>
   <span class="side">
     {#if !external}
-      {#if share !== null}<span class="qmeter" aria-hidden="true"><i style="width: {share}%"></i></span>{/if}
+      {#if share !== null}<span class="meter-bar" style="--meter-fill: {share}%" aria-hidden="true"><i></i></span>{/if}
       <span>{formatBudget(used, session.budget_tokens)}</span>
     {/if}
     {#if onarchive && !legacy}

@@ -42,13 +42,27 @@ that is not on Svelte keeps the CSS alone):
 |---|---|
 | `Row` | A list line: a link (`href`), a button (`onclick`) or plain (`off`), with a `lead` snippet (a status dot, an icon), its content, and side buttons in `actions`. With no side buttons it takes the whole line. `tone` (`wait`, `run`, `ok`, `crit`, `dim`, `none`) gives it a state's bar and wash. |
 | `SideButton` | The quiet button beside a row: dismiss, archive, open on another channel. |
-| `Banner` | A line across the page: `tone` `crit` (refusal, failure), `ok`, `dim`, or plain; a bold `detail`; an `action` snippet. |
+| `Banner` | A line across the page: `tone` `crit` (refusal, failure), `ok`, `info` (news), `dim`, or plain; a bold `detail`; an `action` snippet. With an `icon` it is a status line, as the interface's strip of conditions: the icon in the tone's colour, the text in ink with a `<strong>` lead, the action on the right and `more` under it. |
 | `Empty` | Nothing to show, said in words, with an optional `action`; `loading` while it is not known yet. |
-| `SectionHeader` | A section's heading with a count or detail in mono, and an `aside` on the right. |
-| `Segmented` | A choice of a few, as a radiogroup; arrow keys, Home and End move it. |
+| `SectionHeader` | A section's heading with a count or detail in mono, and an `aside` on the right. `variant="pill"` is Home's lane header: a mono pill, the count, a `rule` (`dashed` or `solid`) to the edge, a `hint`, then the `aside`. |
+| `Segmented` | A choice of a few, as a radiogroup; arrow keys, Home and End move it. `compact` is the small mono one. |
 | `Toggle` | A labelled switch with a title and a hint. Several go in a `<div class="toggles">`. |
 | `LoadGate` | Loading, failed, or the answer, for a list you fetch (`status: { loaded, error }`). A refresh that fails after an answer keeps it under the error. |
 | `WordDiff` | A text before and after, diffed by word, as an approval card shows a change. |
+
+Some pieces are classes, with no component, so any page can use them:
+
+| Class | For |
+|---|---|
+| `.chip.solid` | A count or a fact beside a title, as Home's rows count files and lines; a leading icon span, `.ok` / `.crit` text. |
+| `.meter-bar` | A share of a budget: `<span class="meter-bar" style="--meter-fill: 40%"><i></i></span>`. |
+| `.popover` | A menu, a picker or a help panel: the floating surface, themed by `--popover-bg` and `--popover-shadow`. |
+| `.spin` | Something still working: a glyph or a ring that turns. |
+| `kbd.outline` | A key named in passing, as a hint beside a control. |
+
+To draw one of the interface's icons, import `ICON` from `@tracon/ui/icons` and put
+the glyph in `var(--mono)`: `<span style="font-family: var(--mono)">{ICON.repo}</span>`.
+The package's font keeps exactly those glyphs.
 
 Run `bun run dev` in `packages/ui` of the Tracon repository to see each of them, in
 either scheme. A component joins the package only once a second page needs it, and

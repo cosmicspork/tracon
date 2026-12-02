@@ -38,13 +38,13 @@
       <li>
         <span class="sn">1</span>
         <span
-          >Pick a repository in <span class="mini want"><span aria-hidden="true">{ICON.repo}</span> choose a repository</span>. {node} clones it
+          >Pick a repository in <span class="chip solid mini want"><span aria-hidden="true">{ICON.repo}</span> choose a repository</span>. {node} clones it
           if it has not yet, or upload a folder from the same picker.</span
         >
       </li>
       <li>
         <span class="sn">2</span>
-        <span>Write the task and press <span class="mini">Start ↵</span>. The rest of the bar has defaults; each label names what it sets.</span>
+        <span>Write the task and press <span class="chip solid mini">Start ↵</span>. The rest of the bar has defaults; each label names what it sets.</span>
       </li>
       <li>
         <span class="sn">3</span>
@@ -130,9 +130,8 @@
     background: var(--s3);
     color: var(--ink);
   }
-  .mini {
-    display: inline-flex;
-    align-items: center;
+  /* @tracon/ui's solid chip, as the composer's own pills look. */
+  .chip.mini {
     gap: 5px;
     height: 20px;
     padding: 0 8px;
@@ -141,9 +140,8 @@
     background: var(--s3);
     color: var(--ink);
     vertical-align: 1px;
-    white-space: nowrap;
   }
-  .mini.want {
+  .chip.mini.want {
     color: var(--acc);
   }
   .wait {

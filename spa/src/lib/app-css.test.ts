@@ -38,7 +38,7 @@ const EXTENDS: Record<string, string[]> = {
 test("no component styles one of app.css's global classes for a different element", () => {
   const spa = new URL('../../', import.meta.url).pathname
   const global = leadingClasses(readFileSync(new URL('../app.css', import.meta.url), 'utf8'))
-  expect([...global]).toEqual(expect.arrayContaining(['qrow', 'qrow-meta', 'qmeter']))
+  expect([...global]).toEqual(expect.arrayContaining(['qrow', 'qrow-meta']))
   const clashes: string[] = []
   for (const file of new Glob('src/**/*.svelte').scanSync(spa)) {
     const source = readFileSync(spa + file, 'utf8')
@@ -54,4 +54,21 @@ test('the queue meter and meta line do not share names with ChannelMeters or the
   const global = leadingClasses(readFileSync(new URL('../app.css', import.meta.url), 'utf8'))
   expect(global.has('meter')).toBe(false)
   expect(global.has('qmeta')).toBe(false)
+  expect(global.has('qmeter')).toBe(false)
+})
+
+// The pieces #1261 moved into @tracon/ui's base.css are global names too: no
+// component may style one of them for an element of its own.
+test("no component styles @tracon/ui's meter, popover or spinner for an element of its own", () => {
+  const spa = new URL('../../', import.meta.url).pathname
+  const base = leadingClasses(readFileSync(new URL('../../../packages/ui/base.css', import.meta.url), 'utf8'))
+  const shared = ['meter-bar', 'popover', 'spin']
+  expect([...base]).toEqual(expect.arrayContaining(shared))
+  const clashes: string[] = []
+  for (const file of new Glob('src/**/*.svelte').scanSync(spa)) {
+    const source = readFileSync(spa + file, 'utf8')
+    const styles = [...source.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map((m) => m[1]).join('\n')
+    for (const name of leadingClasses(styles)) if (shared.includes(name)) clashes.push(`${file}: .${name}`)
+  }
+  expect(clashes).toEqual([])
 })

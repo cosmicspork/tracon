@@ -1328,6 +1328,12 @@ connectTheme()
 Hyperlegible Next and Monaspice Ne, as files in the package, so a page serves them from
 its own origin), and `base.css` the shared primitives (`.btn` with `.p` and `.d`,
 `.lnk`, `.banner`, `.empty`, `.note`, `.segmented`, `.toggle`, `.chip`, `.tag`, `kbd`).
+It also has `.chip.solid` (a filled count chip), `.meter-bar` (a share of a budget,
+filled to `--meter-fill`), `.popover` (on the `--popover-bg` and `--popover-shadow`
+tokens), `.spin`, `.banner.info` and a banner with an icon column (a status line),
+`kbd.outline` and `.segmented.compact`. `@tracon/ui/icons` names the icon glyphs the
+fonts keep (`ICON`, `CALL_ICON`), so a page draws one without copying a codepoint. Each
+of these is an addition: nothing existing was renamed or removed.
 Use only the CSS if your page is not written in TypeScript; the files have no framework
 dependency.
 

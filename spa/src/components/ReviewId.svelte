@@ -78,7 +78,7 @@
     onclick={toggle}>{shortId(id)}</button
   >
   {#if open}
-    <span class="panel" id={panelId} role="dialog" aria-label="Review id" bind:this={panel} style:top="{at.top}px" style:left="{at.left}px">
+    <span class="panel popover" id={panelId} role="dialog" aria-label="Review id" bind:this={panel} style:top="{at.top}px" style:left="{at.left}px">
       <code>{id}</code>
       <button type="button" class="btn" onclick={copy}>{copied ? 'Copied' : 'Copy'}</button>
     </span>
@@ -120,10 +120,6 @@
     width: max-content;
     max-width: min(420px, calc(100vw - 16px));
     padding: 8px 10px;
-    background: var(--s3);
-    border: 1px solid var(--rule);
-    border-radius: 6px;
-    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25);
     font-weight: 400;
   }
   .panel code {
