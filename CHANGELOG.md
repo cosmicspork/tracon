@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.68.0](https://github.com/cosmicspork/tracon/compare/v0.67.0...v0.68.0) (2026-12-02)
+
+
+### Features
+
+* **review:** open a pull request from a fork with submit_review's head_project ([#1269](https://github.com/cosmicspork/tracon/issues/1269)) ([f6f19be](https://github.com/cosmicspork/tracon/commit/f6f19be546d46280d15292d6de75b7d7bb54f339))
+* **spa:** bloom navigation on phones ([#1271](https://github.com/cosmicspork/tracon/issues/1271)) ([9e88936](https://github.com/cosmicspork/tracon/commit/9e8893614c1d5c7169e82b7ad69f9a491cd918bc))
+* **ui:** a tone on rows, shared by the interface and plugins ([#1270](https://github.com/cosmicspork/tracon/issues/1270)) ([4188670](https://github.com/cosmicspork/tracon/commit/41886705f3b0799294827310433446c6ec0d18c1))
+* **ui:** share the chip, meter, header, banner, popover and icon names ([#1273](https://github.com/cosmicspork/tracon/issues/1273)) ([eb9fd03](https://github.com/cosmicspork/tracon/commit/eb9fd0370b7113aa715b360bc3e055ca2fb3306d))
+
+
+### Bug Fixes
+
+* **spa:** stop the queue's global .meter collapsing the usage card ([#1268](https://github.com/cosmicspork/tracon/issues/1268)) ([385daa1](https://github.com/cosmicspork/tracon/commit/385daa1ec60aca38825a0037c8cee3814f41acb7))
+
 ## [0.67.0](https://github.com/cosmicspork/tracon/compare/v0.66.0...v0.67.0) (2026-12-01)
 
 
