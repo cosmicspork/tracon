@@ -22,7 +22,7 @@
 </script>
 
 <!-- After reviews: a batch neither expires nor blocks an agent. -->
-<a class="qrow wait" href="/promotions/{promotion.id}">
+<a class="qrow gutter tone-wait" href="/promotions/{promotion.id}">
   <span class="age">{formatAge(promotion.created_ms, clock.now)}</span>
   <span class="gi" aria-hidden="true">{ICON.memory}</span>
   <span class="body">

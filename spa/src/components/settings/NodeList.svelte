@@ -62,8 +62,8 @@
         {@const mismatch = nodeHarnesses(node).some((h) => h.mismatch)}
         {@const waits = waiting(node.id)}
         <!-- The bar is green only for a node that can take work. -->
-        <div class="node" class:bad={node.state === 'refused'} class:warn={mismatch} class:off class:idle={!readiness.canRun}>
-          <span class="bar"></span>
+        {@const tone = off ? 'dim' : node.state === 'refused' ? 'crit' : mismatch ? 'wait' : readiness.canRun ? 'ok' : 'dim'}
+        <div class="node tone-{tone}" class:quiet={!off && node.state !== 'refused' && !mismatch} class:bad={node.state === 'refused'} class:warn={mismatch} class:off class:idle={!readiness.canRun}>
           <div class="head">
             <span class="nm">
               {node.name || generatedName('node', node.id)}
@@ -106,43 +106,19 @@
     gap: 4px;
   }
   .node {
+    --tone-ground: var(--s2);
     display: grid;
-    grid-template-columns: 3px minmax(0, 1fr);
-    gap: 0 14px;
-    background: var(--s2);
+    grid-template-columns: minmax(0, 1fr);
+    padding-left: 17px;
     border-radius: 4px;
     overflow: hidden;
   }
-  .bar {
-    grid-row: 1 / span 2;
-    align-self: stretch;
-    border-radius: 2px 0 0 2px;
-    background: var(--ok);
-  }
-  .node.bad .bar {
-    background: var(--crit);
-  }
-  .node.bad {
-    background: linear-gradient(90deg, var(--wash-crit), var(--s2) 42%);
-  }
-  .node.warn .bar {
-    background: var(--wait);
-  }
-  .node.warn {
-    background: linear-gradient(90deg, var(--wash-wait), var(--s2) 42%);
-  }
-  /* Cannot take work for a reason that is neither a refusal nor a version:
-     not yet checked, or nothing to run with. Grey, not green. */
-  .node.idle:not(.bad, .warn) .bar {
-    background: var(--dim);
+  /* A node with nothing wrong, or that only cannot take work yet: the bar
+     alone. */
+  .node.quiet {
+    --tone-wash: transparent;
   }
   /* Unreachable: dims, keeps its place, says when it was last seen. */
-  .node.off .bar {
-    background: var(--dim);
-  }
-  .node.off {
-    background: linear-gradient(90deg, var(--wash-dim), var(--s2) 42%);
-  }
   .node.off .nm,
   .node.off .st {
     color: var(--dim);

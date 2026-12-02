@@ -80,7 +80,7 @@
 
 <!-- The row is the transcript's gutter: age | icon | what it is | spend.
      The archive control sits on the same surface, after the link. -->
-<div class="line qrow {tone}" class:stale>
+<div class="line qrow gutter tone-{tone}" class:stale>
   <a class="row" href="/sessions/{session.id}">
     {#if ended}
       <span class="age" title="ended {when}">ran {formatDuration(session.updated_ms - session.created_ms)}</span>
@@ -158,24 +158,24 @@
     font: 14px/20px var(--mono);
     text-align: center;
   }
-  .wait .gi,
-  .wait .ti em {
+  .tone-wait .gi,
+  .tone-wait .ti em {
     color: var(--wait);
   }
-  .run .gi,
-  .run .ti em {
+  .tone-run .gi,
+  .tone-run .ti em {
     color: var(--acc);
   }
-  .ok .gi,
-  .ok .ti em {
+  .tone-ok .gi,
+  .tone-ok .ti em {
     color: var(--ok);
   }
-  .crit .gi,
-  .crit .ti em,
+  .tone-crit .gi,
+  .tone-crit .ti em,
   .fail {
     color: var(--crit);
   }
-  .dim .gi {
+  .tone-dim .gi {
     color: var(--dim);
   }
   .body {
@@ -201,8 +201,8 @@
   }
   /* The owner has not been heard from: the row keeps its place but dims. */
   .line.stale {
-    box-shadow: inset 3px 0 0 var(--dim);
-    background: var(--s1);
+    --tone: var(--dim);
+    --tone-wash: transparent;
   }
   .line.stale .gi,
   .line.stale .ti em {

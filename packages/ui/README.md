@@ -35,11 +35,16 @@ connectTheme()
   `--wash-*` and `--sans` / `--mono`). Dark by default; light follows the system
   unless `:root[data-theme]` says otherwise.
 - `base.css`: the reset and shared primitives (`.btn`, `.lnk`, `.banner`,
-  `.empty`, `.note`, `.segmented`, `.toggle`, `.chip`, `.tag`, `kbd`, ...).
+  `.empty`, `.note`, `.segmented`, `.toggle`, `.chip`, `.tag`, `kbd`, ...), a
+  row's state as a 3px bar plus a wash (`.tone-wait`, `.tone-run`, `.tone-ok`,
+  `.tone-crit`, `.tone-dim`, `.tone-none`; `.tone-flat` for the wash alone), and
+  `.gutter`, the grid rows line up on (`--gutter-lead` | `--gutter-icon` |
+  content | side).
 - `theme`: `applyTheme(theme)`, `connectTheme()` and `THEME_MESSAGE`.
 - `word-diff`, `load`, `segmented`: the framework-free helpers behind the
   components (`wordDiff` / `wordCounts`, `loadPhase`, `segmentedKey`).
-- `svelte` (needs `svelte` ^5): the interface's own `Row`, `SideButton`,
+- `svelte` (needs `svelte` ^5): the interface's own `Row` (with an optional
+  `tone`), `SideButton`,
   `Banner`, `Empty`, `SectionHeader`, `Segmented`, `Toggle`, `LoadGate` and
   `WordDiff`. The interface uses these same files, so a plugin page built with
   them matches it.
@@ -59,7 +64,9 @@ Opened standalone, it changes nothing and the page follows the system setting.
 
 Colour rules: amber (`--wait`) means waiting on the operator and nothing else, red
 (`--crit`) is refusal and failure, and state is a 3px bar plus a wash, never an
-outline.
+outline: `tone` on a `Row`, or a `.tone-*` class (`run` for working, `ok` for
+done, `dim` for held or gone quiet, `none` for a row with no state among rows
+that have one). The wash goes over `--s1` unless the row sets `--tone-ground`.
 
 See docs/guides/plugin-ui.md, "Make your plugin look native", for which
 component to use where, and docs/reference/plugins.md, "Looking native".

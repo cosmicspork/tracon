@@ -133,7 +133,7 @@
       {/snippet}
     </LaneHeader>
     {#each stopped as channel (channel)}
-      <div class="qrow crit stopped">
+      <div class="qrow gutter tone-crit stopped">
         <span class="age"></span>
         <span class="gi" aria-hidden="true">{ICON.failed}</span>
         <span class="body"
@@ -146,14 +146,14 @@
         >
       </div>
     {/each}
-    {#if error}<div class="qrow crit"><span class="age"></span><span class="gi" aria-hidden="true">{ICON.failed}</span><span class="ti">{error}</span></div>{/if}
+    {#if error}<div class="qrow gutter tone-crit"><span class="age"></span><span class="gi" aria-hidden="true">{ICON.failed}</span><span class="ti">{error}</span></div>{/if}
     <div class="rows">
       {#each lanes as lane (laneKey(lane))}
         {@const state = liveness(lane)}
         {@const isOpen = open === laneKey(lane)}
         {@const tone = lane.pending > 0 ? 'wait' : state === 'running' ? 'run' : 'gone'}
         <div class="lane {tone}" class:open={isOpen}>
-          <div class="qrow {tone}">
+          <div class="qrow gutter tone-{tone === 'gone' ? 'none' : tone}">
             <span class="age" title="last call {new Date(lane.last_ms).toLocaleString()}">{formatAge(lane.last_ms, clock.now)}</span>
             <span class="gi" aria-hidden="true">{ICON.subagent}</span>
             <button type="button" class="body" aria-expanded={isOpen} onclick={() => toggle(lane)}>
@@ -219,17 +219,14 @@
     gap: 2px;
   }
   /* Exited: grey, and the name in the quieter ink. */
-  .qrow.gone {
-    box-shadow: inset 3px 0 0 var(--s3);
-  }
-  .qrow.gone > .gi {
+  .qrow.tone-none > .gi {
     color: var(--dim);
   }
-  .qrow.gone .br {
+  .qrow.tone-none .br {
     color: var(--ink2);
   }
-  .qrow.run > .gi,
-  .qrow.wait > .gi {
+  .qrow.tone-run > .gi,
+  .qrow.tone-wait > .gi {
     color: var(--acc);
   }
   .body {

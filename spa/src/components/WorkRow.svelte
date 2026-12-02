@@ -21,6 +21,8 @@
     project?: string | null
   } = $props()
 
+  // ready and published are the accent; published carries the bar alone.
+  const TONE = { ready: 'run', blocked: 'dim', insession: 'wait', published: 'run', closed: 'ok' } as const
   const state = $derived(workState(item))
   const holder = $derived(item.session_id ? store.sessions.get(item.session_id) : undefined)
   const detail = $derived.by(() => {
@@ -47,8 +49,7 @@
   )
 </script>
 
-<a class="row {state}" href={state === 'insession' && item.session_id ? `/sessions/${item.session_id}` : `/tasks/${item.id}`}>
-  <span class="bar"></span>
+<a class="row {state} tone-{TONE[state]}" href={state === 'insession' && item.session_id ? `/sessions/${item.session_id}` : `/tasks/${item.id}`}>
   <span class="mono pri" class:hi={levels.length ? isTopPriority(item.priority, levels) : item.priority >= 5}
     >{levels.length ? priorityLabel(item.priority, levels) : `p${item.priority}`} · {formatAge(item.created_ms, clock.now)}</span
   >
@@ -64,57 +65,30 @@
 <style>
   .row {
     display: grid;
-    grid-template-columns: 3px 118px minmax(0, 1fr) auto;
+    grid-template-columns: 118px minmax(0, 1fr) auto;
     gap: 0 14px;
     align-items: center;
-    background: var(--s1);
     border-radius: 4px;
-    padding: 10px 14px 10px 0;
+    padding: 10px 14px 10px 17px;
     overflow: hidden;
     text-decoration: none;
     color: inherit;
   }
-  .bar {
-    align-self: stretch;
-    border-radius: 2px 0 0 2px;
-    background: var(--acc);
-  }
-  .row.ready {
-    background: linear-gradient(90deg, var(--wash-run), var(--s1) 42%);
-  }
   .row.ready .t em {
     color: var(--acc);
-  }
-  .row.blocked .bar {
-    background: var(--dim);
-  }
-  .row.blocked {
-    background: linear-gradient(90deg, var(--wash-dim), var(--s1) 42%);
   }
   .row.blocked .t em,
   .row.blocked .act {
     color: var(--dim);
   }
-  .row.insession .bar {
-    background: var(--wait);
-  }
-  .row.insession {
-    background: linear-gradient(90deg, var(--wash-wait), var(--s1) 42%);
-  }
   .row.insession .t em {
     color: var(--wait);
   }
-  .row.published .bar {
-    background: var(--acc);
+  .row.published {
+    --tone-wash: transparent;
   }
   .row.published .t em {
     color: var(--acc);
-  }
-  .row.closed .bar {
-    background: var(--ok);
-  }
-  .row.closed {
-    background: linear-gradient(90deg, var(--wash-ok), var(--s1) 42%);
   }
   .row.closed .t em {
     color: var(--ok);
@@ -163,7 +137,7 @@
   }
   @media (max-width: 700px) {
     .row {
-      grid-template-columns: 3px minmax(0, 1fr);
+      grid-template-columns: minmax(0, 1fr);
     }
     .row > .mono,
     .act {
