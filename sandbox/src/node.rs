@@ -923,6 +923,28 @@ async fn read_limited(mut body: RecvStream, limit: usize) -> Result<Vec<u8>, San
 }
 
 /// The body of a successful reply, or the sandbox's error as an error.
+/// An import's answer, given how sending its archive went.
+async fn import_answer(
+    response: ResponseFuture,
+    sent: Result<(), SandboxError>,
+) -> Result<TreeSummary, SandboxError> {
+    let Err(error) = sent else {
+        return json_body(checked(response).await?).await;
+    };
+    match tokio::time::timeout(DROP_GRACE, checked(response)).await {
+        // The sandbox's own refusal (a limit, a path it would not write)
+        // explains a failed send better than the reset it causes.
+        Ok(Err(refused @ SandboxError::Remote { .. })) => Err(refused),
+        // The sandbox answers once it has read the archive's end marker,
+        // which can be before the stream's end; h2 then resets the rest of
+        // the request with NO_ERROR (RFC 9113 8.1) and the last write fails
+        // as an "inactive stream". Success comes only after the end marker,
+        // which is the last thing packed, so the whole archive arrived.
+        Ok(Ok(body)) => json_body(body).await,
+        _ => Err(error),
+    }
+}
+
 async fn checked(response: ResponseFuture) -> Result<RecvStream, SandboxError> {
     let response = response.await?;
     let status = response.status();
@@ -1149,16 +1171,14 @@ impl SandboxConn {
             .send(request(Method::POST, path::IMPORT, Some(args)), false)
             .await?;
         let mut writer = H2Writer::new(stream);
-        let sent = async {
-            tokio::io::copy(&mut tar, &mut writer).await?;
-            writer.shutdown().await
-        }
-        .await;
-        // The sandbox's own refusal explains a failed send better than the
-        // reset it causes.
-        let summary = json_body(checked(response).await?).await?;
-        sent?;
-        Ok(summary)
+        let sent = match tokio::io::copy(&mut tar, &mut writer).await {
+            Ok(_) => writer.shutdown().await.map_err(SandboxError::from),
+            Err(error) => {
+                writer.reset();
+                Err(error.into())
+            }
+        };
+        import_answer(response, sent).await
     }
 
     /// Pack the local directory `local` and unpack it into `dir` inside the
@@ -1229,15 +1249,7 @@ impl SandboxConn {
                 Err(error.into())
             }
         };
-        if let Err(error) = sent {
-            // The sandbox's own refusal (a limit, a path it would not write)
-            // explains a failed send better than the reset it causes.
-            return match tokio::time::timeout(DROP_GRACE, checked(response)).await {
-                Ok(Err(refused @ SandboxError::Remote { .. })) => Err(refused),
-                _ => Err(error),
-            };
-        }
-        json_body(checked(response).await?).await
+        import_answer(response, sent).await
     }
 
     /// The archive of `dir` as the sandbox packs it, for a caller that
