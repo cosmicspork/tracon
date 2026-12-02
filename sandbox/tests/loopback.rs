@@ -374,6 +374,47 @@ async fn the_node_refuses_a_hostile_export_and_the_sandbox_a_hostile_import() {
     assert!(sandbox.finish().await.success());
 }
 
+/// A sandbox answers an import once it has read the archive's end marker,
+/// which can come before the stream's own end. h2 then resets the rest of the
+/// request with NO_ERROR, so the node's last write fails as an "inactive
+/// stream" though the whole archive arrived: the answer stands.
+#[tokio::test]
+async fn an_import_answered_before_its_stream_ended_is_not_a_failure() {
+    let sandbox = start().await;
+    let work = support::scratch();
+    let mut builder = tar::Builder::new(Vec::new());
+    let mut header = tar::Header::new_gnu();
+    header.set_mode(0o644);
+    header.set_size(4);
+    builder
+        .append_data(&mut header, "a.txt", &b"one\n"[..])
+        .unwrap();
+    let archive = builder.into_inner().unwrap();
+    // The archive, then a pause before its end, as a packer that is slow to
+    // close the stream.
+    let slow = tokio_util::io::StreamReader::new(Box::pin(futures_util::stream::unfold(
+        Some(archive),
+        |next| async move {
+            match next {
+                Some(archive) => Some((Ok::<_, std::io::Error>(bytes::Bytes::from(archive)), None)),
+                None => {
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                    None
+                }
+            }
+        },
+    )));
+    let target = work.path().join("import");
+    std::fs::create_dir(&target).unwrap();
+    let summary = sandbox.conn.import_tar(&target, slow, None).await.unwrap();
+    assert_eq!(summary.files, 1);
+    assert_eq!(
+        std::fs::read_to_string(target.join("a.txt")).unwrap(),
+        "one\n"
+    );
+    assert!(sandbox.finish().await.success());
+}
+
 /// What a preparation leaves: a cache whose absolute links name places in
 /// itself (bun's), and a virtualenv whose interpreter is the image's.
 #[tokio::test]
