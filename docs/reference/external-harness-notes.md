@@ -235,6 +235,20 @@ protected branch. A base that requires a pull request is named as a push that
 will be rejected; submit still goes through, since the forge decides, and a
 rejected push is a publication error with the forge's message.
 
+**A pull request can come from a fork.** One `project` was both the push
+remote and the repository the change was opened on, so contributing upstream
+had no path through review: the upstream refused the push, and the fork opened
+the change against itself. `submit_review` takes `head_project` (GitHub only):
+the branch is pushed there, `gh pr create --repo <project> --head
+<owner>:<branch>` opens the change, and the target keeps both. Submit asks
+GitHub for `repos/{head_project}` and refuses unless its `parent` or `source`
+is `project`. Resumption's lookup (`gh pr list --head <branch>`) matches a
+branch name across every fork, so a listed change counts as this
+publication's only when it comes from a fork exactly when the target has one,
+and from the head's owner (`headRepositoryOwner`). A new change's base is read
+from the upstream, not from the fork. A fork cannot carry a `direct` or first
+push. GitLab's `mr create --head` is left for later.
+
 **One session per client, not per channel.** The first cut keyed the
 attachment on the channel alone, so two terminals on one channel shared a
 session: one card queue, one pause, one idle clock, one log. `initialize` now
