@@ -247,6 +247,38 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, summary:focus
   column-gap: 10px;
 }
 
+/* A row's state: a 3px bar in the tone's colour plus a wash over the row's
+   surface (--tone-ground, --s1 unless the row sets it). Amber (wait) only
+   for waiting on the operator; red (crit) only for refusal and failure; run
+   for working, ok for landed, dim for held or gone quiet. A row with no
+   state in a list of toned rows keeps a --s3 bar (tone-none). Each sets
+   --tone and --tone-wash, so a part that carries the row's bar on (a log
+   under it) can read them. */
+.tone-wait { --tone: var(--wait); --tone-wash: var(--wash-wait); }
+.tone-run { --tone: var(--acc); --tone-wash: var(--wash-run); }
+.tone-ok { --tone: var(--ok); --tone-wash: var(--wash-ok); }
+.tone-crit { --tone: var(--crit); --tone-wash: var(--wash-crit); }
+.tone-dim { --tone: var(--dim); --tone-wash: var(--wash-dim); }
+.tone-none { --tone: var(--s3); --tone-wash: transparent; }
+.tone-wait, .tone-run, .tone-ok, .tone-crit, .tone-dim, .tone-none {
+  background: linear-gradient(90deg, var(--tone-wash), transparent 38%), var(--tone-ground, var(--s1));
+  box-shadow: inset 3px 0 0 var(--tone);
+}
+/* The wash alone, flat and with no bar: a line inside a transcript. */
+.tone-flat:is(.tone-wait, .tone-run, .tone-ok, .tone-crit, .tone-dim, .tone-none) {
+  background: var(--tone-wash);
+  box-shadow: none;
+  border-radius: 4px;
+}
+
+/* The gutter rows line up on: lead (an age or a time) | icon | content |
+   side. A list sets the two widths it needs. */
+.gutter {
+  display: grid;
+  grid-template-columns: var(--gutter-lead, 52px) var(--gutter-icon, 22px) minmax(0, 1fr) auto;
+  column-gap: 10px;
+}
+
 .empty {
   background: var(--s1);
   border-radius: 4px;

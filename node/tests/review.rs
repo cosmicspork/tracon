@@ -1304,6 +1304,7 @@ async fn publish_pins_the_reviewed_commit_and_refuses_a_moved_branch() {
     let target = tracon::review::publish::Target {
         provider: "github".into(),
         project: "owner/name".into(),
+        head_project: None,
         base: "main".into(),
         branch: "feat/x".into(),
         worktree: None,

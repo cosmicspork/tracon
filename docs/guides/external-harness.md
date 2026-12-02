@@ -51,6 +51,15 @@ land, a failed one shows there without refusing the submission, and a reviewer, 
 the change — or updates the one named by `change` — with the brokered
 credential, exactly as for a session it started.
 
+To contribute to a repository you cannot push to, push to your fork: pass
+`head_project` (your fork's `owner/name`) with `project` set to the upstream
+repository. Approval pushes the branch to the fork and opens the pull request
+on `project` from `<owner>:<branch>`; the review card and `review_status`
+(`publishes_to`) say both. Submit refuses a `head_project` that is not a fork in
+`project`'s network, and it is fixed by the review's first submit, so a
+resubmission pushes to the same fork branch and updates the same upstream pull
+request. GitHub only for now; GitLab refuses it.
+
 The agent sees those checks itself, not only through a reviewer or your notes:
 every `review_status` answer to it carries `checks` for the review's latest
 commit, with its `head_sha`, a `state` (`running`, `passed`, `failed`,
