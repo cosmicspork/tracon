@@ -29,6 +29,6 @@ describe('pluginCard', () => {
     expect(askedBy(card)).toBe('plugin p')
     expect(
       askedBy(pluginCard('plugin_card', { plugin: 'p', requested_for: { harness: 'external', session: null } })!),
-    ).toBe('plugin p, for external (external)')
+    ).toBe('plugin p, for external')
   })
 })

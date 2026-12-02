@@ -262,24 +262,120 @@ const editCard = approval(
 editCard.approval.title = 'hoja: Edit a project record'
 editCard.approval.lane = null
 
-const at = (id, body, rest) => ({
+const at = (id, body, { api = {}, ...rest }) => ({
   area: 'approvals',
   route: `/approvals/${id}`,
   api: {
     [`GET /api/approvals/${id}`]: body,
     [`POST /api/approvals/${id}/release`]: { status: 204, body: '' },
+    ...api,
   },
   ...rest,
 })
+
+// The queue's rows for the approvals waiting from the same agent through the
+// same plugin: what the stack strip above the head lists.
+const asked = (id, tool, args, ago) => ({
+  id: `perm-${id.slice(-6)}`,
+  session_id: null,
+  node_id: NODE,
+  title: tool,
+  kind: 'approval',
+  raw_input: JSON.stringify({ tool, arguments: args, approval_id: id, lane: 'external' }),
+  options: '[]',
+  state: 'new',
+  created_ms: -ago,
+  expires_ms: 1610000,
+})
+const queue = (waiting) => ({ waiting, reviews: [], promotions: [], running: [], ended: [] })
+const jiraStack = queue([
+  asked('0199f2e1-0a2b-7c3d-8e4f-5a6b7c8d9e00', 'jira-review__update', { key: 'WRK-2207' }, 260000),
+  asked(ID.update, 'jira-review__update', { key: 'WRK-2210' }, 190000),
+  asked('0199f2e1-2a2b-7c3d-8e4f-5a6b7c8d9e02', 'jira-review__comment', { key: 'WRK-2210' }, 120000),
+  asked('0199f2e1-3a2b-7c3d-8e4f-5a6b7c8d9e03', 'jira-review__update', { key: 'WRK-2214' }, 60000),
+])
+
+/** The owner's rendering of a text in its format, as POST …/render answers. */
+const rendered = (req) => {
+  const body = typeof req.body === 'string' ? JSON.parse(req.body) : req.body
+  return { markdown: toMd(String(body?.text ?? '')) }
+}
+
+// The same update with the structured members a plugin can send beside its
+// body (docs/reference/plugins.md, "Previews and formats").
+const updateChanges = structuredClone(update)
+updateChanges.preview = {
+  ...update.preview,
+  changes: [
+    { field: 'summary', kind: 'text', before: summaryBefore, after: summaryAfter, argument: 'summary' },
+    { field: 'description', kind: 'prose', before, after, format: 'jira_wiki', argument: 'description' },
+    { field: 'labels', kind: 'set', before: ['export'], after: ['export', 'reporting'] },
+  ],
+}
+
+const sqlTable = structuredClone(sql)
+sqlTable.preview = {
+  ...sql.preview,
+  table: {
+    columns: ['id', 'vendor_id', 'status', 'voided_reason', 'issued_on', 'total'],
+    rows: [
+      [90211, 418, 'draft', null, '2026-10-03', '1240.00'],
+      [90212, 418, 'draft', null, '2026-10-03', '1240.00'],
+      [90377, 418, 'draft', null, '2026-10-17', '86.50'],
+    ],
+    set: { status: { after: 'void' }, voided_reason: { after: 'duplicate import' } },
+  },
+}
+
+const staleCard = structuredClone(editCard)
+staleCard.arguments.summary =
+  '**Stale** · **external** asks to edit a project record.\n\n> Tightened the summary to one line.'
+staleCard.approval.arguments = JSON.stringify(staleCard.arguments)
+
+/** Open the description's edit, change a line, and hold the edit's preview. */
+async function editDescription(page) {
+  await page.getByRole('button', { name: /edit/ }).nth(1).click()
+  const box = page.getByLabel(/description, as/)
+  await box.fill(after.replace(', with how late it was.', '.'))
+  await page.waitForTimeout(700)
+}
 
 export default [
   at(ID.update, update, {
     id: 'approvals-plugin-jira-update',
     title: 'jira-review update: description rewrite with the plugin diff preview',
+    note: 'The diff read back into one row per field: the summary as a word diff, the description once as prose with its changes marked, the labels as lines. Three others wait from the same agent and plugin, so the stack strip shows above the head.',
+    api: {
+      '/api/queue': jiraStack,
+      [`POST /api/approvals/${ID.update}/render`]: rendered,
+    },
+  }),
+  at(ID.update, update, {
+    id: 'approvals-plugin-jira-editing',
+    title: 'jira-review update: the description edited in place',
+    note: 'The edit opens where the field sits, says what it changed against the agent’s text, and the plugin previews it: Allow waits.',
+    api: {
+      '/api/queue': jiraStack,
+      [`POST /api/approvals/${ID.update}/render`]: rendered,
+      [`POST /api/approvals/${ID.update}/preview`]: () => new Promise(() => {}),
+    },
+    act: editDescription,
+  }),
+  at(ID.update, updateChanges, {
+    id: 'approvals-plugin-jira-changes',
+    title: 'jira-review update: a preview with structured changes',
+    api: { [`POST /api/approvals/${ID.update}/render`]: rendered },
+    sizes: ['desktop'],
   }),
   at(ID.sql, sql, {
     id: 'approvals-plugin-sql-write',
     title: 'sql-review write: statement and rows preview',
+  }),
+  at(ID.sql, sqlTable, {
+    id: 'approvals-plugin-sql-table',
+    title: 'sql-review write: a preview with a structured table',
+    note: 'Each changed column says its value after the statement, and each of its cells shows the change.',
+    sizes: ['desktop'],
   }),
   at(ID.card, card, {
     id: 'approvals-plugin-hoja-card',
@@ -288,5 +384,9 @@ export default [
   at(ID.card, editCard, {
     id: 'approvals-plugin-hoja-edit',
     title: 'hoja card: record edit as a word diff',
+  }),
+  at(ID.card, staleCard, {
+    id: 'approvals-plugin-hoja-stale',
+    title: 'hoja card: a record edit marked stale',
   }),
 ]

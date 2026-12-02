@@ -1439,11 +1439,17 @@ impl Tools {
             Ok(preview) => {
                 // What the operator reads, kept with the approval so its
                 // decided page still shows it (`preview_shown`).
-                let shown = json!({
+                let mut shown = json!({
                     "previewable": preview.previewable,
                     "summary": preview.summary,
                     "body": preview.body,
                 });
+                if let Some(changes) = preview.changes {
+                    shown["changes"] = changes.clone();
+                }
+                if let Some(table) = preview.table {
+                    shown["table"] = table.clone();
+                }
                 keep(preview.token, Some(&shown));
                 // The plugin's own one line titles the card, behind the call
                 // as the node reads it, once it is of the call as asked
@@ -5080,14 +5086,21 @@ fn request_key(name: &str, args: &Value) -> String {
 }
 
 /// What a plugin's `tracon/preview` answered, as the contract allows it.
+#[derive(Debug)]
 struct PluginPreview<'a> {
     previewable: bool,
     summary: &'a str,
     body: &'a str,
     token: Option<&'a str>,
+    /// The fields the call changes, one entry each, when the plugin sent a
+    /// well-formed list (`preview_changes`); the page shows `body` otherwise.
+    changes: Option<&'a Value>,
+    /// The rows a statement changes, as they are now (`preview_table`).
+    table: Option<&'a Value>,
 }
 
-/// `result` read as a preview, or why it is not one.
+/// `result` read as a preview, or why it is not one. A malformed `changes`
+/// or `table` is dropped, not refused: the page shows the `body` instead.
 fn preview_shape(result: &Value) -> Result<PluginPreview<'_>, String> {
     let previewable = result["previewable"]
         .as_bool()
@@ -5105,13 +5118,117 @@ fn preview_shape(result: &Value) -> Result<PluginPreview<'_>, String> {
         Value::String(_) => return Err(format!("token is larger than {PREVIEW_TOKEN_MAX} bytes")),
         _ => return Err("token is neither a string nor null".into()),
     };
+    let changes = result.get("changes").filter(|c| preview_changes(c).is_ok());
+    let table = result.get("table").filter(|t| preview_table(t).is_ok());
+    // The structured members count toward the same bound as the body.
+    let size = body.len()
+        + changes.map_or(0, |c| c.to_string().len())
+        + table.map_or(0, |t| t.to_string().len());
+    if size > PREVIEW_BODY_MAX {
+        return Err(format!(
+            "body, changes and table together are larger than {PREVIEW_BODY_MAX} bytes"
+        ));
+    }
     Ok(PluginPreview {
         previewable,
         summary,
         body,
         // A call it cannot preview has nothing to apply against.
         token: token.filter(|_| previewable),
+        changes,
+        table,
     })
+}
+
+/// Whether a preview's `changes` is a list of fields the call changes, each
+/// `{ field, kind, before, after }` with an optional `format` and `argument`:
+/// `text` and `prose` carry strings (`before` may be null), `set` lists of
+/// strings.
+fn preview_changes(changes: &Value) -> Result<(), String> {
+    let list = changes.as_array().ok_or("changes is not a list")?;
+    for (i, c) in list.iter().enumerate() {
+        let at = |what: &str| format!("changes[{i}]: {what}");
+        let c = c.as_object().ok_or_else(|| at("not an object"))?;
+        match c.get("field") {
+            Some(Value::String(f)) if !f.is_empty() => {}
+            _ => return Err(at("field is not a non-empty string")),
+        }
+        for optional in ["format", "argument"] {
+            if !matches!(
+                c.get(optional),
+                None | Some(Value::Null) | Some(Value::String(_))
+            ) {
+                return Err(at(&format!("{optional} is not a string")));
+            }
+        }
+        let strings = |v: &Value| v.as_array().is_some_and(|a| a.iter().all(Value::is_string));
+        let before = c.get("before").unwrap_or(&Value::Null);
+        let after = c.get("after").unwrap_or(&Value::Null);
+        match c.get("kind").and_then(Value::as_str) {
+            Some("text" | "prose") => {
+                if !(before.is_null() || before.is_string()) || !after.is_string() {
+                    return Err(at("before and after are not text"));
+                }
+            }
+            Some("set") => {
+                if !(before.is_null() || strings(before)) || !strings(after) {
+                    return Err(at("before and after are not lists of strings"));
+                }
+            }
+            _ => return Err(at("kind is not text, prose or set")),
+        }
+    }
+    Ok(())
+}
+
+/// Whether a preview's `table` is the rows a statement changes: `columns`
+/// (names), `rows` (one scalar per column each), and an optional `set` from a
+/// column it names to `{ "after": <scalar> }` or `{ "expression": "<sql>" }`.
+fn preview_table(table: &Value) -> Result<(), String> {
+    let t = table.as_object().ok_or("table is not an object")?;
+    let columns = t
+        .get("columns")
+        .and_then(Value::as_array)
+        .filter(|c| !c.is_empty() && c.iter().all(Value::is_string))
+        .ok_or("table.columns is not a list of names")?;
+    let scalar = |v: &Value| !v.is_array() && !v.is_object();
+    let rows = t
+        .get("rows")
+        .and_then(Value::as_array)
+        .ok_or("table.rows is not a list")?;
+    for (i, row) in rows.iter().enumerate() {
+        let one_per_column = row
+            .as_array()
+            .is_some_and(|r| r.len() == columns.len() && r.iter().all(scalar));
+        if !one_per_column {
+            return Err(format!("table.rows[{i}] is not one value per column"));
+        }
+    }
+    match t.get("set") {
+        None | Some(Value::Null) => {}
+        Some(Value::Object(set)) => {
+            for (column, value) in set {
+                if !columns.iter().any(|c| c.as_str() == Some(column)) {
+                    return Err(format!("table.set names {column}, which is not a column"));
+                }
+                let ok = match value.as_object() {
+                    Some(v) if v.len() == 1 => match (v.get("after"), v.get("expression")) {
+                        (Some(a), None) => scalar(a),
+                        (None, Some(Value::String(_))) => true,
+                        _ => false,
+                    },
+                    _ => false,
+                };
+                if !ok {
+                    return Err(format!(
+                        "table.set.{column} is neither an after nor an expression"
+                    ));
+                }
+            }
+        }
+        Some(_) => return Err("table.set is not an object".into()),
+    }
+    Ok(())
 }
 
 /// What a plugin tool's card says when Allow is held for want of a preview:
@@ -5507,6 +5624,50 @@ pub(super) fn tail(log: &str, max: usize) -> (&str, bool) {
 
 #[cfg(test)]
 mod tests {
+    /// The preview shapes in the contract fixtures: which `changes` and
+    /// `table` the node keeps, which it drops, and which answers it refuses.
+    #[test]
+    fn preview_shapes_match_the_contract_fixtures() {
+        let cases: serde_json::Value = serde_json::from_str(include_str!(
+            "../../tests/fixtures/plugin_contract/preview_shapes.json"
+        ))
+        .unwrap();
+        for case in cases["cases"].as_array().unwrap() {
+            let name = case["name"].as_str().unwrap();
+            let shape = super::preview_shape(&case["answer"]);
+            if let Some(refused) = case["refused"].as_str() {
+                let error = shape
+                    .err()
+                    .unwrap_or_else(|| panic!("{name}: was not refused"));
+                assert!(error.contains(refused), "{name}: {error}");
+                continue;
+            }
+            let shape = shape.unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(
+                shape.changes.is_some(),
+                case["keeps_changes"] == true,
+                "{name}: changes"
+            );
+            assert_eq!(
+                shape.table.is_some(),
+                case["keeps_table"] == true,
+                "{name}: table"
+            );
+        }
+    }
+
+    #[test]
+    fn structured_preview_members_count_toward_the_bound() {
+        let long = "x".repeat(super::PREVIEW_BODY_MAX - 10);
+        let answer = serde_json::json!({
+            "previewable": true, "summary": "s", "body": long,
+            "changes": [{ "field": "summary", "kind": "text", "before": "a", "after": "b" }],
+        });
+        assert!(super::preview_shape(&answer)
+            .unwrap_err()
+            .contains("together"));
+    }
+
     use super::*;
 
     #[test]

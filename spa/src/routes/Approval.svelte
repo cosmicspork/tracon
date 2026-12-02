@@ -1,7 +1,32 @@
 <script lang="ts">
   import { api, ApiError } from '../lib/api'
   import Name from '../components/Name.svelte'
-  import PluginCardContent from '../components/PluginCardContent.svelte'
+  import FieldRows from '../components/approval/FieldRows.svelte'
+  import SqlStatement from '../components/approval/SqlStatement.svelte'
+  import { Banner, SectionHeader, Segmented } from '@tracon/ui/svelte'
+  import { ICON } from '@tracon/ui/icons'
+  import {
+    afterOf,
+    allowSentence,
+    cardNote,
+    cardStale,
+    cellText,
+    changeRows,
+    headTitle,
+    metaParts,
+    nextInStack,
+    parseChanges,
+    parseTable,
+    pluginTarget,
+    prevInStack,
+    readAt,
+    rowCount,
+    sqlVerb,
+    stackOf,
+    viewOptions,
+    withoutStatement,
+  } from '../lib/approval-page'
+  import { surface } from '../lib/surface.svelte'
   import { askedBy, pluginCard } from '../lib/plugin-card'
   import {
     allowGate,
@@ -67,6 +92,14 @@
   let following = $state<'running' | 'ran' | null>(null)
   /** Allow was refused because the card moved: it reloaded with the fresh preview. */
   let staleAllow = $state(false)
+  /** The argument the operator is editing in place on a plugin's page. */
+  let editing = $state<string | null>(null)
+  /** How the changes section reads: marked, as it will read, or as the plugin writes it. */
+  let view = $state<'changes' | 'result' | 'source'>('changes')
+  /** When the page last read the preview it shows. */
+  let readMs = $state<number | null>(null)
+  /** Allow, then next: the approval to open once this one's run has ended. */
+  let thenNext: string | null = null
 
   function load() {
     return api
@@ -78,6 +111,7 @@
         values = formValues(fields, args)
         previewedFor = args
         lentFor = args
+        readMs = Date.now()
         loaded = true
       })
       .catch((e) => {
@@ -108,6 +142,10 @@
     decided = false
     following = null
     staleAllow = false
+    editing = null
+    view = 'changes'
+    readMs = null
+    thenNext = null
     openedFrom = router.previous
     void load()
     // Release on navigating away. The node's sweeper covers a client that
@@ -181,6 +219,106 @@
   const content = $derived(contentResult(result))
   const fallback = $derived(details?.approval.session_id ? `/sessions/${details.approval.session_id}` : '/')
 
+  // ---- a plugin's call, or a card a plugin raised ---------------------------
+
+  /** A plugin's page: its head in words, the changes in place, and no arguments form. */
+  const pluginPage = $derived(!!details && (!!details.plugin || !!card))
+  /** The preview the page shows: the current one while it waits, the one answered once decided. */
+  const shownPreview = $derived.by(() => {
+    if (!details) return null
+    if (pending) return details.preview?.status === 'shown' ? details.preview : null
+    return details.preview_shown ?? null
+  })
+  const previewChanges = $derived(parseChanges(shownPreview?.changes))
+  const previewTable = $derived(parseTable(shownPreview?.table))
+  /** A statement a plugin runs (sql-review): drawn as the statement and the rows it changes. */
+  const statement = $derived(details?.plugin && typeof original.sql === 'string' ? original.sql : null)
+  const target = $derived(pluginTarget(original))
+  /** What the operator may edit in place: what the call does not lock, and is text. */
+  const editable = $derived(
+    new Set(open && !grant ? fields.filter((f) => !f.locked && (f.kind === 'prose' || f.kind === 'text')).map((f) => f.key) : []),
+  )
+  const editedKeys = $derived(new Set((open ? changes : settledChanges).map((c) => c.key)))
+
+  /** A text in the plugin's format as Markdown, as its owner rendered it; null while not yet known. */
+  function markdownOf(text: string): string | null {
+    if (!details || text === '') return text
+    for (const k of details.prose_fields ?? []) {
+      const md = renderedProse(details, k, text)
+      if (md !== null && md !== undefined) return md
+    }
+    return drafts[text] ?? null
+  }
+
+  const built = $derived.by(() => {
+    const missing: string[] = []
+    if (!details || !pluginPage || statement !== null) return { rows: [], against: null, missing }
+    const r = changeRows({
+      changes: previewChanges,
+      body: card ? null : (shownPreview?.body ?? null),
+      card,
+      original,
+      current: shown,
+      editable,
+      prose: details.prose_fields ?? [],
+      format: details.plugin_format ?? null,
+      asked: !card && !shownPreview,
+      md: (t) => {
+        const md = markdownOf(t)
+        if (md === null) missing.push(t)
+        return md
+      },
+    })
+    return { ...r, missing }
+  })
+  /** Fields the section shows: a card's record counts each of its rows. */
+  const named = $derived(built.rows.reduce((n, r) => n + (r.kind === 'kv' ? r.rows.length : r.field !== null ? 1 : 0), 0))
+  const views = $derived(
+    viewOptions(
+      built.rows.map((r) => (r.kind === 'prose' ? (r.format ?? 'markdown') : null)),
+      surface.phone,
+    ),
+  )
+  const hasProse = $derived(built.rows.some((r) => r.kind === 'prose'))
+  const title = $derived(details ? headTitle(details, original, card, previewChanges) : null)
+  const meta = $derived(details ? metaParts(details, card) : [])
+  const sentence = $derived(details ? allowSentence(details, original, card, grant) : [])
+  const note = $derived(card ? cardNote(card) : null)
+  const staleCard = $derived(pending && cardStale(card))
+  /** The others waiting from the same agent through the same plugin. */
+  const stack = $derived(
+    details && pending
+      ? stackOf(store.queue.waiting, {
+          id: details.approval.id,
+          tool: details.approval.tool,
+          args: original,
+          session_id: details.approval.session_id,
+          lane: details.lane ?? details.approval.lane,
+          created_ms: details.approval.created_ms,
+        })
+      : null,
+  )
+  const next = $derived(nextInStack(stack))
+  const prev = $derived(prevInStack(stack))
+  /** The stack's pills, at most five, around this one. */
+  const pills = $derived.by(() => {
+    if (!stack) return []
+    const from = Math.max(0, Math.min(stack.index - 2, stack.items.length - 5))
+    return stack.items.slice(from, from + 5)
+  })
+  /** The fields the edit changed, as the preview banner names them. */
+  const changedNames = $derived(changes.map((c) => c.key).join(' and ') || 'fields')
+
+  /** Enter allows, Shift+Enter allows then opens the next; never while typing. */
+  function onKey(e: KeyboardEvent) {
+    if (e.key !== 'Enter' || !open || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return
+    const t = e.target as HTMLElement | null
+    if (t?.closest('input, textarea, select, button, a, summary, [contenteditable]')) return
+    if (allow.disabled || !can.has('allow_once') || can.has('allow_channel')) return
+    e.preventDefault()
+    void answer('allow_once', e.shiftKey ? next : null)
+  }
+
   /** A page for the preview origin's sandbox: shown as text here, never rendered. */
   const source = $derived(details?.format === 'source')
 
@@ -210,9 +348,10 @@
       ...prose.map((k) => ({ key: k, text: String(shown[k]) })),
       ...sections.flatMap((item) => item.prose.map((p) => ({ key: p.key, text: p.text, item: item.index }))),
     ]
-    return texts
+    const asked = texts
       .filter((t) => renderedProse(details!, t.key, t.text, t.item) === null && drafts[t.text] === undefined)
       .map((t) => t.text)
+    return [...new Set([...asked, ...built.missing])]
   })
 
   // Render the operator's edits through the owning plugin, once they pause.
@@ -248,6 +387,7 @@
           if (r.plugin) details.plugin = r.plugin
           previewedFor = args
           lentFor = args
+          readMs = Date.now()
         })
         .catch((e) => {
           if (current()) previewError = e instanceof Error ? e.message : String(e)
@@ -303,9 +443,17 @@
       }
       if (id !== mine || following === null) return
       following = null
-      leaveAfterVerdict(router, { prefix: '/approvals', id, from: openedFrom, fallback })
+      leave()
       return
     }
+  }
+
+  /** Away after a verdict: to the next in the stack when asked, else back where the page was opened from. */
+  function leave() {
+    const to = thenNext
+    thenNext = null
+    if (to) router.go(`/approvals/${to}`)
+    else leaveAfterVerdict(router, { prefix: '/approvals', id, from: openedFrom, fallback })
   }
 
   function display(v: unknown): string {
@@ -323,8 +471,10 @@
 
   async function answer(
     optionId: 'allow_once' | 'allow_session' | 'allow_repo' | 'allow_channel' | 'reject_once' | 'request_changes',
+    next: string | null = null,
   ) {
     if (!details || !open) return
+    thenNext = next
     busy = true
     error = null
     refused = {}
@@ -349,9 +499,10 @@
         await follow()
         return
       }
-      leaveAfterVerdict(router, { prefix: '/approvals', id, from: openedFrom, fallback })
+      leave()
     } catch (e) {
       decided = false
+      thenNext = null
       if (e instanceof ApiError && e.status === 422 && e.fields?.length) {
         refused = problemsByField(e.fields, [...fields.map((f) => f.key), 'reason', 'notes'])
         error = 'the node refused this answer as sent; nothing was decided'
@@ -372,6 +523,8 @@
   }
 </script>
 
+<svelte:window onkeydown={onKey} />
+
 {#if !loaded}
   <div class="empty">Loading approval…</div>
 {:else if !details && missing}
@@ -383,6 +536,52 @@
   </div>
 {:else}
   {@const a = details.approval}
+  {#if stack}
+    <nav class="stack" aria-label="Waiting from {stack.agent} through {stack.plugin}">
+      {#if surface.phone}
+        <a class="step" href="/approvals/{prev}" aria-label="Previous">‹</a>
+        <span class="where">{stack.index + 1} of {stack.items.length} · {stack.agent} · {stack.plugin}</span>
+        <a class="step" href="/approvals/{next}" aria-label="Next">›</a>
+      {:else}
+        <span class="where">{stack.items.length} from {stack.agent} · {stack.plugin}</span>
+        {#each pills as it (it.id)}
+          <a class="pill" class:on={it.id === a.id} aria-current={it.id === a.id ? 'page' : undefined} href="/approvals/{it.id}"
+            >{it.tool}{it.target ? ` ${it.target}` : ''}</a
+          >
+        {/each}
+        {#if stack.items.length > pills.length}<span class="more">+{stack.items.length - pills.length} more</span>{/if}
+        <span class="steps">
+          <a class="lnk" href="/approvals/{prev}">‹ prev</a>
+          <a class="lnk" href="/approvals/{next}">next ›</a>
+        </span>
+      {/if}
+    </nav>
+  {/if}
+  {#if pluginPage && title}
+    <header class="phead tone-{staleCard ? 'crit' : open ? 'wait' : 'dim'}">
+      <span class="age">{formatAge(a.created_ms, clock.now)}</span>
+      <div class="pmain">
+        <div class="line">
+          <em class="kind">{staleCard ? 'Stale' : 'Approval'}</em>
+          {#if title.subject}<span class="subj">{title.subject}</span>{/if}
+          <h1>{title.text}</h1>
+          <span class="exp"
+            >{pending ? (lapsed ? 'expired · nothing ran' : formatExpiry(a.expires_ms, clock.now)) : a.state.replace('_', ' ')}</span
+          >
+        </div>
+        <div class="meta">
+          {#each meta as m, i (i)}<span>{m}</span>{/each}<span><Name kind="approval" id={a.id} renamable /></span>
+        </div>
+        {#if open}
+          <p class="allow">
+            <span class="gi" aria-hidden="true">{ICON.check_mark}</span>
+            <span>{#each sentence as w, i (i)}{#if w.bold}<b>{w.text}</b>{:else}{w.text}{/if}{/each}</span>
+          </p>
+        {/if}
+        {#if note}<blockquote class="said">{note}</blockquote>{/if}
+      </div>
+    </header>
+  {:else}
   <div class="head" class:done={!open}>
     <span class="bar"></span>
     <span class="mono">{formatAge(a.created_ms, clock.now)}</span>
@@ -424,6 +623,7 @@
       <dd class="m">{row.value}</dd>
     {/each}
   </dl>
+  {/if}
 
   {#if pending && details.claimed_before_ms !== null}
     <div class="banner dim">
@@ -500,267 +700,419 @@
     {/if}
   {/if}
 
-  {#if pending && amendsNothing(details)}
-    <div class="banner crit" role="alert">
-      the memory is gone or no longer live <b>· there is nothing left to amend; Allow will fail, so reject</b>
-    </div>
-  {/if}
-
-  {#if (outdated || lentOutdated) && !blocked}
-    <div class="banner dim" role="status">
-      {#if previewError}
-        your edit could not be previewed <b>· {previewError} · Allow waits for a preview of it</b>
-      {:else if outdated}
-        previewing your edit <b>· Allow waits for it</b>
-      {:else}
-        reading what your edit lends <b>· Allow waits for it</b>
-      {/if}
-    </div>
-  {/if}
-
-  {#if pending && details.preview?.status === 'refused'}
-    <div class="banner crit" role="alert">
-      the plugin refused the preview <b>· {details.preview.error} · {allow.why ? 'you can still reject it or ask for changes' : 'you can still decide'}</b>
-    </div>
-  {:else if pending && details.preview?.status === 'shown'}
-    {@const p = details.preview}
-    <div class="h4">
-      Preview <b>{p.summary}{p.previewable ? '' : ' · not previewable'}{outdated ? ' · of the call before your edit' : ''}</b>
-    </div>
-    <section class="doc preview">
-      <article class="md">{@html render(p.body)}</article>
-    </section>
-  {:else if !pending && details.preview_shown}
-    {@const p = details.preview_shown}
-    {@const allowed = a.state === 'running' || a.state === 'succeeded' || a.state === 'failed' || a.state === 'uncertain'}
-    <div class="h4">
-      {allowed ? 'Preview you approved' : 'Preview you were shown'} <b>{p.summary}{p.previewable ? '' : ' · not previewable'}</b>
-    </div>
-    <section class="doc preview">
-      <article class="md">{@html render(p.body)}</article>
-    </section>
-  {/if}
-
-  {#if replacing}
-    {#if details.stale && details.proposed_body === null}
-      <div class="banner crit" role="alert">
-        the edits no longer apply to the document as it is now <b
-          >· Allow will fail, so ask for changes or reject</b
-        >
-      </div>
-    {:else if details.stale}
-      <div class="banner crit" role="alert">
-        the document changed since the agent read it <b
-          >· this diff is against the document as it is now; Allow will fail as a conflict, so ask for changes
-          or reject</b
-        >
-      </div>
-    {/if}
-    <div class="h4">
-      Changes to the {replacing.subject} <b
-        >{replacing.label}{replacing.format &&
-        replacing.format !== 'markdown'
-          ? ` · ${replacing.format}`
-          : ''} · +{replacing.added} −{replacing.removed}</b
-      >
-    </div>
-    <div class="change">
-      <div class="lines">
-        {#each replacing.hunks as h, i (i)}
-          {#if h.kind === 'skip'}
-            <div class="skip">… {h.count} unchanged {h.count === 1 ? 'line' : 'lines'}</div>
-          {:else}
-            {#each h.lines as l, j (j)}
-              <div class={l.kind}>{l.kind === 'add' ? '+' : l.kind === 'del' ? '−' : ' '} {l.text}</div>
-            {/each}
-          {/if}
-        {/each}
-      </div>
-    </div>
-  {/if}
-
-  {#each prose as key (key)}
-    {@const rendered = raw[key] || source ? null : html(key, String(shown[key]))}
-    <section class="doc">
-      <div class="dochead">
-        <span>{key}</span>
-        {#if source}
-          <span>source · runs only in the preview</span>
+  {#if pluginPage}
+    {#if (outdated || lentOutdated) && !blocked}
+      <Banner tone="info" icon={ICON.ring_or_spinner} role="status">
+        {#if previewError}
+          <strong>Your edit could not be previewed</strong> · {previewError}. Allow waits for a preview of it.
+        {:else if outdated}
+          <strong>Previewing your edit</strong> · {details.plugin?.name ?? 'the plugin'} is checking the changed {changedNames}
+          against {target ?? 'what it names'}. Allow waits for it.
         {:else}
-          <button class="lnk" type="button" onclick={() => (raw[key] = !raw[key])}>
-            {raw[key] ? 'Rendered' : 'Raw source'}
-          </button>
+          <strong>Reading what your edit lends</strong> · Allow waits for it.
         {/if}
-      </div>
-      {#if rendered === null}
-        <pre class="src">{shown[key]}</pre>
-      {:else}
-        <article class="md">{@html rendered}</article>
+      </Banner>
+    {/if}
+    {#if pending && details.preview?.status === 'refused'}
+      <Banner tone="crit" icon={ICON.failed} role="alert">
+        <strong>{details.plugin?.name ?? 'The plugin'} refused the preview</strong> · {details.preview.error}.
+        {allow.why ? 'You can still reject it or ask for changes.' : 'You can still decide.'}
+      </Banner>
+    {/if}
+    {#if staleCard}
+      <Banner tone="crit" icon={ICON.stale_page} role="alert">
+        <strong>Stale</strong> · the record changed after the agent read it, so these changes are against an older
+        copy. Ask for changes to have the agent read it again.
+      </Banner>
+    {/if}
+
+    {#if statement !== null}
+      {@const rows = previewTable?.rows.length ?? rowCount(shownPreview?.body)}
+      <section class="psec">
+        <SectionHeader variant="pill" detail={sqlVerb(statement)} hint={target ? `on ${target}` : ''}>statement</SectionHeader>
+        <div class="block sqlblock">
+          <SqlStatement sql={statement} params={original.params} />
+          <span class="chip solid lockchip" title="Fixed by the call. Ask for changes to have the agent write another."
+            ><span aria-hidden="true">{ICON.repo}</span> {target ?? 'database'} · locked</span
+          >
+        </div>
+        {#if shownPreview}
+          <SectionHeader
+            variant="pill"
+            detail={rows === null ? '' : `${rows} ${rows === 1 ? 'row' : 'rows'}`}
+            hint={readMs !== null ? `as they are at ${readAt(readMs)}` : ''}>rows it changes</SectionHeader
+          >
+          {#if previewTable}
+            <div class="block tablewrap">
+              <table class="rows">
+                <thead>
+                  <tr>
+                    {#each previewTable.columns as c (c)}
+                      <th class:changed={c in previewTable.set}>{c}{#if c in previewTable.set}<small> → {afterOf(previewTable.set[c])}</small>{/if}</th>
+                    {/each}
+                  </tr>
+                </thead>
+                <tbody>
+                  {#each previewTable.rows as r, i (i)}
+                    <tr>
+                      {#each r as cell, j (j)}
+                        {@const set = previewTable.set[previewTable.columns[j]]}
+                        <td class:changed={!!set}>
+                          {#if set}<del>{cellText(cell)}</del> <ins>{afterOf(set)}</ins>{:else}{cellText(cell)}{/if}
+                        </td>
+                      {/each}
+                    </tr>
+                  {/each}
+                </tbody>
+              </table>
+            </div>
+          {:else}
+            <div class="block preview"><article class="md">{@html render(withoutStatement(shownPreview.body))}</article></div>
+          {/if}
+        {/if}
+        <p class="noteline">
+          The statement is locked. To change it, ask for changes and the agent writes another; {details.plugin?.name} previews
+          it again.
+        </p>
+      </section>
+    {:else if built.rows.length}
+      <section class="psec">
+        <SectionHeader
+          variant="pill"
+          detail={named === 0
+            ? ''
+            : `${named} ${named === 1 ? 'field' : 'fields'}${editedKeys.size ? ` · ${editedKeys.size} edited by you` : ''}`}
+          hint={card || !shownPreview
+            ? ''
+            : built.against
+              ? `against ${built.against}`
+              : target && readMs !== null
+                ? `against ${target} as of ${readAt(readMs)}`
+                : ''}
+        >
+          {card
+            ? built.rows.some((r) => r.kind === 'kv') && !note
+              ? 'new record'
+              : 'card'
+            : !shownPreview
+              ? 'request'
+              : named === 0
+                ? 'preview'
+                : 'changes'}
+          {#snippet aside()}
+            {#if hasProse || built.rows.some((r) => r.kind === 'text' || r.kind === 'lines' || r.kind === 'set')}
+              <Segmented compact label="How the changes read" options={views} value={view} onchange={(v) => (view = v)} />
+            {/if}
+          {/snippet}
+        </SectionHeader>
+        <FieldRows
+          rows={built.rows}
+          {view}
+          {editing}
+          edited={editedKeys}
+          disabled={busy || !open}
+          value={(k) => String(values[k] ?? '')}
+          agent={(k) => String(original[k] ?? '')}
+          onedit={(k) => (editing = k)}
+          oninput={(k, text) => set(k, text)}
+          onundo={(k) => set(k, String(original[k] ?? ''))}
+          ondone={() => (editing = null)}
+        />
+        {#each Object.entries(problems) as [k, msgs] (k)}
+          {#each msgs as m, i (i)}<small class="err">{k}: {m}</small>{/each}
+        {/each}
+      </section>
+    {:else if shownPreview}
+      <section class="psec">
+        <SectionHeader variant="pill" detail={shownPreview.previewable ? '' : 'not previewable'}>preview</SectionHeader>
+        <div class="block preview"><article class="md">{@html render(shownPreview.body)}</article></div>
+      </section>
+    {/if}
+
+    <p class="noteline">
+      {#if card}
+        Raised by <a href="/plugins/{card.plugin}">{card.plugin}</a>{card.version ? ` ${card.version}` : ''}. Nothing runs on the
+        node: {card.plugin} reads your answer and acts on it.
+      {:else if details.plugin && statement === null}
+        {#if shownPreview}Shown as <a href="/plugins/{details.plugin.name}">{details.plugin.name}</a> {details.plugin.version} previewed
+          it{:else}<a href="/plugins/{details.plugin.name}">{details.plugin.name}</a> {details.plugin.version} has not previewed this call;
+          these are its arguments as they will be sent{/if}{editable.size
+          ? '. Locked arguments, such as what it acts on, are not editable; ask for changes instead.'
+          : '.'}
       {/if}
-    </section>
-  {/each}
+    </p>
 
-  {#if card}
-    <PluginCardContent blocks={card.content} />
-  {/if}
-
-  {#each sections as item (item.index)}
-    {@const list = details.item_list ?? ''}
-    <section class="doc item">
-      <div class="dochead">
-        <span>{list}[{item.index}] · #{item.index}</span>
-      </div>
-      {#if item.rows.length}
+    <details class="request">
+      <summary>Request as the agent sent it · {a.tool} · {Object.keys(original).join(', ') || 'no arguments'}</summary>
+      {#if details.plugin}
         <dl class="kv">
-          {#each item.rows as row (row.key)}
+          {#each pluginRows(details, lentOutdated) as row (row.key)}
             <dt>{row.key}</dt>
-            <dd class:m={!row.value.includes(' ')}>{row.value}</dd>
+            <dd class="m">{row.value}</dd>
           {/each}
         </dl>
       {/if}
-      {#each item.prose as p (p.key)}
-        {@const at = `${list}[${item.index}].${p.key}`}
-        <div class="dochead sub">
-          <span>{p.key}</span>
+      <pre>{JSON.stringify(original, null, 2)}</pre>
+    </details>
+  {:else}
+    {#if pending && amendsNothing(details)}
+      <div class="banner crit" role="alert">
+        the memory is gone or no longer live <b>· there is nothing left to amend; Allow will fail, so reject</b>
+      </div>
+    {/if}
+
+    {#if (outdated || lentOutdated) && !blocked}
+      <div class="banner dim" role="status">
+        {#if previewError}
+          your edit could not be previewed <b>· {previewError} · Allow waits for a preview of it</b>
+        {:else if outdated}
+          previewing your edit <b>· Allow waits for it</b>
+        {:else}
+          reading what your edit lends <b>· Allow waits for it</b>
+        {/if}
+      </div>
+    {/if}
+
+    {#if pending && details.preview?.status === 'refused'}
+      <div class="banner crit" role="alert">
+        the plugin refused the preview <b>· {details.preview.error} · {allow.why ? 'you can still reject it or ask for changes' : 'you can still decide'}</b>
+      </div>
+    {:else if pending && details.preview?.status === 'shown'}
+      {@const p = details.preview}
+      <div class="h4">
+        Preview <b>{p.summary}{p.previewable ? '' : ' · not previewable'}{outdated ? ' · of the call before your edit' : ''}</b>
+      </div>
+      <section class="doc preview">
+        <article class="md">{@html render(p.body)}</article>
+      </section>
+    {:else if !pending && details.preview_shown}
+      {@const p = details.preview_shown}
+      {@const allowed = a.state === 'running' || a.state === 'succeeded' || a.state === 'failed' || a.state === 'uncertain'}
+      <div class="h4">
+        {allowed ? 'Preview you approved' : 'Preview you were shown'} <b>{p.summary}{p.previewable ? '' : ' · not previewable'}</b>
+      </div>
+      <section class="doc preview">
+        <article class="md">{@html render(p.body)}</article>
+      </section>
+    {/if}
+
+    {#if replacing}
+      {#if details.stale && details.proposed_body === null}
+        <div class="banner crit" role="alert">
+          the edits no longer apply to the document as it is now <b
+            >· Allow will fail, so ask for changes or reject</b
+          >
+        </div>
+      {:else if details.stale}
+        <div class="banner crit" role="alert">
+          the document changed since the agent read it <b
+            >· this diff is against the document as it is now; Allow will fail as a conflict, so ask for changes
+            or reject</b
+          >
+        </div>
+      {/if}
+      <div class="h4">
+        Changes to the {replacing.subject} <b
+          >{replacing.label}{replacing.format &&
+          replacing.format !== 'markdown'
+            ? ` · ${replacing.format}`
+            : ''} · +{replacing.added} −{replacing.removed}</b
+        >
+      </div>
+      <div class="change">
+        <div class="lines">
+          {#each replacing.hunks as h, i (i)}
+            {#if h.kind === 'skip'}
+              <div class="skip">… {h.count} unchanged {h.count === 1 ? 'line' : 'lines'}</div>
+            {:else}
+              {#each h.lines as l, j (j)}
+                <div class={l.kind}>{l.kind === 'add' ? '+' : l.kind === 'del' ? '−' : ' '} {l.text}</div>
+              {/each}
+            {/if}
+          {/each}
+        </div>
+      </div>
+    {/if}
+
+    {#each prose as key (key)}
+      {@const rendered = raw[key] || source ? null : html(key, String(shown[key]))}
+      <section class="doc">
+        <div class="dochead">
+          <span>{key}</span>
           {#if source}
             <span>source · runs only in the preview</span>
           {:else}
-            <button class="lnk" type="button" onclick={() => (raw[at] = !raw[at])}>
-              {raw[at] ? 'Rendered' : 'Raw source'}
+            <button class="lnk" type="button" onclick={() => (raw[key] = !raw[key])}>
+              {raw[key] ? 'Rendered' : 'Raw source'}
             </button>
           {/if}
         </div>
-        {@const rendered = raw[at] || source ? null : html(p.key, p.text, item.index)}
         {#if rendered === null}
-          <pre class="src">{p.text}</pre>
+          <pre class="src">{shown[key]}</pre>
         {:else}
           <article class="md">{@html rendered}</article>
         {/if}
-      {/each}
-    </section>
-  {/each}
+      </section>
+    {/each}
 
-  {#if open && grant}
-    <div class="h4">Request <b>as the agent asked it</b></div>
-    <dl class="kv">
-      {#each asked as key (key)}
-        <dt>{key}</dt>
-        <dd class:m={typeof original[key] !== 'string' || !String(original[key]).includes(' ')}>{display(original[key])}</dd>
-      {/each}
-    </dl>
-  {:else if open && !card}
-    <div class="h4">Arguments <b>edit before allowing if you want to</b></div>
-    <div class="form">
-      {#each fields as f (f.key)}
-        {@const v = values[f.key]}
-        {@const msgs = [...(problems[f.key] ?? []), ...(refused[f.key] ?? [])]}
-        {#if f.key === replacing?.key && !f.locked}
-          <!-- The diff above is how it reads; the text is here to edit, and the diff follows it. -->
-          <div class="field" class:bad={msgs.length > 0}>
-            <details class="fulltext">
-              <summary class="name">Full text · {f.key}</summary>
-              <textarea
-                class="grow"
-                aria-label={f.key}
-                value={String(v ?? '')}
-                use:autogrow={String(v ?? '')}
-                disabled={busy}
-                spellcheck="true"
-                oninput={(e) => set(f.key, e.currentTarget.value)}
-              ></textarea>
-            </details>
-            {#each msgs as m, i (i)}<small class="err">{m}</small>{/each}
-          </div>
-        {:else}
-          <label class="field" class:bad={msgs.length > 0}>
-            <span class="name"
-              >{f.key}{f.required ? '' : ' · optional'}{#if f.locked}<span
-                  class="chip"
-                  title="Fixed by the call. Reject to change it.">locked</span
-                >{/if}</span
-            >
-            {#if f.locked}
-              <code class="locked">{display(original[f.key])}</code>
-            {:else if f.kind === 'prose' || f.kind === 'json'}
-              <textarea
-                class="grow"
-                class:mono={f.kind === 'json'}
-                value={String(v ?? '')}
-                use:autogrow={String(v ?? '')}
-                disabled={busy}
-                spellcheck={f.kind === 'prose'}
-                oninput={(e) => set(f.key, e.currentTarget.value)}
-              ></textarea>
-            {:else if f.kind === 'tags'}
-              <!-- One entry per line: a comma can sit inside a command. -->
-              <textarea
-                class="list mono grow"
-                value={Array.isArray(v) ? v.join('\n') : String(v ?? '')}
-                use:autogrow={Array.isArray(v) ? v.join('\n') : String(v ?? '')}
-                placeholder="one per line"
-                disabled={busy}
-                spellcheck="false"
-                oninput={(e) => set(f.key, e.currentTarget.value.split('\n'))}
-              ></textarea>
-            {:else if f.kind === 'boolean'}
-              <input
-                type="checkbox"
-                checked={v === true}
-                disabled={busy}
-                onchange={(e) => set(f.key, e.currentTarget.checked)}
-              />
-            {:else if f.kind === 'select'}
-              <select value={String(v ?? '')} disabled={busy} onchange={(e) => set(f.key, e.currentTarget.value)}>
-                {#if !f.required}<option value="">—</option>{/if}
-                {#each f.options ?? [] as o (o)}<option value={o}>{o}</option>{/each}
-              </select>
-            {:else}
-              <input
-                value={String(v ?? '')}
-                inputmode={f.kind === 'integer' || f.kind === 'number' ? 'decimal' : undefined}
-                disabled={busy}
-                oninput={(e) => set(f.key, e.currentTarget.value)}
-              />
-            {/if}
-            {#if f.description}<small>{@html codeSpans(f.description)}</small>{/if}
-            {#each msgs as m, i (i)}<small class="err">{m}</small>{/each}
-          </label>
-        {/if}
-      {/each}
-      {#each unnamed as key (key)}
-        <div class="field">
-          <span class="name"
-            >{key}<span class="chip" title="Not in the tool's schema; sent as written"
-              >not in the schema</span
-            ></span
-          >
-          <code class="locked">{display(original[key])}</code>
+
+    {#each sections as item (item.index)}
+      {@const list = details.item_list ?? ''}
+      <section class="doc item">
+        <div class="dochead">
+          <span>{list}[{item.index}] · #{item.index}</span>
         </div>
-      {/each}
-    </div>
-  {/if}
-
-  {#if open ? changes.length : settledChanges.length}
-    <div class="h4">{open ? 'What you changed' : 'What the operator changed'} <b>{open ? 'Allow runs it as edited' : 'it ran as edited'}</b></div>
-    <div class="changes">
-      {#each open ? changes : settledChanges as c (c.key)}
-        <div class="change">
-          <div class="ck">{c.key} · {c.kind}</div>
-          <div class="lines">
-            {#each c.lines as l, i (i)}
-              <div class={l.kind}>{l.kind === 'add' ? '+' : l.kind === 'del' ? '−' : ' '} {l.text}</div>
+        {#if item.rows.length}
+          <dl class="kv">
+            {#each item.rows as row (row.key)}
+              <dt>{row.key}</dt>
+              <dd class:m={!row.value.includes(' ')}>{row.value}</dd>
             {/each}
+          </dl>
+        {/if}
+        {#each item.prose as p (p.key)}
+          {@const at = `${list}[${item.index}].${p.key}`}
+          <div class="dochead sub">
+            <span>{p.key}</span>
+            {#if source}
+              <span>source · runs only in the preview</span>
+            {:else}
+              <button class="lnk" type="button" onclick={() => (raw[at] = !raw[at])}>
+                {raw[at] ? 'Rendered' : 'Raw source'}
+              </button>
+            {/if}
           </div>
-        </div>
-      {/each}
-    </div>
-  {/if}
+          {@const rendered = raw[at] || source ? null : html(p.key, p.text, item.index)}
+          {#if rendered === null}
+            <pre class="src">{p.text}</pre>
+          {:else}
+            <article class="md">{@html rendered}</article>
+          {/if}
+        {/each}
+      </section>
+    {/each}
 
-  {#if !open}
-    <details class="request">
-      <summary>Arguments as the agent sent them</summary>
-      <pre>{JSON.stringify(original, null, 2)}</pre>
-    </details>
+    {#if open && grant}
+      <div class="h4">Request <b>as the agent asked it</b></div>
+      <dl class="kv">
+        {#each asked as key (key)}
+          <dt>{key}</dt>
+          <dd class:m={typeof original[key] !== 'string' || !String(original[key]).includes(' ')}>{display(original[key])}</dd>
+        {/each}
+      </dl>
+    {:else if open && !card}
+      <div class="h4">Arguments <b>edit before allowing if you want to</b></div>
+      <div class="form">
+        {#each fields as f (f.key)}
+          {@const v = values[f.key]}
+          {@const msgs = [...(problems[f.key] ?? []), ...(refused[f.key] ?? [])]}
+          {#if f.key === replacing?.key && !f.locked}
+            <!-- The diff above is how it reads; the text is here to edit, and the diff follows it. -->
+            <div class="field" class:bad={msgs.length > 0}>
+              <details class="fulltext">
+                <summary class="name">Full text · {f.key}</summary>
+                <textarea
+                  class="grow"
+                  aria-label={f.key}
+                  value={String(v ?? '')}
+                  use:autogrow={String(v ?? '')}
+                  disabled={busy}
+                  spellcheck="true"
+                  oninput={(e) => set(f.key, e.currentTarget.value)}
+                ></textarea>
+              </details>
+              {#each msgs as m, i (i)}<small class="err">{m}</small>{/each}
+            </div>
+          {:else}
+            <label class="field" class:bad={msgs.length > 0}>
+              <span class="name"
+                >{f.key}{f.required ? '' : ' · optional'}{#if f.locked}<span
+                    class="chip"
+                    title="Fixed by the call. Reject to change it.">locked</span
+                  >{/if}</span
+              >
+              {#if f.locked}
+                <code class="locked">{display(original[f.key])}</code>
+              {:else if f.kind === 'prose' || f.kind === 'json'}
+                <textarea
+                  class="grow"
+                  class:mono={f.kind === 'json'}
+                  value={String(v ?? '')}
+                  use:autogrow={String(v ?? '')}
+                  disabled={busy}
+                  spellcheck={f.kind === 'prose'}
+                  oninput={(e) => set(f.key, e.currentTarget.value)}
+                ></textarea>
+              {:else if f.kind === 'tags'}
+                <!-- One entry per line: a comma can sit inside a command. -->
+                <textarea
+                  class="list mono grow"
+                  value={Array.isArray(v) ? v.join('\n') : String(v ?? '')}
+                  use:autogrow={Array.isArray(v) ? v.join('\n') : String(v ?? '')}
+                  placeholder="one per line"
+                  disabled={busy}
+                  spellcheck="false"
+                  oninput={(e) => set(f.key, e.currentTarget.value.split('\n'))}
+                ></textarea>
+              {:else if f.kind === 'boolean'}
+                <input
+                  type="checkbox"
+                  checked={v === true}
+                  disabled={busy}
+                  onchange={(e) => set(f.key, e.currentTarget.checked)}
+                />
+              {:else if f.kind === 'select'}
+                <select value={String(v ?? '')} disabled={busy} onchange={(e) => set(f.key, e.currentTarget.value)}>
+                  {#if !f.required}<option value="">—</option>{/if}
+                  {#each f.options ?? [] as o (o)}<option value={o}>{o}</option>{/each}
+                </select>
+              {:else}
+                <input
+                  value={String(v ?? '')}
+                  inputmode={f.kind === 'integer' || f.kind === 'number' ? 'decimal' : undefined}
+                  disabled={busy}
+                  oninput={(e) => set(f.key, e.currentTarget.value)}
+                />
+              {/if}
+              {#if f.description}<small>{@html codeSpans(f.description)}</small>{/if}
+              {#each msgs as m, i (i)}<small class="err">{m}</small>{/each}
+            </label>
+          {/if}
+        {/each}
+        {#each unnamed as key (key)}
+          <div class="field">
+            <span class="name"
+              >{key}<span class="chip" title="Not in the tool's schema; sent as written"
+                >not in the schema</span
+              ></span
+            >
+            <code class="locked">{display(original[key])}</code>
+          </div>
+        {/each}
+      </div>
+    {/if}
+
+    {#if open ? changes.length : settledChanges.length}
+      <div class="h4">{open ? 'What you changed' : 'What the operator changed'} <b>{open ? 'Allow runs it as edited' : 'it ran as edited'}</b></div>
+      <div class="changes">
+        {#each open ? changes : settledChanges as c (c.key)}
+          <div class="change">
+            <div class="ck">{c.key} · {c.kind}</div>
+            <div class="lines">
+              {#each c.lines as l, i (i)}
+                <div class={l.kind}>{l.kind === 'add' ? '+' : l.kind === 'del' ? '−' : ' '} {l.text}</div>
+              {/each}
+            </div>
+          </div>
+        {/each}
+      </div>
+    {/if}
+    {#if !open}
+      <details class="request">
+        <summary>Arguments as the agent sent them</summary>
+        <pre>{JSON.stringify(original, null, 2)}</pre>
+      </details>
+    {/if}
   {/if}
 
   {#if error}
@@ -786,8 +1138,20 @@
               ? 'Allow once'
               : changes.length
                 ? 'Allow with edits'
-                : 'Allow'}
+                : staleCard
+                  ? 'Allow · stale'
+                  : 'Allow'}
+          {#if !can.has('allow_channel') && !surface.phone}<kbd class="outline">Enter</kbd>{/if}
         </button>
+        {#if next && !can.has('allow_channel')}
+          <button
+            class="btn then"
+            disabled={allow.disabled}
+            title="Allow this, then open the next from {stack?.agent} once it has run"
+            onclick={() => answer('allow_once', next)}
+            >Allow, then next{#if !surface.phone}<kbd class="outline">Shift Enter</kbd>{/if}</button
+          >
+        {/if}
       {/if}
       <!-- A host a session asked to reach: how long it stays open. -->
       {#if can.has('allow_session')}
@@ -1158,7 +1522,249 @@
   .decide small.err {
     flex-basis: 100%;
   }
+
+  /* ---- a plugin's page ---- */
+  .stack {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 8px;
+    font: 12px var(--mono);
+    color: var(--dim);
+  }
+  .stack .where {
+    margin-right: 4px;
+  }
+  .stack .pill {
+    padding: 2px 9px;
+    border-radius: 10px;
+    background: var(--s1);
+    color: var(--ink2);
+    text-decoration: none;
+    white-space: nowrap;
+  }
+  .stack .pill:hover {
+    background: var(--s2);
+  }
+  .stack .pill.on {
+    background: var(--wash-wait);
+    color: var(--ink);
+    box-shadow: inset 0 0 0 1px var(--wait);
+  }
+  .stack .steps {
+    margin-left: auto;
+    display: flex;
+    gap: 12px;
+  }
+  .stack .step {
+    font-size: 18px;
+    line-height: 1;
+    padding: 4px 10px;
+    color: var(--ink2);
+    text-decoration: none;
+  }
+  .phead {
+    display: grid;
+    grid-template-columns: 56px minmax(0, 1fr);
+    gap: 0 12px;
+    border-radius: 4px;
+    padding: 12px 16px 12px 14px;
+  }
+  .phead .age {
+    font: 12px var(--mono);
+    color: var(--dim);
+    padding-top: 4px;
+  }
+  .pmain {
+    display: grid;
+    gap: 6px;
+    min-width: 0;
+  }
+  .line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 10px;
+    min-width: 0;
+  }
+  .kind {
+    font-style: normal;
+    color: var(--tone);
+  }
+  .subj {
+    font: 12.5px var(--mono);
+    background: var(--s2);
+    border-radius: 3px;
+    padding: 1px 6px;
+    color: var(--ink);
+  }
+  .phead h1 {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 1.3;
+    flex: 1 1 16ch;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .exp {
+    font: 12px var(--mono);
+    color: var(--dim);
+    margin-left: auto;
+  }
+  .meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 0;
+    font: 12px var(--mono);
+    color: var(--dim);
+  }
+  .meta > span + span::before {
+    content: '·';
+    padding: 0 7px;
+  }
+  .allow {
+    display: flex;
+    gap: 8px;
+    margin: 2px 0 0;
+    font-size: 13.5px;
+    color: var(--ink2);
+    line-height: 1.45;
+  }
+  .allow .gi {
+    font-family: var(--mono);
+    color: var(--tone);
+  }
+  .allow b {
+    color: var(--ink);
+    font-weight: 600;
+  }
+  .said {
+    margin: 2px 0 0;
+    padding-left: 10px;
+    border-left: 2px solid var(--s3);
+    color: var(--ink2);
+    font-style: italic;
+    font-size: 13.5px;
+  }
+  .psec {
+    display: grid;
+    gap: 10px;
+    min-width: 0;
+  }
+  .block {
+    background: var(--s1);
+    border-radius: 6px;
+    padding: 12px 16px;
+    min-width: 0;
+  }
+  .sqlblock {
+    display: grid;
+    gap: 10px;
+  }
+  .lockchip {
+    justify-self: start;
+    font-size: 11.5px;
+  }
+  .tablewrap {
+    overflow-x: auto;
+    padding: 4px 0;
+  }
+  table.rows {
+    border-collapse: collapse;
+    font: 12.5px var(--mono);
+    min-width: 100%;
+  }
+  table.rows th,
+  table.rows td {
+    text-align: left;
+    padding: 6px 16px 6px 0;
+    white-space: nowrap;
+    border-bottom: 1px solid var(--rule);
+  }
+  table.rows th:first-child,
+  table.rows td:first-child {
+    padding-left: 16px;
+  }
+  table.rows tr:last-child td {
+    border-bottom: 0;
+  }
+  table.rows th {
+    font-weight: 400;
+    color: var(--dim);
+  }
+  table.rows th.changed {
+    color: var(--ink);
+  }
+  table.rows th small {
+    color: var(--ok);
+    margin-left: 4px;
+  }
+  table.rows ins {
+    text-decoration: none;
+    background: color-mix(in srgb, var(--ok) 20%, transparent);
+    padding: 0 3px;
+    border-radius: 2px;
+  }
+  table.rows del {
+    color: var(--dim);
+    text-decoration-color: var(--crit);
+  }
+  .noteline {
+    margin: 0;
+    font-size: 12.5px;
+    color: var(--dim);
+  }
+  .decide kbd.outline {
+    margin-left: 8px;
+    color: inherit;
+    border-color: color-mix(in srgb, currentColor 45%, transparent);
+    opacity: 0.85;
+  }
+  .decide .then {
+    box-shadow: inset 0 0 0 1px var(--acc);
+  }
   @media (max-width: 700px) {
+    .phead {
+      grid-template-columns: minmax(0, 1fr);
+      padding: 10px 12px;
+    }
+    .phead .age {
+      display: none;
+    }
+    .exp {
+      margin-left: 0;
+    }
+    .block {
+      padding: 10px 12px;
+    }
+    .stack {
+      justify-content: space-between;
+      flex-wrap: nowrap;
+    }
+    .stack .where {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      margin: 0;
+    }
+    .decide {
+      position: sticky;
+      bottom: var(--tabbar, 0px);
+      z-index: 5;
+      background: var(--bg);
+      padding: 10px 0;
+      gap: 8px;
+    }
+    .decide input {
+      order: -1;
+      flex-basis: 100%;
+      min-width: 0;
+    }
+    .decide .btn {
+      flex: 1 1 auto;
+      padding-inline: 10px;
+    }
     .head {
       grid-template-columns: 3px auto minmax(0, 1fr);
       gap: 0 10px;
