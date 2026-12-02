@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.68.1](https://github.com/cosmicspork/tracon/compare/v0.68.0...v0.68.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* the node image's @tracon/ui files, and an import answered before its stream ended ([#1276](https://github.com/cosmicspork/tracon/issues/1276)) ([fef444e](https://github.com/cosmicspork/tracon/commit/fef444e13507979208216c46c421c7749b50a731))
+
 ## [0.68.0](https://github.com/cosmicspork/tracon/compare/v0.67.0...v0.68.0) (2026-12-02)
 
 
