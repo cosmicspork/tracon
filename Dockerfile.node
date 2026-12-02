@@ -15,7 +15,8 @@ COPY proto/src/names-v1.json /build/proto/src/names-v1.json
 # Fonts, tokens, base styles, the theme module and the Svelte components come
 # from @tracon/ui (packages/ui).
 COPY packages/ui/fonts.css packages/ui/tokens.css packages/ui/base.css packages/ui/index.css packages/ui/theme.ts \
-     packages/ui/load.ts packages/ui/segmented.ts packages/ui/word-diff.ts /build/packages/ui/
+     packages/ui/load.ts packages/ui/segmented.ts packages/ui/word-diff.ts packages/ui/icons.ts \
+     packages/ui/bloom.ts /build/packages/ui/
 COPY packages/ui/fonts /build/packages/ui/fonts
 COPY packages/ui/svelte /build/packages/ui/svelte
 RUN bun run build
