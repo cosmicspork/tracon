@@ -442,6 +442,10 @@ pub fn router(state: AppState) -> Router {
                 )),
         )
         .route("/api/sessions/{id}/compact", post(api::compact))
+        .route(
+            "/api/sessions/{id}/mutes",
+            get(api::session_mutes).post(api::mute_sender),
+        )
         .route("/api/sessions/{id}/saved", get(api::saved_contexts))
         .route("/api/sessions/{id}/saved/{index}", get(api::saved_context))
         .route(

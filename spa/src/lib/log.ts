@@ -459,6 +459,14 @@ export function savedLine(p: Record<string, unknown>): [EventLine['tone'], strin
   return ['sys', [`full conversation saved ${before}`, `with ${what.join(' and ')}`]]
 }
 
+/** Who sent a `session_message`, as the recipient reads it: a session by
+ *  name, or a harness the operator runs by its lane. */
+export function senderName(from: Record<string, unknown>): string {
+  const name = str(from.name)
+  if (str(from.session_id)) return `session ${name || str(from.session_id)}`
+  return name ? `${name}, your own harness` : 'your own harness'
+}
+
 export function eventLine(e: Event): EventLine | null {
   const p = e.payload
   switch (e.kind) {
@@ -467,6 +475,16 @@ export function eventLine(e: Event): EventLine | null {
       const what = files.length === 1 ? 'attached 1 file' : `attached ${files.length} files`
       return line('sys', [what, ...files.map((f) => `${f.path || f.name} (${f.type}, ${sizeText(f.size)})`)])
     }
+    case 'session_message': {
+      // One agent writing to another session: on the sender, where it went;
+      // on the recipient, Log.svelte's own row, which says whose it is.
+      const to = (p.to ?? {}) as Record<string, unknown>
+      const from = (p.from ?? {}) as Record<string, unknown>
+      if (str(p.direction) === 'in') return line('mark', [`message from an agent · ${senderName(from)}`, `“${str(p.text)}”`, 'not from you, and it grants nothing'])
+      return line('sys', [`message to ${str(to.name) || 'a session'}`, `“${str(p.text)}”`])
+    }
+    case 'session_started_by_agent':
+      return line('sys', ['started by an agent', str(p.by)])
     case 'prompt_delivered': {
       const n = Array.isArray(p.message_ids) ? p.message_ids.length : 1
       const what = n === 1 ? 'your queued message reached the agent' : `your ${n} queued messages reached the agent`

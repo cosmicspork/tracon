@@ -611,6 +611,23 @@ calls nest under the `Agent` call, their words stay out of the session's, and th
 asks reach the node exactly as the parent's do. Nothing is allowed because the caller
 is a child.
 
+One agent can also direct whole sessions on its channel with four node tools
+(`mcp::sessions`): `session_start`, `session_status`, `session_message` and
+`session_stop`. The node runs no loop of its own for this. The caller is a session or
+a harness the operator runs, and each tool is a brokered call decided by the policy
+like any other: the shipped bundle asks for starts and stops (a batch of starts is one
+card) and allows reading and messaging. What the policy does not weigh is refused
+before any card: a session an agent started starting more, a start past the caller's
+`agents` limits (sessions running at once, and tokens spent between them while they
+run), and a stop of a session the caller did not start. Who started what is kept in
+`session_starter` on the node that was called, keyed `session:<id>` or `external` (every
+harness on a channel is one caller, since a lane is only a label). A message reaches
+its recipient as a prompt recorded with `origin: "agent"`, opened by text that names the
+sender and says it grants nothing, beside a `session_message` event on both sessions.
+The recipient's operator can mute a sender (`session_mute`), which refuses that sender's
+next message before it is sent. Sessions on another node are reached through the
+create, prompt and stop commands the mesh already forwards.
+
 ### Rules learned against real harnesses
 
 Kept as rules:

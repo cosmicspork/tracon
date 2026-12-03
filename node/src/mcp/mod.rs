@@ -29,6 +29,7 @@ pub mod review;
 pub mod schema;
 pub mod search;
 pub mod services;
+pub mod sessions;
 pub mod setup;
 pub mod show;
 pub mod stash;
@@ -587,6 +588,10 @@ impl Tools {
         operator::NOTIFY,
         fetch::WEB_FETCH,
         search::WEB_SEARCH,
+        // Reading and writing to the channel's other sessions; starting and
+        // stopping them is for a coordinator or a harness the operator runs.
+        sessions::STATUS,
+        sessions::MESSAGE,
         work::WORK_READY,
         work::WORK_DISCOVER,
         work::WORK_LIST,
@@ -620,6 +625,10 @@ impl Tools {
     pub const NOT_EXECUTE: &'static [&'static str] = &[
         review::VERDICT,
         work::WORK_CLOSE,
+        // Starting and stopping sessions directs others' work, which an
+        // ordinary session does not; it reads and writes to them only.
+        sessions::START,
+        sessions::STOP,
         check_run::CHECK_RUN,
         check_run::STATUS,
         check_run::CANCEL,
@@ -764,6 +773,10 @@ impl Tools {
             // Searching asks the one provider the operator configured and
             // reads no page; with none configured it is not offered.
             out.extend(search::definitions(&self.cfg.live().search));
+            // Directing the channel's other sessions: each start and stop is
+            // the operator's by the shipped policy, and an audience narrows
+            // which of the four it is offered.
+            out.extend(sessions::definitions());
             // Showing work reaches the operator and nothing else: it is read
             // from the node's own snapshot and never leaves tracon.
             out.extend(show::definitions());
@@ -2430,6 +2443,9 @@ impl Tools {
         if name == search::WEB_SEARCH {
             return self.web_search(ctx, args, gate).await;
         }
+        if sessions::ALL.contains(&name) {
+            return self.session_tool(ctx, name, args, gate).await;
+        }
         self.upstream_ready(ctx, name).await?;
         self.plugin_ready(ctx, name, args).await?;
         // A workflow the node does not start is refused before the operator
@@ -2731,6 +2747,63 @@ impl Tools {
         }
     }
 
+    /// A session tool (`sessions`): refused first for what is not the
+    /// policy's to weigh (a started session starting more, a limit, a stop
+    /// of someone else's session), then decided by name like any brokered
+    /// call. The shipped policy asks for a start or a stop, one card for a
+    /// batch, and allows reading and messaging.
+    async fn session_tool(
+        &self,
+        ctx: &CallContext,
+        name: &str,
+        args: &Value,
+        gate: &mut audit::Gate,
+    ) -> Result<Value, String> {
+        let access = self
+            .session
+            .get()
+            .ok_or("the session tools are not available on this node")?;
+        access
+            .manager
+            .caller_active(ctx)
+            .map_err(|error| error.to_string())?;
+        if let Some(refusal) = sessions::refusal(access, ctx, name, args) {
+            *gate = audit::Gate::node("session-tools");
+            return Err(refusal);
+        }
+        let decision = self.decide(ctx, name, args);
+        let gated = |verdict| audit::Gate {
+            decision: verdict,
+            decided_by: self.decided_by(&decision),
+            rule: decision.rule_id.clone(),
+            reason: decision.reason.clone(),
+            approval_id: None,
+        };
+        match decision.verdict {
+            Verdict::Deny => {
+                *gate = gated(audit::DENIED);
+                Err(format!(
+                    "{name} is refused{}: {}",
+                    decision
+                        .rule_id
+                        .as_deref()
+                        .map(|r| format!(" ({r})"))
+                        .unwrap_or_default(),
+                    decision.reason.as_deref().unwrap_or("the policy denies it")
+                ))
+            }
+            Verdict::Allow => {
+                *gate = gated(audit::POLICY_ALLOWED);
+                sessions::call(access, ctx, name, args).await
+            }
+            Verdict::Ask => {
+                let result = self.request_approval(ctx, name, args).await;
+                *gate = audit::Gate::asked(&result, "policy", decision.rule_id.clone());
+                result
+            }
+        }
+    }
+
     /// Send one search now, with today's spend as it stands, and record it
     /// where the caller keeps its log.
     async fn search_now(&self, ctx: &CallContext, args: &Value) -> Result<Value, String> {
@@ -2888,6 +2961,13 @@ impl Tools {
                 fetch::run(access, &self.policy, ctx, args, approval).await
             }
             search::WEB_SEARCH => self.search_now(ctx, args).await,
+            sessions::START | sessions::STATUS | sessions::MESSAGE | sessions::STOP => {
+                let access = self
+                    .session
+                    .get()
+                    .ok_or("the session tools are not available on this node")?;
+                sessions::call(access, ctx, name, args).await
+            }
             review::SUBMIT
             | review::STATUS
             | review::SUBMIT_REPORT
@@ -5556,6 +5636,7 @@ fn prose_title(name: &str, args: &Value) -> Option<String> {
         }
     };
     Some(match name {
+        sessions::START => return sessions::start_title(args),
         github::PR_COMMENT | github::ISSUE_COMMENT | github::PR_REPLY => with(
             format!("{name} {}#{}", id("repo"), id("number")),
             first_line("body"),

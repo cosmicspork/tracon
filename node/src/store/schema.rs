@@ -2104,6 +2104,27 @@ const MIGRATIONS: &[&str] = &[
         stopped_ms    INTEGER
     );
     "#,
+    // 104: sessions an agent started with `session_start`
+    // (`crate::mcp::sessions`), by the caller that started them, so its
+    // limits and its stops are read against its own; and the senders a
+    // session's operator muted (`session_message`).
+    r#"
+    CREATE TABLE session_starter (
+        session_id   TEXT PRIMARY KEY,
+        channel      TEXT NOT NULL,
+        caller       TEXT NOT NULL,
+        label        TEXT,
+        started_ms   INTEGER NOT NULL
+    );
+    CREATE INDEX session_starter_caller ON session_starter(channel, caller);
+    CREATE TABLE session_mute (
+        session_id   TEXT NOT NULL,
+        sender       TEXT NOT NULL,
+        label        TEXT,
+        muted_ms     INTEGER NOT NULL,
+        PRIMARY KEY (session_id, sender)
+    );
+    "#,
 ];
 
 /// Migrations that SQL alone cannot express, run right after the numbered

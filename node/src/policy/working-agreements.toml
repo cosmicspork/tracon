@@ -22,7 +22,7 @@
 # refuses a different bundle under the version it already runs, and offers
 # the shipped one only when its version is higher.
 
-version = 33
+version = 34
 
 # --- 1. The harness and Git's internals stay the node's ---------------------
 # The harness's own configuration is the node's to write, not the session's.
@@ -163,6 +163,18 @@ verdict = "allow"
 reason = "A search sends a query to the search provider the operator configured and returns titles, links and snippets; it reads no page and changes nothing, and the operator turned it on."
 kinds = ["tool"]
 matches = ["web_search"]
+
+# Reading how the channel's sessions stand, and writing to one, changes
+# nothing a session may do: a message arrives as another agent's words, never
+# the operator's, and its operator can mute the sender. Starting and stopping
+# sessions (`session_start`, `session_stop`) is named nowhere here, so each
+# is asked: one card for a batch of starts.
+[[rule]]
+id = "session-reads-and-messages"
+verdict = "allow"
+reason = "Reading how a session on the channel stands, or writing to it as another agent, changes nothing it may do; starting or stopping one is still asked."
+kinds = ["tool"]
+matches = ["session_status", "session_message"]
 
 # Writing to the forge or the tracker — a comment, an edited field, a new
 # issue, a pipeline run — is named nowhere here, so every one of them is asked. A comment is

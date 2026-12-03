@@ -214,6 +214,15 @@ pub mod event_kind {
     /// A sub-agent as it stands: started, working, and how it ended, with
     /// its usage. Throttled while it works; every change of status is kept.
     pub const SUBAGENT: &str = "subagent";
+    /// A message between sessions (`session_message`): on the sender,
+    /// `direction: "out"`; on the recipient, `direction: "in"`, beside the
+    /// prompt that carried it. `from` and `to` are each `{session_id, name}`
+    /// (`from.lane` and no `session_id` for a harness the operator runs),
+    /// `sender` the key a mute names, and `text` what was said.
+    pub const SESSION_MESSAGE: &str = "session_message";
+    /// An agent started this session with `session_start`: `by` as it
+    /// reads, and `by_session_id` or `by_lane` for which one.
+    pub const SESSION_STARTED_BY_AGENT: &str = "session_started_by_agent";
     /// A compaction began: the operator asked for one (`trigger`: `manual`,
     /// recorded as its turn is dispatched), or the harness said it started
     /// one (`threshold` or `overflow`, or no `trigger` when the harness does

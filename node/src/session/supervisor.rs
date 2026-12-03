@@ -86,9 +86,12 @@ pub enum Command {
     },
     /// A prompt the node wrote itself (a resume after a sign-in or a reset
     /// limit), taken as the operator's would be but recorded with
-    /// `origin: "node"`, so the transcript never shows it as theirs.
+    /// `origin: "node"`, so the transcript never shows it as theirs; or a
+    /// message from another agent (`session_message`), recorded with
+    /// `origin: "agent"` beside its own `session_message` event.
     NodePrompt {
         text: String,
+        origin: &'static str,
         ack: oneshot::Sender<Result<Prompted, String>>,
     },
     /// The operator asked the harness to compact its conversation: a turn of
@@ -763,10 +766,10 @@ impl Supervisor {
                         Some(Command::Prompt { text, ack }) => {
                             let _ = ack.send(self.on_operator_prompt(text).await);
                         }
-                        Some(Command::NodePrompt { text, ack }) => {
+                        Some(Command::NodePrompt { text, origin, ack }) => {
                             // Sent now, `dispatch` takes the origin; queued, it
                             // must not label whatever prompt comes next.
-                            self.next_prompt_origin = Some("node");
+                            self.next_prompt_origin = Some(origin);
                             let prompted = self.on_operator_prompt(text).await;
                             self.next_prompt_origin = None;
                             let _ = ack.send(prompted);
@@ -2087,11 +2090,12 @@ impl Supervisor {
         // Sent, as far as the operator's box is concerned: the node holds it
         // now, and a draft save still in flight must not bring it back.
         let _ = self.store.set_draft(&self.session_id, None);
-        self.record(
-            ek::PROMPT_QUEUED,
-            Some(queued.id.clone()),
-            json!({ "message_id": queued.id, "text": text }),
-        );
+        // Held for later, it is still not the operator's when it is not.
+        let mut payload = json!({ "message_id": queued.id, "text": text });
+        if let Some(origin) = self.next_prompt_origin {
+            payload["origin"] = json!(origin);
+        }
+        self.record(ek::PROMPT_QUEUED, Some(queued.id.clone()), payload);
         if !busy {
             // Idle with older messages still held: send them all now. If the
             // session cannot take a prompt yet they stay held, and the next

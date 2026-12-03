@@ -180,6 +180,29 @@
     }
   })
 
+  // The senders whose messages this session refuses, read when one has
+  // written to it.
+  let muted = $state(new Set<string>())
+  const messaged = $derived(store.events.some((e) => e.kind === 'session_message' && e.payload.direction === 'in'))
+  $effect(() => {
+    if (!messaged) return
+    const at = id
+    api
+      .sessionMutes(at)
+      .then((r) => {
+        if (at === id) muted = new Set(r.mutes.map((m) => m.sender))
+      })
+      .catch(() => {})
+  })
+  async function mute(sender: string, label: string, on: boolean) {
+    try {
+      const r = await api.muteSender(id, sender, label || null, on)
+      muted = new Set(r.mutes.map((m) => m.sender))
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e)
+    }
+  }
+
   function onDraftInput() {
     // Typing means this box is the operator's now: a late fetch must not
     // overwrite what they are writing.
@@ -795,7 +818,7 @@
       <Log events={eventsOf(store.events, focusedAgent.parent)} openChunks={new Map()} toolProgress={store.toolProgress} toolOutput={store.toolOutput} root={logRoot(session)} />
     {/key}
   {:else}
-    <Log events={store.events} openChunks={store.openChunks} toolProgress={store.toolProgress} toolOutput={store.toolOutput} root={logRoot(session)} onfocus={(sub) => (focus = sub)} />
+    <Log events={store.events} openChunks={store.openChunks} toolProgress={store.toolProgress} toolOutput={store.toolOutput} root={logRoot(session)} onfocus={(sub) => (focus = sub)} onmute={mute} {muted} />
   {/if}
   <!-- Open by default once the session has ended: that is when what it came
        to is the question. -->

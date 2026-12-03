@@ -196,6 +196,7 @@ pub const WAITING: &[&str] = &[
     super::setup::TRY,
     super::github::RUN_WAIT,
     super::gitlab::PIPELINE_WAIT,
+    super::sessions::STATUS,
 ];
 
 /// The waits on the operator a session is held open for when its turn ends,
@@ -261,6 +262,7 @@ mod tests {
             setup::definitions(),
             github::definitions(),
             gitlab::definitions(),
+            sessions::definitions(),
         ]
         .concat();
         for name in WAITING.iter().chain(HELD) {

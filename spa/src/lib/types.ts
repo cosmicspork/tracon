@@ -454,6 +454,14 @@ export type SessionState =
   | 'killed_budget'
   | 'failed'
 
+/** A sender whose `session_message` a session refuses (`/api/sessions/{id}/mutes`). */
+export interface SenderMute {
+  /** `session:<id>`, or `external` for the harnesses the operator runs. */
+  sender: string
+  label: string | null
+  muted_ms: number
+}
+
 export interface Session {
   id: string
   node_id: string

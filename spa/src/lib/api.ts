@@ -98,6 +98,7 @@ import type {
   ReviewerView,
   ForkRequest,
   ForkResult,
+  SenderMute,
 } from './types'
 
 import type { HtmlBundleSelection } from './html-bundle'
@@ -621,6 +622,11 @@ export const api = {
     call<Session>('POST', `/api/sessions/${id}/ask`, attachments.length ? { text, attachments } : { text }),
   /** Compact its conversation with the harness's own compaction; an ended one is reopened for it. */
   compact: (id: string) => call<void>('POST', `/api/sessions/${id}/compact`),
+  /** The senders whose `session_message` this session refuses. */
+  sessionMutes: (id: string) => call<{ mutes: SenderMute[] }>('GET', `/api/sessions/${id}/mutes`),
+  /** Mute a sender of messages to this session, or lift the mute. */
+  muteSender: (id: string, sender: string, label: string | null, muted: boolean) =>
+    call<{ mutes: SenderMute[] }>('POST', `/api/sessions/${id}/mutes`, { sender, label, muted }),
   /** What the session saved before each compaction and restart of its harness, oldest first. */
   savedContexts: (id: string) => call<{ saves: SavedContextManifest[] }>('GET', `/api/sessions/${id}/saved`),
   /** One save: its full-text conversation and the files it holds. */

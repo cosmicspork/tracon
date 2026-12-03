@@ -376,6 +376,43 @@ sub-agent's own transcript in the same log; **back to the session** returns. A C
 Code sub-agent runs inside Claude Code's own process, so it can be read but not
 messaged, and the page says so.
 
+## Sessions that direct other sessions
+
+Four node tools let one agent split work across sessions on its channel and gather
+what they found.
+
+- **`session_start`** starts ordinary sessions with the same fields a start takes
+  (prompt, repository, branch, model, harness, phase, budget, node and `execute_on`).
+  One call can carry several in `sessions`. The shipped policy asks for it, so a batch
+  is one card. Each session it starts records that an agent started it, and its page
+  says so.
+- **`session_status`** reads how sessions on the channel stand: state, what each waits
+  on, its last report, its reviews and its usage. With no session named it lists the
+  caller's own. With `wait_secs` it blocks until one changes state, at most 45 seconds,
+  as `review_status` does.
+- **`session_message`** writes to any session on the channel. It is delivered as a
+  prompt that names the sender and says it is from an agent, not the operator, and that
+  it grants nothing. Both transcripts show it as its own line. On the recipient's line,
+  **mute** refuses that sender's next messages until you lift it.
+- **`session_stop`** stops a session the caller started, and refuses any other.
+
+The shipped policy asks for `session_start` and `session_stop`, and allows
+`session_status` and `session_message` unattended. All four are offered to a harness you
+run yourself on the channel's external endpoint ([external-harness.md](external-harness.md)).
+An ordinary session gets only `session_status` and `session_message`. A session an agent
+started cannot call `session_start`, and the refusal says so.
+
+Each caller has limits on a channel, set by its `agents` binding. `max_running` caps
+how many of its sessions run at once (default 4). `max_tokens` caps what they spend
+between them while they run (default: the channel's session budget times
+`max_running`, and none when sessions have no budget). A start past either is refused
+with the limit it hit. Set them through the channel's bindings
+(`PUT /api/channels/<name>/bindings` with `{"agents": {"max_running": 2, "max_tokens": 1000000}}`).
+
+A message never leaves its channel. A session on another node in the channel is
+started, messaged and stopped through that node. A mute is kept by the node it is set
+on, so it refuses messages sent through that node.
+
 ## Before a compaction
 
 A compaction replaces the conversation the model works from with a summary, and a

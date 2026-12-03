@@ -115,6 +115,11 @@ one release as setting both, with a warning at startup.
 it needs no sandbox or workspace, only the channel, and each search counts toward
 `[spend] infra_usd_per_day` and is logged on the channel's external log
 (`web_searched`). `web_fetch` is not, since it reads through a session's proxy.
+The session tools are offered here: `session_start`, `session_status`,
+`session_message` and `session_stop` ([sessions.md](sessions.md#sessions-that-direct-other-sessions)).
+They let your harness start sessions on the channel, read them, write to them and stop the
+ones it started. Every harness you run on a channel counts as one caller toward the
+channel's `agents` limits, and a session one of them started can be stopped by any of them.
 `work_close` takes the item's id, and refuses one a running session holds.
 `work_list` and `work_show` read the channel's ledger (`worktree` narrows it to
 that repository's project), and `work_update` and `work_delete` change or remove

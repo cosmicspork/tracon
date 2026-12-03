@@ -2483,6 +2483,55 @@ pub async fn compact(State(s): State<AppState>, Path(id): Path<String>) -> ApiRe
 }
 
 #[derive(Deserialize)]
+pub struct MuteBody {
+    /// The sender a `session_message` event names (`sender`).
+    sender: String,
+    #[serde(default)]
+    label: Option<String>,
+    /// False lifts the mute.
+    #[serde(default = "muted_default")]
+    muted: bool,
+}
+
+fn muted_default() -> bool {
+    true
+}
+
+/// The senders muted for a session: a `session_message` from one of them is
+/// refused before it reaches the session.
+pub async fn session_mutes(
+    State(s): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    s.manager
+        .store()
+        .get_session(&id)?
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "no such session"))?;
+    Ok(Json(json!({ "mutes": s.manager.store().mutes(&id)? })))
+}
+
+/// Mute a sender of `session_message` for a session, or lift the mute.
+pub async fn mute_sender(
+    State(s): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<MuteBody>,
+) -> ApiResult<Json<Value>> {
+    let store = s.manager.store();
+    store
+        .get_session(&id)?
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "no such session"))?;
+    let sender = body.sender.trim();
+    if sender.is_empty() {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "name the sender to mute",
+        ));
+    }
+    store.set_mute(&id, sender, body.label.as_deref(), body.muted)?;
+    Ok(Json(json!({ "mutes": store.mutes(&id)? })))
+}
+
+#[derive(Deserialize)]
 pub struct SessionControlBody {
     #[serde(default)]
     reason: Option<String>,
