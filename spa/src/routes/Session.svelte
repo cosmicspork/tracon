@@ -28,6 +28,8 @@
   import { askMode, compactOffered, compactionRunning, composerState, sessionControls } from '../lib/session-actions'
   import { router } from '../lib/router.svelte'
   import { chipLabel, nodeById, unreachableReason } from '../lib/nodes'
+  import { sessionRunsOn, sessionRunsOnDetail, tierName } from '../lib/runtimes'
+  import { ICON } from '../lib/icons'
   import {
     isTerminal,
     type Askable,
@@ -102,6 +104,8 @@
   const waiting = $derived(store.waitingFor(id))
   const busy = $derived(session?.turn_active === 1)
   const owner = $derived(session ? nodeById(store.nodes, session.node_id) : undefined)
+  // Where it executes, beside the node that supervises it; absent until placed.
+  const runsOn = $derived(session ? sessionRunsOn(session, store.nodes) : null)
   const remote = $derived(owner !== undefined && !owner.is_self)
   // A hint, deliberately not a banner state: the session is still running and
   // nothing has been decided for the operator.
@@ -464,6 +468,7 @@
         ? ` · last seen ${formatAge(owner.last_seen_ms, clock.now)}`
         : ''}</span
     >
+    {#if runsOn}<span class="chip" title="where it executes{session.runs_on_tier ? ` · ${tierName(session.runs_on_tier)}` : ''}"><span aria-hidden="true">{ICON.runner}</span> {runsOn}</span>{/if}
     {#if session.harness_id === 'external'}
       <span class="mono" title="The external host and its repository stay outside Tracon's supervision.">brokered external attachment</span>
     {/if}
@@ -766,7 +771,7 @@
        following either link again reopens a panel the operator collapsed. -->
   {#if router.hash === '#authority'}
     {#key router.revision}
-      <SessionAuthorityPanel {id} open copy={syncNote} phase={session.phase} />
+      <SessionAuthorityPanel {id} open copy={syncNote} phase={session.phase} runsOn={sessionRunsOnDetail(session, store.nodes)} />
     {/key}
   {/if}
 

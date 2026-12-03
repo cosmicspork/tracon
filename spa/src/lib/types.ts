@@ -3,6 +3,13 @@
 
 import type { ReviewThread } from './reviewThreads'
 
+/** One runtime a node offers a session. */
+export interface OfferedRuntime {
+  runtime: string
+  tier: string
+  default: boolean
+}
+
 export interface NodeInfo {
   id: string
   name: string
@@ -23,6 +30,9 @@ export interface NodeInfo {
   x25519_pub?: string | null
   /** The node's provider summary, carried in its hello. Absent from older builds. */
   providers?: ProviderInfo[] | null
+  /** The runtimes a start's `execute_on` may name here; `default` is what the node picks for
+   * one that names none. Empty or absent from older builds, which take no `execute_on`. */
+  runtimes?: OfferedRuntime[]
   /**
    * Whether *this client* reached the node over loopback, and so may change
    * what the node is rather than only what it does. Only ever set on the
@@ -376,6 +386,8 @@ export interface TransferImport {
 export interface ForkRequest {
   /** Absent or this node: the fork starts here. */
   destination_node?: string
+  /** One runtime the destination offers; absent lets its placement rules decide. */
+  execute_on?: string
   branch?: string
   note?: string
   documents?: string[]
@@ -443,6 +455,10 @@ export type SessionState =
 export interface Session {
   id: string
   node_id: string
+  /** The runtime that executes it (`podman`, `apple`, `kubernetes`, `digitalocean`) and its
+   * tier (`container`, `microvm`), once placement resolved. Absent before that and on older rows. */
+  runs_on?: string | null
+  runs_on_tier?: string | null
   channel: string
   work_item_id: string | null
   repo_path: string

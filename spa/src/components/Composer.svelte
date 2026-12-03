@@ -40,6 +40,7 @@
   import { defaultRepo, managedFor, projectRepo, repoLabel } from '../lib/repo'
   import { StartRequest } from '../lib/requestId'
   import { router } from '../lib/router.svelte'
+  import { defaultRuntime, isRemote, offeredRuntimes, runsOnLabel, runtimeChoiceText, runtimeVisible, tierName } from '../lib/runtimes'
   import { store } from '../lib/store.svelte'
   import type { ManagedRepo, NodeInfo, PreparationPreview as Preparation, RepoReadiness, WorkView } from '../lib/types'
 
@@ -73,6 +74,8 @@
   let harness = $state('')
   let budget = $state('')
   let nodeId = $state<string | null>(null)
+  // The runtime the start names (`execute_on`); empty lets the node's placement rules decide.
+  let runtime = $state('')
   let busy = $state(false)
   let error = $state<string | null>(null)
   let savedItem = $state<string | null>(null)
@@ -307,14 +310,24 @@
         bad: atCeiling,
       },
     ]
-    if (runnerVisible({ eligible: eligible.length, selectedIsSelf: selectedNode ? selectedNode.is_self : null })) {
+    const nodeShown = runnerVisible({ eligible: eligible.length, selectedIsSelf: selectedNode ? selectedNode.is_self : null })
+    if (nodeShown) {
       out.push({
         key: 'runner',
         label: SEGMENT_LABEL.runner,
-        icon: ICON.runner,
-        value: selectedNode?.name ?? 'no runner',
+        icon: ICON.harness,
+        value: selectedNode?.name ?? 'no node',
         changed: selectedNode !== null && selectedNode.id !== fallbackNode?.id,
         bad: selectedNode === null,
+      })
+    }
+    if (selectedNode && runtimeVisible(selectedNode, nodeShown)) {
+      out.push({
+        key: 'runtime',
+        label: SEGMENT_LABEL.runtime,
+        icon: ICON.runner,
+        value: runtimeChoiceText(selectedNode, runtime),
+        changed: runtime !== '',
       })
     }
     out.push(
@@ -427,7 +440,13 @@
     close()
   }
   function pickRunner(id: string) {
+    // Each node offers its own runtimes: a choice made for another does not carry.
+    if (id !== nodeId) runtime = ''
     nodeId = id
+    close()
+  }
+  function pickRuntime(name: string) {
+    runtime = name
     close()
   }
   function pickModel(value: string) {
@@ -464,6 +483,7 @@
         model: model || undefined,
         budget_tokens: budget === '' ? undefined : Number(budget),
         node_id: selectedNode && !selectedNode.is_self ? selectedNode.id : undefined,
+        execute_on: runtime || undefined,
         harness: harness || undefined,
       }
       const lines = prompt.trim().split('\n')
@@ -703,7 +723,7 @@
           {/each}
           <div class="ft">Remembered from your last start on this node.</div>
         {:else if openKey === 'runner'}
-          <div class="hd">Runs on</div>
+          <div class="hd">Which node supervises it</div>
           {#each store.nodes as n (n.id)}
             {@const reason = nodeBlock(n)}
             <button type="button" class="opt" class:sel={selectedNode?.id === n.id} class:no={reason !== null} disabled={reason !== null} onclick={() => pickRunner(n.id)}>
@@ -713,10 +733,35 @@
                   >{reason ?? `${n.is_self ? 'this node' : 'peer'} · ready · ${nodeHarnesses(n).map((h) => h.id).join(', ')}`}</span
                 ></span
               >
-              <span class="mt">{n.is_self ? 'this node' : 'peer'}</span>
+              <span class="mt">{offeredRuntimes(n).length ? runtimeChoiceText(n, '') : n.is_self ? 'this node' : 'peer'}</span>
             </button>
           {/each}
-          <div class="ft">Changing the runner clears the repository: each node has its own clones.</div>
+          <div class="ft">Changing the node clears the repository: each node has its own clones.</div>
+        {:else if openKey === 'runtime' && selectedNode}
+          {@const fallback = defaultRuntime(selectedNode)}
+          <div class="hd">Where {selectedNode.name} runs this session</div>
+          <p class="note">{selectedNode.name} supervises it: it holds the session, brokers its credentials and gates its calls. This chooses the sandbox the agent works in.</p>
+          <button type="button" class="opt" class:sel={runtime === ''} onclick={() => pickRuntime('')}>
+            <span class="ck">{runtime === '' ? ICON.check_mark : ''}</span>
+            <span
+              ><span class="nm">Let {selectedNode.name} decide</span><span class="sub"
+                >{fallback ? `today that is ${runsOnLabel(fallback.runtime, selectedNode.is_self)}, by its placement rules` : 'by its placement rules'}</span
+              ></span
+            >
+            <span class="mt"></span>
+          </button>
+          {#each offeredRuntimes(selectedNode) as r (r.runtime)}
+            <button type="button" class="opt" class:sel={runtime === r.runtime} onclick={() => pickRuntime(r.runtime)}>
+              <span class="ck">{runtime === r.runtime ? ICON.check_mark : ''}</span>
+              <span
+                ><span class="nm">{runsOnLabel(r.runtime, selectedNode.is_self)}</span><span class="sub"
+                  >{[tierName(r.tier), isRemote(r.runtime) ? 'billed while it runs' : `on ${selectedNode.name} itself`].join(' · ')}</span
+                ></span
+              >
+              <span class="mt">{r.default ? 'default now' : ''}</span>
+            </button>
+          {/each}
+          <div class="ft">A runtime {selectedNode.name} cannot use for this session refuses the start and says why; it never falls back to another.</div>
         {:else if openKey === 'model'}
           <div class="hd">Model</div>
           {#if models.length > 8}
