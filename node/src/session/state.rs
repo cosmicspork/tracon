@@ -152,6 +152,12 @@ pub mod event_kind {
     /// What the node saw a published request do on its forge since it last
     /// looked: CI, draft and ready, reviews, comments, merged or closed.
     pub const FORGE_FOLLOW: &str = "forge_follow";
+    /// The node followed up a failed check on a change the session
+    /// published (`crate::follow::follow_up`): which checks, on which
+    /// commit, the count against the channel's cap, and how the work was
+    /// brought back (`prompted`, `reopened`, `continued`), or why it could
+    /// not be (`refused`), or that the cap was reached (`capped`).
+    pub const CI_FOLLOW_UP: &str = "ci_follow_up";
     /// What a pipeline the session started did since the node last looked:
     /// following it began, a job finished, the pipeline finished, failed or
     /// stopped at a manual job.
@@ -205,6 +211,9 @@ pub mod event_kind {
     /// `first_kept_call` from which the session was kept as it was, and the
     /// `summary` the model now works from).
     pub const CONTEXT_COMPACTED: &str = "context_compacted";
+    /// A sub-agent as it stands: started, working, and how it ended, with
+    /// its usage. Throttled while it works; every change of status is kept.
+    pub const SUBAGENT: &str = "subagent";
     /// A compaction began: the operator asked for one (`trigger`: `manual`,
     /// recorded as its turn is dispatched), or the harness said it started
     /// one (`threshold` or `overflow`, or no `trigger` when the harness does

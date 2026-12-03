@@ -140,6 +140,7 @@ fn spec() -> LaunchSpec {
         harness_home: "/root".into(),
         mcp_servers: Vec::new(),
         tools: Vec::new(),
+        subagents: false,
         env: Vec::new(),
         secret_env: Default::default(),
         system_prompt_file: None,

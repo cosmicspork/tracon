@@ -3671,6 +3671,7 @@ async fn review_detail(s: &AppState, r: &crate::store::ReviewRow) -> ApiResult<s
         "publications": publications,
         "publication": publication,
         "forge_state": forge_state,
+        "follow_up": crate::follow::follow_up_view(s.store(), &s.manager.bindings(&r.channel), r),
         "change_draft": change_draft,
         "shown_work": shown_work,
         "authorship": authorship,
@@ -10927,4 +10928,30 @@ mod reprobe_tests {
         assert!(!touches_providers(&["providersx.y"]));
         assert!(!touches_providers::<&str>(&[]));
     }
+}
+
+#[derive(Deserialize)]
+pub struct FollowUpChange {
+    /// `true` stops the node following up failed checks on this change;
+    /// `false` lets it again.
+    stop: bool,
+}
+
+/// `POST /api/reviews/{id}/follow-up`: stop (or resume) following up the
+/// failed checks of the change this review opened.
+pub async fn review_follow_up(
+    State(s): State<AppState>,
+    Path(id): Path<String>,
+    Json(change): Json<FollowUpChange>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let review = s.store().get_review(&id)?.ok_or(ApiError(
+        StatusCode::NOT_FOUND,
+        format!("no review {id} on this node"),
+    ))?;
+    s.store().stop_follow_up(&review.id, change.stop)?;
+    Ok(Json(crate::follow::follow_up_view(
+        s.store(),
+        &s.manager.bindings(&review.channel),
+        &review,
+    )))
 }

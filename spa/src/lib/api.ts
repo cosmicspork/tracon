@@ -10,6 +10,7 @@ import type {
   ScheduleRun,
   ProviderCatalogue,
   ChangeDraft,
+  FollowUp,
   Askable,
   Continuation,
   SessionExhaustion,
@@ -744,6 +745,7 @@ export const api = {
   releaseReview: (id: string) => call<void>('POST', `/api/reviews/${id}/release`),
   /** Keep watching a peer's review while its page is open; false once no watch is held. */
   watchReview: (id: string) => call<{ watching: boolean }>('POST', `/api/reviews/${id}/watch`),
+  stopFollowUp: (id: string, stop: boolean) => call<FollowUp>('POST', `/api/reviews/${id}/follow-up`, { stop }),
   /** Mark the change a review updates ready for review, or turn it back into a draft. */
   markReviewReady: (id: string, ready: boolean) =>
     call<{ change_draft: ChangeDraft | null }>('POST', `/api/reviews/${id}/ready`, { ready }),

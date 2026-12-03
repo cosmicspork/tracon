@@ -69,6 +69,7 @@ fn spec_env(env: Vec<(String, String)>) -> LaunchSpec {
             "headers": [{ "name": "Authorization", "value": "Bearer tok" }],
         })],
         tools: Vec::new(),
+        subagents: false,
         env,
         system_prompt_file: None,
         resume: None,
@@ -362,6 +363,58 @@ async fn compacting_runs_the_harnesss_own_compaction_and_tells_its_summary() {
         compacted["summary"],
         "The ledger table is written; the view is next."
     );
+}
+
+/// A sub-agent is shown as what it is: its calls under the call that
+/// started it, its words kept out of the session's, and its standing told
+/// as it works and as it ends.
+#[tokio::test]
+async fn a_sub_agents_calls_nest_under_its_agent_call() {
+    state::isolate();
+    let a = ClaudeAdapter::new("2.1.295");
+    let (handle, mut rx) = a.launch(&FakeRunner, spec()).await.unwrap();
+    let r = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        handle.prompt("delegate".into()),
+    )
+    .await
+    .expect("the turn ended")
+    .unwrap();
+    assert_eq!(r.stop_reason, "end_turn");
+    let mut calls = Vec::new();
+    let mut chunks = Vec::new();
+    let mut standing = Vec::new();
+    while let Ok(ev) = rx.try_recv() {
+        match ev {
+            HarnessEvent::ToolCall(c) => calls.push(c),
+            HarnessEvent::MessageChunk { text, .. } => chunks.push(text),
+            HarnessEvent::Other(v) if v["sessionUpdate"] == "subagent" => standing.push(v),
+            _ => {}
+        }
+    }
+    let grep = calls.iter().find(|c| c.title == "Grep").expect("its call");
+    assert_eq!(grep.parent_tool_call_id.as_deref(), Some("toolu_a"));
+    let agent = calls.iter().find(|c| c.title == "Agent").expect("the call");
+    assert_eq!(agent.parent_tool_call_id, None);
+    assert!(chunks.is_empty(), "its words are its own: {chunks:?}");
+
+    let first = &standing[0];
+    assert_eq!(first["subagentId"], "toolu_a");
+    assert_eq!(first["name"], "Find the ledger");
+    assert_eq!(first["agentType"], "Explore");
+    assert_eq!(first["status"], "working");
+    let working = &standing[standing.len() - 2];
+    assert_eq!(working["model"], "claude-haiku-5-5");
+    assert_eq!(working["lastActivity"], "Grep");
+    // One request per message, however many lines carried it.
+    assert_eq!(working["usage"]["requests"], 2);
+    assert_eq!(working["usage"]["inputTokens"], 600);
+    let last = standing.last().unwrap();
+    assert_eq!(last["status"], "done");
+    // The CLI's own totals at the end.
+    assert_eq!(last["usage"]["inputTokens"], 655);
+    assert_eq!(last["usage"]["outputTokens"], 45);
+    assert_eq!(last["usage"]["cachedReadTokens"], 2000);
 }
 
 #[tokio::test]

@@ -360,6 +360,22 @@ discretionary: it is included only as far as the session's context budget allows
 Everything left out is named at the end of the orientation with the call that
 fetches it, so a session can ask for what it did not get.
 
+## Sub-agents
+
+A session can hand pieces of its work to sub-agents. `tracon-agent` always can (its
+`spawn` tool); a Claude Code session can once the node sets `[harness] subagents = true`,
+which adds its `Agent` tool. Each sub-agent spends the session's budget, and every call
+it makes is asked of the node exactly as the session's own are.
+
+The transcript shows one line per sub-agent under the call that started it, at every
+density: its name, type, status, the tool it last called, and what it has spent. Its
+own calls sit under that line. When a session has sub-agents, the session page lists
+them in the **Agents** roster above the log, with the session itself, each one's type,
+model and usage, and what the sub-agents spent between them. Choose a row to read that
+sub-agent's own transcript in the same log; **back to the session** returns. A Claude
+Code sub-agent runs inside Claude Code's own process, so it can be read but not
+messaged, and the page says so.
+
 ## Before a compaction
 
 A compaction replaces the conversation the model works from with a summary, and a
@@ -1037,6 +1053,33 @@ lets you publish it first: the approval then says why (`Approved anyway: waits o
 and that is kept as its verdict's reason. An authority grant never publishes such a
 review unattended while it waits. The list travels with the review to every peer that
 mirrors it, and only the owner changes it.
+
+### After publication: CI follow-ups
+
+By default, a check that fails on a published change is only reported: *CI failed on
+`node` · continue*, and you press Continue. A channel can ask the node to hand the failure
+back itself. In **Settings → Channels**, set *When CI fails on a published change*, or
+bind `follow_up` to `{"ci": true, "max": 2}`. `checks` is optional and limits it to the
+named checks. Once every check has settled on the change's head, if one has failed, that
+head is the revision the node published, and the change is open, the node brings the
+work back. A failure on new commits it did not publish does nothing. The session that
+made the change gets a prompt naming the checks, the commit and the end of the first
+one's log:
+- if it is still running, the prompt is its next turn;
+- if it ended or was suspended, it is reopened in its own conversation with it;
+- if it cannot be reopened, a new session started by `follow_up` carries the work on
+  from its workspace;
+- if none of these works, why is recorded and the change waits on you.
+
+The session resubmits under the same `review_id`, so the review comes back to you as a
+new revision, and nothing reaches the forge until you approve it. Each follow-up is a
+`ci_follow_up` event on the session and its task ("CI failed on `node`, reopened,
+follow-up 1 of 2"). It is made once per head and counted per review, up to `max`. At
+the cap the node stops and the review waits on you, saying so. The review page's
+**after publication** lane shows the published head, each check's state, the count and
+the session doing it, with **Stop following up** for that one change
+(`POST /api/reviews/{id}/follow-up` with `{"stop": true}`). The node still never
+merges, approves, retries a pipeline or comments.
 
 ## Databases a session can start
 

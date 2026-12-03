@@ -3314,6 +3314,13 @@ pub struct Harness {
     /// given channel actually needs.
     #[serde(default)]
     pub tools: Vec<String>,
+    /// Let a Claude Code session hand work to sub-agents: its `Agent` tool
+    /// (`Task` before Claude Code 2.1.63) is added to the default set. Off by
+    /// default, since each sub-agent spends the session's budget in a
+    /// conversation of its own. A `tools` list that names `Agent` or `Task`
+    /// enables it too. `tracon-agent` sub-agents are always on.
+    #[serde(default)]
+    pub subagents: bool,
     /// Exact version this node runs. Checked twice: the harness's own
     /// `--version` in the runner, and what it reports at session start. Empty
     /// means the version this node pins — never "whatever the image happens
@@ -3930,6 +3937,7 @@ impl Default for Config {
                 // runs against is bounded by the boundary and by policy, both
                 // of which hold whatever the harness offers.
                 tools: Vec::new(),
+                subagents: false,
                 experimental: Vec::new(),
             },
             boundary: Boundary {

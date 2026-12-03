@@ -29,6 +29,7 @@ pub mod device;
 pub mod evidence;
 pub mod exhaustion;
 pub mod external;
+pub mod follow_up;
 pub mod holdings;
 pub mod infra;
 pub mod limits;

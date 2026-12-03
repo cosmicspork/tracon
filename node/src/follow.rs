@@ -18,7 +18,11 @@
 //! A request is followed until it is merged or closed. Following only reads
 //! the forge: it never merges, approves, retries or comments. Polling only — webhooks
 //! would need the node reachable from the forge — and only for reviews a
-//! session submitted, since the events hang on that session.
+//! session submitted, since the events hang on that session. It starts
+//! nothing on its own, with one exception a channel opts into
+//! (`follow_up.ci`): a failed check on the revision the node published is
+//! handed back to the session that made it ([`follow_up`]), whose fix comes
+//! back as a new revision for the operator to approve.
 //!
 //! A pipeline an agent started (`pipeline_run`, `job_play`, `deploy`,
 //! `pipeline_retry`) is followed on the same tick, for whoever started it:
@@ -74,6 +78,10 @@ pub struct Snapshot {
     /// snapshot from before it was read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub head_sha: Option<String>,
+    /// Each check's id on the forge where it has one (a GitHub Actions job's
+    /// check run), for reading the end of its log when it failed.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub check_ids: BTreeMap<String, u64>,
     /// Whether the change conflicts with its base: `None` while the forge
     /// has not worked it out yet (GitHub computes it in the background).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -104,6 +112,7 @@ impl Snapshot {
         };
         let head = status["head_sha"].as_str().filter(|sha| !sha.is_empty());
         let (mut checks, mut stale_checks) = (BTreeMap::new(), BTreeMap::new());
+        let mut check_ids = BTreeMap::new();
         for run in status["checks"]["runs"].as_array().into_iter().flatten() {
             let Some(name) = run["name"].as_str() else {
                 continue;
@@ -118,7 +127,12 @@ impl Snapshot {
             let ran_on = run["head_sha"].as_str().filter(|sha| !sha.is_empty());
             let into = match (ran_on, head) {
                 (Some(ran), Some(head)) if ran != head => &mut stale_checks,
-                _ => &mut checks,
+                _ => {
+                    if let Some(id) = run["id"].as_u64() {
+                        check_ids.insert(name.to_string(), id);
+                    }
+                    &mut checks
+                }
             };
             into.insert(name.to_string(), verdict.to_string());
         }
@@ -155,6 +169,7 @@ impl Snapshot {
             commented_ms: submitted(None).max(at(&status["last_comment_at"])),
             changes_requested_ms: submitted(Some("CHANGES_REQUESTED")),
             head_sha: head.map(str::to_string),
+            check_ids,
             conflicts,
             checks_sha: head.map(str::to_string),
             stale_checks,
@@ -196,6 +211,7 @@ impl Snapshot {
                 .and_then(crate::session::exhaustion::rfc3339_ms),
             changes_requested_ms: None,
             head_sha: head.map(str::to_string),
+            check_ids: BTreeMap::new(),
             conflicts: status["has_conflicts"].as_bool(),
             checks_sha: head.map(str::to_string),
             stale_checks,
@@ -308,9 +324,41 @@ pub fn forge_state(
                 "head_sha": snapshot["head_sha"],
                 "conflicts": snapshot["conflicts"],
                 "paused_until_ms": paused,
+                // The revision the node published, and each check's state
+                // on the head it last saw: the review's after-publication
+                // lane.
+                "published_sha": payload["published_sha"],
+                "checks": snapshot["checks"],
             })
         })
     }))
+}
+
+/// Following up failed checks on `review`'s change, for its review page:
+/// whether the channel does (`on`, `max`), how many were made, the session
+/// the last went to, and whether the cap was reached or the operator
+/// stopped it.
+pub fn follow_up_view(
+    store: &crate::store::Store,
+    bindings: &Value,
+    review: &crate::store::ReviewRow,
+) -> Value {
+    let policy = FollowUpPolicy::of(bindings);
+    let row = store
+        .follow_up(&review.id)
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    json!({
+        "on": policy.ci,
+        "max": policy.max,
+        "count": row.count,
+        "session_id": row.session_id,
+        "last_sha": row.last_sha,
+        "last_ms": row.last_ms,
+        "capped_ms": row.capped_ms,
+        "stopped_ms": row.stopped_ms,
+    })
 }
 
 /// Forge hosts whose rate limit paused following, each with when it may be
@@ -499,6 +547,7 @@ pub async fn tick(tools: &Tools) -> Vec<Followed> {
             mono_ms: 0,
         });
         settle_item(manager, &session_id, &publication, &now).await;
+        follow_up(tools, manager, &review, &publication, &session_id, &now).await;
         if !said.is_empty() {
             notify(store, manager.cfg(), &review, &said).await;
             followed.push(Followed {
@@ -509,6 +558,289 @@ pub async fn tick(tools: &Tools) -> Vec<Followed> {
         }
     }
     followed
+}
+
+/// What a channel's `follow_up` binding asks of a failed check on a change
+/// it published.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FollowUpPolicy {
+    /// Off by default: `follow_up.ci = true` turns it on.
+    pub ci: bool,
+    /// The most follow-ups for one change (`follow_up.max`, default 2).
+    pub max: i64,
+    /// Only these checks (`follow_up.checks`); empty: any check that fails.
+    pub checks: Vec<String>,
+}
+
+impl FollowUpPolicy {
+    pub const DEFAULT_MAX: i64 = 2;
+
+    pub fn of(bindings: &Value) -> Self {
+        let b = &bindings["follow_up"];
+        Self {
+            ci: b["ci"] == true,
+            max: b["max"].as_i64().unwrap_or(Self::DEFAULT_MAX).max(0),
+            checks: b["checks"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|c| c.as_str().map(str::to_string))
+                .collect(),
+        }
+    }
+}
+
+/// The checks that failed on the change's current head, when that head is
+/// the revision the node published, the change is open and nothing else is
+/// still running: what a follow-up would hand back. Empty otherwise.
+pub fn failed_on_published(now: &Snapshot, published_sha: &str, only: &[String]) -> Vec<String> {
+    if now.state != "open" || now.head_sha.as_deref() != Some(published_sha) {
+        return Vec::new();
+    }
+    if now
+        .checks_sha
+        .as_deref()
+        .is_some_and(|sha| sha != published_sha)
+    {
+        return Vec::new();
+    }
+    if now.checks.values().any(|v| v == "pending") {
+        return Vec::new();
+    }
+    now.checks
+        .iter()
+        .filter(|(name, verdict)| {
+            verdict.as_str() == "failed" && (only.is_empty() || only.contains(name))
+        })
+        .map(|(name, _)| name.clone())
+        .collect()
+}
+
+/// How much of the end of a failed check's log a follow-up carries.
+const LOG_TAIL_KIB: u64 = 4;
+
+/// The end of a failed check's log, where the forge keeps one the node can
+/// read (a GitHub Actions job); `None` otherwise.
+async fn log_tail(tools: &Tools, publication: &PublicationRow, id: Option<u64>) -> Option<String> {
+    let id = id?;
+    if publication.provider != "github" {
+        return None;
+    }
+    let ctx = CallContext::external(None, &publication.channel, &publication.node_id);
+    let args = json!({ "repo": publication.project, "job_id": id, "kib": LOG_TAIL_KIB });
+    let read = github::call(
+        &tools.broker,
+        &tools.http,
+        &ctx,
+        github::RUN_LOGS,
+        &args,
+        None,
+    );
+    match tokio::time::timeout(Duration::from_secs(20), read).await {
+        Ok(Ok(v)) => v["log"].as_str().map(str::to_string),
+        _ => None,
+    }
+}
+
+/// The prompt a follow-up hands the session: which checks failed, on which
+/// commit of which change, the end of the first one's log, and what to do.
+pub fn follow_up_prompt(
+    review_id: &str,
+    url: Option<&str>,
+    sha: &str,
+    failed: &[String],
+    log: Option<&str>,
+    n: i64,
+    max: i64,
+) -> String {
+    let names = failed
+        .iter()
+        .map(|name| format!("`{name}`"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let short = &sha[..sha.len().min(12)];
+    let mut text = format!(
+        "CI failed on {names} at {short}, the revision of review {review_id} the operator \
+         approved and the node published{}. This is follow-up {n} of {max} the channel allows.\n\n",
+        url.map(|u| format!(" ({u})")).unwrap_or_default(),
+    );
+    if let Some(log) = log.map(str::trim).filter(|l| !l.is_empty()) {
+        text.push_str(&format!(
+            "The end of the `{}` log:\n\n```\n{log}\n```\n\n",
+            failed[0]
+        ));
+    }
+    text.push_str(&format!(
+        "Read the failure (pr_status or mr_status, then run_logs or job_trace), fix it on this \
+         branch, and resubmit with submit_review and review_id {review_id}. Nothing reaches the \
+         forge until the operator approves the new revision. Do not merge, approve, retry the \
+         pipeline or comment on the change."
+    ));
+    text
+}
+
+/// A failed check on the revision the node published, on a channel that
+/// asks for it (`FollowUpPolicy`): hand the failure back to the session
+/// that made the change, once per head, up to the channel's cap. A live
+/// session is prompted; one that ended or was suspended is reopened in its
+/// own conversation; one that cannot be is carried on in a new session on
+/// its workspace; failing that, why is recorded and the change waits on the
+/// operator. The node still never merges, approves, retries or comments:
+/// what the session makes comes back as a new revision to review.
+pub async fn follow_up(
+    tools: &Tools,
+    manager: &crate::session::Manager,
+    review: &crate::store::ReviewRow,
+    publication: &PublicationRow,
+    session_id: &str,
+    now: &Snapshot,
+) {
+    let store = manager.store();
+    let policy = FollowUpPolicy::of(&manager.bindings(&review.channel));
+    if !policy.ci {
+        return;
+    }
+    let published = publication
+        .pushed_sha
+        .as_deref()
+        .unwrap_or(&publication.head_sha)
+        .to_string();
+    let failed = failed_on_published(now, &published, &policy.checks);
+    if failed.is_empty() {
+        return;
+    }
+    let row = store
+        .follow_up(&review.id)
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    if row.stopped_ms.is_some() || row.last_sha.as_deref() == Some(published.as_str()) {
+        return;
+    }
+    let item = store
+        .get_session(session_id)
+        .ok()
+        .flatten()
+        .and_then(|s| s.work_item_id);
+    let record = |session: &str, payload: Value| {
+        manager.record_new_event(NewEvent {
+            session_id: session.to_string(),
+            work_item_id: item.clone(),
+            kind: ek::CI_FOLLOW_UP.into(),
+            ref_id: Some(review.id.clone()),
+            payload,
+            at_ms: now_ms(),
+            mono_ms: 0,
+        });
+    };
+    if row.count >= policy.max {
+        if store.cap_follow_up(&review.id).unwrap_or(false) {
+            record(
+                session_id,
+                json!({
+                    "outcome": "capped", "review_id": review.id, "checks": failed,
+                    "sha": published, "count": row.count, "max": policy.max,
+                    "reason": format!(
+                        "{} follow-up{} made, the most this channel allows; the change waits on the operator",
+                        row.count, if row.count == 1 { "" } else { "s" }
+                    ),
+                }),
+            );
+        }
+        return;
+    }
+    if !store
+        .count_follow_up(&review.id, &published, session_id)
+        .unwrap_or(false)
+    {
+        return;
+    }
+    let n = row.count + 1;
+    let log = log_tail(tools, publication, now.check_ids.get(&failed[0]).copied()).await;
+    let text = follow_up_prompt(
+        &review.id,
+        publication.result.as_deref(),
+        &published,
+        &failed,
+        log.as_deref(),
+        n,
+        policy.max,
+    );
+    let base = json!({
+        "review_id": review.id, "checks": failed, "sha": published,
+        "count": n, "max": policy.max, "url": publication.result,
+    });
+    let with = |mut payload: Value, extra: Value| {
+        if let (Some(p), Some(e)) = (payload.as_object_mut(), extra.as_object()) {
+            p.extend(e.clone());
+        }
+        payload
+    };
+    match bring_back(manager, session_id, text).await {
+        Ok((outcome, to)) => {
+            if to != session_id {
+                let _ = store.set_follow_up_session(&review.id, &to);
+            }
+            let payload = with(base, json!({ "outcome": outcome, "session_id": to }));
+            record(session_id, payload.clone());
+            if to != session_id {
+                record(&to, payload);
+            }
+        }
+        Err(reason) => {
+            record(
+                session_id,
+                with(base, json!({ "outcome": "refused", "reason": reason })),
+            );
+        }
+    }
+}
+
+/// Hand `text` back to the session that made the change: `(how, session)`,
+/// or why it could not be.
+async fn bring_back(
+    manager: &crate::session::Manager,
+    session_id: &str,
+    text: String,
+) -> Result<(&'static str, String), String> {
+    use crate::session::state::SessionState;
+    let row = manager
+        .store()
+        .get_session(session_id)
+        .ok()
+        .flatten()
+        .ok_or("its session is gone")?;
+    let state = SessionState::from_stored(&row.state);
+    if !state.is_terminal() && state != SessionState::Suspended {
+        return manager
+            .node_prompt(session_id, text)
+            .await
+            .map(|_| ("prompted", session_id.to_string()))
+            .map_err(|e| format!("it could not be prompted: {e}"));
+    }
+    let reopened = manager
+        .ask(session_id, crate::session::Ask::Message(text.clone()))
+        .await;
+    let why = match reopened {
+        Ok(row) => return Ok(("reopened", row.id)),
+        Err(e) => e.to_string(),
+    };
+    let carried = crate::continuation::carry_on(
+        manager,
+        crate::continuation::CarryOn {
+            session_id: session_id.to_string(),
+            approach: Some(text),
+            started_by: crate::session::StartedBy::FollowUp,
+            ..Default::default()
+        },
+    )
+    .await;
+    match carried {
+        Ok(row) => Ok(("continued", row.id)),
+        Err(e) => Err(format!(
+            "it could not be reopened ({why}), nor carried on in a new session ({e})"
+        )),
+    }
 }
 
 /// Opened publications grouped by the request they opened (forge, project
@@ -1023,6 +1355,49 @@ pub async fn run(tools: Arc<Tools>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_follow_up_is_for_a_failure_on_the_published_head_once_nothing_runs() {
+        let mut now = snap("open", false, &[("node", "failed"), ("spa", "passed")], 0);
+        now.head_sha = Some("abc".into());
+        now.checks_sha = Some("abc".into());
+        assert_eq!(failed_on_published(&now, "abc", &[]), ["node"]);
+        assert!(
+            failed_on_published(&now, "def", &[]).is_empty(),
+            "another commit"
+        );
+        assert!(failed_on_published(&now, "abc", &["spa".into()]).is_empty());
+        let mut running = now.clone();
+        running.checks.insert("e2e".into(), "pending".into());
+        assert!(failed_on_published(&running, "abc", &[]).is_empty());
+        let mut closed = now.clone();
+        closed.state = "closed".into();
+        assert!(failed_on_published(&closed, "abc", &[]).is_empty());
+
+        let policy = FollowUpPolicy::of(&json!({}));
+        assert!(!policy.ci, "off by default");
+        assert_eq!(policy.max, 2);
+        let policy = FollowUpPolicy::of(&json!({ "follow_up": { "ci": true, "max": 3 } }));
+        assert!(policy.ci);
+        assert_eq!(policy.max, 3);
+
+        let text = follow_up_prompt(
+            "r1",
+            Some("https://github.test/o/r/pull/7"),
+            "abcdef0123456789",
+            &["node".into()],
+            Some("error[E0308]: mismatched types"),
+            1,
+            2,
+        );
+        assert!(
+            text.contains("CI failed on `node` at abcdef012345"),
+            "{text}"
+        );
+        assert!(text.contains("follow-up 1 of 2"), "{text}");
+        assert!(text.contains("error[E0308]"), "{text}");
+        assert!(text.contains("review_id r1"), "{text}");
+    }
 
     fn snap(state: &str, draft: bool, checks: &[(&str, &str)], comments: u64) -> Snapshot {
         Snapshot {

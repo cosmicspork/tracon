@@ -1205,6 +1205,35 @@ export default [
     ),
   }),
 
+  state('approved-ci-follow-up', 'Published, CI failed, the node following it up', {
+    note: 'The after-publication lane: the published head, each check on it, follow-up 1 of 2 with the session doing it, and Stop following up.',
+    since: '#1285',
+    detail: raw(
+      details({
+        review: { state: 'approved', publish_result: 'https://github.com/example-org/orbit/pull/418' },
+        publication: { readiness: READY, latest: publication({ outcome: 'published', url: 'https://github.com/example-org/orbit/pull/418', remedy: '', recoverable: false }) },
+        forge_state: {
+          state: 'open',
+          draft: false,
+          head_sha: '8c4be91d2f6a',
+          published_sha: '8c4be91d2f6a',
+          conflicts: false,
+          checks: { node: 'failed', spa: 'passed', lint: 'passed' },
+        },
+        follow_up: {
+          on: true,
+          max: 2,
+          count: 1,
+          session_id: '0b9c4d2e-6f1a-4c8b-9e2d-5a7f3c1b8e60',
+          last_sha: '8c4be91d2f6a',
+          last_ms: -600000,
+          capped_ms: null,
+          stopped_ms: null,
+        },
+      }),
+    ),
+  }),
+
   state('approved-unfollowed', 'Approved and published, the forge not read yet', {
     note: 'The header links "PR #418" with no state until following it has looked once.',
     since: '#671',

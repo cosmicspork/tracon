@@ -154,6 +154,24 @@ pub trait Hooks: Send + Sync {
     /// A subagent's model request: counted like the parent's, but it says
     /// nothing of how full the parent's context is.
     fn child_usage(&self, _usage: &Usage, _request_id: Option<&str>) {}
+    /// A subagent as it now stands: told as it starts, after each of its
+    /// calls and model requests, and as it ends.
+    fn subagent(&self, _subagent: &Subagent) {}
+}
+
+/// A subagent as the operator is shown it.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Subagent {
+    /// The parent's call that spawned it, which also names it.
+    pub id: String,
+    pub name: String,
+    pub model: String,
+    /// `working`, then `done`, `failed` or `stopped`.
+    pub status: &'static str,
+    /// The tool it last called, if any.
+    pub last_activity: Option<String>,
+    pub usage: Usage,
+    pub requests: u32,
 }
 
 /// A subagent's hooks: what it does reaches the parent's, its calls named
@@ -162,11 +180,22 @@ struct ChildHooks<'a> {
     parent: &'a dyn Hooks,
     call: &'a str,
     label: String,
+    state: std::sync::Mutex<Subagent>,
 }
 
 impl ChildHooks<'_> {
     fn id(&self, id: &str) -> String {
         format!("{}/{id}", self.call)
+    }
+
+    /// Changes the subagent's standing and tells the parent.
+    fn report(&self, change: impl FnOnce(&mut Subagent)) {
+        let now = {
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            change(&mut state);
+            state.clone()
+        };
+        self.parent.subagent(&now);
     }
 }
 
@@ -174,7 +203,8 @@ impl ChildHooks<'_> {
 impl Hooks for ChildHooks<'_> {
     fn tool_call(&self, id: &str, name: &str, input: &Value) {
         self.parent
-            .child_tool_call(self.call, &self.label, &self.id(id), name, input)
+            .child_tool_call(self.call, &self.label, &self.id(id), name, input);
+        self.report(|s| s.last_activity = Some(name.to_string()));
     }
     async fn permit(&self, id: &str, name: &str, input: &Value) -> Permit {
         self.parent
@@ -188,7 +218,13 @@ impl Hooks for ChildHooks<'_> {
         self.parent.tool_progress(&self.id(id), tail)
     }
     fn usage(&self, usage: &Usage, request_id: Option<&str>, _context_used: u64) {
-        self.parent.child_usage(usage, request_id)
+        self.parent.child_usage(usage, request_id);
+        self.report(|s| {
+            s.usage.input += usage.input;
+            s.usage.output += usage.output;
+            s.usage.cache_read += usage.cache_read;
+            s.requests += 1;
+        });
     }
     fn retrying(&self, attempt: u32, wait: Duration, error: &WireError) {
         self.parent.retrying(attempt, wait, error)
@@ -765,11 +801,24 @@ impl Agent<'_> {
         let mut conv = Conversation::new(format!("{}\n\n{system}", subagent::CHILD_ORIENTATION));
         conv.cache_key = cache_key.map(|k| format!("{k}/{call}"));
         conv.push(Role::User, vec![Block::Text(task.to_string())]);
+        let label = subagent::label(task);
         let hooks = ChildHooks {
             parent: self.hooks,
             call,
-            label: subagent::label(task),
+            label: label.clone(),
+            state: std::sync::Mutex::new(Subagent {
+                id: call.to_string(),
+                name: label,
+                model: input["model"]
+                    .as_str()
+                    .filter(|m| !m.is_empty())
+                    .unwrap_or(&spawner.model)
+                    .to_string(),
+                status: "working",
+                ..Subagent::default()
+            }),
         };
+        hooks.report(|_| {});
         let cancel = self.cancel.child_token();
         let child = Agent {
             client: other.as_ref().unwrap_or(self.client),
@@ -807,6 +856,14 @@ impl Agent<'_> {
             }
             Err(e) => Output::error(format!("the subagent failed: {e}")),
         };
+        let status = if cancel.is_cancelled() {
+            "stopped"
+        } else if out.is_error {
+            "failed"
+        } else {
+            "done"
+        };
+        hooks.report(|s| s.status = status);
         (out, totals)
     }
 

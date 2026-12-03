@@ -995,4 +995,20 @@ async fn a_subagents_calls_reach_the_node_under_its_spawn() {
     let child: Vec<_> = usage.iter().filter(|u| u["used"].is_null()).collect();
     assert_eq!(child.len(), 2);
     assert_eq!(child[0]["request"]["requestId"], "req-c2");
+    // The sub-agent as it stands: working from its spawn, its last call and
+    // its requests counted, and done when it returns.
+    let standing: Vec<_> = updates(&seen, "subagent")
+        .into_iter()
+        .map(|u| u["update"].clone())
+        .collect();
+    let first = &standing[0];
+    assert_eq!(first["subagentId"], "c1");
+    assert_eq!(first["parentToolCallId"], "c1");
+    assert_eq!(first["name"], "list the files");
+    assert_eq!(first["status"], "working");
+    assert!(standing.iter().any(|s| s["lastActivity"] == "glob"));
+    let last = standing.last().unwrap();
+    assert_eq!(last["status"], "done");
+    assert_eq!(last["usage"]["requests"], 2);
+    assert_eq!(last["lastActivity"], "glob");
 }

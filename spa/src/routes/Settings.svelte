@@ -421,6 +421,20 @@
       savedChannel = channel.name
     })
   }
+  // How many times the node hands a failed check on a published change back
+  // to its session; 0 is off (`follow_up` on the channel).
+  function followUpsOf(bindings: Record<string, unknown> | null | undefined): number {
+    const f = (bindings?.follow_up ?? null) as { ci?: boolean; max?: number } | null
+    return f?.ci === true ? (typeof f.max === 'number' ? f.max : 2) : 0
+  }
+  function bindFollowUp(channel: string, max: number) {
+    return act('binding', async () => {
+      await api.createChannel(channel)
+      await api.putChannelBindings(channel, { follow_up: max > 0 ? { ci: true, max } : null })
+      await store.refetch()
+      savedChannel = channel
+    })
+  }
   function bindModel(channel: string, phase: 'plan' | 'execute' | 'review', model: string) {
     return act('binding', async () => {
       // A standalone node lists channels it has no row for; the create is
@@ -934,6 +948,21 @@
                 </label>
               {/each}
               {#if !review.model}<small class="note">no review model chosen</small>{/if}
+            </div>
+            <div class="exh">
+              <label>
+                <span>When CI fails on a published change</span>
+                <select
+                  value={String(followUpsOf(c.bindings))}
+                  disabled={busy !== ''}
+                  onchange={(e) => bindFollowUp(c.name, Number(e.currentTarget.value))}
+                >
+                  <option value="0">tell me · I continue it</option>
+                  <option value="1">hand it back to its session · once</option>
+                  <option value="2">hand it back to its session · up to 2 times</option>
+                  <option value="3">hand it back to its session · up to 3 times</option>
+                </select>
+              </label>
             </div>
             <div class="exh">
               <label>

@@ -41,6 +41,9 @@ const TURN_IDLE: Duration = Duration::from_secs(20 * 60);
 /// The backstop for a turn that is busy but never ends.
 const TURN_MAX: Duration = Duration::from_secs(4 * 60 * 60);
 const CANCEL_TIMEOUT: Duration = Duration::from_secs(5);
+/// A working sub-agent is recorded at most this often; a change of status
+/// always is.
+const SUBAGENT_EVERY: Duration = Duration::from_secs(5);
 const PAUSE_QUIESCE_TIMEOUT: Duration = Duration::from_secs(30);
 const WATCHDOG_FAILURE_LIMIT: u8 = 3;
 /// Relaunches of a harness whose process died, per piece of work the operator
@@ -280,6 +283,9 @@ pub struct Supervisor {
     /// The compaction now running was saved already, so the harness's own
     /// signals for it do not save it again.
     compaction_saved: bool,
+    /// Each sub-agent's last recorded status and when, so a busy one is
+    /// recorded every few seconds rather than on every message.
+    subagents: HashMap<String, (String, Instant)>,
 }
 
 /// Persist an event and publish it on the stream, as a supervisor records
@@ -454,6 +460,7 @@ impl Supervisor {
             series: Default::default(),
             saver: None,
             compaction_saved: false,
+            subagents: HashMap::new(),
             self_tx,
             runner,
             container,
@@ -1607,6 +1614,8 @@ impl Supervisor {
                         self.compaction_saved = true;
                         self.save_context_meanwhile(v["trigger"].as_str().map(str::to_string));
                     }
+                } else if v["sessionUpdate"] == "subagent" {
+                    self.on_subagent(&v);
                 } else if v["sessionUpdate"] == "context_compacted" {
                     // A compaction that said nothing as it began is saved
                     // as it ends: its harness's record still holds what it
@@ -1643,6 +1652,45 @@ impl Supervisor {
             }
         }
         false
+    }
+
+    /// A harness's word on one of its sub-agents, recorded as the node
+    /// says it: whenever its status changes, and otherwise at most every
+    /// [`SUBAGENT_EVERY`].
+    fn on_subagent(&mut self, v: &serde_json::Value) {
+        let Some(id) = v["subagentId"].as_str() else {
+            return;
+        };
+        let status = v["status"].as_str().unwrap_or("working");
+        let now = Instant::now();
+        if let Some((last, at)) = self.subagents.get(id) {
+            if last == status && now.duration_since(*at) < SUBAGENT_EVERY {
+                return;
+            }
+        }
+        self.subagents
+            .insert(id.to_string(), (status.to_string(), now));
+        let u = &v["usage"];
+        self.record(
+            ek::SUBAGENT,
+            None,
+            json!({
+                "id": id,
+                "name": v["name"],
+                "agent_type": v["agentType"],
+                "model": v["model"],
+                "parent_tool_call_id": v["parentToolCallId"],
+                "status": status,
+                "last_activity": v["lastActivity"],
+                "usage": {
+                    "input_tokens": u["inputTokens"],
+                    "output_tokens": u["outputTokens"],
+                    "cached_read_tokens": u["cachedReadTokens"],
+                    "requests": u["requests"],
+                    "cost_usd": u["costUsd"],
+                },
+            }),
+        );
     }
 
     fn flush_chunks(&mut self) {

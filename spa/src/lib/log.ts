@@ -14,6 +14,7 @@ import { exhaustionNote } from './exhaustion'
 import { formatBytes } from './data'
 import { formatDuration, formatTokens } from './format'
 import { toolName } from './nodetools'
+import { subagentOf, type Subagent } from './subagents'
 import type { Event, SessionExhaustion } from './types'
 
 export interface ToolEntry {
@@ -29,6 +30,8 @@ export interface ToolEntry {
   /// A subagent's own log, when this call spawned one: its calls, its asks
   /// and their answers, grouped as the session's are.
   children?: LogEntry[]
+  /// The sub-agent this call started, as it last stood.
+  subagent?: Subagent
 }
 
 /// A record that says only that the policy let a call through. One the
@@ -42,8 +45,9 @@ function quietAllow(e: Event): boolean {
 
 /// Kinds the log renders nothing for; they must not end a run either. A
 /// `tool_decided` record is the session's audit of a call the log already
-/// shows; the audit panel reads it.
-export const SILENT = new Set(['usage', 'plan', 'tool_decided'])
+/// shows; the audit panel reads it. A `subagent` record is shown on the call
+/// that started it.
+export const SILENT = new Set(['usage', 'plan', 'tool_decided', 'subagent'])
 
 export interface LogEntry {
   kind: 'leaf' | 'tools'
@@ -90,11 +94,25 @@ export function groupLog(
   // A subagent's events, kept apart so they neither join nor break the
   // parent's runs, and grouped under the call that spawned it.
   const under = new Map<string, Event[]>()
+  // Each sub-agent as it last stood, by the call that started it: shown on
+  // that call, never as lines of their own.
+  const standing = new Map<string, Subagent>()
+  // Each sub-agent call's id, and the call that started its sub-agent.
+  const childOf = new Map<string, string>()
   const ended = endedCompactions(events)
 
   for (const e of events) {
     if (ended.has(e)) continue
-    const parent = parentOf(e)
+    if (e.kind === 'subagent') {
+      const key = String(e.payload.parent_tool_call_id ?? e.payload.id)
+      const s = subagentOf(e, standing.get(key)?.started_ms)
+      if (s) standing.set(s.parent, s)
+      continue
+    }
+    // A result names no parent; Claude Code's sub-agent calls have ids of
+    // their own, so their results are known by the call they answer.
+    const parent = parentOf(e) ?? (e.kind === 'tool_result' && e.ref_id ? childOf.get(e.ref_id) : undefined)
+    if (parent && e.kind === 'tool_call' && e.ref_id) childOf.set(e.ref_id, parent)
     if (parent && parent !== within) {
       under.set(parent, [...(under.get(parent) ?? []), e])
       continue
@@ -136,6 +154,10 @@ export function groupLog(
     // Everything else is a leaf and ends any run of tool calls, so the next
     // tool call starts a new group at its true position.
     out.push({ kind: 'leaf', event: e })
+  }
+  for (const [parent, s] of standing) {
+    const entry = calls.get(parent)
+    if (entry) entry.subagent = s
   }
   for (const [parent, children] of under) {
     const entry = calls.get(parent)
@@ -653,6 +675,16 @@ export function eventLine(e: Event): EventLine | null {
         str(p.reason),
         suspended ? 'left suspended' : 'left as it ended',
       ])
+    }
+    case 'ci_follow_up': {
+      // "CI failed on `node`, reopened, follow-up 1 of 2"
+      const checks = Array.isArray(p.checks) ? p.checks.map((c) => `\`${String(c)}\``).join(', ') : ''
+      const outcome = str(p.outcome)
+      const count = `follow-up ${num(p.count) ?? 0} of ${num(p.max) ?? 0}`
+      if (outcome === 'capped') return line('wait', [`CI failed on ${checks}`, str(p.reason) || 'the cap is reached'])
+      if (outcome === 'refused') return line('crit', [`CI failed on ${checks}`, count, str(p.reason) || 'it could not be brought back'])
+      const how = outcome === 'prompted' ? 'told' : outcome === 'continued' ? 'carried on in a new session' : outcome
+      return line('mark', [`CI failed on ${checks}`, how, count])
     }
     case 'session_suspended': {
       const idle = num(p.idle_ms)
