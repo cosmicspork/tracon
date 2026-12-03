@@ -1572,6 +1572,11 @@ pub(crate) async fn verify_node(
         policy_sha256: policy.as_ref().map(|bundle| bundle.sha256.clone()),
         policy_receipt_v1: Some(true),
         harnesses_json: serde_json::to_string(&harnesses).ok(),
+        runtimes_json: serde_json::to_string(&crate::session::placing::offered(
+            cfg,
+            backend.kind(),
+        ))
+        .ok(),
         name: cfg.node_name.clone(),
         state: if ready { "ready" } else { "refused" }.into(),
         failed_check: failed.as_ref().map(|f| f.id.as_str().to_string()),

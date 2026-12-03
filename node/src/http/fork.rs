@@ -65,6 +65,11 @@ pub struct ForkBody {
     /// A new task made for the fork.
     #[serde(default)]
     pub new_item: Option<ForkItem>,
+    /// The runtime the fork executes on, of those its node offers, so that
+    /// work can be handed to another sandbox without changing node. Absent
+    /// or empty: that node's placement rules decide.
+    #[serde(default, deserialize_with = "crate::provider::de_execute_on")]
+    pub execute_on: Option<crate::provider::ProviderKind>,
 }
 
 /// The task a fork starts on.
@@ -315,6 +320,7 @@ pub async fn fork_session(
         harness,
         work_item_id,
         new_item,
+        execute_on: body.execute_on,
     };
     let selection = ContextSelection {
         documents: body.documents,
@@ -328,6 +334,9 @@ pub async fn fork_session(
     if destination.is_some() && s.mesh.is_none() {
         return Err(transfers::TransferError::MeshUnavailable.into());
     }
+    // Refused before a snapshot or a package is made for it.
+    s.manager
+        .check_runtime_choice(destination.as_deref(), fork.execute_on)?;
     let git = s.cfg.live().publish.git.clone();
     let snapshot = s.manager.snapshot_workspace(&source.id).await?;
     let head = crate::workspace::branch_head(&git, &snapshot, &source.branch)
@@ -401,6 +410,7 @@ async fn fork_here(
         }),
         on_exhaustion: None,
         told_reviews: Vec::new(),
+        execute_on: fork.execute_on,
         project_id: source.project_id.clone(),
     };
     // Everything `create` would refuse outright is refused before a

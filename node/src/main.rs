@@ -472,6 +472,12 @@ enum SessionCommand {
         /// node this command talks to.
         #[arg(long)]
         node: Option<String>,
+        /// The runtime the session executes on, of those its node offers
+        /// (podman, apple, kubernetes or digitalocean). Unset: the node's
+        /// placement rules decide. A runtime the node cannot use for it
+        /// refuses the start, with why.
+        #[arg(long, value_name = "RUNTIME", value_parser = ["podman", "apple", "kubernetes", "digitalocean"])]
+        runs_on: Option<String>,
         /// Print the session as the node returned it.
         #[arg(long)]
         json: bool,
@@ -561,6 +567,12 @@ enum SessionCommand {
         /// Make a new task with this title for the fork.
         #[arg(long)]
         new_task: Option<String>,
+        /// The runtime the fork executes on, of those its node offers
+        /// (podman, apple, kubernetes or digitalocean). Unset: the node's
+        /// placement rules decide. A runtime the node cannot use for it
+        /// refuses the start, with why.
+        #[arg(long, value_name = "RUNTIME", value_parser = ["podman", "apple", "kubernetes", "digitalocean"])]
+        runs_on: Option<String>,
     },
 }
 
@@ -719,6 +731,12 @@ enum WorkCommand {
         /// node this command talks to.
         #[arg(long)]
         node: Option<String>,
+        /// The runtime the session executes on, of those its node offers
+        /// (podman, apple, kubernetes or digitalocean). Unset: the node's
+        /// placement rules decide. A runtime the node cannot use for it
+        /// refuses the start, with why.
+        #[arg(long, value_name = "RUNTIME", value_parser = ["podman", "apple", "kubernetes", "digitalocean"])]
+        runs_on: Option<String>,
         /// Unset: the branch of the item's latest session, so execute
         /// carries on where the plan left off; with none, the node names a
         /// new `feat/tracon-…` branch.
@@ -2974,6 +2992,7 @@ async fn session_command(cmd: SessionCommand) -> Result<()> {
             phase,
             budget,
             node,
+            runs_on,
             json,
         } => {
             session_start(SessionStart {
@@ -2987,6 +3006,7 @@ async fn session_command(cmd: SessionCommand) -> Result<()> {
                 phase,
                 budget,
                 node,
+                runs_on,
                 json,
             })
             .await
@@ -3126,6 +3146,7 @@ async fn session_command(cmd: SessionCommand) -> Result<()> {
             budget,
             task,
             new_task,
+            runs_on,
         } => {
             let id = session_resolve(&id).await?;
             let destination = match to.as_deref().map(str::trim).filter(|to| !to.is_empty()) {
@@ -3150,6 +3171,7 @@ async fn session_command(cmd: SessionCommand) -> Result<()> {
                     "budget_tokens": budget,
                     "work_item_id": task,
                     "new_item": new_task.map(|title| serde_json::json!({ "title": title })),
+                    "execute_on": runs_on,
                 })),
                 None,
             )
@@ -4473,6 +4495,7 @@ async fn work_command(cmd: WorkCommand) -> Result<()> {
             channel,
             phase,
             node,
+            runs_on,
             branch,
             base,
             model,
@@ -4487,6 +4510,7 @@ async fn work_command(cmd: WorkCommand) -> Result<()> {
                 channel,
                 phase,
                 node,
+                runs_on,
                 branch,
                 base,
                 model,
@@ -4589,6 +4613,7 @@ struct WorkStart {
     channel: String,
     phase: Option<String>,
     node: Option<String>,
+    runs_on: Option<String>,
     branch: Option<String>,
     base: Option<String>,
     model: Option<String>,
@@ -4675,6 +4700,7 @@ async fn work_start(a: WorkStart) -> Result<()> {
         ("model", a.model),
         ("harness", a.harness),
         ("node_id", target),
+        ("execute_on", a.runs_on),
     ];
     for (key, value) in fields {
         if let Some(value) = value.filter(|v| !v.trim().is_empty()) {
@@ -4748,6 +4774,7 @@ struct SessionStart {
     phase: String,
     budget: Option<i64>,
     node: Option<String>,
+    runs_on: Option<String>,
     json: bool,
 }
 
@@ -4857,6 +4884,7 @@ async fn session_start(a: SessionStart) -> Result<()> {
         ("model", a.model),
         ("harness", a.harness),
         ("node_id", target),
+        ("execute_on", a.runs_on),
     ];
     for (key, value) in fields {
         if let Some(value) = value.filter(|v| !v.trim().is_empty()) {

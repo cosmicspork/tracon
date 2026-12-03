@@ -1429,6 +1429,8 @@ fn session_on(id: &str, channel: &str, state: &str) -> tracon::store::SessionRow
         forked_from: None,
         manifest_digest: None,
         open_turn_tokens: 0,
+        runs_on: None,
+        runs_on_tier: None,
         request_id: None,
     }
 }

@@ -1705,6 +1705,8 @@ mod tests {
             policy_version: None,
             manifest_digest: None,
             open_turn_tokens: 0,
+            runs_on: None,
+            runs_on_tier: None,
             request_id: None,
             review_id: None,
             budget_tokens: 0,

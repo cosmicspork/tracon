@@ -991,6 +991,11 @@ pub struct ImportTransferBody {
     budget_tokens: Option<i64>,
     #[serde(default)]
     branch: Option<String>,
+    /// The runtime the imported session executes on, of those this node
+    /// offers. Absent or empty: a fork's own choice, else this node's
+    /// placement rules.
+    #[serde(default, deserialize_with = "crate::provider::de_execute_on")]
+    execute_on: Option<crate::provider::ProviderKind>,
 }
 
 /// Turn one staged, verified transfer into a new, local session. A version 2
@@ -1224,6 +1229,9 @@ pub(super) async fn import_staged(
         harness: fork.and_then(|fork| fork.harness.clone()),
         on_exhaustion: None,
         told_reviews: Vec::new(),
+        execute_on: body
+            .execute_on
+            .or_else(|| fork.and_then(|fork| fork.execute_on)),
         request_id: None,
         project_id: project_id.clone(),
     };
@@ -2063,6 +2071,10 @@ pub struct ComposeBody {
     /// model's credential decides.
     #[serde(default)]
     pub harness: Option<String>,
+    /// The runtime to execute on, of those `node_id` offers; empty, the
+    /// node's placement rules decide (`NewSession::execute_on`).
+    #[serde(default, deserialize_with = "crate::provider::de_execute_on")]
+    pub execute_on: Option<crate::provider::ProviderKind>,
 }
 
 fn plan_phase() -> Phase {
@@ -2096,6 +2108,10 @@ async fn compose_inner(s: AppState, c: ComposeBody) -> ApiResult<Response> {
                 .into(),
         ));
     }
+    // A runtime that cannot be asked for is refused before the item is
+    // written, like the phase above.
+    s.manager
+        .check_runtime_choice(c.node_id.as_deref(), c.execute_on)?;
     let item = crate::corpus::work::create(
         s.store(),
         s.manager.bus(),
@@ -2125,6 +2141,7 @@ async fn compose_inner(s: AppState, c: ComposeBody) -> ApiResult<Response> {
         harness: c.harness,
         on_exhaustion: None,
         told_reviews: Vec::new(),
+        execute_on: c.execute_on,
         request_id: None,
         project_id: None,
         branch: c.branch,
@@ -6111,8 +6128,9 @@ pub async fn publish_operator_issue(
         StatusCode::NOT_FOUND,
         "no such issue draft".into(),
     ))?;
-    let env = s
-        .tools
+    // Checked before the draft is marked as publishing, so a channel with no
+    // GitHub credential leaves it a draft rather than a failed publication.
+    s.tools
         .broker
         .read()
         .unwrap()
@@ -6126,75 +6144,48 @@ pub async fn publish_operator_issue(
             )
         })?;
     let body = crate::mcp::operator::published_issue_body(&issue.body, &attachments, &issue.id);
-    // Checked before the draft is marked as publishing, so a refused `gh`
-    // leaves it a draft rather than an uncertain publication.
-    let gh = crate::config::path_guard::program("publish.gh", &s.cfg.live().publish.gh)
-        .map_err(|e| ApiError(StatusCode::CONFLICT, e.to_string()))?;
     if !s.store().begin_issue_publication(&id)? {
         return Err(ApiError(
             StatusCode::CONFLICT,
             "this issue was already authorized or is no longer a draft".into(),
         ));
     }
-    // The body goes on stdin, not as an argument: a body of 60,000
-    // characters can be 240,000 bytes, past Linux's 128 KiB limit on one
-    // argument, and execve would refuse it.
-    let spawned = tokio::process::Command::new(gh)
-        .args([
-            "issue",
-            "create",
-            "--repo",
-            "cosmicspork/tracon",
-            "--title",
-            &issue.title,
-            "--body-file",
-            "-",
-        ])
-        .current_dir(Config::state_dir())
-        .env_clear()
-        .env("PATH", crate::config::path_guard::child_path())
-        .env("HOME", std::env::var("HOME").unwrap_or_default())
-        .envs(env)
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn();
-    let mut child = match spawned {
-        Ok(child) => child,
-        // `gh` never started, so nothing reached GitHub: the draft stays a
-        // draft the operator can publish again, not an uncertain one.
-        Err(e) => {
-            let err = format!("could not start gh: {e}");
-            s.store().fail_issue_publication(&id, &err)?;
-            return Err(ApiError(StatusCode::BAD_GATEWAY, err));
-        }
+    // The same code `issue_create` runs, with the channel's credential.
+    let ctx = crate::mcp::CallContext {
+        caller: crate::mcp::Caller::Operator {
+            lane: "report_issue".into(),
+        },
+        channel: issue.channel.clone(),
+        node_id: s.node_id.clone(),
     };
-    if let Some(mut stdin) = child.stdin.take() {
-        // Written alongside the wait, so a `gh` that writes before it has
-        // read everything cannot stall on a full pipe. A failed write shows
-        // up as `gh`'s own failure.
-        tokio::spawn(async move {
-            use tokio::io::AsyncWriteExt;
-            let _ = stdin.write_all(body.as_bytes()).await;
-        });
-    }
-    match child.wait_with_output().await {
-        Ok(out) if out.status.success() => {
-            let url = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    use crate::mcp::issues::{publish_report, Publication};
+    match publish_report(
+        &s.tools.broker,
+        &s.tools.http,
+        &ctx,
+        crate::mcp::operator::REPORT_REPOSITORY,
+        &issue.title,
+        &body,
+    )
+    .await
+    {
+        Publication::Created(made) => {
+            let url = made["url"].as_str().unwrap_or_default().to_string();
             s.store().finish_issue_publication(&id, &url)?;
             Ok(Json(json!({ "published": true, "url": url })))
         }
-        Ok(out) => {
-            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        // Nothing reached GitHub: the draft stays a draft the operator can
+        // publish again, not an uncertain one.
+        Publication::Refused(err) => {
             s.store().fail_issue_publication(&id, &err)?;
             Err(ApiError(StatusCode::BAD_GATEWAY, err))
         }
-        Err(e) => {
+        Publication::Uncertain(err) => {
             s.store().mark_issue_publication_uncertain(
                 &id,
-                &format!("publication dispatch outcome unknown: {e}; reconcile draft marker before retrying"),
+                &format!("publication dispatch outcome unknown: {err}; reconcile draft marker before retrying"),
             )?;
-            Err(ApiError(StatusCode::BAD_GATEWAY, e.to_string()))
+            Err(ApiError(StatusCode::BAD_GATEWAY, err))
         }
     }
 }

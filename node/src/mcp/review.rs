@@ -5051,6 +5051,7 @@ async fn start_review_session(
         harness: None,
         on_exhaustion: None,
         told_reviews: Vec::new(),
+        execute_on: None,
         request_id: None,
         project_id: None,
         model,

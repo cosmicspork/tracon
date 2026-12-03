@@ -209,6 +209,18 @@ pub struct NewSession {
     /// worked out from the repository as for any session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_id: Option<String>,
+    /// The runtime the session executes on, of those its node offers
+    /// (`placing::offered`). Absent: the node's placement rules decide, as
+    /// they always have. Named: that runtime, or a refusal that says why,
+    /// never another; DigitalOcean named here raises no card, since the
+    /// operator already chose it. Omitted from the wire when absent; a
+    /// create that names one is never sent to a peer too old to read it.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::provider::de_execute_on"
+    )]
+    pub execute_on: Option<crate::provider::ProviderKind>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
@@ -1115,6 +1127,7 @@ impl Manager {
             harness: Some(harness.to_string()),
             on_exhaustion: None,
             told_reviews: told_reviews(&carried),
+            execute_on: None,
             request_id: None,
             project_id: None,
         };
@@ -1239,6 +1252,7 @@ impl Manager {
             harness,
             on_exhaustion: choice,
             told_reviews: told,
+            execute_on: None,
             request_id: None,
             project_id: None,
         };
@@ -1451,6 +1465,7 @@ impl Manager {
             harness: Some(was.harness_id.clone()),
             on_exhaustion: None,
             told_reviews: Vec::new(),
+            execute_on: None,
             request_id: None,
             project_id: None,
         };
@@ -2198,6 +2213,8 @@ impl Manager {
                     forked_from: None,
                     manifest_digest: None,
                     open_turn_tokens: 0,
+                    runs_on: None,
+                    runs_on_tier: None,
                     request_id: None,
                 })
                 .expect("test session row");
@@ -2501,6 +2518,9 @@ impl Manager {
             {
                 return Ok(row);
             }
+            if let Some(chosen) = remote.execute_on {
+                self.check_peer_runtime(node, chosen)?;
+            }
             // The peer resolves the repository on its own disk, so it is sent
             // the forge identity, never this node's path to its clone.
             if remote.workspace_id.is_none() {
@@ -2575,6 +2595,7 @@ impl Manager {
         };
         self.refuse_while_restarting()?;
         self.validate_review_context(&spec)?;
+        self.check_execute_on(&spec)?;
         // A dangling ancestor is worse than none: it reads as history that
         // can be followed and cannot.
         for ancestor in [
@@ -2872,6 +2893,8 @@ impl Manager {
             forked_from: spec.forked_from.clone(),
             manifest_digest: None,
             open_turn_tokens: 0,
+            runs_on: None,
+            runs_on_tier: None,
             request_id: spec.request_id.clone(),
         };
         self.store.insert_session(&row)?;
@@ -3030,7 +3053,9 @@ impl Manager {
     /// `unschedulable` is the scheduler's refusal of the session's pod on
     /// this node's own runtime, which then counts as full: the session is
     /// placed again, and the decision recorded, even where placement is
-    /// otherwise not in play.
+    /// otherwise not in play. `chosen` is the runtime the operator named
+    /// for the session (`NewSession::execute_on`): placement then says only
+    /// whether that one can take it, and it runs there or nowhere.
     async fn place(
         &self,
         id: &str,
@@ -3038,23 +3063,36 @@ impl Manager {
         origin: Option<&std::path::Path>,
         started: Instant,
         unschedulable: Option<&str>,
+        chosen: Option<crate::provider::ProviderKind>,
     ) -> anyhow::Result<placing::Placed> {
         use crate::provider::digitalocean::runtime as do_runtime;
         use crate::provider::{Placement, ProviderKind, Room};
         let resolved = placing::resolve(&self.cfg, channel, origin);
         let runtime = do_runtime::global().filter(|_| do_runtime::enabled(&self.cfg));
+        let local_kind = ProviderKind::of_backend(self.backend.kind());
+        let runs_on = |kind: Option<ProviderKind>| {
+            let Some(kind) = kind else { return };
+            if let Err(error) =
+                self.store
+                    .set_session_runs_on(id, kind.as_str(), placing::tier_name(kind))
+            {
+                tracing::warn!(session = %id, %error, "could not record where the session runs");
+            }
+        };
         // A limit of the node's own is held by placement: one more session
         // is full, and is refused or overflows as placement decides.
         let local_limit = self.cfg.live().local_max_sessions();
         if unschedulable.is_none()
+            && chosen.is_none()
             && !placing::in_play(runtime.is_some() || local_limit.is_some(), &resolved)
         {
             self.slots.local(id);
+            runs_on(local_kind);
             return Ok(placing::Placed::Local);
         }
         let deciding = self.slots.deciding().await;
         let mut providers = Vec::new();
-        if let Some(kind) = ProviderKind::of_backend(self.backend.kind()) {
+        if let Some(kind) = local_kind {
             let node = self.store.get_node(&self.node_id).ok().flatten();
             let mut local = placing::local_candidate(
                 kind,
@@ -3075,12 +3113,20 @@ impl Manager {
             providers.push(runtime.candidate(&self.cfg).await);
         }
         let mode = self.cfg.live().placement.digitalocean;
-        let decision = crate::provider::place(
-            &providers,
-            &resolved.requirements,
-            mode,
-            resolved.forbid_digitalocean,
-        );
+        let decision = match chosen {
+            Some(chosen) => crate::provider::place_on(
+                &providers,
+                &resolved.requirements,
+                chosen,
+                resolved.forbid_digitalocean,
+            ),
+            None => crate::provider::place(
+                &providers,
+                &resolved.requirements,
+                mode,
+                resolved.forbid_digitalocean,
+            ),
+        };
         let record = |payload: serde_json::Value| {
             self.record(NewEvent {
                 session_id: id.to_string(),
@@ -3092,13 +3138,20 @@ impl Manager {
                 mono_ms: started.elapsed().as_millis() as i64,
             })
         };
-        record(placing::event(&decision, &resolved, &providers));
+        record({
+            let mut payload = placing::event(&decision, &resolved, &providers);
+            if let Some(chosen) = chosen {
+                payload["chosen"] = json!(chosen);
+            }
+            payload
+        });
         let elsewhere =
             |runtime: Option<Arc<crate::provider::digitalocean::runtime::DoRuntime>>| {
                 let runtime = runtime.ok_or_else(|| {
                     anyhow::anyhow!("DigitalOcean was chosen but is not running on this node")
                 })?;
                 self.slots.elsewhere(id);
+                runs_on(Some(ProviderKind::DigitalOcean));
                 Ok::<_, anyhow::Error>(placing::Placed::DigitalOcean {
                     runtime,
                     requirements: resolved.requirements.clone(),
@@ -3108,8 +3161,9 @@ impl Manager {
             Placement::Place {
                 provider: ProviderKind::DigitalOcean,
             } => elsewhere(runtime),
-            Placement::Place { .. } => {
+            Placement::Place { provider } => {
                 self.slots.local(id);
+                runs_on(Some(provider));
                 Ok(placing::Placed::Local)
             }
             Placement::Refuse { reason } => {
@@ -3545,7 +3599,14 @@ impl Manager {
             .ok()
             .flatten();
         let placed = self
-            .place(id, &spec.channel, origin.as_deref(), started, None)
+            .place(
+                id,
+                &spec.channel,
+                origin.as_deref(),
+                started,
+                None,
+                spec.execute_on,
+            )
             .await?;
         // Carried on in the sandbox the node's previous process left running
         // (`runner::reattach`): the session runs in what that sandbox runs,
@@ -4144,7 +4205,14 @@ impl Manager {
                     tracing::warn!(session = %id, %said, "the session's pod could not be scheduled; placing it again");
                     crate::runner::reattach::unnote_image(&container);
                     placed = match self
-                        .place(id, &spec.channel, origin.as_deref(), started, Some(&said))
+                        .place(
+                            id,
+                            &spec.channel,
+                            origin.as_deref(),
+                            started,
+                            Some(&said),
+                            spec.execute_on,
+                        )
                         .await?
                     {
                         // Full here: placement never keeps it on this
@@ -5190,7 +5258,79 @@ impl Manager {
             model,
             ..spec.clone()
         })?;
+        self.check_execute_on(spec)?;
         Ok(())
+    }
+
+    /// The runtimes this node offers a session (`placing::offered`).
+    pub fn offered_runtimes(&self) -> Vec<crate::store::OfferedRuntime> {
+        placing::offered(&self.cfg, self.backend.kind())
+    }
+
+    /// Refuse to ask `node` to run a session on `chosen` when it would not
+    /// understand the ask or, as its hello said, does not offer that
+    /// runtime. A build that reads `execute_on` advertises the runtimes it
+    /// offers; one that advertises none predates it, and would ignore the
+    /// field and start the session wherever its own rules say. The peer
+    /// checks again when it starts it.
+    pub fn check_peer_runtime(
+        &self,
+        node: &str,
+        chosen: crate::provider::ProviderKind,
+    ) -> Result<(), SessionError> {
+        let name = self.store.node_display_name(node);
+        let offered = self
+            .store
+            .get_node(node)?
+            .map(|row| row.runtimes())
+            .unwrap_or_default();
+        if offered.is_empty() {
+            return Err(SessionError::Rejected(format!(
+                "{name} runs a build that cannot be told where a session executes, so it would \
+                 not honour {}; update it, or start the session without choosing a runtime",
+                chosen.as_str()
+            )));
+        }
+        match placing::unoffered(chosen, &offered, &name) {
+            Some(why) => Err(SessionError::Rejected(why)),
+            None => Ok(()),
+        }
+    }
+
+    /// Refuse a runtime choice before anything is written for the start:
+    /// one `node` (absent: this node) does not offer, or a peer too old to
+    /// be told.
+    pub fn check_runtime_choice(
+        &self,
+        node: Option<&str>,
+        chosen: Option<crate::provider::ProviderKind>,
+    ) -> Result<(), SessionError> {
+        let Some(chosen) = chosen else {
+            return Ok(());
+        };
+        match node.filter(|n| !n.is_empty() && *n != self.node_id) {
+            Some(peer) => self.check_peer_runtime(peer, chosen),
+            None => match placing::unoffered(chosen, &self.offered_runtimes(), "this node") {
+                Some(why) => Err(SessionError::Rejected(why)),
+                None => Ok(()),
+            },
+        }
+    }
+
+    /// Refuse a start here that names a runtime this node does not offer.
+    /// Whether the one it names can take the session now is placement's to
+    /// say when it starts.
+    fn check_execute_on(&self, spec: &NewSession) -> Result<(), SessionError> {
+        let Some(chosen) = spec.execute_on else {
+            return Ok(());
+        };
+        if spec.node_id.as_deref().is_some_and(|n| n != self.node_id) {
+            return Ok(());
+        }
+        match placing::unoffered(chosen, &self.offered_runtimes(), "this node") {
+            Some(why) => Err(SessionError::Rejected(why)),
+            None => Ok(()),
+        }
     }
 
     /// The policy revision the gate is running, as a launch manifest records

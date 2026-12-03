@@ -51,6 +51,8 @@ fn session_at(id: &str, repo: &str, created_ms: i64) -> SessionRow {
         forked_from: None,
         manifest_digest: None,
         open_turn_tokens: 0,
+        runs_on: None,
+        runs_on_tier: None,
         request_id: None,
     }
 }

@@ -29,6 +29,7 @@ pub fn node_row(id: &str, name: &str) -> NodeRow {
         policy_sha256: None,
         policy_receipt_v1: None,
         harnesses_json: None,
+        runtimes_json: None,
     }
 }
 
@@ -76,6 +77,8 @@ pub fn session_row(id: &str, node: &str, channel: &str) -> SessionRow {
         forked_from: None,
         manifest_digest: None,
         open_turn_tokens: 0,
+        runs_on: None,
+        runs_on_tier: None,
         request_id: None,
     }
 }
