@@ -2998,6 +2998,11 @@ mod records {
         pub tier: String,
         #[serde(default)]
         pub default: bool,
+        /// The memory a session's sandbox gets there, when the node holds it
+        /// to a figure (`provider::memory::limit`): what "start again with
+        /// more memory" compares. Absent from older builds.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub memory_bytes: Option<u64>,
     }
 
     /// One harness a node runs: the version it pins and the one its image

@@ -28,7 +28,7 @@
   import { askMode, compactOffered, compactionRunning, composerState, sessionControls } from '../lib/session-actions'
   import { router } from '../lib/router.svelte'
   import { chipLabel, nodeById, unreachableReason } from '../lib/nodes'
-  import { sessionRunsOn, sessionRunsOnDetail, tierName } from '../lib/runtimes'
+  import { outOfMemory, roomierRuntimes, sessionRunsOn, sessionRunsOnDetail, tierName } from '../lib/runtimes'
   import { ICON } from '../lib/icons'
   import {
     isTerminal,
@@ -233,13 +233,14 @@
       compacting = false
     }
   }
-  /** Today's Continue, for an ended session whose conversation cannot be restored. */
-  async function continueInstead() {
+  /** Today's Continue, for an ended session whose conversation cannot be restored;
+   * `executeOn` carries it on in another of the node's runtimes. */
+  async function continueInstead(executeOn?: string) {
     if (continuing) return
     continuing = true
     error = null
     try {
-      const next = await api.carryOn({ session_id: id })
+      const next = await api.carryOn({ session_id: id, execute_on: executeOn })
       await store.refetch()
       router.go(`/sessions/${next.id}`)
     } catch (err) {
@@ -709,6 +710,21 @@
     <div class="banner ok">ended at task close <b>· the task is closed{#if session.work_item_id}{' · '}<Name kind="task" id={session.work_item_id} href="/tasks/{session.work_item_id}" />{/if}</b></div>
   {:else if session.end_reason === 'phase_done'}
     <div class="banner ok">{session.phase === 'plan' ? 'plan written' : 'verdict given'} <b>· this {session.phase} session is done</b></div>
+  {/if}
+  {#if isTerminal(session.state) && !continuedAs && outOfMemory(session.last_error)}
+    {@const roomier = roomierRuntimes(owner, session.runs_on)}
+    <div class="banner dim">
+      out of memory <b
+        >· {roomier.length
+          ? 'start it again on a runtime with more memory, or raise the limit the message names'
+          : 'raise the limit the message names; its node offers no other runtime'}</b
+      >
+      {#each roomier as r (r.runtime)}
+        <button class="lnk" onclick={() => void continueInstead(r.runtime)} disabled={continuing || unreachable !== null}
+          >Start again on {r.label}</button
+        >
+      {/each}
+    </div>
   {/if}
   {#if ask.kind === 'unrestorable' && !continuedAs}
     <div class="banner dim">

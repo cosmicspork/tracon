@@ -844,10 +844,18 @@ impl ProtocolRunner {
                 )));
             }
         }
+        let mut stderr = output.stderr;
+        if output.status.oom_killed {
+            if !stderr.is_empty() && !stderr.ends_with(b"\n") {
+                stderr.push(b'\n');
+            }
+            stderr.extend_from_slice(super::OOM_NOTE.as_bytes());
+            stderr.push(b'\n');
+        }
         Ok(std::process::Output {
             status: std_status(exit_code(output.status)),
             stdout: output.stdout,
-            stderr: output.stderr,
+            stderr,
         })
     }
 }

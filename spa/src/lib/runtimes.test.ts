@@ -2,6 +2,9 @@ import { expect, test } from 'bun:test'
 import {
   defaultRuntime,
   destinations,
+  memorySize,
+  outOfMemory,
+  roomierRuntimes,
   parseDestination,
   runsOnLabel,
   runtimeChoiceText,
@@ -84,6 +87,23 @@ test('runs on shows for a choice, or beside a shown node segment', () => {
   expect(runtimeVisible(node({ runtimes: [podman] }), false)).toBe(false)
   expect(runtimeVisible(node({ runtimes: [podman] }), true)).toBe(true)
   expect(runtimeVisible(old, true)).toBe(false)
+})
+
+test('an out-of-memory end offers the other runtimes, roomiest first', () => {
+  expect(
+    outOfMemory("the harness process died mid-turn: killed: out of memory at 2 GB on home's Kubernetes runtime"),
+  ).toBe(true)
+  expect(outOfMemory('killed by SIGKILL (exit 137)')).toBe(false)
+  expect(memorySize(2 ** 31)).toBe('2 GB')
+  expect(memorySize(3 * 2 ** 29)).toBe('1.5 GB')
+  const n = node({
+    is_self: false,
+    runtimes: [
+      { runtime: 'kubernetes', tier: 'container', default: true, memory_bytes: 2 ** 31 },
+      { runtime: 'digitalocean', tier: 'microvm', default: false, memory_bytes: 2 ** 33 },
+    ],
+  })
+  expect(roomierRuntimes(n, 'kubernetes')).toEqual([{ runtime: 'digitalocean', label: 'cloud sandbox · 8 GB' }])
 })
 
 test('destinations list node and runtime together', () => {

@@ -519,7 +519,10 @@ async fn a_harness_killed_mid_turn_fails_its_turn_as_dead_and_takes_no_other() {
     let (code, cause) = exited;
     assert_eq!(code, Some(137));
     assert_eq!(cause.signal, Some(9));
-    assert_eq!(cause.describe(code), "killed by SIGKILL (exit 137)");
+    assert_eq!(
+        cause.describe(code),
+        "killed by SIGKILL (exit 137); the runtime did not report it as out of memory, so the cause is unknown"
+    );
 
     let second = tokio::time::timeout(
         std::time::Duration::from_secs(1),

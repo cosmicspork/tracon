@@ -378,6 +378,19 @@ impl Spawned {
     }
 }
 
+/// The line a captured command's stderr ends with when its sandbox reported
+/// that the kernel's out-of-memory killer ended it. A capture's output is a
+/// process's, which has no place for that; a check reads it back
+/// (`review::checks`) to say what limit was hit.
+pub const OOM_NOTE: &str = "tracon: the out-of-memory killer ended this command";
+
+/// Whether a capture's output carries [`OOM_NOTE`].
+pub fn reported_oom(output: &std::process::Output) -> bool {
+    String::from_utf8_lossy(&output.stderr)
+        .trim_end()
+        .ends_with(OOM_NOTE)
+}
+
 /// What `Runner::run_capture_watched` hands each piece of stdout to.
 pub type OutputWatch<'a> = dyn Fn(&[u8]) + Send + Sync + 'a;
 
