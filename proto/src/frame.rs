@@ -363,6 +363,25 @@ pub enum Payload {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         detail: Option<String>,
     },
+    /// Direct only: the operator key's rotations, oldest first, each a
+    /// record `{old, new, issued_ms, old_sig, new_sig}` signed by both keys,
+    /// with the sender's policy bundle signed by the newest key. A receiver
+    /// that pins a key the chain starts from moves its pin along it and
+    /// installs the bundle; any other chain is refused whole.
+    OperatorKeyRotation {
+        records: Vec<serde_json::Value>,
+        toml: String,
+        sig_hex: String,
+    },
+    /// Direct only: the operator key's public half and the bundle it signs,
+    /// offered to a node that pins no key yet (it joined before any policy
+    /// existed). The receiver only keeps the offer; its own operator accepts
+    /// it, at that node, before it becomes the pin.
+    PolicyPinOffer {
+        toml: String,
+        sig_hex: String,
+        pubkey_hex: String,
+    },
     /// Direct only: the sender's copy of a shared sign-in is at
     /// `grant_version` and could not be renewed (the hub called it stale, or
     /// the provider refused its refresh token). A receiver holding a newer

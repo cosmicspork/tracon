@@ -397,6 +397,7 @@ on macOS both are `~/Library/Application Support/tracon/`.
 | `credentials.sealed` | the broker | sealed under a key derived from the seed — worthless without it |
 | `node.db` | sessions, corpus, ledger, channel keys, candidates and evidence | back it up |
 | `policy.toml`, `policy.toml.sig`, `policy-key.pub` | the signed bundle the node reads at startup | back it up |
+| `policy-key.rotations` | the operator key's rotations this node made or took | back it up with the bundle |
 | `policy-key` | the operator key's private half, if this node holds it | back it up, separately; see [The operator key](#the-operator-key) |
 | `providers/` | harness provider logins | re-doable by logging in again |
 | `plugins/data/` | each installed plugin's own data, by channel (`<name>/<channel>/`, 0700) | back it up |
@@ -467,9 +468,23 @@ fingerprint and which nodes hold it.
 - **Backing it up.** Copy `policy-key` somewhere safe and offline, apart from the rest
   of the state directory. Restoring it to a node whose `policy-key.pub` matches makes
   that node a holder again.
+- **Rotating it.** `tracon operator key rotate` at a holder makes a new key, signs a
+  record of the change with both keys, and sends it with the current policy to every
+  member, which moves its pin. A member that is offline takes it when it is back. The
+  other holders' copies of the old key are deleted when they take it, so share the new
+  key with them again, and back it up again. Rotate after a holder is lost or taken:
+  the old key can still sign a rotation of its own, so do it before whoever has it
+  does, from a node you still trust.
+- **A node that pins no key.** A node enrolled before any policy existed has no pin
+  and refuses every bundle. At a holder, `tracon operator key offer --to <node>`; then,
+  at that node, `tracon operator key accept`, which shows the offered key's
+  fingerprint to compare with `tracon operator key status` on the holder. No
+  re-enrollment needed. A node that already pins a key is only ever moved by a
+  rotation.
 - **Lost everywhere.** Nodes keep running the policy they hold, and every unmatched
-  action is still asked. To sign again, a new key has to be pinned on each node, which
-  today means `tracon policy keygen --force` on one node and re-enrolling the others.
+  action is still asked. Without the key nothing can sign a rotation, so to sign
+  again a new key has to be pinned on each node, which means `tracon policy keygen
+  --force` on one node and re-enrolling the others.
 
 ## Reading an archive with nothing running
 

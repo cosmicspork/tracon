@@ -1094,7 +1094,8 @@ Mesh admission, removal, and hub-key sharing, starting, joining and leaving a me
 and every `node.toml` edit accept authenticated administrators from the remote UI,
 each confirmed there with a passkey (see [Reaching a node](#reaching-a-node)). So are
 policy signing and installation, on any node that holds the operator key (below).
-Creating the first signing identity, sharing or dropping the operator key, and host
+Creating the first signing identity, sharing, dropping, rotating or pinning the
+operator key, and host
 service actions require a local request (see [Reaching a node](#reaching-a-node)),
 which a proxy on the node's own host does not make. Service actions name only the supported fixed supervisor,
 refuse active work or ambiguous process identity, and report scheduling rather
@@ -1118,6 +1119,23 @@ which keeps its pin. Each node's hello says whether it holds the key
 API response, a log line (the payload's field redacts itself) or a rollout row. The
 expected shape is the always-on node holding it, with a recovery copy on a machine the
 operator owns; see [RECOVERY.md](RECOVERY.md#the-operator-key).
+
+**The operator key rotates, and a pin moves only along a rotation.** `tracon operator
+key rotate`, at a holder, makes a new key and a record naming the old key, the new one
+and when, signed by both (`policy-key.rotations` keeps every record the node has made
+or taken). The installed bundle is signed again with the new key and travels with the
+records (`Payload::OperatorKeyRotation`, direct) to every member whose hello still
+names a key they moved past; a member that was away takes it when it comes back, from
+the same reconcile that resends rollouts. A member moves its pin only if the records
+form a chain from the key it pins, each signed by both of its keys, and the bundle
+verifies under the last; anything else is refused whole. Rollouts in flight under the
+old key are superseded, and a private half of a key rotated away is deleted wherever it
+is, so the other holders hold nothing until the new key is shared with them. A node
+that joined before any policy existed pins nothing; `tracon operator key offer --to
+<node>`, at a holder, sends it the public half and the bundle
+(`Payload::PolicyPinOffer`), which it only keeps, and its own operator pins it with
+`tracon operator key accept` at that node after comparing the fingerprint. An offer
+never replaces a pin.
 
 **A policy preview is a signed artifact with a fixed baseline.** Application
 compares the preview's expected installed hash while holding the same policy lock

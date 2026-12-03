@@ -189,6 +189,18 @@ pub fn router(state: AppState) -> Router {
             post(policy_admin::drop_operator_key),
         )
         .route(
+            "/api/admin/operator-key/rotate",
+            post(policy_admin::rotate_operator_key),
+        )
+        .route(
+            "/api/admin/operator-key/offer-pin",
+            post(policy_admin::offer_policy_pin),
+        )
+        .route(
+            "/api/admin/operator-key/accept-pin",
+            post(policy_admin::accept_policy_pin),
+        )
+        .route(
             "/api/admin/policy/rollouts/{id}/retry",
             post(policy_admin::retry),
         )
