@@ -17,7 +17,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use proto::repo_record::RepoRecord;
+use proto::repo_record::{RepoBuild, RepoRecord};
 
 use crate::config::{Config, Repo};
 use crate::store::Store;
@@ -34,7 +34,11 @@ struct Inner {
     /// Forge identity to the entry its record sets, or `None` for a removal.
     entries: parking_lot::RwLock<Arc<BTreeMap<String, Option<Repo>>>>,
     outgoing: parking_lot::Mutex<Vec<RepoRecord>>,
+    /// What this node said of its builds, by channel, still to send.
+    builds: parking_lot::Mutex<Vec<(String, RepoBuild)>>,
     wake: tokio::sync::Notify,
+    /// Told each time the records are read in again.
+    loaded: tokio::sync::Notify,
 }
 
 impl Recorded {
@@ -53,9 +57,27 @@ impl Recorded {
         std::mem::take(&mut *self.0.outgoing.lock())
     }
 
-    /// Wait until a record is signed here.
+    /// Wait until a record is signed here, or a build state said.
     pub async fn signed(&self) {
         self.0.wake.notified().await
+    }
+
+    /// Wait until the records are read in again: one was kept or signed.
+    pub async fn loaded(&self) {
+        self.0.loaded.notified().await
+    }
+
+    /// Queue what this node says of its builds of a repository `channel`
+    /// owns, for the mesh.
+    pub fn say(&self, channel: String, build: RepoBuild) {
+        self.0.builds.lock().push((channel, build));
+        self.0.wake.notify_one();
+    }
+
+    /// What this node said of its builds and has not yet handed to the
+    /// mesh.
+    pub fn take_builds(&self) -> Vec<(String, RepoBuild)> {
+        std::mem::take(&mut *self.0.builds.lock())
     }
 
     fn send(&self, records: Vec<RepoRecord>) {
@@ -128,6 +150,7 @@ pub fn load(cfg: &Config, store: &Store) {
         })
         .collect();
     *cfg.recorded.0.entries.write() = Arc::new(entries);
+    cfg.recorded.0.loaded.notify_one();
 }
 
 /// Why a record from a peer was not kept.

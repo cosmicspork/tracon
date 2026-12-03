@@ -427,6 +427,14 @@ pub enum Payload {
     RepoProposals {
         proposals: Vec<crate::repo_record::RepoProposal>,
     },
+    /// On the channel that owns the repositories: how the sender's builds of
+    /// each one's current record stand. Only the sender's own; a receiver
+    /// keeps one only for a repository whose record that channel owns. Sent
+    /// as a state changes and beside each snapshot. An older receiver drops
+    /// this kind.
+    RepoBuilds {
+        builds: Vec<crate::repo_record::RepoBuild>,
+    },
 }
 
 /// A node's aggregate state for one channel, for an opted-in hub replica.

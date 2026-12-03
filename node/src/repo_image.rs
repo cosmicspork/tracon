@@ -3223,4 +3223,108 @@ WORKDIR /work
         assert!(plain.contains(&at), "{plain}");
         let _ = std::fs::remove_dir_all(clone.parent().unwrap());
     }
+
+    /// A changed record rebuilds the repository where this node built it,
+    /// says so, and removes what the old record built; a repository this
+    /// node never built, or already built for the current record, is left
+    /// alone, and a rebuild that fails says at which step.
+    #[tokio::test]
+    async fn a_changed_record_rebuilds_where_it_was_built_and_removes_the_old() {
+        use crate::repo_rebuild::reconcile;
+        let root = tempfile::tempdir().unwrap();
+        let repo = root.path().join("github.com/acme/orbit");
+        std::fs::create_dir_all(&repo).unwrap();
+        sh(
+            &repo,
+            "git init -q -b main . && git config user.email t@e && git config user.name t \
+             && mkdir .devcontainer && printf 'FROM ${TRACON_SANDBOX_BASE}\\nCOPY tool.conf /etc/\\n' > .devcontainer/Dockerfile \
+             && printf 'FROM ${TRACON_SANDBOX_BASE}\\nRUN true\\n' > .devcontainer/Other.Dockerfile \
+             && echo a > .devcontainer/tool.conf \
+             && git add -A && git commit -qm one \
+             && git update-ref refs/remotes/origin/main HEAD \
+             && git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main",
+        );
+        let cfg = Config::pod_hosted();
+        let store = Store::open_in_memory().unwrap();
+        let pulling = Pulling {
+            builder: FakeBuilder::default(),
+        };
+        let identity = "github.com/acme/orbit";
+        let record = |issued_ms: i64, dockerfile: &str| {
+            let setup = crate::repo_records::setup_json(&Repo {
+                path: identity.into(),
+                dockerfile: Some(dockerfile.into()),
+                ..Default::default()
+            });
+            let record = proto::repo_record::RepoRecord {
+                channel: "personal".into(),
+                repo: identity.into(),
+                issued_ms,
+                setup: Some(setup),
+                sig_hex: "00".into(),
+            };
+            assert!(store.repo_record_put(&record, "op", issued_ms).unwrap());
+            crate::repo_records::load(&cfg, &store);
+        };
+        let own = || store.repo_build_get(identity, "me").unwrap().unwrap().build;
+
+        record(1, ".devcontainer/Dockerfile");
+        assert_eq!(
+            reconcile(&pulling, &cfg, &store, "me").await,
+            0,
+            "never built here"
+        );
+
+        let Ensured::Rebuilt(old) = ensure_base(&pulling, &cfg, &store, &repo, false).await else {
+            panic!("it builds");
+        };
+        let built = pulling.builder.builds.lock().unwrap().len();
+        // The first pass finds the current record built, and builds nothing.
+        assert_eq!(reconcile(&pulling, &cfg, &store, "me").await, 1);
+        assert_eq!((own().issued_ms, own().state.as_str()), (1, "built"));
+        assert_eq!(pulling.builder.builds.lock().unwrap().len(), built);
+        assert_eq!(reconcile(&pulling, &cfg, &store, "me").await, 0);
+
+        // A changed record rebuilds, and the old image goes. The fake store
+        // still answers for it, so it is kept to try again.
+        record(2, ".devcontainer/Other.Dockerfile");
+        assert_eq!(reconcile(&pulling, &cfg, &store, "me").await, 1);
+        assert_eq!((own().issued_ms, own().state.as_str()), (2, "built"));
+        assert!(pulling.builder.builds.lock().unwrap().len() > built);
+        assert!(pulling.builder.removed.lock().unwrap().contains(&old));
+        let retired = store.kv_get("repo_retired_images").unwrap().unwrap();
+        assert!(retired.contains(&old), "{retired}");
+        let current = store
+            .ready_repo_image(&repo.to_string_lossy(), BASE)
+            .unwrap()
+            .unwrap();
+        assert!(!pulling
+            .builder
+            .removed
+            .lock()
+            .unwrap()
+            .contains(&current.image));
+
+        // Gone on a later pass, it is no longer kept.
+        *pulling.builder.pruned.lock().unwrap() = true;
+        assert_eq!(reconcile(&pulling, &cfg, &store, "me").await, 0);
+        assert_eq!(store.kv_get("repo_retired_images").unwrap(), None);
+        *pulling.builder.pruned.lock().unwrap() = false;
+
+        // A rebuild that fails says where, and is not retried on its own.
+        *pulling.builder.fail.lock().unwrap() = true;
+        record(3, ".devcontainer/Dockerfile");
+        assert_eq!(reconcile(&pulling, &cfg, &store, "me").await, 1);
+        let failed = own();
+        assert_eq!(
+            (
+                failed.issued_ms,
+                failed.state.as_str(),
+                failed.step.as_deref()
+            ),
+            (3, "failed", Some("image"))
+        );
+        assert!(failed.error.is_some());
+        assert_eq!(reconcile(&pulling, &cfg, &store, "me").await, 0);
+    }
 }

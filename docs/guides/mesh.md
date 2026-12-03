@@ -201,6 +201,17 @@ edit is refused; make it on one that does. Settings and `tracon repo ls` name th
 channel that owns each such entry, and the data export carries the records
 (`repo_record`).
 
+When a node keeps a changed record for a repository it has built, it rebuilds what it
+built from the old one: the repository's image, then the prepared snapshot its runs start
+from. Then it removes the images the old record built, each once no open session started
+from it; one a session still uses is tried again every ten minutes. A session already
+running keeps its sandbox. A rebuild that fails is not retried on its own; rebuild it
+from Settings or with `tracon repo build`. Each node says on the channel how its build of
+the current record stands, and **Settings → Repositories** lists, under each channel's
+repository, the nodes where it is built, rebuilding (with the step), failed (with the
+step and why), or pending, saying when a pending node is away. The data export carries
+these too (`repo_build`).
+
 ## Home on the internet: three hostnames
 
 A home node that members reach over the internet is published under three names, each

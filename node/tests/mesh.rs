@@ -1824,6 +1824,93 @@ async fn a_repository_setup_given_to_a_channel_reaches_its_nodes_and_follows_eac
     assert_eq!(a.client.send_signed_records(), 1, "only the re-add");
 }
 
+/// How a node's builds of a channel's repository stand reaches the other
+/// nodes of the channel, each kept as the sender's; one about a repository
+/// another channel owns is dropped.
+#[tokio::test]
+async fn a_nodes_build_state_for_a_channels_repository_reaches_the_channel() {
+    use tracon::policy::bundle;
+    state::isolate();
+    let (a, b) = pair().await;
+    let (signing, _) = bundle::generate_key();
+    bundle::write_key(&signing).unwrap();
+    let orbit = "github.com/acme/orbit";
+    tracon::config::edit::update_repos(a.client.config(), &a.store, "test", |entries| {
+        entries.push(tracon::config::Repo {
+            path: orbit.into(),
+            checks: Some(vec!["make".into()]),
+            ..Default::default()
+        });
+        Ok::<_, String>(())
+    })
+    .unwrap();
+    let record =
+        tracon::repo_records::share(a.client.config(), &a.store, orbit, "personal").unwrap();
+    a.client.send_signed_records();
+    a.client.drain_once().await.unwrap();
+    b.client.pull_once().await.unwrap();
+
+    let build = |state: &str, at_ms: i64| proto::repo_record::RepoBuild {
+        repo: orbit.into(),
+        issued_ms: record.issued_ms,
+        state: state.into(),
+        step: (state == "failed").then(|| "snapshot".to_string()),
+        error: (state == "failed").then(|| "prepare exited 1".to_string()),
+        at_ms,
+    };
+    a.client
+        .config()
+        .recorded
+        .say("personal".into(), build("rebuilding", 1));
+    a.client
+        .config()
+        .recorded
+        .say("personal".into(), build("failed", 2));
+    assert_eq!(
+        a.client.send_builds(),
+        1,
+        "only the latest for each repository"
+    );
+    a.client.drain_once().await.unwrap();
+    b.client.pull_once().await.unwrap();
+    let a_id = a.client.node_id();
+    let held = b.store.repo_build_get(orbit, &a_id).unwrap().unwrap();
+    assert_eq!(held.channel, "personal");
+    assert_eq!(held.build, build("failed", 2));
+
+    // An older word is not kept over a newer one.
+    b.store
+        .repo_build_put(&a_id, "personal", &build("built", 1))
+        .unwrap();
+    assert_eq!(
+        b.store
+            .repo_build_get(orbit, &a_id)
+            .unwrap()
+            .unwrap()
+            .build
+            .state,
+        "failed"
+    );
+
+    // One on a channel that does not own the repository is dropped, and one
+    // whose state the node does not know.
+    assert!(tracon::repo_rebuild::receivable(
+        &b.store,
+        "personal",
+        &build("built", 3)
+    ));
+    assert!(!tracon::repo_rebuild::receivable(
+        &b.store,
+        "work",
+        &build("built", 3)
+    ));
+    assert!(!tracon::repo_rebuild::receivable(
+        &b.store,
+        "personal",
+        &build("done", 3)
+    ));
+}
+
 /// A node without the operator key sends its `[[repo]]` entries to one that
 /// holds it; one no channel could be told for waits for the operator there,
 /// whose choice reaches the proposer as a record and settles its own entry.

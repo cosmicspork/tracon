@@ -2,7 +2,7 @@
 //! signed record per repository (`crate::repo_records`). Whoever stores one
 //! has already checked its signature against the pinned operator key.
 
-use proto::repo_record::RepoRecord;
+use proto::repo_record::{RepoBuild, RepoRecord};
 use rusqlite::{params, OptionalExtension, Row};
 
 use super::{Result, Store};
@@ -95,6 +95,92 @@ impl Store {
         let rows = stmt.query_map([channel], row)?;
         Ok(rows
             .map(|r| r.map(|held| held.record))
+            .collect::<rusqlite::Result<_>>()?)
+    }
+}
+
+/// How one node's builds of a repository stand against its record, as kept.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct BuildRow {
+    pub node: String,
+    pub channel: String,
+    #[serde(flatten)]
+    pub build: RepoBuild,
+}
+
+const BUILD_COLUMNS: &str = "repo, node, channel, issued_ms, state, step, error, at_ms";
+
+fn build_row(r: &Row<'_>) -> rusqlite::Result<BuildRow> {
+    Ok(BuildRow {
+        node: r.get(1)?,
+        channel: r.get(2)?,
+        build: RepoBuild {
+            repo: r.get(0)?,
+            issued_ms: r.get(3)?,
+            state: r.get(4)?,
+            step: r.get(5)?,
+            error: r.get(6)?,
+            at_ms: r.get(7)?,
+        },
+    })
+}
+
+impl Store {
+    /// Keep what `node` says of its builds of a repository `channel` owns,
+    /// unless it already said something newer. Whether it was kept.
+    pub fn repo_build_put(&self, node: &str, channel: &str, build: &RepoBuild) -> Result<bool> {
+        let conn = self.conn.lock().unwrap();
+        let changed = conn.execute(
+            "INSERT INTO repo_build (repo, node, channel, issued_ms, state, step, error, at_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             ON CONFLICT(repo, node) DO UPDATE SET channel = ?3, issued_ms = ?4, state = ?5,
+                 step = ?6, error = ?7, at_ms = ?8
+             WHERE excluded.at_ms > repo_build.at_ms",
+            params![
+                build.repo,
+                node,
+                channel,
+                build.issued_ms,
+                build.state,
+                build.step,
+                build.error,
+                build.at_ms
+            ],
+        )?;
+        Ok(changed > 0)
+    }
+
+    /// What `node` last said of its builds of `repo`.
+    pub fn repo_build_get(&self, repo: &str, node: &str) -> Result<Option<BuildRow>> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn
+            .query_row(
+                &format!("SELECT {BUILD_COLUMNS} FROM repo_build WHERE repo = ?1 AND node = ?2"),
+                [repo, node],
+                build_row,
+            )
+            .optional()?)
+    }
+
+    /// Every node's builds of every repository, by repository then node.
+    pub fn repo_builds(&self) -> Result<Vec<BuildRow>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {BUILD_COLUMNS} FROM repo_build ORDER BY repo, node"
+        ))?;
+        let rows = stmt.query_map([], build_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// What `node` said of its builds of the repositories `channel` owns.
+    pub fn repo_builds_of(&self, node: &str, channel: &str) -> Result<Vec<RepoBuild>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {BUILD_COLUMNS} FROM repo_build WHERE node = ?1 AND channel = ?2 ORDER BY repo"
+        ))?;
+        let rows = stmt.query_map([node, channel], build_row)?;
+        Ok(rows
+            .map(|r| r.map(|row| row.build))
             .collect::<rusqlite::Result<_>>()?)
     }
 }

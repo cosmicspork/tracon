@@ -94,6 +94,33 @@ pub struct RepoProposal {
     pub setup: String,
 }
 
+/// How the current record of a repository stands on one node that built
+/// it, as that node says on the repository's channel: built, rebuilding, or
+/// failed at a step. Each node sends only its own; the newest `at_ms` from
+/// a node replaces the last.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RepoBuild {
+    /// The repository's forge identity.
+    pub repo: String,
+    /// The `issued_ms` of the record this is the state of.
+    pub issued_ms: i64,
+    /// `built`, `rebuilding` or `failed`. Any other a receiver drops.
+    pub state: String,
+    /// What it is doing, or failed at: `image`, `snapshot` or `cleanup`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<String>,
+    /// Why it failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    pub at_ms: i64,
+}
+
+/// The states a [`RepoBuild`] can say.
+pub const BUILD_STATES: &[&str] = &["built", "rebuilding", "failed"];
+
+/// The longest `error` a [`RepoBuild`] carries; a longer one is cut.
+pub const MAX_BUILD_ERROR: usize = 2000;
+
 #[cfg(test)]
 mod tests {
     use super::*;

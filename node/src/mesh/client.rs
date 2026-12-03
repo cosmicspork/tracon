@@ -1857,6 +1857,19 @@ impl MeshClient {
                 }
                 return Opened::from(kept > 0);
             }
+            Payload::RepoBuilds { builds } if !env.is_direct() => {
+                let mut kept = 0;
+                for build in builds {
+                    if !crate::repo_rebuild::receivable(&self.store, &env.channel, build) {
+                        tracing::debug!(from = %sender, repo = %build.repo, channel = %env.channel, "repository build state not kept");
+                        continue;
+                    }
+                    if let Ok(true) = self.store.repo_build_put(sender, &env.channel, build) {
+                        kept += 1;
+                    }
+                }
+                return Opened::from(kept > 0);
+            }
             Payload::ChangesRequest {
                 channel,
                 after_site_seq,
@@ -2389,6 +2402,11 @@ impl MeshClient {
             if !records.is_empty() {
                 let _ = self.enqueue(channel, None, &Payload::RepoRecords { records });
             }
+            // With how this node's builds of them stand.
+            let builds = self.store.repo_builds_of(&me, channel).unwrap_or_default();
+            if !builds.is_empty() {
+                let _ = self.enqueue(channel, None, &Payload::RepoBuilds { builds });
+            }
         }
         sent
     }
@@ -2454,7 +2472,32 @@ impl MeshClient {
         loop {
             self.cfg.recorded.signed().await;
             self.send_signed_records();
+            self.send_builds();
         }
+    }
+
+    /// Queue what this node said of its builds and has not yet sent, each
+    /// on its repository's channel. One not queued is not lost: the
+    /// channel's next snapshot carries the latest.
+    pub fn send_builds(&self) -> usize {
+        let mut by_channel: std::collections::BTreeMap<String, Vec<_>> = Default::default();
+        for (channel, build) in self.cfg.recorded.take_builds() {
+            let builds = by_channel.entry(channel).or_default();
+            // Only the latest for each repository.
+            builds.retain(|b: &proto::repo_record::RepoBuild| b.repo != build.repo);
+            builds.push(build);
+        }
+        let mut sent = 0;
+        for (channel, builds) in by_channel {
+            let count = builds.len();
+            match self.enqueue(&channel, None, &Payload::RepoBuilds { builds }) {
+                Ok(()) => sent += count,
+                Err(error) => {
+                    tracing::debug!(%channel, %error, "repository build states not queued; they go with the next snapshot")
+                }
+            }
+        }
+        sent
     }
 
     /// Queue the records this node signed and has not yet sent, each on its
