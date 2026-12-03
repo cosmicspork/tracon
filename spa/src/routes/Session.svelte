@@ -6,6 +6,7 @@
   import PermissionCard from '../components/PermissionCard.svelte'
   import SessionAuditPanel from '../components/SessionAuditPanel.svelte'
   import SessionAuthorityPanel from '../components/SessionAuthorityPanel.svelte'
+  import KindChip from '../components/KindChip.svelte'
   import ShownWork from '../components/ShownWork.svelte'
   import ContinuationPanel from '../components/ContinuationPanel.svelte'
   import Name from '../components/Name.svelte'
@@ -457,7 +458,7 @@
         : undefined}
       >{session.harness_id === 'external' ? ['External agent', externalAgent(session.harness_session_id, session.harness_agent)].filter(Boolean).join(' · ') : session.model}</span
     >
-    <span class="chip">{session.phase}</span>
+    <KindChip id={session.id} phase={session.phase} />
     <span class="chip" class:self={owner?.is_self} class:off={unreachable !== null}
       >{chipLabel(store.nodes, session.node_id)}{unreachable !== null && owner?.last_seen_ms
         ? ` · last seen ${formatAge(owner.last_seen_ms, clock.now)}`
@@ -504,9 +505,6 @@
         ><Name kind="manifest" id={session.manifest_digest} /></span
       >
     {/if}
-    <a class="mono" href="#authority" title="where it runs, what it can reach, what it must ask about and what is refused"
-      >what it may do</a
-    >
     {#if canCompact || compactRunning}
       <button
         class="lnk"
@@ -763,12 +761,12 @@
     <PermissionCard permission={p} inline />
   {/each}
 
-  <!-- Not part of the page until asked for: the header's "what it may do" or
+  <!-- Not part of the page until asked for: the kind chip's popover or
        a permission card's "why this is asked" opens it. Keyed on navigation so
        following either link again reopens a panel the operator collapsed. -->
   {#if router.hash === '#authority'}
     {#key router.revision}
-      <SessionAuthorityPanel {id} open copy={syncNote} />
+      <SessionAuthorityPanel {id} open copy={syncNote} phase={session.phase} />
     {/key}
   {/if}
 

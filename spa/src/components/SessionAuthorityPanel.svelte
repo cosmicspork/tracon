@@ -9,10 +9,16 @@
   import { generatedName } from '../lib/names'
   import Name from './Name.svelte'
   import { formatDuration, formatTokens } from '../lib/format'
+  import { authorityLines } from '../lib/authorityLines'
   import type { FilesSyncNote } from '../lib/filesSync'
   import type { ActionStanding, SessionAuthority } from '../lib/types'
 
-  let { id, open = false, copy = null }: { id: string; open?: boolean; copy?: FilesSyncNote | null } = $props()
+  let {
+    id,
+    open = false,
+    copy = null,
+    phase,
+  }: { id: string; open?: boolean; copy?: FilesSyncNote | null; phase?: string } = $props()
 
   // The prop opens the panel; it does not hold it open. Null means the
   // operator has not touched it, so the anchor decides; once they have, their
@@ -45,6 +51,8 @@
   const allowed = $derived(byVerdict('allow'))
   const asked = $derived(byVerdict('ask'))
   const refused = $derived(byVerdict('deny'))
+  // The kind chip's summary, from the same function, so the two agree.
+  const summary = $derived(view ? authorityLines(view, phase) : [])
 
   function scopeNote(action: ActionStanding): string | null {
     if (!action.scoped.length) return null
@@ -67,6 +75,13 @@
   {:else if !view}
     <p class="dim">Reading the node's policy and grants…</p>
   {:else}
+    <ul class="summary">
+      {#each summary as line (line.text)}
+        <li class:y={line.may} class:n={!line.may}>
+          <span class="mark" aria-label={line.may ? 'may' : 'may not'}>{line.may ? '✓' : '✗'}</span>{line.text}
+        </li>
+      {/each}
+    </ul>
     <dl>
       <dt>Runs on</dt>
       <dd>
@@ -247,6 +262,23 @@
   li small em {
     font-style: normal;
     opacity: 0.6;
+  }
+  ul.summary {
+    margin-top: 10px;
+  }
+  ul.summary li {
+    grid-template-columns: 14px minmax(0, 1fr);
+    gap: 6px;
+    font-size: 13px;
+  }
+  .mark {
+    font-family: var(--mono);
+  }
+  li.y .mark {
+    color: var(--ok);
+  }
+  li.n .mark {
+    color: var(--crit);
   }
   .warn {
     color: var(--wait);
