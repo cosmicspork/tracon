@@ -93,42 +93,57 @@ fn rig_with(cfg: Config, broker: tracon::broker::SharedBroker) -> Rig {
     }
 }
 
-/// A rig whose node can publish to GitHub through a stub `gh` that records
-/// its arguments (one per line, in `gh.args`) and what it read on stdin (in
-/// `gh.stdin`), then prints the URL of the issue it pretends to open.
-fn publishing_rig(name: &str) -> Rig {
+/// A rig whose node publishes to a stub of GitHub's API that records each
+/// request it is sent (in `forge.requests`, a JSON line each) and answers an
+/// issue's creation as issue 362.
+async fn publishing_rig(name: &str) -> Rig {
     let dir = state::scratch(&format!("operator-{name}"));
-    let gh = dir.join("gh");
-    let args = dir.join("gh.args");
-    let stdin = dir.join("gh.stdin");
-    std::fs::write(
-        &gh,
-        format!(
-            "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done > '{}'\n\
-             /bin/cat > '{}'\n\
-             echo https://github.test/acme/tracon/issues/362\n",
-            args.display(),
-            stdin.display(),
-        ),
-    )
-    .unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
-    let mut cfg = Config::default();
-    cfg.publish.gh = gh.to_string_lossy().into_owned();
-    let broker = toml::from_str(
+    let log = dir.join("forge.requests");
+    let stub = move |method: axum::http::Method, uri: axum::http::Uri, body: String| {
+        let log = log.clone();
+        async move {
+            let sent: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+            let line = json!({ "method": method.as_str(), "path": uri.path(), "body": sent });
+            use std::io::Write;
+            let mut f = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&log)
+                .unwrap();
+            writeln!(f, "{line}").unwrap();
+            match (method.as_str(), uri.path()) {
+                ("POST", "/repos/cosmicspork/tracon/issues") => (
+                    axum::http::StatusCode::CREATED,
+                    axum::Json(json!({
+                        "number": 362, "title": sent["title"], "body": sent["body"],
+                        "state": "open", "labels": [], "assignees": [],
+                        "html_url": "https://github.test/cosmicspork/tracon/issues/362",
+                    })),
+                ),
+                _ => (
+                    axum::http::StatusCode::NOT_FOUND,
+                    axum::Json(json!({ "message": "Not Found" })),
+                ),
+            }
+        }
+    };
+    let app = axum::Router::new().route("/{*path}", axum::routing::any(stub));
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", l.local_addr().unwrap());
+    tokio::spawn(async move {
+        let _ = axum::serve(l, app).await;
+    });
+    let broker = toml::from_str(&format!(
         r#"
         [credentials.gh]
         channels = ["personal"]
         [credentials.gh.env]
         GH_TOKEN = "brokered"
-    "#,
-    )
+        GITHUB_API = "{base}"
+    "#
+    ))
     .unwrap();
-    rig_with(cfg, Arc::new(broker))
+    rig_with(Config::default(), Arc::new(broker))
 }
 
 impl Rig {
@@ -409,7 +424,7 @@ async fn a_peers_mirrored_question_never_answers_a_local_external_ask() {
 #[tokio::test]
 async fn a_published_draft_reports_its_issue_number_to_the_agent() {
     state::isolate();
-    let rig = publishing_rig("published");
+    let rig = publishing_rig("published").await;
     let out = rig
         .call(
             "report_issue",
@@ -448,9 +463,89 @@ async fn a_published_draft_reports_its_issue_number_to_the_agent() {
         .unwrap();
     assert_eq!(done["state"], "published", "{done}");
     assert_eq!(done["number"], 362);
-    assert_eq!(done["url"], "https://github.test/acme/tracon/issues/362");
+    assert_eq!(
+        done["url"],
+        "https://github.test/cosmicspork/tracon/issues/362"
+    );
     assert_eq!(done["title"], "drafts go quiet");
     assert_eq!(done["still_waiting"], false);
+}
+
+/// A draft its maker passes back by `issue_id` is replaced, keeping its id,
+/// until the operator decides it; another caller's is not theirs to revise,
+/// and a published or discarded one says which it was.
+#[tokio::test]
+async fn a_draft_is_revised_by_its_maker_until_it_is_decided() {
+    state::isolate();
+    let rig = publishing_rig("revised").await;
+    let id = rig.draft(&rig.ctx, "drafts go quiet").await;
+    let revised = rig
+        .call(
+            "report_issue",
+            json!({ "issue_id": id, "title": "drafts go quiet after a restart",
+                    "expected": "e2", "actual": "a2" }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(revised["issue_id"], id.as_str());
+    assert_eq!(revised["revised"], true);
+    let row = rig.store.issue_draft(&id).unwrap().unwrap();
+    assert_eq!(row.title, "drafts go quiet after a restart");
+    assert!(row.body.contains("e2"), "{}", row.body);
+    assert_eq!(
+        rig.store.issue_drafts(false).unwrap().len(),
+        1,
+        "no second draft"
+    );
+
+    // Another session's draft is not this one's to revise.
+    let other = CallContext::session("s2", "personal", "n1");
+    let err = rig
+        .tools
+        .call(
+            &other,
+            "report_issue",
+            &json!({ "issue_id": id, "title": "t", "expected": "e", "actual": "a" }),
+        )
+        .await
+        .unwrap_err();
+    assert!(err.contains("no draft"), "{err}");
+
+    let (status, published) = support::http::call(
+        &rig.operator,
+        "POST",
+        &format!("/api/operator/issues/{id}/publish"),
+        None,
+    )
+    .await;
+    assert_eq!(status, 200, "{published}");
+    let sent = forge_received("revised");
+    assert_eq!(sent[0]["body"]["title"], "drafts go quiet after a restart");
+    let err = rig
+        .call(
+            "report_issue",
+            json!({ "issue_id": id, "title": "t", "expected": "e", "actual": "a" }),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        err.contains("already published as https://github.test/"),
+        "{err}"
+    );
+
+    let gone = rig.draft(&rig.ctx, "a duplicate").await;
+    assert!(rig
+        .store
+        .discard_issue_draft(&gone, Some("duplicate"))
+        .unwrap());
+    let err = rig
+        .call(
+            "report_issue",
+            json!({ "issue_id": gone, "title": "t", "expected": "e", "actual": "a" }),
+        )
+        .await
+        .unwrap_err();
+    assert!(err.contains("was discarded (duplicate)"), "{err}");
 }
 
 /// Discarding is a decision the agent hears about, with the operator's
@@ -459,7 +554,7 @@ async fn a_published_draft_reports_its_issue_number_to_the_agent() {
 #[tokio::test]
 async fn a_discarded_draft_tells_the_waiting_agent_why() {
     state::isolate();
-    let rig = publishing_rig("discarded");
+    let rig = publishing_rig("discarded").await;
     let id = rig.draft(&rig.ctx, "a duplicate of something").await;
 
     let tools = rig.tools.clone();
@@ -1109,15 +1204,17 @@ async fn a_relayed_answer_to_a_question_mirrored_from_another_node_is_refused() 
     assert_eq!(mirrored.answer_json, None);
 }
 
-/// What the stub `gh` of [`publishing_rig`] recorded: its arguments and the
-/// body it read on stdin.
-fn gh_received(name: &str) -> (Vec<String>, String) {
+/// What the stub forge of [`publishing_rig`] was sent: each request's
+/// method, path and JSON body.
+fn forge_received(name: &str) -> Vec<Value> {
     let dir = std::path::PathBuf::from(std::env::var_os("TRACON_STATE_DIR").unwrap())
         .join("scratch")
         .join(format!("operator-{name}"));
-    let args = std::fs::read_to_string(dir.join("gh.args")).unwrap();
-    let stdin = std::fs::read_to_string(dir.join("gh.stdin")).unwrap();
-    (args.lines().map(str::to_string).collect(), stdin)
+    std::fs::read_to_string(dir.join("forge.requests"))
+        .unwrap_or_default()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect()
 }
 
 /// `report_issue` as `tools/list` hands it to the agent.
@@ -1293,13 +1390,12 @@ async fn a_field_one_character_over_its_cap_is_refused_by_name() {
 /// The binding limit is the body as published, attachments pretty-printed
 /// and JSON-escaped: a draft exactly at it is accepted and one character
 /// more is refused with the total, the limit and the largest fields. The
-/// accepted draft reaches `gh` on stdin, as exactly the body that was
-/// measured.
+/// accepted draft reaches the forge as exactly the body that was measured.
 #[tokio::test]
-async fn the_published_body_is_held_to_its_limit_and_sent_on_stdin() {
+async fn the_published_body_is_held_to_its_limit_and_sent_as_measured() {
     use tracon::mcp::operator::*;
     state::isolate();
-    let rig = publishing_rig("at-the-limit");
+    let rig = publishing_rig("at-the-limit").await;
     let args = |diagnosis: String| {
         json!({
             "title": "at the limit",
@@ -1355,13 +1451,15 @@ async fn the_published_body_is_held_to_its_limit_and_sent_on_stdin() {
     )
     .await;
     assert_eq!(status, 200, "{published}");
-    let (argv, body) = gh_received("at-the-limit");
-    assert!(
-        argv.windows(2).any(|w| w == ["--body-file", "-"]),
-        "{argv:?}"
-    );
-    assert!(!argv.iter().any(|a| a == "--body"), "{argv:?}");
-    assert_eq!(body, expected, "gh reads the measured body on stdin");
+    // Through the one path that writes an issue, `issue_create`'s, to
+    // tracon's repository.
+    let sent = forge_received("at-the-limit");
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0]["method"], "POST");
+    assert_eq!(sent[0]["path"], "/repos/cosmicspork/tracon/issues");
+    assert_eq!(sent[0]["body"]["title"], "at the limit");
+    let body = sent[0]["body"]["body"].as_str().unwrap().to_string();
+    assert_eq!(body, expected, "the forge is sent the measured body");
     assert!(body.chars().count() <= REPORT_BODY_MAX_CHARS);
     assert!(body.len() > REPORT_BODY_MAX_CHARS, "the body is multibyte");
 }

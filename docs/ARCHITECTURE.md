@@ -1555,10 +1555,15 @@ issue number beside its URL, and a discard records the operator's reason.
 there was none, on the node that drafted it. Like `approval_status`, it is
 dispatched before the policy is consulted, so a signed bundle that predates it
 cannot turn reading one's own draft into a question for the operator. The
-draft is measured as the exact body `gh issue create` receives (one builder,
+draft is measured as the exact body GitHub receives (one builder,
 `published_issue_body`, serves both), in characters, against 60,000, a margin
-under GitHub's observed 65,536; the body reaches `gh` on stdin, since in bytes
-it can pass Linux's limit on one argument.
+under GitHub's observed 65,536. Publishing goes through `issue_create`'s own
+code (`issues::publish_report`) with the channel's GitHub credential, so one
+path writes an issue; a request sent with no answer heard leaves the draft
+uncertain, to reconcile by its marker, never retried blind. Its maker may
+revise a draft by passing its `issue_id` back to `report_issue`: the text is
+replaced in place, id and marker kept, until the operator publishes or
+discards it, after which a revision is refused naming which.
 
 **Nothing a session calls waits on a person past one status call.** A person
 answers in minutes or hours and an MCP client abandons a call long before that, so

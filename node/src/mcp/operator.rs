@@ -19,6 +19,8 @@ pub const ASK: &str = "ask_operator";
 pub const NOTIFY: &str = "notify_operator";
 pub const REPORT: &str = "report_issue";
 pub const REPORT_STATUS: &str = "issue_report_status";
+/// Where a `report_issue` draft is published.
+pub const REPORT_REPOSITORY: &str = "cosmicspork/tracon";
 pub const QUESTION_STATUS: &str = "question_status";
 /// `ask_operator`'s question and choices.
 const MAX_TEXT: usize = 8 * 1024;
@@ -157,6 +159,10 @@ fn report_definition() -> Value {
         );
     }
     properties.insert(
+        "issue_id".into(),
+        json!({ "type": "string", "maxLength": 64 }),
+    );
+    properties.insert(
         "attachments".into(),
         json!({
             "type": "array",
@@ -181,7 +187,9 @@ fn report_definition() -> Value {
              (published as pretty-printed JSON), must fit in {} characters once published, \
              and any single field may use all of it; at most {MAX_ATTACHMENTS} attachments, \
              each with a name of at most {} and content of at most {}. Redacting \
-             secret-looking lines can lengthen a field.",
+             secret-looking lines can lengthen a field. To correct a draft you made, pass its \
+             `issue_id` with the whole report as it should read: it replaces the draft until \
+             the operator publishes or discards it.",
             thousands(GITHUB_ISSUE_TITLE_MAX_CHARS),
             thousands(REPORT_BODY_MAX_CHARS),
             thousands(REPORT_ATTACHMENT_NAME_MAX_CHARS),
@@ -619,11 +627,39 @@ fn report(store: &Arc<Store>, ctx: &CallContext, args: &Value) -> Result<Value, 
     let attachments_json = serde_json::to_string(&attachments).unwrap();
     // The id is in the published marker, so it is chosen before the body is
     // measured: the check below measures exactly the string `gh` is given.
-    let id = uuid::Uuid::now_v7().to_string();
+    // A revision keeps its draft's id, and so its marker.
+    let revising = match text_arg(args, "issue_id") {
+        Some(id) => Some(revisable(store, ctx, id)?),
+        None => None,
+    };
+    let id = revising
+        .clone()
+        .unwrap_or_else(|| uuid::Uuid::now_v7().to_string());
     let published = published_issue_body(&body, &attachments, &id);
     let total = published.chars().count();
     if total > REPORT_BODY_MAX_CHARS {
         return Err(over_budget(total, &fields, &attachments));
+    }
+    if let Some(id) = revising {
+        if !store
+            .revise_issue_draft(&id, &title.text, &body, &attachments_json)
+            .map_err(|e| e.to_string())?
+        {
+            // Decided between the check and the write.
+            return Err(revisable(store, ctx, &id).err().unwrap_or_else(|| {
+                format!("issue {id} is no longer a draft; it was not revised")
+            }));
+        }
+        return Ok(json!({
+            "issue_id": id,
+            "state": "draft",
+            "revised": true,
+            "next": format!(
+                "The draft now reads as you sent it; the operator decides on this version. \
+                 Call {REPORT_STATUS} with this issue_id to learn whether it was published or \
+                 discarded."
+            ),
+        }));
     }
     store
         .insert_issue_draft(&IssueDraftRow {
@@ -655,7 +691,45 @@ fn report(store: &Arc<Store>, ctx: &CallContext, args: &Value) -> Result<Value, 
     }))
 }
 
-/// The issue body exactly as `gh issue create` receives it: the drafted
+/// The id of a draft this caller made that is still a draft, or why it
+/// cannot be revised: none such, someone else's, or already decided.
+fn revisable(store: &Store, ctx: &CallContext, id: &str) -> Result<String, String> {
+    let row = store
+        .issue_draft(id)
+        .map_err(|e| e.to_string())?
+        .filter(|row| row.channel == ctx.channel && row.session_id.as_deref() == ctx.session_id())
+        .ok_or_else(|| {
+            format!("no draft {id} of yours to revise; leave issue_id out to draft a new one")
+        })?;
+    match row.state.as_str() {
+        "draft" => Ok(row.id),
+        "published" => Err(format!(
+            "issue {id} was already published{}; it cannot be revised",
+            row.published_url
+                .map(|url| format!(" as {url}"))
+                .unwrap_or_default()
+        )),
+        "discarded" => Err(format!(
+            "issue {id} was discarded{}; it cannot be revised. Draft a new one if it is still \
+             worth reporting",
+            row.discard_reason
+                .map(|reason| format!(" ({reason})"))
+                .unwrap_or_default()
+        )),
+        other => Err(format!(
+            "issue {id} is {other}: the operator is publishing it, so it cannot be revised"
+        )),
+    }
+}
+
+fn text_arg<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
+    args.get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
+
+/// The issue body exactly as the forge receives it: the drafted
 /// sections, the inspectable attachments as pretty-printed JSON, and the
 /// marker the operator searches for to reconcile an uncertain publication.
 /// Drafting measures this string and publishing sends it, so the two cannot

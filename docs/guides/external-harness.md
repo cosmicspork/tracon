@@ -144,7 +144,8 @@ opened, edited, closed, reopened and commented on with `issue_create`,
 take `provider` and `project`, on any project the channel's forge credential
 reaches (see the sessions guide).
 
-A defect in tracon itself goes to **`report_issue`** instead, and
+A defect in tracon itself goes to **`report_issue`** instead (passing a draft's
+`issue_id` back revises it until the operator decides), and
 **`issue_report_status`** says whether the operator published it, as which
 GitHub issue, or discarded it.
 
