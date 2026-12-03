@@ -11,6 +11,7 @@ pub mod frames;
 pub mod hub_headers;
 pub mod identity;
 pub mod mirror;
+pub mod move_home;
 pub mod recipe;
 pub mod review_events;
 pub mod sandbox_relay;

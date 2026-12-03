@@ -48,6 +48,13 @@ pub trait FrameStore: Send + Sync {
     /// channel is within `max_bytes`. Returns how many were dropped.
     fn prune(&self, channel: &str, older_than_ms: i64, max_bytes: u64) -> io::Result<usize>;
     fn channels(&self) -> io::Result<Vec<String>>;
+    /// Keep a frame another hub ordered, at the seq it had there, so every
+    /// member's cursor means the same here (moving a mesh to home). Frames
+    /// are imported oldest first; one already held at that seq is kept.
+    fn import(&self, channel: &str, seq: u64, envelope: &str, now_ms: i64) -> io::Result<()>;
+    /// Assign no seq below `next` from now on: a channel whose frames the
+    /// other hub had already pruned still continues its numbering here.
+    fn raise_next(&self, channel: &str, next: u64) -> io::Result<()>;
 }
 
 /// Whether a frame of `len` bytes joins a page already holding `count` frames
@@ -131,6 +138,31 @@ impl FrameStore for MemoryFrames {
 
     fn channels(&self) -> io::Result<Vec<String>> {
         Ok(self.channels.lock().unwrap().keys().cloned().collect())
+    }
+
+    fn import(&self, channel: &str, seq: u64, envelope: &str, now_ms: i64) -> io::Result<()> {
+        let mut m = self.channels.lock().unwrap();
+        let c = m.entry(channel.to_string()).or_insert_with(|| MemChannel {
+            frames: VecDeque::new(),
+            next: 1,
+        });
+        if c.frames.iter().any(|f| f.0 == seq) {
+            return Ok(());
+        }
+        let at = c.frames.partition_point(|f| f.0 < seq);
+        c.frames.insert(at, (seq, envelope.to_string(), now_ms));
+        c.next = c.next.max(seq + 1);
+        Ok(())
+    }
+
+    fn raise_next(&self, channel: &str, next: u64) -> io::Result<()> {
+        let mut m = self.channels.lock().unwrap();
+        let c = m.entry(channel.to_string()).or_insert_with(|| MemChannel {
+            frames: VecDeque::new(),
+            next: 1,
+        });
+        c.next = c.next.max(next);
+        Ok(())
     }
 }
 
@@ -260,6 +292,23 @@ impl FrameStore for FsFrames {
             }
         }
         Ok(dropped)
+    }
+
+    fn import(&self, channel: &str, seq: u64, envelope: &str, _now_ms: i64) -> io::Result<()> {
+        let _g = self.lock.lock().unwrap();
+        let dir = self.dir(channel);
+        let name = format!("{seq:020}");
+        if !dir.join(&name).exists() {
+            atomic_write(&dir, &name, envelope.as_bytes())?;
+        }
+        let next = self.next_seq(channel)?.max(seq + 1);
+        atomic_write(&dir, ".seq", next.to_string().as_bytes())
+    }
+
+    fn raise_next(&self, channel: &str, next: u64) -> io::Result<()> {
+        let _g = self.lock.lock().unwrap();
+        let next = self.next_seq(channel)?.max(next);
+        atomic_write(&self.dir(channel), ".seq", next.to_string().as_bytes())
     }
 
     fn channels(&self) -> io::Result<Vec<String>> {

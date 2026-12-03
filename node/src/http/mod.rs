@@ -140,6 +140,7 @@ pub fn router(state: AppState) -> Router {
             axum::routing::delete(admin::remove_member),
         )
         .route("/api/admin/mesh/hub-share", post(admin::share_with_hub))
+        .route("/api/admin/mesh/move-home", post(admin::move_home))
         .route("/api/admin/maintenance", get(admin::maintenance))
         .route(
             "/api/admin/maintenance/boundary-check",
@@ -731,6 +732,10 @@ pub async fn serve_home(cfg: &Config, node_id: &str) -> Result<()> {
         relay = mesh.home_relay_domain.as_deref().unwrap_or("off"),
         "this node is the mesh's home"
     );
+    crate::mesh::move_home::set_home(crate::mesh::move_home::HomeStores {
+        frames: home.frames.clone(),
+        members: home.members.clone(),
+    });
     let router = home.router;
     tokio::spawn(async move {
         // The peer's address keys the relay's per-client handshake limit.

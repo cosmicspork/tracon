@@ -25,6 +25,24 @@ Every other node points `hub_url` at the home listener's public address (`home_u
 which this node's invitations name) and works as it would with a separate hub. Sessions still start and run while home is unreachable; frames
 wait in each node's outbox.
 
+A mesh that runs on a standalone hub moves to a home node with `tracon mesh move-home`,
+run at the node that will be home (with `[mesh] home = true`, restarted, and holding the
+operator key) while it still dials the old hub:
+
+```sh
+tracon mesh move-home --to https://mesh.example.org
+```
+
+The operator key signs a notice naming the new address. The old hub records it and from
+then on takes no writes: it still answers reads, and every answer carries the notice. Its
+members and every channel's frames are copied to home at the sequence numbers they had,
+so every member's place in each channel still holds, and home dials its own listener.
+Each member follows the notice on its next contact with the old hub, writing the new
+`hub_url` into its `node.toml`, but only when the operator key it pins signed it; a
+member that pins none stays, and says so. Frames a member queued meanwhile wait and go
+to home. Keep the old hub running until every member has moved, offline ones included:
+one that comes back after the old hub is gone needs `hub_url` set by hand.
+
 The standalone `tracon-hub` still works, for this release; it will then be retired in
 favour of a home node:
 

@@ -1936,6 +1936,18 @@ a service token; the node's signature is still what authorises it. The relay sta
 outside any login proxy: its gate is the TLS pinned to the node and the one-time token
 inside it. The standalone `tracon-hub` keeps working for one release.
 
+**A mesh moves home under the operator's signature.** `tracon mesh move-home --to <url>`,
+at the home node while it still dials the old hub, signs `tracon-mesh-move/v1` (the
+address and when) with the operator key and records it on the old hub (`POST /v0/move`,
+any `@mesh` member). From then on that hub refuses writes with `410 Gone`, answers reads,
+puts the notice on every response (`x-tracon-moved`) and lets the recording member read
+every channel. Home raises each channel's numbering past the old hub's latest first,
+then copies members (not the old hub's replica) and frames at their seqs, so no cursor
+moves. The hub cannot check the signature, since it pins no key; members do, and follow
+only a notice their pinned operator key signed, rewriting `hub_url` and redialling at
+once. A member that recorded a forged notice can stop the old hub taking writes, but
+moves nobody.
+
 **The hub is authoritative for ordering, never for availability.** Every node holds
 a full local replica; reads resolve locally; sessions start with the hub
 unreachable. Sync is hub-and-spoke so conflicts are only ever pairwise: site-stamped

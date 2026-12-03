@@ -731,7 +731,7 @@ async fn a_credential_handoff_lands_in_the_receivers_sealed_store() {
     };
     tracon::mesh::enroll::post_direct(
         &a.id,
-        a.client.hub_url(),
+        &a.client.hub_url(),
         &b.id.node_id(),
         &b.id.x25519_public(),
         &payload,
@@ -803,7 +803,7 @@ async fn a_frame_that_precedes_its_key_is_held_and_applied_when_the_key_lands() 
     .unwrap();
     tracon::mesh::enroll::post_direct(
         &a.id,
-        a.client.hub_url(),
+        &a.client.hub_url(),
         &b.id.node_id(),
         &b.id.x25519_public(),
         &handoff,
@@ -877,7 +877,7 @@ async fn a_removed_member_is_refused_visibly_and_is_handed_no_further_keys() {
     .unwrap();
     tracon::mesh::enroll::post_direct(
         &a.id,
-        a.client.hub_url(),
+        &a.client.hub_url(),
         &bi,
         &b.id.x25519_public(),
         &handoff,
@@ -1048,7 +1048,7 @@ async fn a_frame_from_another_wire_version_is_refused_with_a_reason() {
     env.v = proto::CONTRACT_VERSION + 1;
 
     // The hub refuses to relay it, saying which versions disagree.
-    let (status, body) = post_frame(&a.id, a.client.hub_url(), &env).await;
+    let (status, body) = post_frame(&a.id, &a.client.hub_url(), &env).await;
     assert_eq!(status, 400, "{body}");
     assert!(body.contains("wire version"), "{body}");
 
@@ -1476,7 +1476,7 @@ async fn shared_from_a(
     };
     tracon::mesh::enroll::post_direct(
         &a.id,
-        a.client.hub_url(),
+        &a.client.hub_url(),
         &b.id.node_id(),
         &b.id.x25519_public(),
         &Payload::CredentialHandoff {
