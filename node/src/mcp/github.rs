@@ -21,8 +21,9 @@ use crate::{broker::SharedBroker, forge::Forge, mcp::CallContext};
 pub const CREDENTIAL: &str = "gh";
 pub const PR_STATUS: &str = "pr_status";
 pub const PR_COMMENT: &str = "pr_comment";
-/// Named for the forge, not `gh issue comment`'s `issue_comment`: that was
-/// the node's own Jira tool, and a past approval may still name it (#593).
+/// Named for the forge when `issue_comment` was still the node's own Jira
+/// tool (#593). Now an alias of `issues::ISSUE_COMMENT`, kept for one
+/// release (#1307).
 pub const ISSUE_COMMENT: &str = "github_issue_comment";
 pub const RUN_STATUS: &str = "run_status";
 pub const PR_MERGE: &str = "pr_merge";
@@ -126,8 +127,8 @@ pub fn definitions() -> Vec<Value> {
         }),
         json!({
             "name": PR_COMMENT,
-            "description": "Post one comment on a GitHub pull request. For a GitHub issue use \
-                            github_issue_comment. The operator is asked before it posts. An asked call returns `awaiting_operator` with an `approval_id` at once, and approval_status reports the outcome.",
+            "description": "Post one comment on a GitHub pull request. For an issue use \
+                            issue_comment. The operator is asked before it posts. An asked call returns `awaiting_operator` with an `approval_id` at once, and approval_status reports the outcome.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -140,9 +141,10 @@ pub fn definitions() -> Vec<Value> {
         }),
         json!({
             "name": ISSUE_COMMENT,
-            "description": "Post one comment on a GitHub issue (`number` is the issue's number \
-                            in `repo`). Not for Jira issues, and not for pull requests, which are \
-                            pr_comment. The operator is asked before it posts. An asked call returns `awaiting_operator` with an `approval_id` at once, and approval_status reports the outcome.",
+            "description": "Deprecated alias of issue_comment, removed in the next release: use \
+                            issue_comment. Post one comment on a GitHub issue (`number` is the \
+                            issue's number in `repo`). Not for Jira issues, and not for pull \
+                            requests, which are pr_comment. The operator is asked before it posts. An asked call returns `awaiting_operator` with an `approval_id` at once, and approval_status reports the outcome.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -757,7 +759,10 @@ pub async fn call(
 }
 
 /// The channel's GitHub token and API root, from the broker.
-fn endpoint(broker: &SharedBroker, ctx: &CallContext) -> Result<(String, String), String> {
+pub(crate) fn endpoint(
+    broker: &SharedBroker,
+    ctx: &CallContext,
+) -> Result<(String, String), String> {
     let env = broker
         .read()
         .unwrap()

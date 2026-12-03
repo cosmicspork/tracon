@@ -493,8 +493,13 @@ fn prose_fields(action: &str) -> &'static [&'static str] {
         work::WORK_DISCOVER | work::WORK_UPDATE | work::WORK_CREATE => &["title", "body"],
         // A plugin's tool has the prose its schema marks stripped by the node
         // (`mcp::Tools::policy_arguments`) before it gets here.
+        // An issue's text is for its readers, and may well name what the
+        // policy matches on.
+        crate::mcp::issues::ISSUE_CREATE | crate::mcp::issues::ISSUE_EDIT => &["title", "body"],
+        crate::mcp::issues::ISSUE_CLOSE | crate::mcp::issues::ISSUE_REOPEN => &["comment"],
         github::PR_COMMENT
         | github::ISSUE_COMMENT
+        | crate::mcp::issues::ISSUE_COMMENT
         | github::PR_REPLY
         | gitlab::MR_COMMENT
         | gitlab::MR_REPLY
@@ -935,8 +940,8 @@ mod tests {
         assert_eq!(
             (policy().version, sha.as_str()),
             (
-                31,
-                "81899834ade39f7cf12be2bdc303538025f2d6e72466049609eae93b733b8f2b"
+                32,
+                "df988421c5b83fa886828cd554b130a98ea5794ada6efc537336459f4fd67081"
             ),
             "working-agreements.toml changed: raise its version and pin the new hash"
         );
@@ -1133,6 +1138,18 @@ mod tests {
                 serde_json::json!({ "repo": "o/r", "number": 1, "body": body }),
             ),
             (
+                "issue_comment",
+                serde_json::json!({ "provider": "github", "project": "o/r", "number": 1, "body": body }),
+            ),
+            (
+                "issue_create",
+                serde_json::json!({ "provider": "gitlab", "project": "g/p", "title": body, "body": body }),
+            ),
+            (
+                "issue_close",
+                serde_json::json!({ "provider": "github", "project": "o/r", "number": 1, "comment": body }),
+            ),
+            (
                 "pr_reply",
                 serde_json::json!({ "repo": "o/r", "number": 1, "thread_id": "t", "body": body }),
             ),
@@ -1190,6 +1207,8 @@ mod tests {
             "mr_discussions",
             "mr_for_branch",
             "mr_status",
+            "issue_read",
+            "issue_list",
         ];
         // Merges are asked here and still need an authority grant; no rule
         // names the tools, so neither is denied.
@@ -1200,6 +1219,11 @@ mod tests {
             "run_dispatch",
             "pr_comment",
             "github_issue_comment",
+            "issue_comment",
+            "issue_create",
+            "issue_edit",
+            "issue_close",
+            "issue_reopen",
             "mr_comment",
             "pr_reply",
             "mr_reply",

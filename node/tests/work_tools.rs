@@ -291,8 +291,14 @@ async fn the_forge_and_tracker_tools_are_offered_to_the_bound_channel_and_node()
     ] {
         assert!(work.contains(&n.to_string()), "{n} missing from {work:?}");
     }
-    // The node offers no Jira tool of its own, whatever the channel binds.
-    assert!(!work.iter().any(|n| n.starts_with("issue")), "{work:?}");
+    // The node offers no Jira tool of its own, whatever the channel binds:
+    // its `issue_*` tools are the forge's issues (#1307), and take no `key`.
+    for issue in work.iter().filter(|n| n.starts_with("issue")) {
+        assert!(
+            tracon::mcp::issues::TOOLS.contains(&issue.as_str()),
+            "{issue} in {work:?}"
+        );
+    }
     let elsewhere = names("work", "n2");
     assert!(elsewhere.contains(&"mr_status".to_string()));
     assert!(names("personal", "n1").is_empty());

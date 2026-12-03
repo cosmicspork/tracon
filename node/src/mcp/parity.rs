@@ -48,8 +48,8 @@ pub const OPERATIONS: &[Operation] = &[
         what: "comment on an issue",
         github: Side::Tool(github::ISSUE_COMMENT),
         gitlab: Side::None(
-            "the GitLab tools reach merge requests and pipelines, not GitLab's issue tracker; \
-             an issue there is commented on by a person",
+            "github_issue_comment is the GitHub-only alias of issue_comment, kept for one \
+             release; issue_comment takes provider gitlab for a GitLab issue",
         ),
         ci_write: false,
     },

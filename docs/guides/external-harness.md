@@ -138,6 +138,12 @@ report ID to revise it. Decisions are tied to the inspected content, so stale
 acknowledgements cannot approve a newer report. Acknowledgement is a human action,
 independent of whether a push service accepted its notification.
 
+Issues on the forge are read with `issue_read` and `issue_list`, unattended, and
+opened, edited, closed, reopened and commented on with `issue_create`,
+`issue_edit`, `issue_close`, `issue_reopen` and `issue_comment`, each asked. They
+take `provider` and `project`, on any project the channel's forge credential
+reaches (see the sessions guide).
+
 A defect in tracon itself goes to **`report_issue`** instead, and
 **`issue_report_status`** says whether the operator published it, as which
 GitHub issue, or discarded it.

@@ -22,7 +22,7 @@
 # refuses a different bundle under the version it already runs, and offers
 # the shipped one only when its version is higher.
 
-version = 31
+version = 32
 
 # --- 1. The harness and Git's internals stay the node's ---------------------
 # The harness's own configuration is the node's to write, not the session's.
@@ -135,6 +135,8 @@ matches = [
     "run_status",
     "run_logs",
     "run_wait",
+    "issue_read",
+    "issue_list",
     "jira-review__search",
     "jira-review__issue",
     "jira-review__transitions",
