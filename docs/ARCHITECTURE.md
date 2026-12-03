@@ -2114,7 +2114,9 @@ Invariants on top of the wire:
   record signed by that key (`proto::setting_record`, `channel_settings`),
   carried on the channel (`SettingRecords`) and ordered by when the key signed
   it, so two edits never resolve by arrival; a handoff for a channel with a
-  record carries its keyring alone. While enrolling, a node has no records yet, so it takes its first
+  record carries its keyring alone. The channel's launch manifest items and
+  channel-wide authority grants are setting records too (`manifest/<kind>/<name>`,
+  `grant/<id>`). While enrolling, a node has no records yet, so it takes its first
   handoff from the inviter alone: filling the slot returns the id of the node
   that opened it, `tracon enroll` prints that node's fingerprint for the operator
   to compare with the one the inviter printed, and a direct frame from any other

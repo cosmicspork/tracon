@@ -2049,6 +2049,97 @@ async fn a_channels_bindings_are_its_signed_record_and_a_handoff_no_longer_chang
     assert!(refusal.contains("did not sign it"), "{refusal}");
 }
 
+/// A channel's launch manifest items and its channel-wide grants (the
+/// fetch allow list among them) are its signed records too: made, changed,
+/// removed or revoked where the key is, the same on every node of the
+/// channel. A grant for one session stays the node's.
+#[tokio::test]
+async fn a_channels_manifest_and_grants_follow_the_key_to_every_node() {
+    use tracon::policy::bundle;
+    state::isolate();
+    let (a, b) = pair().await;
+    let (signing, _) = bundle::generate_key();
+    bundle::write_key(&signing).unwrap();
+    let cfg = a.client.config().clone();
+    let sync = || async {
+        a.client.send_settings();
+        a.client.drain_once().await.unwrap();
+        b.client.pull_once().await.unwrap();
+    };
+
+    a.store
+        .manifest_put_text("personal", "instruction", "style", "be brief")
+        .unwrap();
+    tracon::channel_settings::publish_manifest(&cfg, &a.store, "personal", "instruction", "style")
+        .unwrap();
+    let grant = |id: &str, session: Option<&str>| tracon::store::AuthorityGrantRow {
+        id: id.into(),
+        action: "fetch".into(),
+        verdict: "allow".into(),
+        target: "https://docs.example/*".into(),
+        channel: "personal".into(),
+        session_id: session.map(str::to_string),
+        revision: None,
+        expires_ms: None,
+        revoked_ms: None,
+        reason: "test".into(),
+        created_ms: now_ms(),
+    };
+    a.store
+        .authority_grant_insert(&grant("g-chan", None))
+        .unwrap();
+    a.store
+        .authority_grant_insert(&grant("g-session", Some("s1")))
+        .unwrap();
+    tracon::channel_settings::publish_grant(&cfg, &a.store, "g-chan").unwrap();
+    tracon::channel_settings::publish_grant(&cfg, &a.store, "g-session").unwrap();
+    sync().await;
+    let items = b.store.manifest_items("personal").unwrap();
+    assert_eq!(items.len(), 1, "{items:?}");
+    assert_eq!(items[0].body, "be brief");
+    assert!(b.store.authority_grant("g-chan").unwrap().is_some());
+    assert!(
+        b.store.authority_grant("g-session").unwrap().is_none(),
+        "a session's grant is its node's"
+    );
+
+    // Changed, removed and revoked where the key is: the same on B.
+    a.store
+        .manifest_put_text("personal", "instruction", "style", "be briefer")
+        .unwrap();
+    tracon::channel_settings::publish_manifest(&cfg, &a.store, "personal", "instruction", "style")
+        .unwrap();
+    sync().await;
+    assert_eq!(
+        b.store.manifest_items("personal").unwrap()[0].body,
+        "be briefer"
+    );
+    a.store
+        .manifest_remove("personal", "instruction", "style")
+        .unwrap();
+    tracon::channel_settings::publish_manifest(&cfg, &a.store, "personal", "instruction", "style")
+        .unwrap();
+    a.store.authority_grant_revoke("g-chan").unwrap();
+    tracon::channel_settings::publish_grant(&cfg, &a.store, "g-chan").unwrap();
+    sync().await;
+    assert!(b.store.manifest_items("personal").unwrap().is_empty());
+    assert!(b
+        .store
+        .authority_grant("g-chan")
+        .unwrap()
+        .unwrap()
+        .revoked_ms
+        .is_some());
+
+    // Without the key, a change to them is refused.
+    assert!(bundle::drop_key().unwrap());
+    let refused = match tracon::channel_settings::writer(b.client.config(), &b.store, "personal") {
+        Err(why) => why,
+        Ok(_) => panic!("a node without the key may not change them"),
+    };
+    assert!(refused.contains("operator key"), "{refused}");
+}
+
 /// How a node's builds of a channel's repository stand reaches the other
 /// nodes of the channel, each kept as the sender's; one about a repository
 /// another channel owns is dropped.

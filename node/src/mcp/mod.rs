@@ -4466,15 +4466,25 @@ impl Tools {
         }
         let decided = access.store.get_approval(id)?.unwrap_or(approval);
         if let Some(pattern) = saved_pattern {
+            // The channel's list where this node may change it; else, where
+            // the operator key governs the channel and this node does not
+            // hold it, this session's alone.
+            let cfg = access.manager.cfg().clone();
+            let whole_channel =
+                crate::channel_settings::writer(&cfg, &access.store, &decided.channel).is_ok();
+            let id = uuid::Uuid::now_v7().to_string();
             access
                 .store
                 .authority_grant_insert(&crate::store::AuthorityGrantRow {
-                    id: uuid::Uuid::now_v7().to_string(),
+                    id: id.clone(),
                     action: crate::authority::FETCH.into(),
                     verdict: "allow".into(),
                     target: pattern,
                     channel: decided.channel.clone(),
-                    session_id: None,
+                    session_id: match whole_channel {
+                        true => None,
+                        false => decided.session_id.clone(),
+                    },
                     revision: None,
                     expires_ms: None,
                     revoked_ms: None,
@@ -4484,6 +4494,9 @@ impl Tools {
                     ),
                     created_ms: crate::store::now_ms(),
                 })?;
+            if let Err(error) = crate::channel_settings::publish_grant(&cfg, &access.store, &id) {
+                tracing::warn!(%error, "a fetch allow-list entry saved here was not signed");
+            }
         }
         access
             .manager

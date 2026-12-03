@@ -1,5 +1,8 @@
-//! Settings a channel owns (`proto::setting_record`), starting with its
-//! shared bindings.
+//! Settings a channel owns (`proto::setting_record`): its shared bindings,
+//! each item of its launch manifest (`manifest/<kind>/<name>`), and each of
+//! its authority grants that holds for the whole channel (`grant/<id>`,
+//! the fetch allow list among them). A grant for one session stays the
+//! node's.
 //!
 //! A channel's bindings used to travel with its key: any member's edit was
 //! handed to every other member, which took it as sent, with membership as
@@ -93,10 +96,134 @@ pub fn accept(
     let kept = store
         .setting_record_put(record, from_node, now)
         .map_err(|e| Refused::Setup(e.to_string()))?;
-    if kept && record.key == BINDINGS {
-        apply(store, &record.channel, record.value.as_deref()).map_err(Refused::Setup)?;
+    if kept {
+        apply_record(store, record).map_err(Refused::Setup)?;
     }
     Ok(kept)
+}
+
+/// The key a manifest item's record is kept under.
+pub fn manifest_key(kind: &str, name: &str) -> String {
+    format!("{MANIFEST_PREFIX}{kind}/{name}")
+}
+
+/// The key a grant's record is kept under.
+pub fn grant_key(id: &str) -> String {
+    format!("{GRANT_PREFIX}{id}")
+}
+
+/// Keys of a channel's launch manifest items: `manifest/<kind>/<name>`.
+pub const MANIFEST_PREFIX: &str = "manifest/";
+/// Keys of a channel's grants: `grant/<id>`.
+pub const GRANT_PREFIX: &str = "grant/";
+
+/// Lay a kept record over what this node holds. A setting it does not know
+/// is left to a node that does.
+fn apply_record(store: &Store, record: &SettingRecord) -> Result<(), String> {
+    let value = record.value.as_deref();
+    if record.key == BINDINGS {
+        return apply(store, &record.channel, value);
+    }
+    if let Some(rest) = record.key.strip_prefix(MANIFEST_PREFIX) {
+        let Some((kind, name)) = rest.split_once('/') else {
+            return Err(format!("{} names no manifest item", record.key));
+        };
+        return match value {
+            None => store
+                .manifest_remove(&record.channel, kind, name)
+                .map(|_| ())
+                .map_err(|e| e.to_string()),
+            Some(value) => {
+                let row: crate::store::manifest::ManifestItemRow =
+                    serde_json::from_str(value).map_err(|e| e.to_string())?;
+                if row.channel != record.channel || row.kind != kind || row.name != name {
+                    return Err(format!("{} holds another item", record.key));
+                }
+                store.manifest_put_item(&row).map_err(|e| e.to_string())
+            }
+        };
+    }
+    if let Some(id) = record.key.strip_prefix(GRANT_PREFIX) {
+        let Some(value) = value else {
+            return store
+                .authority_grant_revoke(id)
+                .map(|_| ())
+                .map_err(|e| e.to_string());
+        };
+        let row: crate::store::AuthorityGrantRow =
+            serde_json::from_str(value).map_err(|e| e.to_string())?;
+        if row.id != id || row.channel != record.channel || row.session_id.is_some() {
+            return Err(format!("{} holds another grant", record.key));
+        }
+        return store.authority_grant_put(&row).map_err(|e| e.to_string());
+    }
+    Ok(())
+}
+
+/// Who may change a channel's replicated settings here.
+pub enum Writer {
+    /// Outside a mesh with a pinned key: the node's own tables.
+    Local,
+    /// This node holds the operator key: it signs each change.
+    Holder,
+}
+
+/// Whether this node may change `channel`'s replicated settings, and how.
+/// Refused where the operator key governs them and this node does not hold
+/// it.
+pub fn writer(cfg: &crate::config::Config, store: &Store, channel: &str) -> Result<Writer, String> {
+    if !crate::repo_records::record_mode(cfg) && !governed(store, channel) {
+        return Ok(Writer::Local);
+    }
+    match crate::policy::bundle::holds_key() {
+        true => Ok(Writer::Holder),
+        false => Err(format!(
+            "channel {channel}'s settings are signed by the operator key; change them on a node that holds it"
+        )),
+    }
+}
+
+/// After this node changed one item of `channel`'s manifest: sign what it
+/// holds now (`None` once removed) and queue it, where the key governs it.
+pub fn publish_manifest(
+    cfg: &crate::config::Config,
+    store: &Store,
+    channel: &str,
+    kind: &str,
+    name: &str,
+) -> Result<(), String> {
+    if let Writer::Local = writer(cfg, store, channel)? {
+        return Ok(());
+    }
+    let row = store
+        .manifest_item(channel, kind, name)
+        .map_err(|e| e.to_string())?;
+    let value = row
+        .map(|row| serde_json::to_string(&row))
+        .transpose()
+        .map_err(|e| e.to_string())?;
+    let record = sign(store, channel, &manifest_key(kind, name), value)?;
+    cfg.recorded.send_settings(vec![record]);
+    Ok(())
+}
+
+/// After this node made or revoked grant `id`: sign it as it stands and
+/// queue it, where the key governs its channel. A grant for one session is
+/// the node's alone.
+pub fn publish_grant(cfg: &crate::config::Config, store: &Store, id: &str) -> Result<(), String> {
+    let Some(row) = store.authority_grant(id).map_err(|e| e.to_string())? else {
+        return Ok(());
+    };
+    if row.session_id.is_some() {
+        return Ok(());
+    }
+    if let Writer::Local = writer(cfg, store, &row.channel)? {
+        return Ok(());
+    }
+    let value = serde_json::to_string(&row).map_err(|e| e.to_string())?;
+    let record = sign(store, &row.channel, &grant_key(id), Some(value))?;
+    cfg.recorded.send_settings(vec![record]);
+    Ok(())
 }
 
 /// Sign `value` (`None` removes it) for `channel`'s setting `key`, newer
@@ -155,6 +282,46 @@ pub fn settle(store: &Store) -> Vec<SettingRecord> {
             }
             Err(error) => {
                 tracing::warn!(channel = %channel.name, %error, "the channel's bindings could not be signed")
+            }
+        }
+    }
+    // Each manifest item and channel-wide grant held with no record yet.
+    let mut unsigned: Vec<(String, String, String)> = Vec::new();
+    for channel in store.channel_list().unwrap_or_default() {
+        if channel.name.starts_with('@') {
+            continue;
+        }
+        for row in store.manifest_items(&channel.name).unwrap_or_default() {
+            let key = manifest_key(&row.kind, &row.name);
+            if let Ok(value) = serde_json::to_string(&row) {
+                unsigned.push((channel.name.clone(), key, value));
+            }
+        }
+    }
+    for row in store.authority_grants(false).unwrap_or_default() {
+        if row.session_id.is_none() && !row.channel.starts_with('@') {
+            if let Ok(value) = serde_json::to_string(&row) {
+                unsigned.push((row.channel.clone(), grant_key(&row.id), value));
+            }
+        }
+    }
+    for (channel, key, value) in unsigned {
+        if store
+            .setting_record_get(&channel, &key)
+            .ok()
+            .flatten()
+            .is_some()
+        {
+            continue;
+        }
+        if value.len() > proto::setting_record::MAX_VALUE_BYTES {
+            tracing::warn!(%channel, %key, "too large to sign as the channel's; it stays this node's");
+            continue;
+        }
+        match sign(store, &channel, &key, Some(value)) {
+            Ok(record) => signed.push(record),
+            Err(error) => {
+                tracing::warn!(%channel, %key, %error, "a channel setting could not be signed")
             }
         }
     }

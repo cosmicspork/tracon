@@ -112,6 +112,54 @@ impl Store {
         Ok(rows)
     }
 
+    /// Store an item as a channel's signed record gives it
+    /// (`crate::channel_settings`), whatever its kind.
+    pub fn manifest_put_item(&self, row: &ManifestItemRow) -> Result<()> {
+        if ![KIND_SKILL, KIND_INSTRUCTION, KIND_AGENT].contains(&row.kind.as_str()) {
+            return Err(StoreError::Invalid(format!(
+                "`{}` is not a manifest kind",
+                row.kind
+            )));
+        }
+        let warnings = serde_json::to_string(&row.warnings)?;
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO manifest_item
+                (channel, kind, name, source, digest, body, warnings, imported_ms)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8)
+             ON CONFLICT(channel, kind, name) DO UPDATE SET
+                source=?4, digest=?5, body=?6, warnings=?7, imported_ms=?8",
+            params![
+                row.channel,
+                row.kind,
+                row.name,
+                row.source,
+                row.digest,
+                row.body,
+                warnings,
+                row.imported_ms,
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// One item of a channel's manifest.
+    pub fn manifest_item(
+        &self,
+        channel: &str,
+        kind: &str,
+        name: &str,
+    ) -> Result<Option<ManifestItemRow>> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn
+            .query_row(
+                "SELECT * FROM manifest_item WHERE channel=?1 AND kind=?2 AND name=?3",
+                params![channel, kind, name],
+                ManifestItemRow::from_row,
+            )
+            .optional()?)
+    }
+
     pub fn manifest_remove(&self, channel: &str, kind: &str, name: &str) -> Result<bool> {
         let conn = self.conn.lock().unwrap();
         let n = conn.execute(

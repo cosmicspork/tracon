@@ -258,8 +258,31 @@ pub async fn create_authority_grant(
         reason: b.reason,
         created_ms: crate::store::now_ms(),
     };
+    // A grant for the whole channel is the channel's, signed by the
+    // operator key where it governs the channel's settings.
+    if row.session_id.is_none() {
+        crate::channel_settings::writer(&s.cfg, s.store(), &row.channel)
+            .map_err(|why| ApiError::new(StatusCode::CONFLICT, why))?;
+    }
     s.store().authority_grant_insert(&row)?;
+    publish_or_warn(
+        crate::channel_settings::publish_grant(&s.cfg, s.store(), &row.id),
+        &s,
+    );
     Ok(Json(crate::authority::grant_visible(&row)))
+}
+
+/// Send a channel setting this node just signed, or say why it was not:
+/// the change stands here either way.
+fn publish_or_warn(published: Result<(), String>, s: &AppState) {
+    match published {
+        Ok(()) => {
+            if let Some(mesh) = &s.mesh {
+                mesh.send_settings();
+            }
+        }
+        Err(error) => tracing::warn!(%error, "a channel setting changed here was not signed"),
+    }
 }
 
 pub async fn revoke_authority_grant(
@@ -267,12 +290,22 @@ pub async fn revoke_authority_grant(
     Path(id): Path<String>,
     super::auth::AdminAction(()): super::auth::AdminAction,
 ) -> ApiResult<Json<serde_json::Value>> {
+    if let Some(grant) = s.store().authority_grant(&id)? {
+        if grant.session_id.is_none() {
+            crate::channel_settings::writer(&s.cfg, s.store(), &grant.channel)
+                .map_err(|why| ApiError::new(StatusCode::CONFLICT, why))?;
+        }
+    }
     if !s.store().authority_grant_revoke(&id)? {
         return Err(ApiError::new(
             StatusCode::NOT_FOUND,
             "no active authority grant",
         ));
     }
+    publish_or_warn(
+        crate::channel_settings::publish_grant(&s.cfg, s.store(), &id),
+        &s,
+    );
     Ok(Json(json!({ "revoked": id })))
 }
 
@@ -10612,7 +10645,19 @@ pub async fn post_skill(
             ));
         }
     }
+    crate::channel_settings::writer(&s.cfg, s.store(), &channel)
+        .map_err(|why| ApiError(StatusCode::CONFLICT, why))?;
     s.store().manifest_put_skill(&channel, &entry)?;
+    publish_or_warn(
+        crate::channel_settings::publish_manifest(
+            &s.cfg,
+            s.store(),
+            &channel,
+            crate::store::KIND_SKILL,
+            &entry.name,
+        ),
+        &s,
+    );
     Ok(Json(json!({
         "channel": channel,
         "name": entry.name,
@@ -10685,9 +10730,21 @@ pub async fn put_manifest_text(
         ),
     )
     .await?;
+    crate::channel_settings::writer(&s.cfg, s.store(), &channel)
+        .map_err(|why| ApiError(StatusCode::CONFLICT, why))?;
     s.store()
         .manifest_put_text(&channel, &body.kind, &body.name, &body.body)
         .map_err(|e| ApiError(StatusCode::UNPROCESSABLE_ENTITY, e.to_string()))?;
+    publish_or_warn(
+        crate::channel_settings::publish_manifest(
+            &s.cfg,
+            s.store(),
+            &channel,
+            &body.kind,
+            &body.name,
+        ),
+        &s,
+    );
     Ok(Json(json!({ "channel": channel, "name": body.name })))
 }
 
@@ -10756,6 +10813,8 @@ pub async fn delete_manifest_item(
         ),
     )
     .await?;
+    crate::channel_settings::writer(&s.cfg, s.store(), &channel)
+        .map_err(|why| ApiError(StatusCode::CONFLICT, why))?;
     if !s.store().manifest_remove(&channel, &kind, &name)? {
         return Err(ApiError(
             StatusCode::NOT_FOUND,
@@ -10763,6 +10822,10 @@ pub async fn delete_manifest_item(
         )
         .into());
     }
+    publish_or_warn(
+        crate::channel_settings::publish_manifest(&s.cfg, s.store(), &channel, &kind, &name),
+        &s,
+    );
     Ok(Json(json!({ "channel": channel, "removed": name })))
 }
 
