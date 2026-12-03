@@ -3100,7 +3100,37 @@ pub struct Mesh {
     /// Serve the hub's sandbox relay, so a sandbox that can only dial a
     /// public address reaches this node through the hub.
     pub sandbox_relay: SandboxRelay,
+    /// Be the mesh's home: serve the hub's routes (membership, relay,
+    /// ordering, the sandbox relay) from this node, on [`Mesh::home_listen`],
+    /// so the mesh needs no separate hub. Members point `hub_url` at that
+    /// listener; this node reaches it itself when `hub_url` is unset.
+    pub home: bool,
+    /// The home listener: only the hub's routes, never the interface or
+    /// `/api`. Give it an address of its own behind an access proxy that
+    /// wants a service token (see `home_headers`).
+    pub home_listen: SocketAddr,
+    /// Static headers sent with every request to the hub, header name to a
+    /// broker credential whose `TOKEN` is the value, so the hub can sit
+    /// behind an access proxy that wants a service token. The node's
+    /// signature is still what authorises a request.
+    pub home_headers: std::collections::BTreeMap<String, String>,
+    /// The sandbox relay's domain when this node is home: a sandbox reaches
+    /// a node at `<label>.<domain>` over the WebSocket carrier on the home
+    /// listener. Unset leaves the relay off.
+    pub home_relay_domain: Option<String>,
+    /// Also a raw TLS listener for the relay, for a sandbox provider whose
+    /// egress admits only addresses. Needs `home_relay_domain`.
+    pub home_relay_listen: Option<SocketAddr>,
+    /// Days of frames home keeps per channel.
+    pub home_retain_days: u64,
+    /// The address members reach home at (`https://mesh.example.org`), named
+    /// in the invitations this node opens. Unset, they name `hub_url`, or
+    /// this node's own home listener.
+    pub home_url: Option<String>,
 }
+
+/// Where a node that is home answers the mesh unless `home_listen` says.
+pub const DEFAULT_HOME_LISTEN: &str = "127.0.0.1:7430";
 
 /// `[mesh.sandbox_relay]`: while on, the node holds a listen stream to the
 /// hub and bridges each connection the hub relays for it to `target`. The
@@ -3131,6 +3161,74 @@ impl Mesh {
     pub fn is_admin_peer(&self, node_id: &str) -> bool {
         self.admin_peers.iter().any(|peer| peer == node_id)
     }
+
+    /// The hub an invitation from this node names: `home_url` on a home
+    /// node that sets it, else [`Mesh::hub`].
+    pub fn invited_hub(&self) -> Option<String> {
+        match &self.home_url {
+            Some(url) if self.home => Some(url.trim_end_matches('/').to_string()),
+            _ => self.hub(),
+        }
+    }
+
+    /// The hub this node dials: `hub_url`, or, on a home node without one,
+    /// its own home listener.
+    pub fn hub(&self) -> Option<String> {
+        if let Some(url) = &self.hub_url {
+            return Some(url.clone());
+        }
+        if !self.home {
+            return None;
+        }
+        let mut at = self.home_listen;
+        if at.ip().is_unspecified() {
+            at.set_ip(if at.is_ipv4() {
+                std::net::Ipv4Addr::LOCALHOST.into()
+            } else {
+                std::net::Ipv6Addr::LOCALHOST.into()
+            });
+        }
+        Some(format!("http://{at}"))
+    }
+}
+
+/// `[mesh] home_*`: the relay listener needs a domain, the header names
+/// must be headers, and home's listener is not one the node already holds.
+pub fn validate_home(mesh: &Mesh) -> Result<(), String> {
+    if mesh.home_relay_listen.is_some() && mesh.home_relay_domain.is_none() {
+        return Err("[mesh] home_relay_listen needs home_relay_domain".into());
+    }
+    if let Some(domain) = &mesh.home_relay_domain {
+        let domain = domain.trim_matches('.');
+        if domain.is_empty() || !domain.contains('.') {
+            return Err(format!(
+                "[mesh] home_relay_domain: {domain:?} is not a domain (relay.example.org)"
+            ));
+        }
+    }
+    for (name, credential) in &mesh.home_headers {
+        if axum::http::HeaderName::from_bytes(name.as_bytes()).is_err() {
+            return Err(format!(
+                "[mesh] home_headers: {name:?} is not a header name"
+            ));
+        }
+        if credential.trim().is_empty() {
+            return Err(format!(
+                "[mesh] home_headers: {name} names no credential (a broker credential whose TOKEN is the value)"
+            ));
+        }
+    }
+    if let Some(url) = &mesh.home_url {
+        if !(url.starts_with("https://") || url.starts_with("http://")) {
+            return Err(format!(
+                "[mesh] home_url: {url:?} is not an http(s) address (https://mesh.example.org)"
+            ));
+        }
+    }
+    if mesh.home_retain_days == 0 {
+        return Err("[mesh] home_retain_days must be at least 1".into());
+    }
+    Ok(())
 }
 
 /// `[mesh] admin_peers` names nodes by id: 64 lowercase hex digits, the
@@ -3165,6 +3263,13 @@ impl Default for Mesh {
             renew_credentials: false,
             admin_peers: Vec::new(),
             sandbox_relay: SandboxRelay::default(),
+            home: false,
+            home_listen: DEFAULT_HOME_LISTEN.parse().expect("a socket address"),
+            home_headers: std::collections::BTreeMap::new(),
+            home_relay_domain: None,
+            home_relay_listen: None,
+            home_retain_days: 14,
+            home_url: None,
         }
     }
 }
@@ -4438,6 +4543,7 @@ impl Config {
             .map_err(|error| format!("{}: {error}", path.display()))?;
         validate_admin_peers(&config.mesh.admin_peers)
             .map_err(|error| format!("{}: {error}", path.display()))?;
+        validate_home(&config.mesh).map_err(|error| format!("{}: {error}", path.display()))?;
         validate_resource_prefix(&config.boundary.resource_prefix)
             .map_err(|error| format!("{}: {error}", path.display()))?;
         validate_models(&config.providers)

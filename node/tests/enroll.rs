@@ -47,7 +47,7 @@ async fn a_fresh_node_is_invited_admitted_and_handed_keys() {
         a_store.channel_put(c, &ring.to_bytes(), "{}").unwrap();
     }
 
-    let inv = enroll::open_invite(&a, &hub, &["personal".into()], Some(60))
+    let inv = enroll::open_invite(&a, &hub, &hub, &["personal".into()], Some(60))
         .await
         .unwrap();
     assert_eq!(inv.code.len(), 8);
@@ -342,7 +342,7 @@ async fn a_long_mesh_backlog_does_not_delay_the_handoff() {
         a_store.channel_put(c, &ring.to_bytes(), "{}").unwrap();
     }
 
-    let inv = enroll::open_invite(&a, &hub, &["personal".into()], Some(60))
+    let inv = enroll::open_invite(&a, &hub, &hub, &["personal".into()], Some(60))
         .await
         .unwrap();
 
@@ -428,7 +428,7 @@ async fn while_enrolling_keys_are_taken_from_the_inviter_alone() {
     )
     .await;
     let a_store = store_holding(&a, &[MESH_CHANNEL, "personal"]);
-    let inv = enroll::open_invite(&a, &hub.url, &["personal".into()], Some(60))
+    let inv = enroll::open_invite(&a, &hub.url, &hub.url, &["personal".into()], Some(60))
         .await
         .unwrap();
 

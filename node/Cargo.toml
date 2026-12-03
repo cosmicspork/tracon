@@ -30,6 +30,8 @@ name = "fake_plugin"
 path = "tests/support/fake_plugin.rs"
 
 [dependencies]
+# The hub's routes and stores, served by a node that is the mesh's home.
+tracon-hub = { path = "../hub" }
 anyhow.workspace = true
 tracon-proto.workspace = true
 tracon-sync.workspace = true
@@ -129,7 +131,6 @@ test-support = []
 
 [dev-dependencies]
 tracon = { path = ".", features = ["test-support"] }
-tracon-hub = { path = "../hub" }
 # Reading a response body frame by frame: an SSE stream never ends, so a test
 # that asserts what the native UI receives cannot wait for the whole body.
 futures-util = { version = "0.3", default-features = false }

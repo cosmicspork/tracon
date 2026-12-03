@@ -885,11 +885,16 @@ enum MeshCommand {
     /// The id is what a hub's TRACON_HUB_ADMIT takes.
     Id,
     /// The first node: create the `@mesh` channel key here and point this node
-    /// at a hub that admits it (`TRACON_HUB_ADMIT=<node id>` on the hub).
+    /// at a hub that admits it (`TRACON_HUB_ADMIT=<node id>` on the hub), or,
+    /// with `--home`, make this node the mesh's home, serving the hub itself.
     Init {
         /// The hub's URL, e.g. https://hub.example.com
+        #[arg(long, required_unless_present = "home", conflicts_with = "home")]
+        hub: Option<String>,
+        /// Be the mesh's home (`[mesh] home = true`): this node serves the
+        /// hub's routes on `[mesh] home_listen`, and admits itself.
         #[arg(long)]
-        hub: String,
+        home: bool,
     },
     /// List the hub's members and their channels.
     Members,
@@ -1083,6 +1088,9 @@ async fn main() -> Result<()> {
         }
     }
 
+    if !matches!(command, Command::Serve { .. }) {
+        cli_hub_headers();
+    }
     match command {
         Command::Serve { listen } => {
             #[cfg(unix)]
@@ -1525,6 +1533,26 @@ fn policy_command(cmd: PolicyCommand) -> Result<()> {
     }
 }
 
+/// A command that talks to the hub itself (enroll, invite, mesh, channel,
+/// policy push) sends `[mesh] home_headers` as the running node does. Only
+/// read when the file names them, so other commands load nothing extra.
+fn cli_hub_headers() {
+    let path = config::Config::config_path();
+    if !std::fs::read_to_string(&path).is_ok_and(|text| text.contains("home_headers")) {
+        return;
+    }
+    let Ok(cfg) = config::Config::try_load_from(&path) else {
+        return;
+    };
+    let Ok(Some(identity)) = tracon::mesh::identity::load() else {
+        return;
+    };
+    let broker = tracon::broker::Broker::load(&identity.credential_store_key())
+        .ok()
+        .map(|b| b.shared());
+    tracon::mesh::hub_headers::install(&cfg.mesh.home_headers, broker, &identity.node_id());
+}
+
 async fn mesh_command(cmd: MeshCommand) -> Result<()> {
     use tracon::mesh::identity;
     match cmd {
@@ -1543,7 +1571,28 @@ async fn mesh_command(cmd: MeshCommand) -> Result<()> {
             );
             Ok(())
         }
-        MeshCommand::Init { hub } => {
+        MeshCommand::Init { hub: None, .. } => {
+            let (id, _) = identity::load_or_generate()?;
+            let store =
+                std::sync::Arc::new(tracon::store::Store::open(&config::Config::db_path())?);
+            tracon::mesh::channels::create(&store, &id, proto::frame::MESH_CHANNEL)?;
+            config::update(&store, "tracon mesh init --home", |_| {
+                Ok::<_, config::EditError>(vec![config::Op::set(
+                    config::KeyPath::keys(&["mesh", "home"]),
+                    true,
+                )])
+            })?
+            .settle()
+            .await;
+            let cfg = config::Config::try_load().map_err(|e| anyhow::anyhow!(e))?;
+            println!("home:        this node, on {}", cfg.mesh.home_listen);
+            println!("node id:     {}", id.node_id());
+            println!(
+                "then `tracon serve`; other nodes set [mesh] hub_url to home's public address and join with `tracon mesh invite`"
+            );
+            Ok(())
+        }
+        MeshCommand::Init { hub: Some(hub), .. } => {
             let (id, _) = identity::load_or_generate()?;
             let store =
                 std::sync::Arc::new(tracon::store::Store::open(&config::Config::db_path())?);
@@ -1565,7 +1614,7 @@ async fn mesh_command(cmd: MeshCommand) -> Result<()> {
         }
         MeshCommand::Remove { node_id } => {
             let cfg = node_config()?;
-            let hub = cfg.mesh.hub_url.clone().ok_or_else(|| {
+            let hub = cfg.mesh.hub().ok_or_else(|| {
                 anyhow::anyhow!("no hub configured; run tracon mesh init or tracon enroll")
             })?;
             let (id, _) = identity::load_or_generate()?;
@@ -1575,7 +1624,7 @@ async fn mesh_command(cmd: MeshCommand) -> Result<()> {
         }
         MeshCommand::Members => {
             let cfg = node_config()?;
-            let hub = cfg.mesh.hub_url.clone().ok_or_else(|| {
+            let hub = cfg.mesh.hub().ok_or_else(|| {
                 anyhow::anyhow!("no hub configured; run tracon mesh init or tracon enroll")
             })?;
             let (id, _) = identity::load_or_generate()?;
@@ -1730,9 +1779,9 @@ async fn invite_command(channels: Vec<String>, ttl: u64, yes: bool) -> Result<()
     let cfg = node_config()?;
     let hub = cfg
         .mesh
-        .hub_url
-        .clone()
+        .hub()
         .ok_or_else(|| anyhow::anyhow!("no hub configured; run tracon mesh init first"))?;
+    let named = cfg.mesh.invited_hub().unwrap_or_else(|| hub.clone());
     let (id, _) = tracon::mesh::identity::load_or_generate()?;
     let store = tracon::store::Store::open(&config::Config::db_path())?;
     for c in &channels {
@@ -1742,7 +1791,7 @@ async fn invite_command(channels: Vec<String>, ttl: u64, yes: bool) -> Result<()
             );
         }
     }
-    let inv = enroll::open_invite(&id, &hub, &channels, Some(ttl)).await?;
+    let inv = enroll::open_invite(&id, &hub, &named, &channels, Some(ttl)).await?;
     println!("invitation code: {}", inv.display_code());
     println!("on the new machine, one line — install, enroll, set up, and run:");
     println!(
@@ -1825,7 +1874,7 @@ async fn channel_command(cmd: ChannelCommand) -> Result<()> {
                 println!("channel {name} already exists here");
             }
             match note {
-                None if cfg.mesh.hub_url.is_some() => println!("hub record updated"),
+                None if cfg.mesh.hub().is_some() => println!("hub record updated"),
                 None => {}
                 Some(why) => println!("{why}"),
             }

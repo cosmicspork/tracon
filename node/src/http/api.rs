@@ -383,7 +383,7 @@ pub async fn put_channel_bindings(
     }
     s.store()
         .channel_put(&name, &row.keyring, &bindings.to_string())?;
-    let (delivery, handed, delivery_error) = if let Some(hub) = s.cfg.mesh.hub_url.as_deref() {
+    let (delivery, handed, delivery_error) = if let Some(hub) = s.cfg.mesh.hub().as_deref() {
         let result = match crate::mesh::identity::load_or_generate() {
             Ok((identity, _)) => {
                 crate::mesh::enroll::rehand_channel(s.store(), &identity, hub, &name)

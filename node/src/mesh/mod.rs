@@ -8,6 +8,7 @@ pub mod credentials;
 pub mod enroll;
 pub mod forward;
 pub mod frames;
+pub mod hub_headers;
 pub mod identity;
 pub mod mirror;
 pub mod recipe;

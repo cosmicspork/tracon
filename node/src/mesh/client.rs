@@ -10,7 +10,6 @@ use std::time::Duration;
 
 use futures_util::StreamExt;
 use parking_lot::RwLock;
-use proto::auth::signed_headers;
 use proto::frame::{Envelope, Payload, MESH_CHANNEL};
 use proto::keyring::Keyring;
 use proto::keys::Identity;
@@ -2456,7 +2455,7 @@ impl MeshClient {
         let path = "/v0/events";
         let ts = now_unix();
         let mut req = self.http.get(format!("{}{}", self.hub_url, path));
-        for (k, v) in signed_headers(&self.identity, "GET", path, b"", ts) {
+        for (k, v) in super::hub_headers::signed(&self.identity, "GET", path, b"", ts) {
             req = req.header(k, v);
         }
         let res = req.send().await.map_err(|e| transport(&e))?;
@@ -2615,7 +2614,7 @@ impl MeshClient {
             .http
             .post(format!("{}{}", self.hub_url, path))
             .header("content-type", "application/json");
-        for (k, v) in signed_headers(&self.identity, "POST", path, &body, ts) {
+        for (k, v) in super::hub_headers::signed(&self.identity, "POST", path, &body, ts) {
             req = req.header(k, v);
         }
         let res = req.body(body).send().await.map_err(|e| transport(&e))?;
@@ -2656,7 +2655,7 @@ impl MeshClient {
         let send = || {
             let ts = now_unix();
             let mut req = self.http.get(format!("{}{}", self.hub_url, path));
-            for (k, v) in signed_headers(&self.identity, "GET", path, b"", ts) {
+            for (k, v) in super::hub_headers::signed(&self.identity, "GET", path, b"", ts) {
                 req = req.header(k, v);
             }
             req.send()
@@ -2693,7 +2692,7 @@ impl MeshClient {
         let hub_url = hub_url.trim_end_matches('/');
         let ts = now_unix();
         let mut req = reqwest::Client::new().get(format!("{hub_url}{path}"));
-        for (k, v) in signed_headers(identity, "GET", path, b"", ts) {
+        for (k, v) in super::hub_headers::signed(identity, "GET", path, b"", ts) {
             req = req.header(k, v);
         }
         let res = req.send().await.map_err(|e| transport(&e))?;

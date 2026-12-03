@@ -28,7 +28,6 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use proto::auth::signed_headers;
 use proto::enroll::{fingerprint_hex, invite_url, new_code, verify_binding, EnrollRequest};
 use proto::frame::{ChannelHandoff, Envelope, Payload, MESH_CHANNEL};
 use proto::keyring::Keyring;
@@ -150,7 +149,7 @@ async fn send(
     };
     let body = body.unwrap_or_default();
     let ts = (now_ms() / 1000).max(0) as u64;
-    for (k, v) in signed_headers(identity, method, path, &body, ts) {
+    for (k, v) in super::hub_headers::signed(identity, method, path, &body, ts) {
         req = req.header(k, v);
     }
     let res = req
@@ -173,10 +172,13 @@ fn ok(status: u16, body: String) -> Result<Value, EnrollError> {
 // ------------------------------------------------------------------- inviter
 
 /// Open an invitation on the hub. `channels` are what the invitee will be
-/// handed; `@mesh` is always included.
+/// handed; `@mesh` is always included. The invitation names `invited_hub`,
+/// the address the invitee reaches the hub at, which for a home node is its
+/// public one rather than the local listener it dials itself.
 pub async fn open_invite(
     identity: &Identity,
     hub_url: &str,
+    invited_hub: &str,
     channels: &[String],
     ttl_secs: Option<u64>,
 ) -> Result<Invite, EnrollError> {
@@ -198,7 +200,7 @@ pub async fn open_invite(
         }
     }
     Ok(Invite {
-        url: invite_url(hub_url, &code),
+        url: invite_url(invited_hub, &code),
         code,
         channels: chans,
         expires_at: v["expires_at"].as_u64().unwrap_or(0),
@@ -883,8 +885,11 @@ pub async fn accept(
     let hub_url = hub_url.trim_end_matches('/');
     let req = EnrollRequest::signed(identity, name, facts);
     let client = reqwest::Client::new();
-    let res = client
-        .post(format!("{hub_url}/v0/enroll/{code}"))
+    let mut post = client.post(format!("{hub_url}/v0/enroll/{code}"));
+    for (k, v) in super::hub_headers::extra() {
+        post = post.header(k, v);
+    }
+    let res = post
         .json(&req)
         .send()
         .await

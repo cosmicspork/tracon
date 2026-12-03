@@ -324,10 +324,20 @@ pub async fn create_invitation(
     }
     let channels = checked_channels(&s, body.channels)?;
     let mesh = hub(&s)?;
-    let invite =
-        crate::mesh::enroll::open_invite(mesh.identity(), mesh.hub_url(), &channels, body.ttl_secs)
-            .await
-            .map_err(enrollment_error)?;
+    let named = s
+        .cfg
+        .mesh
+        .invited_hub()
+        .unwrap_or_else(|| mesh.hub_url().to_string());
+    let invite = crate::mesh::enroll::open_invite(
+        mesh.identity(),
+        mesh.hub_url(),
+        &named,
+        &channels,
+        body.ttl_secs,
+    )
+    .await
+    .map_err(enrollment_error)?;
     {
         let mut invitations = mesh.invites().lock().map_err(|_| {
             ApiError::new(

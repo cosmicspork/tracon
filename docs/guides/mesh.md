@@ -8,6 +8,26 @@ continue and queued items deliver when it returns. A peer shows as reachable whi
 the hub sees it connected; the hub tells every node the moment one comes or goes,
 so nodes do not announce themselves on a timer.
 
+The hub can be a node: the always-on one, with `[mesh] home = true`, serves the hub's
+routes on a listener of its own and needs no separate deployment.
+
+```sh
+# the first node, always-on, as the mesh's home: in its node.toml
+#   [mesh]
+#   home = true
+#   home_listen = "0.0.0.0:7430"
+#   home_url = "https://mesh.example.org"     # what invitations name
+# then restart it (or run `tracon mesh init --home`, which sets home), and
+tracon channel create personal
+```
+
+Every other node points `hub_url` at the home listener's public address (`home_url`,
+which this node's invitations name) and works as it would with a separate hub. Sessions still start and run while home is unreachable; frames
+wait in each node's outbox.
+
+The standalone `tracon-hub` still works, for this release; it will then be retired in
+favour of a home node:
+
 ```sh
 # the hub, once, somewhere always-on (also ghcr.io/cosmicspork/tracon-hub)
 TRACON_HUB_ADMIT=<first node id> TRACON_HUB_DATA_DIR=/var/lib/tracon-hub tracon-hub
@@ -127,6 +147,23 @@ once, and a repeated import reuses the workspace it made rather than leaking ano
 The hub can also roll up a channel's session and queue counts for nodes it has been
 explicitly handed that channel's key for. That is opt-in per channel, and revoked the
 moment the hub loses the key.
+
+## Home on the internet: three hostnames
+
+A home node that members reach over the internet is published under three names, each
+behind what suits it:
+
+| Hostname | Points at | In front of it |
+|---|---|---|
+| `tracon.example.org` (interface) | the node's own listener | an access proxy with a browser login (Cloudflare Access, for one); passkeys confirm admin actions inside it |
+| `mesh.example.org` (mesh) | `[mesh] home_listen` | the same proxy, wanting a **service token**: members send it with `[mesh] home_headers`, each value a credential's `TOKEN` (`CF-Access-Client-Id` and `CF-Access-Client-Secret` for Cloudflare). A node's signature is still what authorises it |
+| `*.relay.example.org` (relay) | `home_listen`, or `[mesh] home_relay_listen` for raw TLS | **nothing**: a sandbox cannot hold a token. The TLS inside is the sandbox's to its node, pinned to that node's certificate and never terminated at home, with a one-time token only the node checks |
+
+Members set `hub_url = "https://mesh.example.org"` and the same `home_headers`, with
+the credentials in their own stores (`tracon credential import`, each with the token as its
+`TOKEN`).
+The home listener answers only the hub's routes (`/v0/*`, `/health`): asking it for the
+interface or `/api` is refused, so publishing it exposes nothing else of the node.
 
 ## The hub
 

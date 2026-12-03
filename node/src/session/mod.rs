@@ -3202,7 +3202,7 @@ impl Manager {
         // A meshed node seals every frame under the channel's key, so a channel
         // it has no keyring for cannot carry a session. A standalone node keeps
         // channels as plain labels.
-        if self.cfg.mesh.hub_url.is_some() && self.store.channel_get(&spec.channel)?.is_none() {
+        if self.cfg.mesh.hub().is_some() && self.store.channel_get(&spec.channel)?.is_none() {
             return Err(SessionError::UnknownChannel(spec.channel.clone()));
         }
         // The harness follows the model's credential, once everything that

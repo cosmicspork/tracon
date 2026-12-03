@@ -8,6 +8,7 @@
 //! filesystem stores under the data directory.
 
 pub mod auth;
+pub mod home;
 pub mod identity;
 pub mod nonce;
 pub mod pokes;
