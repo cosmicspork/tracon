@@ -103,7 +103,10 @@ pub async fn layer(State(state): State<AppState>, request: Request, next: Next) 
     let header = serde_json::to_string(&notice)
         .ok()
         .and_then(|text| HeaderValue::from_str(&text).ok());
-    let write = !matches!(*request.method(), Method::GET | Method::HEAD | Method::OPTIONS);
+    let write = !matches!(
+        *request.method(),
+        Method::GET | Method::HEAD | Method::OPTIONS
+    );
     let mut response = if write && request.uri().path() != "/v0/move" {
         (
             StatusCode::GONE,

@@ -10,7 +10,8 @@ Every `tracon` command. `--help` on any of them says more.
 | `tracon auth issue [--public-url] [--yes]\|revoke [--yes]\|sessions` | off-machine access; `--public-url` prints the login QR; issue and revoke say which node they change and ask first |
 | `tracon external show\|lane [--wait-budget]\|stop <channel>\|start <channel>` | a harness you run yourself, using this node's tools: how to attach it, the headers that label its calls (for Claude Code's `headersHelper`), and refusing or allowing external harnesses on a channel (`clear` is an alias of `start`) |
 | `tracon push ls\|rm <id>\|test` | the phones this node pushes to |
-| `tracon mesh id\|init\|invite\|members\|remove\|admit`, `enroll` | the mesh |
+| `tracon mesh id\|init [--hub\|--home]\|invite\|members\|remove\|admit`, `enroll` | the mesh; `init --home` makes the first node the mesh's home, serving the hub itself |
+| `tracon mesh move-home --to <url> [--yes]` | move a mesh from its standalone hub to this node, which is home: the operator key signs where it went, the old hub stops taking writes and tells members, and its members and frames are copied here |
 | `tracon channel create\|list\|bind\|share\|leave` | channels and their bindings |
 | `tracon credential import\|ls\|rm\|share\|revokes` | what the broker holds (import is also on Settings); `revokes` lists which peers dropped a removed credential's copy and which are still owed a revoke |
 | `tracon doc import\|ls\|get\|put [--format html]\|rm\|archive\|unarchive\|export\|reindex` | documents (import and export are Markdown; `put` writes either format, converting a document in place; `archive` and `unarchive` change only the flag), and rebuilding the vector index from them; import, preview, replace, download, archive, and delete HTML bundles in Documents |
@@ -30,6 +31,7 @@ Every `tracon` command. `--help` on any of them says more.
 | `tracon repo ls\|show\|set\|rm\|build [repo]` | the `[[repo]]` entries (also **Settings → Repositories**), and building a repository's image from its default-branch Dockerfile |
 | `tracon repo volumes\|reset-volume <repo> <service>` | each repository's kept data for a catalogue service (`service_volumes`, also **Settings → System → Service data**), and resetting one so its next session starts the service empty; refused while a session holds it |
 | `tracon policy keygen\|init\|sign\|push\|show` | the policy bundle |
+| `tracon operator key status\|share --to\|drop\|rotate\|offer --to\|accept [--from]` | the operator key: which nodes hold it, giving it to another node, removing it, replacing it (every member moves its pin), and pinning it on a node that joined before any policy |
 | `tracon name set\|rm\|show` | a record's name (a session, review, report, approval, manifest, transfer or check), shown by every node in the mesh; `show` says what an id, prefix or name refers to |
 | `tracon metrics [--channel] [--days]`, `provenance <sha>` | what happened |
 | `tracon gc [--apply] [--caches] [--legacy] [--adopt-unlabelled] [--all]` | runtime storage and images whose owner is over, and when the `[gc]` schedule last ran |

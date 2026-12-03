@@ -22,8 +22,11 @@ pub fn verifies(to: &str, issued_ms: i64, sig_hex: &str, operator_key: &[u8; 32]
     else {
         return false;
     };
-    key.verify(message(to, issued_ms).as_bytes(), &Signature::from_bytes(&bytes))
-        .is_ok()
+    key.verify(
+        message(to, issued_ms).as_bytes(),
+        &Signature::from_bytes(&bytes),
+    )
+    .is_ok()
 }
 
 #[cfg(test)]
@@ -35,12 +38,20 @@ mod tests {
     fn a_move_verifies_only_under_the_key_that_signed_it_for_that_address() {
         let key = SigningKey::from_bytes(&[3u8; 32]);
         let other = SigningKey::from_bytes(&[4u8; 32]);
-        let sig = hex::encode(key.sign(message("https://mesh.example.org", 7).as_bytes()).to_bytes());
+        let sig = hex::encode(
+            key.sign(message("https://mesh.example.org", 7).as_bytes())
+                .to_bytes(),
+        );
         let public = key.verifying_key().to_bytes();
         assert!(verifies("https://mesh.example.org", 7, &sig, &public));
         assert!(!verifies("https://evil.example.org", 7, &sig, &public));
         assert!(!verifies("https://mesh.example.org", 8, &sig, &public));
-        assert!(!verifies("https://mesh.example.org", 7, &sig, &other.verifying_key().to_bytes()));
+        assert!(!verifies(
+            "https://mesh.example.org",
+            7,
+            &sig,
+            &other.verifying_key().to_bytes()
+        ));
         assert!(!verifies("https://mesh.example.org", 7, "zz", &public));
     }
 }

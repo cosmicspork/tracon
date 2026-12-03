@@ -993,3 +993,27 @@ pub async fn cancel_restart(
     }
     Ok(Json(crate::restart::status(&s.manager).await))
 }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MoveHomeRequest {
+    /// The address members reach this node's home listener at.
+    pub to: String,
+}
+
+/// `POST /api/admin/mesh/move-home` with `{to}`: move the mesh from the hub
+/// this node dials to its own home (`tracon mesh move-home`). Only at the
+/// node's own machine, on a node that is home and holds the operator key,
+/// which signs the notice members follow.
+pub async fn move_home(
+    State(s): State<AppState>,
+    _admin: Administrator,
+    _local: Loopback,
+    Json(body): Json<MoveHomeRequest>,
+) -> ApiResult<Json<Value>> {
+    let mesh = hub(&s)?;
+    let moved = crate::mesh::move_home::move_home(mesh, &body.to)
+        .await
+        .map_err(|error| ApiError::new(StatusCode::CONFLICT, error))?;
+    Ok(Json(serde_json::to_value(moved).unwrap_or(Value::Null)))
+}

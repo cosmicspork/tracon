@@ -130,6 +130,9 @@ pub struct MeshClient {
     hub_url: RwLock<String>,
     /// The last move notice refused, so one is said once.
     refused_move: Mutex<Option<String>>,
+    /// While this node itself moves the mesh home, the notice the old hub
+    /// hands out does not switch it early.
+    moving: std::sync::atomic::AtomicBool,
     pub(super) store: Arc<Store>,
     pub(super) bus: Bus,
     /// A handle to ourselves for tasks spawned from `&self` paths.
@@ -264,6 +267,7 @@ impl MeshClient {
             bus: bus.clone(),
             cfg,
             refused_move: Mutex::new(None),
+            moving: std::sync::atomic::AtomicBool::new(false),
             http: reqwest::Client::builder()
                 .connect_timeout(Duration::from_secs(10))
                 // A pooled connection idle longer than a proxy in front of
@@ -450,7 +454,16 @@ impl MeshClient {
     /// address is written to `node.toml` (`hub_url`) and dialled at once. A
     /// node that is home itself, moved to its own address, dials its own
     /// listener instead.
+    /// Hold off following move notices until the guard drops.
+    pub fn hold_moves(&self) -> MovesHeld<'_> {
+        self.moving.store(true, Ordering::SeqCst);
+        MovesHeld(self)
+    }
+
     fn note_moved(&self, headers: &reqwest::header::HeaderMap) {
+        if self.moving.load(Ordering::SeqCst) {
+            return;
+        }
         let Some(text) = headers
             .get(hub::moved::HEADER)
             .and_then(|v| v.to_str().ok())
@@ -2940,4 +2953,14 @@ fn now_unix() -> u64 {
 
 fn x25519_dalek_public(k: [u8; 32]) -> x25519_dalek::PublicKey {
     x25519_dalek::PublicKey::from(k)
+}
+
+/// While held, this node does not follow a move notice (it is the one
+/// moving the mesh).
+pub struct MovesHeld<'a>(&'a MeshClient);
+
+impl Drop for MovesHeld<'_> {
+    fn drop(&mut self) {
+        self.0.moving.store(false, Ordering::SeqCst);
+    }
 }

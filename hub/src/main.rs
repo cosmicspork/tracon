@@ -162,6 +162,9 @@ async fn serve() {
         )
         .init();
 
+    tracing::warn!(
+        "the standalone tracon-hub is retired after this release: a node serves the hub itself with [mesh] home = true, and `tracon mesh move-home` moves this hub's mesh there"
+    );
     let addr = std::env::var("TRACON_HUB_ADDR").unwrap_or_else(|_| "127.0.0.1:8080".into());
     let defaults = HubConfig::default();
     let cfg = HubConfig {
@@ -301,9 +304,8 @@ async fn serve() {
         state.claims = Arc::new(
             hub::store::Claims::open(std::path::Path::new(dir)).expect("read claims.json"),
         );
-        state.moved = Arc::new(
-            hub::moved::Moved::open(std::path::Path::new(dir)).expect("read moved.json"),
-        );
+        state.moved =
+            Arc::new(hub::moved::Moved::open(std::path::Path::new(dir)).expect("read moved.json"));
         if let Some(notice) = state.moved.get() {
             tracing::warn!(to = %notice.to, "this hub's mesh moved; it takes no writes and tells members where");
         }

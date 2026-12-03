@@ -775,7 +775,13 @@ async fn a_moved_hub_takes_no_writes_and_tells_every_caller_where() {
     let res = h
         .app
         .clone()
-        .oneshot(signed(&a, "POST", "/v0/frames", &frame(&a, "personal"), now()))
+        .oneshot(signed(
+            &a,
+            "POST",
+            "/v0/frames",
+            &frame(&a, "personal"),
+            now(),
+        ))
         .await
         .unwrap();
     assert_eq!(res.status(), StatusCode::GONE);
@@ -791,7 +797,11 @@ async fn a_moved_hub_takes_no_writes_and_tells_every_caller_where() {
         .unwrap();
     assert_eq!(res.status(), StatusCode::OK);
     assert!(res.headers().contains_key(hub::moved::HEADER));
-    let (_, v) = call(&h.app, Request::get("/v0/info").body(Body::empty()).unwrap()).await;
+    let (_, v) = call(
+        &h.app,
+        Request::get("/v0/info").body(Body::empty()).unwrap(),
+    )
+    .await;
     assert_eq!(v["moved"]["to"], "https://mesh.example.org");
 
     // An older notice does not undo it; a later one moves it again.

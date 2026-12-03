@@ -1169,6 +1169,11 @@ async fn a_request_relayed_by_a_same_host_proxy_is_not_local() {
         ("POST", "/api/admin/operator-key/rotate", None),
         (
             "POST",
+            "/api/admin/mesh/move-home",
+            Some(json!({ "to": "https://mesh.example.org" })),
+        ),
+        (
+            "POST",
             "/api/admin/operator-key/offer-pin",
             Some(json!({ "to": "x" })),
         ),
