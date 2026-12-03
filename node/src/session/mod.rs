@@ -4240,6 +4240,7 @@ impl Manager {
                 harness_home: harness_home.clone(),
                 mcp_servers: mcp_servers.clone(),
                 tools: self.cfg.harness.tools.clone(),
+                subagents: self.cfg.harness.subagents,
                 env: harness_env,
                 secret_env: harness_secret_env,
                 system_prompt_file: Some(scratch.orientation_path.clone()),

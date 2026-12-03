@@ -360,6 +360,22 @@ discretionary: it is included only as far as the session's context budget allows
 Everything left out is named at the end of the orientation with the call that
 fetches it, so a session can ask for what it did not get.
 
+## Sub-agents
+
+A session can hand pieces of its work to sub-agents. `tracon-agent` always can (its
+`spawn` tool); a Claude Code session can once the node sets `[harness] subagents = true`,
+which adds its `Agent` tool. Each sub-agent spends the session's budget, and every call
+it makes is asked of the node exactly as the session's own are.
+
+The transcript shows one line per sub-agent under the call that started it, at every
+density: its name, type, status, the tool it last called, and what it has spent. Its
+own calls sit under that line. When a session has sub-agents, the session page lists
+them in the **Agents** roster above the log, with the session itself, each one's type,
+model and usage, and what the sub-agents spent between them. Choose a row to read that
+sub-agent's own transcript in the same log; **back to the session** returns. A Claude
+Code sub-agent runs inside Claude Code's own process, so it can be read but not
+messaged, and the page says so.
+
 ## Before a compaction
 
 A compaction replaces the conversation the model works from with a summary, and a

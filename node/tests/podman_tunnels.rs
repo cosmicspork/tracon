@@ -508,6 +508,7 @@ async fn a_claude_code_session_uses_the_model_and_mcp_gateways_through_tunnels()
         harness_home: "/home/harness".into(),
         mcp_servers: vec![mcp],
         tools: Vec::new(),
+        subagents: false,
         env: vec![
             (
                 "ANTHROPIC_BASE_URL".into(),

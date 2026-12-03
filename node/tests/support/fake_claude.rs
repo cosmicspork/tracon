@@ -100,6 +100,12 @@ fn main() {
                 }
                 compact(&session_id);
             }
+            "user" if v["message"]["content"][0]["text"] == "delegate" => {
+                if let Some(init) = init.take() {
+                    emit(init);
+                }
+                delegate(&session_id);
+            }
             "user" if die_mid_turn => {
                 if let Some(init) = init.take() {
                     emit(init);
@@ -243,5 +249,68 @@ fn compact(session_id: &str) {
     emit(serde_json::json!({
         "type": "result", "subtype": "success", "num_turns": 0, "session_id": session_id,
         "usage": { "input_tokens": 0, "output_tokens": 0 },
+    }));
+}
+
+/// A turn that hands work to a sub-agent, as 2.1.335 streams one: the
+/// `Agent` call, the sub-agent's own messages naming it (one line per
+/// content block, the message repeated), its call's result, and the
+/// `Agent` call's result with the CLI's totals.
+fn delegate(session_id: &str) {
+    emit(serde_json::json!({
+        "type": "assistant",
+        "parent_tool_use_id": null,
+        "message": { "id": "msg_p", "role": "assistant", "content": [
+            { "type": "tool_use", "id": "toolu_a", "name": "Agent", "input": {
+                "description": "Find the ledger", "prompt": "Where is the ledger written?",
+                "subagent_type": "Explore" } },
+        ]},
+    }));
+    let usage = serde_json::json!({ "input_tokens": 300, "output_tokens": 20,
+        "cache_read_input_tokens": 1000, "cache_creation_input_tokens": 0 });
+    emit(serde_json::json!({
+        "type": "user",
+        "parent_tool_use_id": "toolu_a",
+        "message": { "role": "user", "content": [{ "type": "text", "text": "Where is the ledger written?" }] },
+    }));
+    emit(serde_json::json!({
+        "type": "assistant",
+        "parent_tool_use_id": "toolu_a",
+        "message": { "id": "msg_s1", "model": "claude-haiku-5-5", "role": "assistant",
+            "usage": usage, "content": [{ "type": "text", "text": "Looking for it." }] },
+    }));
+    emit(serde_json::json!({
+        "type": "assistant",
+        "parent_tool_use_id": "toolu_a",
+        "message": { "id": "msg_s1", "model": "claude-haiku-5-5", "role": "assistant",
+            "usage": usage, "content": [
+                { "type": "tool_use", "id": "toolu_s1", "name": "Grep", "input": { "pattern": "ledger" } },
+            ] },
+    }));
+    emit(serde_json::json!({
+        "type": "user",
+        "parent_tool_use_id": "toolu_a",
+        "message": { "role": "user", "content": [{
+            "type": "tool_result", "tool_use_id": "toolu_s1", "content": "src/ledger.rs" }] },
+    }));
+    emit(serde_json::json!({
+        "type": "assistant",
+        "parent_tool_use_id": "toolu_a",
+        "message": { "id": "msg_s2", "model": "claude-haiku-5-5", "role": "assistant",
+            "usage": usage, "content": [{ "type": "text", "text": "In src/ledger.rs." }] },
+    }));
+    emit(serde_json::json!({
+        "type": "user",
+        "parent_tool_use_id": null,
+        "message": { "role": "user", "content": [{
+            "type": "tool_result", "tool_use_id": "toolu_a",
+            "content": [{ "type": "text", "text": "In src/ledger.rs." }] }] },
+        "tool_use_result": { "status": "completed", "totalTokens": 2700, "totalToolUseCount": 1,
+            "usage": { "input_tokens": 650, "output_tokens": 45,
+                "cache_read_input_tokens": 2000, "cache_creation_input_tokens": 5 } },
+    }));
+    emit(serde_json::json!({
+        "type": "result", "subtype": "success", "session_id": session_id,
+        "usage": { "input_tokens": 100, "output_tokens": 10, "cache_read_input_tokens": 0 },
     }));
 }

@@ -517,6 +517,10 @@ pub struct LaunchSpec {
     /// Built-in tools the harness may use. Empty leaves the adapter's default
     /// set (for Claude Code, the few built-ins a node session uses).
     pub tools: Vec<String>,
+    /// Let the harness hand work to sub-agents (`[harness] subagents`): for
+    /// Claude Code, its `Task` tool added to the default set. Off by default;
+    /// an operator's own `tools` list names `Task` itself.
+    pub subagents: bool,
     /// Environment for the harness process: the gateway wiring.
     pub env: Vec<(String, String)>,
     /// Environment for the harness process that must not be readable from

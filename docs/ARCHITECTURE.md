@@ -599,6 +599,18 @@ is asked of the node like the parent's, recorded with the spawning call as its `
 and the session log shows it nested under that call. A child may use another model
 only from the parent's provider. Children are one level deep and are not journaled.
 
+Both harnesses report each sub-agent the same way, as a `subagent` session update: its
+id (the call that started it), name, agent type, model, the parent call, its status
+(`working`, `idle`, `parked`, `done`, `failed`, `stopped`), the tool it last called,
+and its usage. The supervisor records it as a `subagent` event on every change of
+status and at most every five seconds while it works, so the roster is drawn from
+events and needs no table of its own, and the data export carries it. Claude Code's
+sub-agents run only with `[harness] subagents` on (its `Agent` tool is otherwise left
+out of `--tools`); the adapter reads `parent_tool_use_id` from the stream, so their
+calls nest under the `Agent` call, their words stay out of the session's, and their
+asks reach the node exactly as the parent's do. Nothing is allowed because the caller
+is a child.
+
 ### Rules learned against real harnesses
 
 Kept as rules:

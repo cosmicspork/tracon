@@ -211,6 +211,9 @@ pub mod event_kind {
     /// `first_kept_call` from which the session was kept as it was, and the
     /// `summary` the model now works from).
     pub const CONTEXT_COMPACTED: &str = "context_compacted";
+    /// A sub-agent as it stands: started, working, and how it ended, with
+    /// its usage. Throttled while it works; every change of status is kept.
+    pub const SUBAGENT: &str = "subagent";
     /// A compaction began: the operator asked for one (`trigger`: `manual`,
     /// recorded as its turn is dispatched), or the harness said it started
     /// one (`threshold` or `overflow`, or no `trigger` when the harness does
