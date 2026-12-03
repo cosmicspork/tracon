@@ -100,8 +100,18 @@ export function formatHours(hours: number): string {
   return hours < 1 ? `${Math.round(hours * 60)}m` : `${hours.toFixed(1)}h`
 }
 
-/** Today's spend, against the limit when one is set: `$1.20 of $5.00 today`. */
+/**
+ * Today's spend, against the limit when one is set: `$1.20 of $5.00 today`,
+ * with the searches' part beside the sandboxes' once any were sent:
+ * `$1.20 of $5.00 today (sandboxes $0.70 · 20 searches $0.50)`.
+ */
 export function infraSpendLine(spend: InfraSpend): string {
   const today = `$${spend.today_usd.toFixed(2)}`
-  return spend.limit_usd === null ? `${today} today, no limit` : `${today} of $${spend.limit_usd.toFixed(2)} today`
+  const line = spend.limit_usd === null ? `${today} today, no limit` : `${today} of $${spend.limit_usd.toFixed(2)} today`
+  const searches = spend.searches ?? 0
+  if (searches === 0) return line
+  const search = spend.search_usd ?? 0
+  const sandboxes = Math.max(0, spend.today_usd - search)
+  const counted = `${searches} ${searches === 1 ? 'search' : 'searches'} $${search.toFixed(2)}`
+  return `${line} (sandboxes $${sandboxes.toFixed(2)} · ${counted})`
 }

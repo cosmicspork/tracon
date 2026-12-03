@@ -504,6 +504,8 @@ export const api = {
     budget_tokens?: number
     initial_prompt?: string
     node_id?: string
+    /** One runtime the node offers; absent lets its placement rules decide. */
+    execute_on?: string
     phase?: 'plan' | 'execute'
     harness?: string
     /** The caller's id for this start: sent again with the same id after
@@ -538,6 +540,8 @@ export const api = {
     model?: string
     budget_tokens?: number
     node_id?: string
+    /** One runtime the node offers; absent lets its placement rules decide. */
+    execute_on?: string
     harness?: string
   }) => call<{ work: WorkView; session: Session }>('POST', '/api/compose', c),
   /** Put an ended session away, or bring it back. Nothing is deleted. */

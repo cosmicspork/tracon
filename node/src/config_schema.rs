@@ -408,8 +408,15 @@ pub const KEYS: &[KeySpec] = &[
     live("upstreams.host.username"),
     live("upstreams.host.password"),
     live("upstreams.host.sessions"),
-    // [spend]: read where a session is placed.
+    // [spend]: read where a session is placed, and before each search.
     live("spend.infra_usd_per_day"),
+    // [search]: read as each session lists its tools and on each search.
+    live("search.provider"),
+    live("search.credential"),
+    live("search.endpoint"),
+    live("search.max_results"),
+    live("search.timeout_secs"),
+    live("search.usd_per_search"),
     // [placement]: read where a session is placed.
     live("placement.digitalocean"),
     live("placement.local_limit"),

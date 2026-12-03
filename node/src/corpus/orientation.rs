@@ -130,6 +130,9 @@ pub struct Facts<'a> {
     /// Where the session's scratchpad is in its sandbox, which the node saves
     /// with its conversation before each compaction. `None` when it has none.
     pub scratchpad: Option<&'a str>,
+    /// The provider `web_search` searches with, as a person reads it
+    /// (`Kagi`), when `[search]` configures one.
+    pub search_provider: Option<&'a str>,
 }
 
 /// What a review session reads, and what it was started with.
@@ -316,6 +319,17 @@ fn push_node(out: &mut String, facts: &Facts) {
             crate::mcp::fetch::WEB_FETCH
         ));
     }
+    if offered(facts, crate::mcp::search::WEB_SEARCH) {
+        out.push_str(&format!(
+            "- Web search: `{}` searches the web with {} through the node and returns titles, \
+             links and snippets. Read a result with `{}`.\n",
+            crate::mcp::search::WEB_SEARCH,
+            facts
+                .search_provider
+                .unwrap_or("the node's search provider"),
+            crate::mcp::fetch::WEB_FETCH
+        ));
+    }
     if let Some(prepared) = facts.prepared {
         push_preparation(out, prepared, facts.worktree);
     }
@@ -402,6 +416,7 @@ const TOOL_GROUPS: &[(&str, &[&str])] = {
             &[
                 egress::REQUEST,
                 fetch::WEB_FETCH,
+                crate::mcp::search::WEB_SEARCH,
                 services::START,
                 services::STATUS,
                 setup::DRAFT,
@@ -1635,6 +1650,7 @@ mod tests {
             prepared: None,
             stale_base: None,
             scratchpad: None,
+            search_provider: None,
         };
         let (text, missing) = assemble(&store, &Policy::shipped(), &facts);
         assert!(missing.is_empty(), "{missing:?}");
@@ -1732,6 +1748,7 @@ mod tests {
                 prepared: None,
                 stale_base: None,
                 scratchpad: None,
+                search_provider: None,
             };
             assemble(&store, &Policy::shipped(), &facts).0
         };
@@ -1827,6 +1844,7 @@ mod tests {
                 prepared: None,
                 stale_base: None,
                 scratchpad: None,
+                search_provider: None,
             };
             let (text, _) = assemble(&store, &Policy::default(), &facts);
             let node = &text[text.find("## Environment").unwrap()..];
@@ -2014,6 +2032,7 @@ mod tests {
             prepared: None,
             stale_base: None,
             scratchpad: None,
+            search_provider: None,
         };
         let (text, missing) = assemble(&store, &Policy::shipped(), &facts);
         let i = |s: &str| {
@@ -2143,6 +2162,47 @@ mod tests {
     }
 
     #[test]
+    fn web_search_is_told_only_when_offered_and_names_its_provider() {
+        let store = Store::open_in_memory().unwrap();
+        let tools = ["web_fetch".to_string(), "web_search".to_string()];
+        let mut facts = Facts {
+            node_name: "n",
+            node_id: "id",
+            backend: "local",
+            harness: "fake",
+            harness_version: "1",
+            channel: "personal",
+            project_id: None,
+            project_name: None,
+            tools: &tools,
+            services: &[],
+            namespaces: &[],
+            worktree: "/work",
+            phase: "execute",
+            item: None,
+            plan_body: None,
+            ready: &[],
+            review: None,
+            manifest: &crate::manifest::LaunchManifest::default(),
+            egress: None,
+            forge_repo: None,
+            git_origin: false,
+            prepared: None,
+            stale_base: None,
+            scratchpad: None,
+            search_provider: Some("Kagi"),
+        };
+        let (text, _) = assemble(&store, &Policy::default(), &facts);
+        assert!(
+            text.contains("- Web search: `web_search` searches the web with Kagi through the node"),
+            "{text}"
+        );
+        facts.tools = &tools[..1];
+        let (text, _) = assemble(&store, &Policy::default(), &facts);
+        assert!(!text.contains("Web search"), "{text}");
+    }
+
+    #[test]
     fn a_multi_line_memory_stays_under_its_own_bullet() {
         let store = Store::open_in_memory().unwrap();
         store
@@ -2183,6 +2243,7 @@ mod tests {
             prepared: None,
             stale_base: None,
             scratchpad: None,
+            search_provider: None,
         };
         let (text, _) = assemble(&store, &Policy::default(), &facts);
         assert!(
@@ -2230,6 +2291,7 @@ mod tests {
             prepared: None,
             stale_base: None,
             scratchpad: None,
+            search_provider: None,
         };
         let (text, missing) = assemble(&store, &Policy::default(), &facts);
         assert!(!text.contains(&"x".repeat(KNOWN_CHARS)), "{text}");
@@ -2278,6 +2340,7 @@ mod tests {
             prepared: None,
             stale_base: None,
             scratchpad: None,
+            search_provider: None,
         };
         let (text, missing) = assemble(&store, &Policy::default(), &facts);
         assert!(!text.contains(&ready_title), "ready work bypassed the cap");
@@ -2332,6 +2395,7 @@ mod tests {
             prepared: None,
             stale_base: None,
             scratchpad: None,
+            search_provider: None,
         };
         let (text, missing) = assemble(&store, &Policy::default(), &facts);
         assert!(!text.contains("old guidance"), "{text}");
@@ -2384,6 +2448,7 @@ mod tests {
             prepared: None,
             stale_base: None,
             scratchpad: None,
+            search_provider: None,
         };
         let (text, missing) = assemble(&store, &Policy::default(), &facts);
         assert!(
@@ -2441,6 +2506,7 @@ mod tests {
             prepared: None,
             stale_base: None,
             scratchpad: None,
+            search_provider: None,
         };
         let (text, _) = assemble(&store, &Policy::default(), &facts);
         assert!(!text.contains("should not appear"), "{text}");
@@ -2490,6 +2556,7 @@ mod tests {
             prepared: None,
             stale_base: None,
             scratchpad: None,
+            search_provider: None,
         };
         let (text, missing) = assemble(&store, &Policy::default(), &facts);
         // All three pinned documents survive in full: none was capped,
@@ -2547,6 +2614,7 @@ mod tests {
             prepared: None,
             stale_base: None,
             scratchpad: None,
+            search_provider: None,
         };
         let (text, _) = assemble(&store, &Policy::shipped(), &facts);
 
@@ -2628,6 +2696,7 @@ mod tests {
                 prepared: None,
                 stale_base: None,
                 scratchpad: None,
+                search_provider: None,
             };
             assemble(&store, &Policy::shipped(), &facts)
         };
@@ -2677,6 +2746,7 @@ mod tests {
             prepared: None,
             stale_base: None,
             scratchpad: None,
+            search_provider: None,
         };
         let (text, _) = assemble(&store, &Policy::shipped(), &facts);
         assert!(text.contains("Refused outright by the node"), "{text}");
@@ -2906,6 +2976,7 @@ mod tests {
             prepared: None,
             stale_base: None,
             scratchpad: None,
+            search_provider: None,
         }
     }
 
@@ -2935,6 +3006,7 @@ mod tests {
             prepared: None,
             stale_base: None,
             scratchpad: None,
+            search_provider: None,
         }
     }
 
@@ -2973,6 +3045,7 @@ mod tests {
                 prepared: None,
                 stale_base: None,
                 scratchpad: None,
+                search_provider: None,
             };
             assemble(&store, &Policy::shipped(), &facts).0
         };
@@ -3643,6 +3716,7 @@ mod tests {
                 prepared: None,
                 stale_base: None,
                 scratchpad: None,
+                search_provider: None,
             };
             let (text, _) = assemble(&store, &Policy::shipped(), &facts);
             assert!(text.contains("**plan session**"), "{text}");

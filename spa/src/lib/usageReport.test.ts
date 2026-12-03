@@ -54,6 +54,10 @@ test('an infrastructure row is keyed by its day, channel, size or session', () =
   const spend = { today_usd: 1.2, limit_usd: 5, state: 'under' as const, running: 1, unpriced: 0 }
   expect(infraSpendLine(spend)).toBe('$1.20 of $5.00 today')
   expect(infraSpendLine({ ...spend, limit_usd: null, state: 'none' })).toBe('$1.20 today, no limit')
+  expect(infraSpendLine({ ...spend, searches: 20, search_usd: 0.5 })).toBe(
+    '$1.20 of $5.00 today (sandboxes $0.70 · 20 searches $0.50)',
+  )
+  expect(infraSpendLine({ ...spend, searches: 0, search_usd: 0 })).toBe('$1.20 of $5.00 today')
 })
 
 const row = (over: Partial<UsageTotal>): UsageTotal => ({

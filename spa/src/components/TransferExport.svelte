@@ -2,6 +2,7 @@
   import { api } from '../lib/api'
   import { generatedName, nodeDisplayName } from '../lib/names'
   import { autogrow } from '../lib/autogrow'
+  import { destinations as placesFor, parseDestination } from '../lib/runtimes'
   import { store } from '../lib/store.svelte'
   import Name from './Name.svelte'
   import type { Session } from '../lib/types'
@@ -57,6 +58,12 @@
   let forkTaskTitle = $state('')
   let forkTaskId = $state('')
   let forked = $state<{ id: string } | null>(null)
+  // Where the fork goes: a node and, on it, a runtime it offers or its
+  // placement rules, as one choice (`node|runtime`). Empty is this node,
+  // deciding for itself.
+  let forkWhere = $state('')
+  const forkPlace = $derived(forkWhere ? parseDestination(forkWhere) : { nodeId: selfId ?? '', runtime: '' })
+  const forkElsewhere = $derived(forkPlace.nodeId !== '' && forkPlace.nodeId !== selfId)
 
   async function forkSession() {
     if (!session || sending || !forkBranch.trim()) return
@@ -68,7 +75,8 @@
       const budget = forkBudget.trim() ? Number(forkBudget.trim()) : undefined
       if (budget !== undefined && (!Number.isFinite(budget) || budget < 0)) throw new Error('The budget is a number of tokens, 0 or more.')
       const response = await api.forkSession(session.id, {
-        destination_node: destination || undefined,
+        destination_node: forkElsewhere ? forkPlace.nodeId : undefined,
+        execute_on: forkPlace.runtime || undefined,
         branch: forkBranch.trim(),
         note,
         documents: ids(documentSlugs),
@@ -94,6 +102,9 @@
   const destinations = $derived(
     store.nodes.filter((node) => !node.is_self && node.reachable && store.channels.some((c) => c.name === channel && c.nodes.includes(node.id))),
   )
+  // This node first, then the reachable peers of the channel, each with the
+  // runtimes it offers.
+  const places = $derived(placesFor([...store.nodes.filter((node) => node.is_self), ...destinations]))
 
   function ids(value: string): string[] {
     return value
@@ -160,13 +171,16 @@
   </p>
   <label>
     <span>Where</span>
-    <select bind:value={destination}>
-      <option value="">This node</option>
-      {#each destinations as node (node.id)}
-        <option value={node.id}>{nodeDisplayName(store.nodes, node.id)}</option>
+    <select bind:value={forkWhere}>
+      {#each places as place (place.value)}
+        <option value={place.nodeId === selfId && place.runtime === '' ? '' : place.value}
+          >{place.label}{place.nodeId === session.node_id && place.runtime !== '' && place.runtime === session.runs_on ? ' · where it runs now' : ''}</option
+        >
+      {:else}
+        <option value="">This node</option>
       {/each}
     </select>
-    <small>This node, or a reachable node in {channel}.</small>
+    <small>A node and the sandbox it runs the fork in: this node, or a reachable node in {channel}. The node supervises the fork either way.</small>
   </label>
   <label>
     <span>Fork's branch</span>
@@ -223,7 +237,7 @@
     onclick={forkSession}
     disabled={sending || !forkBranch.trim() || (forkTask === 'new' && !forkTaskTitle.trim()) || (forkTask === 'existing' && !forkTaskId.trim())}
   >
-    {sending ? 'Forking…' : destination ? 'Send fork' : 'Start fork'}
+    {sending ? 'Forking…' : forkElsewhere ? 'Send fork' : 'Start fork'}
   </button>
   {#if result}
     <p class="ok">

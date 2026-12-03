@@ -2,6 +2,7 @@
   import { clock } from '../lib/clock.svelte'
   import { formatAge } from '../lib/format'
   import { nodeLabel } from '../lib/nodes'
+  import { sessionRunsOn } from '../lib/runtimes'
   import { store } from '../lib/store.svelte'
   import type { PriorityLevel, WorkView } from '../lib/types'
   import { nameOf } from '../lib/names'
@@ -29,7 +30,10 @@
     const bits = [taskName(item.id)]
     if (state === 'blocked' && item.readiness.state === 'blocked') bits.push(blockersLine(item.readiness.by, titles))
     if (state === 'ready') bits.push(item.phase_plan_slug ? 'plan written' : 'no plan yet')
-    if (state === 'insession' && holder) bits.push(`${holder.phase} on ${nodeLabel(store.nodes, holder.node_id)}`)
+    if (state === 'insession' && holder) {
+      const runsOn = sessionRunsOn(holder, store.nodes)
+      bits.push(`${holder.phase} on ${nodeLabel(store.nodes, holder.node_id)}${runsOn ? ` · ${runsOn}` : ''}`)
+    }
     const landed = landingLine(item)
     if (landed) bits.push(landed)
     if (state === 'closed' && item.closed_by_session) bits.push(`closed by ${nameOf('session', item.closed_by_session)}`)

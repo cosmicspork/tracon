@@ -135,7 +135,7 @@ export function elsewhereLines(e: Elsewhere): ElsewhereLine[] {
       text: s.limit_usd === null ? `${today} today · no limit` : `${today} of $${s.limit_usd.toFixed(2)} today`,
       detail:
         s.state === 'at'
-          ? 'limit reached: new sessions stay off DigitalOcean until the day turns ([spend] infra_usd_per_day)'
+          ? 'limit reached: new sessions stay off DigitalOcean and no web search is sent until the day turns ([spend] infra_usd_per_day)'
           : s.limit_usd === null
             ? 'set [spend] infra_usd_per_day in Configuration to cap it'
             : undefined,

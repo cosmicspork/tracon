@@ -5,6 +5,7 @@
   import { externalAgent, formatAge, formatBudget, formatDuration } from '../lib/format'
   import { nameOf } from '../lib/names'
   import { nodeById, nodeLabel } from '../lib/nodes'
+  import { sessionRunsOn } from '../lib/runtimes'
   import { store } from '../lib/store.svelte'
   import { meterShare, sessionIcon, sessionTone } from '../lib/tone'
   import { ICON } from '../lib/icons'
@@ -76,6 +77,8 @@
   const share = $derived(external ? null : meterShare(used, session.budget_tokens))
   const icon = $derived(sessionIcon(session))
   const runner = $derived(nodeLabel(store.nodes, session.node_id))
+  // Where it executes, beside the node that supervises it; absent until placed.
+  const runsOn = $derived(sessionRunsOn(session, store.nodes))
 </script>
 
 <!-- The row is the transcript's gutter: age | icon | what it is | spend.
@@ -106,7 +109,8 @@
           <span><span class="i">{session.phase === 'plan' ? ICON.plan_update : ICON.execute}</span>{session.phase}</span>
           <span><span class="i">{ICON.node_tool}</span>{session.channel}</span>
         {/if}
-        <span><span class="i">{ICON.runner}</span>{runner}</span>
+        <span title="supervised by {runner}"><span class="i">{ICON.harness}</span>{runner}</span>
+        {#if runsOn}<span title="where it executes"><span class="i">{ICON.runner}</span>{runsOn}</span>{/if}
         {#if failure}<span class="fail">{failure}</span>{/if}
       </span>
     </span>

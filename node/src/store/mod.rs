@@ -2063,6 +2063,30 @@ impl Store {
         Ok(())
     }
 
+    /// What this node's searches (`web_search`) cost since `since_ms`: how
+    /// many were sent, and the US dollars recorded with them. Sessions'
+    /// searches are their `web_searched` events, an external harness's its
+    /// external events of that kind; a peer's mirrored events are not this
+    /// node's spend.
+    pub fn web_search_spend_since(&self, node_id: &str, since_ms: i64) -> Result<(i64, f64)> {
+        let conn = self.conn.lock().unwrap();
+        let mut total = (0i64, 0f64);
+        for table in ["event", "external_event"] {
+            let (count, usd): (i64, f64) = conn.query_row(
+                &format!(
+                    "SELECT COUNT(*), COALESCE(SUM(COALESCE(json_extract(payload, '$.usd'), 0)), 0.0)
+                       FROM {table}
+                      WHERE kind = 'web_searched' AND node_id = ?1 AND at_ms >= ?2"
+                ),
+                rusqlite::params![node_id, since_ms],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            total.0 += count;
+            total.1 += usd;
+        }
+        Ok(total)
+    }
+
     /// Record where session `id` executes: the runtime placement put it on,
     /// and that runtime's tier.
     pub fn set_session_runs_on(&self, id: &str, runtime: &str, tier: &str) -> Result<()> {

@@ -635,10 +635,26 @@ default_priority = 2                # what a new item gets when nobody says
 # name = "Urgent"                   # one whole (Urgent 4, Priority 3, Planned 2, Backlog 1)
 # value = 4
 
-# [spend]                           # what sandboxes on DigitalOcean may cost
-# infra_usd_per_day = 10.0          # US dollars of sandbox time per local day; once reached, no new
-                                    # session goes there until the day turns (running ones are not
-                                    # stopped). Unset or 0: no limit
+# [spend]                           # what infrastructure may cost: sandboxes on DigitalOcean, and
+                                    # searches (`web_search`, each at [search] usd_per_search)
+# infra_usd_per_day = 10.0          # US dollars of sandbox time and searches per local day; once
+                                    # reached, no new session goes to DigitalOcean and no search is
+                                    # sent until the day turns (running sandboxes are not stopped).
+                                    # Unset or 0: no limit
+
+# [search]                          # web_search; unset or no provider: the tool is not offered.
+                                    # One provider, never a fallback: a failed search fails and says why.
+                                    # Offered on every channel, to sessions and external harnesses
+# provider = "kagi"                 # "kagi" | "duckduckgo"
+# credential = "kagi"               # broker credential (kind env) holding TOKEN; kagi needs one,
+                                    # duckduckgo none. Resolved node-wide, with no channel binding
+# endpoint = "https://kagi.com/api/v1/search"  # override the provider's URL (a proxy or a test
+                                    # server); left out, the provider's own
+# max_results = 10                  # results when the call names none; at most 20
+# timeout_secs = 30                 # one search, end to end; 0 takes the default
+# usd_per_search = 0.025            # what one search costs, counted toward [spend] infra_usd_per_day:
+                                    # required for kagi (your Kagi API price), 0 for duckduckgo.
+                                    # Each search records the price it was counted at
 
 [review]
 max_diff_lines = 10000              # added lines (removed ones do not count, though the whole diff is held to
