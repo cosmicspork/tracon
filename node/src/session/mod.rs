@@ -4344,6 +4344,7 @@ impl Manager {
             None => sup,
         }
         .with_checks(environment.checks)
+        .with_memory(self.memory_limit(id, &spec.channel, origin.as_deref()))
         .with_waits(self.waits())
         .with_kickoff(kickoff)
         .with_series(series)
@@ -4681,6 +4682,26 @@ impl Manager {
     }
 
     /// A node's name as the operator knows it, or its id.
+    /// What session `id`'s sandbox is allowed in memory where it was placed,
+    /// and this node's name, for an out-of-memory end to say. None before
+    /// placement has recorded a runtime.
+    fn memory_limit(
+        &self,
+        id: &str,
+        channel: &str,
+        origin: Option<&std::path::Path>,
+    ) -> Option<(crate::provider::memory::MemoryLimit, String)> {
+        let session = self.store.get_session(id).ok().flatten()?;
+        let runtime = crate::provider::ProviderKind::parse(session.runs_on.as_deref()?)?;
+        let required = placing::resolve(&self.cfg, channel, origin)
+            .requirements
+            .memory_bytes();
+        Some((
+            crate::provider::memory::limit(&self.cfg, runtime, required, false),
+            self.node_name(&self.node_id),
+        ))
+    }
+
     fn node_name(&self, node_id: &str) -> String {
         self.store
             .get_node(node_id)

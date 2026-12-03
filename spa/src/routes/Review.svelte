@@ -82,7 +82,7 @@
     unreachableReviewer,
   } from '../lib/verdicts'
   import { openAiRequest, sentReason, withFinding } from '../lib/reviewerChanges'
-  import { failuresOf, outcomeLabel, runDuration, runTone, runsSummary } from '../lib/checkRuns'
+  import { failuresOf, killedOf, outcomeLabel, runDuration, runTone, runsSummary } from '../lib/checkRuns'
   import { dock } from '../lib/dock'
 
   let { id }: { id: string } = $props()
@@ -817,9 +817,12 @@
     folded = next
   }
 
-  /** What a failed run says failed: its recorded failures, else the end of its log. */
+  /** What a failed run says failed: how it was killed, when it was, then its
+   * recorded failures, else the end of its log. */
   function whatFailed(run: CandidateCheckRun): string {
-    return failuresOf(run) || run.log.trimEnd().split('\n').slice(-12).join('\n')
+    const killed = killedOf(run)
+    const said = failuresOf(run) || run.log.trimEnd().split('\n').slice(-12).join('\n')
+    return killed && !said.includes(killed) ? `${killed}\n${said}` : said
   }
 
   /**

@@ -227,6 +227,8 @@ pub struct Supervisor {
     paused_turn: Option<u64>,
     /// See `with_checks`.
     checks: Vec<String>,
+    /// See `with_memory`.
+    memory: Option<(crate::provider::memory::MemoryLimit, String)>,
     /// What the operator allowed for the rest of this session, by
     /// `policy::SessionGrant::key`. Consulted only after the signed policy
     /// asked, so a grant never reaches past a denial.
@@ -426,6 +428,7 @@ impl Supervisor {
             compacting: false,
             paused_turn: None,
             checks: Vec::new(),
+            memory: None,
             grants: Default::default(),
             offered: HashMap::new(),
             waits: crate::session::waits::Waits::new(
@@ -474,6 +477,16 @@ impl Supervisor {
     /// and each restart of its harness (`session::saved`).
     pub fn with_saver(mut self, saver: crate::session::saved::Saver) -> Self {
         self.saver = Some(saver);
+        self
+    }
+
+    /// What the session's sandbox is allowed in memory, and the node it
+    /// runs on, for an out-of-memory end to say so.
+    pub fn with_memory(
+        mut self,
+        memory: Option<(crate::provider::memory::MemoryLimit, String)>,
+    ) -> Self {
+        self.memory = memory;
         self
     }
 
@@ -2567,9 +2580,12 @@ impl Supervisor {
     async fn on_exit(
         &mut self,
         code: Option<i32>,
-        cause: ExitCause,
+        mut cause: ExitCause,
     ) -> Option<mpsc::Receiver<HarnessEvent>> {
         self.exit_due = None;
+        if cause.memory.is_none() {
+            cause.memory = self.memory.clone();
+        }
         if self.is_terminal() {
             // Ended from outside; its harness went with it.
             self.record(ek::ERROR, None, json!({ "harness_exit_code": code }));

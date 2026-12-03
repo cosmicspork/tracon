@@ -89,6 +89,19 @@ A start that names a runtime and a peer is only sent to a peer whose hello liste
 that runtime. A peer on an older build lists none and would ignore the choice, so
 the start is refused here, in words, rather than run wherever that peer's rules say.
 
+A session or a check killed for memory says how much it was allowed, where, and what
+sets it: "killed: out of memory at 2 GB on home's Kubernetes runtime
+(`runtime.kubernetes.memory`)". The figure is the one the node gives that runtime's
+sandboxes (`[runtime.podman] memory`, `[runtime.apple] memory`, the Kubernetes session
+pod's limit or, for a check, `[runtime.kubernetes.resources.command] memory_limit`,
+`[digitalocean] memory`), or a repository's `[placement] require.memory` where that
+runtime makes the sandbox at least that big. A runtime that gives no limit of its own
+says so and names the key that sets one. A SIGKILL the sandbox did not report as an
+out-of-memory kill is not called one: the message says its cause is unknown. Each node
+advertises the memory its runtimes give (`memory_bytes` on each of `runtimes`), and the
+session page of a session that ran out offers to start it again on each other runtime
+its node offers, the roomiest first.
+
 In the web interface the composer has two segments for this: **node**, the node that
 supervises the session (shown when there is more than one to choose), then **runs
 on**, the runtimes that node offers. Its first option lets the node decide and says

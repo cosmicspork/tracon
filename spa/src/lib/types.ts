@@ -8,6 +8,8 @@ export interface OfferedRuntime {
   runtime: string
   tier: string
   default: boolean
+  /** The memory a session's sandbox gets there, when the node holds it to a figure. Absent from older builds. */
+  memory_bytes?: number | null
 }
 
 export interface NodeInfo {

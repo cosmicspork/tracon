@@ -576,7 +576,13 @@ pub async fn run_required_for(
             cancelled = Some(reason);
             break;
         }
-        let (outcome, exit, tail_text, metadata) = match finished {
+        // How a killed check is said: for memory, when its sandbox reported
+        // that; otherwise a SIGKILL whose cause is not guessed at.
+        let killed = match &finished {
+            Ok(Ok(output)) => killed_line(cfg, store, backend.kind(), output),
+            _ => None,
+        };
+        let (outcome, exit, mut tail_text, mut metadata) = match finished {
             Ok(Ok(output)) => judge(&output, command, &environment, timeout, backend.kind()),
             // The cluster had no room for the check's pod past its grace,
             // refused it, or put it out under pressure: said in the
@@ -630,6 +636,16 @@ pub async fn run_required_for(
                 }),
             ),
         };
+        if let Some(killed) = killed {
+            tail_text = match tail_text.contains(crate::runner::OOM_NOTE) {
+                true => tail_text.replace(crate::runner::OOM_NOTE, &killed.line),
+                false => format!("{tail_text}\n{}", killed.line),
+            };
+            metadata["killed"] = json!(killed.line);
+            if let Some(limit) = killed.limit {
+                metadata["memory_limit"] = limit;
+            }
+        }
         // A check that never started took no time of its own; what preparation
         // took is the run's, reported once.
         let duration_ms = if outcome == "not_run" {
@@ -863,6 +879,57 @@ pub(crate) fn judge(
         }
     }
     (outcome, code, tail(&output_text), metadata)
+}
+
+/// How a killed check is said, and the limit it hit when it was for memory.
+struct Killed {
+    line: String,
+    limit: Option<serde_json::Value>,
+}
+
+/// A check killed for memory says the figure, the runtime and the key that
+/// sets it, as a session's harness does; one killed by SIGKILL that its
+/// sandbox did not report as out of memory says the cause is unknown. None
+/// for a check that ended any other way.
+fn killed_line(
+    cfg: &crate::config::Config,
+    store: &crate::store::Store,
+    backend: &str,
+    output: &std::process::Output,
+) -> Option<Killed> {
+    use crate::provider::memory;
+    use std::os::unix::process::ExitStatusExt as _;
+    if crate::runner::reported_oom(output) {
+        let node = store
+            .self_node_id()
+            .ok()
+            .flatten()
+            .and_then(|id| store.get_node(&id).ok().flatten())
+            .map(|n| n.name)
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| "this node".into());
+        let Some(runtime) = crate::provider::ProviderKind::of_backend(backend) else {
+            return Some(Killed {
+                line: "killed: out of memory".into(),
+                limit: None,
+            });
+        };
+        let limit = memory::limit(cfg, runtime, None, true);
+        return Some(Killed {
+            line: memory::out_of_memory(&limit, &node),
+            limit: Some(json!({
+                "runtime": limit.runtime,
+                "bytes": limit.bytes,
+                "key": limit.key,
+                "node": node,
+            })),
+        });
+    }
+    let sigkill = output.status.signal() == Some(9) || output.status.code() == Some(137);
+    sigkill.then(|| Killed {
+        line: format!("killed by SIGKILL (exit 137); {}", memory::CAUSE_UNKNOWN),
+        limit: None,
+    })
 }
 
 /// The tool the shell said was missing, read out of the shell's own wording:
@@ -1730,6 +1797,34 @@ mod tests {
             continued_from: None,
             forked_from: None,
         }
+    }
+
+    #[test]
+    fn a_killed_check_names_the_limit_or_says_the_cause_is_unknown() {
+        use std::os::unix::process::ExitStatusExt as _;
+        let store = Store::open_in_memory().unwrap();
+        let mut cfg = crate::config::Config::default();
+        cfg.runtime.kubernetes.resources.command.memory_limit = Some("2Gi".into());
+        let output = |code: i32, stderr: &str| std::process::Output {
+            status: std::process::ExitStatus::from_raw(code << 8),
+            stdout: Vec::new(),
+            stderr: stderr.as_bytes().to_vec(),
+        };
+        let oom = output(137, &format!("building\n{}\n", crate::runner::OOM_NOTE));
+        let killed = killed_line(&cfg, &store, "kubernetes", &oom).expect("said");
+        assert_eq!(
+            killed.line,
+            "killed: out of memory at 2 GB on this node's Kubernetes runtime \
+             (`runtime.kubernetes.resources.command.memory_limit`)"
+        );
+        assert_eq!(killed.limit.unwrap()["bytes"], json!(2u64 << 30));
+        let unknown = killed_line(&cfg, &store, "kubernetes", &output(137, "")).expect("said");
+        assert_eq!(
+            unknown.line,
+            "killed by SIGKILL (exit 137); the runtime did not report it as out of memory, \
+             so the cause is unknown"
+        );
+        assert!(killed_line(&cfg, &store, "kubernetes", &output(1, "")).is_none());
     }
 
     /// A store with the one node every test session belongs to.
