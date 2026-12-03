@@ -22,7 +22,7 @@
   import { exhaustionNote } from '../lib/exhaustion'
   import { providerCardHref, providerLabel } from '../lib/providers'
   import { budgetProblem, heldAtBudget, spent, suggestedBudget } from '../lib/budget'
-  import { externalAgent, formatAge, formatBudget, formatTokens } from '../lib/format'
+  import { externalAgent, formatAge, formatBudget, formatDuration, formatTokens } from '../lib/format'
   import { runtimeNote as runtimeNoteFor, usageNote as usageNoteFor } from '../lib/usage'
   import { filesSyncNote, logRoot } from '../lib/filesSync'
   import { repetitionHint } from '../lib/log'
@@ -42,6 +42,7 @@
     type SessionRuntime,
     type FilesSync,
     type SignInWait,
+    type SetupRebuild,
     type SessionUsage,
     type ShownWork as ShownWorkItem,
   } from '../lib/types'
@@ -94,6 +95,13 @@
   let ceiling = $state<CeilingInfo | null>(null)
   let exhaustion = $state<SessionExhaustion | null>(null)
   let signInWait = $state<SignInWait | null>(null)
+  /** Its repository's setup being rebuilt, to carry it on in the new one. */
+  let setupRebuild = $state<SetupRebuild | null>(null)
+  const REBUILD_STEP: Record<string, string> = {
+    image: 'building the image',
+    prepare: 'preparing',
+    restart: 'starting the new session',
+  }
   const exhausted = $derived(exhaustionNote(exhaustion))
   // The box's timing rules live in lib/draft; the component only holds the text.
   const box = draftBox((text) => api.saveDraft(id, text).catch(() => {}))
@@ -167,6 +175,7 @@
     ceiling = result.ceiling
     exhaustion = result.exhaustion ?? null
     signInWait = result.sign_in_wait ?? null
+    setupRebuild = result.setup_rebuild ?? null
     shownWork = result.shown_work ?? []
     publications = result.publications ?? []
   }
@@ -669,6 +678,18 @@
   {/if}
   {#if session.harness_id === 'external' && session.state !== 'paused' && !isTerminal(session.state)}
     <div class="banner dim">external agent attached <b>· its host process, repository, prompts, and model usage stay outside Tracon; these controls only fence broker access</b></div>
+  {/if}
+
+  {#if setupRebuild && !isTerminal(session.state)}
+    <div class="banner dim" data-testid="setup-rebuild">
+      rebuilding its setup <b
+        >· {REBUILD_STEP[setupRebuild.step] ?? setupRebuild.step} · {formatDuration(clock.now - setupRebuild.step_started_ms)}{setupRebuild.step_started_ms >
+        setupRebuild.started_ms
+          ? ` of ${formatDuration(clock.now - setupRebuild.started_ms)}`
+          : ''} · the setup proposal was allowed with a restart; once it is
+        rebuilt the work carries on in a new session on this workspace</b
+      >
+    </div>
   {/if}
 
   {#if session.state === 'killed_budget'}

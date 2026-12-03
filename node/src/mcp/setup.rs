@@ -24,7 +24,7 @@ use crate::{
 
 pub const DRAFT: &str = "repo_setup_draft";
 pub const TRY: &str = "repo_setup_try";
-pub const PROPOSE: &str = "repo_setup_propose";
+pub const PROPOSE: &str = crate::store::approvals::SETUP_PROPOSE_TOOL;
 
 /// What a trial held for the operator builds, beside the entry's own fields
 /// and `repo`: where on the default branch the Dockerfile was read, and the
@@ -46,6 +46,7 @@ const ENTRY_FIELDS: &[&str] = &[
 ];
 
 const MAX_WHY_CHARS: usize = 1000;
+const MAX_BLOCKED_CHARS: usize = 200;
 const MAX_RUN_NOTES_CHARS: usize = 4000;
 
 fn entry_properties() -> Value {
@@ -105,6 +106,14 @@ pub fn definitions() -> Vec<Value> {
     propose_properties["run_notes"] = json!({
         "type": "string",
         "description": "Optional: how to run the application and give it data, only as you saw it work. Once allowed, a standing note every session on this channel reads.",
+    });
+    propose_properties["blocked"] = json!({
+        "type": "boolean",
+        "description": "True when this session cannot go on with its work until the setup changes. The operator may then allow it and restart this session in the new setup.",
+    });
+    propose_properties["blocked_on"] = json!({
+        "type": "string",
+        "description": "With `blocked`: what it cannot do, in a line (`libssl-dev is missing, so the crate does not build`).",
     });
     propose_properties["repo"] = json!({
         "type": "string",
@@ -415,6 +424,29 @@ pub fn proposal(access: &SessionAccess, ctx: &CallContext, args: &Value) -> Resu
         let why: String = why.trim().chars().take(MAX_WHY_CHARS).collect();
         object.insert("why".into(), json!(why));
     }
+    // Blocked is the session's own account, said on the card; it decides
+    // nothing, and a session that is not blocked says nothing of it.
+    let blocked = object.get("blocked").and_then(Value::as_bool) == Some(true);
+    let blocked_on = object
+        .get("blocked_on")
+        .and_then(Value::as_str)
+        .map(|on| {
+            on.trim()
+                .chars()
+                .take(MAX_BLOCKED_CHARS)
+                .collect::<String>()
+        })
+        .filter(|on| !on.is_empty());
+    object.remove("blocked");
+    object.remove("blocked_on");
+    if blocked {
+        object.insert("blocked".into(), json!(true));
+        if let Some(on) = blocked_on {
+            object.insert("blocked_on".into(), json!(on));
+        }
+    } else if blocked_on.is_some() {
+        return Err("`blocked_on` says what blocks the session; set `blocked` with it".into());
+    }
     match object
         .get("run_notes")
         .and_then(Value::as_str)
@@ -492,4 +524,113 @@ pub fn write(access: &SessionAccess, ctx: &CallContext, args: &Value) -> Result<
         });
     }
     Ok(out)
+}
+
+/// The entry the node holds for this session's repository now, before an
+/// allowed proposal replaces it.
+pub fn entry_now(access: &SessionAccess, ctx: &CallContext) -> Option<Repo> {
+    let (_, repo) = session_repo(access, ctx).ok()?;
+    access
+        .manager
+        .cfg()
+        .repos()
+        .iter()
+        .find(|entry| entry.matches(&repo))
+        .cloned()
+}
+
+/// A plain Allow's result: the entry is written, and the session that
+/// proposed it goes on in the sandbox it has.
+pub fn kept_sandbox(mut written: Value) -> Value {
+    written["note"] = json!(
+        "The entry is written. This session keeps its old sandbox; a session started from now \
+         on gets the new setup."
+    );
+    written
+}
+
+/// What changed between the entry the node held and the one written, a
+/// line for each field that differs, as the restarted session is told.
+pub fn describe_change(before: Option<&Repo>, after: Option<&Repo>) -> String {
+    let fields = |entry: Option<&Repo>| -> serde_json::Map<String, Value> {
+        entry
+            .and_then(|entry| serde_json::to_value(entry).ok())
+            .and_then(|value| value.as_object().cloned())
+            .unwrap_or_default()
+    };
+    let (was, now) = (fields(before), fields(after));
+    let shown = |value: Option<&Value>| match value {
+        None | Some(Value::Null) => "nothing".to_string(),
+        Some(Value::Array(items)) if items.is_empty() => "nothing".to_string(),
+        Some(value) => format!("`{value}`"),
+    };
+    let lines: Vec<String> = ENTRY_FIELDS
+        .iter()
+        .filter(|field| was.get(**field) != now.get(**field))
+        .map(|field| {
+            format!(
+                "- `{field}`: was {}, now {}",
+                shown(was.get(*field)),
+                shown(now.get(*field))
+            )
+        })
+        .collect();
+    if lines.is_empty() {
+        "- nothing in the entry itself; the image and preparation were rebuilt from it".into()
+    } else {
+        lines.join("\n")
+    }
+}
+
+/// After an allowed proposal is written, at the operator's word: rebuild the
+/// repository's image and the prepared snapshot its sandboxes start from on
+/// this node, then carry the session that proposed it on in the new setup.
+/// A step that fails leaves the session as it was, in its old sandbox, and
+/// the card's outcome says which step and why. The entry stays written.
+pub async fn restart(
+    access: &SessionAccess,
+    ctx: &CallContext,
+    before: Option<Repo>,
+    mut written: Value,
+) -> Result<Value, String> {
+    let (session_id, repo) = session_repo(access, ctx)?;
+    let after: Option<Repo> = serde_json::from_value(written["entry"].clone()).ok();
+    let rebuilding = repo_setup::Rebuilding::start(&session_id)
+        .ok_or("the session's setup is already being rebuilt")?;
+    let failed = |step: &str, error: String| {
+        format!(
+            "the entry was written, but rebuilding stopped at its {step} step: {error}. The \
+             session carries on in its old sandbox"
+        )
+    };
+    let (backend, cfg, store) = (
+        access.manager.backend(),
+        access.manager.cfg(),
+        &access.store,
+    );
+    let image = match crate::repo_image::ensure_base(backend.as_ref(), cfg, store, &repo, false)
+        .await
+    {
+        crate::repo_image::Ensured::Stale { error, .. } => return Err(failed("image", error)),
+        crate::repo_image::Ensured::Unavailable { reason } => return Err(failed("image", reason)),
+        ensured => ensured.image().map(str::to_string),
+    };
+    rebuilding.step("prepare");
+    crate::repo_image::try_warm_base_cache(backend.as_ref(), cfg, store, &repo)
+        .await
+        .map_err(|error| failed("prepare", error))?;
+    rebuilding.step("restart");
+    let change = describe_change(before.as_ref(), after.as_ref());
+    let row = access
+        .manager
+        .restart_in_new_setup(&session_id, &change)
+        .await
+        .map_err(|error| failed("restart", error.to_string()))?;
+    written["image"] = json!(image);
+    written["restarted_as"] = json!(row.id);
+    written["note"] = json!(format!(
+        "The setup was rebuilt and the session carried on in it as {}.",
+        crate::names::session(&row.id)
+    ));
+    Ok(written)
 }

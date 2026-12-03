@@ -135,6 +135,10 @@ pub enum Command {
     Suspend {
         idle_ms: i64,
     },
+    /// Put the session away now, a turn and all: its repository's setup was
+    /// rebuilt at the operator's word, and it is carried on in the new one.
+    /// Harness stopped, sandbox released, workspace kept.
+    SuspendForSetup,
     /// Put away a session nobody started by hand that has sat waiting on the
     /// operator: harness stopped, sandbox released, workspace and waits
     /// kept, carried on once what it waits on is decided.
@@ -987,6 +991,22 @@ impl Supervisor {
                                 self.suspend(json!({ "idle_ms": idle_ms })).await;
                                 break;
                             }
+                        }
+                        Some(Command::SuspendForSetup) => {
+                            // The operator's call, so a running turn does
+                            // not keep it: the turn is cut and settled as
+                            // interrupted, and the new session is told.
+                            let in_flight = self.active_turn.take().is_some();
+                            if in_flight {
+                                let _ = tokio::time::timeout(CANCEL_TIMEOUT, self.handle.cancel()).await;
+                            }
+                            killed_by_us = true;
+                            self.suspend(json!({
+                                "reason": "its repository's setup was rebuilt, and it is carried on in the new one",
+                            }))
+                            .await;
+                            self.settle_interrupted_turn(in_flight);
+                            break;
                         }
                         Some(Command::SuspendWaiting { idle_ms }) => {
                             // Only a session still held on the operator, with

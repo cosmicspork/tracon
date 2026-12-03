@@ -1119,12 +1119,25 @@ pub(crate) async fn warm_base_cache(
     store: &Store,
     repo: &Path,
 ) {
+    if let Err(error) = try_warm_base_cache(backend, cfg, store, repo).await {
+        tracing::warn!(repo = %repo.display(), %error, "no snapshot made");
+    }
+}
+
+/// [`warm_base_cache`], saying why when nothing could be made. `Ok` when
+/// there is nothing to warm, or the snapshot is made (or already was).
+pub(crate) async fn try_warm_base_cache(
+    backend: &dyn Backend,
+    cfg: &Config,
+    store: &Store,
+    repo: &Path,
+) -> Result<(), String> {
     let lock = warm_lock(repo);
     let seen = crate::sandbox_images::made_count(repo);
     let _warming = lock.lock().await;
     let environment = crate::environment::environment_for(cfg, store, Some(repo));
     if environment.prepare.is_empty() {
-        return;
+        return Ok(());
     }
     // A repository prepared on the stock base has a snapshot too, so any
     // entry with a `prepare` is warmed.
@@ -1134,30 +1147,20 @@ pub(crate) async fn warm_base_cache(
         .find(|entry| entry.matches(repo))
         .cloned()
     else {
-        return;
+        return Ok(());
     };
     if let Some(refused) = refusal(repo, &entry).await {
-        tracing::warn!(repo = %repo.display(), %refused, "base cache not warmed");
-        return;
+        return Err(format!("base cache not warmed: {refused}"));
     }
     // `ensure_base` builds nothing for a held entry, so it never gets here;
     // this is the one place credentials are lent, so it checks again.
     if crate::mesh::recipe::held(store, &entry).is_some() {
-        tracing::warn!(repo = %repo.display(), "base cache not warmed: the entry is held");
-        return;
+        return Err("base cache not warmed: the entry is held".into());
     }
-    let secrets = match lend(cfg, repo, &entry) {
-        Ok(secrets) => secrets,
-        Err(error) => {
-            tracing::warn!(repo = %repo.display(), %error, "no snapshot made");
-            return;
-        }
-    };
-    let warmed =
-        crate::sandbox_images::warm_after(backend, cfg, store, repo, &environment, &secrets, seen);
-    if let Err(error) = warmed.await {
-        tracing::warn!(repo = %repo.display(), %error, "no snapshot made");
-    }
+    let secrets = lend(cfg, repo, &entry)?;
+    crate::sandbox_images::warm_after(backend, cfg, store, repo, &environment, &secrets, seen)
+        .await
+        .map(|_| ())
 }
 
 /// What the default branch's preparation is lent: the entry's

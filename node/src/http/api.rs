@@ -2214,6 +2214,8 @@ pub async fn get_session(
         "waiting": waiting,
         // Waiting for a new sign-in to its provider (`session::sign_in`).
         "sign_in_wait": s.manager.sign_in_wait(&id),
+        // Its repository's setup being rebuilt, to carry it on in the new one.
+        "setup_rebuild": crate::repo_setup::rebuilding(&id),
         "questions": questions,
         "publications": s.store().session_publications(&id).unwrap_or_default()
             .into_iter()
@@ -3107,6 +3109,15 @@ fn admin_answer_of(
             what: "allowing a repository setup proposal writes node.toml",
             summary: format!("Allow repository setup for {repo}"),
         }),
+        crate::mcp::setup::PROPOSE
+            if option_id == crate::store::approvals::OPTION_ALLOW_RESTART =>
+        {
+            Some(AdminAnswer {
+                what: "allowing a repository setup proposal writes node.toml and rebuilds the \
+                       repository's image",
+                summary: format!("Allow repository setup for {repo} and restart the session"),
+            })
+        }
         crate::mcp::setup::TRY if allow => Some(AdminAnswer {
             what: "allowing a Dockerfile trial builds it with the network, outside the boundary",
             summary: {
@@ -3346,7 +3357,7 @@ pub async fn get_approval(
         "lane": a.lane,
         // Someone already had it open, unless that was this same client.
         "claimed_before_ms": before.claimed_ms,
-        "options": serde_json::from_str::<Value>(crate::store::approvals::card_options(&a.tool))
+        "options": serde_json::from_str::<Value>(crate::store::approvals::options_of(&a))
             .unwrap_or_default(),
         // A plugin's build, what it says the tool does and reaches, and what
         // an approved run is lent: facts about the build, not a live read.

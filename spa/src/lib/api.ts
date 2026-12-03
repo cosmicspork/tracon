@@ -15,6 +15,7 @@ import type {
   Continuation,
   SessionExhaustion,
   SignInWait,
+  SetupRebuild,
   ExternalEvent,
   ExternalView,
   AuthorityGrant,
@@ -460,6 +461,7 @@ export const api = {
       exhaustion?: SessionExhaustion | null
       /** Set while it waits for a new sign-in. Absent from an older node. */
       sign_in_wait?: SignInWait | null
+      setup_rebuild?: SetupRebuild | null
       /** Absent from a node that predates `show_work`. */
       shown_work?: ShownWork[]
       /** What this session's reviews put on the forge. Absent from older nodes. */

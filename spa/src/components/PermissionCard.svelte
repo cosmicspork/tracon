@@ -46,6 +46,8 @@
   // A brokered call held for you rather than a harness waiting on you: the
   // node runs it when you allow it, and the caller reads the outcome later.
   const approval = $derived(isApproval(permission))
+  // A setup proposal its session raised: allowing it can restart the session.
+  const restartable = $derived(options.some((o) => o.kind === 'allow_restart'))
   // A held call is read and edited on its own page; its card names it.
   const request = $derived(cardRequest(permission, peer))
   const command = $derived.by(() => {
@@ -63,7 +65,7 @@
     try {
       // Saving a fetch card's pattern runs the fetch as allowing it once
       // does, with the pattern as edited here.
-      const runs = optionId === 'allow_once' || optionId === 'allow_channel'
+      const runs = optionId === 'allow_once' || optionId === 'allow_channel' || optionId === 'allow_restart'
       const edited = runs && !egress ? editedArguments(permission, drafts) : undefined
       // A peer's approval has no page here to ask for changes on, so the
       // notes are written on the card.
@@ -106,6 +108,8 @@
         ? ' · the warm-up was refused; saving the host warms it again'
         : egress && !lapsed
         ? ' · the session was refused and retries once you answer'
+        : restartable && !lapsed
+          ? ' · Allow leaves the session in its old sandbox; restarting carries it on in the new setup'
         : approval && !lapsed
           ? ' · nothing is waiting; allowing it runs the call'
           : ''}{command &&
@@ -162,8 +166,13 @@
           >{label(o.kind, o.name)}</button
         >
       {/each}
+      {#each options.filter((o) => o.kind === 'allow_restart') as o (o.option_id)}
+        <button class="lnk" disabled={busy} title="Writes the entry, rebuilds the repository's image and preparation, then carries the session on in the new setup, uncommitted files kept" onclick={() => answer(o.option_id)}
+          >{o.name}</button
+        >
+      {/each}
       {#each options.filter((o) => o.kind === 'allow_once') as o (o.option_id)}
-        <button class="btn p" disabled={busy} onclick={() => answer(o.option_id)}
+        <button class="btn p" disabled={busy} title={restartable ? 'Writes the entry; the running session keeps its old sandbox' : undefined} onclick={() => answer(o.option_id)}
           >{label(o.kind, o.name)}</button
         >
       {/each}

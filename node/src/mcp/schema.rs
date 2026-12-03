@@ -144,7 +144,9 @@ const PRESENTATIONS: &[(&str, &str, &[&str], &[&str])] = &[
         super::setup::PROPOSE,
         "markdown",
         &["why", "run_notes"],
-        &[],
+        // The session's own account of what blocks it, not the operator's
+        // to rewrite.
+        &["blocked", "blocked_on"],
     ),
     (super::services::START, "markdown", &[], &["name"]),
     // A plugin is installed as published or not: the card's summary is the
