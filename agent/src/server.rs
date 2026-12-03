@@ -29,7 +29,9 @@ use serde_json::{json, Value};
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
-use crate::agent::{Agent, Compacting, Compaction, Hooks, Outcome, Permit, Totals, Trigger};
+use crate::agent::{
+    Agent, Compacting, Compaction, Hooks, Outcome, Permit, Subagent, Totals, Trigger,
+};
 use crate::conversation::{Block, Conversation, Role};
 use crate::events::{self, Events};
 use crate::journal::{self, Journal, Record, Restored};
@@ -775,6 +777,29 @@ impl Hooks for Wired<'_> {
                 cached_read_tokens: cache_read,
             }),
         }));
+    }
+
+    /// Said the way the node reads any harness's sub-agents; the cost is
+    /// the gateway's to know, not this process's.
+    fn subagent(&self, s: &Subagent) {
+        let cache_read = s.usage.cache_read.min(s.usage.input);
+        self.send(SessionUpdate::Other(json!({
+            "sessionUpdate": "subagent",
+            "subagentId": s.id,
+            "name": s.name,
+            "agentType": "subagent",
+            "model": s.model,
+            "parentToolCallId": s.id,
+            "status": s.status,
+            "lastActivity": s.last_activity,
+            "usage": {
+                "inputTokens": s.usage.input - cache_read,
+                "outputTokens": s.usage.output,
+                "cachedReadTokens": cache_read,
+                "requests": s.requests,
+                "costUsd": null,
+            },
+        })));
     }
 
     fn tool_result(&self, id: &str, _name: &str, output: &Output) {

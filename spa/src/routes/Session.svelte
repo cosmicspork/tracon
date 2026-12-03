@@ -7,6 +7,7 @@
   import SessionAuditPanel from '../components/SessionAuditPanel.svelte'
   import SessionAuthorityPanel from '../components/SessionAuthorityPanel.svelte'
   import KindChip from '../components/KindChip.svelte'
+  import SubagentRoster from '../components/SubagentRoster.svelte'
   import ShownWork from '../components/ShownWork.svelte'
   import ContinuationPanel from '../components/ContinuationPanel.svelte'
   import Name from '../components/Name.svelte'
@@ -24,6 +25,7 @@
   import { runtimeNote as runtimeNoteFor, usageNote as usageNoteFor } from '../lib/usage'
   import { filesSyncNote, logRoot } from '../lib/filesSync'
   import { repetitionHint } from '../lib/log'
+  import { eventsOf, readOnlyReason, spendOf, spendWords, statusTone, subagentsOf } from '../lib/subagents'
   import { addAttachments, ATTACH_ACCEPT, pastedName, sizeText, toUpload } from '../lib/attachments'
   import { askMode, compactOffered, compactionRunning, composerState, sessionControls } from '../lib/session-actions'
   import { router } from '../lib/router.svelte'
@@ -110,6 +112,10 @@
   // A hint, deliberately not a banner state: the session is still running and
   // nothing has been decided for the operator.
   const repeating = $derived(repetitionHint(store.events))
+  // The session's sub-agents as they stand, and the one shown alone, if any.
+  const subagents = $derived(subagentsOf(store.events))
+  let focus = $state<string | null>(null)
+  const focusedAgent = $derived(focus ? (subagents.find((s) => s.id === focus) ?? null) : null)
   const followLooks = $derived(store.events.filter((e) => e.kind === 'forge_follow').length)
   let questions = $state<OperatorQuestion[]>([])
   let shownWork = $state<ShownWorkItem[]>([])
@@ -770,7 +776,27 @@
     <div class="banner dim">{unreachable} <b>· the log resumes when {owner?.name ?? 'it'} returns</b></div>
   {/if}
 
-  <Log events={store.events} openChunks={store.openChunks} toolProgress={store.toolProgress} toolOutput={store.toolOutput} root={logRoot(session)} />
+  {#if subagents.length}
+    <SubagentRoster {session} {subagents} focused={focusedAgent?.id ?? null} onfocus={(sub) => (focus = sub)} />
+  {/if}
+  {#if focusedAgent}
+    <!-- One sub-agent's own transcript, in the same log, with a way back. -->
+    <div class="banner dim focus">
+      <span
+        ><b>{focusedAgent.name}</b> · {focusedAgent.agent_type} · {focusedAgent.model ?? 'its parent’s model'} ·
+        <span class={statusTone(focusedAgent.status)}>{focusedAgent.status}</span> · {spendWords(spendOf(focusedAgent))}</span
+      >
+      <button class="lnk" type="button" onclick={() => (focus = null)}>back to the session</button>
+    </div>
+    {#if readOnlyReason(session.harness_id)}
+      <p class="dim readonly">{readOnlyReason(session.harness_id)}</p>
+    {/if}
+    {#key focusedAgent.id}
+      <Log events={eventsOf(store.events, focusedAgent.parent)} openChunks={new Map()} toolProgress={store.toolProgress} toolOutput={store.toolOutput} root={logRoot(session)} />
+    {/key}
+  {:else}
+    <Log events={store.events} openChunks={store.openChunks} toolProgress={store.toolProgress} toolOutput={store.toolOutput} root={logRoot(session)} onfocus={(sub) => (focus = sub)} />
+  {/if}
   <!-- Open by default once the session has ended: that is when what it came
        to is the question. -->
   <OutcomePanel {id} open={isTerminal(session.state) || router.hash === '#outcome'} />
@@ -877,6 +903,30 @@
 {/snippet}
 
 <style>
+  .focus {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 12px;
+    justify-content: space-between;
+    align-items: baseline;
+  }
+  .focus .acc {
+    color: var(--acc);
+  }
+  .focus .ok {
+    color: var(--ok);
+  }
+  .focus .crit {
+    color: var(--crit);
+  }
+  .focus .wait {
+    color: var(--wait);
+  }
+  .readonly {
+    margin: 4px 0 10px;
+    font-size: 12.5px;
+    color: var(--dim);
+  }
   .sess {
     display: flex;
     flex-wrap: wrap;

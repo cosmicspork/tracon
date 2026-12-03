@@ -66,6 +66,7 @@ fn spec() -> LaunchSpec {
             "headers": [{ "name": "Authorization", "value": "Bearer tok" }],
         })],
         tools: Vec::new(),
+        subagents: false,
         env: Vec::new(),
         system_prompt_file: None,
         resume: None,

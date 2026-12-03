@@ -101,6 +101,7 @@
       "experimental": [],
       "id": "claude",
       "native_binary": "",
+      "subagents": false,
       "tools": [],
       "version": "2.5.0"
     },

@@ -38,6 +38,7 @@
   import { callRow, callTarget, formatSpan, runMs, runRunning, transcript, type CallRow } from '../lib/transcript'
   import { renderMessage } from '../lib/markdown'
   import { CALL_ICON, ICON } from '../lib/icons'
+  import { spendOf, spendWords, statusTone } from '../lib/subagents'
   import {
     askOutcome,
     askTitle,
@@ -75,6 +76,7 @@
     toolProgress,
     toolOutput = new Map(),
     root = null,
+    onfocus = null,
   }: {
     events: Event[]
     openChunks: Map<string, { kind: string; text: string }>
@@ -82,6 +84,8 @@
     toolOutput?: Map<string, string>
     /** The session's worktree: paths inside it are shown from it. */
     root?: string | null
+    /** Shows one sub-agent's own transcript, when the page can. */
+    onfocus?: ((id: string) => void) | null
   } = $props()
 
   const entries = $derived(groupLog(events, toolProgress, toolOutput))
@@ -221,7 +225,7 @@
     if (density !== 'milestones') return true
     if (item.type !== 'entry') return true
     if (item.report) return true
-    if (item.entry.kind === 'tools') return item.entry.tools!.some((t) => t.result?.payload.status === 'failed' || t.result?.payload.status === 'error')
+    if (item.entry.kind === 'tools') return item.entry.tools!.some((t) => t.subagent || t.result?.payload.status === 'failed' || t.result?.payload.status === 'error')
     const e = item.entry.event!
     return MILESTONES.has(e.kind) || e === finalState
   }
@@ -330,6 +334,19 @@
     </summary>
     <div class="out">{c.output || 'no output recorded'}{c.truncated ? '\n… the node keeps only the start of a long output' : ''}</div>
   </details>
+  {#if c.entry.subagent}
+    {@const sub = c.entry.subagent}
+    <!-- The sub-agent this call started, as it stands: shown at every
+         density, and the way into its own transcript. -->
+    <div class="r gutter subagent">
+      <span class="t"></span>
+      <span class="i {statusTone(sub.status)}">{sub.status === 'working' ? ICON.ring_or_spinner : sub.status === 'failed' ? ICON.failed : sub.status === 'done' ? ICON.passed : ICON.subagent}</span>
+      <span class="c"
+        >{#if onfocus}<button class="lnk" type="button" onclick={() => onfocus(sub.id)}>{sub.name}</button>{:else}{sub.name}{/if} · {sub.agent_type} · <span class={statusTone(sub.status)}>{sub.status}</span>{sub.last_activity ? ` · last ${sub.last_activity}` : ''}</span
+      >
+      <span class="m">{spendWords(spendOf(sub))}</span>
+    </div>
+  {/if}
   {#if c.entry.children?.length}
     <!-- A subagent's own calls and asks, under the call that spawned it. -->
     <div class="child">
@@ -677,7 +694,7 @@
           {@const tnow = going ? clock.now : 0}
           {#if density === 'milestones'}
             <!-- Only the failed calls of a run. -->
-            {#each tools.filter((t) => t.result?.payload.status === 'failed' || t.result?.payload.status === 'error') as t (t.call.seq)}
+            {#each tools.filter((t) => t.subagent || t.result?.payload.status === 'failed' || t.result?.payload.status === 'error') as t (t.call.seq)}
               {@render callLine(callRow(t, root, tnow), at(t.call.at_ms))}
             {/each}
           {:else if lone(tools, i, items)}
@@ -689,7 +706,9 @@
             {@const ms = runMs(tools, tnow)}
             {@const { chips, failed } = runChips(tools)}
             {@const running = new Set(going ? runRunning(tools, root, tnow).map((c) => c.entry) : [])}
-            {@const kept = underFold(tools, running)}
+            {@const folded = new Set(underFold(tools, running))}
+            <!-- A call that started a sub-agent stays in view too, in order. -->
+            {@const kept = tools.filter((t) => folded.has(t) || t.subagent)}
             <!-- Folded unless the operator opens it, or asked for every call:
                  binding `open` to the run still going sprang it open at every
                  call and shut at every result. -->
@@ -1125,6 +1144,9 @@
     color: var(--dim);
     white-space: pre-wrap;
     font-size: 12px;
+  }
+  .subagent .c {
+    color: var(--ink2);
   }
   .child {
     display: flex;

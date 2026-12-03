@@ -113,11 +113,16 @@ impl ClaudeAdapter {
     /// the node's tools are loaded, not what the session may do.
     const TOOL_SEARCH: &'static str = "ToolSearch";
 
+    /// The built-in that starts a sub-agent: on with `[harness] subagents`.
+    /// Claude Code named it `Task` before 2.1.63 and still takes that name
+    /// in `--tools`; its stream says `Agent`.
+    const TASK: &'static str = "Agent";
+
     /// The built-ins for `--tools`: the operator's own list when it names
     /// any, by tool name (`Bash(git:*)` is `Bash`; the node's MCP tools are
     /// not built-ins), and [`Self::DEFAULT_TOOLS`] otherwise; always with
     /// [`Self::TOOL_SEARCH`].
-    fn builtin_tools(configured: &[String]) -> Vec<String> {
+    fn builtin_tools(configured: &[String], subagents: bool) -> Vec<String> {
         let mut named: Vec<String> = Vec::new();
         for tool in configured {
             let name = tool.split('(').next().unwrap_or(tool).trim();
@@ -127,7 +132,12 @@ impl ClaudeAdapter {
             named.push(name.to_string());
         }
         if named.is_empty() {
-            return Self::DEFAULT_TOOLS.iter().map(|t| t.to_string()).collect();
+            let mut tools: Vec<String> =
+                Self::DEFAULT_TOOLS.iter().map(|t| t.to_string()).collect();
+            if subagents {
+                tools.push(Self::TASK.into());
+            }
+            return tools;
         }
         if !named.iter().any(|n| n == Self::TOOL_SEARCH) {
             named.push(Self::TOOL_SEARCH.into());
@@ -203,7 +213,7 @@ impl ClaudeAdapter {
             argv.push(file.clone());
         }
         argv.push("--tools".into());
-        argv.push(Self::builtin_tools(&spec.tools).join(","));
+        argv.push(Self::builtin_tools(&spec.tools, spec.subagents).join(","));
         if !spec.tools.is_empty() {
             argv.push("--allowedTools".into());
             argv.push(spec.tools.join(","));
@@ -621,6 +631,8 @@ impl Pump {
         // The CLI's `modelUsage` as of the last `result` that carried it: a
         // running total. `None` until this process has sent one.
         let mut model_usage: Option<Usage> = None;
+        // The sub-agents started this turn, by the call that started them.
+        let mut subagents = Subagents::default();
         while let Ok(Some(line)) = lines.next_line().await {
             let line = line.trim();
             if line.is_empty() {
@@ -653,8 +665,18 @@ impl Pump {
                 }
                 "assistant" => {
                     let id = v["message"]["id"].as_str().map(str::to_string);
+                    // A sub-agent's own message names the call that started
+                    // it. Its words are its own transcript's, not the
+                    // session's; its calls nest under that call.
+                    let parent = v["parent_tool_use_id"].as_str().map(str::to_string);
+                    if let Some(parent) = parent.as_deref() {
+                        if let Some(update) = subagents.message(parent, &v["message"]) {
+                            let _ = tx.send(HarnessEvent::Other(update)).await;
+                        }
+                    }
                     for block in v["message"]["content"].as_array().into_iter().flatten() {
                         match block["type"].as_str().unwrap_or_default() {
+                            "text" | "thinking" if parent.is_some() => {}
                             "text" => {
                                 let _ = tx
                                     .send(HarnessEvent::MessageChunk {
@@ -706,9 +728,14 @@ impl Pump {
                                         raw_input: Some(block["input"].clone()),
                                         content: Vec::new(),
                                         locations: Vec::new(),
-                                        parent_tool_call_id: None,
+                                        parent_tool_call_id: parent.clone(),
                                     }))
                                     .await;
+                                if parent.is_none() {
+                                    if let Some(update) = subagents.started(block) {
+                                        let _ = tx.send(HarnessEvent::Other(update)).await;
+                                    }
+                                }
                             }
                             _ => {}
                         }
@@ -759,6 +786,13 @@ impl Pump {
                             let _ = tx
                                 .send(HarnessEvent::ToolCallUpdate(tool_result_update(block)))
                                 .await;
+                            if let Some(update) = subagents.ended(
+                                id,
+                                block["is_error"] == true,
+                                &v["tool_use_result"],
+                            ) {
+                                let _ = tx.send(HarnessEvent::Other(update)).await;
+                            }
                         }
                     }
                 }
@@ -802,6 +836,10 @@ impl Pump {
                     // A turn's calls have all answered by its end; one that
                     // never did (an interrupt) has nothing left to record.
                     unasked.clear();
+                    // Nor does a sub-agent whose call never answered.
+                    for update in subagents.stopped() {
+                        let _ = tx.send(HarnessEvent::Other(update)).await;
+                    }
                     if let Some(metadata) = compacting.take() {
                         let _ = tx
                             .send(HarnessEvent::Other(compaction(&metadata, None)))
@@ -855,6 +893,134 @@ impl Pump {
         end_turns(&turn);
         let (code, cause) = ExitCause::of(done.await);
         let _ = tx.send(HarnessEvent::Exited { code, cause }).await;
+    }
+}
+
+/// Claude Code's sub-agents as the node shows them: each started by an
+/// `Agent` call, its messages naming that call, and its end that call's
+/// result. Each change is said as a `subagent` update, as `tracon-agent`
+/// says its own.
+#[derive(Default)]
+struct Subagents {
+    live: HashMap<String, Subagent>,
+}
+
+#[derive(Default)]
+struct Subagent {
+    name: String,
+    agent_type: String,
+    model: Option<String>,
+    last_activity: Option<String>,
+    input: u64,
+    output: u64,
+    cached: u64,
+    /// The model requests seen, by message id: the CLI writes one line
+    /// per content block, each with the same message.
+    requests: Vec<String>,
+}
+
+impl Subagents {
+    fn is_spawn(name: &str) -> bool {
+        name == ClaudeAdapter::TASK || name == "Task"
+    }
+
+    fn started(&mut self, block: &Value) -> Option<Value> {
+        let name = block["name"].as_str().unwrap_or_default();
+        let id = block["id"].as_str()?;
+        if !Self::is_spawn(name) {
+            return None;
+        }
+        let input = &block["input"];
+        let agent = Subagent {
+            name: input["description"]
+                .as_str()
+                .filter(|d| !d.trim().is_empty())
+                .unwrap_or("sub-agent")
+                .to_string(),
+            agent_type: input["subagent_type"]
+                .as_str()
+                .unwrap_or("general-purpose")
+                .to_string(),
+            model: input["model"].as_str().map(str::to_string),
+            ..Subagent::default()
+        };
+        let update = agent.update(id, "working");
+        self.live.insert(id.to_string(), agent);
+        Some(update)
+    }
+
+    /// A message of the sub-agent started by `parent`: its last call, and
+    /// its request counted once.
+    fn message(&mut self, parent: &str, message: &Value) -> Option<Value> {
+        let agent = self.live.get_mut(parent)?;
+        if agent.model.is_none() {
+            agent.model = message["model"].as_str().map(str::to_string);
+        }
+        if let Some(id) = message["id"].as_str() {
+            if !agent.requests.iter().any(|r| r == id) {
+                agent.requests.push(id.to_string());
+                let u = &message["usage"];
+                agent.input += u["input_tokens"].as_u64().unwrap_or(0)
+                    + u["cache_creation_input_tokens"].as_u64().unwrap_or(0);
+                agent.output += u["output_tokens"].as_u64().unwrap_or(0);
+                agent.cached += u["cache_read_input_tokens"].as_u64().unwrap_or(0);
+            }
+        }
+        if let Some(call) = message["content"]
+            .as_array()
+            .into_iter()
+            .flat_map(|a| a.iter().rev())
+            .filter(|b| b["type"] == "tool_use" || b["type"] == "mcp_tool_use")
+            .find_map(|b| b["name"].as_str())
+        {
+            agent.last_activity = Some(call.to_string());
+        }
+        Some(agent.update(parent, "working"))
+    }
+
+    /// The call that started a sub-agent has its result: it is done, or it
+    /// failed. The CLI's own totals, where it gives them, are the truer.
+    fn ended(&mut self, id: &str, is_error: bool, result: &Value) -> Option<Value> {
+        let mut agent = self.live.remove(id)?;
+        let u = &result["usage"];
+        if u.is_object() {
+            agent.input = u["input_tokens"].as_u64().unwrap_or(0)
+                + u["cache_creation_input_tokens"].as_u64().unwrap_or(0);
+            agent.output = u["output_tokens"].as_u64().unwrap_or(0);
+            agent.cached = u["cache_read_input_tokens"].as_u64().unwrap_or(0);
+        }
+        let failed = is_error || result["status"].as_str().is_some_and(|s| s != "completed");
+        Some(agent.update(id, if failed { "failed" } else { "done" }))
+    }
+
+    /// The turn ended with these still running: they were stopped.
+    fn stopped(&mut self) -> Vec<Value> {
+        self.live
+            .drain()
+            .map(|(id, agent)| agent.update(&id, "stopped"))
+            .collect()
+    }
+}
+
+impl Subagent {
+    fn update(&self, id: &str, status: &str) -> Value {
+        json!({
+            "sessionUpdate": "subagent",
+            "subagentId": id,
+            "name": self.name,
+            "agentType": self.agent_type,
+            "model": self.model,
+            "parentToolCallId": id,
+            "status": status,
+            "lastActivity": self.last_activity,
+            "usage": {
+                "inputTokens": self.input,
+                "outputTokens": self.output,
+                "cachedReadTokens": self.cached,
+                "requests": self.requests.len(),
+                "costUsd": null,
+            },
+        })
     }
 }
 
@@ -1441,6 +1607,7 @@ mod tests {
                 "headers": [{ "name": "Authorization", "value": "Bearer tok" }],
             })],
             tools: Vec::new(),
+            subagents: false,
             env: vec![(
                 "ANTHROPIC_BASE_URL".into(),
                 "http://gw/model/anthropic".into(),
@@ -1515,6 +1682,23 @@ mod tests {
         assert_eq!(argv[at + 1], "Bash,Read,ToolSearch");
         let at = argv.iter().position(|a| a == "--allowedTools").unwrap();
         assert_eq!(argv[at + 1], "Bash(git:*),Bash,Read,mcp__tracon__recall");
+    }
+
+    /// Sub-agents are off unless `[harness] subagents` turns them on, and
+    /// then only the built-in that starts one is added.
+    #[test]
+    fn sub_agents_are_offered_only_when_turned_on() {
+        let argv = ClaudeAdapter::cmd("c", &spec(), "sid").argv;
+        let at = argv.iter().position(|a| a == "--tools").unwrap();
+        assert!(!argv[at + 1].split(',').any(|t| t == "Agent" || t == "Task"));
+        let mut on = spec();
+        on.subagents = true;
+        let argv = ClaudeAdapter::cmd("c", &on, "sid").argv;
+        let at = argv.iter().position(|a| a == "--tools").unwrap();
+        assert_eq!(
+            argv[at + 1],
+            "Bash,Read,Edit,Write,TaskStop,Skill,ToolSearch,Agent"
+        );
     }
 
     /// The node's tools are deferred behind tool search, which takes both the

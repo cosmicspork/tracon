@@ -654,6 +654,7 @@ async fn a_tracon_agent_session_resumes_after_its_sandbox_ended() {
         harness_home: "/home/harness".into(),
         mcp_servers: Vec::new(),
         tools: Vec::new(),
+        subagents: false,
         env: vec![
             (
                 "NO_PROXY".into(),
@@ -820,6 +821,7 @@ async fn a_claude_code_session_resumes_after_its_sandbox_ended() {
         harness_home: "/home/harness".into(),
         mcp_servers: Vec::new(),
         tools: Vec::new(),
+        subagents: false,
         env: vec![
             ("ANTHROPIC_BASE_URL".into(), base.clone()),
             (

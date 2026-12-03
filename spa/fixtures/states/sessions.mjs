@@ -219,6 +219,35 @@ function nodeToolEvents(sid) {
   ]
 }
 
+// Claude Code handing work to two sub-agents: one done, one still working.
+// Each sub-agent's calls name the Agent call that started it, and the node's
+// `subagent` records say how each stands.
+function subagentEvents(sid) {
+  const wt = `/var/lib/tracon/worktrees/orbit-${sid.slice(0, 6)}`
+  const sub = (id, name, type, model, status, last, usage, at) =>
+    ev(sid, 'subagent', { id, name, agent_type: type, model, parent_tool_call_id: id, status, last_activity: last, usage: { cost_usd: null, cached_read_tokens: 0, ...usage } }, at)
+  const child = (parent, id, name, kind, input, at, ms, output) => {
+    const events = claudeCall(sid, id, name, kind, input, at, ms, { output })
+    events[0].payload.parent = parent
+    events[1].payload.parent = parent
+    return events
+  }
+  return [
+    ...opening(sid, { prompt: 'Find where the ceiling window is read and where the gateway refuses, then add per-channel limits.' }),
+    ev(sid, 'message', { text: 'Two independent questions: handing each to a sub-agent.' }, -700000),
+    ...claudeCall(sid, 'toolu_a1', 'Agent', 'other', { description: 'Find the ceiling window', prompt: 'Where is the per-channel ceiling window read?', subagent_type: 'Explore' }, -690000, 64000, { output: 'node/src/metrics.rs:118 reads it; the gateway calls it once per request.' }),
+    sub('toolu_a1', 'Find the ceiling window', 'Explore', 'claude-haiku-5-5', 'working', null, { input_tokens: 0, output_tokens: 0, requests: 0 }, -690000),
+    ...claudeCall(sid, 'toolu_a2', 'Agent', 'other', { description: 'Trace the refusal path', prompt: 'How does the gateway refuse a request at the ceiling?', subagent_type: 'general-purpose' }, -689000, 0),
+    sub('toolu_a2', 'Trace the refusal path', 'general-purpose', 'claude-sonnet-5-5', 'working', null, { input_tokens: 0, output_tokens: 0, requests: 0 }, -689000),
+    ...child('toolu_a1', 'toolu_s11', 'Grep', 'search', { pattern: 'fn ceiling', path: `${wt}/node/src` }, -680000, 400, 'node/src/metrics.rs:118:pub fn ceiling(&self, channel: &str) -> Option<u64> {'),
+    ...child('toolu_a1', 'toolu_s12', 'Read', 'read', { file_path: `${wt}/node/src/metrics.rs`, offset: 100, limit: 40 }, -670000, 200, '  118\tpub fn ceiling(&self, channel: &str) -> Option<u64> {'),
+    ...child('toolu_a2', 'toolu_s21', 'Grep', 'search', { pattern: 'at its daily ceiling', path: `${wt}/node/src` }, -665000, 300, 'node/src/gateway/model.rs:240'),
+    ...child('toolu_a2', 'toolu_s22', 'Read', 'read', { file_path: `${wt}/node/src/gateway/model.rs`, offset: 200, limit: 80 }, -640000, 250, '  240\t        return refuse(Ceiling)'),
+    sub('toolu_a1', 'Find the ceiling window', 'Explore', 'claude-haiku-5-5', 'done', 'Read', { input_tokens: 18240, output_tokens: 1310, cached_read_tokens: 52000, requests: 4 }, -626000),
+    sub('toolu_a2', 'Trace the refusal path', 'general-purpose', 'claude-sonnet-5-5', 'working', 'Read', { input_tokens: 9400, output_tokens: 620, requests: 2 }, -600000),
+  ]
+}
+
 function workTurn(sid, at = -2620000) {
   return [
     ev(sid, 'thought', { text: 'The ceiling check in metrics.rs already counts tokens per channel per day. A limiter can reuse that window instead of keeping its own.' }, at),
@@ -754,6 +783,27 @@ export default [
     api: page(S.transcript, { events: nodeToolEvents(S.transcript.id) }),
     act: async (page) => {
       await page.keyboard.press('o')
+    },
+  },
+  {
+    id: 'sessions-subagents',
+    area: 'sessions',
+    route: `/sessions/${S.transcript.id}`,
+    title: 'Sub-agents: one line each under the call that started them, and the roster',
+    note: 'Each Agent call carries its sub-agent with type, status, last call and usage; the roster lists the session and each sub-agent, with what the sub-agents spent between them.',
+    since: 'feat/subagents',
+    api: page(S.transcript, { events: subagentEvents(S.transcript.id) }),
+  },
+  {
+    id: 'sessions-subagent-focus',
+    area: 'sessions',
+    route: `/sessions/${S.transcript.id}`,
+    title: "One sub-agent's own transcript, read-only for Claude Code",
+    note: 'Chosen from the roster: its name, type, model and usage above its own calls, the way back, and why a Claude Code sub-agent cannot be messaged.',
+    since: 'feat/subagents',
+    api: page(S.transcript, { events: subagentEvents(S.transcript.id) }),
+    act: async (page) => {
+      await page.locator('.roster .row', { hasText: 'Trace the refusal path' }).click()
     },
   },
   {

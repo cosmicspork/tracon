@@ -75,6 +75,9 @@ version = "2.1.335"                 # pinned; empty means the version this node'
 tools = []                          # the only tools a session may use; empty is the harness's own set
                                     # (a list without the harness's shell leaves nothing to commit,
                                     #  so nothing to review)
+subagents = false                   # Claude Code: add its `Agent` tool, so a session can hand work
+                                    # to sub-agents, each spending the session's budget. Their calls
+                                    # are asked like the session's own (tracon-agent: always on)
 
 [boundary]                          # the rootless-Podman boundary a Linux host establishes
 podman = ""                         # empty: found on PATH, then the usual install locations

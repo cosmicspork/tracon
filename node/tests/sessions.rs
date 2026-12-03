@@ -2161,6 +2161,39 @@ async fn repeated_harness_failures_pause_the_session_before_more_work() {
     }));
 }
 
+/// A sub-agent is recorded as the node says it: every change of status,
+/// and its busy updates no more than every few seconds.
+#[tokio::test]
+async fn a_sub_agent_is_recorded_on_each_change_of_status() {
+    state::isolate();
+    let rig = Rig::start(10_000, Duration::from_secs(60)).await;
+    let standing = |status: &str, requests: u64| {
+        HarnessEvent::Other(json!({
+            "sessionUpdate": "subagent", "subagentId": "toolu_a", "name": "Find the ledger",
+            "agentType": "Explore", "model": "claude-haiku-5-5", "parentToolCallId": "toolu_a",
+            "status": status, "lastActivity": "Grep",
+            "usage": { "inputTokens": 600, "outputTokens": 40, "cachedReadTokens": 2000,
+                "requests": requests, "costUsd": null },
+        }))
+    };
+    for (status, requests) in [("working", 0), ("working", 1), ("working", 2), ("done", 2)] {
+        rig.events.send(standing(status, requests)).await.unwrap();
+    }
+    assert!(rig.await_events("subagent", 2).await);
+    let events = rig.store.events_after(&rig.session_id, 0, 100).unwrap();
+    let recorded: Vec<_> = events.iter().filter(|e| e.kind == "subagent").collect();
+    assert_eq!(recorded.len(), 2, "{recorded:?}");
+    assert_eq!(recorded[0].payload["status"], "working");
+    let done = &recorded[1].payload;
+    assert_eq!(done["status"], "done");
+    assert_eq!(done["id"], "toolu_a");
+    assert_eq!(done["agent_type"], "Explore");
+    assert_eq!(done["parent_tool_call_id"], "toolu_a");
+    assert_eq!(done["last_activity"], "Grep");
+    assert_eq!(done["usage"]["requests"], 2);
+    assert_eq!(done["usage"]["input_tokens"], 600);
+}
+
 /// A harness that states its own retry bound is recovering, not stuck: its
 /// retries are surfaced, and pausing waits for it to give up and end the turn
 /// in error. Claude Code sends ten attempts a second or two apart, so pausing
