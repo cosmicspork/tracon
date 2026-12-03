@@ -67,7 +67,7 @@ id = "claude"                       # "claude" or "native": the harness for a mo
                                     # refuses to start; a retired one (omp, opencode) is migrated to
                                     # "claude" as the file loads, with the original kept beside it
                                     # (docs/RECOVERY.md).
-version = "2.1.295"                 # pinned; empty means the version this node's release
+version = "2.1.335"                 # pinned; empty means the version this node's release
                                     # carries. Checked twice — `--version` in the runner, and the
                                     # handshake's own report — and a session whose harness reports
                                     # another version, or a protocol revision this node was not

@@ -63,7 +63,7 @@ const PROTOCOL_VERSION: &str = "2025-06-18";
 /// launched, and one speaking an unknown MCP is a compatibility fault worth
 /// seeing rather than a handshake to muddle through.
 ///
-/// `2025-11-25` is what Claude Code 2.1.247 and 2.1.295 announce (observed
+/// `2025-11-25` is what Claude Code 2.1.247, 2.1.295 and 2.1.335 announce (observed
 /// against the CLI: refusing it is exactly the "failed" MCP server its init
 /// frame then reports, and the session never gets its tools).
 const SUPPORTED_PROTOCOL_VERSIONS: [&str; 4] =

@@ -8,7 +8,7 @@
 //!
 //! The shapes below were read out of the shipped 2.1.247 binary and confirmed
 //! against a live run, because the CLI's `--help` documents neither the
-//! control protocol nor `--permission-prompt-tool`; 2.1.295 was checked
+//! control protocol nor `--permission-prompt-tool`; 2.1.295 and 2.1.335 were checked
 //! against them the same way.
 
 use std::collections::HashMap;
@@ -49,7 +49,7 @@ impl ClaudeAdapter {
     /// fetches exactly this release at exactly one digest per architecture;
     /// `the_bundle_carries_the_pinned_claude` keeps the two from drifting
     /// apart.
-    pub const PINNED_VERSION: &'static str = "2.1.295";
+    pub const PINNED_VERSION: &'static str = "2.1.335";
 
     /// Claude Code's contract is the stream-json control protocol, which
     /// carries no version field of its own. Every shape this
@@ -1355,7 +1355,7 @@ impl HarnessAdapter for ClaudeAdapter {
 
         // Nothing is read here. The pinned CLI emits `system/init` only once
         // the first user message has arrived on stdin (observed against
-        // 2.1.247 and 2.1.295: with stdin open and silent it prints nothing
+        // 2.1.247, 2.1.295 and 2.1.335: with stdin open and silent it prints nothing
         // for as long as it is left alone), so a launch that waited for the
         // frame before writing anything waited forever. The frame is checked
         // by the pump when the first turn elicits it (`Pump::check_init`), and
