@@ -121,6 +121,22 @@ const CARRY_ON_AFTER_RESTART: &str = "The node restarted during the last turn, w
      are as they were. Tool calls that were running when it stopped may not have finished: check \
      what they changed before repeating them, then carry on with the task.";
 
+/// The branch a repository a session reads is checked out on in its copy.
+const READ_ONLY_BRANCH: &str = "tracon-read-only";
+
+/// The volume of the `n`th repository `session` reads beside its own: kept
+/// apart from its workspace's, so nothing in it is part of the change, and
+/// removed by `tracon gc` once the session is archived.
+pub fn also_read_volume(session: &str, n: usize) -> String {
+    crate::config::resource_name(&format!("reads-{n}-{}", crate::workspace::safe_id(session)))
+}
+
+/// How many other repositories one session may read.
+pub const MAX_ALSO_READ: usize = 8;
+
+/// Where a repository a session reads beside its own is, in its sandbox.
+pub const ALSO_READ_ROOT: &str = "/repos";
+
 /// The project a coordinator's session is kept under on its channel.
 pub const COORDINATOR_PROJECT: &str = "coordinator";
 
@@ -235,6 +251,44 @@ pub struct NewSession {
     /// the channel's `agents.max_tokens`. Refused on any other kind.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sessions_budget_tokens: Option<i64>,
+    /// Other repositories the session reads, each cloned read-only into
+    /// `/repos/<name>` in its sandbox. Absent: its repository's `[[repo]]`
+    /// `also_read`. Given (even empty): this list. Only the session's own
+    /// repository has a branch, checks, a review and a publication.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub also_read: Option<Vec<AlsoRead>>,
+}
+
+/// A repository a session reads beside its own (`NewSession::also_read`):
+/// its forge identity, and the ref it is read at (its default branch when
+/// none). Written as the identity alone, or as `{repository, ref}`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+pub enum AlsoRead {
+    Named(String),
+    At {
+        repository: String,
+        #[serde(default, rename = "ref", skip_serializing_if = "Option::is_none")]
+        reference: Option<String>,
+    },
+}
+
+impl AlsoRead {
+    pub fn repository(&self) -> &str {
+        match self {
+            Self::Named(repository) | Self::At { repository, .. } => repository.trim(),
+        }
+    }
+
+    pub fn reference(&self) -> Option<&str> {
+        match self {
+            Self::Named(_) => None,
+            Self::At { reference, .. } => reference
+                .as_deref()
+                .map(str::trim)
+                .filter(|r| !r.is_empty()),
+        }
+    }
 }
 
 /// What started a session (`SessionRow::started_by`). One the operator did
@@ -1216,6 +1270,7 @@ impl Manager {
             execute_on: None,
             started_by: StartedBy::Operator,
             sessions_budget_tokens: None,
+            also_read: None,
             request_id: None,
             project_id: None,
         };
@@ -1398,6 +1453,7 @@ impl Manager {
             execute_on: None,
             started_by: StartedBy::from_row(old.started_by.as_deref()),
             sessions_budget_tokens: None,
+            also_read: None,
             request_id: None,
             project_id: None,
         };
@@ -1613,6 +1669,7 @@ impl Manager {
             execute_on: None,
             started_by: StartedBy::Operator,
             sessions_budget_tokens: None,
+            also_read: None,
             request_id: None,
             project_id: None,
         };
@@ -2793,6 +2850,130 @@ impl Manager {
         Ok(())
     }
 
+    /// The repositories a new session reads beside its own: the start's
+    /// list, or its repository's `[[repo]]` `also_read`. Each is a forge
+    /// identity the channel holds a credential to clone, named in the
+    /// sandbox by its last segment (its owner's too, where two share one).
+    fn resolve_also_read(
+        &self,
+        spec: &NewSession,
+    ) -> Result<Vec<crate::store::session_agents::AlsoReadRow>, SessionError> {
+        let state_dir = Config::state_dir();
+        // A continuation or a fork carries its source's list on.
+        let carried = [spec.continued_from.as_deref(), spec.forked_from.as_deref()]
+            .into_iter()
+            .flatten()
+            .next()
+            .map(|source| self.store.also_read_of(source))
+            .transpose()?
+            .filter(|rows| !rows.is_empty());
+        let wanted: Vec<AlsoRead> = match &spec.also_read {
+            Some(list) => list.clone(),
+            None if carried.is_some() => carried
+                .unwrap_or_default()
+                .into_iter()
+                .map(|row| AlsoRead::At {
+                    repository: row.repository,
+                    reference: row.reference,
+                })
+                .collect(),
+            // Only a new start takes its repository's default.
+            None if spec.workspace_id.is_some() || spec.repo_path.trim().is_empty() => Vec::new(),
+            None => {
+                let repo = std::path::Path::new(&spec.repo_path);
+                self.cfg
+                    .repos()
+                    .iter()
+                    .find(|entry| entry.matches(repo))
+                    .map(|entry| {
+                        entry
+                            .also_read
+                            .iter()
+                            .cloned()
+                            .map(AlsoRead::Named)
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            }
+        };
+        if wanted.is_empty() {
+            return Ok(Vec::new());
+        }
+        if spec.phase == Phase::Coordinator {
+            return Err(SessionError::Rejected(
+                "a coordinator reads no repository, so it takes no also_read".into(),
+            ));
+        }
+        if wanted.len() > MAX_ALSO_READ {
+            return Err(SessionError::Rejected(format!(
+                "a session reads at most {MAX_ALSO_READ} other repositories"
+            )));
+        }
+        let own = crate::forge::managed_identity(&state_dir, std::path::Path::new(&spec.repo_path));
+        let mut rows: Vec<crate::store::session_agents::AlsoReadRow> = Vec::new();
+        for read in &wanted {
+            let repository = read.repository().to_string();
+            let path = crate::forge::session_repo(&state_dir, &repository)
+                .map_err(|why| SessionError::Rejected(format!("also_read {repository}: {why}")))?;
+            let identity = crate::forge::managed_identity(&state_dir, &path).unwrap_or(repository);
+            if own.as_deref() == Some(identity.as_str()) {
+                return Err(SessionError::Rejected(format!(
+                    "also_read names {identity}, the session's own repository"
+                )));
+            }
+            if rows.iter().any(|row| row.repository == identity) {
+                return Err(SessionError::Rejected(format!(
+                    "also_read names {identity} twice"
+                )));
+            }
+            if let Some(reference) = read.reference() {
+                if reference.starts_with('-') || reference.contains("..") || reference.contains(' ')
+                {
+                    return Err(SessionError::Rejected(format!(
+                        "also_read {identity}: {reference:?} is not a branch or tag"
+                    )));
+                }
+            }
+            let credentialed = crate::forge::git_token_for(
+                &self.tools.broker,
+                &state_dir,
+                &spec.channel,
+                &path,
+                &self.node_id,
+            )
+            .is_some();
+            if !credentialed {
+                return Err(SessionError::Rejected(format!(
+                    "also_read {identity}: channel {} holds no forge credential that can clone it",
+                    spec.channel
+                )));
+            }
+            rows.push(crate::store::session_agents::AlsoReadRow {
+                repository: identity,
+                reference: read.reference().map(str::to_string),
+                name: String::new(),
+                commit_sha: None,
+            });
+        }
+        // `/repos/<name>`: the repository's name, or `owner-name` where two
+        // of them share one.
+        let segments = |identity: &str| -> (String, String) {
+            let mut parts = identity.rsplit('/');
+            let name = parts.next().unwrap_or_default().to_string();
+            let owner = parts.next().unwrap_or_default().to_string();
+            (owner, name)
+        };
+        let names: Vec<String> = rows.iter().map(|row| segments(&row.repository).1).collect();
+        for row in rows.iter_mut() {
+            let (owner, name) = segments(&row.repository);
+            row.name = match names.iter().filter(|n| **n == name).count() {
+                1 => name,
+                _ => format!("{owner}-{name}"),
+            };
+        }
+        Ok(rows)
+    }
+
     fn validate_review_context(&self, spec: &NewSession) -> Result<(), SessionError> {
         let requested = spec.review_id.as_deref().map(str::trim);
         if spec.phase != Phase::Review {
@@ -2887,6 +3068,17 @@ impl Manager {
             }
             // The peer resolves the repository on its own disk, so it is sent
             // the forge identity, never this node's path to its clone.
+            // Each repository it reads goes by its identity too.
+            if let Some(list) = remote.also_read.as_mut() {
+                for read in list.iter_mut() {
+                    let identity =
+                        crate::forge::forwarded_repo(&Config::state_dir(), read.repository());
+                    *read = AlsoRead::At {
+                        repository: identity,
+                        reference: read.reference().map(str::to_string),
+                    };
+                }
+            }
             if remote.workspace_id.is_none() && remote.phase != Phase::Coordinator {
                 remote.repo_path =
                     crate::forge::forwarded_repo(&Config::state_dir(), remote.repo_path.trim());
@@ -3135,6 +3327,7 @@ impl Manager {
                 ));
             }
         }
+        let also_read = self.resolve_also_read(&spec)?;
         // Bank identity: the channel and the repository's remote, resolved on
         // this side of the boundary and recorded on the row for memory to key
         // on; never a checkout path.
@@ -3280,6 +3473,9 @@ impl Manager {
         if spec.phase == Phase::Coordinator {
             self.store
                 .put_coordinator(&id, spec.sessions_budget_tokens)?;
+        }
+        if !also_read.is_empty() {
+            self.store.put_also_read(&id, &also_read)?;
         }
         // Reviews follow a continuation on the node they are on. One from
         // another node (a moved session) leaves its reviews where they are:
@@ -3717,6 +3913,95 @@ impl Manager {
         Some(preparation)
     }
 
+    /// Copy each repository `id` reads beside its own from the node's clone
+    /// of it, at its default branch or the branch it names, into a volume of
+    /// its own, and say where each is mounted read-only (`/repos/<name>`).
+    /// The commit each copy was made at is kept with the session.
+    async fn seed_also_read(
+        &self,
+        id: &str,
+        channel: &str,
+        started: Instant,
+    ) -> anyhow::Result<Vec<crate::runner::Mount>> {
+        let mut rows = self.store.also_read_of(id)?;
+        if rows.is_empty() {
+            return Ok(Vec::new());
+        }
+        let git = self.cfg.live().publish.git.clone();
+        let state_dir = Config::state_dir();
+        let mut mounts = Vec::new();
+        for (n, row) in rows.iter_mut().enumerate() {
+            let identity = row.repository.clone();
+            let repo = crate::forge::session_repo(&state_dir, &identity)
+                .map_err(|why| anyhow::anyhow!("{identity}: {why}"))?;
+            if !repo.join(".git").exists() {
+                self.record(NewEvent {
+                    session_id: id.to_string(),
+                    work_item_id: None,
+                    kind: ek::CLONING.into(),
+                    ref_id: None,
+                    payload: json!({ "repo": identity, "also_read": true }),
+                    at_ms: now_ms(),
+                    mono_ms: started.elapsed().as_millis() as i64,
+                });
+                crate::forge::ensure_clone_of(
+                    &self.tools.broker,
+                    channel,
+                    &self.node_id,
+                    &identity,
+                )
+                .await
+                .map_err(|e| anyhow::anyhow!("{identity} could not be cloned: {e}"))?;
+            }
+            let repo = crate::forge::managed_clone(&repo).map_err(anyhow::Error::msg)?;
+            let brokered = crate::forge::git_token_for(
+                &self.tools.broker,
+                &state_dir,
+                channel,
+                &repo,
+                &self.node_id,
+            );
+            let credential = match &brokered {
+                Some((forge, token)) => {
+                    crate::git_remote::brokered(forge.git_user(), Some(token.as_str()))
+                }
+                None => crate::git_remote::Credential::Anonymous,
+            };
+            let read_id = format!("{id}-read-{n}");
+            let lock = crate::forge::clone_lock(&repo);
+            let _guard = lock.lock().await;
+            let sync =
+                crate::forge::sync_managed(&repo, &credential, row.reference.as_deref(), None)
+                    .await
+                    .map_err(|why| anyhow::anyhow!("{identity}: {why}"))?;
+            if sync.empty {
+                anyhow::bail!("{identity} is empty, so there is nothing in it to read");
+            }
+            if let Some(reference) = row.reference.as_deref().filter(|r| *r != sync.source) {
+                anyhow::bail!("{identity} has no branch {reference}");
+            }
+            let workspace = crate::workspace::seed_from_clone(
+                &git,
+                &repo,
+                READ_ONLY_BRANCH,
+                sync.source_ref.as_deref(),
+                false,
+                &read_id,
+            )
+            .await?;
+            let stage = crate::workspace::staging_path(&read_id);
+            row.commit_sha = crate::workspace::head_of(&git, &stage).await.ok();
+            let workspace = crate::workspace::Workspace {
+                volume: also_read_volume(id, n),
+                ..workspace
+            };
+            crate::workspace::import(self.backend.as_ref(), &workspace, &stage).await?;
+            mounts.push(workspace.mount(format!("{ALSO_READ_ROOT}/{}", row.name), true));
+        }
+        self.store.put_also_read(id, &rows)?;
+        Ok(mounts)
+    }
+
     #[allow(clippy::too_many_arguments)]
     async fn start(
         &self,
@@ -3877,6 +4162,9 @@ impl Manager {
                 (workspace, base)
             }
         };
+        // The repositories it reads beside its own, each a copy of its own,
+        // mounted read-only.
+        let read_mounts = self.seed_also_read(id, &spec.channel, started).await?;
         let snapshot = crate::workspace::export(self.backend.as_ref(), &workspace).await?;
         match spec.phase {
             Phase::Coordinator => crate::workspace::sanitize_scratch(&snapshot)?,
@@ -4304,11 +4592,13 @@ impl Manager {
                 .iter()
                 .map(|service| service.name.clone())
                 .collect();
+            let also_read_rows = self.store.also_read_of(id).unwrap_or_default();
             let policy = self.policy.read();
             crate::corpus::orientation::assemble(
                 &self.store,
                 &policy,
                 &crate::corpus::orientation::Facts {
+                    also_read: &also_read_rows,
                     node_name: node.as_ref().map(|n| n.name.as_str()).unwrap_or(""),
                     node_id: &self.node_id,
                     backend: self.backend.kind(),
@@ -4431,6 +4721,7 @@ impl Manager {
         let mut mounts = scratch.mounts;
         materialize::own_state(&mut mounts, &scratch.volume);
         mounts.push(workspace.mount(SANDBOX_WORKDIR, false));
+        mounts.extend(read_mounts.iter().cloned());
         // The repository's services' data, kept between its sessions where
         // its `[[repo]]` entry asks (`crate::service_volume`): a tree the
         // node keeps, sent in over the files channel on every runtime,

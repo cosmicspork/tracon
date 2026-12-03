@@ -386,6 +386,37 @@ who wrote to whom. `[harness.subagent_limits]` sets how deep they nest, how many
 once, the requests a run makes before it is told to wrap up (it is stopped at half as
 many again), and when one is parked.
 
+## Reading other repositories
+
+A session changes one repository and can read others beside it, so a change that
+depends on another codebase is made with that codebase in front of the agent. Name
+them in the start's `also_read`, as forge identities, or with a branch:
+
+```json
+{"channel": "personal", "repo_path": "github.com/acme/client", "model": "…",
+ "initial_prompt": "Use the server's new retry_after field.",
+ "also_read": ["github.com/acme/server", {"repository": "github.com/acme/proto", "ref": "v2"}]}
+```
+
+A `[[repo]]` entry's `also_read` is the default for sessions on that repository, and a
+start that names its own list (even an empty one) replaces it. A continuation or a fork
+carries its source's list on.
+
+- Each is copied from the node's clone of it, at its default branch or the branch named,
+  into `/repos/<name>` in the sandbox, mounted read-only. Two with the same name are
+  told apart by their owner (`/repos/acme-lib`).
+- The channel must hold a forge credential that can clone each one, or the start is
+  refused, naming it.
+- Only the session's own repository has a branch, `prepare`, checks, a review and a
+  publication. The gateway refuses a push to any other, as it always has.
+- The orientation lists them, with the commit each copy was made at, and says they are
+  read-only. What the session may do (`/api/sessions/<id>/authority`) lists them too.
+- A start sent to a peer names them by identity, and the peer copies each from its own
+  clone.
+
+To change two repositories, use a session for each (two starts, or a coordinator), and
+submit the second's review `after` the first so they publish in order.
+
 ## Sessions that direct other sessions
 
 Four node tools let one agent split work across sessions on its channel and gather

@@ -133,6 +133,9 @@ pub struct Facts<'a> {
     /// The provider `web_search` searches with, as a person reads it
     /// (`Kagi`), when `[search]` configures one.
     pub search_provider: Option<&'a str>,
+    /// The repositories the session reads beside its own, read-only at
+    /// `/repos/<name>` (`NewSession::also_read`).
+    pub also_read: &'a [crate::store::session_agents::AlsoReadRow],
 }
 
 /// What a review session reads, and what it was started with.
@@ -284,6 +287,7 @@ fn push_node(out: &mut String, facts: &Facts) {
         ));
     }
     push_repository(out, facts);
+    push_also_read(out, facts);
     if let Some(note) = facts.stale_base {
         out.push_str(&format!(
             "- Your base may be stale ({note}). The workspace starts from the default \
@@ -617,6 +621,43 @@ fn push_repository(out: &mut String, facts: &Facts) {
         );
     }
     out.push_str(".\n");
+}
+
+/// The repositories the session reads beside its own: where each is, and
+/// that it is read-only.
+fn push_also_read(out: &mut String, facts: &Facts) {
+    if facts.also_read.is_empty() {
+        return;
+    }
+    let listed: Vec<String> = facts
+        .also_read
+        .iter()
+        .map(|row| {
+            let at = match (&row.reference, &row.commit_sha) {
+                (Some(reference), Some(sha)) => {
+                    format!(" at `{reference}` ({})", &sha[..12.min(sha.len())])
+                }
+                (Some(reference), None) => format!(" at `{reference}`"),
+                (None, Some(sha)) => {
+                    format!(" at its default branch ({})", &sha[..12.min(sha.len())])
+                }
+                (None, None) => " at its default branch".to_string(),
+            };
+            format!(
+                "`{}/{}` (`{}`{at})",
+                crate::session::ALSO_READ_ROOT,
+                row.name,
+                row.repository
+            )
+        })
+        .collect();
+    out.push_str(&format!(
+        "- Also here to read: {}. Each is a read-only copy, mounted read-only: read it, search \
+         it and build against it, but your change is to your own repository alone, which is \
+         the only one with a branch, checks, a review and a publication. A change the other \
+         one needs is a session of its own on it; say so in your note.\n",
+        listed.join(", ")
+    ));
 }
 
 /// What the workspace's read-only `origin` is, and why a push is refused.
@@ -1675,6 +1716,7 @@ mod tests {
                 "state": "active", "created_ms": 1, "updated_ms": 1}))
             .unwrap();
         let mut facts = Facts {
+            also_read: &[],
             node_name: "laptop",
             node_id: "0123456789abcdef",
             backend: "podman",
@@ -1773,6 +1815,7 @@ mod tests {
         let store = Store::open_in_memory().unwrap();
         let told = |tools: &[String]| {
             let facts = Facts {
+                also_read: &[],
                 node_name: "laptop",
                 node_id: "0123456789abcdef",
                 backend: "podman",
@@ -1869,6 +1912,7 @@ mod tests {
             .to_vec();
         let told_with = |repo: Option<&crate::forge::ForgeRepo>, tools: &[String], git_origin| {
             let facts = Facts {
+                also_read: &[],
                 node_name: "laptop",
                 node_id: "0123456789abcdef",
                 backend: "podman",
@@ -2057,6 +2101,7 @@ mod tests {
             ..Default::default()
         };
         let facts = Facts {
+            also_read: &[],
             node_name: "n",
             node_id: "id",
             backend: "local",
@@ -2215,6 +2260,7 @@ mod tests {
         let store = Store::open_in_memory().unwrap();
         let tools = ["web_fetch".to_string(), "web_search".to_string()];
         let mut facts = Facts {
+            also_read: &[],
             node_name: "n",
             node_id: "id",
             backend: "local",
@@ -2268,6 +2314,7 @@ mod tests {
             )
             .unwrap();
         let facts = Facts {
+            also_read: &[],
             node_name: "n",
             node_id: "id",
             backend: "local",
@@ -2316,6 +2363,7 @@ mod tests {
                 .unwrap();
         }
         let facts = Facts {
+            also_read: &[],
             node_name: "n",
             node_id: "id",
             backend: "local",
@@ -2365,6 +2413,7 @@ mod tests {
             session_id: None,
         }];
         let facts = Facts {
+            also_read: &[],
             node_name: "n",
             node_id: "id",
             backend: "local",
@@ -2420,6 +2469,7 @@ mod tests {
             )
             .unwrap();
         let facts = Facts {
+            also_read: &[],
             node_name: "n",
             node_id: "id",
             backend: "local",
@@ -2473,6 +2523,7 @@ mod tests {
             )
             .unwrap();
         let facts = Facts {
+            also_read: &[],
             node_name: "n",
             node_id: "id",
             backend: "local",
@@ -2531,6 +2582,7 @@ mod tests {
             )
             .unwrap();
         let facts = Facts {
+            also_read: &[],
             node_name: "n",
             node_id: "id",
             backend: "local",
@@ -2581,6 +2633,7 @@ mod tests {
             session_id: None,
         }];
         let facts = Facts {
+            also_read: &[],
             node_name: "n",
             node_id: "id",
             backend: "local",
@@ -2639,6 +2692,7 @@ mod tests {
         let item = item("Carry the invoice rewrite", "Round half to even.");
         let manifest = crate::manifest::LaunchManifest::default();
         let facts = Facts {
+            also_read: &[],
             node_name: "n",
             node_id: "id",
             backend: "local",
@@ -2721,6 +2775,7 @@ mod tests {
         let manifest = crate::manifest::LaunchManifest::default();
         let told = |plan: &str| {
             let facts = Facts {
+                also_read: &[],
                 node_name: "n",
                 node_id: "id",
                 backend: "local",
@@ -2771,6 +2826,7 @@ mod tests {
     fn the_agreements_say_a_refusal_explains_itself() {
         let store = Store::open_in_memory().unwrap();
         let facts = Facts {
+            also_read: &[],
             node_name: "n",
             node_id: "id",
             backend: "local",
@@ -3001,6 +3057,7 @@ mod tests {
     /// Facts for a session offered `tools`, with nothing else about it.
     fn offering(tools: &[String]) -> Facts<'_> {
         Facts {
+            also_read: &[],
             node_name: "laptop",
             node_id: "0123456789abcdef",
             backend: "podman",
@@ -3031,6 +3088,7 @@ mod tests {
 
     fn reviewing<'a>(review: ReviewFacts<'a>, tools: &'a [String]) -> Facts<'a> {
         Facts {
+            also_read: &[],
             node_name: "laptop",
             node_id: "0123456789abcdef",
             backend: "podman",
@@ -3070,6 +3128,7 @@ mod tests {
         let manifest = crate::manifest::LaunchManifest::default();
         let told = |tools: &[String]| {
             let facts = Facts {
+                also_read: &[],
                 node_name: "n",
                 node_id: "id",
                 backend: "local",
@@ -3741,6 +3800,7 @@ mod tests {
         let offered = ["show_work".to_string(), "doc_write".to_string()];
         for (tools, told) in [(&offered[..], true), (&[][..], false)] {
             let facts = Facts {
+                also_read: &[],
                 node_name: "n",
                 node_id: "id",
                 backend: "local",

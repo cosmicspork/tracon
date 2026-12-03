@@ -15,6 +15,7 @@ export type SegmentKey =
   | 'mode'
   | 'repo'
   | 'branch'
+  | 'reads'
   | 'when'
   | 'usage'
   | 'budget'
@@ -28,6 +29,7 @@ export const SEGMENT_LABEL: Record<SegmentKey, string> = {
   mode: 'mode',
   repo: 'repository',
   branch: 'branch',
+  reads: 'also reads',
   when: 'when',
   usage: 'today',
   budget: 'budget',
@@ -142,3 +144,18 @@ export const BUDGET_CHIPS: { label: string; value: string }[] = [
 
 /** When a channel at its ceiling takes sessions again: the node counts the UTC day. */
 export const CEILING_RESETS = '00:00 UTC'
+
+/** What the "also reads" segment says: none, the one repository's name, or how many. */
+export function readsText(list: string[]): string {
+  if (list.length === 0) return 'nothing else'
+  if (list.length === 1) return list[0].split('/').at(-1) ?? list[0]
+  return `${list.length} repositories`
+}
+
+/** A forge identity typed into the composer, or why it is not one (`host/owner/name`). */
+export function readIdentity(typed: string): string | { error: string } {
+  const t = typed.trim().replace(/^https?:\/\//, '').replace(/\/+$/, '').replace(/\.git$/, '')
+  const parts = t.split('/').filter(Boolean)
+  if (parts.length < 3 || !parts[0].includes('.')) return { error: 'name it as host/owner/name, e.g. github.com/acme/lib' }
+  return parts.join('/')
+}

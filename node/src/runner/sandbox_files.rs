@@ -140,9 +140,16 @@ fn own(volume: &str) -> Option<&str> {
 /// node keeps rather than the runtime.
 pub fn backs(volume: &str) -> bool {
     own(volume).is_some_and(|rest| {
-        ["workspace-", "scratch-", "check-", "prep-", "svcdata-"]
-            .iter()
-            .any(|kind| rest.starts_with(kind))
+        [
+            "workspace-",
+            "scratch-",
+            "check-",
+            "prep-",
+            "svcdata-",
+            "reads-",
+        ]
+        .iter()
+        .any(|kind| rest.starts_with(kind))
             && !rest.starts_with("prep-cache-")
     })
 }

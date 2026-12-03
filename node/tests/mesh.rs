@@ -681,6 +681,7 @@ async fn a_meshed_node_refuses_sessions_on_channels_without_keys() {
         execute_on: None,
         started_by: Default::default(),
         sessions_budget_tokens: None,
+        also_read: None,
         request_id: None,
         project_id: None,
     };

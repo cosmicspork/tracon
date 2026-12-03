@@ -67,6 +67,14 @@ export function authorityLines(view: SessionAuthority, phase?: string): Authorit
     })
   }
 
+  const reads = access.also_read ?? []
+  if (reads.length) {
+    lines.push({
+      may: true,
+      text: `Read ${list(reads.map((r) => repoLabel(r.repository)))} beside it, without changing ${reads.length === 1 ? 'it' : 'them'}`,
+    })
+  }
+
   if (phase === 'coordinator') {
     lines.push({ may: true, text: 'Start, read, message and stop sessions on its channel' })
     lines.push({ may: true, text: 'Run commands in an empty scratch folder in its sandbox' })
