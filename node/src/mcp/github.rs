@@ -1259,8 +1259,8 @@ fn rollup(v: &Value) -> Value {
                 (Some("completed"), _) => failed += 1,
                 _ => pending += 1,
             }
-            json!({ "name": r["name"], "status": r["status"], "conclusion": r["conclusion"],
-                    "head_sha": r["head_sha"] })
+            json!({ "id": r["id"], "name": r["name"], "status": r["status"],
+                    "conclusion": r["conclusion"], "head_sha": r["head_sha"] })
         })
         .collect();
     json!({

@@ -654,6 +654,16 @@ export function eventLine(e: Event): EventLine | null {
         suspended ? 'left suspended' : 'left as it ended',
       ])
     }
+    case 'ci_follow_up': {
+      // "CI failed on `node`, reopened, follow-up 1 of 2"
+      const checks = Array.isArray(p.checks) ? p.checks.map((c) => `\`${String(c)}\``).join(', ') : ''
+      const outcome = str(p.outcome)
+      const count = `follow-up ${num(p.count) ?? 0} of ${num(p.max) ?? 0}`
+      if (outcome === 'capped') return line('wait', [`CI failed on ${checks}`, str(p.reason) || 'the cap is reached'])
+      if (outcome === 'refused') return line('crit', [`CI failed on ${checks}`, count, str(p.reason) || 'it could not be brought back'])
+      const how = outcome === 'prompted' ? 'told' : outcome === 'continued' ? 'carried on in a new session' : outcome
+      return line('mark', [`CI failed on ${checks}`, how, count])
+    }
     case 'session_suspended': {
       const idle = num(p.idle_ms)
       // Put away while it waited on the operator: a node stopping, or nobody

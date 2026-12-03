@@ -1660,6 +1660,26 @@ webhooks, which would need the node reachable from the forge. A review with no
 submitting session (a harness the operator runs) has nothing to hang the events on and
 is not followed.
 
+**A channel can have a failed check handed back to the session that made the change.**
+Following starts nothing on its own unless a channel asks it to (`follow_up.ci = true`,
+off by default). Then the node acts when every check has settled on the change's current
+head, at least one has failed, that head is the revision the node published, and the
+change is open. A failure on any other commit does nothing. The node hands the failure
+back to the submitting session, naming the checks, the commit and the end of the first
+one's log where the forge serves it:
+- a live session is prompted;
+- one that ended or was suspended is reopened in its own conversation;
+- one that cannot be is carried on in a new session on its workspace, started by
+  `follow_up`;
+- failing that, why is recorded and the change waits on the operator.
+
+What the session makes comes back under the same review id as a new revision, and
+nothing reaches the forge until the operator approves it. A grant for the earlier
+revision does not cover it. Each follow-up is a `ci_follow_up` event, counted per review
+in `follow_up`, and made once per head. At the channel's cap (`follow_up.max`, default
+2) the node stops and says so, and the operator can stop it on one change from its review.
+Even then, the node never merges, approves, retries a pipeline or comments.
+
 **A pipeline the agent started is followed for whoever started it.** A successful
 `pipeline_run`, `pipeline_retry`, `job_play` or `deploy` subscribes its caller to the pipeline it started
 (a `pipeline_follow` row, with what the pipeline looked like right after as the

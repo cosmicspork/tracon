@@ -152,6 +152,12 @@ pub mod event_kind {
     /// What the node saw a published request do on its forge since it last
     /// looked: CI, draft and ready, reviews, comments, merged or closed.
     pub const FORGE_FOLLOW: &str = "forge_follow";
+    /// The node followed up a failed check on a change the session
+    /// published (`crate::follow::follow_up`): which checks, on which
+    /// commit, the count against the channel's cap, and how the work was
+    /// brought back (`prompted`, `reopened`, `continued`), or why it could
+    /// not be (`refused`), or that the cap was reached (`capped`).
+    pub const CI_FOLLOW_UP: &str = "ci_follow_up";
     /// What a pipeline the session started did since the node last looked:
     /// following it began, a job finished, the pipeline finished, failed or
     /// stopped at a manual job.

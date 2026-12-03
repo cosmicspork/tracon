@@ -222,7 +222,10 @@ fn written_plan(store: &Store, item: &WorkItem) -> Result<Option<String>> {
 }
 
 /// What a followed request needs next. "Continue" carries the attempt on;
-/// starting it is the operator's call, never the request's.
+/// starting it is the operator's call, never the request's, except on a
+/// channel that has the node follow up a failed check on the revision it
+/// published (`crate::follow::follow_up`), which brings the session back
+/// itself and records a `ci_follow_up`.
 fn follow_next(f: &Followed, latest: Latest<'_>, awaiting_acceptance: bool) -> NextAction {
     let (kind, text) = match f.state.as_str() {
         "merged" if awaiting_acceptance => (
@@ -998,6 +1001,11 @@ pub struct CarryOn {
     /// (`NewSession::execute_on`).
     #[serde(default, deserialize_with = "crate::provider::de_execute_on")]
     pub execute_on: Option<crate::provider::ProviderKind>,
+    /// What carries it on: the operator, unless the node does it itself
+    /// (following up a failed check, `crate::follow::follow_up`). Never
+    /// read from a request.
+    #[serde(skip)]
+    pub started_by: crate::session::StartedBy,
 }
 
 /// Continue the work from an ended or suspended attempt, or continue it with
@@ -1115,7 +1123,7 @@ pub async fn carry_on(
         on_exhaustion: store.exhaustion(&old.id)?.map(|row| row.choice()),
         told_reviews: crate::session::told_reviews(&carried),
         execute_on: ask.execute_on,
-        started_by: crate::session::StartedBy::Operator,
+        started_by: ask.started_by,
         request_id: None,
         project_id: None,
     };

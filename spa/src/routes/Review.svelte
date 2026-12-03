@@ -8,6 +8,7 @@
   import ReviewDiff from '../components/ReviewDiff.svelte'
   import ReviewThreads from '../components/ReviewThreads.svelte'
   import ReviewDependencyLinks from '../components/ReviewDependencies.svelte'
+  import AfterPublication from '../components/AfterPublication.svelte'
   import { anywayReason, waitsOnLine } from '../lib/reviewDependencies'
   import { anchorAt, threadsOn, threadsBlockedReason, unresolvedCount, type Anchor, type Numbered, type ReviewThread } from '../lib/reviewThreads'
   import { splitDiff } from '../lib/diff'
@@ -46,6 +47,7 @@
     type CandidateCheckRun,
     type ChangeDraft,
     type ForgeState,
+    type FollowUp,
     type ReviewIntent,
     type ReviewOutputs,
     type ReviewPublication,
@@ -100,6 +102,7 @@
   let publication = $state<ReviewPublication | null>(null)
   /** Where the published request stands on the forge, as last followed. */
   let forgeState = $state<ForgeState | null>(null)
+  let followUp = $state<FollowUp | null>(null)
   /** Whether the change it updates is a draft and why, as the node last knew it. */
   let changeDraft = $state<ChangeDraft | null>(null)
   /** For a push straight to the base: what protects it, as the forge said when this opened. */
@@ -240,6 +243,7 @@
         authorship = d.authorship ?? null
         publication = d.publication ?? null
         forgeState = d.forge_state ?? null
+        followUp = d.follow_up ?? null
         changeDraft = d.change_draft ?? null
         protection = d.protection ?? null
         reviewerReason = d.review_session_reason ?? null
@@ -938,6 +942,7 @@
       ownerDetail = d.owner_detail ?? null
       publication = d.publication ?? null
       forgeState = d.forge_state ?? null
+      followUp = d.follow_up ?? null
       changeDraft = d.change_draft ?? null
       reviewerReason = d.review_session_reason ?? null
       reviewerStarting = d.review_session_starting ?? false
@@ -1125,6 +1130,7 @@
     {/if}
   </div>
   <ReviewDependencyLinks {dependencies} />
+  {#if landed}<AfterPublication reviewId={review.id} forge={forgeState} bind:followUp />{/if}
 
   <!-- Who checked this, in one line under the title: checks, reviewer, task,
        model and who submitted it, each only when it has something to say.

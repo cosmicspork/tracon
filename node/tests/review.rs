@@ -900,6 +900,8 @@ async fn a_published_review_says_where_its_request_stands_on_the_forge() {
             "head_sha": null,
             "conflicts": null,
             "paused_until_ms": null,
+            "published_sha": null,
+            "checks": {},
         }),
         "{body}"
     );

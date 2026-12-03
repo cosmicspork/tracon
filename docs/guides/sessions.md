@@ -1038,6 +1038,33 @@ and that is kept as its verdict's reason. An authority grant never publishes suc
 review unattended while it waits. The list travels with the review to every peer that
 mirrors it, and only the owner changes it.
 
+### After publication: CI follow-ups
+
+By default, a check that fails on a published change is only reported: *CI failed on
+`node` · continue*, and you press Continue. A channel can ask the node to hand the failure
+back itself. In **Settings → Channels**, set *When CI fails on a published change*, or
+bind `follow_up` to `{"ci": true, "max": 2}`. `checks` is optional and limits it to the
+named checks. Once every check has settled on the change's head, if one has failed, that
+head is the revision the node published, and the change is open, the node brings the
+work back. A failure on new commits it did not publish does nothing. The session that
+made the change gets a prompt naming the checks, the commit and the end of the first
+one's log:
+- if it is still running, the prompt is its next turn;
+- if it ended or was suspended, it is reopened in its own conversation with it;
+- if it cannot be reopened, a new session started by `follow_up` carries the work on
+  from its workspace;
+- if none of these works, why is recorded and the change waits on you.
+
+The session resubmits under the same `review_id`, so the review comes back to you as a
+new revision, and nothing reaches the forge until you approve it. Each follow-up is a
+`ci_follow_up` event on the session and its task ("CI failed on `node`, reopened,
+follow-up 1 of 2"). It is made once per head and counted per review, up to `max`. At
+the cap the node stops and the review waits on you, saying so. The review page's
+**after publication** lane shows the published head, each check's state, the count and
+the session doing it, with **Stop following up** for that one change
+(`POST /api/reviews/{id}/follow-up` with `{"stop": true}`). The node still never
+merges, approves, retries a pipeline or comments.
+
 ## Databases a session can start
 
 A session starts what the node's `[[service]]` catalogue offers with

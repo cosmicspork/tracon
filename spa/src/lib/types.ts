@@ -882,6 +882,8 @@ export interface ReviewDetails {
    * that predates it.
    */
   forge_state?: ForgeState | null
+  /** Following up failed checks on its change; absent from a node that predates it. */
+  follow_up?: FollowUp | null
   /**
    * Whether the change it updates is a draft and why. Null with no change on
    * the forge; absent from a node that predates it.
@@ -919,6 +921,26 @@ export interface ForgeState {
   conflicts?: boolean | null
   /** Following is paused on this forge host by its rate limit, until then. */
   paused_until_ms?: number | null
+  /** The revision the node published; a check's result is its only while `head_sha` is this. */
+  published_sha?: string | null
+  /** Each check on the head, as `passed`, `failed` or `pending`. */
+  checks?: Record<string, string> | null
+}
+
+/** The node following up failed checks on a review's change (`follow_up` on the channel). */
+export interface FollowUp {
+  /** The channel has the node follow up failed checks. */
+  on: boolean
+  max: number
+  count: number
+  /** The session the last follow-up went to. */
+  session_id: string | null
+  last_sha: string | null
+  last_ms: number | null
+  /** When the cap was reached. */
+  capped_ms: number | null
+  /** When the operator stopped it on this change. */
+  stopped_ms: number | null
 }
 
 /**

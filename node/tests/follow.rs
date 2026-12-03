@@ -297,6 +297,11 @@ async fn published_item(
 /// A publication of review `r1` that opened PR 7, and the item marked
 /// published with its candidate, as approving it does.
 fn open_publication(h: &support::harness::Harness, id: &str, candidate: &str) {
+    open_publication_at(h, id, candidate, "abc")
+}
+
+/// [`open_publication`] of the revision at `head`.
+fn open_publication_at(h: &support::harness::Harness, id: &str, candidate: &str, head: &str) {
     let node = h.manager.node_id().to_string();
     h.store
         .publication_begin(&PublicationBegin {
@@ -310,7 +315,7 @@ fn open_publication(h: &support::harness::Harness, id: &str, candidate: &str) {
             project: "owner/name",
             base: "main",
             branch: "feat",
-            head_sha: "abc",
+            head_sha: head,
             instance: "i",
         })
         .unwrap();
@@ -575,4 +580,124 @@ async fn a_rate_limited_read_pauses_following_on_that_host_until_the_reset() {
         tracon::follow::paused_until("github.test", tracon::store::now_ms()),
         None
     );
+}
+
+/// The `ci_follow_up` events recorded on `s1`, oldest first.
+fn follow_ups(h: &support::harness::Harness) -> Vec<Value> {
+    h.store
+        .events_after("s1", 0, 1000)
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.kind == "ci_follow_up")
+        .map(|e| e.payload)
+        .collect()
+}
+
+/// A failed check on the revision the node published is handed back to the
+/// session that made it, on a channel that asks for it: once per head, up to
+/// the channel's cap, never for a failure on another commit, and not once
+/// the operator stops it. A session that cannot be brought back has why
+/// recorded, and the change waits on the operator.
+#[tokio::test]
+async fn a_failed_check_on_the_published_revision_is_followed_up_up_to_the_cap() {
+    let (h, forge, _) = published_item("merge").await;
+    set_head(&forge, "abc", Some(true), &[("test", "success", "abc")]);
+    assert!(
+        tracon::follow::tick(&h.tools).await.is_empty(),
+        "the baseline"
+    );
+
+    // Off by default: a failure is reported and nothing else.
+    set_head(&forge, "abc", Some(true), &[("test", "failure", "abc")]);
+    tracon::follow::tick(&h.tools).await;
+    assert!(follow_ups(&h).is_empty());
+
+    let keyring = h
+        .store
+        .channel_get("personal")
+        .unwrap()
+        .map(|c| c.keyring)
+        .unwrap_or_default();
+    h.store
+        .channel_put("personal", &keyring, r#"{"follow_up":{"ci":true,"max":1}}"#)
+        .unwrap();
+    // A check still running holds it until the run settles.
+    set_head(
+        &forge,
+        "abc",
+        Some(true),
+        &[("test", "failure", "abc"), ("lint", "pending", "abc")],
+    );
+    {
+        let mut f = forge.lock().unwrap();
+        f.checks["check_runs"][1]["status"] = json!("in_progress");
+        f.checks["check_runs"][1]["conclusion"] = Value::Null;
+    }
+    tracon::follow::tick(&h.tools).await;
+    assert!(follow_ups(&h).is_empty());
+
+    set_head(&forge, "abc", Some(true), &[("test", "failure", "abc")]);
+    tracon::follow::tick(&h.tools).await;
+    let made = follow_ups(&h);
+    assert_eq!(made.len(), 1, "{made:?}");
+    assert_eq!(made[0]["checks"], json!(["test"]));
+    assert_eq!(made[0]["sha"], "abc");
+    assert_eq!(made[0]["count"], 1);
+    assert_eq!(made[0]["max"], 1);
+    // `s1` is a row with no harness behind it: it cannot be prompted, and
+    // the change waits on the operator, saying why.
+    assert_eq!(made[0]["outcome"], "refused", "{made:?}");
+    assert!(made[0]["reason"].as_str().unwrap().contains("prompted"));
+    let row = h.store.follow_up("r1").unwrap().unwrap();
+    assert_eq!(row.count, 1);
+    assert_eq!(row.last_sha.as_deref(), Some("abc"));
+
+    // The same failure, read again: not followed up twice.
+    set_head(&forge, "abc", Some(false), &[("test", "failure", "abc")]);
+    tracon::follow::tick(&h.tools).await;
+    assert_eq!(follow_ups(&h).len(), 1);
+
+    // New commits the node did not publish fail: nothing.
+    set_head(&forge, "def", Some(true), &[("test", "failure", "def")]);
+    tracon::follow::tick(&h.tools).await;
+    assert_eq!(follow_ups(&h).len(), 1);
+
+    // The revision published after it fails too: the cap is reached, and
+    // said once.
+    open_publication_at(&h, "p2", "c2", "def");
+    set_head(&forge, "def", Some(false), &[("test", "failure", "def")]);
+    tracon::follow::tick(&h.tools).await;
+    set_head(&forge, "def", Some(true), &[("test", "failure", "def")]);
+    tracon::follow::tick(&h.tools).await;
+    let made = follow_ups(&h);
+    assert_eq!(made.len(), 2, "{made:?}");
+    assert_eq!(made[1]["outcome"], "capped");
+
+    let (_, review) = support::http::call(&h.operator, "GET", "/api/reviews/r1", None).await;
+    assert_eq!(review["follow_up"]["on"], true, "{review}");
+    assert_eq!(review["follow_up"]["count"], 1, "{review}");
+    assert!(review["follow_up"]["capped_ms"].is_i64(), "{review}");
+    assert_eq!(review["forge_state"]["published_sha"], "def", "{review}");
+    assert_eq!(
+        review["forge_state"]["checks"]["test"], "failed",
+        "{review}"
+    );
+
+    // Stopped by the operator: nothing more, whatever fails.
+    let (status, view) = support::http::call(
+        &h.operator,
+        "POST",
+        "/api/reviews/r1/follow-up",
+        Some(json!({ "stop": true })),
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::OK, "{view}");
+    assert!(view["stopped_ms"].is_i64(), "{view}");
+    h.store
+        .channel_put("personal", &keyring, r#"{"follow_up":{"ci":true,"max":5}}"#)
+        .unwrap();
+    open_publication_at(&h, "p3", "c3", "fed");
+    set_head(&forge, "fed", Some(true), &[("test", "failure", "fed")]);
+    tracon::follow::tick(&h.tools).await;
+    assert_eq!(follow_ups(&h).len(), 2);
 }

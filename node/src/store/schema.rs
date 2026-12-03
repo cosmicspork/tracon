@@ -2090,6 +2090,20 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE session ADD COLUMN held_on TEXT;
     ALTER TABLE schedule ADD COLUMN keep_sandbox INTEGER NOT NULL DEFAULT 0;
     "#,
+    // 103: the node following up a failed check on a change it published,
+    // by review (`crate::follow::follow_up`): how many times, on which head
+    // last, by which session, and whether the operator stopped it.
+    r#"
+    CREATE TABLE follow_up (
+        review_id     TEXT PRIMARY KEY,
+        count         INTEGER NOT NULL DEFAULT 0,
+        last_sha      TEXT,
+        session_id    TEXT,
+        last_ms       INTEGER,
+        capped_ms     INTEGER,
+        stopped_ms    INTEGER
+    );
+    "#,
 ];
 
 /// Migrations that SQL alone cannot express, run right after the numbered
