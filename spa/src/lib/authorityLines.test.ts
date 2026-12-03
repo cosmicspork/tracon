@@ -93,3 +93,14 @@ test('a harness on its own host is said to work there, with no sandbox lines', (
   expect(lines.some((l) => l.text === "Work in /home/op/orbit on the harness's own host")).toBe(true)
   expect(lines.some((l) => l.text.includes('sandbox') || l.text.includes('host without asking'))).toBe(false)
 })
+
+test('a coordinator directs sessions from a scratch folder, and reads no repository', () => {
+  const lines = authorityLines(view({ access: { ...view().access, repo: '', branch: '', egress: [], credentials: [] } }), 'coordinator')
+  const may = lines.filter((l) => l.may).map((l) => l.text)
+  const not = lines.filter((l) => !l.may).map((l) => l.text)
+  expect(may).toContain('Start, read, message and stop sessions on its channel')
+  expect(may).toContain('Run commands in an empty scratch folder in its sandbox')
+  expect(may.some((t) => t.startsWith('Read and change'))).toBe(false)
+  expect(not).toContain('Read a repository, submit a change for review, or answer a card')
+  expect(not).toContain('Reach any host without asking')
+})

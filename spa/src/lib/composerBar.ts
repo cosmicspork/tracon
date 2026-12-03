@@ -52,7 +52,7 @@ export function runnerVisible(o: { eligible: number; selectedIsSelf: boolean | n
 export function resolvedModel(o: {
   chosen: string
   bindings: ChannelBindings | Record<string, unknown> | null | undefined
-  phase: 'plan' | 'execute'
+  phase: 'plan' | 'execute' | 'coordinator'
   models: ModelOption[]
 }): { label: string | null; chosen: boolean } {
   if (o.chosen) return { label: modelLabel(o.chosen, o.models), chosen: true }

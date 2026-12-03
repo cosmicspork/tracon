@@ -458,6 +458,14 @@ POST /api/sessions
 
 An agent cannot start a coordinator; only you do.
 
+In the composer, choose **coordinator** under the mode segment. The repository, branch
+and when segments go, and the budget segment takes two numbers: its own, and its
+sessions' between them (left empty, the channel's agent limit). Its page lists the
+sessions it started above its transcript, each with its state, node, where it runs,
+repository and usage, and a card one of them waits on can be answered there. Its
+header shows both budgets, and Stop reads **Stop it and its sessions**. On Home its
+sessions are listed under it.
+
 ## Before a compaction
 
 A compaction replaces the conversation the model works from with a summary, and a

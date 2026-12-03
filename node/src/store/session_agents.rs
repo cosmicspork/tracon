@@ -86,6 +86,18 @@ impl Store {
         Ok(rows)
     }
 
+    /// Every session an agent started, on every channel: what Home groups
+    /// a coordinator's sessions under it by.
+    pub fn all_starters(&self) -> Result<Vec<StarterRow>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt =
+            conn.prepare("SELECT * FROM session_starter ORDER BY started_ms, session_id")?;
+        let rows = stmt
+            .query_map([], StarterRow::from_row)?
+            .collect::<std::result::Result<_, _>>()?;
+        Ok(rows)
+    }
+
     /// Mute `sender` for `session_id`, or lift the mute.
     pub fn set_mute(
         &self,

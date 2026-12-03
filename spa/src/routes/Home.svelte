@@ -32,9 +32,31 @@
   import { router } from '../lib/router.svelte'
   import { nextUp, untilLabel } from '../lib/schedules'
   import { store } from '../lib/store.svelte'
-  import type { Session, WorkView } from '../lib/types'
+  import type { Session, SessionStarter, WorkView } from '../lib/types'
+  import { isCoordinator, nestUnder, startedUnder } from '../lib/coordinator'
 
   const running = $derived(store.queue.running)
+  // Who started which session, so a coordinator's are listed under it.
+  let starters = $state<SessionStarter[]>([])
+  const coordinators = $derived(new Set(running.filter(isCoordinator).map((s) => s.id)))
+  $effect(() => {
+    if (coordinators.size === 0) return
+    let live = true
+    const read = () =>
+      api
+        .sessionStarters()
+        .then((d) => {
+          if (live) starters = d.starters
+        })
+        .catch(() => {})
+    void read()
+    const timer = setInterval(read, 10000)
+    return () => {
+      live = false
+      clearInterval(timer)
+    }
+  })
+  const runningRows = $derived(nestUnder(running, startedUnder(starters, coordinators)))
   // The next runs across the mesh, each on the node that keeps it.
   const scheduled = $derived(nextUp(store.schedules))
   // The home shows what landed lately; the whole history has its own screen.
@@ -287,8 +309,12 @@
   <section>
     <LaneHeader heading="running" count={running.length} />
     <div class="rows">
-      {#each running as s (s.id)}
-        <SessionRow session={s} />
+      {#each runningRows as { row: s, depth } (s.id)}
+        {#if depth}
+          <div class="under"><SessionRow session={s} /></div>
+        {:else}
+          <SessionRow session={s} />
+        {/if}
       {/each}
     </div>
   </section>
@@ -342,6 +368,12 @@
 {/if}
 
 <style>
+  /* A session a coordinator started, under the coordinator. */
+  .under {
+    margin-left: 20px;
+    padding-left: 10px;
+    border-left: 2px solid var(--rule);
+  }
   .rows {
     display: flex;
     flex-direction: column;

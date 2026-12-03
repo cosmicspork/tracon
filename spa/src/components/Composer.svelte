@@ -84,6 +84,9 @@
   let error = $state<string | null>(null)
   let savedItem = $state<string | null>(null)
   let structured = $state(false)
+  // A coordinator: no repository or branch, and a second budget its sessions share.
+  let coordinator = $state(false)
+  let sessionsBudget = $state('')
   let modelQuery = $state('')
   // The phase an item was sent here to start: the mode segment's default.
   const initialPhase = phase
@@ -108,7 +111,7 @@
   const atCeiling = $derived(channelInfo?.ceiling.state === 'at')
   const blocked = $derived(selectedNode === null)
   const offline = $derived(store.connectionLost)
-  const sessionPhase = $derived(structured ? phase : 'execute')
+  const sessionPhase = $derived<'plan' | 'execute' | 'coordinator'>(coordinator ? 'coordinator' : structured ? phase : 'execute')
   const bound = $derived(phaseDefaults(channelInfo?.bindings, sessionPhase))
   const models = $derived(selectedNode ? modelsForChannel(selectedNode, channel, store.providers, channelInfo?.bindings) : [])
   const recentModels = $derived(recentModelValues(store.sessions.values()))
@@ -158,7 +161,7 @@
       notWorkable === null &&
       prepBlocked === null &&
       channel !== '' &&
-      hasRepo &&
+      (hasRepo || coordinator) &&
       (item !== null || prompt.trim() !== '') &&
       (model === '' || models.some((candidate) => candidate.value === model)) &&
       !busy,
@@ -297,7 +300,7 @@
   const segEls: Partial<Record<SegmentKey, HTMLButtonElement>> = $state({})
 
   const usage = $derived(usageText(channelInfo?.ceiling))
-  const modeValue = $derived(item ? phase : structured ? 'plan first' : 'session')
+  const modeValue = $derived(item ? phase : coordinator ? 'coordinator' : structured ? 'plan first' : 'session')
   const repoValue = $derived(
     workspaceId ? 'uploaded folder' : repo.trim() ? repoLabel(repo.trim()) : 'choose a repository',
   )
@@ -348,8 +351,13 @@
         label: SEGMENT_LABEL.mode,
         icon: sessionPhase === 'plan' ? ICON.plan_update : ICON.execute,
         value: modeValue,
-        changed: item ? phase !== initialPhase : structured,
+        changed: item ? phase !== initialPhase : structured || coordinator,
       },
+    )
+    // A coordinator works on no repository, so it has no repository or
+    // branch to choose, and it starts now.
+    if (coordinator) return out
+    out.push(
       {
         key: 'repo',
         label: SEGMENT_LABEL.repo,
@@ -390,8 +398,8 @@
       key: 'budget',
       label: SEGMENT_LABEL.budget,
       icon: ICON.budget_or_home,
-      value: budgetText(budget),
-      changed: budget !== (bound.budget_tokens ? String(bound.budget_tokens) : ''),
+      value: coordinator ? `${budgetText(budget)} · sessions ${sessionsBudget ? budgetText(sessionsBudget) : 'channel limit'}` : budgetText(budget),
+      changed: budget !== (bound.budget_tokens ? String(bound.budget_tokens) : '') || sessionsBudget !== '',
     })
     return out
   })
@@ -469,9 +477,11 @@
     model = value
     close()
   }
-  function pickMode(next: 'session' | 'plan' | 'execute') {
+  function pickMode(next: 'session' | 'plan' | 'execute' | 'coordinator') {
     if (item) phase = next === 'plan' ? 'plan' : 'execute'
     else {
+      coordinator = next === 'coordinator'
+      if (coordinator) when = defaultWhen()
       structured = next === 'plan'
       phase = structured ? 'plan' : 'execute'
     }
@@ -527,6 +537,25 @@
         execute_on: runtime || undefined,
         harness: harness || undefined,
       }
+      if (coordinator) {
+        const session = await api.createSession({
+          channel,
+          phase: 'coordinator',
+          model: model || undefined,
+          budget_tokens: budget === '' ? undefined : Number(budget),
+          sessions_budget_tokens: sessionsBudget === '' ? undefined : Number(sessionsBudget),
+          node_id: selectedNode && !selectedNode.is_self ? selectedNode.id : undefined,
+          execute_on: runtime || undefined,
+          harness: harness || undefined,
+          initial_prompt: prompt.trim(),
+          request_id: startRequest.idFor({ channel, phase: 'coordinator', initial_prompt: prompt.trim() }),
+        })
+        startRequest.settle(null)
+        rememberChannel(channel)
+        await store.refetch()
+        router.go(`/sessions/${session.id}`)
+        return
+      }
       const lines = prompt.trim().split('\n')
       // A start the node could not answer for keeps its request id, so
       // pressing start again finds the session if it was made.
@@ -571,13 +600,13 @@
         ? 'Offline'
         : atCeiling
           ? 'At ceiling'
-          : !hasRepo
+          : !hasRepo && !coordinator
             ? 'Choose a repository'
             : notWorkable
               ? 'Cannot run here'
               : prepBlocked
                 ? 'Cannot prepare'
-                : scheduling && !item
+                : scheduling && !item && !coordinator
                   ? 'Save schedule'
                   : item
                   ? `Start ${phase}`
@@ -585,7 +614,7 @@
                     ? 'Plan it'
                     : 'Start',
   )
-  const plainStart = $derived(!busy && !offline && !atCeiling && hasRepo && !notWorkable && !prepBlocked && !item)
+  const plainStart = $derived(!busy && !offline && !atCeiling && (hasRepo || coordinator) && !notWorkable && !prepBlocked && !item)
   const modelRows = $derived.by(() => {
     const { recent, rest } = orderModels(filterModels(models, modelQuery), recentModels)
     return [...recent.map((m) => ({ ...m, recent: true })), ...rest.map((m) => ({ ...m, recent: false }))]
@@ -859,14 +888,23 @@
             </button>
             {#if needsPlan}<p class="note crit">This task has no plan yet: run a plan session first.</p>{/if}
           {:else}
-            <button type="button" class="opt" class:sel={!structured} onclick={() => pickMode('session')}>
-              <span class="ck">{!structured ? ICON.check_mark : ''}</span>
+            <button type="button" class="opt" class:sel={!structured && !coordinator} onclick={() => pickMode('session')}>
+              <span class="ck">{!structured && !coordinator ? ICON.check_mark : ''}</span>
               <span><span class="nm">session</span><span class="sub">Start on it now. No task or plan.</span></span>
               <span class="mt"></span>
             </button>
             <button type="button" class="opt" class:sel={structured} onclick={() => pickMode('plan')}>
               <span class="ck">{structured ? ICON.check_mark : ''}</span>
               <span><span class="nm">plan first</span><span class="sub">Creates a task, then plans it.</span></span>
+              <span class="mt"></span>
+            </button>
+            <button type="button" class="opt" class:sel={coordinator} onclick={() => pickMode('coordinator')}>
+              <span class="ck">{coordinator ? ICON.check_mark : ''}</span>
+              <span
+                ><span class="nm">coordinator</span><span class="sub"
+                  >Starts and directs sessions for you. No repository; a scratch folder with no network.</span
+                ></span
+              >
               <span class="mt"></span>
             </button>
           {/if}
@@ -998,7 +1036,30 @@
               <span class="dim">tokens</span>
             </div>
           </div>
-          <div class="ft">Counts input, output and cached-read tokens. The session stops at the cap. Resets to the channel default on each start.</div>
+          {#if coordinator}
+            <div class="fld">
+              <label for="composer-sessions-budget">Its sessions, between them</label>
+              <div class="pin">
+                <input
+                  id="composer-sessions-budget"
+                  value={sessionsBudget ? formatGrouped(Number(sessionsBudget)) : ''}
+                  placeholder="the channel's agent limit"
+                  inputmode="numeric"
+                  spellcheck="false"
+                  oninput={(e) => {
+                    const raw = (e.currentTarget as HTMLInputElement).value
+                    sessionsBudget = raw.replace(/\D/g, '') ? String(digits(raw)) : ''
+                  }}
+                />
+                <span class="dim">tokens</span>
+              </div>
+            </div>
+          {/if}
+          <div class="ft">
+            Counts input, output and cached-read tokens. The session stops at the cap.{coordinator
+              ? ' The first is the coordinator’s own; the second is what the sessions it starts may spend together, and a start that could pass it is refused.'
+              : ''} Resets to the channel default on each start.
+          </div>
         {/if}
       </div>
     </div>

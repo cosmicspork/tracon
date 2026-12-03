@@ -493,7 +493,7 @@ export interface Session {
    * for a client that echoes none. */
   harness_session_id?: string | null
   model: string
-  phase: 'plan' | 'execute' | 'review'
+  phase: 'plan' | 'execute' | 'review' | 'coordinator'
   policy_version: number | null
   /** Review sessions: the review this session was spawned to read. */
   review_id: string | null
@@ -1472,7 +1472,7 @@ export interface SessionOutcome {
   channel: string
   state: string
   end_reason: string | null
-  phase: 'plan' | 'execute' | 'review'
+  phase: 'plan' | 'execute' | 'review' | 'coordinator'
   /** The document a plan session wrote as its plan; null until it does, and for other phases. */
   plan: { slug: string; hash: string | null } | null
   /** The verdict a review session gave; null until it gives one, and for other phases. */
@@ -2972,4 +2972,20 @@ export interface NewSchedule {
   pause_after?: number
   keep_sandbox?: boolean
   node_id?: string
+}
+
+/** The sessions a coordinator started (`GET /api/sessions/{id}/started`). */
+export interface StartedSessions {
+  /** What they may spend between them; null leaves it to the channel's `agents.max_tokens`. */
+  sessions_budget_tokens: number | null
+  sessions: Session[]
+}
+
+/** Who started a session an agent started: `session:<id>` or `external`. */
+export interface SessionStarter {
+  session_id: string
+  channel: string
+  caller: string
+  label: string | null
+  started_ms: number
 }

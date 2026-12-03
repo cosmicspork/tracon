@@ -552,6 +552,22 @@ const publishedEvents = (sid) => [
   ev(sid, 'state', { state: 'suspended' }, -7200000),
 ]
 
+const COORD = session('c00d0a1e-5e55-4e00-8000-00000000c001', {
+  phase: 'coordinator',
+  repo_path: '',
+  branch: '',
+  work_item_id: null,
+  budget_tokens: 400000,
+  tokens_used: 61000,
+  cost_usd: 0.42,
+  created_ms: -1500000,
+  updated_ms: -60000,
+})
+const COORD_KIDS = [
+  session('c00d0a1e-5e55-4e00-8000-00000000c002', { work_item_id: null, branch: 'audit/gateway-retry', repo_path: '/var/lib/tracon/repos/github.com/acme/gateway/repo', budget_tokens: 800000, tokens_used: 310000, state: 'closed', end_reason: 'harness_exit', created_ms: -1400000, updated_ms: -130000 }),
+  session('c00d0a1e-5e55-4e00-8000-00000000c003', { work_item_id: null, branch: 'audit/client-retry', repo_path: '/var/lib/tracon/repos/github.com/acme/client/repo', budget_tokens: 800000, tokens_used: 205000, state: 'waiting_on_you', created_ms: -1400000, updated_ms: -95000 }),
+]
+
 export default [
   // ---------------- list ----------------
   {
@@ -834,6 +850,31 @@ export default [
     act: async (page) => {
       await page.locator('.roster .row', { hasText: 'Trace the refusal path' }).click()
     },
+  },
+  {
+    id: 'sessions-coordinator',
+    area: 'sessions',
+    route: `/sessions/${COORD.id}`,
+    title: 'A coordinator, with the sessions it started in a lane above its transcript',
+    note: 'No repository or branch; the header shows its own budget and what its sessions hold of theirs, and Stop says it stops its sessions too. A card one of its sessions waits on is answered in the lane.',
+    since: 'feat/coordinator',
+    api: page(COORD, {
+      list: [COORD, ...COORD_KIDS],
+      events: [
+        ...opening(COORD.id, { prompt: 'Audit the gateway and the client for the retry window race, one session each, and compare.' }),
+        ev(COORD.id, 'message', { text: 'Started two sessions, one on each half. I will compare what they find.' }, -800000),
+        ev(
+          COORD.id,
+          'user_prompt',
+          { text: '[tracon] Your sessions changed: a session you started reported, asked, ended or was refused.', origin: 'node' },
+          -120000,
+        ),
+      ],
+      queue: { ...NO_QUEUE, waiting: [perm(COORD_KIDS[1].id, { intent: { channel: 'personal', phase: 'execute', branch: COORD_KIDS[1].branch, work_item_id: null, work_item_title: null, session_state: 'waiting_on_you' } })] },
+      api: {
+        [`GET /api/sessions/${COORD.id}/started`]: { sessions_budget_tokens: 2000000, sessions: COORD_KIDS },
+      },
+    }),
   },
   {
     id: 'sessions-agent-message',

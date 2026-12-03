@@ -10,6 +10,7 @@
   import SubagentRoster from '../components/SubagentRoster.svelte'
   import ShownWork from '../components/ShownWork.svelte'
   import ContinuationPanel from '../components/ContinuationPanel.svelte'
+  import CoordinatorLane from '../components/CoordinatorLane.svelte'
   import Name from '../components/Name.svelte'
   import TransferExport from '../components/TransferExport.svelte'
   import { api } from '../lib/api'
@@ -104,6 +105,8 @@
   const atBudget = $derived(session ? heldAtBudget(session) : false)
   const controls = $derived(session ? sessionControls(session, held || atBudget) : null)
   const waiting = $derived(store.waitingFor(id))
+  // A coordinator's sessions' share of the budget they share, from its lane.
+  let sessionsShared = $state<{ held: number; budget: number | null } | null>(null)
   const busy = $derived(session?.turn_active === 1)
   const owner = $derived(session ? nodeById(store.nodes, session.node_id) : undefined)
   // Where it executes, beside the node that supervises it; absent until placed.
@@ -548,6 +551,11 @@
       {#if usageNote}
         <span class="mono" class:unsure={usageNote.warn} title={usageNote.title}>{usageNote.text}</span>
       {/if}
+      {#if sessionsShared}
+        <span class="mono" title="what its sessions hold of the budget they share: what ended ones spent, and a running one's budget"
+          >sessions {sessionsShared.budget ? formatBudget(sessionsShared.held, sessionsShared.budget) : `${formatTokens(sessionsShared.held)} · channel limit`} tok</span
+        >
+      {/if}
     {/if}
     {#if session.harness_id !== 'external' && session.context_used != null && session.context_size != null}
       <span class="mono"
@@ -593,7 +601,9 @@
           ? 'Stop — tap again'
           : session.harness_id === 'external'
             ? `Stop broker access on ${session.channel}`
-            : 'Stop'}</button
+            : session.phase === 'coordinator'
+              ? 'Stop it and its sessions'
+              : 'Stop'}</button
       >
       {#if confirmingKill}
         <button class="lnk" onclick={() => (confirmingKill = false)}>Cancel</button>
@@ -606,6 +616,10 @@
        attempt has ended; until then the header holds the controls, and the
        panel offers only closing the task once its request is merged. Each
        look at the request is read again, since a merge moves no state here. -->
+  {#if session.phase === 'coordinator'}
+    <CoordinatorLane {id} stamp={`${session.state}:${session.turn_active}`} bind:shared={sessionsShared} />
+  {/if}
+
   <ContinuationPanel
     sessionId={id}
     actions={isTerminal(session.state)}
