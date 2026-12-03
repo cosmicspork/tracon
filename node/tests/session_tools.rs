@@ -436,6 +436,8 @@ async fn a_coordinator_starts_in_an_empty_scratch_workspace_with_its_own_tools()
     let row = h.store.get_session(&id).unwrap().unwrap();
     let scratch = std::path::PathBuf::from(row.worktree_path.unwrap());
     assert_eq!(std::fs::read_dir(&scratch).unwrap().count(), 0, "empty");
+    // Its scratch files download as any workspace's do.
+    h.manager.snapshot_workspace(&id).await.unwrap();
     let worktree = h
         .store
         .last_event_payload(&id, "worktree")
