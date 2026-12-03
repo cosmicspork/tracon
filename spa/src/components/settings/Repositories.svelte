@@ -110,6 +110,10 @@
     return loaded?.entries.find((item) => item.entry.path === path)?.refused ?? null
   }
 
+  function channelOf(path: string) {
+    return loaded?.entries.find((item) => item.entry.path === path)?.channel ?? null
+  }
+
   function unbuiltOf(path: string) {
     return loaded?.entries.find((item) => item.entry.path === path)?.unbuilt ?? []
   }
@@ -339,17 +343,24 @@
       {@const hold = holdOf(form.path)}
       {@const refused = refusalOf(form.path)}
       {@const unbuilt = unbuiltOf(form.path)}
+      {@const owner = channelOf(form.path)}
       {@const uploads = acceptsUploads(words(form.egress), presets)}
       {#each removedAt(index) as item (item)}{@render removedRow(item)}{/each}
       <details class="entry" open={!form.path || forms.length <= 2}>
         <summary>
           <code>{form.path || 'new repository'}</code>
           <small>
-            {form.source === 'dockerfile' ? `builds ${form.dockerfile || '…'}` : form.source === 'build' ? 'build steps on the base' : form.source === 'image' ? 'pinned image' : 'harness image'}{form.sessionEgress ? ' · registries open to sessions' : ''}{words(form.serviceVolumes).length ? ` · keeps ${words(form.serviceVolumes).join(', ')} data` : ''}
+            {form.source === 'dockerfile' ? `builds ${form.dockerfile || '…'}` : form.source === 'build' ? 'build steps on the base' : form.source === 'image' ? 'pinned image' : 'harness image'}{form.sessionEgress ? ' · registries open to sessions' : ''}{words(form.serviceVolumes).length ? ` · keeps ${words(form.serviceVolumes).join(', ')} data` : ''}{owner ? ` · ${owner.name}'s setup` : ''}
           </small>
           <DecidedOffer {offers} path={form.path} part="latest" />
         </summary>
         <DecidedOffer {offers} path={form.path} part="history" />
+        {#if owner}
+          <p class="dim owner">
+            Channel {owner.name} owns this setup: every node that holds it runs the repository with it.
+            {#if loaded.holds_operator_key === false}Change it on a node that holds the operator key; a save here is refused.{:else}A save signs it with the operator key and sends it to them.{/if}
+          </p>
+        {/if}
         <div class="grid">
           <label class="wide">
             <span>Repository</span>

@@ -307,6 +307,17 @@ enum RepoCommand {
         #[arg(long = "service-volume")]
         service_volumes: Vec<String>,
     },
+    /// Give a repository's entry to a channel: signed by the operator key,
+    /// it becomes the setup every node that holds the channel runs the
+    /// repository with, and it leaves this node's `node.toml`. Run on a node
+    /// that holds the operator key.
+    Share {
+        /// The entry's `path`, a forge identity (`github.com/owner/name`).
+        repo: String,
+        /// The channel that owns it from now on.
+        #[arg(long)]
+        channel: String,
+    },
     /// Remove an entry. The repository goes back to the node-wide answer.
     Rm {
         /// The entry's `path`, exactly as written.
@@ -2286,7 +2297,11 @@ async fn repo_command(command: RepoCommand) -> Result<()> {
                     (None, Some(image)) => image.to_string(),
                     (None, None) => "harness image".into(),
                 };
-                println!("{}  — {image}", entry["path"].as_str().unwrap_or(""));
+                let owner = match item["channel"]["name"].as_str() {
+                    Some(channel) => format!("  (channel {channel}'s)"),
+                    None => String::new(),
+                };
+                println!("{}  — {image}{owner}", entry["path"].as_str().unwrap_or(""));
                 for build in item["builds"].as_array().into_iter().flatten() {
                     println!("  {}", build_line(build));
                 }
@@ -2445,6 +2460,21 @@ async fn repo_command(command: RepoCommand) -> Result<()> {
                 "reset {}'s {} data; its next session starts it empty",
                 v["repo"].as_str().unwrap_or(&repo),
                 v["service"].as_str().unwrap_or(&service)
+            );
+            Ok(())
+        }
+        RepoCommand::Share { repo, channel } => {
+            let v = node_call(
+                Method::POST,
+                "/api/repos/share",
+                Some(serde_json::json!({ "repo": repo, "channel": channel })),
+                None,
+            )
+            .await?;
+            println!(
+                "{} now belongs to channel {}; every node that holds it runs the repository with this setup",
+                v["repo"].as_str().unwrap_or(&repo),
+                v["channel"].as_str().unwrap_or(&channel)
             );
             Ok(())
         }

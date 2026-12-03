@@ -166,6 +166,30 @@ The hub can also roll up a channel's session and queue counts for nodes it has b
 explicitly handed that channel's key for. That is opt-in per channel, and revoked the
 moment the hub loses the key.
 
+## Repository setups a channel owns
+
+A repository's `[[repo]]` entry starts as the node's own. Give it to a channel and it
+becomes the setup every node that holds the channel runs that repository with:
+
+```sh
+tracon repo share github.com/acme/orbit --channel personal
+```
+
+The entry must be named by its forge identity (`path = "github.com/owner/name"`), and the
+node must hold the channel and the operator key. The entry leaves `node.toml` and becomes
+a record signed by the operator key, which goes to the channel's other nodes at once and
+again beside each snapshot, so a node that joins later or was away learns it too. A node
+keeps a record only if the operator key it pins signed it and it is newer than the one it
+holds; a node that does not hold the channel never receives it. The record carries the
+whole entry except the image a node pinned.
+
+From then on an edit of that repository, in **Settings → Repositories**, with `tracon
+repo set` or `tracon repo rm`, or from an approved setup proposal, is signed as a new
+record and sent to the channel. On a node that does not hold the operator key such an
+edit is refused; make it on one that does. Settings and `tracon repo ls` name the
+channel that owns each such entry, and the data export carries the records
+(`repo_record`).
+
 ## Home on the internet: three hostnames
 
 A home node that members reach over the internet is published under three names, each

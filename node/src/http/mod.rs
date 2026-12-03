@@ -382,6 +382,7 @@ pub fn router(state: AppState) -> Router {
             get(environments::list).put(environments::save),
         )
         .route("/api/repos/environments/build", post(environments::build))
+        .route("/api/repos/share", post(environments::share))
         .route("/api/repos/offer", post(recipes::offer))
         .route("/api/repos/holds/start", post(recipes::start_held))
         .route("/api/repos/offers", get(recipes::list))
@@ -795,6 +796,8 @@ pub async fn serve(listen: SocketAddr) -> Result<()> {
     store
         .reconcile_interrupted_runs()
         .context("reconcile interrupted checks")?;
+    // The repository setups the node's channels own, laid over its file's.
+    crate::repo_records::load(&cfg, &store);
     // An edit of node.toml interrupted between its audit row and its rename.
     match crate::config::edit::reconcile_audit(&store, config_before_load.as_deref()) {
         Ok(0) => {}

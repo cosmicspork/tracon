@@ -2471,7 +2471,11 @@ export interface RepoEnvironments {
     refused?: string | null
     unbuilt?: RepoUnbuilt[]
     ensuring?: string[]
+    /** The channel whose signed record this entry is: the same on every node that holds it. */
+    channel?: { name: string; issued_ms: number } | null
   }[]
+  /** Whether this node holds the operator key, which signs a change to a channel's entry. */
+  holds_operator_key?: boolean
 }
 
 /**

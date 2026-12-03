@@ -41,6 +41,11 @@ pub struct Config {
     /// one repository's environment.
     #[serde(skip)]
     pub live_repo: LiveRepos,
+    /// The repository setups channels own, signed by the operator key
+    /// (`crate::repo_records`), laid over the table by `repos()`. Not part
+    /// of the file.
+    #[serde(skip)]
+    pub recorded: crate::repo_records::Recorded,
     /// The newest file the running node has taken in, for the keys that
     /// apply without a restart (`Config::live`). Not part of the file.
     #[serde(skip)]
@@ -3982,6 +3987,7 @@ impl Default for Config {
             runtime: Runtime::default(),
             repo: Vec::new(),
             live_repo: LiveRepos::default(),
+            recorded: Default::default(),
             live: ConfigHandle::default(),
             service: Vec::new(),
             mcp_server: Vec::new(),
@@ -4288,9 +4294,24 @@ impl Config {
         }
     }
 
-    /// The `[[repo]]` table as it stands now: what the operator last saved
-    /// through the running node, else what the file held at load.
+    /// The table the node resolves against: the file's as it stands now
+    /// (what the operator last saved through the running node, else what
+    /// the file held at load), with the channels' repository records laid
+    /// over it (`repo_records::merged`).
     pub fn repos(&self) -> std::sync::Arc<Vec<Repo>> {
+        let file = match &*self.live_repo.0.read() {
+            Some(live) => live.clone(),
+            None => std::sync::Arc::new(self.repo.clone()),
+        };
+        if self.recorded.is_empty() {
+            return file;
+        }
+        std::sync::Arc::new(crate::repo_records::merged(&file, &self.recorded))
+    }
+
+    /// The file's own `[[repo]]` table as it stands now, without the
+    /// channels' records.
+    pub fn file_repos(&self) -> std::sync::Arc<Vec<Repo>> {
         match &*self.live_repo.0.read() {
             Some(live) => live.clone(),
             None => std::sync::Arc::new(self.repo.clone()),

@@ -2153,6 +2153,20 @@ const MIGRATIONS: &[&str] = &[
     // half), as its hello says. NULL is a node that has not said.
     r#"
     ALTER TABLE node ADD COLUMN holds_operator_key INTEGER;
+    "#, // 108: repository setups owned by a channel, each signed by the operator
+    // key (`crate::repo_records`): the newest per repository, a removal kept
+    // as one so it travels too.
+    r#"
+    CREATE TABLE repo_record (
+        repo        TEXT PRIMARY KEY,
+        channel     TEXT NOT NULL,
+        issued_ms   INTEGER NOT NULL,
+        setup_json  TEXT,
+        sig_hex     TEXT NOT NULL,
+        received_ms INTEGER NOT NULL,
+        from_node   TEXT NOT NULL
+    );
+    CREATE INDEX repo_record_channel ON repo_record(channel);
     "#,
 ];
 
