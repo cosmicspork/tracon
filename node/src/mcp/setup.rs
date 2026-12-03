@@ -75,8 +75,17 @@ fn entry_properties() -> Value {
     })
 }
 
+/// The `repository` property, for a harness the operator runs.
+fn repository_property() -> Value {
+    json!({
+        "type": "string",
+        "description": "Only from a harness you run yourself: the repository to set up, by its forge identity (`github.com/owner/name`). The node reads and tries its own clone of it, and the channel must hold a forge credential that can clone it. A session sets up the repository it works in and leaves this out.",
+    })
+}
+
 pub fn definitions() -> Vec<Value> {
     let mut try_properties = entry_properties();
+    try_properties[REPOSITORY] = repository_property();
     try_properties["trial_id"] = json!({
         "type": "string",
         "description": "Read a trial already started, waiting for it if it is still running.",
@@ -115,9 +124,10 @@ pub fn definitions() -> Vec<Value> {
         "type": "string",
         "description": "With `blocked`: what it cannot do, in a line (`libssl-dev is missing, so the crate does not build`).",
     });
+    propose_properties[REPOSITORY] = repository_property();
     propose_properties["repo"] = json!({
         "type": "string",
-        "description": "Filled in by the node: the repository this session works in.",
+        "description": "Filled in by the node: the repository the entry is written for.",
     });
     vec![
         json!({
@@ -128,7 +138,7 @@ pub fn definitions() -> Vec<Value> {
                 field came from, what it could not settle, and the entry the node holds now. Hosts \
                 the operator opened to this session are suggested in `egress`. The repo-setup skill \
                 says how to try and propose it.",
-            "inputSchema": { "type": "object", "properties": {} },
+            "inputSchema": { "type": "object", "properties": { REPOSITORY: repository_property() } },
         }),
         json!({
             "name": TRY,
@@ -140,8 +150,9 @@ pub fn definitions() -> Vec<Value> {
                  Preparation is never lent the entry's `prepare_credentials` (named in \
                  `credentials_not_lent`): a package that needs one fails in a trial, and required \
                  checks install it from the base cache, which is warmed with them. \
-                 Preparation reaches only hosts this session can already reach; the rest are \
-                 listed in `egress_not_tried`, and request_egress asks for one. Building a \
+                 From a session, preparation reaches only hosts the session can already reach; \
+                 the rest are listed in `egress_not_tried`, and request_egress asks for one. From \
+                 a harness you run yourself, it reaches only the hosts the entry's `egress` names. Building a \
                  `dockerfile` this node has not built before is the operator's to allow, and \
                  approval_status then gives the started trial. {} Returns `running` (call again \
                  with its `trial_id`), `passed`, or `failed` with each step's exit and the end of \
@@ -175,15 +186,91 @@ pub fn definitions() -> Vec<Value> {
     ]
 }
 
-/// The repository this session works in, and the session.
-fn session_repo(access: &SessionAccess, ctx: &CallContext) -> Result<(String, PathBuf), String> {
-    let session_id = ctx.session_id().ok_or(
-        "set a repository up from a session the node runs; a harness you run yourself has no \
-         repository the node can read",
-    )?;
-    let repo = crate::environment::origin_repo(&access.store, Some(session_id))?
-        .ok_or("this session has no repository to set up")?;
-    Ok((session_id.to_string(), repo))
+/// The argument a harness the operator runs names its repository with.
+pub const REPOSITORY: &str = "repository";
+
+/// Who a trial belongs to, for a harness the operator runs on `channel`: it
+/// has no session, so its trials are its channel's.
+fn external_owner(channel: &str) -> String {
+    format!("external:{channel}")
+}
+
+/// The repository a call sets up, and who its trials belong to. A session
+/// sets up the repository it works in. A harness the operator runs names one
+/// by its forge identity in `repository`, and only one its channel holds a
+/// forge credential to clone; the node's own managed clone of it is what is
+/// read and tried, never the harness's checkout.
+fn session_repo(
+    access: &SessionAccess,
+    ctx: &CallContext,
+    args: &Value,
+) -> Result<(String, PathBuf), String> {
+    let named = args
+        .get(REPOSITORY)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|named| !named.is_empty());
+    if let Some(session_id) = ctx.session_id() {
+        if named.is_some() {
+            return Err(format!(
+                "a session sets up the repository it works in; leave `{REPOSITORY}` out"
+            ));
+        }
+        let repo = crate::environment::origin_repo(&access.store, Some(session_id))?
+            .ok_or("this session has no repository to set up")?;
+        return Ok((session_id.to_string(), repo));
+    }
+    if !ctx.is_external() {
+        return Err("set a repository up from a session or a harness you run yourself".into());
+    }
+    let named = named.ok_or(format!(
+        "name the repository to set up by its forge identity in `{REPOSITORY}` \
+         (`github.com/owner/name`)"
+    ))?;
+    let state_dir = crate::config::Config::state_dir();
+    let repo = crate::forge::session_repo(&state_dir, named)?;
+    let identity =
+        crate::forge::managed_identity(&state_dir, &repo).unwrap_or_else(|| named.to_string());
+    let credentialed = crate::forge::git_token_for(
+        access.manager.broker(),
+        &state_dir,
+        &ctx.channel,
+        &repo,
+        &ctx.node_id,
+    )
+    .is_some();
+    if !credentialed {
+        return Err(format!(
+            "{identity}: channel {} holds no forge credential that can clone it",
+            ctx.channel
+        ));
+    }
+    Ok((external_owner(&ctx.channel), repo))
+}
+
+/// [`session_repo`], with the node's clone of an external caller's
+/// repository made first when it is not on disk yet: drafting and trying
+/// read its default branch.
+async fn cloned_repo(
+    access: &SessionAccess,
+    ctx: &CallContext,
+    args: &Value,
+) -> Result<(String, PathBuf), String> {
+    let (owner, repo) = session_repo(access, ctx, args)?;
+    if ctx.session_id().is_none() && !repo.exists() {
+        let state_dir = crate::config::Config::state_dir();
+        let identity = crate::forge::managed_identity(&state_dir, &repo)
+            .ok_or("the repository is not one the node can clone")?;
+        crate::forge::ensure_clone_of(
+            access.manager.broker(),
+            &ctx.channel,
+            &ctx.node_id,
+            &identity,
+        )
+        .await
+        .map_err(|error| format!("{identity} could not be cloned: {error}"))?;
+    }
+    Ok((owner, repo))
 }
 
 /// The hosts the operator opened to this session, each with its approval.
@@ -229,7 +316,7 @@ pub async fn call(
     name: &str,
     args: &Value,
 ) -> Result<Value, String> {
-    let (session_id, repo) = session_repo(access, ctx)?;
+    let (session_id, repo) = cloned_repo(access, ctx, args).await?;
     let cfg = access.manager.cfg();
     match name {
         DRAFT => {
@@ -271,7 +358,7 @@ pub async fn call(
                         return Ok(out);
                     }
                     let entry = try_entry(access, &session_id, &repo, args).await?;
-                    start_trial(access, &session_id, repo, entry, None)?.id
+                    start_trial(access, ctx, &session_id, repo, entry, None)?.id
                 }
             };
             let deadline = tokio::time::Instant::now()
@@ -308,6 +395,7 @@ async fn try_entry(
 
 fn start_trial(
     access: &SessionAccess,
+    ctx: &CallContext,
     session_id: &str,
     repo: PathBuf,
     entry: Repo,
@@ -317,10 +405,14 @@ fn start_trial(
         .manager
         .egress_grants()
         .filter(|grants| grants.holds_session(session_id));
+    // A harness the operator runs has no session grant: its trial reaches
+    // the hosts the draft's own `egress` names, and nothing else.
+    let external = ctx.session_id().is_none();
     let reachable = |host: &str| {
-        grants
-            .as_ref()
-            .is_some_and(|grants| grants.session_allows(session_id, host))
+        external
+            || grants
+                .as_ref()
+                .is_some_and(|grants| grants.session_allows(session_id, host))
     };
     repo_setup::start(
         access.manager.backend().clone(),
@@ -348,7 +440,7 @@ pub async fn build_to_ask(
     {
         return Ok(None);
     }
-    let (session_id, repo) = session_repo(access, ctx)?;
+    let (session_id, repo) = cloned_repo(access, ctx, args).await?;
     if repo_setup::running_for(&session_id).is_some() {
         return Ok(None);
     }
@@ -363,6 +455,9 @@ pub async fn build_to_ask(
     let object = asked.as_object_mut().ok_or("the entry is not an object")?;
     object.retain(|field, _| ENTRY_FIELDS.contains(&field.as_str()));
     object.insert("repo".into(), json!(repo.display().to_string()));
+    if let Some(named) = args.get(REPOSITORY).filter(|named| !named.is_null()) {
+        object.insert(REPOSITORY.into(), named.clone());
+    }
     object.insert(
         BUILD_SOURCE.into(),
         json!(format!(
@@ -386,9 +481,9 @@ pub fn start_allowed(
     ctx: &CallContext,
     args: &Value,
 ) -> Result<Value, String> {
-    let (session_id, repo) = session_repo(access, ctx)?;
+    let (session_id, repo) = session_repo(access, ctx, args)?;
     if args.get("repo").and_then(Value::as_str) != Some(&*repo.to_string_lossy()) {
-        return Err("the trial names a repository other than this session's".into());
+        return Err("the trial names a repository other than the caller's".into());
     }
     let recipe = args
         .get(BUILD_RECIPE)
@@ -401,7 +496,14 @@ pub fn start_allowed(
             running.id
         ));
     }
-    let trial = start_trial(access, &session_id, repo, entry, Some(recipe.to_string()))?;
+    let trial = start_trial(
+        access,
+        ctx,
+        &session_id,
+        repo,
+        entry,
+        Some(recipe.to_string()),
+    )?;
     let mut out = serde_json::to_value(&trial).map_err(|e| e.to_string())?;
     out["next"] = json!(format!(
         "The image is building. Call {TRY} with this trial_id to wait for the trial."
@@ -413,7 +515,7 @@ pub fn start_allowed(
 /// the repository the node will write the entry for, and checked now so a
 /// card is never raised for an entry the node would refuse.
 pub fn proposal(access: &SessionAccess, ctx: &CallContext, args: &Value) -> Result<Value, String> {
-    let (_, repo) = session_repo(access, ctx)?;
+    let (_, repo) = session_repo(access, ctx, args)?;
     entry_from(args, &repo)?.ok_or("name the entry's fields; `checks` at least")?;
     let mut args = args.clone();
     let object = args
@@ -480,9 +582,9 @@ pub fn run_notes_name(repo: &std::path::Path) -> String {
 /// session's standing text comes from. Notes are written after the entry, so
 /// a refused entry leaves no notes describing a setup that does not exist.
 pub fn write(access: &SessionAccess, ctx: &CallContext, args: &Value) -> Result<Value, String> {
-    let (session_id, repo) = session_repo(access, ctx)?;
+    let (session_id, repo) = session_repo(access, ctx, args)?;
     if args.get("repo").and_then(Value::as_str) != Some(&*repo.to_string_lossy()) {
-        return Err("the proposal names a repository other than this session's".into());
+        return Err("the proposal names a repository other than the caller's".into());
     }
     let entry = entry_from(args, &repo)?.ok_or("the proposal names no field")?;
     let saved = repo_setup::save(
@@ -501,12 +603,18 @@ pub fn write(access: &SessionAccess, ctx: &CallContext, args: &Value) -> Result<
         .map(str::trim)
         .filter(|notes| !notes.is_empty());
     if let Some(notes) = notes {
-        let channel = access
-            .store
-            .get_session(&session_id)
-            .map_err(|e| e.to_string())?
-            .ok_or("this session is gone")?
-            .channel;
+        // A harness the operator runs asked from its channel.
+        let channel = match ctx.session_id() {
+            Some(id) => {
+                access
+                    .store
+                    .get_session(id)
+                    .map_err(|e| e.to_string())?
+                    .ok_or("this session is gone")?
+                    .channel
+            }
+            None => ctx.channel.clone(),
+        };
         let name = run_notes_name(&repo);
         access
             .store
@@ -528,8 +636,8 @@ pub fn write(access: &SessionAccess, ctx: &CallContext, args: &Value) -> Result<
 
 /// The entry the node holds for this session's repository now, before an
 /// allowed proposal replaces it.
-pub fn entry_now(access: &SessionAccess, ctx: &CallContext) -> Option<Repo> {
-    let (_, repo) = session_repo(access, ctx).ok()?;
+pub fn entry_now(access: &SessionAccess, ctx: &CallContext, args: &Value) -> Option<Repo> {
+    let (_, repo) = session_repo(access, ctx, args).ok()?;
     access
         .manager
         .cfg()
@@ -593,7 +701,7 @@ pub async fn restart(
     before: Option<Repo>,
     mut written: Value,
 ) -> Result<Value, String> {
-    let (session_id, repo) = session_repo(access, ctx)?;
+    let (session_id, repo) = session_repo(access, ctx, &Value::Null)?;
     let after: Option<Repo> = serde_json::from_value(written["entry"].clone()).ok();
     let rebuilding = repo_setup::Rebuilding::start(&session_id)
         .ok_or("the session's setup is already being rebuilt")?;

@@ -105,8 +105,8 @@ longer than its MCP client waits still finish: past that wait it returns
 stops asking after for 10 minutes is withdrawn, a finished run's answer is kept
 for 30 minutes, and a node restart forgets every run; `check_run_status` on such
 an id says it is unknown, and the agent calls `check_run` again.
-A repository with no `[[repo]]` entry is refused; draft one with
-`repo_setup_draft` from a session on it, or add it to `node.toml`. Without
+A repository with no `[[repo]]` entry is refused; set one up with the setup tools
+below, or add it to `node.toml`. Without
 `check_run` the tool is not offered. It changes nothing about submissions:
 `check_run` alone leaves them unchecked and the external review trigger at
 `manual`. `run_containers`, the one switch 0.60 had for both, is still read for
@@ -115,6 +115,16 @@ one release as setting both, with a warning at startup.
 it needs no sandbox or workspace, only the channel, and each search counts toward
 `[spend] infra_usd_per_day` and is logged on the channel's external log
 (`web_searched`). `web_fetch` is not, since it reads through a session's proxy.
+The repository setup tools are offered here too: `repo_setup_draft`,
+`repo_setup_try` and `repo_setup_propose`. Your harness names the repository by its
+forge identity in `repository` (`github.com/owner/name`), and only one the channel
+holds a forge credential to clone. The node drafts from and tries its own clone of
+the default branch, never your checkout, making the clone first if it has none. A
+trial's preparation reaches only the hosts the draft's own `egress` names, since your
+harness has no session grant to borrow from. The proposal is put to you on a card
+as a session's is, and allowing it writes the entry and the run notes to the
+channel. There is no session to restart, so the card has no **Allow and restart
+session**.
 The session tools are offered here: `session_start`, `session_status`,
 `session_message` and `session_stop` ([sessions.md](sessions.md#sessions-that-direct-other-sessions)).
 They let your harness start sessions on the channel, read them, write to them and stop the

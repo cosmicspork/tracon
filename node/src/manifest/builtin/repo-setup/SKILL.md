@@ -22,6 +22,10 @@ already says must pass before a change is reviewed; leaving one out is not a fix
 
 ## How
 
+A session sets up the repository it works in. From a harness the operator runs,
+name the repository by its forge identity in `repository`
+(`github.com/owner/name`) on every call; the node works in its own clone of it.
+
 1. **Draft.** Call `repo_setup_draft`. It reads the default branch (a devcontainer,
    lockfiles, a `just check` recipe, `package.json` scripts, Cargo) and returns a draft,
    where each field came from, notes on what it could not settle, and the entry the node

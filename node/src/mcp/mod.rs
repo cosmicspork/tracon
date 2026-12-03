@@ -785,9 +785,6 @@ impl Tools {
         fetch::WEB_FETCH,
         services::START,
         services::STATUS,
-        setup::DRAFT,
-        setup::TRY,
-        setup::PROPOSE,
         stash::PUT,
         stash::GET,
     ];
@@ -3102,7 +3099,7 @@ impl Tools {
                         row.answer_option_id.as_deref()
                             == Some(crate::store::approvals::OPTION_ALLOW_RESTART)
                     });
-                let before = setup::entry_now(access, ctx);
+                let before = setup::entry_now(access, ctx, args);
                 let written = setup::write(access, ctx, args)?;
                 if restart {
                     setup::restart(access, ctx, before, written).await
