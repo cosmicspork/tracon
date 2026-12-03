@@ -34,6 +34,7 @@ const EXTERNAL_ONLY: &[&str] = &[
      `worktree` of its repository.",
     "A harness you run yourself must pass `review_id`, and paths are read from that review's \
      worktree.",
+    "From a harness you run yourself, it reaches only the hosts the entry's `egress` names.",
     "A harness you run yourself passes `worktree`: the absolute path of a worktree whose \
      repository is under the node's [external] repo_roots; its branch is what gets pushed.",
 ];
@@ -41,6 +42,8 @@ const EXTERNAL_ONLY: &[&str] = &[
 /// Sentences a harness the operator runs is not told: what happens inside a
 /// session the node started.
 const SESSION_ONLY: &[&str] = &[
+    "Preparation reaches only hosts this session can already reach; the rest are listed in \
+     `egress_not_tried`, and request_egress asks for one.",
     "In a session the node started it is linked to this session's item as discovered-from and \
      bound to this session's project, so it survives the session.",
     "A session sees its own project unless it names another.",
@@ -167,6 +170,9 @@ mod tests {
             stash::PUT,
             stash::GET,
             approvals::STATUS,
+            // Node-gated: drafting and trying run nothing a caller could
+            // not, and a proposal is always asked, saying so.
+            setup::DRAFT,
         ];
         let mut silent = Vec::new();
         for tool in every_definition() {
