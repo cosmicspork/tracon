@@ -969,10 +969,9 @@ impl Subagents {
         if let Some(call) = message["content"]
             .as_array()
             .into_iter()
-            .flatten()
+            .flat_map(|a| a.iter().rev())
             .filter(|b| b["type"] == "tool_use" || b["type"] == "mcp_tool_use")
-            .filter_map(|b| b["name"].as_str())
-            .last()
+            .find_map(|b| b["name"].as_str())
         {
             agent.last_activity = Some(call.to_string());
         }
