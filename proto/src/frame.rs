@@ -315,11 +315,16 @@ pub enum Payload {
         sha256: String,
         data_b64: String,
     },
-    /// Direct only: credentials for the recipient's broker, each
-    /// `{ "name": …, "credential": … }` in the broker's own row shape. The
-    /// receiver keeps its own bindings check; a credential not bound to it is
-    /// dropped there.
-    CredentialHandoff {
+    /// On a channel, sealed to the nodes that hold it: credentials bound to
+    /// that channel, each `{ "name": …, "credential": … }` in the broker's
+    /// own row shape. Sent by a sign-in's origin when it signs in, shares or
+    /// renews, by a holder that renewed it, and beside each snapshot. A
+    /// receiver keeps one only if it is bound to the channel it came on,
+    /// lists the receiver, and is the sender's to write: its origin's, or a
+    /// renewal of the sign-in the receiver holds. Replaces the direct
+    /// credential handoff, which an older node still sends and this one
+    /// drops.
+    CredentialRecords {
         credentials: Vec<Value>,
     },
     /// Direct only: the sender removed a credential whose sign-in it is the
@@ -386,7 +391,8 @@ pub enum Payload {
     /// `grant_version` and could not be renewed (the hub called it stale, or
     /// the provider refused its refresh token). A receiver holding a newer
     /// copy of the same sign-in, one it would hand the sender anyway, answers
-    /// with a [`Payload::CredentialHandoff`] of it; otherwise nothing.
+    /// with a [`Payload::CredentialRecords`] of it on the credential's
+    /// channels; otherwise nothing.
     CredentialRequest {
         name: String,
         grant_id: String,
@@ -1371,11 +1377,11 @@ mod tests {
         })
         .unwrap();
         assert_eq!(v["kind"], "events_request");
-        let v = serde_json::to_value(Payload::CredentialHandoff {
+        let v = serde_json::to_value(Payload::CredentialRecords {
             credentials: vec![],
         })
         .unwrap();
-        assert_eq!(v["kind"], "credential_handoff");
+        assert_eq!(v["kind"], "credential_records");
         let v = serde_json::to_value(Payload::CredentialRevoke {
             revoke_id: "r".into(),
             name: "glab".into(),

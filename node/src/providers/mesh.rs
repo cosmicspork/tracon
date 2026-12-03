@@ -99,10 +99,12 @@ pub trait CredentialMesh: Send + Sync {
     /// Other members, able to receive a sealed handoff, bound to any of
     /// `channels`.
     fn members_in(&self, channels: &[String]) -> Vec<String>;
-    /// Hand `credential` to each of `to`.
+    /// Send `credential` to `to`, the other nodes it lists: put on each
+    /// channel it is bound to, sealed to the nodes that hold the channel,
+    /// of which only those it lists keep it.
     fn hand_off(&self, name: &str, credential: &Credential, to: &[String]);
     /// Ask each of `from` for its copy of `credential`, held here as `name`,
-    /// should it hold a newer one; it answers with a handoff.
+    /// should it hold a newer one; it answers with the credential's record.
     fn request_copy(&self, name: &str, credential: &Credential, from: &[String]);
     /// What `node` says about renewing the shared sign-ins it holds, as its
     /// published providers carry it. `None` for none, or not known.

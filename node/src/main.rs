@@ -871,9 +871,12 @@ enum CredentialCommand {
     /// redelivered until that node answers; a copy another node handed here
     /// is removed here only.
     Rm { name: String },
-    /// Hand a credential to another member node, direct-sealed over the hub.
-    /// The credential must list that node in `nodes`, or it is refused there.
-    /// A copy another node shared here is that node's to share, and refused.
+    /// Send a credential to another member node: put on each channel it is
+    /// bound to, sealed to the nodes that hold the channel, of which only
+    /// those it lists in `nodes` keep it. The credential must list that node
+    /// in `nodes`. A copy another node shared here is that node's to share,
+    /// and refused. With no node running here, it goes with the node's next
+    /// snapshot of each channel once it runs.
     Share {
         name: String,
         #[arg(long)]
@@ -1718,7 +1721,6 @@ async fn mesh_command(cmd: MeshCommand) -> Result<()> {
                 m["binding_sig"].as_str().unwrap_or(""),
                 m["name"].as_str().unwrap_or(""),
                 &channels,
-                &admission_handoff(&id, &node_id).await?,
             )
             .await?;
             println!(
@@ -1729,35 +1731,6 @@ async fn mesh_command(cmd: MeshCommand) -> Result<()> {
             Ok(())
         }
     }
-}
-
-/// The credentials admitting `to` hands it, by the share rules
-/// ([`tracon::broker::Broker::admission_handoff`]), with any sign-in minted
-/// for them sealed before anything is sent. A running node would write its
-/// own copy of the store back over that, so with one running a credential
-/// that needs a sign-in minted is left for `tracon credential share`.
-async fn admission_handoff(
-    id: &proto::keys::Identity,
-    to: &str,
-) -> Result<Vec<(String, tracon::broker::Credential)>> {
-    let key = id.credential_store_key();
-    let mut broker = tracon::broker::Broker::load(&key)?;
-    let (mut handoff, minted) = broker.admission_handoff(&id.node_id(), to);
-    if minted.is_empty() {
-        return Ok(handoff);
-    }
-    if running_node().await?.is_some() {
-        handoff.retain(|(name, _)| !minted.contains(name));
-        eprintln!(
-            "not handed over now: {}; with the node running, share {} with `tracon credential share <name> --to {}`",
-            minted.join(", "),
-            if minted.len() == 1 { "it" } else { "them" },
-            &to[..16.min(to.len())]
-        );
-        return Ok(handoff);
-    }
-    broker.save(&key)?;
-    Ok(handoff)
 }
 
 struct Stderr;
@@ -1895,7 +1868,6 @@ async fn invite_command(channels: Vec<String>, ttl: u64, yes: bool) -> Result<()
         &req.binding_sig,
         &req.name,
         &inv.channels,
-        &admission_handoff(&id, &req.node_id).await?,
     )
     .await?;
     println!("admitted {} with {}", req.name, inv.channels.join(", "));
@@ -5813,7 +5785,7 @@ async fn credential_command(cmd: CredentialCommand) -> Result<()> {
                     None,
                 )
                 .await?;
-                println!("handed {name} to {}", &to[..16.min(to.len())]);
+                println!("sent {name} to {} on its channels", &to[..16.min(to.len())]);
                 return Ok(());
             }
             // A share names its sign-in, and this node as its origin, so a
@@ -5822,30 +5794,10 @@ async fn credential_command(cmd: CredentialCommand) -> Result<()> {
                 broker.put(&name, cred.clone());
                 broker.save(&key)?;
             }
-            let cfg = node_config()?;
-            let hub = cfg
-                .mesh
-                .hub_url
-                .clone()
-                .ok_or_else(|| anyhow::anyhow!("no hub configured"))?;
-            let members =
-                tracon::mesh::client::MeshClient::get_once(&id, &hub, "/v0/members").await?;
-            let m = members
-                .as_array()
-                .and_then(|a| {
-                    a.iter()
-                        .find(|m| m["node_id"].as_str() == Some(to.as_str()))
-                })
-                .cloned()
-                .ok_or_else(|| anyhow::anyhow!("{to} is not a member of the hub"))?;
-            let grantee = proto::keys::key32(m["x25519_pub"].as_str().unwrap_or(""))
-                .map(x25519_dalek::PublicKey::from)
-                .ok_or_else(|| anyhow::anyhow!("the node's sealing key is malformed"))?;
-            let payload = proto::frame::Payload::CredentialHandoff {
-                credentials: Broker::handoff_rows(&[(name.clone(), cred)]),
-            };
-            tracon::mesh::enroll::post_direct(&id, &hub, &to, &grantee, &payload).await?;
-            println!("handed {name} to {}", &to[..16.min(to.len())]);
+            println!(
+                "{name} goes to {} as a record on its channels once this node runs",
+                &to[..16.min(to.len())]
+            );
             Ok(())
         }
     }

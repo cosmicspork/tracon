@@ -701,8 +701,12 @@ async fn a_meshed_node_refuses_sessions_on_channels_without_keys() {
     };
 }
 
+/// A credential is a record on its channel, sealed to the nodes that hold
+/// it: a node it lists keeps the origin's copy, and drops one it does not
+/// list, one bound to another channel, and one claiming another node's
+/// sign-in.
 #[tokio::test]
-async fn a_credential_handoff_lands_in_the_receivers_sealed_store() {
+async fn a_credential_record_lands_in_the_receivers_sealed_store() {
     state::isolate();
     let (a, b) = pair().await;
     let dir = std::env::temp_dir().join(format!("tracon-mesh-cred-{}", std::process::id()));
@@ -712,37 +716,68 @@ async fn a_credential_handoff_lands_in_the_receivers_sealed_store() {
     b.client.set_broker(broker.clone(), path.clone());
 
     let pinned = tracon::broker::Credential {
-        channels: vec!["work".into()],
-        nodes: vec![b.id.node_id()],
+        channels: vec!["personal".into()],
+        nodes: vec![a.id.node_id(), b.id.node_id()],
         env: [("TOKEN".to_string(), "t".to_string())]
             .into_iter()
             .collect(),
+        grant_id: Some("0190-a".into()),
+        grant_origin: Some(a.id.node_id()),
         ..Default::default()
     };
     let loose = tracon::broker::Credential {
-        channels: vec!["work".into()],
-        ..Default::default()
+        nodes: vec![a.id.node_id()],
+        ..pinned.clone()
     };
-    let payload = Payload::CredentialHandoff {
-        credentials: tracon::broker::Broker::handoff_rows(&[
-            ("glab".into(), pinned),
-            ("mine".into(), loose),
-        ]),
+    let elsewhere = tracon::broker::Credential {
+        channels: vec!["personal".into(), "work".into()],
+        ..pinned.clone()
     };
-    tracon::mesh::enroll::post_direct(
-        &a.id,
-        &a.client.hub_url(),
-        &b.id.node_id(),
-        &b.id.x25519_public(),
-        &payload,
-    )
-    .await
-    .unwrap();
+    let claimed = tracon::broker::Credential {
+        grant_origin: Some("another-node".into()),
+        ..pinned.clone()
+    };
+    let rows = tracon::broker::Broker::handoff_rows(&[
+        ("glab".into(), pinned.clone()),
+        ("mine".into(), loose),
+        ("claimed".into(), claimed),
+    ]);
+    a.client
+        .enqueue(
+            "personal",
+            None,
+            &Payload::CredentialRecords { credentials: rows },
+        )
+        .unwrap();
+    // Bound to a channel too that B does not hold: B keeps it, on the one
+    // it does.
+    a.client.publish_credential("both", &elsewhere).unwrap();
+    // Put on a channel it is not bound to.
+    let off = tracon::broker::Credential {
+        channels: vec!["secret".into()],
+        ..pinned.clone()
+    };
+    a.client
+        .enqueue(
+            "personal",
+            None,
+            &Payload::CredentialRecords {
+                credentials: tracon::broker::Broker::handoff_rows(&[("off".into(), off)]),
+            },
+        )
+        .unwrap();
+    a.client.drain_once().await.unwrap();
 
-    assert_eq!(b.client.pull_once().await.unwrap(), 1);
+    b.client.pull_once().await.unwrap();
     let stored = broker.read().unwrap();
-    assert!(stored.get("glab").is_some(), "pinned credential stored");
-    assert!(stored.get("mine").is_none(), "unpinned credential dropped");
+    assert!(stored.get("glab").is_some(), "the origin's record stored");
+    assert!(stored.get("both").is_some(), "kept on the channel B holds");
+    assert!(stored.get("mine").is_none(), "one not listing B dropped");
+    assert!(
+        stored.get("claimed").is_none(),
+        "another node's sign-in dropped"
+    );
+    assert!(stored.get("off").is_none(), "one off its channel dropped");
     // And it is on disk, sealed under B's key, readable back.
     let back = tracon::broker::Broker::load_at(
         &path,
@@ -1454,8 +1489,8 @@ async fn a_key_rotation_moves_a_peers_pin_and_a_pinless_peer_is_only_offered_one
     assert_eq!(offer["pubkey_hex"], new.as_str());
 }
 
-/// B's broker, sealed in a directory of its own, holding `glab` as A handed
-/// it over: the copy a revoke from A is for.
+/// B's broker, sealed in a directory of its own, holding `glab` as A put
+/// it on their channel: the copy a revoke from A is for.
 async fn shared_from_a(
     a: &Node,
     b: &Node,
@@ -1469,22 +1504,14 @@ async fn shared_from_a(
     // A's hello gives B the key its receipts are sealed to.
     a.client.hello().await.unwrap();
     let glab = tracon::broker::Credential {
-        channels: vec!["work".into()],
+        channels: vec!["personal".into()],
         nodes: vec![a.id.node_id(), b.id.node_id()],
         grant_id: Some("0190-a".into()),
+        grant_origin: Some(a.id.node_id()),
         ..Default::default()
     };
-    tracon::mesh::enroll::post_direct(
-        &a.id,
-        &a.client.hub_url(),
-        &b.id.node_id(),
-        &b.id.x25519_public(),
-        &Payload::CredentialHandoff {
-            credentials: tracon::broker::Broker::handoff_rows(&[("glab".into(), glab)]),
-        },
-    )
-    .await
-    .unwrap();
+    a.client.publish_credential("glab", &glab).unwrap();
+    a.client.drain_once().await.unwrap();
     b.client.pull_once().await.unwrap();
     assert!(broker.read().unwrap().get("glab").is_some());
     (broker, dir)

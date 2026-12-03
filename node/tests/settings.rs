@@ -631,8 +631,8 @@ async fn an_import_is_this_nodes_whichever_node_it_lists_first() {
     let held = sealed().get("glab").unwrap().clone();
     assert_eq!(held.grant_origin.as_deref(), Some("n1"));
     assert_eq!(held.shared_from("n1"), None);
-    let (handoff, _) = sealed().admission_handoff("n1", "peer-a");
-    assert_eq!(handoff.len(), 1);
+    let (records, _) = sealed().records_in("n1", "personal");
+    assert_eq!(records.len(), 1);
 
     // Without a hub there is nobody to share with, but the refusal is that,
     // not that the credential is another node's.
@@ -736,7 +736,10 @@ async fn importing_over_a_shared_credential_keeps_the_holders_a_revoke_reaches()
     let held = sealed().get("glab").unwrap().clone();
     let mut peer_d = tracon::broker::Broker::default();
     let rows = tracon::broker::Broker::handoff_rows(&[("glab".into(), held)]);
-    assert_eq!(peer_d.apply_handoff("peer-d", "n1", &rows), ["glab"]);
+    assert_eq!(
+        peer_d.apply_records("peer-d", "n1", "personal", &rows),
+        ["glab"]
+    );
 
     let rotated = "[credentials.glab]\nchannels = [\"personal\"]\n\
                    [credentials.glab.env]\nGLAB_TOKEN = \"another-unreal-token\"\n";
