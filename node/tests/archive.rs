@@ -108,6 +108,7 @@ impl Harness {
                 policy_receipt_v1: None,
                 harnesses_json: None,
                 runtimes_json: None,
+                holds_operator_key: None,
             })
             .unwrap();
         let cfg = Arc::new(Config::default());

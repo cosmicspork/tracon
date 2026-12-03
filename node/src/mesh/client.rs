@@ -698,6 +698,40 @@ impl MeshClient {
         self.reconcile_credential_revokes(only);
     }
 
+    /// Seal the operator key's private half to `node`, which the operator
+    /// chose at this machine. The key travels only direct-sealed to that
+    /// node's own key, and only if this node holds it. Returns the share's
+    /// id; the peer's receipt says whether it kept it.
+    pub fn share_operator_key(&self, node: &str) -> Result<String, HubError> {
+        if node == self.node_id() {
+            return Err(HubError::Local("this node is the one sharing it".into()));
+        }
+        let key_hex = crate::policy::bundle::private_key_hex()
+            .map_err(|_| HubError::Local("this node does not hold the operator key".into()))?;
+        let pubkey_hex =
+            crate::policy::bundle::public_identity().map_err(|e| HubError::Local(e.to_string()))?;
+        let share_id = uuid::Uuid::now_v7().to_string();
+        let payload = Payload::OperatorKey {
+            share_id: share_id.clone(),
+            key_hex: proto::frame::SecretHex(key_hex),
+            pubkey_hex,
+        };
+        self.enqueue_direct(MESH_CHANNEL, node, &payload)?;
+        Ok(share_id)
+    }
+
+    /// Say in this node's row, and so in its next hello, whether it holds the
+    /// operator key now.
+    pub fn note_holds_operator_key(&self) {
+        let id = self.node_id();
+        let holds = crate::policy::bundle::holds_key();
+        if self.store.set_node_holds_operator_key(&id, holds).is_ok() {
+            if let Ok(Some(row)) = self.store.get_node(&id) {
+                self.bus.publish(Frame::Node(row.to_json()));
+            }
+        }
+    }
+
     /// Send an authenticated receiver result back to the node that sent a
     /// rollout. Old sources omit rollout metadata, so no speculative receipt
     /// is generated for them.
@@ -1306,6 +1340,54 @@ impl MeshClient {
                         return Opened::Ignored;
                     }
                 }
+            }
+            Payload::OperatorKey {
+                share_id,
+                key_hex,
+                pubkey_hex,
+            } if env.is_direct() => {
+                // Under the policy lock, as a bundle install is: the key and
+                // the pin it must match are read and written together.
+                let kept = {
+                    let _policy = self.policy.write();
+                    crate::policy::bundle::keep_shared_key(&key_hex.0, pubkey_hex)
+                };
+                let (stored, detail) = match kept {
+                    Ok(kept) => {
+                        tracing::info!(from = %sender, ?kept, "operator key kept");
+                        self.note_holds_operator_key();
+                        (true, None)
+                    }
+                    Err(error) => {
+                        tracing::warn!(from = %sender, %error, "operator key refused");
+                        self.note_refusal(format!("operator key from {sender}: {error}"));
+                        (false, Some(error.to_string()))
+                    }
+                };
+                let receipt = Payload::OperatorKeyReceipt {
+                    share_id: share_id.clone(),
+                    stored,
+                    detail,
+                };
+                if let Err(error) = self.enqueue_direct(&env.channel, sender, &receipt) {
+                    tracing::warn!(to = %sender, %error, "operator key receipt could not be queued");
+                }
+                return Opened::from(stored);
+            }
+            Payload::OperatorKeyReceipt {
+                share_id,
+                stored,
+                detail,
+            } if env.is_direct() => {
+                if *stored {
+                    tracing::info!(from = %sender, share = %share_id, "operator key kept by the peer");
+                    let _ = self.store.set_node_holds_operator_key(sender, true);
+                } else {
+                    let why = detail.as_deref().unwrap_or("no reason given");
+                    tracing::warn!(from = %sender, share = %share_id, why, "operator key refused by the peer");
+                    self.note_refusal(format!("operator key refused by {sender}: {why}"));
+                }
+                return Opened::Applied;
             }
             Payload::PolicyReceipt {
                 rollout_id,
@@ -2000,6 +2082,7 @@ impl MeshClient {
                     policy_receipt_v1: None,
                     harnesses_json: None,
                     runtimes_json: None,
+                    holds_operator_key: None,
                 });
             }
             let _ = self.store.set_last_seen(id, m["last_seen_ms"].as_i64());

@@ -2149,6 +2149,11 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (session_id, position)
     );
     "#,
+    // 107: whether a node holds the operator key (the policy key's private
+    // half), as its hello says. NULL is a node that has not said.
+    r#"
+    ALTER TABLE node ADD COLUMN holds_operator_key INTEGER;
+    "#,
 ];
 
 /// Migrations that SQL alone cannot express, run right after the numbered

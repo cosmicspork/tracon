@@ -28,7 +28,17 @@
     Boolean(preview && status && preview.toml === draft && previewBaseline === installedHash(status)),
   )
   const local = $derived(store.node?.loopback === true)
-  const canSign = $derived(local && status?.signing_key_present === true)
+  /** Any node that holds the operator key signs, for an administrator here
+      or from afar (a passkey confirms each step from afar). */
+  const canSign = $derived(status?.signing_key_present === true)
+  /** Where else the operator key is held, to say where to edit when not here. */
+  const elsewhere = $derived((status?.key_holders ?? []).filter((h) => !h.is_self))
+  const holdersLine = $derived(
+    (status?.key_holders ?? []).map((h) => nodeDisplayName(store.nodes, h.node_id) + (h.is_self ? ' (this node)' : '')).join(', '),
+  )
+  const signOn = $derived(
+    elsewhere.length ? `Sign on ${elsewhere.map((h) => nodeDisplayName(store.nodes, h.node_id)).join(' or ')}, which ${elsewhere.length === 1 ? 'holds' : 'hold'} it.` : 'No node is known to hold the operator key.',
+  )
   const newer = $derived(status ? newerShipped(status) : null)
 
   function installedHash(value: PolicyStatus | null) {
@@ -228,6 +238,9 @@
         {:else}
           <small>No install record.</small>
         {/if}
+        {#if status.key_holders}
+          <small>Operator key held by: {holdersLine || 'no node known'}</small>
+        {/if}
       </div>
     </section>
 
@@ -237,7 +250,7 @@
         {#if canSign}
           <button class="btn" onclick={previewShipped} disabled={busy}>Preview shipped v{newer}</button>
         {:else}
-          <p class="helper">{!local ? 'Apply it on the signing node.' : 'No signing key here. Apply it on the signing node.'}</p>
+          <p class="helper">This node does not hold the operator key. {signOn}</p>
         {/if}
       </div>
     {/if}
@@ -258,7 +271,7 @@
       <details class="edit-policy" bind:open={editOpen}>
         <summary>Edit policy</summary>
         <div class="details-body">
-        <p class="helper">{!local ? 'Edit on the signing node.' : !status.signing_key_present ? 'No signing key here. Edit on the signing node.' : 'Preview signs it; apply installs exactly that.'}</p>
+        <p class="helper">{!status.signing_key_present ? `This node does not hold the operator key. ${signOn}` : local ? 'Preview signs it; apply installs exactly that.' : 'Preview signs it; apply installs exactly that. Each asks for your passkey.'}</p>
         <label class="policy-editor">
           <span>Policy TOML</span>
           <textarea class="grow" bind:value={draft} use:autogrow={draft} oninput={discardPreview} spellcheck="false" disabled={busy}></textarea>

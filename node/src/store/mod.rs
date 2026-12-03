@@ -226,19 +226,21 @@ impl Store {
             "INSERT INTO node (id, name, state, failed_check, failed_detail, harness_id,
                 harness_pinned, harness_found, models_json, checked_at_ms, is_self, x25519_pub,
                 last_seen_ms, reachable, providers_json, app_version, wire_contract,
-                policy_identity, policy_sha256, policy_receipt_v1, harnesses_json, runtimes_json)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22)
+                policy_identity, policy_sha256, policy_receipt_v1, harnesses_json, runtimes_json,
+                holds_operator_key)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23)
              ON CONFLICT(id) DO UPDATE SET name=?2, state=?3, failed_check=?4, failed_detail=?5,
                 harness_id=?6, harness_pinned=?7, harness_found=?8, models_json=?9, checked_at_ms=?10,
                 is_self=?11, x25519_pub=?12, last_seen_ms=?13, reachable=?14, providers_json=?15,
                 app_version=?16, wire_contract=?17, policy_identity=?18, policy_sha256=?19,
-                policy_receipt_v1=?20, harnesses_json=?21, runtimes_json=?22",
+                policy_receipt_v1=?20, harnesses_json=?21, runtimes_json=?22,
+                holds_operator_key=?23",
             rusqlite::params![
                 n.id, n.name, n.state, n.failed_check, n.failed_detail, n.harness_id,
                 n.harness_pinned, n.harness_found, n.models_json, n.checked_at_ms, n.is_self,
                 n.x25519_pub, n.last_seen_ms, n.reachable, n.providers_json, n.app_version,
                 n.wire_contract, n.policy_identity, n.policy_sha256, n.policy_receipt_v1.map(i64::from),
-                n.harnesses_json, n.runtimes_json
+                n.harnesses_json, n.runtimes_json, n.holds_operator_key.map(i64::from)
             ],
         )?;
         Ok(())
@@ -281,6 +283,18 @@ impl Store {
              SET policy_identity=?2, policy_sha256=?3, policy_receipt_v1=?4
              WHERE id=?1",
             rusqlite::params![id, identity, sha256, i64::from(receipt_v1)],
+        )?;
+        Ok(())
+    }
+
+    /// Record whether `id` holds the operator key, as this node last learned
+    /// it: its own on a share or a drop, a peer's from a receipt before its
+    /// next hello says so.
+    pub fn set_node_holds_operator_key(&self, id: &str, holds: bool) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE node SET holds_operator_key=?2 WHERE id=?1",
+            rusqlite::params![id, i64::from(holds)],
         )?;
         Ok(())
     }
@@ -3086,6 +3100,10 @@ mod records {
         /// take no `execute_on`.
         #[serde(default)]
         pub runtimes_json: Option<String>,
+        /// Whether the node holds the operator key, as its hello says. NULL
+        /// from older builds, and from a node that has not said.
+        #[serde(default)]
+        pub holds_operator_key: Option<bool>,
     }
 
     /// One runtime a node offers: its name, its tier, and whether it is
@@ -3238,6 +3256,7 @@ mod records {
                     "identity": self.policy_identity,
                     "sha256": self.policy_sha256,
                     "receipt_v1": self.policy_receipt_v1,
+                    "holds_key": self.holds_operator_key,
                 },
             })
         }
@@ -3273,6 +3292,7 @@ mod records {
                 policy_identity: v["policy"]["identity"].as_str().map(String::from),
                 policy_sha256: v["policy"]["sha256"].as_str().map(String::from),
                 policy_receipt_v1: v["policy"]["receipt_v1"].as_bool(),
+                holds_operator_key: v["policy"]["holds_key"].as_bool(),
                 harnesses_json: v
                     .get("harnesses")
                     .and_then(|list| serde_json::from_value::<Vec<HarnessState>>(list.clone()).ok())
@@ -3316,6 +3336,10 @@ mod records {
                     .map(|value| value != 0),
                 harnesses_json: r.get("harnesses_json")?,
                 runtimes_json: r.get("runtimes_json").unwrap_or(None),
+                holds_operator_key: r
+                    .get::<_, Option<i64>>("holds_operator_key")
+                    .unwrap_or(None)
+                    .map(|value| value != 0),
             })
         }
     }
@@ -4867,6 +4891,7 @@ mod tests {
             policy_receipt_v1: Some(true),
             harnesses_json: None,
             runtimes_json: None,
+            holds_operator_key: None,
         };
         store.put_node(&n).unwrap();
         n.id
@@ -6098,6 +6123,7 @@ mod migration_tests {
                 policy_receipt_v1: None,
                 harnesses_json: None,
                 runtimes_json: None,
+                holds_operator_key: None,
             })
             .unwrap();
         let conn = store.conn.lock().unwrap();

@@ -190,6 +190,7 @@ async fn every_session_holds_its_own_grant_whatever_its_harness() {
             policy_receipt_v1: None,
             harnesses_json: None,
             runtimes_json: None,
+            holds_operator_key: None,
         })
         .unwrap();
     let mut cfg = Config::default();
