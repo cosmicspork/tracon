@@ -25,6 +25,7 @@
       : { ...defaultWhen(), mode: 'repeat', tz: localZone() },
   )
   let pauseAfter = $state(initial?.pause_after ? String(initial.pause_after) : '')
+  let keepSandbox = $state(initial?.keep_sandbox ?? false)
   let busy = $state(false)
   let error = $state<string | null>(null)
   let confirming = $state(false)
@@ -44,7 +45,14 @@
     typeof rule === 'string'
       ? ''
       : cliForm(
-          { rule, start, channel, overlap: when.overlap, pause_after: Number(pauseAfter) || null },
+          {
+            rule,
+            start,
+            channel,
+            overlap: when.overlap,
+            pause_after: Number(pauseAfter) || null,
+            keep_sandbox: keepSandbox,
+          },
           node && node !== store.node?.id ? nodeName : undefined,
         ),
   )
@@ -66,6 +74,7 @@
           rule: rule as ScheduleRule,
           overlap: when.overlap,
           pause_after: pause || null,
+          keep_sandbox: keepSandbox,
         })
       } else {
         await api.createSchedule({
@@ -75,6 +84,7 @@
           rule,
           overlap: when.overlap,
           ...(pause ? { pause_after: pause } : {}),
+          ...(keepSandbox ? { keep_sandbox: true } : {}),
           ...(node && node !== store.node?.id ? { node_id: node } : {}),
         })
       }
@@ -144,6 +154,11 @@
       >
       <label class="field"><span>Time zone</span><input class="in" bind:value={when.tz} /></label>
     {/if}
+    <label class="field"
+      ><span>While a run waits on you</span><select class="in" bind:value={keepSandbox}
+        ><option value={false}>give its sandbox back</option><option value={true}>keep its sandbox</option></select
+      ></label
+    >
     <label class="field"
       ><span>If the last run is still going</span><select class="in" bind:value={when.overlap}
         ><option value="skip">skip this one</option><option value="start">start anyway</option></select

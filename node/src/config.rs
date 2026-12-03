@@ -3875,6 +3875,12 @@ pub struct SessionDefaults {
     /// suspended: harness and container stopped, egress grant revoked,
     /// workspace kept. 0 never suspends one.
     pub suspend_published_after_secs: u64,
+    /// How long a session the operator did not start by hand (a schedule's
+    /// run, one another session started, the node's follow-up) may wait on
+    /// the operator or a review with no turn running before it is suspended:
+    /// harness and sandbox released, workspace kept, carried on once what it
+    /// waits on is decided. 0 never suspends one.
+    pub unattended_idle_secs: u64,
     /// How long a session whose provider refused a sign-in that can no
     /// longer be renewed waits for a new one before it ends. 0 waits for as
     /// long as it takes.
@@ -3964,6 +3970,7 @@ impl Default for Config {
                 default_channel: String::new(),
                 claim_grace_secs: 60,
                 suspend_published_after_secs: 1800,
+                unattended_idle_secs: 300,
                 auth_wait_secs: 86_400,
                 worktree_root: default_worktree_root(),
             },

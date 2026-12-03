@@ -188,6 +188,7 @@ fn spec() -> NewSession {
         on_exhaustion: None,
         told_reviews: Vec::new(),
         execute_on: None,
+        started_by: Default::default(),
         request_id: None,
         project_id: None,
     }

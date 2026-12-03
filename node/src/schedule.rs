@@ -302,6 +302,7 @@ pub fn view(store: &crate::store::Store, row: &ScheduleRow) -> serde_json::Value
         "describe": rule.as_ref().map(Rule::describe),
         "overlap": row.overlap,
         "pause_after": row.pause_after,
+        "keep_sandbox": row.keep_sandbox,
         "paused": row.paused_ms.map(|at| json!({ "at_ms": at, "reason": row.paused_reason })),
         "next_due_ms": row.next_due_ms,
         "failures_in_a_row": failures_in_a_row(&store.schedule_runs(&row.id, 1000).unwrap_or_default()),
@@ -638,6 +639,7 @@ async fn start(
         request_id: Some(run.id.clone()),
         project_id: None,
         execute_on: spec.execute_on,
+        started_by: crate::session::StartedBy::Schedule,
     };
     let session = manager
         .create(new)

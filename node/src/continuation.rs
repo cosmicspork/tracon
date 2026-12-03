@@ -1115,6 +1115,7 @@ pub async fn carry_on(
         on_exhaustion: store.exhaustion(&old.id)?.map(|row| row.choice()),
         told_reviews: crate::session::told_reviews(&carried),
         execute_on: ask.execute_on,
+        started_by: crate::session::StartedBy::Operator,
         request_id: None,
         project_id: None,
     };

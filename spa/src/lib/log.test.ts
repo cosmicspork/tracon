@@ -316,6 +316,8 @@ test('each 0.29.0 kind reads as a sentence, not its name', () => {
     ['change_ready', { review_id: 'rev-1', number: 418, ready: true, by: 'operator' }, 'change #418 marked ready · by the operator'],
     ['change_ready', { review_id: 'rev-1', number: 418, ready: false, by: 'reviewer', reason: 'a blocking finding' }, 'change #418 turned back into a draft · by the reviewer · a blocking finding'],
     ['session_suspended', { idle_ms: 1_800_000 }, 'suspended · idle 30m after publishing'],
+    ['session_suspended', { idle_ms: 300_000, waiting_on: [{ tool: 'question_status', id: 'q' }], reason: 'nobody started it by hand' }, 'suspended · nobody started it by hand'],
+    ['session_suspended', { waiting_on: [] }, 'suspended · waiting on you'],
     ['session_paused', { source: 'operator', reason: 'operator paused the session' }, 'paused by the operator'],
     ['session_paused', { source: 'watchdog', reason: '3 failed tool calls in a row' }, 'paused by the node · 3 failed tool calls in a row'],
     ['session_paused', { source: 'exhausted', reason: 'anthropic is exhausted (…)' }, 'paused · its provider is exhausted'],

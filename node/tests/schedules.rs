@@ -200,6 +200,11 @@ async fn a_due_schedule_starts_an_ordinary_session_that_says_so() {
         .expect("the session records that a schedule started it");
     assert_eq!(said.payload["schedule_id"], id);
     assert_eq!(said.payload["rule"], "every day at 09:00 (UTC)");
+    // And its row says what started it, so it gives its sandbox back
+    // while it waits on the operator.
+    let row = h.state.store().get_session(session).unwrap().unwrap();
+    assert_eq!(row.started_by.as_deref(), Some("schedule"));
+    assert_eq!(s["keep_sandbox"], false);
 
     // Due again while that run is still going: skipped, with why. (The
     // run's own session soon fails here, as `forge.invalid` cannot be
@@ -382,10 +387,12 @@ async fn a_schedule_is_changed_paused_run_by_hand_and_removed() {
             Some(json!({
                 "rule": { "kind": "every", "unit": "week", "at": "17:30", "tz": "Europe/London", "on": "fri" },
                 "start": { "budget_tokens": 500 },
+                "keep_sandbox": true,
             })),
         )
         .await;
     assert_eq!(st, StatusCode::OK, "{s}");
+    assert_eq!(s["keep_sandbox"], true);
     assert_eq!(s["describe"], "every Friday at 17:30 (Europe/London)");
     assert_eq!(s["start"]["budget_tokens"], 500);
     assert_eq!(s["start"]["prompt"], "Weekly report");

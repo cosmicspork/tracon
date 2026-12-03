@@ -461,6 +461,10 @@ export interface Session {
    * tier (`container`, `microvm`), once placement resolved. Absent before that and on older rows. */
   runs_on?: string | null
   runs_on_tier?: string | null
+  /** What started it: `operator`, `schedule`, `session`, `follow_up`. Absent on older rows: the operator. */
+  started_by?: string | null
+  /** Put away while it waited on you: what it waits on. */
+  held_on?: { tool: string; id: string; about?: string }[] | null
   channel: string
   work_item_id: string | null
   repo_path: string
@@ -2911,6 +2915,8 @@ export interface Schedule {
   describe: string | null
   overlap: 'skip' | 'start'
   pause_after: number | null
+  /** Its runs keep their sandbox while they wait on you, rather than giving it back. */
+  keep_sandbox?: boolean
   paused: { at_ms: number; reason: string | null } | null
   next_due_ms: number | null
   failures_in_a_row: number
@@ -2934,5 +2940,6 @@ export interface NewSchedule {
   rule: ScheduleRule
   overlap?: 'skip' | 'start'
   pause_after?: number
+  keep_sandbox?: boolean
   node_id?: string
 }

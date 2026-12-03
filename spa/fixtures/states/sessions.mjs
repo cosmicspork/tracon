@@ -551,6 +551,28 @@ export default [
     },
   },
   {
+    id: 'sessions-list-unattended',
+    area: 'sessions',
+    route: '/sessions',
+    title: 'A scheduled session put away while it waits on you',
+    since: '#1284',
+    note: 'Started by a schedule and left waiting: suspended, saying what it waits on, not shown as running.',
+    api: {
+      'GET /api/sessions': [
+        session('c3d4e5f6-0a1b-4c2d-8e3f-5a6b7c8d9e0f', {
+          state: 'suspended',
+          started_by: 'schedule',
+          held_on: [{ tool: 'question_status', id: 'q-1', about: 'Bump tokio to 1.48, which drops MSRV 1.70?' }],
+          branch: 'chore/nightly-deps',
+          created_ms: -7200000,
+          updated_ms: -3000000,
+        }),
+        S.waiting,
+      ],
+      'GET /api/queue': NO_QUEUE,
+    },
+  },
+  {
     id: 'sessions-list-error',
     area: 'sessions',
     route: '/sessions',

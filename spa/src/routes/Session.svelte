@@ -307,6 +307,8 @@
     const on = last?.payload.waiting_on
     return last?.payload.state === session?.state && Array.isArray(on) ? on.length : 0
   })
+  // Put away because nobody started it by hand, rather than by a node stopping.
+  const unattended = $derived(!!session?.started_by && session.started_by !== 'operator')
 
   async function stop() {
     // Immediate in the browser; confirmed on the phone, where a stray thumb is
@@ -660,7 +662,9 @@
     <div class="banner dim">
       suspended <b
         >· {waitingOn > 0
-          ? 'the node stopped while it waited on you; once you have decided, it carries on as a new session'
+          ? unattended
+            ? 'nobody started it by hand, so it gave its sandbox back while it waited on you; once you have decided, it carries on as a new session'
+            : 'the node stopped while it waited on you; once you have decided, it carries on as a new session'
           : 'its work is published and it went idle; container stopped, egress revoked, workspace kept'}</b
       >
       {#if continuedAs}

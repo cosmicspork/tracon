@@ -98,7 +98,9 @@ anyway. With `pause_after` (`--pause-after N`), a schedule pauses itself after N
 runs in a row, a run failing when its start is refused or its session fails or runs out
 of budget, and says why; it fires again only once resumed, from its next time after
 then. `tracon schedule run` starts a run at once whatever the rule says, even while the
-schedule is paused, and moves nothing.
+schedule is paused, and moves nothing. A run waiting on you gives its sandbox back
+after a while unless the schedule keeps it (`--keep-sandbox`; see [Asking, pinging,
+and complaining](#asking-pinging-and-complaining)).
 
 The API is `GET`/`POST /api/schedules`, `GET`/`PATCH`/`DELETE /api/schedules/{id}`,
 `POST /api/schedules/{id}/run`, and `POST /api/schedules/{id}/pause` and `/resume`.
@@ -1239,6 +1241,21 @@ most 60,000, which any one field may use, under GitHub's 65,536. The agent
 follows its draft with `issue_report_status`, which waits up to 45 seconds and
 returns the published issue's number, URL and title, or that you discarded it
 and why. None of the three pauses the session.
+
+A session you did not start by hand holds nothing while it waits on you. Each
+session records what started it (`started_by`: `operator`, `schedule`, `session` or
+`follow_up`). One started by anything but you that has sat *waiting on you* (on a
+question, an approval or a review) with no turn running for
+`[session] unattended_idle_secs` (300 by default; 0 never) is suspended: its harness
+is stopped and its sandbox released, which on DigitalOcean ends the sandbox you are
+billed for, while its workspace is kept. Its row says *Suspended · waiting on you* and
+what it waits on, under **Suspended** on the sessions page rather than running. Your
+decision carries it on as a new session on the same workspace, told the decision as
+the status tool would have returned it, and started by the same thing. A wait the
+node keeps only in its process (a check in flight, an egress ask) keeps the session
+held. A session you started keeps today's behaviour, as does one from a schedule
+saved with *keep its sandbox* (`--keep-sandbox`, `keep_sandbox`) or on a channel
+bound with `keep_sandbox: true` (`PUT /api/channels/{name}/bindings`).
 
 **Access & devices** manages this browser's subscription and device tests.
 Shared channel notification rules live under **Channels & repositories** and have an explicit

@@ -15,7 +15,12 @@
   // `store.sessions` is the whole table, kept current by the stream — the same
   // source the home's short list is derived from.
   const all = $derived([...store.sessions.values()].sort((a, b) => b.created_ms - a.created_ms))
-  const running = $derived(all.filter((s) => !isTerminalState(s.state) && !s.archived_ms))
+  // A suspended session holds no harness or sandbox: it is not running, and
+  // is listed apart, saying what brings it back.
+  const running = $derived(
+    all.filter((s) => !isTerminalState(s.state) && s.state !== 'suspended' && !s.archived_ms),
+  )
+  const suspended = $derived(all.filter((s) => s.state === 'suspended' && !s.archived_ms))
   const ended = $derived(all.filter((s) => isTerminalState(s.state) && !s.archived_ms))
   // Legacy sessions are archived too, but they are not the same thing: one is
   // put away and can come back, the other ran a harness this node no longer
@@ -45,6 +50,15 @@
   {:else}
     <div class="rows">
       {#each running as s (s.id)}
+        <SessionRow session={s} />
+      {/each}
+    </div>
+  {/if}
+
+  {#if suspended.length > 0}
+    <div class="h4">Suspended <b>{suspended.length}</b></div>
+    <div class="rows">
+      {#each suspended as s (s.id)}
         <SessionRow session={s} />
       {/each}
     </div>
