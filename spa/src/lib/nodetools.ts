@@ -42,6 +42,14 @@ export const NODE_TOOLS = new Set([
   'run_rerun',
   'run_wait',
   'run_dispatch',
+  // issues, on either forge
+  'issue_read',
+  'issue_list',
+  'issue_create',
+  'issue_edit',
+  'issue_close',
+  'issue_reopen',
+  'issue_comment',
   // GitLab
   'mr_status',
   'mr_comment',
@@ -193,7 +201,20 @@ function callLine(tool: string, rawInput: unknown): string {
     case 'pr_comment':
       return `Comment on #${pr}`
     case 'github_issue_comment':
+    case 'issue_comment':
       return `Comment on issue #${pr}`
+    case 'issue_read':
+      return `Issue #${pr}`
+    case 'issue_list':
+      return line('List issues', clip(str(a.search)))
+    case 'issue_create':
+      return line('Open an issue', clip(str(a.title)))
+    case 'issue_edit':
+      return `Edit issue #${pr}`
+    case 'issue_close':
+      return `Close issue #${pr}`
+    case 'issue_reopen':
+      return `Reopen issue #${pr}`
     case 'pr_reply':
       return `Reply on #${pr}`
     case 'pr_threads':

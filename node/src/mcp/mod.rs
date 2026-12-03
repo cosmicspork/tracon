@@ -18,6 +18,7 @@ pub mod egress;
 pub mod fetch;
 pub mod github;
 pub mod gitlab;
+pub mod issues;
 pub mod memory;
 mod names;
 pub mod operator;
@@ -727,6 +728,11 @@ impl Tools {
         }
         if available.contains(&github::CREDENTIAL) {
             out.extend(github::definitions());
+        }
+        // Issues on either forge, through whichever forge credential the
+        // channel holds: each call names its provider.
+        if available.contains(&github::CREDENTIAL) || available.contains(&gitlab::CREDENTIAL) {
+            out.extend(issues::definitions());
         }
         // Review tools need no credential of their own: submitting is always
         // allowed, and publishing is what needs one. An agent that cannot
@@ -2482,6 +2488,16 @@ impl Tools {
                             return Err(refusal);
                         }
                     }
+                    // An issue write on a project the credential cannot
+                    // reach, or an edit written against an issue that has
+                    // since moved, could only fail once allowed.
+                    if issues::WRITES.contains(&name) {
+                        if let Some(refusal) =
+                            issues::refusal(&self.broker, &self.http, ctx, name, args).await
+                        {
+                            return Err(refusal);
+                        }
+                    }
                     let pinned = match name {
                         docs::DOC_WRITE | docs::DOC_DELETE | docs::DOC_ARCHIVE => self
                             .session
@@ -2887,6 +2903,15 @@ impl Tools {
                     Some(&before_mutation),
                 )
                 .await
+            }
+            issues::ISSUE_READ
+            | issues::ISSUE_LIST
+            | issues::ISSUE_CREATE
+            | issues::ISSUE_EDIT
+            | issues::ISSUE_CLOSE
+            | issues::ISSUE_REOPEN
+            | issues::ISSUE_COMMENT => {
+                issues::call(&self.broker, &self.http, ctx, name, args).await
             }
             services::START | services::STATUS => {
                 let access = self
@@ -3391,7 +3416,7 @@ impl Tools {
         name: &str,
         args: &Value,
     ) -> Result<Option<Value>, String> {
-        if name == review::SUBMIT {
+        if name == review::SUBMIT || issues::TOOLS.contains(&name) {
             return submission_defaults(args, self.session_forge_repo(ctx).as_ref());
         }
         // Only a tool on the session's own forge can take its repository.
@@ -5020,9 +5045,9 @@ fn submission_defaults(
     let provider = repo.forge.name();
     let mismatch = |named: String| {
         format!(
-            "this session's repository is {provider} `{}`, and the submission names {named}; \
-             leave out both provider and project to publish to the session's repository, or \
-             give both to publish elsewhere",
+            "this session's repository is {provider} `{}`, and the call names {named}; \
+             leave out both provider and project to use the session's repository, or give \
+             both to use another",
             repo.path
         )
     };
@@ -5443,6 +5468,18 @@ fn prose_title(name: &str, args: &Value) -> Option<String> {
         github::PR_COMMENT | github::ISSUE_COMMENT | github::PR_REPLY => with(
             format!("{name} {}#{}", id("repo"), id("number")),
             first_line("body"),
+        ),
+        issues::ISSUE_COMMENT | issues::ISSUE_CREATE => with(
+            format!("{name} {}#{}", id("project"), id("number")).replace("#?", ""),
+            if name == issues::ISSUE_CREATE {
+                first_line("title")
+            } else {
+                first_line("body")
+            },
+        ),
+        issues::ISSUE_EDIT | issues::ISSUE_CLOSE | issues::ISSUE_REOPEN => with(
+            format!("{name} {}#{}", id("project"), id("number")),
+            first_line("comment").filter(|_| name != issues::ISSUE_EDIT),
         ),
         gitlab::MR_COMMENT | gitlab::MR_REPLY => with(
             format!("{name} {}!{}", id("project"), id("iid")),
@@ -6184,7 +6221,10 @@ mod tests {
     #[tokio::test]
     async fn tools_are_offered_only_to_a_bound_channel() {
         let t = tools(STORE);
-        assert_eq!(t.list("work", "n1").len(), github::definitions().len());
+        assert_eq!(
+            t.list("work", "n1").len(),
+            github::definitions().len() + issues::definitions().len()
+        );
         assert!(t.list("personal", "n1").is_empty());
     }
 

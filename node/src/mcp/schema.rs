@@ -14,7 +14,7 @@ use std::sync::OnceLock;
 use serde::Serialize;
 use serde_json::Value;
 
-use super::{docs, github, gitlab, memory, review, work};
+use super::{docs, github, gitlab, issues, memory, review, work};
 
 /// Arguments that name the issue, project, repository or change a call acts
 /// on, for every tool. Changing one is a different call, which the agent
@@ -70,10 +70,28 @@ pub const FORMAT_KEYWORD: &str = "x-tracon-format";
 /// ([`Presentation::plugin_format`]), shown as Markdown once converted.
 const PRESENTATIONS: &[(&str, &str, &[&str], &[&str])] = &[
     // The node's own Jira tools, gone to the jira-review plugin: their past
-    // calls are shown, their wiki markup as the source it is.
-    ("issue_create", "source", &["description"], &[]),
+    // calls are shown, their wiki markup as the source it is. `issue_create`
+    // and `issue_comment` are the forge issue tools' names now (#1307), so a
+    // past Jira call of either shows its prose as Markdown.
     ("issue_update", "source", &["description"], &[]),
-    ("issue_comment", "source", &["body"], &[]),
+    // Which forge is the call as much as which project and issue; the
+    // operator rewrites what is said.
+    (issues::ISSUE_CREATE, "markdown", &["body"], &["provider"]),
+    // The hash is the version the edit was written against.
+    (
+        issues::ISSUE_EDIT,
+        "markdown",
+        &["body"],
+        &["provider", "hash"],
+    ),
+    (issues::ISSUE_COMMENT, "markdown", &["body"], &["provider"]),
+    (issues::ISSUE_CLOSE, "markdown", &["comment"], &["provider"]),
+    (
+        issues::ISSUE_REOPEN,
+        "markdown",
+        &["comment"],
+        &["provider"],
+    ),
     (github::PR_COMMENT, "markdown", &["body"], &[]),
     (github::ISSUE_COMMENT, "markdown", &["body"], &[]),
     (github::PR_REPLY, "markdown", &["body"], &["thread_id"]),
@@ -285,6 +303,7 @@ fn registry() -> &'static HashMap<String, Value> {
         [
             github::definitions(),
             gitlab::definitions(),
+            issues::definitions(),
             // Edits are checked against the default kinds: no asked
             // document call takes a kind.
             docs::definitions(&crate::config::default_doc_kinds()),
@@ -526,13 +545,23 @@ mod tests {
         }
         // A past call of the node's own Jira tools shows its wiki markup as
         // source: no plugin renders a tool the node no longer has.
+        let update = presentation("issue_update");
+        assert_eq!(update.format, "source");
+        assert_eq!(update.plugin_format, None);
+        assert_eq!(update.prose_fields, ["description"]);
+        assert!(input_schema("issue_update").is_none());
+        // The forge issue tools took `issue_create` and `issue_comment`: their
+        // prose is Markdown, and which forge is locked with which issue.
         let create = presentation("issue_create");
-        assert_eq!(create.format, "source");
-        assert_eq!(create.plugin_format, None);
-        assert_eq!(create.prose_fields, ["description"]);
+        assert_eq!(create.format, "markdown");
+        assert_eq!(create.prose_fields, ["body"]);
+        assert!(create.locked_fields.contains(&"provider".into()));
         assert_eq!(create.item_list.as_deref(), Some("issues"));
-        assert_eq!(presentation("issue_comment").format, "source");
-        assert!(input_schema("issue_create").is_none());
+        assert!(input_schema("issue_create").is_some());
+        assert!(presentation("issue_edit")
+            .locked_fields
+            .contains(&"hash".into()));
+        assert_eq!(presentation("issue_comment").format, "markdown");
         assert_eq!(presentation("mr_comment").plugin_format, None);
         assert_eq!(presentation("mr_comment").format, "markdown");
         let doc = presentation("doc_write");

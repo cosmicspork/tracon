@@ -303,29 +303,13 @@ pub async fn call(
     args: &Value,
     before_mutation: Option<&(dyn Fn() -> Result<(), String> + Send + Sync)>,
 ) -> Result<Value, String> {
-    let env = broker
-        .read()
-        .unwrap()
-        .env_for(CREDENTIAL, &ctx.channel, &ctx.node_id)
-        .map_err(|e| e.to_string())?;
-    let token = env
-        .get("GITLAB_TOKEN")
-        .ok_or("credential glab has no GITLAB_TOKEN")?;
-    let host = env
-        .get("GITLAB_HOST")
-        .map(|h| h.trim_end_matches('/').to_string())
-        .unwrap_or_else(|| "https://gitlab.com".into());
-    let host = if host.starts_with("http://") || host.starts_with("https://") {
-        host
-    } else {
-        format!("https://{host}")
-    };
     let project = args
         .get("project")
         .and_then(Value::as_str)
         .filter(|p| !p.is_empty())
         .ok_or("project is required")?;
-    let project_url = format!("{host}/api/v4/projects/{}", urlencode(project));
+    let (token, project_url) = project_endpoint(broker, ctx, project)?;
+    let token = &token;
     match name {
         MR_DISCUSSIONS => {
             let base = format!("{project_url}/merge_requests/{}", iid(args)?);
@@ -1217,6 +1201,37 @@ async fn get(http: &reqwest::Client, token: &str, url: &str) -> Result<Value, St
 }
 
 /// GitLab wants `group/project` as one path segment.
+/// The channel's GitLab token, and the API address of `project` on the
+/// credential's host.
+pub(crate) fn project_endpoint(
+    broker: &SharedBroker,
+    ctx: &CallContext,
+    project: &str,
+) -> Result<(String, String), String> {
+    let env = broker
+        .read()
+        .unwrap()
+        .env_for(CREDENTIAL, &ctx.channel, &ctx.node_id)
+        .map_err(|e| e.to_string())?;
+    let token = env
+        .get("GITLAB_TOKEN")
+        .ok_or("credential glab has no GITLAB_TOKEN")?
+        .clone();
+    let host = env
+        .get("GITLAB_HOST")
+        .map(|h| h.trim_end_matches('/').to_string())
+        .unwrap_or_else(|| "https://gitlab.com".into());
+    let host = if host.starts_with("http://") || host.starts_with("https://") {
+        host
+    } else {
+        format!("https://{host}")
+    };
+    Ok((
+        token,
+        format!("{host}/api/v4/projects/{}", urlencode(project)),
+    ))
+}
+
 fn urlencode(s: &str) -> String {
     let mut out = String::new();
     for b in s.bytes() {

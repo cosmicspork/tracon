@@ -742,8 +742,19 @@ review threads (file, line, resolved or outdated) and conversation with
 `pr_threads` / `mr_discussions`, finds a branch's open change with `pr_for_branch` /
 `mr_for_branch`, and sees each reviewer's latest verdict in `pr_status`, all
 unattended. Replying to a thread, and resolving it, is `pr_reply` / `mr_reply`,
-which you are asked about like any other comment. So is a comment on a GitHub issue,
-`github_issue_comment`. So is marking a draft
+which you are asked about like any other comment. Issues on either forge are
+read with `issue_read` (title, body, state, labels, assignees, comments, and a `hash`
+of the title and body) and `issue_list` (by state, labels and text, a page at a time),
+unattended. Opening one (`issue_create`), changing its title, body, labels or
+assignees (`issue_edit`), closing or reopening it (`issue_close` / `issue_reopen`,
+each with an optional comment) and commenting on it (`issue_comment`) are each
+asked. They take `provider` and `project` as `submit_review` does, defaulting to the
+session's repository, and reach only projects the channel's forge credential
+reaches: any other is refused before you are asked. `issue_edit` carries the `hash`
+it was written against and is refused, with nothing sent, once the issue has
+changed. A write that half landed (an issue opened, then its labels refused) says
+so, with the issue's address. `github_issue_comment` is an alias of
+`issue_comment` for this release only. So is marking a draft
 ready for review, or turning it back into a draft with `ready: false` (`pr_ready` /
 `mr_ready`): one already in that state is left alone, and a closed or merged one is refused. CI reads the same on either
 forge: a run's jobs and the step that failed (`run_status` with `run_id` /
