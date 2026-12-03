@@ -468,6 +468,18 @@ pub async fn share_with_hub(
         let mut b: Value = serde_json::from_str(&h.bindings_json).unwrap_or(json!({}));
         b["processing"] = json!("hub");
         h.bindings_json = b.to_string();
+        // A channel whose settings the operator key signs takes the change
+        // as a new record, which goes to the members beside the channel's
+        // next snapshot; a handoff's bindings no longer reach them.
+        if crate::channel_settings::governed(store, &h.name) {
+            crate::channel_settings::set_shared(store, &h.name, &b).map_err(|error| {
+                EnrollError::Local(format!(
+                    "channel {}'s settings are signed by the operator key: {error}",
+                    h.name
+                ))
+            })?;
+            continue;
+        }
         // Recorded locally too, so this node knows not to batch it.
         if let Ok(Some(row)) = store.channel_get(&h.name) {
             let _ = store.channel_put(&h.name, &row.keyring, &h.bindings_json);
@@ -802,10 +814,15 @@ fn store_handoff(store: &Store, self_id: &str, h: &ChannelHandoff) -> bool {
         },
         None => h.keyring.clone(),
     };
-    let bindings = merged_bindings(
-        existing.as_ref().map(|row| row.bindings_json.as_str()),
-        &h.bindings_json,
-    );
+    // A channel whose shared bindings are a signed record keeps them: only
+    // a newer record changes them (`crate::channel_settings`).
+    let bindings = match (&existing, crate::channel_settings::governed(store, &h.name)) {
+        (Some(row), true) => row.bindings_json.clone(),
+        _ => merged_bindings(
+            existing.as_ref().map(|row| row.bindings_json.as_str()),
+            &h.bindings_json,
+        ),
+    };
     if store
         .channel_put(&h.name, &ring.to_bytes(), &bindings)
         .is_ok()

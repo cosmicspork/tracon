@@ -444,6 +444,14 @@ pub enum Payload {
     RepoEdits {
         edits: Vec<crate::repo_record::RepoEdit>,
     },
+    /// The channel's settings, each signed by the operator key: sent as each
+    /// is signed and again beside each snapshot, so a node that joined or
+    /// fell behind learns them. Any member may pass them along; each
+    /// receiver keeps one only if its own pinned key signed it and it is
+    /// newer than the one it holds. An older receiver drops this kind.
+    SettingRecords {
+        records: Vec<crate::setting_record::SettingRecord>,
+    },
 }
 
 /// A node's aggregate state for one channel, for an opted-in hub replica.

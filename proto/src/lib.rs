@@ -39,6 +39,7 @@ pub mod moved;
 pub mod names;
 pub mod relay;
 pub mod repo_record;
+pub mod setting_record;
 
 /// Length-prefixed bytes: u32 big-endian length then the bytes. Shared by every
 /// canonical encoding in this crate.

@@ -2222,6 +2222,21 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (node, repo)
     );
     "#,
+    // 113: settings owned by a channel, each signed by the operator key
+    // (`crate::channel_settings`): the newest per channel and setting, a
+    // removal kept as one so it travels too.
+    r#"
+    CREATE TABLE setting_record (
+        channel     TEXT NOT NULL,
+        key         TEXT NOT NULL,
+        issued_ms   INTEGER NOT NULL,
+        value_json  TEXT,
+        sig_hex     TEXT NOT NULL,
+        received_ms INTEGER NOT NULL,
+        from_node   TEXT NOT NULL,
+        PRIMARY KEY (channel, key)
+    );
+    "#,
 ];
 
 /// Migrations that SQL alone cannot express, run right after the numbered

@@ -1942,6 +1942,113 @@ async fn a_change_without_the_key_is_confirmed_or_declined_where_the_key_is() {
     );
 }
 
+/// Where the operator key is pinned, a channel's shared bindings are its
+/// signed record: the node that holds the key signs the ones it holds, a
+/// change follows as a newer record and reaches the other members with
+/// their own bindings kept, a key handoff no longer changes them, and a
+/// record the pinned key did not sign is refused.
+#[tokio::test]
+async fn a_channels_bindings_are_its_signed_record_and_a_handoff_no_longer_changes_them() {
+    use tracon::policy::bundle;
+    state::isolate();
+    let (a, b) = pair().await;
+    let (signing, _) = bundle::generate_key();
+    bundle::write_key(&signing).unwrap();
+    b.client.refresh_members().await.unwrap();
+    let bindings = |node: &Node| -> serde_json::Value {
+        serde_json::from_str(
+            &node
+                .store
+                .channel_get("personal")
+                .unwrap()
+                .unwrap()
+                .bindings_json,
+        )
+        .unwrap()
+    };
+    let put = |node: &Node, value: serde_json::Value| {
+        let row = node.store.channel_get("personal").unwrap().unwrap();
+        node.store
+            .channel_put("personal", &row.keyring, &value.to_string())
+            .unwrap();
+    };
+    put(&a, serde_json::json!({ "budget_usd": 3 }));
+    put(&b, serde_json::json!({ "budget_usd": 3, "notify": true }));
+
+    // A holds the key: its bindings become the channel's record.
+    a.client.repo_tick_at(now_ms());
+    assert!(tracon::channel_settings::governed(&a.store, "personal"));
+    a.client.drain_once().await.unwrap();
+    b.client.pull_once().await.unwrap();
+    assert!(tracon::channel_settings::governed(&b.store, "personal"));
+
+    // A change where the key is reaches B, which keeps its own.
+    let record = tracon::channel_settings::set_shared(
+        &a.store,
+        "personal",
+        &serde_json::json!({ "budget_usd": 7, "notify": false }),
+    )
+    .unwrap();
+    assert_eq!(bindings(&a)["budget_usd"], 7);
+    assert!(
+        bindings(&a).get("notify").is_none(),
+        "A's own is not the channel's"
+    );
+    a.client.config().recorded.send_settings(vec![record]);
+    assert_eq!(a.client.send_settings(), 1);
+    a.client.drain_once().await.unwrap();
+    b.client.pull_once().await.unwrap();
+    assert_eq!(
+        bindings(&b),
+        serde_json::json!({ "budget_usd": 7, "notify": true })
+    );
+
+    // A key handoff's bindings no longer change a channel with a record.
+    let keyring = proto::keyring::Keyring::from_bytes(
+        &b.store.channel_get("personal").unwrap().unwrap().keyring,
+    )
+    .unwrap();
+    let outcome = tracon::mesh::enroll::apply_peer_key_handoff(
+        &b.store,
+        &b.id.node_id(),
+        &a.id.node_id(),
+        &[proto::frame::ChannelHandoff {
+            name: "personal".into(),
+            keyring,
+            bindings_json: serde_json::json!({ "budget_usd": 1000 }).to_string(),
+        }],
+    );
+    assert_eq!(outcome.applied, vec!["personal".to_string()]);
+    assert_eq!(bindings(&b)["budget_usd"], 7);
+
+    // A record the pinned key did not sign is refused.
+    let (other, _) = bundle::generate_key();
+    let value = r#"{"budget_usd":1000}"#;
+    let issued_ms = now_ms() + 60_000;
+    let message = proto::setting_record::message("personal", "bindings", issued_ms, Some(value));
+    let forged = proto::setting_record::SettingRecord {
+        channel: "personal".into(),
+        key: "bindings".into(),
+        issued_ms,
+        value: Some(value.into()),
+        sig_hex: hex::encode(ed25519_dalek::Signer::sign(&other, message.as_bytes()).to_bytes()),
+    };
+    a.client
+        .enqueue(
+            "personal",
+            None,
+            &Payload::SettingRecords {
+                records: vec![forged],
+            },
+        )
+        .unwrap();
+    a.client.drain_once().await.unwrap();
+    b.client.pull_once().await.unwrap();
+    assert_eq!(bindings(&b)["budget_usd"], 7);
+    let refusal = b.client.snapshot().last_refusal.unwrap_or_default();
+    assert!(refusal.contains("did not sign it"), "{refusal}");
+}
+
 /// How a node's builds of a channel's repository stand reaches the other
 /// nodes of the channel, each kept as the sender's; one about a repository
 /// another channel owns is dropped.

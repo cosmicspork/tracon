@@ -2110,7 +2110,11 @@ Invariants on top of the wire:
   key from anyone else would add an epoch the receiver then seals the channel's
   frames under. It carries the channel's shared bindings; the ones a node keeps
   for itself (`external_stopped`, `external_paused`, `notify`) are never taken
-  from it. While enrolling, a node has no records yet, so it takes its first
+  from it. Where the operator key is pinned, the shared bindings are instead a
+  record signed by that key (`proto::setting_record`, `channel_settings`),
+  carried on the channel (`SettingRecords`) and ordered by when the key signed
+  it, so two edits never resolve by arrival; a handoff for a channel with a
+  record carries its keyring alone. While enrolling, a node has no records yet, so it takes its first
   handoff from the inviter alone: filling the slot returns the id of the node
   that opened it, `tracon enroll` prints that node's fingerprint for the operator
   to compare with the one the inviter printed, and a direct frame from any other
