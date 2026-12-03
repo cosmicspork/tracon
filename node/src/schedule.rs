@@ -352,7 +352,7 @@ fn going(state: &str) -> bool {
 pub async fn tick(manager: &Manager) {
     let store = manager.store().clone();
     let now = now_ms();
-    settle(manager);
+    let mut changed = settle(manager);
     // A run written before a stop and never answered: asked for again with
     // the same request id, which cannot make a second session.
     for run in store.open_schedule_runs().unwrap_or_default() {
@@ -380,8 +380,7 @@ pub async fn tick(manager: &Manager) {
         let Some(due) = row.next_due_ms else { continue };
         let rule: Option<Rule> = serde_json::from_value(row.rule.clone()).ok();
         // The next instant after now, not after the one missed: a node that
-        // was down fires once on start.
-        // A one-off fires once.
+        // was down fires once on start. A one-off fires once.
         let next = match &rule {
             Some(Rule::Once { .. }) | None => None,
             Some(r) => r.next_after(now.max(due)),
@@ -410,7 +409,7 @@ pub async fn tick(manager: &Manager) {
             }
         }
         match store.fire_schedule(&run, due, next) {
-            Ok(true) => {}
+            Ok(true) => changed = true,
             _ => continue,
         }
         if run.outcome == STARTING && take(&run.id) {
@@ -419,6 +418,15 @@ pub async fn tick(manager: &Manager) {
             after_settled(manager, &row.id);
         }
     }
+    if changed {
+        announce(manager);
+    }
+}
+
+/// Tell the interface, and the members of each channel, that this node's
+/// schedules changed.
+pub fn announce(manager: &Manager) {
+    manager.bus().publish(crate::stream::Frame::Schedules);
 }
 
 /// Run a schedule now, by hand: its rule is not moved, and the last run's
@@ -461,8 +469,8 @@ fn last_going(store: &crate::store::Store, schedule_id: &str) -> Option<String> 
     going(&session.state).then(|| crate::names::session(id))
 }
 
-/// Mark the runs whose sessions ended as succeeded or failed.
-fn settle(manager: &Manager) {
+/// Mark the runs whose sessions ended as succeeded or failed. Whether any did.
+fn settle(manager: &Manager) -> bool {
     let store = manager.store();
     let mut touched = HashSet::new();
     for run in store.open_schedule_runs().unwrap_or_default() {
@@ -495,9 +503,10 @@ fn settle(manager: &Manager) {
         let _ = store.settle_schedule_run(&run.id, outcome, None, None, detail.as_deref());
         touched.insert(run.schedule_id.clone());
     }
-    for id in touched {
-        after_settled(manager, &id);
+    for id in &touched {
+        after_settled(manager, id);
     }
+    !touched.is_empty()
 }
 
 /// After a run settles: a one-off whose run is over is removed, and a
@@ -563,6 +572,7 @@ fn spawn_start(manager: Manager, row: ScheduleRow, run: ScheduleRun) {
         }
         release(&run.id);
         after_settled(&manager, &row.id);
+        announce(&manager);
     });
 }
 

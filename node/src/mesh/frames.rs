@@ -100,6 +100,7 @@ pub fn to_payloads(frame: &Frame, store: &Store, self_id: &str) -> Vec<(String, 
         // (`MeshClient::send_review_events`): the interface's frame lists the
         // whole queue every time anything is published, read or not.
         Frame::Reviews { .. } => Vec::new(),
+        Frame::Schedules => schedules(store, self_id),
         Frame::Node(v) => vec![(MESH_CHANNEL.to_string(), Payload::Node(v.clone()))],
         // Only this site's own changes leave here: a mirrored change that won
         // locally is republished untapped, and even if it were not, a change
@@ -215,6 +216,32 @@ pub fn snapshots(store: &Store, self_id: &str) -> Vec<(String, Payload)> {
         ));
     }
     out
+}
+
+/// This node's schedules on each of its channels, each with its last runs,
+/// possibly none: an empty list is how a peer learns the last was removed.
+pub fn schedules(store: &Store, self_id: &str) -> Vec<(String, Payload)> {
+    let mine: Vec<_> = store
+        .list_schedules()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|s| s.node_id == self_id)
+        .collect();
+    store
+        .node_channels_keyed(self_id)
+        .unwrap_or_default()
+        .into_iter()
+        // `@mesh` and the like carry no schedules.
+        .filter(|c| !c.starts_with('@'))
+        .map(|c| {
+            let listed = mine
+                .iter()
+                .filter(|s| s.channel == c)
+                .map(|s| crate::schedule::view(store, s))
+                .collect();
+            (c, Payload::Schedules { schedules: listed })
+        })
+        .collect()
 }
 
 /// Summaries are opt-in twice: the channel binding records that its key was

@@ -3205,3 +3205,117 @@ async fn a_peers_review_threads_are_kept_by_the_node_that_holds_it() {
     .await;
     assert_eq!(st, StatusCode::GATEWAY_TIMEOUT);
 }
+
+/// A schedule is kept on the node that runs it: made on B from A's API,
+/// listed back to A as B reports it, and changed from A by B under its own
+/// checks. A channel A is not a member of is not A's to schedule on.
+#[tokio::test]
+async fn a_schedule_is_kept_on_b_and_changed_from_a() {
+    state::isolate();
+    let (a, b) = pair_with(&["b-only"], None).await;
+    let bi = b.id.node_id();
+
+    let (st, made) = call(
+        &a.app,
+        "POST",
+        "/api/schedules",
+        Some(json!({
+            "channel": "personal",
+            "node_id": bi,
+            "start": { "prompt": "Audit dependencies", "repo_path": "forge.invalid/o/r" },
+            "rule": { "kind": "every", "unit": "weekday", "at": "07:30", "tz": "UTC" },
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED, "{made}");
+    let id = made["id"].as_str().unwrap().to_string();
+    assert_eq!(made["node_id"], bi);
+    let kept = b.store.get_schedule(&id).unwrap().expect("kept on B");
+    assert_eq!(kept.node_id, bi);
+    assert!(a.store.get_schedule(&id).unwrap().is_none(), "not on A");
+
+    wait_for("A to be told B's schedules", || {
+        a.store.peer_schedules(&a.id.node_id()).is_ok_and(|p| {
+            p.iter()
+                .any(|p| p.schedules.iter().any(|s| s["id"] == id.as_str()))
+        })
+    })
+    .await;
+    let (_, listed) = call(&a.app, "GET", "/api/schedules", None).await;
+    let shown = listed["schedules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == id.as_str())
+        .cloned()
+        .expect("A lists B's schedule");
+    assert_eq!(shown["here"], false);
+    assert_eq!(shown["node_name"], "beta");
+    assert!(shown["unreachable"].is_null(), "{shown}");
+    assert!(shown["reported_ms"].as_i64().is_some());
+
+    let (st, paused) = call(&a.app, "POST", &format!("/api/schedules/{id}/pause"), None).await;
+    assert_eq!(st, StatusCode::OK, "{paused}");
+    assert!(b
+        .store
+        .get_schedule(&id)
+        .unwrap()
+        .unwrap()
+        .paused_ms
+        .is_some());
+    wait_for("A to hear it paused", || {
+        a.store.peer_schedules(&a.id.node_id()).is_ok_and(|p| {
+            p.iter()
+                .flat_map(|p| p.schedules.iter())
+                .any(|s| s["id"] == id.as_str() && s["paused"].is_object())
+        })
+    })
+    .await;
+
+    // B refuses what it would refuse from its own operator, in its words.
+    let (st, refused) = call(
+        &a.app,
+        "PATCH",
+        &format!("/api/schedules/{id}"),
+        Some(json!({ "rule": { "kind": "every", "unit": "day", "at": "25:00", "tz": "UTC" } })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+    let words = refused["error"]["message"].as_str().unwrap();
+    assert!(
+        words.starts_with("beta: ") && words.contains("not a time of day"),
+        "{words}"
+    );
+
+    // A channel only B is on: A cannot keep a schedule there.
+    let (st, refused) = call(
+        &a.app,
+        "POST",
+        "/api/schedules",
+        Some(json!({
+            "channel": "b-only",
+            "node_id": bi,
+            "start": { "prompt": "x", "repo_path": "forge.invalid/o/r" },
+            "rule": { "kind": "every", "unit": "day", "at": "07:30", "tz": "UTC" },
+        })),
+    )
+    .await;
+    assert_ne!(st, StatusCode::CREATED, "{refused}");
+    assert!(
+        refused["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("belong to the schedule's channel"),
+        "{refused}"
+    );
+
+    let (st, _) = call(&a.app, "DELETE", &format!("/api/schedules/{id}"), None).await;
+    assert_eq!(st, StatusCode::NO_CONTENT);
+    assert!(b.store.get_schedule(&id).unwrap().is_none());
+    wait_for("A to hear it removed", || {
+        a.store
+            .peer_schedules(&a.id.node_id())
+            .is_ok_and(|p| p.iter().all(|p| p.schedules.is_empty()))
+    })
+    .await;
+}

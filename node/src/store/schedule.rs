@@ -282,6 +282,59 @@ impl Store {
     }
 }
 
+/// A peer's schedules on one channel, as it last reported them.
+#[derive(Debug, Clone, Serialize)]
+pub struct PeerSchedules {
+    pub node_id: String,
+    pub channel: String,
+    pub schedules: Vec<serde_json::Value>,
+    pub reported_ms: i64,
+}
+
+impl Store {
+    /// Keep `node_id`'s schedules on `channel` as it reports them now.
+    pub fn put_peer_schedules(
+        &self,
+        node_id: &str,
+        channel: &str,
+        schedules: &[serde_json::Value],
+    ) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO peer_schedule (node_id, channel, schedules_json, reported_ms)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(node_id, channel) DO UPDATE SET
+                schedules_json = excluded.schedules_json, reported_ms = excluded.reported_ms",
+            params![
+                node_id,
+                channel,
+                serde_json::to_string(schedules)?,
+                now_ms()
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Every peer's schedules as last reported, but this node's own.
+    pub fn peer_schedules(&self, self_id: &str) -> Result<Vec<PeerSchedules>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT node_id, channel, schedules_json, reported_ms FROM peer_schedule
+              WHERE node_id != ?1 ORDER BY node_id, channel",
+        )?;
+        let rows = stmt.query_map(params![self_id], |r| {
+            let json: String = r.get(2)?;
+            Ok(PeerSchedules {
+                node_id: r.get(0)?,
+                channel: r.get(1)?,
+                schedules: serde_json::from_str(&json).unwrap_or_default(),
+                reported_ms: r.get(3)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+}
+
 fn insert_run(conn: &rusqlite::Connection, run: &ScheduleRun) -> Result<()> {
     conn.execute(
         "INSERT INTO schedule_run (id, schedule_id, due_ms, fired_ms, manual, session_id,

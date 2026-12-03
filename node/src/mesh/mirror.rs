@@ -174,6 +174,23 @@ impl Mirror {
                 }
                 r
             }
+            Payload::Schedules { schedules } => {
+                // Only the sender's own, on the channel it said them on.
+                if schedules
+                    .iter()
+                    .any(|v| v["node_id"] != sender || v["channel"] != channel)
+                {
+                    return Applied::Impersonation;
+                }
+                let _ = self.store.ensure_peer_node(sender);
+                match self.store.put_peer_schedules(sender, channel, &schedules) {
+                    Ok(()) => {
+                        self.bus.publish_untapped(Frame::Schedules);
+                        Applied::Stored
+                    }
+                    Err(_) => Applied::Malformed,
+                }
+            }
             Payload::Questions { waiting } => {
                 let r = self.apply_questions(sender, channel, &waiting);
                 if r == Applied::Stored {
