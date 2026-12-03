@@ -7,7 +7,17 @@ import { modelLabel, phaseDefaults } from './bindings'
 import { formatTokens } from './format'
 import type { CeilingInfo, ChannelBindings, ModelOption } from './types'
 
-export type SegmentKey = 'channel' | 'runner' | 'runtime' | 'model' | 'mode' | 'repo' | 'branch' | 'usage' | 'budget'
+export type SegmentKey =
+  | 'channel'
+  | 'runner'
+  | 'runtime'
+  | 'model'
+  | 'mode'
+  | 'repo'
+  | 'branch'
+  | 'when'
+  | 'usage'
+  | 'budget'
 
 /** Each segment's label, shown above it on hover or focus and in its aria-label. */
 export const SEGMENT_LABEL: Record<SegmentKey, string> = {
@@ -18,6 +28,7 @@ export const SEGMENT_LABEL: Record<SegmentKey, string> = {
   mode: 'mode',
   repo: 'repository',
   branch: 'branch',
+  when: 'when',
   usage: 'today',
   budget: 'budget',
 }

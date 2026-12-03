@@ -13,6 +13,8 @@
   <svg viewBox="0 0 24 24"><path d="M5 7h3M5 12h3M5 17h3" /><path d="M11 7h8M11 12h8M11 17h5" /></svg>
 {:else if entry.builtin === 'sessions'}
   <svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2" /><path d="M8 10l3 2-3 2M13 14h3" /></svg>
+{:else if entry.builtin === 'schedules'}
+  <svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="7" /><path d="M12 9v4l3 2M9 3h6" /></svg>
 {:else if entry.builtin === 'docs'}
   <svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z" /><path d="M9 11h7M9 15h7M9 7h3" /></svg>
 {:else if entry.builtin === 'memories'}

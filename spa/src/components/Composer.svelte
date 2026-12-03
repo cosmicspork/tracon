@@ -42,6 +42,7 @@
   import { router } from '../lib/router.svelte'
   import { defaultRuntime, isRemote, offeredRuntimes, runsOnLabel, runtimeChoiceText, runtimeVisible, tierName } from '../lib/runtimes'
   import { store } from '../lib/store.svelte'
+  import { defaultWhen, ruleOf, whenLabel, type WhenForm } from '../lib/schedules'
   import type { ManagedRepo, NodeInfo, PreparationPreview as Preparation, RepoReadiness, WorkView } from '../lib/types'
 
   let {
@@ -76,6 +77,9 @@
   let nodeId = $state<string | null>(null)
   // The runtime the start names (`execute_on`); empty lets the node's placement rules decide.
   let runtime = $state('')
+  // When it starts: now, or kept as a schedule on the node that runs it.
+  let when = $state<WhenForm>(defaultWhen())
+  const scheduling = $derived(when.mode !== 'now')
   let busy = $state(false)
   let error = $state<string | null>(null)
   let savedItem = $state<string | null>(null)
@@ -363,6 +367,18 @@
         changed: branch.trim() !== '' || (base.trim() !== '' && base.trim() !== baseBranches?.default),
       },
     )
+    // A task already on the board starts now; a plain prompt can be kept
+    // to start later or on a repeat.
+    if (!item && !workspaceId) {
+      out.push({
+        key: 'when',
+        label: SEGMENT_LABEL.when,
+        icon: ICON.duration,
+        value: whenLabel(when),
+        changed: scheduling,
+        bad: scheduling && typeof ruleOf(when) === 'string',
+      })
+    }
     return out
   })
   const right = $derived.by<Segment[]>(() => {
@@ -473,6 +489,31 @@
     savedItem = null
     openKey = null
     try {
+      if (scheduling && !item) {
+        const rule = ruleOf(when)
+        if (typeof rule === 'string') throw new Error(rule)
+        await api.createSchedule({
+          channel,
+          start: {
+            prompt: prompt.trim(),
+            repo_path: repo.trim(),
+            ...(branch.trim() ? { branch: branch.trim() } : {}),
+            ...(base.trim() ? { base: base.trim() } : {}),
+            ...(model ? { model } : {}),
+            ...(harness ? { harness } : {}),
+            phase: structured ? 'plan' : 'execute',
+            ...(budget === '' ? {} : { budget_tokens: Number(budget) }),
+            ...(runtime ? { execute_on: runtime } : {}),
+          },
+          rule,
+          overlap: when.overlap,
+          ...(selectedNode && !selectedNode.is_self ? { node_id: selectedNode.id } : {}),
+        })
+        rememberChannel(channel)
+        await store.refreshSchedules()
+        router.go('/schedules')
+        return
+      }
       const common = {
         channel,
         repo_path: workspaceId ? '' : repo.trim(),
@@ -536,7 +577,9 @@
               ? 'Cannot run here'
               : prepBlocked
                 ? 'Cannot prepare'
-                : item
+                : scheduling && !item
+                  ? 'Save schedule'
+                  : item
                   ? `Start ${phase}`
                   : structured
                     ? 'Plan it'
@@ -880,6 +923,58 @@
             </div>
           </div>
           <div class="ft">A branch the forge already has is continued as it is.</div>
+        {:else if openKey === 'when'}
+          <div class="hd">When it starts</div>
+          <div class="segmented when-mode" role="radiogroup" aria-label="When it starts">
+            {#each [['now', 'Now'], ['once', 'Once, later'], ['repeat', 'On a repeat']] as [m, label] (m)}
+              <button
+                type="button"
+                role="radio"
+                aria-checked={when.mode === m}
+                class:on={when.mode === m}
+                onclick={() => (when.mode = m as WhenForm['mode'])}>{label}</button
+              >
+            {/each}
+          </div>
+          {#if when.mode === 'once'}
+            <label class="wf"><span>At</span><input type="datetime-local" bind:value={when.once} /></label>
+          {:else if when.mode === 'repeat'}
+            <div class="wgrid">
+              <label class="wf"
+                ><span>Every</span><select bind:value={when.unit}
+                  ><option value="day">day</option><option value="weekday">weekday</option><option value="week"
+                    >week</option
+                  ><option value="hour">hour</option></select
+                ></label
+              >
+              {#if when.unit === 'week'}
+                <label class="wf"
+                  ><span>On</span><select bind:value={when.on}>
+                    {#each ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as d (d)}<option value={d}>{d}</option>{/each}
+                  </select></label
+                >
+              {/if}
+              <label class="wf"
+                ><span>{when.unit === 'hour' ? 'Minute past' : 'At'}</span><input
+                  bind:value={when.at}
+                  spellcheck="false"
+                /></label
+              >
+              <label class="wf"><span>Time zone</span><input bind:value={when.tz} spellcheck="false" /></label>
+            </div>
+          {/if}
+          {#if when.mode !== 'now'}
+            <label class="wf"
+              ><span>If the last run is still going</span><select bind:value={when.overlap}
+                ><option value="skip">skip this one</option><option value="start">start anyway</option></select
+              ></label
+            >
+            {#if typeof ruleOf(when) === 'string'}<p class="note crit">{ruleOf(when)}</p>{/if}
+            <div class="ft">
+              The schedule is kept on {selectedNode?.name ?? 'the node'}, the node that will run it, whether or not this
+              browser is open. Each run is a new session on a new branch.
+            </div>
+          {/if}
         {:else if openKey === 'budget'}
           <div class="hd">Token budget</div>
           <div class="chips">
@@ -1264,6 +1359,31 @@
     gap: 8px 10px;
     align-items: center;
     flex-wrap: wrap;
+  }
+  .when-mode {
+    margin: 2px 8px 8px;
+  }
+  .wgrid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0 8px;
+  }
+  .wf {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding: 4px 8px;
+    font: 12px var(--sans);
+    color: var(--ink2);
+  }
+  .wf input,
+  .wf select {
+    font: 12px var(--mono);
+    background: var(--bg);
+    color: var(--ink);
+    border: 0;
+    border-radius: 6px;
+    padding: 6px 8px;
   }
   .ft .full {
     flex-basis: 100%;

@@ -5,6 +5,7 @@
   import DocPreview from './routes/DocPreview.svelte'
   import Docs from './routes/Docs.svelte'
   import Memories from './routes/Memories.svelte'
+  import Schedules from './routes/Schedules.svelte'
   import Plugin from './routes/Plugin.svelte'
   import Plugins from './routes/Plugins.svelte'
   import Metrics from './routes/Metrics.svelte'
@@ -106,6 +107,7 @@
       issues: store.issues,
       promotions: store.queue.promotions,
       offers: store.offers,
+      schedules: store.schedules,
       nodes: store.nodes,
       mesh: store.mesh,
       now: clock.now,
@@ -259,6 +261,8 @@
       <Docs />
     {:else if screen.name === 'memories'}
       <Memories />
+    {:else if screen.name === 'schedules'}
+      <Schedules />
     {:else if screen.name === 'plugins'}
       <Plugins />
     {:else if screen.name === 'plugin'}

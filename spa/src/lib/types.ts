@@ -1976,6 +1976,7 @@ export type Frame =
   | ({ type: 'restart' } & RestartStatus)
   | ({ type: 'publication' } & PublicationProgress)
   | { type: 'review_detail'; review_id: string }
+  | { type: 'schedules' }
 
 export const TERMINAL_STATES: SessionState[] = ['closed', 'killed_budget', 'failed']
 
@@ -2854,4 +2855,84 @@ export interface Continuation {
    *  candidate an acceptance would judge, for a task set to need one; absent
    *  from older nodes. */
   actions: { continue_from: string | null; abandon: boolean; close: boolean; accept?: string | null }
+}
+
+/** When a schedule fires: once, or every unit at a time of day in a zone. */
+export type ScheduleRule =
+  | { kind: 'once'; at_ms: number }
+  | {
+      kind: 'every'
+      unit: 'hour' | 'day' | 'weekday' | 'week'
+      /** `HH:MM`; for an hour, the minute past it (`MM`). */
+      at: string
+      tz: string
+      /** A week's day. */
+      on?: 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun'
+    }
+
+/** What each run of a schedule starts. */
+export interface ScheduleStart {
+  prompt: string
+  repo_path: string
+  branch?: string
+  base?: string
+  model?: string
+  harness?: string
+  phase?: 'plan' | 'execute'
+  budget_tokens?: number
+  execute_on?: string
+}
+
+/** One firing of a schedule. */
+export interface ScheduleRun {
+  id: string
+  schedule_id: string
+  due_ms: number
+  fired_ms: number
+  manual: boolean
+  session_id: string | null
+  work_item_id: string | null
+  outcome: 'starting' | 'started' | 'skipped' | 'failed' | 'succeeded'
+  detail: string | null
+  ended_ms: number | null
+}
+
+/** A schedule, kept on the node that runs it (`/api/schedules`). */
+export interface Schedule {
+  id: string
+  node_id: string
+  /** The node's name, as the listing names it. */
+  node_name?: string
+  channel: string
+  name: string
+  start: ScheduleStart
+  rule: ScheduleRule
+  /** The rule in words: "every weekday at 09:00 (UTC)". */
+  describe: string | null
+  overlap: 'skip' | 'start'
+  pause_after: number | null
+  paused: { at_ms: number; reason: string | null } | null
+  next_due_ms: number | null
+  failures_in_a_row: number
+  created_ms: number
+  updated_ms: number
+  /** Its last runs, latest first. */
+  runs: ScheduleRun[]
+  /** Kept on this node. False: a peer's, as it last reported it. */
+  here?: boolean
+  /** A peer's: when it last reported its schedules. */
+  reported_ms?: number
+  /** A peer's that cannot be reached now: why it cannot be changed. */
+  unreachable?: string | null
+}
+
+/** What `POST /api/schedules` takes. */
+export interface NewSchedule {
+  channel: string
+  name?: string
+  start: ScheduleStart
+  rule: ScheduleRule
+  overlap?: 'skip' | 'start'
+  pause_after?: number
+  node_id?: string
 }
