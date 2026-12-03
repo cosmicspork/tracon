@@ -113,7 +113,7 @@ Booleans are integers, 0 or 1.
 
 | Kind | What | Tables |
 |---|---|---|
-| `session` | sessions and what they spent, the launch manifests they started with, channels, nodes, record names | `session`, `turn_usage`, `model_usage`, `harness_request_usage`, `sandbox_usage`, `provider_limit_snapshot`, `exhaustion`, `operator_notification`, `launch_manifest`, `manifest_item`, `channel`, `node`, `node_channel`, `entity_name` |
+| `session` | sessions and what they spent, the launch manifests they started with, channels, nodes, record names, schedules and their runs | `session`, `turn_usage`, `model_usage`, `harness_request_usage`, `sandbox_usage`, `provider_limit_snapshot`, `exhaustion`, `operator_notification`, `launch_manifest`, `manifest_item`, `channel`, `node`, `node_channel`, `entity_name`, `schedule`, `schedule_run` |
 | `event` | session logs: every transcript event, the node's and external harnesses' | `event`, `external_event` |
 | `work_item` | the ledger | `work_item`, `project`, `pipeline_follow` |
 | `decision` | what was asked and answered: approvals, permission requests, questions, review decisions, authority grants and actions, recipe offers | `approval`, `permission_request`, `operator_question`, `review_decision`, `authority_grant`, `authority_action`, `repo_recipe_offer` |

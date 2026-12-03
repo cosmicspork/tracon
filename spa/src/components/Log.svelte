@@ -271,6 +271,8 @@
         return { tone: 'wait', text: policyLine(e) }
       case 'worktree':
         return { tone: 'sys', text: worktreeLine(p) }
+      case 'scheduled_start':
+        return { tone: 'sys', text: `started by the schedule ${p.name}${p.manual ? ', run by hand' : p.rule ? ` · ${p.rule}` : ''}` }
       case 'session_started':
         return { tone: 'sys', text: `harness started · ${p.model}${p.phase ? ` · ${p.phase}` : ''}${sessionImage(p)}` }
       case 'orientation':
@@ -456,7 +458,15 @@
   {@const placements = list.filter((e) => e.kind === 'placement')}
   {@const orientation = list.find((e) => e.kind === 'orientation')}
   {@const started = list.find((e) => e.kind === 'session_started')}
+  {@const scheduled = list.find((e) => e.kind === 'scheduled_start')}
   {@const first = list[0]}
+  {#if scheduled}
+    <div class="r gutter">
+      <span class="t">{at(scheduled.at_ms)}</span><span class="i">{ICON.duration}</span><span class="c"
+        >{eventLine(scheduled)?.text}</span
+      ><span class="m"></span>
+    </div>
+  {/if}
   {#if worktree || prepared || placements.length}
     {@const failed = Boolean(prepared?.payload.detail)}
     {@const notes = worktree ? worktreeNotes(worktree.payload) : []}

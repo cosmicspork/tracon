@@ -2033,6 +2033,42 @@ const MIGRATIONS: &[&str] = &[
         catalogue    TEXT NOT NULL
     );
     "#,
+    // 100: schedules, session starts kept on the node that runs them
+    // (`store::schedule`): what to start, the rule, what to do when the last
+    // run is still going, the pause after failures, and when it fires next.
+    // A run per firing, naming the session it started.
+    r#"
+    CREATE TABLE schedule (
+        id             TEXT PRIMARY KEY,
+        node_id        TEXT NOT NULL,
+        channel        TEXT NOT NULL,
+        name           TEXT NOT NULL,
+        start_json     TEXT NOT NULL,
+        rule_json      TEXT NOT NULL,
+        overlap        TEXT NOT NULL DEFAULT 'skip',
+        pause_after    INTEGER,
+        paused_ms      INTEGER,
+        paused_reason  TEXT,
+        next_due_ms    INTEGER,
+        created_ms     INTEGER NOT NULL,
+        updated_ms     INTEGER NOT NULL
+    );
+    CREATE INDEX schedule_due ON schedule(node_id, next_due_ms);
+    CREATE TABLE schedule_run (
+        id            TEXT PRIMARY KEY,
+        schedule_id   TEXT NOT NULL,
+        due_ms        INTEGER NOT NULL,
+        fired_ms      INTEGER NOT NULL,
+        manual        INTEGER NOT NULL DEFAULT 0,
+        session_id    TEXT,
+        work_item_id  TEXT,
+        outcome       TEXT NOT NULL,
+        detail        TEXT,
+        ended_ms      INTEGER
+    );
+    CREATE INDEX schedule_run_schedule ON schedule_run(schedule_id, fired_ms);
+    CREATE INDEX schedule_run_session ON schedule_run(session_id);
+    "#,
 ];
 
 /// Migrations that SQL alone cannot express, run right after the numbered

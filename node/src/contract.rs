@@ -63,6 +63,8 @@ pub const KINDS: &[(&str, &[&str])] = &[
             "node",
             "node_channel",
             "entity_name",
+            "schedule",
+            "schedule_run",
         ],
     ),
     ("event", &["event", "external_event"]),

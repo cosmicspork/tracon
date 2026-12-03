@@ -53,6 +53,7 @@ pub mod restart;
 pub mod review;
 pub mod runner;
 pub mod sandbox_images;
+pub mod schedule;
 pub mod service;
 pub mod service_bundle;
 pub mod service_volume;

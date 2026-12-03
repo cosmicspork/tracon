@@ -19,6 +19,7 @@ mod policy_admin;
 pub mod preview;
 pub mod push;
 pub mod recipes;
+pub mod schedules;
 pub mod settings;
 mod spa;
 mod stream;
@@ -390,6 +391,19 @@ pub fn router(state: AppState) -> Router {
         )
         // One prompt: the item and the session that starts on it.
         .route("/api/compose", post(api::compose))
+        .route(
+            "/api/schedules",
+            get(schedules::list).post(schedules::create),
+        )
+        .route(
+            "/api/schedules/{id}",
+            get(schedules::get)
+                .patch(schedules::update)
+                .delete(schedules::delete),
+        )
+        .route("/api/schedules/{id}/run", post(schedules::run))
+        .route("/api/schedules/{id}/pause", post(schedules::pause))
+        .route("/api/schedules/{id}/resume", post(schedules::resume))
         .route("/api/readiness", get(api::readiness))
         .route("/api/mcp-servers", get(api::mcp_servers))
         .route("/api/sessions/archive-ended", post(api::archive_ended))
@@ -1231,6 +1245,9 @@ pub async fn serve(listen: SocketAddr) -> Result<()> {
                 // A session the node stopped under while it waited on the
                 // operator is carried on once they have decided.
                 manager.continue_held().await;
+                // Schedules due fire here, whether or not anyone is
+                // watching; a run a stop cut off is asked for again.
+                crate::schedule::tick(&manager).await;
                 let stale = store
                     .stale_claims(&node_id, grace.as_millis() as i64)
                     .unwrap_or_default();

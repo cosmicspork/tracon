@@ -52,6 +52,7 @@ pub mod review_draft;
 pub mod review_session;
 pub mod review_thread;
 pub mod rollups;
+pub mod schedule;
 pub mod services;
 pub mod shown;
 pub mod snapshot;
