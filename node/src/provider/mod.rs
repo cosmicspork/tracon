@@ -35,6 +35,7 @@ pub mod apple;
 pub mod capabilities;
 pub mod digitalocean;
 pub mod kubernetes;
+pub mod memory;
 pub mod placement;
 pub mod podman;
 pub mod probe;

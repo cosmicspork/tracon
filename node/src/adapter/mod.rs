@@ -396,6 +396,9 @@ pub struct ExitCause {
     /// protocol it does not drive, an MCP server it could not reach): a new
     /// process would be refused the same way, so it is not started again.
     pub refused: bool,
+    /// What the sandbox was allowed in memory and the node it ran on, for
+    /// an out-of-memory end to name the figure and the key that sets it.
+    pub memory: Option<(crate::provider::memory::MemoryLimit, String)>,
 }
 
 impl ExitCause {
@@ -432,16 +435,26 @@ impl ExitCause {
         }
     }
 
-    /// How it ended, in a few words: "killed by the out-of-memory killer
-    /// (exit 137)", "killed by SIGKILL (exit 137)", "exited with code 1", or
-    /// "exit status unknown" and why, only when nothing reported one.
+    /// How it ended, in a few words: "killed: out of memory at 2 GB on
+    /// home's Kubernetes runtime (`runtime.kubernetes.memory`)", "killed by
+    /// SIGKILL (exit 137)" and that its cause is unknown, "exited with code
+    /// 1", or "exit status unknown" and why, only when nothing reported one.
     pub fn describe(&self, code: Option<i32>) -> String {
         let code_said = code.map(|c| format!(" (exit {c})")).unwrap_or_default();
         if self.oom_killed {
-            return format!("killed by the out-of-memory killer{code_said}");
+            return match &self.memory {
+                Some((limit, node)) => crate::provider::memory::out_of_memory(limit, node),
+                None => format!("killed: out of memory{code_said}"),
+            };
         }
         if let Some(signal) = self.signal {
-            return format!("killed by {}{code_said}", signal_name(signal));
+            // SIGKILL is what an out-of-memory kill sends, and what a stop
+            // sends too: without the runtime's word it is not guessed at.
+            let unknown = match signal {
+                9 => format!("; {}", crate::provider::memory::CAUSE_UNKNOWN),
+                _ => String::new(),
+            };
+            return format!("killed by {}{code_said}{unknown}", signal_name(signal));
         }
         match (code, &self.unknown) {
             (Some(code), _) => format!("exited with code {code}"),
@@ -457,6 +470,12 @@ impl ExitCause {
             "signal": self.signal,
             "oom_killed": self.oom_killed,
             "cause": self.describe(code),
+            "memory_limit": self.memory.as_ref().map(|(limit, node)| serde_json::json!({
+                "runtime": limit.runtime,
+                "bytes": limit.bytes,
+                "key": limit.key,
+                "node": node,
+            })),
         })
     }
 }
@@ -720,15 +739,28 @@ mod tests {
         use crate::runner::Exit;
         let (code, cause) = ExitCause::of(Ok(Exit::code(137)));
         assert_eq!(code, Some(137));
-        assert_eq!(cause.describe(code), "killed by SIGKILL (exit 137)");
-        let (code, cause) = ExitCause::of(Ok(Exit {
+        assert_eq!(
+            cause.describe(code),
+            "killed by SIGKILL (exit 137); the runtime did not report it as out of memory, so the cause is unknown"
+        );
+        let (code, mut cause) = ExitCause::of(Ok(Exit {
             code: 137,
             signal: Some(9),
             oom_killed: true,
         }));
+        assert_eq!(cause.describe(code), "killed: out of memory (exit 137)");
+        // With the sandbox's limit, the figure, the place and the key.
+        cause.memory = Some((
+            crate::provider::memory::MemoryLimit {
+                runtime: crate::provider::ProviderKind::Kubernetes,
+                bytes: Some(2 << 30),
+                key: "runtime.kubernetes.memory",
+            },
+            "home".into(),
+        ));
         assert_eq!(
             cause.describe(code),
-            "killed by the out-of-memory killer (exit 137)"
+            "killed: out of memory at 2 GB on home's Kubernetes runtime (`runtime.kubernetes.memory`)"
         );
         assert_eq!(ExitCause::default().describe(Some(1)), "exited with code 1");
         assert_eq!(ExitCause::default().describe(None), "exit status unknown");

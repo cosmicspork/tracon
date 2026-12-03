@@ -348,7 +348,10 @@ async fn a_harness_that_dies_mid_turn_is_started_again_and_carries_the_turn_on()
     let restarted = &rig.events("harness_restarted")[0];
     assert_eq!(restarted["outcome"], "restored");
     assert_eq!(restarted["exit_code"], 137);
-    assert_eq!(restarted["cause"], "killed by SIGKILL (exit 137)");
+    assert_eq!(
+        restarted["cause"],
+        "killed by SIGKILL (exit 137); the runtime did not report it as out of memory, so the cause is unknown"
+    );
     assert_eq!(restarted["interrupted_turn"], true);
     assert_eq!(
         *rig.adapter.resumed.lock().unwrap(),
@@ -403,7 +406,7 @@ async fn a_harness_killed_for_memory_is_not_started_again() {
     let row = rig.store.get_session(&rig.id).unwrap().unwrap();
     assert_eq!(row.end_reason.as_deref(), Some("harness_died"));
     let error = row.last_error.unwrap();
-    assert!(error.contains("out-of-memory"), "{error}");
+    assert!(error.contains("killed: out of memory"), "{error}");
     let restarted = rig.events("harness_restarted");
     assert_eq!(restarted.len(), 1);
     assert_eq!(restarted[0]["outcome"], "refused");

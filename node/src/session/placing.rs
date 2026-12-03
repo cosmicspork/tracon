@@ -105,6 +105,7 @@ pub fn offered(
         runtime: kind.as_str().to_string(),
         tier: tier_name(kind).to_string(),
         default,
+        memory_bytes: crate::provider::memory::limit(cfg, kind, None, false).bytes,
     };
     let mut offered = Vec::new();
     if let Some(kind) = local {

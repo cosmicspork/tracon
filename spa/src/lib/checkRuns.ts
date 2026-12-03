@@ -53,6 +53,20 @@ export function failuresOf(run: CandidateCheckRun): string {
   }
 }
 
+/**
+ * How a killed run was killed, as the node words it: `killed: out of memory
+ * at 2 GB on home's Kubernetes runtime (…)`, or a SIGKILL whose cause is
+ * unknown. Empty for a run that was not killed, and on older rows.
+ */
+export function killedOf(run: CandidateCheckRun): string {
+  try {
+    const killed = (JSON.parse(run.metadata_json) as { killed?: unknown }).killed
+    return typeof killed === 'string' ? killed : ''
+  } catch {
+    return ''
+  }
+}
+
 /** One row of a run's inputs: a label and its value, or the values of a list. */
 export interface InputRow {
   label: string

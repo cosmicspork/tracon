@@ -128,6 +128,39 @@ export function destinations(nodes: NodeInfo[]): Destination[] {
   return out
 }
 
+/** A size as the node says it in an out-of-memory end: `2 GB`, `1.5 GB`, `512 MB`. */
+export function memorySize(bytes: number): string {
+  const GB = 2 ** 30
+  if (bytes >= GB) {
+    const tenths = Math.round((bytes * 10) / GB)
+    return tenths % 10 === 0 ? `${tenths / 10} GB` : `${Math.floor(tenths / 10)}.${tenths % 10} GB`
+  }
+  return `${Math.round(bytes / 2 ** 20)} MB`
+}
+
+/** Whether a session ended because its sandbox ran out of memory, as the node words it. */
+export function outOfMemory(lastError: string | null | undefined): boolean {
+  return !!lastError && lastError.includes('killed: out of memory')
+}
+
+/**
+ * Where an out-of-memory session can start again: the runtimes its node
+ * offers other than the one it ran on, each with the memory it gives a
+ * sandbox when the node says, the largest first.
+ */
+export function roomierRuntimes(
+  node: NodeInfo | null | undefined,
+  ranOn: string | null | undefined,
+): { runtime: string; label: string }[] {
+  return offeredRuntimes(node)
+    .filter((r) => r.runtime !== ranOn)
+    .sort((a, b) => (b.memory_bytes ?? 0) - (a.memory_bytes ?? 0))
+    .map((r) => ({
+      runtime: r.runtime,
+      label: `${runsOnLabel(r.runtime, node?.is_self ?? false)}${r.memory_bytes ? ` · ${memorySize(r.memory_bytes)}` : ''}`,
+    }))
+}
+
 /** The parts of a `destinations` value. */
 export function parseDestination(value: string): {
   nodeId: string

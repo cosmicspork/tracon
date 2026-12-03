@@ -519,7 +519,7 @@ export const api = {
   workContinuation: (id: string) => call<Continuation>('GET', `/api/work/${id}/continuation`),
   sessionContinuation: (id: string) => call<Continuation>('GET', `/api/sessions/${id}/continuation`),
   /** Carry the work on from an ended attempt; an `approach` changes how. */
-  carryOn: (body: { session_id: string; approach?: string; model?: string; harness?: string }) =>
+  carryOn: (body: { session_id: string; approach?: string; model?: string; harness?: string; execute_on?: string }) =>
     call<Session>('POST', '/api/continuation/continue', body),
   abandonWork: (body: { item_id?: string; session_id?: string; reason: string }) =>
     call<{ abandoned: boolean }>('POST', '/api/continuation/abandon', body),
