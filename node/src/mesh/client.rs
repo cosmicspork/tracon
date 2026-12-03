@@ -1992,6 +1992,7 @@ impl MeshClient {
                     policy_sha256: None,
                     policy_receipt_v1: None,
                     harnesses_json: None,
+                    runtimes_json: None,
                 });
             }
             let _ = self.store.set_last_seen(id, m["last_seen_ms"].as_i64());

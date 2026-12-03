@@ -993,6 +993,11 @@ pub struct CarryOn {
     pub model: Option<String>,
     #[serde(default)]
     pub harness: Option<String>,
+    /// The runtime the new attempt executes on, of those its node offers.
+    /// Absent or empty: the node's placement rules decide
+    /// (`NewSession::execute_on`).
+    #[serde(default, deserialize_with = "crate::provider::de_execute_on")]
+    pub execute_on: Option<crate::provider::ProviderKind>,
 }
 
 /// Continue the work from an ended or suspended attempt, or continue it with
@@ -1109,6 +1114,7 @@ pub async fn carry_on(
         // The policy the old attempt ran under carries over with the work.
         on_exhaustion: store.exhaustion(&old.id)?.map(|row| row.choice()),
         told_reviews: crate::session::told_reviews(&carried),
+        execute_on: ask.execute_on,
         request_id: None,
         project_id: None,
     };

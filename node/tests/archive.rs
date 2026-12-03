@@ -67,6 +67,8 @@ fn session_row(id: &str, state: &str, created_ms: i64) -> SessionRow {
         forked_from: None,
         manifest_digest: None,
         open_turn_tokens: 0,
+        runs_on: None,
+        runs_on_tier: None,
         request_id: None,
     }
 }
@@ -103,6 +105,7 @@ impl Harness {
                 policy_sha256: None,
                 policy_receipt_v1: None,
                 harnesses_json: None,
+                runtimes_json: None,
             })
             .unwrap();
         let cfg = Arc::new(Config::default());

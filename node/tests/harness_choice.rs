@@ -102,6 +102,7 @@ async fn node(default: &'static str) -> Node {
             policy_sha256: None,
             policy_receipt_v1: None,
             harnesses_json: None,
+            runtimes_json: None,
         })
         .unwrap();
     let mut cfg = Config::default();
@@ -264,6 +265,7 @@ fn spec(model: &str, harness: Option<&str>) -> NewSession {
         harness: harness.map(str::to_string),
         on_exhaustion: None,
         told_reviews: Vec::new(),
+        execute_on: None,
         request_id: None,
         project_id: None,
     }

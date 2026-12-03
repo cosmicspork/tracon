@@ -148,6 +148,7 @@ fn spec(repo: &str, model: &str) -> NewSession {
         harness: None,
         on_exhaustion: None,
         told_reviews: Vec::new(),
+        execute_on: None,
         request_id: None,
         project_id: None,
     }
@@ -183,6 +184,7 @@ async fn every_session_holds_its_own_grant_whatever_its_harness() {
             policy_sha256: None,
             policy_receipt_v1: None,
             harnesses_json: None,
+            runtimes_json: None,
         })
         .unwrap();
     let mut cfg = Config::default();

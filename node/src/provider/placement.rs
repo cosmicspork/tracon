@@ -253,6 +253,37 @@ pub fn place(
     }
 }
 
+/// Decide whether the runtime the operator `chosen` for a session can take
+/// it: run there, or refuse with why. Never another runtime, and never a
+/// card: the operator already chose. `chosen` must be one of `providers`.
+pub fn place_on(
+    providers: &[Candidate],
+    requirements: &Requirements,
+    chosen: ProviderKind,
+    forbid_digitalocean: bool,
+) -> Placement {
+    let refuse = |why: String| Placement::Refuse {
+        reason: format!("{} was chosen and cannot take it: {why}", chosen.as_str()),
+    };
+    if chosen.is_elastic() {
+        // Chosen by name, so `[placement] digitalocean` decides nothing
+        // beyond whether the runtime is there at all.
+        return match elastic(providers, requirements, DoMode::Prefer, forbid_digitalocean) {
+            Ok(c) => Placement::Place { provider: c.kind },
+            Err(why) => refuse(why),
+        };
+    }
+    let Some(c) = providers.iter().find(|c| c.kind == chosen) else {
+        return refuse("it is not a runtime this node offers".into());
+    };
+    match local(c, requirements) {
+        Local::Free(c) => Placement::Place { provider: c.kind },
+        Local::Full(c) => refuse(c.full()),
+        Local::Unhealthy(_, why) => refuse(format!("its boundary is not verified: {why}")),
+        Local::Unsuitable(_, why) => refuse(format!("it does not meet the requirements: {why}")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::capabilities::{
@@ -784,5 +815,67 @@ mod tests {
             panic!("{p:?}")
         };
         assert!(reason.contains("1 Insufficient memory"), "{reason}");
+    }
+
+    #[test]
+    fn a_chosen_runtime_takes_the_session_or_refuses_it_never_another() {
+        let reqs = Requirements::default();
+        let both = [free(ProviderKind::Podman), free(ProviderKind::DigitalOcean)];
+        assert_eq!(
+            place_on(&both, &reqs, ProviderKind::DigitalOcean, false),
+            Placement::Place {
+                provider: ProviderKind::DigitalOcean
+            }
+        );
+        assert_eq!(
+            place_on(&both, &reqs, ProviderKind::Podman, false),
+            Placement::Place {
+                provider: ProviderKind::Podman
+            }
+        );
+        // Full here: refused, not overflowed to DigitalOcean.
+        let local_full = [full(ProviderKind::Podman), free(ProviderKind::DigitalOcean)];
+        let Placement::Refuse { reason } =
+            place_on(&local_full, &reqs, ProviderKind::Podman, false)
+        else {
+            panic!("a full chosen runtime must refuse");
+        };
+        assert!(reason.starts_with("podman was chosen"), "{reason}");
+        // Unverified: refused, never a card.
+        let Placement::Refuse { reason } = place_on(
+            &[
+                unhealthy(ProviderKind::Podman),
+                free(ProviderKind::DigitalOcean),
+            ],
+            &reqs,
+            ProviderKind::Podman,
+            false,
+        ) else {
+            panic!("an unverified chosen runtime must refuse");
+        };
+        assert!(reason.contains("not verified"), "{reason}");
+        // Forbidden for the repository, or not set up here.
+        assert!(matches!(
+            place_on(&both, &reqs, ProviderKind::DigitalOcean, true),
+            Placement::Refuse { .. }
+        ));
+        assert!(matches!(
+            place_on(
+                &[free(ProviderKind::Podman)],
+                &reqs,
+                ProviderKind::Kubernetes,
+                false
+            ),
+            Placement::Refuse { .. }
+        ));
+        assert!(matches!(
+            place_on(
+                &[unsuitable(ProviderKind::Podman)],
+                &node_only(),
+                ProviderKind::Podman,
+                false
+            ),
+            Placement::Refuse { .. }
+        ));
     }
 }

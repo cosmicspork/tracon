@@ -223,19 +223,19 @@ impl Store {
             "INSERT INTO node (id, name, state, failed_check, failed_detail, harness_id,
                 harness_pinned, harness_found, models_json, checked_at_ms, is_self, x25519_pub,
                 last_seen_ms, reachable, providers_json, app_version, wire_contract,
-                policy_identity, policy_sha256, policy_receipt_v1, harnesses_json)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21)
+                policy_identity, policy_sha256, policy_receipt_v1, harnesses_json, runtimes_json)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22)
              ON CONFLICT(id) DO UPDATE SET name=?2, state=?3, failed_check=?4, failed_detail=?5,
                 harness_id=?6, harness_pinned=?7, harness_found=?8, models_json=?9, checked_at_ms=?10,
                 is_self=?11, x25519_pub=?12, last_seen_ms=?13, reachable=?14, providers_json=?15,
                 app_version=?16, wire_contract=?17, policy_identity=?18, policy_sha256=?19,
-                policy_receipt_v1=?20, harnesses_json=?21",
+                policy_receipt_v1=?20, harnesses_json=?21, runtimes_json=?22",
             rusqlite::params![
                 n.id, n.name, n.state, n.failed_check, n.failed_detail, n.harness_id,
                 n.harness_pinned, n.harness_found, n.models_json, n.checked_at_ms, n.is_self,
                 n.x25519_pub, n.last_seen_ms, n.reachable, n.providers_json, n.app_version,
                 n.wire_contract, n.policy_identity, n.policy_sha256, n.policy_receipt_v1.map(i64::from),
-                n.harnesses_json
+                n.harnesses_json, n.runtimes_json
             ],
         )?;
         Ok(())
@@ -1973,9 +1973,9 @@ impl Store {
                 last_error, turn_active, draft, draft_updated_ms, created_ms, started_mono_ms,
                 ended_mono_ms, updated_ms, project_id, phase, policy_version, review_id,
                 harness_agent, harness_found, harness_protocol, legacy_ms, parent_session,
-                continued_from, forked_from, request_id)
+                continued_from, forked_from, request_id, runs_on, runs_on_tier)
              VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,NULL,
-                NULL,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31,?32,?33,?34,?35,?36,?37)
+                NULL,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31,?32,?33,?34,?35,?36,?37,?38,?39)
              ON CONFLICT(id) DO UPDATE SET node_id=?2, channel=?3, work_item_id=?4, repo_path=?5,
                 worktree_path=?6, branch=?7, harness_id=?8, harness_version=?9,
                 harness_session_id=?10, container_name=?11, model=?12, budget_tokens=?13,
@@ -1984,7 +1984,8 @@ impl Store {
                 started_mono_ms=?23, ended_mono_ms=?24, updated_ms=?25, project_id=?26,
                 phase=?27, policy_version=?28, review_id=?29, harness_agent=?30,
                 harness_found=?31, harness_protocol=?32, legacy_ms=?33, parent_session=?34,
-                continued_from=?35, forked_from=?36, request_id=COALESCE(?37, request_id)",
+                continued_from=?35, forked_from=?36, request_id=COALESCE(?37, request_id),
+                runs_on=COALESCE(?38, runs_on), runs_on_tier=COALESCE(?39, runs_on_tier)",
             rusqlite::params![
                 s.id,
                 s.node_id,
@@ -2022,8 +2023,21 @@ impl Store {
                 s.parent_session,
                 s.continued_from,
                 s.forked_from,
-                s.request_id
+                s.request_id,
+                s.runs_on,
+                s.runs_on_tier
             ],
+        )?;
+        Ok(())
+    }
+
+    /// Record where session `id` executes: the runtime placement put it on,
+    /// and that runtime's tier.
+    pub fn set_session_runs_on(&self, id: &str, runtime: &str, tier: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE session SET runs_on=?2, runs_on_tier=?3, updated_ms=?4 WHERE id=?1",
+            rusqlite::params![id, runtime, tier, now_ms()],
         )?;
         Ok(())
     }
@@ -2944,6 +2958,22 @@ mod records {
         /// builds, whose one harness is the `harness_*` columns.
         #[serde(default)]
         pub harnesses_json: Option<String>,
+        /// The runtimes this node offers a session, as `OfferedRuntime`s: what a
+        /// start's `execute_on` may name here. NULL from older builds, which
+        /// take no `execute_on`.
+        #[serde(default)]
+        pub runtimes_json: Option<String>,
+    }
+
+    /// One runtime a node offers: its name, its tier, and whether it is
+    /// what the node's placement rules pick now for a session that names
+    /// none.
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct OfferedRuntime {
+        pub runtime: String,
+        pub tier: String,
+        #[serde(default)]
+        pub default: bool,
     }
 
     /// One harness a node runs: the version it pins and the one its image
@@ -3005,6 +3035,15 @@ mod records {
                 })
         }
 
+        /// The runtimes this node offers. Empty for a row from an older
+        /// build, which takes no `execute_on`.
+        pub fn runtimes(&self) -> Vec<OfferedRuntime> {
+            self.runtimes_json
+                .as_deref()
+                .and_then(|json| serde_json::from_str(json).ok())
+                .unwrap_or_default()
+        }
+
         /// The wire shape the interface and the mesh share.
         pub fn to_json(&self) -> Value {
             let models: Value = self
@@ -3031,6 +3070,7 @@ mod records {
                     v
                 }).collect::<Vec<_>>(),
                 "models": models,
+                "runtimes": self.runtimes(),
                 "checked_at_ms": self.checked_at_ms,
                 "is_self": self.is_self != 0,
                 "reachable": self.reachable != 0,
@@ -3086,6 +3126,13 @@ mod records {
                     .and_then(|list| serde_json::from_value::<Vec<HarnessState>>(list.clone()).ok())
                     .filter(|list| !list.is_empty())
                     .and_then(|list| serde_json::to_string(&list).ok()),
+                runtimes_json: v
+                    .get("runtimes")
+                    .and_then(|list| {
+                        serde_json::from_value::<Vec<OfferedRuntime>>(list.clone()).ok()
+                    })
+                    .filter(|list| !list.is_empty())
+                    .and_then(|list| serde_json::to_string(&list).ok()),
             })
         }
     }
@@ -3116,6 +3163,7 @@ mod records {
                     .get::<_, Option<i64>>("policy_receipt_v1")?
                     .map(|value| value != 0),
                 harnesses_json: r.get("harnesses_json")?,
+                runtimes_json: r.get("runtimes_json").unwrap_or(None),
             })
         }
     }
@@ -3231,6 +3279,17 @@ mod records {
         /// and reads 0 from its own store, which has no ledger rows.
         #[serde(default)]
         pub open_turn_tokens: i64,
+        /// The runtime that executes the session (`podman`, `apple`,
+        /// `kubernetes`, `digitalocean`), as placement resolved it, and that
+        /// runtime's tier (`container`, `microvm`). `node_id` is the node
+        /// that supervises it; this is where its sandbox is. Set when
+        /// placement resolves and again if the session is placed again.
+        /// NULL until then, and on rows from before; omitted from the wire
+        /// when absent, so an older peer reads the row as before.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub runs_on: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub runs_on_tier: Option<String>,
     }
 
     fn default_phase() -> String {
@@ -3283,6 +3342,8 @@ mod records {
                 request_id: r.get("request_id")?,
                 // Only the reads built on `SESSION_SELECT` compute it.
                 open_turn_tokens: r.get("open_turn_tokens").unwrap_or(0),
+                runs_on: r.get("runs_on").unwrap_or(None),
+                runs_on_tier: r.get("runs_on_tier").unwrap_or(None),
             })
         }
     }
@@ -4606,6 +4667,7 @@ mod tests {
             policy_sha256: Some("bundle".into()),
             policy_receipt_v1: Some(true),
             harnesses_json: None,
+            runtimes_json: None,
         };
         store.put_node(&n).unwrap();
         n.id
@@ -4730,6 +4792,8 @@ mod tests {
                 forked_from: None,
                 manifest_digest: None,
                 open_turn_tokens: 0,
+                runs_on: None,
+                runs_on_tier: None,
                 request_id: None,
             })
             .unwrap();
@@ -5832,6 +5896,7 @@ mod migration_tests {
                 policy_sha256: None,
                 policy_receipt_v1: None,
                 harnesses_json: None,
+                runtimes_json: None,
             })
             .unwrap();
         let conn = store.conn.lock().unwrap();
