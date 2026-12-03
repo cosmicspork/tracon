@@ -1,5 +1,5 @@
 // The composer's bar: one segment per choice a start makes, in the order
-// the choices depend on each other (channel, runs on, model, mode,
+// the choices depend on each other (channel, node, runs on, model, mode,
 // repository, branch), then today's usage and the budget on the right. These
 // are the rules for what each segment shows; Composer.svelte draws them.
 
@@ -7,12 +7,13 @@ import { modelLabel, phaseDefaults } from './bindings'
 import { formatTokens } from './format'
 import type { CeilingInfo, ChannelBindings, ModelOption } from './types'
 
-export type SegmentKey = 'channel' | 'runner' | 'model' | 'mode' | 'repo' | 'branch' | 'usage' | 'budget'
+export type SegmentKey = 'channel' | 'runner' | 'runtime' | 'model' | 'mode' | 'repo' | 'branch' | 'usage' | 'budget'
 
 /** Each segment's label, shown above it on hover or focus and in its aria-label. */
 export const SEGMENT_LABEL: Record<SegmentKey, string> = {
   channel: 'channel',
-  runner: 'runs on',
+  runner: 'node',
+  runtime: 'runs on',
   model: 'model',
   mode: 'mode',
   repo: 'repository',
@@ -22,7 +23,7 @@ export const SEGMENT_LABEL: Record<SegmentKey, string> = {
 }
 
 /**
- * Whether "runs on" is worth a segment: not when this node is the only one
+ * Whether "node" is worth a segment: not when this node is the only one
  * that can run, where it would only ever say this node's name. It shows when
  * there is a choice, or when the start goes somewhere other than here (this
  * node refused and a peer runs it, or nothing can run at all).

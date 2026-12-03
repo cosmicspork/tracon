@@ -18,7 +18,15 @@
     open = false,
     copy = null,
     phase,
-  }: { id: string; open?: boolean; copy?: FilesSyncNote | null; phase?: string } = $props()
+    runsOn = null,
+  }: {
+    id: string
+    open?: boolean
+    copy?: FilesSyncNote | null
+    phase?: string
+    /** Where the session executes (`cloud sandbox · microVM`), once placed. */
+    runsOn?: string | null
+  } = $props()
 
   // The prop opens the panel; it does not hold it open. Null means the
   // operator has not touched it, so the anchor decides; once they have, their
@@ -83,13 +91,17 @@
       {/each}
     </ul>
     <dl>
-      <dt>Runs on</dt>
+      <dt>Supervised by</dt>
       <dd>
         <Name id={view.node.id} label={view.node.name || generatedName('node', view.node.id)} />{view.node.is_self ? ' (this node)' : ''} ·
         isolation {view.node.isolation ?? 'unknown'}{view.node.failed_check
           ? ` · ${view.node.failed_check}${view.node.failed_detail ? `: ${view.node.failed_detail}` : ''}`
           : ''}
       </dd>
+      {#if runsOn}
+        <dt>Runs on</dt>
+        <dd>{runsOn}</dd>
+      {/if}
       <dt>Harness</dt>
       <dd>
         {view.harness.id}

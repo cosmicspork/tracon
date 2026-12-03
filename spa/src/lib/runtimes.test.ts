@@ -1,0 +1,102 @@
+import { expect, test } from 'bun:test'
+import {
+  defaultRuntime,
+  destinations,
+  parseDestination,
+  runsOnLabel,
+  runtimeChoiceText,
+  runtimeVisible,
+  sessionRunsOn,
+  sessionRunsOnDetail,
+} from './runtimes'
+import type { NodeInfo, OfferedRuntime } from './types'
+
+function node(over: Partial<NodeInfo>): NodeInfo {
+  return {
+    id: 'x',
+    name: 'x',
+    state: 'ready',
+    failed_check: null,
+    failed_detail: null,
+    harness: { id: 'omp', pinned: '1', found: '1', mismatch: false },
+    models: [],
+    checked_at_ms: null,
+    is_self: false,
+    reachable: true,
+    last_seen_ms: null,
+    ...over,
+  }
+}
+
+const podman: OfferedRuntime = {
+  runtime: 'podman',
+  tier: 'container',
+  default: true,
+}
+const cloud: OfferedRuntime = {
+  runtime: 'digitalocean',
+  tier: 'microvm',
+  default: false,
+}
+const laptop = node({
+  id: 'l',
+  name: 'laptop',
+  is_self: true,
+  runtimes: [podman, cloud],
+})
+const home = node({
+  id: 'h',
+  name: 'home',
+  runtimes: [
+    { ...podman, default: false },
+    { ...cloud, default: true },
+  ],
+})
+const old = node({ id: 'o', name: 'old' })
+
+test('runs-on says here or there for a node runtime, and cloud sandbox for DigitalOcean', () => {
+  expect(runsOnLabel('podman', true)).toBe('runs here · podman')
+  expect(runsOnLabel('apple', false)).toBe('runs there · Apple container')
+  expect(runsOnLabel('digitalocean', true)).toBe('cloud sandbox')
+})
+
+test("a session's chip names where it executes, with the tier in the detail", () => {
+  const nodes = [laptop, home]
+  expect(sessionRunsOn({ node_id: 'h', runs_on: 'digitalocean' }, nodes)).toBe('cloud sandbox')
+  expect(sessionRunsOn({ node_id: 'l', runs_on: 'podman' }, nodes)).toBe('runs here · podman')
+  expect(sessionRunsOn({ node_id: 'h', runs_on: null }, nodes)).toBeNull()
+  expect(sessionRunsOnDetail({ node_id: 'h', runs_on: 'digitalocean', runs_on_tier: 'microvm' }, nodes)).toBe(
+    'cloud sandbox · microVM',
+  )
+})
+
+test('the default is what the node says it picks now', () => {
+  expect(defaultRuntime(home)?.runtime).toBe('digitalocean')
+  expect(defaultRuntime(old)).toBeNull()
+  expect(runtimeChoiceText(home, '')).toBe('cloud sandbox')
+  expect(runtimeChoiceText(laptop, '')).toBe('runs here · podman')
+  expect(runtimeChoiceText(laptop, 'digitalocean')).toBe('cloud sandbox')
+  expect(runtimeChoiceText(old, '')).toBe('node decides')
+})
+
+test('runs on shows for a choice, or beside a shown node segment', () => {
+  expect(runtimeVisible(laptop, false)).toBe(true)
+  expect(runtimeVisible(node({ runtimes: [podman] }), false)).toBe(false)
+  expect(runtimeVisible(node({ runtimes: [podman] }), true)).toBe(true)
+  expect(runtimeVisible(old, true)).toBe(false)
+})
+
+test('destinations list node and runtime together', () => {
+  const list = destinations([laptop, old])
+  expect(list.map((d) => d.label)).toEqual([
+    'this node · let it decide (now runs here · podman)',
+    'this node · runs here · podman',
+    'this node · cloud sandbox',
+    'old',
+  ])
+  expect(parseDestination(list[2].value)).toEqual({
+    nodeId: 'l',
+    runtime: 'digitalocean',
+  })
+  expect(parseDestination('o|')).toEqual({ nodeId: 'o', runtime: '' })
+})

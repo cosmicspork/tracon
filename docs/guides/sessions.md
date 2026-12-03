@@ -89,6 +89,16 @@ A start that names a runtime and a peer is only sent to a peer whose hello liste
 that runtime. A peer on an older build lists none and would ignore the choice, so
 the start is refused here, in words, rather than run wherever that peer's rules say.
 
+In the web interface the composer has two segments for this: **node**, the node that
+supervises the session (shown when there is more than one to choose), then **runs
+on**, the runtimes that node offers. Its first option lets the node decide and says
+what that resolves to now; picking another node clears the runtime choice. Session
+rows, task rows, the session header and its "What this session may do" panel show
+both, the node chip and then the runtime with the runner icon (`cloud sandbox`, or
+`runs here · podman` on this node's own runtime and `runs there · podman` on a
+peer's). "Move or fork" lists each node with its runtimes as one choice, so "fork
+into the cloud sandbox on this node" is a single pick.
+
 **Usage** shows what the node's model gateway counted, per channel, as seen from this
 node. A ChatGPT/Codex subscription is metered in usage windows and credits rather than
 tokens, so for an `openai-codex` provider the page (and the Usage today card in
