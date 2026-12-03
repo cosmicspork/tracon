@@ -896,11 +896,22 @@
       </section>
     {/if}
 
+    {#if pending && details.issue_error}
+      <div class="banner crit" role="alert">
+        the issue could not be read to compare against <b>· {details.issue_error}</b>
+      </div>
+    {/if}
     {#if replacing}
       {#if details.stale && details.proposed_body === null}
         <div class="banner crit" role="alert">
           the edits no longer apply to the document as it is now <b
             >· Allow will fail, so ask for changes or reject</b
+          >
+        </div>
+      {:else if details.stale && replacing.subject === 'issue'}
+        <div class="banner crit" role="alert">
+          the issue changed since the agent read it <b
+            >· this diff is against the issue as it is now; Allow will be refused, so ask for changes or reject</b
           >
         </div>
       {:else if details.stale}

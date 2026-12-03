@@ -333,3 +333,33 @@ async fn a_gitlab_issue_is_closed_with_its_comment_first() {
     assert!(written[0].1.ends_with("/issues/5/notes"));
     assert_eq!(written[1].2["state_event"], "close");
 }
+
+#[tokio::test]
+async fn an_edits_card_compares_against_the_issue_as_it_stands() {
+    state::isolate();
+    let (t, _seen) = rig().await;
+    let ctx = ctx();
+    let edit = |hash: &str| {
+        json!({ "provider": "github", "project": "owner/name", "number": 3,
+                "hash": hash, "body": "It breaks on Safari." })
+    };
+    let now = tracon::mcp::issues::hash("Export fails", "It breaks.");
+    let v = tracon::mcp::issues::edit_approval_context(&t.broker, &t.http, &ctx, &edit(&now)).await;
+    assert_eq!(v["issue"]["title"], "Export fails");
+    assert_eq!(v["issue"]["body"], "It breaks.");
+    assert_eq!(v["issue"]["hash"], now);
+    assert_eq!(v["stale"], false);
+
+    let old = tracon::mcp::issues::hash("Export failed", "It breaks.");
+    let v = tracon::mcp::issues::edit_approval_context(&t.broker, &t.http, &ctx, &edit(&old)).await;
+    assert_eq!(v["stale"], true);
+
+    let mut missing = edit(&now);
+    missing["number"] = json!(404);
+    let v = tracon::mcp::issues::edit_approval_context(&t.broker, &t.http, &ctx, &missing).await;
+    assert!(v["issue"].is_null());
+    assert!(
+        v["issue_error"].as_str().is_some_and(|e| !e.is_empty()),
+        "{v}"
+    );
+}
