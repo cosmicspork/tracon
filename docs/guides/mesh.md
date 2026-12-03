@@ -134,6 +134,17 @@ channel notifies your phone is a binding too:
 tracon channel bind work notify.enabled=false   # the desktop tray is enough for work
 ```
 
+Once the nodes pin the operator key, a channel's shared bindings (budgets, phase
+models, review and publish settings, whether it is archived, and the rest) are a record
+signed by that key, like a repository's setup: the node that holds the key signs the
+bindings it holds for each channel the first time it finds none, and each change made
+there afterwards is a newer record that every node of the channel applies, ordered by
+when it was signed rather than by when it arrived. A node that does not hold the key
+refuses a change to them; make it on one that does. The bindings each node keeps for
+itself, `notify`, `external_stopped` and `external_paused`, stay that node's, and a
+key handoff no longer carries bindings for a channel with a record. The data export
+carries the records (`setting_record`).
+
 **Moving or forking a session.** A session screen's **Move or fork** panel sends work
 to another node of the channel, or forks it here.
 

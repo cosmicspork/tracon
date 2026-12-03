@@ -9,6 +9,7 @@ pub mod broker;
 pub mod build_info;
 pub mod bundle;
 pub mod catalogue;
+pub mod channel_settings;
 pub mod config;
 pub mod config_schema;
 pub mod continuation;

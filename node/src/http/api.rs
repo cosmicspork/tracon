@@ -378,11 +378,50 @@ pub async fn put_channel_bindings(
             "bindings must be an object".into(),
         ));
     };
+    let before = bindings.clone();
     for (k, v) in obj {
         merge_path(&mut bindings, k, v.clone());
     }
+    // Where the operator key governs the channel's settings, its shared
+    // bindings are a signed record (`crate::channel_settings`): a change to
+    // them takes the key, and reaches the members as the record rather than
+    // with a key handoff. The bindings this node keeps for itself change
+    // here alone either way.
+    let recorded = crate::repo_records::record_mode(&s.cfg)
+        || crate::channel_settings::governed(s.store(), &name);
+    let shared = crate::channel_settings::shared_of(&bindings);
+    let shared_changed = shared != crate::channel_settings::shared_of(&before);
+    if recorded && shared_changed && !crate::policy::bundle::holds_key() {
+        return Err(ApiError(
+            StatusCode::CONFLICT,
+            format!(
+                "channel {name}'s settings are signed by the operator key; change them on a node that holds it"
+            ),
+        ));
+    }
     s.store()
         .channel_put(&name, &row.keyring, &bindings.to_string())?;
+    if recorded {
+        let mut signed = 0;
+        if shared_changed {
+            let record = crate::channel_settings::set_shared(s.store(), &name, &shared)
+                .map_err(|error| ApiError(StatusCode::INTERNAL_SERVER_ERROR, error))?;
+            s.cfg.recorded.send_settings(vec![record]);
+            if let Some(mesh) = &s.mesh {
+                signed = mesh.send_settings();
+            }
+        }
+        return Ok(Json(json!({
+            "name": name,
+            "bindings": bindings,
+            "handed_to": signed,
+            "delivery": {
+                "state": if shared_changed { "signed" } else { "local" },
+                "handed_to": signed,
+                "error": null,
+            },
+        })));
+    }
     let (delivery, handed, delivery_error) = if let Some(hub) = s.cfg.mesh.hub().as_deref() {
         let result = match crate::mesh::identity::load_or_generate() {
             Ok((identity, _)) => {

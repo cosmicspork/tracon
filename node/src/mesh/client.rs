@@ -1871,6 +1871,36 @@ impl MeshClient {
                 }
                 return Opened::from(kept > 0);
             }
+            Payload::SettingRecords { records } if !env.is_direct() => {
+                let now = now_ms();
+                let mut kept = 0;
+                for record in records {
+                    match crate::channel_settings::accept(
+                        &self.store,
+                        record,
+                        &env.channel,
+                        sender,
+                        now,
+                    ) {
+                        Ok(true) => {
+                            kept += 1;
+                            tracing::info!(from = %sender, channel = %record.channel, key = %record.key, "a channel setting taken from the channel");
+                        }
+                        Ok(false) => {}
+                        Err(crate::repo_records::Refused::NoPin) => {
+                            tracing::debug!(from = %sender, channel = %record.channel, "channel setting not kept: this node pins no operator key");
+                        }
+                        Err(why) => {
+                            tracing::warn!(from = %sender, channel = %record.channel, key = %record.key, %why, "channel setting refused");
+                            self.note_refusal(format!(
+                                "channel {}'s {} from {sender}: {why}",
+                                record.channel, record.key
+                            ));
+                        }
+                    }
+                }
+                return Opened::from(kept > 0);
+            }
             Payload::RepoBuilds { builds } if !env.is_direct() => {
                 let mut kept = 0;
                 for build in builds {
@@ -2416,6 +2446,15 @@ impl MeshClient {
             if !records.is_empty() {
                 let _ = self.enqueue(channel, None, &Payload::RepoRecords { records });
             }
+            // And its settings, signed by the operator key.
+            let settings = self.store.setting_records_in(channel).unwrap_or_default();
+            if !settings.is_empty() {
+                let _ = self.enqueue(
+                    channel,
+                    None,
+                    &Payload::SettingRecords { records: settings },
+                );
+            }
             // With how this node's builds of them stand.
             let builds = self.store.repo_builds_of(&me, channel).unwrap_or_default();
             if !builds.is_empty() {
@@ -2436,6 +2475,11 @@ impl MeshClient {
         }
         let me = self.node_id();
         if crate::policy::bundle::holds_key() {
+            let settings = crate::channel_settings::settle(&self.store);
+            if !settings.is_empty() {
+                self.cfg.recorded.send_settings(settings);
+                self.send_settings();
+            }
             let signed = crate::repo_migration::settle(&self.cfg, &self.store, &me, now);
             if !signed.is_empty() {
                 self.send_signed_records();
@@ -2487,6 +2531,7 @@ impl MeshClient {
         loop {
             self.cfg.recorded.signed().await;
             self.send_signed_records();
+            self.send_settings();
             self.send_builds();
             self.send_edits_at(now_ms(), true);
         }
@@ -2539,6 +2584,30 @@ impl MeshClient {
         }
         if sent > 0 {
             *self.edits_sent.lock().unwrap() = Some((hash, now));
+        }
+        sent
+    }
+
+    /// Queue the channel settings this node signed and has not yet sent,
+    /// each on its own channel. One not queued is not lost: the channel's
+    /// settings go beside its next snapshot.
+    pub fn send_settings(&self) -> usize {
+        let mut by_channel: std::collections::BTreeMap<String, Vec<_>> = Default::default();
+        for record in self.cfg.recorded.take_settings() {
+            by_channel
+                .entry(record.channel.clone())
+                .or_default()
+                .push(record);
+        }
+        let mut sent = 0;
+        for (channel, records) in by_channel {
+            let count = records.len();
+            match self.enqueue(&channel, None, &Payload::SettingRecords { records }) {
+                Ok(()) => sent += count,
+                Err(error) => {
+                    tracing::warn!(%channel, %error, "channel settings not queued; they go with the next snapshot")
+                }
+            }
         }
         sent
     }

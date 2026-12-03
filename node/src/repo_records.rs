@@ -34,6 +34,8 @@ struct Inner {
     /// Forge identity to the entry its record sets, or `None` for a removal.
     entries: parking_lot::RwLock<Arc<BTreeMap<String, Option<Repo>>>>,
     outgoing: parking_lot::Mutex<Vec<RepoRecord>>,
+    /// Channel settings this node signed, still to send.
+    settings: parking_lot::Mutex<Vec<proto::setting_record::SettingRecord>>,
     /// What this node said of its builds, by channel, still to send.
     builds: parking_lot::Mutex<Vec<(String, RepoBuild)>>,
     wake: tokio::sync::Notify,
@@ -72,6 +74,20 @@ impl Recorded {
     pub fn say(&self, channel: String, build: RepoBuild) {
         self.0.builds.lock().push((channel, build));
         self.0.wake.notify_one();
+    }
+
+    /// Queue channel settings this node signed, for the mesh.
+    pub fn send_settings(&self, records: Vec<proto::setting_record::SettingRecord>) {
+        if records.is_empty() {
+            return;
+        }
+        self.0.settings.lock().extend(records);
+        self.0.wake.notify_one();
+    }
+
+    /// Channel settings this node signed and has not yet handed to the mesh.
+    pub fn take_settings(&self) -> Vec<proto::setting_record::SettingRecord> {
+        std::mem::take(&mut *self.0.settings.lock())
     }
 
     /// What this node said of its builds and has not yet handed to the
@@ -177,7 +193,7 @@ impl std::fmt::Display for Refused {
     }
 }
 
-fn pinned() -> Option<[u8; 32]> {
+pub(crate) fn pinned() -> Option<[u8; 32]> {
     let hex_key = crate::policy::bundle::public_identity().ok()?;
     hex::decode(hex_key.trim()).ok()?.try_into().ok()
 }
