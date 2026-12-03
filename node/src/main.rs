@@ -1,5 +1,7 @@
 use tracon::{boundary, config, http};
 
+mod cli_schedule;
+
 use std::net::SocketAddr;
 
 use anyhow::Result;
@@ -66,6 +68,10 @@ enum Command {
     /// session's own harness state.
     #[command(subcommand)]
     Session(SessionCommand),
+    /// Session starts kept to run later or on a repeat, on the node that
+    /// runs them (talks to `tracon serve`).
+    #[command(subcommand)]
+    Schedule(cli_schedule::ScheduleCommand),
     /// Everything a node holds, as one versioned file (data contract v1):
     /// export it from the running node, and read one with nothing running.
     #[command(subcommand)]
@@ -1078,6 +1084,7 @@ async fn main() -> Result<()> {
         Command::Doc(cmd) => doc_command(cmd).await,
         Command::Skill(cmd) => skill_command(cmd).await,
         Command::Session(cmd) => session_command(cmd).await,
+        Command::Schedule(cmd) => cli_schedule::command(cmd).await,
         Command::Data(cmd) => data_command(cmd).await,
         Command::Memory(cmd) => memory_command(cmd).await,
         Command::Work(cmd) => work_command(cmd).await,

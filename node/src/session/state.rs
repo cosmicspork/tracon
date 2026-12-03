@@ -126,6 +126,9 @@ impl EndReason {
 /// or markup in `Log.svelte`, keeping the `pub const NAME: &str = "kind";` form.
 pub mod event_kind {
     pub const SESSION_STARTED: &str = "session_started";
+    /// A schedule started this session (`schedule_id`, `name`, `run_id`,
+    /// `due_ms`, `manual` when it was run by hand, `rule`, its words).
+    pub const SCHEDULED_START: &str = "scheduled_start";
     /// The repository the session names is not cloned on this node yet,
     /// and is being cloned from its forge (`repo`, its identity) before the
     /// workspace is seeded. Once per repository per node.

@@ -68,6 +68,10 @@ webpki-roots = "1"
 regex = "1"
 ignore = "0.4"
 libc = "0.2"
+# Schedules fire at a time of day in a named time zone (`schedule`). The
+# zone database is bundled, so a node in a container with no zoneinfo still
+# knows every zone.
+jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tzdb-bundle-always"] }
 # Directory descriptors (`openat`, `renameat`, `unlinkat`) for writing into
 # a directory the path guard checked, rather than whatever its path names a
 # moment later.

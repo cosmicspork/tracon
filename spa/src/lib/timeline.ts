@@ -368,7 +368,14 @@ export const MILESTONES = new Set([
 ])
 
 /** Kinds the boot block gathers. */
-export const BOOT = new Set(['worktree', 'placement', 'workspace_prepared', 'orientation', 'session_started'])
+export const BOOT = new Set([
+  'scheduled_start',
+  'worktree',
+  'placement',
+  'workspace_prepared',
+  'orientation',
+  'session_started',
+])
 
 export type Item =
   | { type: 'boot'; events: Event[]; at_ms: number }

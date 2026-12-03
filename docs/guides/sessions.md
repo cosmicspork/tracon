@@ -59,6 +59,56 @@ It prints the session id and name, node, phase, branch, model and its link; `--j
 prints the session as the node returned it. Refusals are printed as the node gave
 them, with a non-zero exit, as for `work start`.
 
+### Schedules
+
+A start can be kept to run later or on a repeat: dependency advisories, link checks or
+benchmark baselines that would otherwise be started by hand, run on the always-on node
+while the laptop is off. A schedule holds everything a start takes (prompt, channel,
+repository, branch, model, harness, phase, each run's budget and the runtime it
+executes on) and a rule: once at an instant, or every hour, day, weekday or week at a
+time of day in a named time zone. There is no cron syntax.
+
+```sh
+tracon schedule add "Check every link in docs/ and fix the broken ones" \
+  --every weekday --at 07:30 --tz Europe/London --repo github.com/me/site
+tracon schedule add "Run cargo audit and fix what it finds" --every week --on sun --at 03:00
+tracon schedule add "Take the benchmark baseline" --once "2026-12-24 22:00" --budget 300000
+tracon schedule list
+tracon schedule run "Take the benchmark baseline"
+```
+
+A schedule is kept in the `schedule` table of the node that runs it, and fires from
+that node's housekeeping tick whether or not any other node or client is up. Each
+firing is a `schedule_run` row naming the session it started. Firing is durable: a
+schedule that fell due while the node was down fires once when it starts, not once per
+missed time, and then waits for its next time after now. A one-off is removed once its
+run has started or been refused; its run, and the session, are kept.
+
+A run is an ordinary start, under the same policy, gates, budget and review as any
+other. An execute run sends the prompt as its first message; a plan run first writes a
+task named after the schedule and holding the prompt, as **plan first** in the composer
+does. The session's log opens with a `scheduled_start` event naming the schedule, the
+run and its rule. A start the node refuses (a channel at its daily ceiling, no usable
+model, a runtime it cannot use) is a failed run carrying the refusal's words, and
+starts nothing.
+
+Each schedule says what happens when it falls due while its last run's session is still
+going: `skip` (the default; the run is recorded as skipped, with why) or `start`
+anyway. With `pause_after` (`--pause-after N`), a schedule pauses itself after N failed
+runs in a row, a run failing when its start is refused or its session fails or runs out
+of budget, and says why; it fires again only once resumed, from its next time after
+then. `tracon schedule run` starts a run at once whatever the rule says, even while the
+schedule is paused, and moves nothing.
+
+The API is `GET`/`POST /api/schedules`, `GET`/`PATCH`/`DELETE /api/schedules/{id}`,
+`POST /api/schedules/{id}/run`, and `POST /api/schedules/{id}/pause` and `/resume`.
+A rule is `{"kind": "once", "at_ms": …}` or `{"kind": "every", "unit": "hour" | "day"
+| "weekday" | "week", "at": "HH:MM", "tz": "Europe/London", "on": "mon"}` (`on` for a
+week only; for an hour, `at` is the minute past it). A schedule that could never run
+(an unknown zone, a time of day that is not one, a one-off in the past, an unknown
+channel) is refused when it is kept, not when it fires. Schedules and their runs are in
+the data export.
+
 ### Where a session executes
 
 A session has two places: the node that supervises it (its record, its card, its
