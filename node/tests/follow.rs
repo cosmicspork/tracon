@@ -24,6 +24,9 @@ struct Forge {
     /// When set, the pull request is answered with GitHub's rate-limit 403,
     /// resetting at this epoch second.
     limited_until: Option<i64>,
+    /// The merge commit's sha and its check runs, read after a merge.
+    merge: Option<(String, Value)>,
+    merge_reads: usize,
 }
 
 type Shared = Arc<Mutex<Forge>>;
@@ -54,9 +57,18 @@ async fn stub(base: &str, forge: Shared) {
     };
     let checks = {
         let forge = forge.clone();
-        move || {
+        move |axum::extract::Path(sha): axum::extract::Path<String>| {
             let forge = forge.clone();
-            async move { Json(forge.lock().unwrap().checks.clone()) }
+            async move {
+                let mut f = forge.lock().unwrap();
+                match f.merge.clone() {
+                    Some((merge, checks)) if merge == sha => {
+                        f.merge_reads += 1;
+                        Json(checks)
+                    }
+                    _ => Json(f.checks.clone()),
+                }
+            }
         }
     };
     let app = Router::new()
@@ -236,6 +248,18 @@ async fn published_item(
     Shared,
     tracon_sync::work::WorkItem,
 ) {
+    published_item_as(acceptance, |_| {}).await
+}
+
+/// [`published_item`], with the review as `edit` leaves it.
+async fn published_item_as(
+    acceptance: &str,
+    edit: impl FnOnce(&mut ReviewRow),
+) -> (
+    support::harness::Harness,
+    Shared,
+    tracon_sync::work::WorkItem,
+) {
     let h = harness().await;
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap().to_string();
@@ -289,7 +313,9 @@ async fn published_item(
     let mut session = session_row("s1", &node, "personal");
     session.work_item_id = Some(item.id.clone());
     h.store.insert_session(&session).unwrap();
-    h.store.insert_review(&review(&node)).unwrap();
+    let mut row = review(&node);
+    edit(&mut row);
+    h.store.insert_review(&row).unwrap();
     open_publication(&h, "p1", "c1");
     (h, forge, item)
 }
@@ -700,4 +726,115 @@ async fn a_failed_check_on_the_published_revision_is_followed_up_up_to_the_cap()
     set_head(&forge, "fed", Some(true), &[("test", "failure", "fed")]);
     tracon::follow::tick(&h.tools).await;
     assert_eq!(follow_ups(&h).len(), 2);
+}
+
+#[tokio::test]
+async fn a_published_change_needs_a_look_until_opened_and_its_base_ci_is_read_after_the_merge() {
+    let (h, forge, _) = published_item_as("merge", |review| {
+        review.state = "approved".into();
+        review.target =
+            r#"{"provider":"github","project":"owner/name","base":"main","branch":"feat"}"#.into();
+        review.publish_result = Some(URL.into());
+    })
+    .await;
+    let standing = |h: &support::harness::Harness| {
+        let review = h.store.get_review("r1").unwrap().unwrap();
+        tracon::follow::standing(&h.store, &review).unwrap()
+    };
+    let needs_look = |h: &support::harness::Harness| {
+        let h = h.operator.clone();
+        async move {
+            let (status, body) =
+                support::http::call(&h, "GET", "/api/reviews?view=needs_look", None).await;
+            assert_eq!(status, axum::http::StatusCode::OK, "{body}");
+            body["reviews"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|r| r["id"].as_str().unwrap().to_string())
+                .collect::<Vec<_>>()
+        }
+    };
+    assert_eq!(standing(&h), None, "not looked at yet");
+
+    assert!(
+        tracon::follow::tick(&h.tools).await.is_empty(),
+        "the baseline"
+    );
+    let st = standing(&h).unwrap();
+    assert_eq!(
+        (st.state.as_str(), st.ci, st.ci_on),
+        ("open", Some("passed"), "head")
+    );
+    assert!(st.needs_look.is_empty(), "{st:?}");
+    assert!(needs_look(&h).await.is_empty());
+
+    set(&forge, false, "open", false, 2, "success");
+    assert_eq!(tracon::follow::tick(&h.tools).await.len(), 1);
+    let st = standing(&h).unwrap();
+    assert_eq!(st.unread, 2);
+    assert_eq!(st.needs_look, ["comments"]);
+    assert_eq!(needs_look(&h).await, ["r1"]);
+    let (_, all) =
+        support::http::call(&h.operator, "GET", "/api/reviews?view=published", None).await;
+    assert_eq!(all["reviews"][0]["standing"]["unread"], 2, "{all}");
+    assert_eq!(all["reviews"][0]["reachable"], true, "{all}");
+
+    // Opening it is the look.
+    support::http::call(&h.operator, "GET", "/api/reviews/r1", None).await;
+    let st = standing(&h).unwrap();
+    assert_eq!((st.unread, st.needs_look.len()), (0, 0), "{st:?}");
+    assert!(needs_look(&h).await.is_empty());
+
+    // Merged, and the base branch's CI on the merge commit fails: it is
+    // read, recorded once it settles, and the row says so.
+    {
+        let mut f = forge.lock().unwrap();
+        set_merged(&mut f);
+        f.merge = Some((
+            "m1".into(),
+            json!({ "check_runs": [
+                { "name": "test", "status": "in_progress", "conclusion": null, "head_sha": "m1" },
+            ] }),
+        ));
+    }
+    assert_eq!(tracon::follow::tick(&h.tools).await[0].changes, ["merged"]);
+    tracon::follow::tick(&h.tools).await;
+    let st = standing(&h).unwrap();
+    assert_eq!(
+        (st.state.as_str(), st.ci, st.ci_on),
+        ("merged", Some("pending"), "base")
+    );
+    forge.lock().unwrap().merge.as_mut().unwrap().1 = json!({ "check_runs": [
+        { "name": "test", "status": "completed", "conclusion": "failure", "head_sha": "m1" },
+    ] });
+    tracon::follow::tick(&h.tools).await;
+    let said = h
+        .store
+        .latest_event_payload("s1", "forge_follow", "p1")
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        said["changes"],
+        json!(["CI failed on `test` on the base after the merge"])
+    );
+    let st = standing(&h).unwrap();
+    assert_eq!((st.ci, st.ci_on), (Some("failed"), "base"));
+    assert_eq!(st.needs_look, ["base_ci_failed"]);
+    assert_eq!(needs_look(&h).await, ["r1"]);
+    assert!(follow_ups(&h).is_empty(), "nothing is started by it");
+
+    // Settled: read no more.
+    let reads = forge.lock().unwrap().merge_reads;
+    tracon::follow::tick(&h.tools).await;
+    assert_eq!(forge.lock().unwrap().merge_reads, reads);
+}
+
+fn set_merged(f: &mut Forge) {
+    f.pr = json!({
+        "number": 7, "title": "t", "state": "closed", "draft": false, "merged": true,
+        "merge_commit_sha": "m1",
+        "head": { "ref": "feat", "sha": "abc" }, "base": { "ref": "main" },
+        "comments": 2, "html_url": URL,
+    });
 }
