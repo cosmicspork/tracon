@@ -376,6 +376,16 @@ sub-agent's own transcript in the same log; **back to the session** returns. A C
 Code sub-agent runs inside Claude Code's own process, so it can be read but not
 messaged, and the page says so.
 
+`tracon-agent`'s sub-agents stay once they return. Started as a batch, they work in the
+background while the session goes on, and the session's turn waits for their results
+before it ends. One that has returned is idle, then parked after seven minutes; either
+way it keeps its transcript. From its view you can send it a message (it reads one at
+work with its next result, and an idle one starts again on it) or stop it without
+stopping the session. The agents' messages to each other show in the transcript as
+who wrote to whom. `[harness.subagent_limits]` sets how deep they nest, how many work at
+once, the requests a run makes before it is told to wrap up (it is stopped at half as
+many again), and when one is parked.
+
 ## Sessions that direct other sessions
 
 Four node tools let one agent split work across sessions on its channel and gather

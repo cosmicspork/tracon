@@ -13,6 +13,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::compact;
 use crate::conversation::{Block, Conversation, Role};
+use crate::crew::{self, Crew, Ended, NewMember, Saved, Standing};
 use crate::events::Events;
 use crate::journal::{Journal, Record};
 use crate::subagent::{self, Spawner};
@@ -156,22 +157,7 @@ pub trait Hooks: Send + Sync {
     fn child_usage(&self, _usage: &Usage, _request_id: Option<&str>) {}
     /// A subagent as it now stands: told as it starts, after each of its
     /// calls and model requests, and as it ends.
-    fn subagent(&self, _subagent: &Subagent) {}
-}
-
-/// A subagent as the operator is shown it.
-#[derive(Debug, Clone, Default, Serialize)]
-pub struct Subagent {
-    /// The parent's call that spawned it, which also names it.
-    pub id: String,
-    pub name: String,
-    pub model: String,
-    /// `working`, then `done`, `failed` or `stopped`.
-    pub status: &'static str,
-    /// The tool it last called, if any.
-    pub last_activity: Option<String>,
-    pub usage: Usage,
-    pub requests: u32,
+    fn subagent(&self, _subagent: &Standing) {}
 }
 
 /// A subagent's hooks: what it does reaches the parent's, its calls named
@@ -180,7 +166,9 @@ struct ChildHooks<'a> {
     parent: &'a dyn Hooks,
     call: &'a str,
     label: String,
-    state: std::sync::Mutex<Subagent>,
+    state: std::sync::Mutex<Standing>,
+    /// A crew member's standing is the crew's to keep and tell.
+    member: Option<(&'a Crew, &'a str)>,
 }
 
 impl ChildHooks<'_> {
@@ -189,7 +177,7 @@ impl ChildHooks<'_> {
     }
 
     /// Changes the subagent's standing and tells the parent.
-    fn report(&self, change: impl FnOnce(&mut Subagent)) {
+    fn report(&self, change: impl FnOnce(&mut Standing)) {
         let now = {
             let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
             change(&mut state);
@@ -204,7 +192,10 @@ impl Hooks for ChildHooks<'_> {
     fn tool_call(&self, id: &str, name: &str, input: &Value) {
         self.parent
             .child_tool_call(self.call, &self.label, &self.id(id), name, input);
-        self.report(|s| s.last_activity = Some(name.to_string()));
+        match self.member {
+            Some((crew, member)) => crew.activity(member, name),
+            None => self.report(|s| s.last_activity = Some(name.to_string())),
+        }
     }
     async fn permit(&self, id: &str, name: &str, input: &Value) -> Permit {
         self.parent
@@ -219,6 +210,10 @@ impl Hooks for ChildHooks<'_> {
     }
     fn usage(&self, usage: &Usage, request_id: Option<&str>, _context_used: u64) {
         self.parent.child_usage(usage, request_id);
+        if let Some((crew, member)) = self.member {
+            crew.request(member, usage);
+            return;
+        }
         self.report(|s| {
             s.usage.input += usage.input;
             s.usage.output += usage.output;
@@ -266,6 +261,16 @@ pub struct Agent<'a> {
     pub finish: Option<&'a Value>,
     /// For a subagent: the parent's call that spawned it, in its events.
     pub subagent: Option<&'a str>,
+    /// The session's sub-agents that outlive a call; `None` standalone,
+    /// where `spawn` runs one task inline.
+    pub crew: Option<&'a Crew>,
+    /// This agent's name in the crew: [`crew::ROOT`] for the session's own.
+    pub name: &'a str,
+    /// How deep this agent is: 0 for the session's own.
+    pub depth: u32,
+    /// For a subagent's run: requests before it is told to wrap up; it is
+    /// stopped at one and a half times this.
+    pub budget: Option<u32>,
 }
 
 /// A request that failed for good, and any answer text already shown.
@@ -300,7 +305,13 @@ impl Agent<'_> {
     fn specs(&self) -> Vec<Value> {
         let mut specs = self.tools.specs();
         if self.spawner.is_some() {
-            specs.push(subagent::spawn_spec());
+            specs.push(subagent::spawn_spec(self.crew.is_some()));
+            if self.crew.is_some() {
+                specs.push(subagent::wait_spec());
+            }
+        }
+        if self.crew.is_some() {
+            specs.push(subagent::message_spec());
         }
         if let Some(schema) = self.finish {
             specs.push(subagent::finish_spec(schema));
@@ -348,6 +359,32 @@ impl Agent<'_> {
         loop {
             if self.max_turns.is_some_and(|max| requests >= max) {
                 return Ok(Outcome::MaxTurns);
+            }
+            if let Some(budget) = self.budget {
+                if requests >= budget + budget / 2 {
+                    self.emit("budget", json!({"requests": requests, "stopped": true}));
+                    return Ok(Outcome::MaxTurns);
+                }
+                if requests == budget {
+                    self.emit("budget", json!({"requests": requests, "stopped": false}));
+                    self.push(
+                        conv,
+                        Role::User,
+                        vec![Block::Text(subagent::wrap_up(budget))],
+                    );
+                }
+            }
+            // What other agents and the operator sent, and results that came
+            // in, before the next request.
+            if let Some(crew) = self.crew {
+                let mail = crew.drain(self.name);
+                if !mail.is_empty() {
+                    self.push(
+                        conv,
+                        Role::User,
+                        mail.iter().map(crew::Mail::block).collect(),
+                    );
+                }
             }
             if let Some(window) = self.context_window {
                 let size = compact::estimate(conv, overhead);
@@ -497,6 +534,20 @@ impl Agent<'_> {
                     );
                     continue;
                 }
+                // Sub-agents still at work: their results are what comes
+                // next, so the turn waits for them rather than ending.
+                if let Some(crew) = self.crew {
+                    let running = crew.running_children(self.name);
+                    if !running.is_empty() || crew.has_mail(self.name) {
+                        self.emit("waiting", json!({"turn": turn, "for": running}));
+                        if !crew.wait_for_mail(self.name, self.cancel).await {
+                            return Ok(Outcome::Cancelled);
+                        }
+                        if crew.has_mail(self.name) {
+                            continue;
+                        }
+                    }
+                }
                 if self.finish.is_some() {
                     malformed += 1;
                     let problem = "the task ends only by calling `finish` with the result";
@@ -573,11 +624,45 @@ impl Agent<'_> {
                     i += 1;
                     continue;
                 }
+                if let Some(crew) = self.crew {
+                    let batched = name == subagent::SPAWN
+                        && self.spawner.is_some()
+                        && subagent::batch(input).is_some();
+                    if batched || name == subagent::WAIT || name == subagent::MESSAGE {
+                        let started = Instant::now();
+                        self.announce(id, name, input, turn);
+                        let out = match self.asked(id, name, input, &mut cancelled).await {
+                            Err(out) => out,
+                            Ok(()) if batched => {
+                                let system = conv.system.clone();
+                                let key = conv.cache_key.clone();
+                                self.spawn_batch(
+                                    crew,
+                                    id,
+                                    input,
+                                    &system,
+                                    key.as_deref(),
+                                    &mut cancelled,
+                                )
+                                .await
+                            }
+                            Ok(()) if name == subagent::WAIT => {
+                                self.wait_call(crew, input, &mut cancelled).await
+                            }
+                            Ok(()) => self.message_call(crew, input),
+                        };
+                        results.push(self.finish_call(id, name, out, started, turn, totals));
+                        i += 1;
+                        continue;
+                    }
+                }
                 if let (subagent::SPAWN, Some(spawner)) = (name.as_str(), self.spawner) {
                     // The spawns of one response together, so they run at once.
                     let group = calls[i..]
                         .iter()
-                        .take_while(|(_, n, _)| n == subagent::SPAWN)
+                        .take_while(|(_, n, input)| {
+                            n == subagent::SPAWN && subagent::batch(input).is_none()
+                        })
                         .count();
                     let system = conv.system.clone();
                     let key = conv.cache_key.clone();
@@ -603,6 +688,10 @@ impl Agent<'_> {
                 let out = self.run_call(id, name, input.clone(), &mut cancelled).await;
                 results.push(self.finish_call(id, name, out, started, turn, totals));
                 i += 1;
+            }
+            // A message to an agent at work reaches it with its next result.
+            if let Some(crew) = self.crew {
+                results.extend(crew.drain(self.name).iter().map(crew::Mail::block));
             }
             conv.push(Role::User, results);
             if cancelled || self.cancel.is_cancelled() {
@@ -691,7 +780,7 @@ impl Agent<'_> {
     }
 
     /// The spawn calls of one response: each asked in turn, then those
-    /// allowed run at once, at most [`subagent::MAX_PARALLEL`] together.
+    /// allowed run at once, at most the spawner's `parallel` together.
     /// Their usage is the parent's.
     #[allow(clippy::too_many_arguments)]
     async fn spawn_group(
@@ -742,7 +831,7 @@ impl Agent<'_> {
             }));
         }
         let done: Vec<_> = futures_util::stream::iter(runs)
-            .buffered(subagent::MAX_PARALLEL)
+            .buffered(spawner.limits.parallel.max(1))
             .collect()
             .await;
         if self.cancel.is_cancelled() {
@@ -806,17 +895,20 @@ impl Agent<'_> {
             parent: self.hooks,
             call,
             label: label.clone(),
-            state: std::sync::Mutex::new(Subagent {
+            state: std::sync::Mutex::new(Standing {
                 id: call.to_string(),
                 name: label,
+                agent_type: "subagent".into(),
                 model: input["model"]
                     .as_str()
                     .filter(|m| !m.is_empty())
                     .unwrap_or(&spawner.model)
                     .to_string(),
+                parent_call: call.to_string(),
                 status: "working",
-                ..Subagent::default()
+                ..Standing::default()
             }),
+            member: None,
         };
         hooks.report(|_| {});
         let cancel = self.cancel.child_token();
@@ -828,11 +920,15 @@ impl Agent<'_> {
             hooks: &hooks,
             cancel: &cancel,
             journal: None,
-            max_turns: Some(subagent::CHILD_MAX_TURNS),
+            max_turns: None,
             context_window: window,
             spawner: None,
             finish: Some(&schema),
             subagent: Some(call),
+            crew: None,
+            name: crew::ROOT,
+            depth: self.depth + 1,
+            budget: Some(spawner.limits.requests),
         };
         self.emit(
             "spawned",
@@ -844,8 +940,10 @@ impl Agent<'_> {
                 "the subagent stopped without calling finish; it last said: {text}"
             )),
             Ok(Outcome::MaxTurns) => Output::error(format!(
-                "the subagent made {} model requests without finishing, and was stopped",
-                subagent::CHILD_MAX_TURNS
+                "the subagent made {} model requests, half again its budget, without finishing, \
+                 and was stopped; it last said: {}",
+                spawner.limits.hard_requests(),
+                crew::last_said(&conv)
             )),
             Ok(Outcome::Cancelled) => Output::error("stopped: the turn was cancelled"),
             Ok(Outcome::Stopped { reason }) => {
@@ -1069,6 +1167,213 @@ impl Agent<'_> {
     }
 
     /// Why a call cannot run as written, said to the model.
+    /// Asks the node about a call the loop answers itself, as every call is
+    /// asked: `Err` is the result of one not to run.
+    async fn asked(
+        &self,
+        id: &str,
+        name: &str,
+        input: &Value,
+        cancelled: &mut bool,
+    ) -> Result<(), Output> {
+        if *cancelled {
+            return Err(Output::error("not run: the turn was cancelled"));
+        }
+        match self.hooks.permit(id, name, input).await {
+            Permit::Allow => {
+                self.record(Record::ToolStarted { id: id.to_string() });
+                Ok(())
+            }
+            Permit::Deny(why) => Err(Output::error(why)),
+            Permit::Cancelled => {
+                *cancelled = true;
+                Err(Output::error("not run: the turn was cancelled"))
+            }
+        }
+    }
+
+    /// A batch: each task becomes a named member of the crew, started at
+    /// once, or when a place is free. The background ones' names are the
+    /// answer; the blocking ones are waited for and their results added.
+    async fn spawn_batch(
+        &self,
+        crew: &Crew,
+        call: &str,
+        input: &Value,
+        system: &str,
+        cache_key: Option<&str>,
+        cancelled: &mut bool,
+    ) -> Output {
+        let Some(spawner) = self.spawner else {
+            return Output::error("not run: this agent may not start subagents");
+        };
+        let (context, tasks) = match subagent::batch(input) {
+            Some(Ok(b)) => b,
+            Some(Err(e)) => return Output::error(format!("not run: {e}")),
+            None => return Output::error("not run: `tasks` is missing"),
+        };
+        let mut chosen = Vec::new();
+        for t in &tasks {
+            match &t.model {
+                None => chosen.push((spawner.model.clone(), spawner.window)),
+                Some(m) => match spawner.allows(m) {
+                    Some(window) => chosen.push((m.clone(), window)),
+                    None => {
+                        return Output::error(format!(
+                            "not run: `{m}` is not a model this session's provider offers; \
+                             these are: {}",
+                            spawner.models().join(", ")
+                        ))
+                    }
+                },
+            }
+        }
+        // The session's prompt, without an orientation a nested one already has.
+        let base = system
+            .strip_prefix(subagent::CHILD_ORIENTATION)
+            .map(str::trim_start)
+            .unwrap_or(system);
+        let mut background = Vec::new();
+        let mut blocking = Vec::new();
+        for (t, (model, window)) in tasks.into_iter().zip(chosen) {
+            let mut conv = Conversation::new(format!("{}\n\n{base}", subagent::CHILD_ORIENTATION));
+            conv.cache_key = cache_key.map(|k| format!("{k}/{call}/{}", crew::slug(&t.name)));
+            conv.push(
+                Role::User,
+                vec![Block::Text(format!(
+                    "{context}\n\n# Your task\n\n{}",
+                    t.task
+                ))],
+            );
+            let name = crew.add(NewMember {
+                name: t.name,
+                agent_type: t.agent_type,
+                model,
+                window,
+                call: call.to_string(),
+                parent: self.name.to_string(),
+                depth: self.depth + 1,
+                schema: t.schema,
+                conv,
+            });
+            if t.blocking {
+                blocking.push(name);
+            } else {
+                background.push(name);
+            }
+        }
+        for name in background.iter().chain(&blocking) {
+            crew.start(name);
+        }
+        self.emit(
+            "spawned",
+            json!({"id": call, "background": background, "blocking": blocking}),
+        );
+        let mut out = json!({
+            "started": background,
+            "note": "Each result reaches you as a message when it arrives; call `wait` to block \
+                     until they are done. Send a follow-up with `message`.",
+        });
+        if !blocking.is_empty() {
+            match crew.wait(self.name, &blocking, false, self.cancel).await {
+                Some(results) => out["results"] = crew::waited(&results),
+                None => {
+                    *cancelled = true;
+                    return Output::error("stopped: the turn was cancelled");
+                }
+            }
+        }
+        Output::ok(out.to_string())
+    }
+
+    async fn wait_call(&self, crew: &Crew, input: &Value, cancelled: &mut bool) -> Output {
+        let names: Vec<String> = input["names"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(|n| crew.by_key(n).unwrap_or_else(|| n.to_string()))
+            .collect();
+        if names.is_empty()
+            && crew.running_children(self.name).is_empty()
+            && !crew.has_mail(self.name)
+        {
+            return Output::error("nothing to wait for: none of your subagents is working");
+        }
+        match crew
+            .wait(self.name, &names, input["any"] == true, self.cancel)
+            .await
+        {
+            Some(results) => Output::ok(crew::waited(&results).to_string()),
+            None => {
+                *cancelled = true;
+                Output::error("stopped: the turn was cancelled")
+            }
+        }
+    }
+
+    fn message_call(&self, crew: &Crew, input: &Value) -> Output {
+        let to = input["to"].as_str().unwrap_or_default();
+        let text = input["text"].as_str().unwrap_or_default();
+        match crew.send(self.name, to, text) {
+            Ok(to) if to == crew::ROOT => Output::ok("sent to the agent that started you"),
+            Ok(to) => Output::ok(format!("sent to `{to}`")),
+            Err(e) => Output::error(format!("not sent: {e}")),
+        }
+    }
+
+    /// One run of a crew member, on this agent's tools, client and hooks
+    /// (the session's): from what waits for it to how it ended. Returns
+    /// what the journal keeps of it when it ends idle.
+    pub async fn run_member(&self, crew: &Crew, name: &str) -> Option<Saved> {
+        let mut run = crew.take_run(name)?;
+        let other = (run.model != self.spawner.map(|s| s.model.as_str()).unwrap_or_default())
+            .then(|| self.client.with_model(&run.model));
+        let hooks = ChildHooks {
+            parent: self.hooks,
+            call: &run.key,
+            label: run.name.clone(),
+            state: std::sync::Mutex::new(Standing::default()),
+            member: Some((crew, name)),
+        };
+        let child = Agent {
+            client: other.as_ref().unwrap_or(self.client),
+            tools: self.tools,
+            cx: self.cx,
+            events: self.events,
+            hooks: &hooks,
+            cancel: &run.cancel,
+            journal: None,
+            max_turns: None,
+            context_window: run.window,
+            spawner: self.spawner.filter(|s| run.depth < s.limits.depth),
+            finish: Some(&run.schema),
+            subagent: Some(&run.key),
+            crew: Some(crew),
+            name,
+            depth: run.depth,
+            budget: Some(crew.limits.requests),
+        };
+        let mut totals = Totals::default();
+        let outcome = child.run(&mut run.conv, &mut totals).await;
+        crew::close_open_calls(&mut run.conv);
+        crew.add_usage(&totals.usage);
+        let ended = match outcome {
+            Ok(Outcome::Returned { value }) => Ended::Returned(value.to_string()),
+            Ok(Outcome::MaxTurns) => Ended::Budget(crew::last_said(&run.conv)),
+            Ok(Outcome::Cancelled) => Ended::Stopped,
+            Ok(Outcome::Finished { text }) => Ended::Failed(format!(
+                "it stopped without calling finish; it last said: {text}"
+            )),
+            Ok(Outcome::Stopped { reason }) => Ended::Failed(format!("it was stopped: {reason}")),
+            Ok(Outcome::ContextOverflow { message }) => {
+                Ended::Failed(format!("its context overflowed: {message}"))
+            }
+            Err(e) => Ended::Failed(format!("it failed: {e}")),
+        };
+        crew.finish_run(name, run.conv, ended)
+    }
+
     fn problem(&self, name: &str, input: &Value, finish_reason: Option<&str>) -> Option<String> {
         if finish_reason == Some("length") {
             return Some(
@@ -1081,11 +1386,19 @@ impl Agent<'_> {
             return Some("not run: the call names no tool".into());
         }
         let extra = (name == subagent::SPAWN && self.spawner.is_some())
-            || (name == subagent::FINISH && self.finish.is_some());
+            || (name == subagent::FINISH && self.finish.is_some())
+            || (name == subagent::WAIT && self.spawner.is_some() && self.crew.is_some())
+            || (name == subagent::MESSAGE && self.crew.is_some());
         if self.tools.get(name).is_none() && !extra {
             let mut names = self.tools.names();
             if self.spawner.is_some() {
                 names.push(subagent::SPAWN);
+                if self.crew.is_some() {
+                    names.push(subagent::WAIT);
+                }
+            }
+            if self.crew.is_some() {
+                names.push(subagent::MESSAGE);
             }
             if self.finish.is_some() {
                 names.push(subagent::FINISH);

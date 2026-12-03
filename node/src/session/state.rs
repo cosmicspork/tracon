@@ -223,6 +223,13 @@ pub mod event_kind {
     /// An agent started this session with `session_start`: `by` as it
     /// reads, and `by_session_id` or `by_lane` for which one.
     pub const SESSION_STARTED_BY_AGENT: &str = "session_started_by_agent";
+    /// A message between a session's agents, or from the operator to a
+    /// sub-agent: `from` and `to` by name (null for the session's own
+    /// agent; `from: operator` for the operator), with each one's id
+    /// (`from_id`, `to_id`) and the `text`.
+    pub const SUBAGENT_MESSAGE: &str = "subagent_message";
+    /// The operator stopped one sub-agent (`id`), and nothing else.
+    pub const SUBAGENT_STOPPED: &str = "subagent_stopped";
     /// A compaction began: the operator asked for one (`trigger`: `manual`,
     /// recorded as its turn is dispatched), or the harness said it started
     /// one (`threshold` or `overflow`, or no `trigger` when the harness does

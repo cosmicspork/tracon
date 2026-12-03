@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::compact;
 use crate::conversation::{Block, Message, Role};
+use crate::crew;
 
 /// What the model is told about a call the process died before starting.
 pub const NOT_RUN: &str = "not run: the harness restarted before this call ran. Call it again \
@@ -60,6 +61,11 @@ pub enum Record {
     Compacted {
         summary: String,
         keep: usize,
+    },
+    /// A sub-agent as it went idle, with its conversation: a reloaded
+    /// session has it back, parked. The latest of each name counts.
+    Member {
+        member: crew::Saved,
     },
 }
 
@@ -120,6 +126,8 @@ pub struct Restored {
     /// Calls answered here rather than from the record: their results are not
     /// in the journal yet, and the caller writes them.
     pub interrupted: Vec<Interrupted>,
+    /// The sub-agents kept as they last went idle, in the order first kept.
+    pub members: Vec<crew::Saved>,
 }
 
 /// Rebuilds a session from its journal. Every tool call in it comes back with
@@ -184,6 +192,12 @@ pub fn restore(path: &Path) -> std::io::Result<Restored> {
                     calls.close(&mut out);
                 }
                 compact::apply_prune(&mut out.messages, &results);
+            }
+            Record::Member { member } => {
+                match out.members.iter_mut().find(|m| m.name == member.name) {
+                    Some(m) => *m = member,
+                    None => out.members.push(member),
+                }
             }
             Record::Compacted { summary, keep } => {
                 if let Some(calls) = open.take() {
@@ -322,6 +336,43 @@ mod tests {
             asked,
             [("running", true), ("asked", true), ("never", false)]
         );
+    }
+
+    /// A sub-agent comes back as it last went idle, once, whatever calls of
+    /// the session's were open around it.
+    #[test]
+    fn a_sub_agent_comes_back_as_it_last_went_idle() {
+        let dir = tempfile::tempdir().unwrap();
+        let j = Journal::open(dir.path(), "s9").unwrap();
+        let member = |said: &str| crew::Saved {
+            name: "look".into(),
+            agent_type: "explore".into(),
+            model: "m".into(),
+            window: None,
+            call: "c1".into(),
+            parent: crew::ROOT.into(),
+            depth: 1,
+            schema: serde_json::json!({"type": "object"}),
+            system: "sys".into(),
+            messages: vec![Message {
+                role: Role::User,
+                blocks: vec![Block::Text(said.into())],
+            }],
+        };
+        j.write(&Record::Message {
+            role: Role::Assistant,
+            blocks: vec![call("c1")],
+        });
+        j.write(&Record::Member {
+            member: member("first"),
+        });
+        j.write(&Record::Member {
+            member: member("second"),
+        });
+        let r = restore(&Journal::path(dir.path(), "s9")).unwrap();
+        assert_eq!(r.members, vec![member("second")]);
+        // The open call is still closed as before.
+        assert_eq!(r.messages.len(), 2);
     }
 
     #[test]

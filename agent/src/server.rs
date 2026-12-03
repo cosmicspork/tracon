@@ -29,10 +29,9 @@ use serde_json::{json, Value};
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
-use crate::agent::{
-    Agent, Compacting, Compaction, Hooks, Outcome, Permit, Subagent, Totals, Trigger,
-};
+use crate::agent::{Agent, Compacting, Compaction, Hooks, Outcome, Permit, Totals, Trigger};
 use crate::conversation::{Block, Conversation, Role};
+use crate::crew::{self, Crew, Launcher, Standing};
 use crate::events::{self, Events};
 use crate::journal::{self, Journal, Record, Restored};
 use crate::prompt::ORIENTATION;
@@ -113,7 +112,7 @@ pub async fn serve(settings: Settings, reader: Reader, writer: Writer) -> anyhow
                             .await;
                             match opened {
                                 Ok(s) => {
-                                    sessions.insert(id.clone(), Arc::new(s));
+                                    sessions.insert(id.clone(), opened_session(s, &settings));
                                     Ok(json!(NewSessionResult {
                                         session_id: id,
                                         config_options: Vec::new(),
@@ -134,7 +133,7 @@ pub async fn serve(settings: Settings, reader: Reader, writer: Writer) -> anyhow
                         }
                         Ok(p) => match load(&p, &settings, &peer, &events).await {
                             Ok(s) => {
-                                sessions.insert(p.session_id, Arc::new(s));
+                                sessions.insert(p.session_id, opened_session(s, &settings));
                                 Ok(json!({}))
                             }
                             Err(e) => Err(invalid(e)),
@@ -178,6 +177,27 @@ pub async fn serve(settings: Settings, reader: Reader, writer: Writer) -> anyhow
                     tokio::spawn(async move {
                         let _ = reply.send(session.compact(&settings).await);
                     });
+                }
+                methods::TRACON_SUBAGENT_MESSAGE => {
+                    let result =
+                        match serde_json::from_value::<types::SubagentMessageParams>(params) {
+                            Ok(p) => match sessions.get(&p.session_id) {
+                                Some(s) => s.message_subagent(&p.subagent_id, &p.text),
+                                None => Err(invalid(format!("no session {}", p.session_id))),
+                            },
+                            Err(e) => Err(invalid(e.to_string())),
+                        };
+                    let _ = reply.send(result);
+                }
+                methods::TRACON_SUBAGENT_STOP => {
+                    let result = match serde_json::from_value::<types::SubagentStopParams>(params) {
+                        Ok(p) => match sessions.get(&p.session_id) {
+                            Some(s) => s.stop_subagent(&p.subagent_id),
+                            None => Err(invalid(format!("no session {}", p.session_id))),
+                        },
+                        Err(e) => Err(invalid(e.to_string())),
+                    };
+                    let _ = reply.send(result);
                 }
                 methods::SESSION_CLOSE => {
                     if let Ok(p) = serde_json::from_value::<SessionIdParams>(params) {
@@ -236,6 +256,102 @@ async fn load(
     .await
 }
 
+/// A session as the server keeps it: shared, its crew able to start runs.
+fn opened_session(session: Session, settings: &Arc<Settings>) -> Arc<Session> {
+    let session = Arc::new(session);
+    session.crew.set_launcher(Box::new(CrewLauncher {
+        session: Arc::downgrade(&session),
+        settings: settings.clone(),
+    }));
+    session
+}
+
+/// Runs a session's sub-agents on tasks of their own, and tells the node how
+/// each stands and what passes between them.
+struct CrewLauncher {
+    session: std::sync::Weak<Session>,
+    settings: Arc<Settings>,
+}
+
+impl Launcher for CrewLauncher {
+    fn launch(&self, name: String) {
+        let weak = self.session.clone();
+        let settings = self.settings.clone();
+        tokio::spawn(async move {
+            let Some(session) = weak.upgrade() else {
+                return;
+            };
+            let idle = session.run_member(&name, &settings).await;
+            let park_after = session.crew.limits.park_after;
+            drop(session);
+            if idle {
+                tokio::time::sleep(park_after).await;
+                if let Some(session) = weak.upgrade() {
+                    session.crew.park_if_idle(&name);
+                }
+            }
+        });
+    }
+
+    fn report(&self, standing: &Standing) {
+        if let Some(session) = self.session.upgrade() {
+            let _ = session
+                .out
+                .send(Out::Update(SessionUpdate::Other(subagent_update(standing))));
+        }
+    }
+
+    fn message(&self, from: &str, to: &str, text: &str) {
+        let Some(session) = self.session.upgrade() else {
+            return;
+        };
+        let who = |name: &str| match name {
+            crew::ROOT => (Value::Null, Value::Null),
+            crew::OPERATOR => (json!("operator"), Value::Null),
+            n => (
+                json!(n),
+                session
+                    .crew
+                    .member(n)
+                    .map(|m| json!(m.key))
+                    .unwrap_or(Value::Null),
+            ),
+        };
+        let (from_name, from_id) = who(from);
+        let (to_name, to_id) = who(to);
+        let _ = session.out.send(Out::Update(SessionUpdate::Other(json!({
+            "sessionUpdate": "subagent_message",
+            "from": from_name,
+            "fromId": from_id,
+            "to": to_name,
+            "toId": to_id,
+            "text": text,
+        }))));
+    }
+}
+
+/// A sub-agent's standing as the node reads any harness's.
+fn subagent_update(s: &Standing) -> Value {
+    let cache_read = s.usage.cache_read.min(s.usage.input);
+    json!({
+        "sessionUpdate": "subagent",
+        "subagentId": s.id,
+        "name": s.name,
+        "agentType": s.agent_type,
+        "model": s.model,
+        "parentToolCallId": s.parent_call,
+        "status": s.status,
+        "lastActivity": s.last_activity,
+        "usage": {
+            "inputTokens": s.usage.input - cache_read,
+            "outputTokens": s.usage.output,
+            "cachedReadTokens": cache_read,
+            "requests": s.requests,
+            "costUsd": null,
+        },
+    })
+}
+
 fn invalid(message: impl Into<String>) -> RpcError {
     RpcError {
         code: -32602,
@@ -251,6 +367,8 @@ struct Session {
     events: Arc<Events>,
     journal: Option<Journal>,
     out: mpsc::UnboundedSender<Out>,
+    /// Its sub-agents that outlive a call.
+    crew: Crew,
     /// One prompt at a time; the next waits for the conversation.
     state: tokio::sync::Mutex<(Conversation, Totals)>,
     turn: Mutex<Option<CancellationToken>>,
@@ -296,8 +414,17 @@ impl Session {
         let Restored {
             messages,
             interrupted,
+            members,
             ..
         } = restored.unwrap_or_default();
+        let crew = Crew::new(
+            settings
+                .spawner
+                .as_ref()
+                .map(|s| s.limits)
+                .unwrap_or_default(),
+        );
+        crew.restore(members);
         if let (Some(j), false) = (&journal, loaded) {
             j.write(&Record::Session {
                 id: id.to_string(),
@@ -362,15 +489,62 @@ impl Session {
             events: events.clone(),
             journal,
             out,
+            crew,
             state: tokio::sync::Mutex::new((conversation, Totals::default())),
             turn: Mutex::new(None),
         })
     }
 
+    /// Cancels the turn, and with it every sub-agent at work.
     fn cancel(&self) {
         if let Some(t) = self.turn.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
             t.cancel();
         }
+        self.crew.stop_all();
+    }
+
+    /// One run of a sub-agent, on the session's tools and hooks. True when
+    /// it ended idle, and is kept in the journal so.
+    async fn run_member(&self, name: &str, settings: &Settings) -> bool {
+        let Some(member) = self.crew.member(name) else {
+            return false;
+        };
+        let hooks = self.hooks(settings, &member.cancel);
+        let saved = self
+            .agent(settings, &hooks, &member.cancel)
+            .run_member(&self.crew, name)
+            .await;
+        hooks.flush_text();
+        match saved {
+            Some(member) => {
+                if let Some(j) = &self.journal {
+                    j.write(&Record::Member { member });
+                }
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The operator's message to a sub-agent.
+    fn message_subagent(&self, id: &str, text: &str) -> Result<Value, RpcError> {
+        let name = self
+            .crew
+            .by_key(id)
+            .ok_or_else(|| invalid(format!("no sub-agent {id} in this session")))?;
+        self.crew
+            .send(crew::OPERATOR, &name, text)
+            .map(|to| json!({ "to": to }))
+            .map_err(invalid)
+    }
+
+    /// Stops one sub-agent, and nothing else of the session.
+    fn stop_subagent(&self, id: &str) -> Result<Value, RpcError> {
+        let name = self
+            .crew
+            .by_key(id)
+            .ok_or_else(|| invalid(format!("no sub-agent {id} in this session")))?;
+        self.crew.stop(&name).map(|()| json!({})).map_err(invalid)
     }
 
     async fn prompt(
@@ -404,6 +578,11 @@ impl Session {
             .run(conv, totals)
             .await;
         self.end(&hooks).await;
+        // What the sub-agents spent while the turn ran is the turn's too.
+        let crew_usage = self.crew.take_usage();
+        totals.usage.input += crew_usage.input;
+        totals.usage.output += crew_usage.output;
+        totals.usage.cache_read += crew_usage.cache_read;
         let usage = turn_usage(&before, &totals.usage);
         let stop_reason = match outcome {
             // Only a subagent returns; a session's own turn never does.
@@ -500,6 +679,10 @@ impl Session {
             spawner: settings.spawner.as_ref(),
             finish: None,
             subagent: None,
+            crew: Some(&self.crew),
+            name: crew::ROOT,
+            depth: 0,
+            budget: None,
         }
     }
 
@@ -781,25 +964,8 @@ impl Hooks for Wired<'_> {
 
     /// Said the way the node reads any harness's sub-agents; the cost is
     /// the gateway's to know, not this process's.
-    fn subagent(&self, s: &Subagent) {
-        let cache_read = s.usage.cache_read.min(s.usage.input);
-        self.send(SessionUpdate::Other(json!({
-            "sessionUpdate": "subagent",
-            "subagentId": s.id,
-            "name": s.name,
-            "agentType": "subagent",
-            "model": s.model,
-            "parentToolCallId": s.id,
-            "status": s.status,
-            "lastActivity": s.last_activity,
-            "usage": {
-                "inputTokens": s.usage.input - cache_read,
-                "outputTokens": s.usage.output,
-                "cachedReadTokens": cache_read,
-                "requests": s.requests,
-                "costUsd": null,
-            },
-        })));
+    fn subagent(&self, s: &Standing) {
+        self.send(SessionUpdate::Other(subagent_update(s)));
     }
 
     fn tool_result(&self, id: &str, _name: &str, output: &Output) {
@@ -916,10 +1082,27 @@ fn describe(id: &str, name: &str, input: &Value, status: &str) -> ToolCall {
         ),
         subagent::SPAWN => (
             "think",
-            format!(
-                "subagent: {}",
-                subagent::label(input["task"].as_str().unwrap_or_default())
-            ),
+            match input["tasks"].as_array() {
+                Some(tasks) => format!(
+                    "subagents: {}",
+                    tasks
+                        .iter()
+                        .filter_map(|t| t["name"].as_str())
+                        .map(crate::crew::slug)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+                None => format!(
+                    "subagent: {}",
+                    subagent::label(input["task"].as_str().unwrap_or_default())
+                ),
+            },
+        ),
+        // Between the session's own agents: the same kind as starting one.
+        subagent::WAIT => ("think", "wait for subagents".to_string()),
+        subagent::MESSAGE => (
+            "think",
+            format!("message {}", input["to"].as_str().unwrap_or("?")),
         ),
         _ => ("other", name.to_string()),
     };

@@ -518,9 +518,11 @@ pub struct LaunchSpec {
     /// set (for Claude Code, the few built-ins a node session uses).
     pub tools: Vec<String>,
     /// Let the harness hand work to sub-agents (`[harness] subagents`): for
-    /// Claude Code, its `Task` tool added to the default set. Off by default;
-    /// an operator's own `tools` list names `Task` itself.
+    /// Claude Code, its `Agent` tool added to the default set. Off by
+    /// default; an operator's own `tools` list names it itself.
     pub subagents: bool,
+    /// How far `tracon-agent`'s sub-agents may go.
+    pub subagent_limits: crate::config::SubagentLimits,
     /// Environment for the harness process: the gateway wiring.
     pub env: Vec<(String, String)>,
     /// Environment for the harness process that must not be readable from
@@ -722,6 +724,24 @@ pub trait HarnessHandle: Send + Sync {
     async fn compact(&self) -> Result<TurnResult, AdapterError> {
         Err(AdapterError::Protocol(
             "this harness does not compact on request".into(),
+        ))
+    }
+    /// The operator's message to one of the session's sub-agents, by the id
+    /// the harness gave it. Only a harness whose sub-agents can be reached
+    /// from outside it takes one.
+    async fn message_subagent(&self, _id: &str, _text: &str) -> Result<(), AdapterError> {
+        Err(AdapterError::Protocol(
+            "this harness runs its sub-agents inside its own process; they take no messages \
+             from outside it"
+                .into(),
+        ))
+    }
+    /// Stops one of the session's sub-agents and nothing else.
+    async fn stop_subagent(&self, _id: &str) -> Result<(), AdapterError> {
+        Err(AdapterError::Protocol(
+            "this harness runs its sub-agents inside its own process; one cannot be stopped \
+             alone"
+                .into(),
         ))
     }
     async fn cancel(&self) -> Result<(), AdapterError>;

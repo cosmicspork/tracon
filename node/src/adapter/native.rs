@@ -88,6 +88,7 @@ impl NativeAdapter {
             argv.push("--system-prompt-file".into());
             argv.push(file.clone());
         }
+        argv.extend(spec.subagent_limits.args());
         RunnerCommand {
             argv,
             env: spec.env.clone(),
@@ -785,6 +786,35 @@ impl HarnessHandle for NativeHandle {
         Ok(turn)
     }
 
+    async fn message_subagent(&self, id: &str, text: &str) -> Result<(), AdapterError> {
+        self.peer
+            .request::<_, serde_json::Value>(
+                methods::TRACON_SUBAGENT_MESSAGE,
+                &types::SubagentMessageParams {
+                    session_id: self.session_id.clone(),
+                    subagent_id: id.to_string(),
+                    text: text.to_string(),
+                },
+            )
+            .await
+            .map(|_| ())
+            .map_err(rpc_error)
+    }
+
+    async fn stop_subagent(&self, id: &str) -> Result<(), AdapterError> {
+        self.peer
+            .request::<_, serde_json::Value>(
+                methods::TRACON_SUBAGENT_STOP,
+                &types::SubagentStopParams {
+                    session_id: self.session_id.clone(),
+                    subagent_id: id.to_string(),
+                },
+            )
+            .await
+            .map(|_| ())
+            .map_err(rpc_error)
+    }
+
     async fn cancel(&self) -> Result<(), AdapterError> {
         self.peer
             .notify(
@@ -991,6 +1021,7 @@ mod tests {
             mcp_servers: Vec::new(),
             tools: Vec::new(),
             subagents: false,
+            subagent_limits: Default::default(),
             env: Vec::new(),
             secret_env: Default::default(),
             system_prompt_file: Some("/root/.tracon/orientation.md".into()),
@@ -1013,5 +1044,19 @@ mod tests {
             ]
         );
         assert_eq!(cmd.workdir.as_deref(), Some("/work"));
+        // Sub-agent limits are passed only where they differ from the agent's.
+        let spec = LaunchSpec {
+            subagent_limits: crate::config::SubagentLimits {
+                depth: 2,
+                park_secs: 60,
+                ..Default::default()
+            },
+            ..spec
+        };
+        let argv = NativeAdapter::cmd(&spec).argv;
+        assert_eq!(
+            argv[argv.len() - 4..],
+            ["--subagent-depth", "2", "--subagent-park-secs", "60"]
+        );
     }
 }

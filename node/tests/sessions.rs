@@ -2194,6 +2194,45 @@ async fn a_sub_agent_is_recorded_on_each_change_of_status() {
     assert_eq!(done["usage"]["input_tokens"], 600);
 }
 
+/// A message between a session's agents is recorded as its own event; the
+/// operator's word to a sub-agent goes to the harness, and one that keeps its
+/// sub-agents to itself says so.
+#[tokio::test]
+async fn messages_between_agents_are_recorded_and_a_closed_harness_refuses_the_operators() {
+    state::isolate();
+    let rig = Rig::start(10_000, Duration::from_secs(60)).await;
+    rig.events
+        .send(HarnessEvent::Other(json!({
+            "sessionUpdate": "subagent_message", "from": null, "fromId": null,
+            "to": "look", "toId": "c1/look", "text": "and the hidden ones?",
+        })))
+        .await
+        .unwrap();
+    assert!(rig.await_events("subagent_message", 1).await);
+    let events = rig.store.events_after(&rig.session_id, 0, 100).unwrap();
+    let sent = events
+        .iter()
+        .find(|e| e.kind == "subagent_message")
+        .unwrap();
+    assert_eq!(sent.payload["to_id"], "c1/look");
+    assert_eq!(sent.payload["from"], serde_json::Value::Null);
+    assert_eq!(sent.payload["text"], "and the hidden ones?");
+
+    let (ack, wait) = tokio::sync::oneshot::channel();
+    rig.commands
+        .send(Command::Subagent {
+            id: "c1/look".into(),
+            message: None,
+            ack,
+        })
+        .await
+        .unwrap();
+    let refused = wait.await.unwrap().unwrap_err();
+    assert!(refused.contains("inside its own process"), "{refused}");
+    let events = rig.store.events_after(&rig.session_id, 0, 100).unwrap();
+    assert!(!events.iter().any(|e| e.kind == "subagent_stopped"));
+}
+
 /// A harness that states its own retry bound is recovering, not stuck: its
 /// retries are surfaced, and pausing waits for it to give up and end the turn
 /// in error. Claude Code sends ten attempts a second or two apart, so pausing

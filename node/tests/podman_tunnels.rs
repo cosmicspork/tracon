@@ -509,6 +509,7 @@ async fn a_claude_code_session_uses_the_model_and_mcp_gateways_through_tunnels()
         mcp_servers: vec![mcp],
         tools: Vec::new(),
         subagents: false,
+        subagent_limits: Default::default(),
         env: vec![
             (
                 "ANTHROPIC_BASE_URL".into(),

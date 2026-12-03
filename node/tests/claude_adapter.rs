@@ -70,6 +70,7 @@ fn spec_env(env: Vec<(String, String)>) -> LaunchSpec {
         })],
         tools: Vec::new(),
         subagents: false,
+        subagent_limits: Default::default(),
         env,
         system_prompt_file: None,
         resume: None,

@@ -151,6 +151,10 @@ pub const KEYS: &[KeySpec] = &[
     restart("harness.id"),
     restart("harness.tools"),
     restart("harness.subagents"),
+    restart("harness.subagent_limits.depth"),
+    restart("harness.subagent_limits.parallel"),
+    restart("harness.subagent_limits.requests"),
+    restart("harness.subagent_limits.park_secs"),
     restart("harness.version"),
     restart("harness.experimental"),
     // [boundary]
