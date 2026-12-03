@@ -1608,6 +1608,7 @@ mod tests {
             })],
             tools: Vec::new(),
             subagents: false,
+            subagent_limits: Default::default(),
             env: vec![(
                 "ANTHROPIC_BASE_URL".into(),
                 "http://gw/model/anthropic".into(),

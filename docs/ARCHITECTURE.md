@@ -597,7 +597,14 @@ object in the shape the parent asked for. They reach the gateway with the sessio
 so the parent's budget pays and every request is matched as usual; each of their calls
 is asked of the node like the parent's, recorded with the spawning call as its `parent`,
 and the session log shows it nested under that call. A child may use another model
-only from the parent's provider. Children are one level deep and are not journaled.
+only from the parent's provider. A batch (`context` and named `tasks`) starts
+sub-agents that work in the background and stay: their results reach the parent as
+messages, `wait` blocks for them, `message` writes to one by name (or to `parent`, or a
+sibling) and starts an idle or parked one again, and the operator can message or stop
+one from the session page. Each run is told to wrap up at its request budget and
+stopped at half as many again; how deep they nest, how many work at once, the budget
+and when an idle one is parked are `[harness.subagent_limits]`. An idle sub-agent is
+journaled, so a reloaded session has it back, parked.
 
 Both harnesses report each sub-agent the same way, as a `subagent` session update: its
 id (the call that started it), name, agent type, model, the parent call, its status

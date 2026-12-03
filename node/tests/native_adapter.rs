@@ -67,6 +67,7 @@ fn spec() -> LaunchSpec {
         })],
         tools: Vec::new(),
         subagents: false,
+        subagent_limits: Default::default(),
         env: Vec::new(),
         system_prompt_file: None,
         resume: None,

@@ -621,6 +621,12 @@ export const api = {
     call<Session>('POST', `/api/sessions/${id}/ask`, attachments.length ? { text, attachments } : { text }),
   /** Compact its conversation with the harness's own compaction; an ended one is reopened for it. */
   compact: (id: string) => call<void>('POST', `/api/sessions/${id}/compact`),
+  /** The operator's message to one of a session's sub-agents: one at work reads it with its next result, an idle one starts again on it. */
+  subagentMessage: (id: string, subagent: string, text: string) =>
+    call<void>('POST', `/api/sessions/${id}/subagents/${encodeURIComponent(subagent)}/message`, { text }),
+  /** Stop one of a session's sub-agents, and nothing else of the session. */
+  subagentStop: (id: string, subagent: string) =>
+    call<void>('POST', `/api/sessions/${id}/subagents/${encodeURIComponent(subagent)}/stop`),
   /** What the session saved before each compaction and restart of its harness, oldest first. */
   savedContexts: (id: string) => call<{ saves: SavedContextManifest[] }>('GET', `/api/sessions/${id}/saved`),
   /** One save: its full-text conversation and the files it holds. */

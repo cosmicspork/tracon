@@ -96,6 +96,13 @@ pub enum Command {
     Compact {
         ack: oneshot::Sender<Result<(), String>>,
     },
+    /// The operator's word to one of the session's sub-agents, passed to
+    /// its harness: a message, or a stop.
+    Subagent {
+        id: String,
+        message: Option<String>,
+        ack: oneshot::Sender<Result<(), String>>,
+    },
     Answer {
         permission_id: String,
         option_id: String,
@@ -774,6 +781,20 @@ impl Supervisor {
                         Some(Command::Compact { ack }) => {
                             self.turn_relaunches = 0;
                             let _ = ack.send(self.dispatch(Work::Compact, Vec::new()).await);
+                        }
+                        Some(Command::Subagent { id, message, ack }) => {
+                            let done = match &message {
+                                Some(text) => self.handle.message_subagent(&id, text).await,
+                                None => self.handle.stop_subagent(&id).await,
+                            };
+                            if done.is_ok() && message.is_none() {
+                                self.record(
+                                    ek::SUBAGENT_STOPPED,
+                                    None,
+                                    json!({ "id": id, "by": "operator" }),
+                                );
+                            }
+                            let _ = ack.send(done.map_err(|e| e.to_string()));
                         }
                         Some(Command::Answer { permission_id, option_id, arguments, ack }) => {
                             let _ = ack.send(self.on_answer(&permission_id, &option_id, arguments).await);
@@ -1616,6 +1637,19 @@ impl Supervisor {
                     }
                 } else if v["sessionUpdate"] == "subagent" {
                     self.on_subagent(&v);
+                } else if v["sessionUpdate"] == "subagent_message" {
+                    self.flush_chunks();
+                    self.record(
+                        ek::SUBAGENT_MESSAGE,
+                        None,
+                        json!({
+                            "from": v["from"],
+                            "from_id": v["fromId"],
+                            "to": v["to"],
+                            "to_id": v["toId"],
+                            "text": v["text"],
+                        }),
+                    );
                 } else if v["sessionUpdate"] == "context_compacted" {
                     // A compaction that said nothing as it began is saved
                     // as it ends: its harness's record still holds what it

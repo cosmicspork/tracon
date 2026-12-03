@@ -416,6 +416,28 @@ pub mod methods {
     /// with the summary request's usage), and with `compacted: false` when
     /// there was nothing to compact.
     pub const TRACON_COMPACT: &str = "_tracon/compact";
+    /// The operator's message to one of a session's sub-agents
+    /// ([`SubagentMessageParams`]): one at work reads it with its next tool
+    /// result; an idle, parked or stopped one starts again on it.
+    pub const TRACON_SUBAGENT_MESSAGE: &str = "_tracon/subagent_message";
+    /// Stops one sub-agent ([`SubagentStopParams`]) and nothing else.
+    pub const TRACON_SUBAGENT_STOP: &str = "_tracon/subagent_stop";
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubagentMessageParams {
+    pub session_id: String,
+    /// The sub-agent: its id as the node was told it, or its name.
+    pub subagent_id: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubagentStopParams {
+    pub session_id: String,
+    pub subagent_id: String,
 }
 
 pub fn model_choices(options: &[ConfigOption]) -> Option<&ConfigOption> {

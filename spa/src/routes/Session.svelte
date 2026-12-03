@@ -25,7 +25,7 @@
   import { runtimeNote as runtimeNoteFor, usageNote as usageNoteFor } from '../lib/usage'
   import { filesSyncNote, logRoot } from '../lib/filesSync'
   import { repetitionHint } from '../lib/log'
-  import { eventsOf, readOnlyReason, spendOf, spendWords, statusTone, subagentsOf } from '../lib/subagents'
+  import { eventsOf, readOnlyReason, spendOf, spendWords, statusTone, stoppable, subagentsOf } from '../lib/subagents'
   import { addAttachments, ATTACH_ACCEPT, pastedName, sizeText, toUpload } from '../lib/attachments'
   import { askMode, compactOffered, compactionRunning, composerState, sessionControls } from '../lib/session-actions'
   import { router } from '../lib/router.svelte'
@@ -116,6 +116,32 @@
   const subagents = $derived(subagentsOf(store.events))
   let focus = $state<string | null>(null)
   const focusedAgent = $derived(focus ? (subagents.find((s) => s.id === focus) ?? null) : null)
+  let agentText = $state('')
+  let agentBusy = $state(false)
+  let agentError = $state<string | null>(null)
+  async function sendToAgent(sub: string) {
+    agentBusy = true
+    agentError = null
+    try {
+      await api.subagentMessage(id, sub, agentText.trim())
+      agentText = ''
+    } catch (e) {
+      agentError = errorText(e)
+    } finally {
+      agentBusy = false
+    }
+  }
+  async function stopAgent(sub: string) {
+    agentBusy = true
+    agentError = null
+    try {
+      await api.subagentStop(id, sub)
+    } catch (e) {
+      agentError = errorText(e)
+    } finally {
+      agentBusy = false
+    }
+  }
   const followLooks = $derived(store.events.filter((e) => e.kind === 'forge_follow').length)
   let questions = $state<OperatorQuestion[]>([])
   let shownWork = $state<ShownWorkItem[]>([])
@@ -790,9 +816,22 @@
     </div>
     {#if readOnlyReason(session.harness_id)}
       <p class="dim readonly">{readOnlyReason(session.harness_id)}</p>
+    {:else if !isTerminal(session.state)}
+      <!-- Word to this sub-agent alone: one at work reads it with its next
+           result; an idle or parked one starts again on it. -->
+      <form class="to-agent" onsubmit={(e) => { e.preventDefault(); void sendToAgent(focusedAgent.id) }}>
+        <textarea rows="2" placeholder="Message {focusedAgent.name}" bind:value={agentText} disabled={agentBusy}></textarea>
+        <div class="to-agent-actions">
+          <button type="submit" disabled={agentBusy || !agentText.trim()}>Send to {focusedAgent.name}</button>
+          {#if stoppable(focusedAgent)}
+            <button type="button" class="lnk d" disabled={agentBusy} onclick={() => void stopAgent(focusedAgent.id)}>stop this sub-agent</button>
+          {/if}
+        </div>
+        {#if agentError}<p class="crit">{agentError}</p>{/if}
+      </form>
     {/if}
     {#key focusedAgent.id}
-      <Log events={eventsOf(store.events, focusedAgent.parent)} openChunks={new Map()} toolProgress={store.toolProgress} toolOutput={store.toolOutput} root={logRoot(session)} />
+      <Log events={eventsOf(store.events, focusedAgent.id)} openChunks={new Map()} toolProgress={store.toolProgress} toolOutput={store.toolOutput} root={logRoot(session)} />
     {/key}
   {:else}
     <Log events={store.events} openChunks={store.openChunks} toolProgress={store.toolProgress} toolOutput={store.toolOutput} root={logRoot(session)} onfocus={(sub) => (focus = sub)} />
@@ -921,6 +960,32 @@
   }
   .focus .wait {
     color: var(--wait);
+  }
+  .to-agent {
+    display: grid;
+    gap: 6px;
+    margin: 4px 0 12px;
+  }
+  .to-agent textarea {
+    width: 100%;
+    box-sizing: border-box;
+    font: 13px var(--sans);
+    padding: 8px 10px;
+    border: 1px solid var(--rule);
+    border-radius: 6px;
+    background: var(--bg, transparent);
+    color: var(--ink);
+    resize: vertical;
+  }
+  .to-agent-actions {
+    display: flex;
+    gap: 14px;
+    align-items: center;
+  }
+  .to-agent .crit {
+    color: var(--crit);
+    margin: 0;
+    font-size: 12.5px;
   }
   .readonly {
     margin: 4px 0 10px;

@@ -11,6 +11,7 @@
 pub mod agent;
 pub mod compact;
 pub mod conversation;
+pub mod crew;
 pub mod events;
 pub mod hashline;
 pub mod journal;

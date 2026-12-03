@@ -29,6 +29,7 @@
     worktreeLine,
     worktreeNotes,
     worktreeOrigin,
+    type LogEntry,
     type ToolEntry,
   } from '../lib/log'
   import { clock } from '../lib/clock.svelte'
@@ -38,7 +39,7 @@
   import { callRow, callTarget, formatSpan, runMs, runRunning, transcript, type CallRow } from '../lib/transcript'
   import { renderMessage } from '../lib/markdown'
   import { CALL_ICON, ICON } from '../lib/icons'
-  import { spendOf, spendWords, statusTone } from '../lib/subagents'
+  import { spendOf, spendWords, statusTone, type Subagent } from '../lib/subagents'
   import {
     askOutcome,
     askTitle,
@@ -225,7 +226,7 @@
     if (density !== 'milestones') return true
     if (item.type !== 'entry') return true
     if (item.report) return true
-    if (item.entry.kind === 'tools') return item.entry.tools!.some((t) => t.subagent || t.result?.payload.status === 'failed' || t.result?.payload.status === 'error')
+    if (item.entry.kind === 'tools') return item.entry.tools!.some((t) => t.subagent || t.subagents?.length || t.result?.payload.status === 'failed' || t.result?.payload.status === 'error')
     const e = item.entry.event!
     return MILESTONES.has(e.kind) || e === finalState
   }
@@ -335,41 +336,55 @@
     <div class="out">{c.output || 'no output recorded'}{c.truncated ? '\n… the node keeps only the start of a long output' : ''}</div>
   </details>
   {#if c.entry.subagent}
-    {@const sub = c.entry.subagent}
-    <!-- The sub-agent this call started, as it stands: shown at every
-         density, and the way into its own transcript. -->
-    <div class="r gutter subagent">
-      <span class="t"></span>
-      <span class="i {statusTone(sub.status)}">{sub.status === 'working' ? ICON.ring_or_spinner : sub.status === 'failed' ? ICON.failed : sub.status === 'done' ? ICON.passed : ICON.subagent}</span>
-      <span class="c"
-        >{#if onfocus}<button class="lnk" type="button" onclick={() => onfocus(sub.id)}>{sub.name}</button>{:else}{sub.name}{/if} · {sub.agent_type} · <span class={statusTone(sub.status)}>{sub.status}</span>{sub.last_activity ? ` · last ${sub.last_activity}` : ''}</span
-      >
-      <span class="m">{spendWords(spendOf(sub))}</span>
-    </div>
+    {@render subagentLine(c.entry.subagent)}
   {/if}
   {#if c.entry.children?.length}
     <!-- A subagent's own calls and asks, under the call that spawned it. -->
-    <div class="child">
-      {#each c.entry.children as sub, k (sub.event?.seq ?? `sub-${k}`)}
-        {#if sub.kind === 'tools'}
-          {#each transcript(sub.tools!, root, c.state === 'running' ? clock.now : 0) as row, j (j)}
-            {#if row.kind === 'call'}
-              {@render callLine(row.call)}
-            {:else}
-              {#each row.calls as rc (rc.entry.call.seq)}
-                {@render callLine(rc)}
-              {/each}
-            {/if}
-          {/each}
-        {:else if sub.event?.kind === 'permission_request'}
-          <div class="r gutter"><span class="t"></span><span class="i wait">{ICON.ask}</span><span class="c wait">permission · {sub.event.payload.title}</span><span class="m"></span></div>
-        {:else if sub.event}
-          {@const line = eventLine(sub.event) ?? fallbackLine(sub.event)}
-          <div class="r gutter"><span class="t"></span><span class="i"></span><span class="c {line.tone}">{line.text}</span><span class="m"></span></div>
-        {/if}
-      {/each}
-    </div>
+    {@render childLog(c.entry.children, c.state === 'running')}
   {/if}
+  {#each c.entry.subagents ?? [] as one (one.state.id)}
+    <!-- Each sub-agent of a batch, with its own calls under its line. -->
+    {@render subagentLine(one.state)}
+    {#if one.children.length}
+      {@render childLog(one.children, one.state.status === 'working')}
+    {/if}
+  {/each}
+{/snippet}
+
+{#snippet subagentLine(sub: Subagent)}
+  <!-- A sub-agent as it stands: shown at every density, and the way into
+       its own transcript. -->
+  <div class="r gutter subagent">
+    <span class="t"></span>
+    <span class="i {statusTone(sub.status)}">{sub.status === 'working' ? ICON.ring_or_spinner : sub.status === 'failed' ? ICON.failed : sub.status === 'done' || sub.status === 'idle' ? ICON.passed : ICON.subagent}</span>
+    <span class="c"
+      >{#if onfocus}<button class="lnk" type="button" onclick={() => onfocus(sub.id)}>{sub.name}</button>{:else}{sub.name}{/if} · {sub.agent_type} · <span class={statusTone(sub.status)}>{sub.status}</span>{sub.last_activity ? ` · last ${sub.last_activity}` : ''}</span
+    >
+    <span class="m">{spendWords(spendOf(sub))}</span>
+  </div>
+{/snippet}
+
+{#snippet childLog(children: LogEntry[], running: boolean)}
+  <div class="child">
+    {#each children as sub, k (sub.event?.seq ?? `sub-${k}`)}
+      {#if sub.kind === 'tools'}
+        {#each transcript(sub.tools!, root, running ? clock.now : 0) as row, j (j)}
+          {#if row.kind === 'call'}
+            {@render callLine(row.call)}
+          {:else}
+            {#each row.calls as rc (rc.entry.call.seq)}
+              {@render callLine(rc)}
+            {/each}
+          {/if}
+        {/each}
+      {:else if sub.event?.kind === 'permission_request'}
+        <div class="r gutter"><span class="t"></span><span class="i wait">{ICON.ask}</span><span class="c wait">permission · {sub.event.payload.title}</span><span class="m"></span></div>
+      {:else if sub.event}
+        {@const line = eventLine(sub.event) ?? fallbackLine(sub.event)}
+        <div class="r gutter"><span class="t"></span><span class="i"></span><span class="c {line.tone}">{line.text}</span><span class="m"></span></div>
+      {/if}
+    {/each}
+  </div>
 {/snippet}
 
 {#snippet runRows(tools: ToolEntry[], tnow: number)}
@@ -694,7 +709,7 @@
           {@const tnow = going ? clock.now : 0}
           {#if density === 'milestones'}
             <!-- Only the failed calls of a run. -->
-            {#each tools.filter((t) => t.subagent || t.result?.payload.status === 'failed' || t.result?.payload.status === 'error') as t (t.call.seq)}
+            {#each tools.filter((t) => t.subagent || t.subagents?.length || t.result?.payload.status === 'failed' || t.result?.payload.status === 'error') as t (t.call.seq)}
               {@render callLine(callRow(t, root, tnow), at(t.call.at_ms))}
             {/each}
           {:else if lone(tools, i, items)}
@@ -708,7 +723,7 @@
             {@const running = new Set(going ? runRunning(tools, root, tnow).map((c) => c.entry) : [])}
             {@const folded = new Set(underFold(tools, running))}
             <!-- A call that started a sub-agent stays in view too, in order. -->
-            {@const kept = tools.filter((t) => folded.has(t) || t.subagent)}
+            {@const kept = tools.filter((t) => folded.has(t) || t.subagent || t.subagents?.length)}
             <!-- Folded unless the operator opens it, or asked for every call:
                  binding `open` to the run still going sprang it open at every
                  call and shut at every result. -->

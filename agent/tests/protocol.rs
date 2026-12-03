@@ -15,7 +15,7 @@ use acp::types::{
 };
 use axum::http::StatusCode;
 use serde_json::{json, Value};
-use support::{answer, measured_call, serve, sse, tool_call, Reply};
+use support::{answer, measured_call, serve, sse, tool_call, tool_calls, Reply};
 use tracon_agent::compact::SUMMARY_HEADER;
 use tracon_agent::hashline;
 use tracon_agent::journal::OUTCOME_UNKNOWN;
@@ -1011,4 +1011,235 @@ async fn a_subagents_calls_reach_the_node_under_its_spawn() {
     assert_eq!(last["status"], "done");
     assert_eq!(last["usage"]["requests"], 2);
     assert_eq!(last["lastActivity"], "glob");
+}
+
+/// The text of every message of a request the fake upstream received, in
+/// order: what that agent's model was shown.
+fn shown(request: &Value) -> String {
+    request["messages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|m| m["content"].as_str().unwrap_or_default().to_string())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// A batch's sub-agent is named, works, returns, stays idle, and answers a
+/// follow-up message with its result again; `wait` hands that result back.
+#[tokio::test]
+async fn a_batch_sub_agent_stays_and_answers_a_follow_up() {
+    let dir = tempfile::tempdir().unwrap();
+    let (base, fake) = serve(vec![
+        tool_call(
+            "c1",
+            "spawn",
+            json!({"context": "The repository is empty.", "tasks": [
+                {"name": "Look", "agent_type": "explore", "task": "list the files", "blocking": true}
+            ]}),
+        ),
+        tool_call("c2", "glob", json!({"pattern": "*"})),
+        tool_call("c3", "finish", json!({"summary": "no files"})),
+        tool_calls(&[
+            ("c4", "message", json!({"to": "look", "text": "and the hidden ones?"})),
+            ("c5", "wait", json!({"names": ["look"]})),
+        ]),
+        tool_call("c6", "finish", json!({"summary": "none hidden either"})),
+        answer("nothing there"),
+        // The operator's own follow-up, between turns.
+        tool_call("c7", "finish", json!({"summary": "still nothing"})),
+        answer("noted"),
+    ])
+    .await;
+    let node = start(&base, &dir.path().join(".events.jsonl")).await;
+    let session = new_session(&node, dir.path()).await;
+    let result: PromptResult = node
+        .peer
+        .request(methods::SESSION_PROMPT, &prompt(&session, "survey"))
+        .await
+        .unwrap();
+    assert_eq!(result.stop_reason, "end_turn");
+    // Every request is the turn's: the root's three and the sub-agent's three.
+    assert_eq!(result.usage.unwrap().total_tokens, 110 * 5 + 123);
+
+    let requests = fake.requests.lock().unwrap().clone();
+    // The sub-agent starts from the shared context and its task.
+    assert!(
+        shown(&requests[1]).contains("The repository is empty.\n\n# Your task\n\nlist the files")
+    );
+    // The follow-up starts it again, in its own conversation.
+    let again = shown(&requests[4]);
+    assert!(again.contains("list the files"), "{again}");
+    assert!(
+        again.contains("[message from the agent that started you] and the hidden ones?"),
+        "{again}"
+    );
+
+    let seen = node.seen.lock().unwrap().clone();
+    let results: Vec<_> = updates(&seen, "tool_call_update")
+        .into_iter()
+        .map(|u| u["update"].clone())
+        .filter(|u| u["status"] == "completed")
+        .collect();
+    let spawned = results.iter().find(|u| u["toolCallId"] == "c1").unwrap();
+    let out: Value =
+        serde_json::from_str(spawned["rawOutput"]["output"].as_str().unwrap()).unwrap();
+    assert_eq!(out["results"][0]["name"], "look");
+    assert_eq!(out["results"][0]["result"]["summary"], "no files");
+    let waited = results.iter().find(|u| u["toolCallId"] == "c5").unwrap();
+    assert!(waited["rawOutput"]["output"]
+        .as_str()
+        .unwrap()
+        .contains("none hidden either"));
+    // Its call nests under it, by its own key.
+    let calls: Vec<_> = updates(&seen, "tool_call")
+        .into_iter()
+        .map(|u| u["update"].clone())
+        .collect();
+    let glob = calls
+        .iter()
+        .find(|c| c["toolCallId"] == "c1/look/c2")
+        .unwrap();
+    assert_eq!(glob["parentToolCallId"], "c1/look");
+
+    let standing: Vec<_> = updates(&seen, "subagent")
+        .into_iter()
+        .map(|u| u["update"].clone())
+        .collect();
+    assert!(standing
+        .iter()
+        .all(|s| s["subagentId"] == "c1/look" && s["parentToolCallId"] == "c1"));
+    assert_eq!(standing[0]["agentType"], "explore");
+    let statuses: Vec<&str> = standing
+        .iter()
+        .map(|s| s["status"].as_str().unwrap())
+        .collect();
+    let mut changes = statuses.clone();
+    changes.dedup();
+    assert_eq!(
+        changes,
+        ["working", "idle", "working", "idle"],
+        "{statuses:?}"
+    );
+    assert_eq!(standing.last().unwrap()["usage"]["requests"], 3);
+    let messages: Vec<_> = updates(&seen, "subagent_message")
+        .into_iter()
+        .map(|u| u["update"].clone())
+        .collect();
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0]["from"], Value::Null);
+    assert_eq!(messages[0]["to"], "look");
+    assert_eq!(messages[0]["toId"], "c1/look");
+
+    // The operator writes to it between turns: it starts again on its own,
+    // and its result reaches the session with the next prompt.
+    let sent: Value = node
+        .peer
+        .request(
+            methods::TRACON_SUBAGENT_MESSAGE,
+            &acp::types::SubagentMessageParams {
+                session_id: session.clone(),
+                subagent_id: "c1/look".into(),
+                text: "check once more".into(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(sent["to"], "look");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let idle = updates(&node.seen.lock().unwrap(), "subagent")
+            .iter()
+            .filter(|u| u["update"]["status"] == "idle")
+            .count();
+        if idle == 3 {
+            break;
+        }
+        assert!(Instant::now() < deadline, "it never answered");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let requests = fake.requests.lock().unwrap().clone();
+    assert!(shown(&requests[6]).contains("[message from the operator] check once more"));
+    let _: PromptResult = node
+        .peer
+        .request(methods::SESSION_PROMPT, &prompt(&session, "anything new?"))
+        .await
+        .unwrap();
+    let requests = fake.requests.lock().unwrap().clone();
+    assert!(
+        shown(&requests[7]).contains("[result from `look`] {\"summary\":\"still nothing\"}"),
+        "{}",
+        shown(&requests[7])
+    );
+    // A name it does not have is refused, and stopping it ends only it.
+    let refused = node
+        .peer
+        .request::<_, Value>(
+            methods::TRACON_SUBAGENT_STOP,
+            &acp::types::SubagentStopParams {
+                session_id: session.clone(),
+                subagent_id: "nobody".into(),
+            },
+        )
+        .await;
+    assert!(refused.is_err());
+}
+
+/// A sub-agent is told to wrap up at its request budget and stopped at half
+/// as many again, with what it last said passed on.
+#[tokio::test]
+async fn a_sub_agent_wraps_up_at_its_budget_and_is_stopped_past_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let said = |id: &str| {
+        let mut r = tool_call(id, "glob", json!({"pattern": "*"}));
+        r.body = r.body.replacen(
+            "{\"delta\":{\"tool_calls\"",
+            "{\"delta\":{\"content\":\"still looking\",\"tool_calls\"",
+            1,
+        );
+        r
+    };
+    let (base, fake) = serve(vec![
+        tool_call(
+            "c1",
+            "spawn",
+            json!({"context": "c", "tasks": [{"name": "slow", "task": "look", "blocking": true}]}),
+        ),
+        said("c2"),
+        said("c3"),
+        said("c4"),
+        answer("it ran out"),
+    ])
+    .await;
+    let node = start_with(
+        &base,
+        &dir.path().join(".events.jsonl"),
+        &["--subagent-requests", "2"],
+    )
+    .await;
+    let session = new_session(&node, dir.path()).await;
+    let result: PromptResult = node
+        .peer
+        .request(methods::SESSION_PROMPT, &prompt(&session, "go"))
+        .await
+        .unwrap();
+    assert_eq!(result.stop_reason, "end_turn");
+    let requests = fake.requests.lock().unwrap().clone();
+    assert_eq!(requests.len(), 5);
+    assert!(!shown(&requests[2]).contains("this task's budget"));
+    assert!(shown(&requests[3]).contains("You have made 2 model requests, this task's budget"));
+    let seen = node.seen.lock().unwrap().clone();
+    let spawned = updates(&seen, "tool_call_update")
+        .into_iter()
+        .map(|u| u["update"].clone())
+        .find(|u| u["toolCallId"] == "c1" && u["status"] == "completed")
+        .unwrap();
+    let output = spawned["rawOutput"]["output"].as_str().unwrap();
+    assert!(
+        output.contains("stopped at one and a half times its request budget"),
+        "{output}"
+    );
+    assert!(output.contains("still looking"), "{output}");
+    let last = updates(&seen, "subagent").last().unwrap()["update"].clone();
+    assert_eq!(last["status"], "stopped");
 }

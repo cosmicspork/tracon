@@ -9,6 +9,7 @@ use serde_json::json;
 use tokio_util::sync::CancellationToken;
 use tracon_agent::agent::{Agent, Outcome, Totals, Unattended};
 use tracon_agent::conversation::{Block, Conversation, Role};
+use tracon_agent::crew::Limits;
 use tracon_agent::events::Events;
 use tracon_agent::prompt::ORIENTATION;
 use tracon_agent::providers;
@@ -94,6 +95,20 @@ struct Cli {
     /// Write JSONL events here instead of stderr.
     #[arg(long)]
     events: Option<PathBuf>,
+    /// How deep sub-agents may nest: 1 lets the session start them, and
+    /// them none of their own.
+    #[arg(long, default_value_t = 1)]
+    subagent_depth: u32,
+    /// Sub-agents working at once; the rest wait for a free place.
+    #[arg(long, default_value_t = 4)]
+    subagent_parallel: usize,
+    /// Model requests a sub-agent's run may make before it is told to wrap
+    /// up; at one and a half times this it is stopped.
+    #[arg(long, default_value_t = 200)]
+    subagent_requests: u32,
+    /// Seconds a sub-agent may sit idle before it is parked.
+    #[arg(long, default_value_t = 420)]
+    subagent_park_secs: u64,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -169,6 +184,12 @@ async fn run(mut cli: Cli) -> anyhow::Result<ExitCode> {
         model: cli.model.clone(),
         window: cli.context_window,
         siblings,
+        limits: Limits {
+            depth: cli.subagent_depth,
+            parallel: cli.subagent_parallel.max(1),
+            requests: cli.subagent_requests.max(1),
+            park_after: std::time::Duration::from_secs(cli.subagent_park_secs),
+        },
     };
     let parallel_tools = cli.parallel_tools.unwrap_or(true);
     let client = match cli.wire {
@@ -271,6 +292,10 @@ async fn run(mut cli: Cli) -> anyhow::Result<ExitCode> {
         spawner: Some(&spawner),
         finish: None,
         subagent: None,
+        crew: None,
+        name: tracon_agent::crew::ROOT,
+        depth: 0,
+        budget: None,
     };
     let outcome = agent.run(&mut conv, &mut totals).await;
     let (code, end) = match &outcome {

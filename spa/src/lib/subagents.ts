@@ -98,7 +98,7 @@ export function statusTone(status: string): 'acc' | 'ok' | 'crit' | 'dim' | 'wai
   if (status === 'working') return 'acc'
   if (status === 'done') return 'ok'
   if (status === 'failed') return 'crit'
-  if (status === 'parked') return 'wait'
+  if (status === 'parked' || status === 'idle') return 'dim'
   return 'dim'
 }
 
@@ -138,10 +138,16 @@ export function eventsOf(events: Event[], parent: string): Event[] {
       if (e.kind === 'tool_call' && e.ref_id) calls.add(e.ref_id)
       return true
     }
+    // What was said to it and by it, and its stop.
+    if (e.kind === 'subagent_message') return e.payload.to_id === parent || e.payload.from_id === parent
+    if (e.kind === 'subagent_stopped') return e.payload.id === parent
     const id = e.ref_id ?? ''
     return e.kind === 'tool_result' && (id.startsWith(`${parent}/`) || calls.has(id))
   })
 }
+
+/// Whether a sub-agent is at work, and so can be stopped.
+export const stoppable = (s: Subagent) => s.status === 'working'
 
 /// Why a sub-agent can be read but not spoken to, when that is so.
 export function readOnlyReason(harness: string): string | null {

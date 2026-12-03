@@ -1616,6 +1616,41 @@ impl Manager {
             .map_err(SessionError::Rejected)
     }
 
+    /// The operator's word to one of a live session's sub-agents: `message`
+    /// to write to it, or `None` to stop it alone. Only a harness whose
+    /// sub-agents take word from outside it (`tracon-agent`) accepts.
+    pub async fn subagent(
+        &self,
+        id: &str,
+        subagent: &str,
+        message: Option<String>,
+    ) -> Result<(), SessionError> {
+        let row = self.store.get_session(id)?.ok_or(SessionError::NotFound)?;
+        if row.node_id != self.node_id {
+            return Err(SessionError::Rejected(format!(
+                "it runs on {}; reach its sub-agents there",
+                self.store.node_display_name(&row.node_id)
+            )));
+        }
+        if message.as_deref().is_some_and(|m| m.trim().is_empty()) {
+            return Err(SessionError::Rejected("the message is empty".into()));
+        }
+        self.ensure_active(id)?;
+        let (ack, wait) = oneshot::channel();
+        self.send(
+            id,
+            Command::Subagent {
+                id: subagent.to_string(),
+                message,
+                ack,
+            },
+        )
+        .await?;
+        wait.await
+            .map_err(|_| SessionError::Rejected("session stopped".into()))?
+            .map_err(SessionError::Rejected)
+    }
+
     /// The contexts this session saved before its compactions and restarts
     /// (`saved`), oldest first. Read from this node's copy of its harness
     /// state; a session that runs on another node keeps its saves there.
@@ -4241,6 +4276,7 @@ impl Manager {
                 mcp_servers: mcp_servers.clone(),
                 tools: self.cfg.harness.tools.clone(),
                 subagents: self.cfg.harness.subagents,
+                subagent_limits: self.cfg.harness.subagent_limits,
                 env: harness_env,
                 secret_env: harness_secret_env,
                 system_prompt_file: Some(scratch.orientation_path.clone()),

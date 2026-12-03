@@ -79,6 +79,13 @@ subagents = false                   # Claude Code: add its `Agent` tool, so a se
                                     # to sub-agents, each spending the session's budget. Their calls
                                     # are asked like the session's own (tracon-agent: always on)
 
+[harness.subagent_limits]           # tracon-agent's sub-agents
+depth = 1                           # how deep they nest: 1 lets the session start them, not them
+parallel = 4                        # working at once; the rest wait for a place
+requests = 200                      # a run's model requests before it is told to wrap up;
+                                    # stopped at half as many again
+park_secs = 420                     # idle this long, one is parked (a message starts it again)
+
 [boundary]                          # the rootless-Podman boundary a Linux host establishes
 podman = ""                         # empty: found on PATH, then the usual install locations
 # stop_timeout_secs = 10            # between a stopped harness container's SIGTERM and SIGKILL; also

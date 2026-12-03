@@ -3321,6 +3321,9 @@ pub struct Harness {
     /// enables it too. `tracon-agent` sub-agents are always on.
     #[serde(default)]
     pub subagents: bool,
+    /// How far `tracon-agent`'s sub-agents may go.
+    #[serde(default)]
+    pub subagent_limits: SubagentLimits,
     /// Exact version this node runs. Checked twice: the harness's own
     /// `--version` in the runner, and what it reports at session start. Empty
     /// means the version this node pins — never "whatever the image happens
@@ -3938,6 +3941,7 @@ impl Default for Config {
                 // of which hold whatever the harness offers.
                 tools: Vec::new(),
                 subagents: false,
+                subagent_limits: SubagentLimits::default(),
                 experimental: Vec::new(),
             },
             boundary: Boundary {
@@ -3994,6 +3998,64 @@ fn default_worktree_root() -> PathBuf {
         PathBuf::from("/private/tmp")
     } else {
         std::env::temp_dir()
+    }
+}
+
+/// `tracon-agent`'s sub-agents (`[harness.subagent_limits]`): how deep they
+/// nest, how many work at once, the model requests one run makes before it
+/// is told to wrap up (it is stopped at half as many again), and how long one
+/// sits idle before it is parked. A parked one keeps its transcript and is
+/// started again by a message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SubagentLimits {
+    pub depth: u32,
+    pub parallel: u32,
+    pub requests: u32,
+    pub park_secs: u64,
+}
+
+impl Default for SubagentLimits {
+    fn default() -> Self {
+        Self {
+            depth: 1,
+            parallel: 4,
+            requests: 200,
+            park_secs: 7 * 60,
+        }
+    }
+}
+
+impl SubagentLimits {
+    /// The agent's flags for what differs from its own defaults, which are
+    /// these.
+    pub fn args(&self) -> Vec<String> {
+        let d = Self::default();
+        let mut out = Vec::new();
+        for (flag, value, default) in [
+            (
+                "--subagent-depth",
+                u64::from(self.depth),
+                u64::from(d.depth),
+            ),
+            (
+                "--subagent-parallel",
+                u64::from(self.parallel),
+                u64::from(d.parallel),
+            ),
+            (
+                "--subagent-requests",
+                u64::from(self.requests),
+                u64::from(d.requests),
+            ),
+            ("--subagent-park-secs", self.park_secs, d.park_secs),
+        ] {
+            if value != default {
+                out.push(flag.to_string());
+                out.push(value.to_string());
+            }
+        }
+        out
     }
 }
 
