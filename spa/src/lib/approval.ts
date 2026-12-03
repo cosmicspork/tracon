@@ -86,6 +86,13 @@ export interface ApprovalDetails {
    * null when they no longer apply to it. Absent for any other tool.
    */
   proposed_body?: string | null
+  /**
+   * The issue an `issue_edit` lands on, as the forge has it now, or null
+   * when it could not be read (`issue_error` says why). Absent for any
+   * other tool.
+   */
+  issue?: ReplacedIssue | null
+  issue_error?: string
   /** The `if_hash` the agent sent no longer matches: Allow would conflict. */
   stale?: boolean
   /**
@@ -307,6 +314,17 @@ export interface ReplacedMemory {
   updated_ms: number
 }
 
+export interface ReplacedIssue {
+  number: number
+  title: string
+  body: string
+  state: string
+  labels: string[]
+  assignees: string[]
+  url: string
+  hash: string
+}
+
 export interface ReplacedDocument {
   body: string
   hash: string
@@ -322,7 +340,7 @@ export const REPLACING_FIELD = 'body'
 export interface Replacement {
   key: string
   /** What the call replaces the text of, for the heading. */
-  subject: 'document' | 'memory'
+  subject: 'document' | 'memory' | 'issue'
   /** How the heading names the change: new, or an edit of what. */
   label: string
   /** Nothing stands there yet, so the proposal is all added. */
@@ -350,7 +368,7 @@ function formatLabel(current: string | null, requested: unknown): string | null 
  * the diff follows their edit.
  */
 export function replacement(
-  details: Pick<ApprovalDetails, 'document' | 'memory' | 'proposed_body'>,
+  details: Pick<ApprovalDetails, 'document' | 'memory' | 'proposed_body' | 'issue'>,
   args: Record<string, unknown>,
 ): Replacement | null {
   const body = args[REPLACING_FIELD]
@@ -367,6 +385,26 @@ export function replacement(
       hunks: hunks(lines),
       added: lines.filter((l) => l.kind === 'add').length,
       removed: lines.filter((l) => l.kind === 'del').length,
+    }
+  }
+  // An issue edit leaves the body as it is unless it names one, and may
+  // retitle the issue: the heading says from what to what.
+  if (details.issue) {
+    const i = details.issue
+    const retitled = typeof args.title === 'string' && args.title.trim() !== '' && args.title !== i.title
+    const title = retitled ? `“${i.title}” → “${args.title}”` : `“${i.title}”`
+    const proposed = typeof body === 'string' ? body : i.body
+    const lines = diffLines(i.body, proposed)
+    return {
+      key: REPLACING_FIELD,
+      hunks: hunks(lines),
+      added: lines.filter((l) => l.kind === 'add').length,
+      removed: lines.filter((l) => l.kind === 'del').length,
+      subject: 'issue',
+      label: `edit · #${i.number} ${title}`,
+      created: false,
+      title: i.title,
+      format: null,
     }
   }
   // A memory no longer there has nothing to diff against: the page says so.

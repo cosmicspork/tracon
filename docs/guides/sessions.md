@@ -752,7 +752,9 @@ asked. They take `provider` and `project` as `submit_review` does, defaulting to
 session's repository, and reach only projects the channel's forge credential
 reaches: any other is refused before you are asked. `issue_edit` carries the `hash`
 it was written against and is refused, with nothing sent, once the issue has
-changed. A write that half landed (an issue opened, then its labels refused) says
+changed. Its card shows the body as a diff against the issue as the forge has it
+when you open the card, names a new title beside the old one, and warns when the
+issue moved since the agent read it. A write that half landed (an issue opened, then its labels refused) says
 so, with the issue's address. `github_issue_comment` is an alias of
 `issue_comment` for this release only. So is marking a draft
 ready for review, or turning it back into a draft with `ready: false` (`pr_ready` /

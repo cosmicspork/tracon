@@ -3172,6 +3172,26 @@ pub async fn get_approval(
     let context = match pending {
         true => match crate::mcp::approval_context(s.store(), &a.channel, &a.tool, args)? {
             Some(context) => Some(context),
+            // The issue an edit lands on is the forge's, read as the page
+            // opens with the channel's credential.
+            None if a.tool == crate::mcp::issues::ISSUE_EDIT => {
+                let ctx = crate::mcp::CallContext {
+                    caller: crate::mcp::Caller::Operator {
+                        lane: "approval".into(),
+                    },
+                    channel: a.channel.clone(),
+                    node_id: s.node_id.clone(),
+                };
+                Some(
+                    crate::mcp::issues::edit_approval_context(
+                        &s.tools.broker,
+                        &s.tools.http,
+                        &ctx,
+                        args,
+                    )
+                    .await,
+                )
+            }
             None => s.tools.approval_preview(&a, args).await,
         },
         false => None,

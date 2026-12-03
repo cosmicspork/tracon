@@ -202,6 +202,26 @@ test('a document write diffs the draft against the document as it stands, or as 
   expect(replacement({}, { body: 'x' })).toBeNull()
 })
 
+test('an issue edit diffs its body against the issue as it stands, and names a new title', () => {
+  const issue = {
+    number: 3,
+    title: 'Export fails',
+    body: 'It breaks.\nOn Safari.',
+    state: 'open',
+    labels: [],
+    assignees: [],
+    url: 'https://github.test/owner/name/issues/3',
+    hash: 'h',
+  }
+  const edit = replacement({ issue }, { number: 3, body: 'It breaks.\nOn Firefox.' })!
+  expect(edit).toMatchObject({ subject: 'issue', created: false, added: 1, removed: 1 })
+  expect(edit.label).toBe('edit · #3 “Export fails”')
+  // An edit that leaves the body out leaves it as it is.
+  const retitled = replacement({ issue }, { number: 3, title: 'Export fails on Safari' })!
+  expect(retitled).toMatchObject({ added: 0, removed: 0 })
+  expect(retitled.label).toBe('edit · #3 “Export fails” → “Export fails on Safari”')
+})
+
 test('a document edit diffs the body its edits make, sent by the node, against the document', () => {
   const document = { body: '# Plan\n\nOne.\nTwo.', hash: 'h', format: 'markdown', title: 'Plan', updated_ms: 1 }
   const edits = [{ old_str: 'Two.', new_str: 'Three.' }]

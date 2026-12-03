@@ -341,6 +341,41 @@ async fn stale(http: &reqwest::Client, forge: &Forge, args: &Value) -> Result<()
     }
 }
 
+/// What the approval page compares a held `issue_edit` against: the issue
+/// as the forge has it now (`null` when it cannot be read, with `error`
+/// saying why), and whether it no longer has the hash the edit was written
+/// against, which Allow would meet as a refusal.
+pub async fn edit_approval_context(
+    broker: &SharedBroker,
+    http: &reqwest::Client,
+    ctx: &CallContext,
+    args: &Value,
+) -> Value {
+    let read = async {
+        let forge = forge(broker, ctx, args)?;
+        read_issue(http, &forge, number(args)?).await
+    };
+    match read.await {
+        Ok(issue) => {
+            let stale = text(args, "hash").is_some_and(|asked| issue["hash"] != asked);
+            json!({
+                "issue": {
+                    "number": issue["number"],
+                    "title": issue["title"],
+                    "body": issue["body"],
+                    "state": issue["state"],
+                    "labels": issue["labels"],
+                    "assignees": issue["assignees"],
+                    "url": issue["url"],
+                    "hash": issue["hash"],
+                },
+                "stale": stale,
+            })
+        }
+        Err(error) => json!({ "issue": null, "issue_error": error }),
+    }
+}
+
 pub async fn call(
     broker: &SharedBroker,
     http: &reqwest::Client,
