@@ -5538,6 +5538,58 @@ mod tests {
         );
     }
 
+    /// Every table of the reference node.toml has its scope marked in
+    /// "Where a setting applies", by name or by a `.*` that covers it.
+    #[test]
+    fn every_table_of_the_reference_has_its_scope_marked() {
+        let reference = include_str!("../../docs/reference/configuration.md");
+        let block = reference
+            .split("```toml\n")
+            .nth(1)
+            .and_then(|rest| rest.split("```").next())
+            .expect("the configuration reference has a toml block");
+        let scopes = reference
+            .split("## Where a setting applies")
+            .nth(1)
+            .and_then(|rest| rest.split("\n## ").next())
+            .expect("the configuration reference has a scope section");
+        let marked = |name: &str, double: bool| {
+            let (open, close) = if double { ("[[", "]]") } else { ("[", "]") };
+            let segs: Vec<&str> = name.split('.').collect();
+            let mut candidates = vec![name.to_string()];
+            for i in 1..segs.len() {
+                candidates.push(format!("{}.*", segs[..i].join(".")));
+                let mut star = segs.clone();
+                star[i] = "*";
+                candidates.push(star.join("."));
+            }
+            candidates
+                .iter()
+                .any(|c| scopes.contains(&format!("`{open}{c}{close}`")))
+        };
+        let mut missing = Vec::new();
+        for line in block.lines() {
+            let line = line.trim_start_matches("# ");
+            let double = line.starts_with("[[");
+            if !line.starts_with('[') {
+                continue;
+            }
+            let name = line
+                .trim_start_matches('[')
+                .split(']')
+                .next()
+                .unwrap_or_default();
+            if !marked(name, double) {
+                missing.push(line.split_whitespace().next().unwrap_or(line).to_string());
+            }
+        }
+        assert!(scopes.contains("`node_name`"));
+        assert!(
+            missing.is_empty(),
+            "tables with no scope marked: {missing:?}"
+        );
+    }
+
     /// A repository entry is matched against the repository, component by
     /// component: an absolute path is that repository's root exactly, and a
     /// relative one is a suffix, which is how a managed clone is named without
