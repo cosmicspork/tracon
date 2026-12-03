@@ -66,6 +66,7 @@ pub const KINDS: &[(&str, &[&str])] = &[
             "schedule",
             "schedule_run",
             "session_starter",
+            "coordinator",
         ],
     ),
     ("event", &["event", "external_event"]),

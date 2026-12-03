@@ -635,6 +635,19 @@ The recipient's operator can mute a sender (`session_mute`), which refuses that 
 next message before it is sent. Sessions on another node are reached through the
 create, prompt and stop commands the mesh already forwards.
 
+A coordinator (`Phase::Coordinator`) is a session whose work is that directing. It has
+no repository and no branch: its workspace is an empty scratch volume, imported like
+any other and never seeded from a clone, so nothing in it is a checkout, and its egress
+grant opens no host, pattern or upstream. Its project is its channel's `coordinator`
+project, with no remote. It is offered `Tools::COORDINATOR_TOOLS` (the node tools that
+need no repository, and the tools of the channel's plugins and MCP servers). Its
+sessions share a budget kept in `coordinator`, which counts a running session at its
+budget and an ended one at what it spent. The node's background tick wakes it
+(`SessionManager::wake_coordinators`): between its own turns, when a session it started
+ended a turn with a new message, began waiting on the operator, ended, or was refused,
+it is prompted once with what `session_status` says of them, and what it was told is
+kept in `coordinator.seen`. Stopping it stops each live session it started first.
+
 ### Rules learned against real harnesses
 
 Kept as rules:

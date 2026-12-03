@@ -1535,6 +1535,19 @@ impl Store {
         Ok(raw.and_then(|payload| serde_json::from_str(&payload).ok()))
     }
 
+    /// The sequence number of this session's latest event of `kind`.
+    pub fn last_event_seq(&self, session_id: &str, kind: &str) -> Result<Option<i64>> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn
+            .query_row(
+                "SELECT MAX(seq) FROM event WHERE session_id = ?1 AND kind = ?2",
+                rusqlite::params![session_id, kind],
+                |r| r.get::<_, Option<i64>>(0),
+            )
+            .optional()?
+            .flatten())
+    }
+
     pub fn has_event(&self, session_id: &str, kind: &str) -> Result<bool> {
         let conn = self.conn.lock().unwrap();
         let n: i64 = conn.query_row(

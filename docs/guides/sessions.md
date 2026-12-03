@@ -423,6 +423,41 @@ A message never leaves its channel. A session on another node in the channel is
 started, messaged and stopped through that node. A mute is kept by the node it is set
 on, so it refuses messages sent through that node.
 
+### Coordinators
+
+A coordinator is a session kind beside plan, execute and review, for an agent whose
+work is to start and direct other sessions. Start one with `phase: "coordinator"` and
+a prompt, and no repository, branch, base, task or review:
+
+```json
+POST /api/sessions
+{"channel": "personal", "phase": "coordinator", "model": "…",
+ "initial_prompt": "Audit the gateway and the client, one session each, and compare.",
+ "budget_tokens": 200000, "sessions_budget_tokens": 2000000}
+```
+
+- **Its workspace** is an empty scratch directory in a sandbox on the stock base
+  image, with no repository and no credential. Nothing in the sandbox reaches the
+  network: no host, no upstream, nothing but the model gateway. Its files are kept with
+  the session and download from its page like any workspace.
+- **Its tools** are the session tools, memory, documents, work items, questions,
+  reports, notifications, `report_issue`, `web_fetch` and `web_search`, the forge reads,
+  the forge writes that act on a change or issue that already exists, and the tools of
+  the plugins on its channel. Each is decided by the policy and its cards as from any
+  session; a merge still needs its card. It is not offered `submit_review`,
+  `show_work`, `check_run`, the stash, branch fetch, services, the browser,
+  `request_egress` or the repository setup tools.
+- **Its budgets** are two: `budget_tokens` is its own, and `sessions_budget_tokens` is
+  what the sessions it starts may spend between them, ended or running. A running
+  session counts at its budget, so a start that could overrun it is refused. Without
+  it, the channel's `agents.max_tokens` applies, as for any caller.
+- **It is woken** when a session it started reports (ends a turn with something new
+  to say), asks you, ends, or is refused. The node prompts it once, between its own
+  turns, with what `session_status` says of those sessions.
+- **Stopping it** stops each session it started first, then the coordinator.
+
+An agent cannot start a coordinator; only you do.
+
 ## Before a compaction
 
 A compaction replaces the conversation the model works from with a summary, and a

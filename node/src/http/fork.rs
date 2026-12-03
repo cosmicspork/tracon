@@ -412,6 +412,7 @@ async fn fork_here(
         told_reviews: Vec::new(),
         execute_on: fork.execute_on,
         started_by: crate::session::StartedBy::Operator,
+        sessions_budget_tokens: None,
         project_id: source.project_id.clone(),
     };
     // Everything `create` would refuse outright is refused before a

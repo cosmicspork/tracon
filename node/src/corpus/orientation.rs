@@ -265,10 +265,16 @@ fn push_node(out: &mut String, facts: &Facts) {
         (Some(n), Some(_)) => out.push_str(&format!(", project `{n}`.\n")),
         _ => out.push_str(".\n"),
     }
-    out.push_str(&format!(
-        "- Your worktree is `{}`; the main checkout is not yours.\n",
-        facts.worktree
-    ));
+    match facts.phase == crate::session::Phase::Coordinator.as_str() {
+        true => out.push_str(&format!(
+            "- Your scratch workspace is `{}`: an empty directory, with no repository in it.\n",
+            facts.worktree
+        )),
+        false => out.push_str(&format!(
+            "- Your worktree is `{}`; the main checkout is not yours.\n",
+            facts.worktree
+        )),
+    }
     if let Some(pad) = facts.scratchpad {
         out.push_str(&format!(
             "- Your scratchpad is `{pad}`: keep notes, plans and findings there that you want \
@@ -314,9 +320,12 @@ fn push_node(out: &mut String, facts: &Facts) {
             "- Web pages: `curl`, `wget` and your harness's own fetch tool are refused at the \
              boundary (a 403 from the egress proxy, or a network error). Read a page with \
              `{}` instead: the node fetches it for you, at once for a URL the channel's fetch \
-             allow list covers and once the operator answers for any other. A host a package \
-             manager needs is still `request_egress`'s.\n",
-            crate::mcp::fetch::WEB_FETCH
+             allow list covers and once the operator answers for any other.{}\n",
+            crate::mcp::fetch::WEB_FETCH,
+            match offered(facts, crate::store::approvals::EGRESS_TOOL) {
+                true => " A host a package manager needs is still `request_egress`'s.",
+                false => "",
+            }
         ));
     }
     if offered(facts, crate::mcp::search::WEB_SEARCH) {
@@ -749,6 +758,17 @@ fn push_sessions(out: &mut String, facts: &Facts) {
              one call on one card; `{STOP}` stops one you started, and no other. Your sessions \
              have limits on how many run at once and what they spend between them, and a session \
              you start cannot start sessions itself.\n"
+        ));
+    }
+    if facts.phase == crate::session::Phase::Coordinator.as_str() {
+        out.push_str(&format!(
+            "- This is a **coordinator**: you start and direct sessions, and do not do their work \
+             yourself. You have no repository and no branch. Your workspace is an empty scratch \
+             directory, kept while you wait, for working with what your sessions report \
+             (tabulating, comparing, drafting); nothing in it reaches the network or a \
+             repository. You are woken when a session you started reports, asks, ends or is \
+             refused, with what `{STATUS}` would say of it; between those, end your turn rather \
+             than wait. The operator answers your sessions' cards; you cannot.\n"
         ));
     }
     out.push_str(

@@ -39,6 +39,10 @@ pub const ALL: &[&str] = &[START, STATUS, MESSAGE, STOP];
 /// delivers a held one (`Manager::deliver_queued_in_tool_result`).
 pub const AGENT_MARK: &str = "[tracon] A message from another agent";
 
+/// How the node's prompt that wakes a coordinator opens
+/// (`SessionManager::wake_coordinators`).
+pub const WAKE_MARK: &str = "[tracon] Your sessions changed";
+
 /// Sessions one caller may have running at once, unless the channel's
 /// `agents.max_running` says otherwise.
 pub const DEFAULT_MAX_RUNNING: i64 = 4;
@@ -260,6 +264,9 @@ pub fn starts(args: &Value) -> Result<Vec<Start>, String> {
                 "a review session is the node's to start, against a submitted change".into(),
             );
         }
+        if start.phase == Some(Phase::Coordinator) {
+            return Err("a coordinator is the operator's to start".into());
+        }
         Ok(start)
     };
     let list = match args.get("sessions") {
@@ -310,6 +317,17 @@ fn live(row: &SessionRow) -> bool {
 
 /// The caller's sessions that still run, as rows this node holds.
 fn running(access: &SessionAccess, channel: &str, who: &Who) -> Result<Vec<SessionRow>, String> {
+    let mut rows = all_started(access, channel, who)?;
+    rows.retain(live);
+    Ok(rows)
+}
+
+/// Every session the caller started that this node holds, ended or not.
+fn all_started(
+    access: &SessionAccess,
+    channel: &str,
+    who: &Who,
+) -> Result<Vec<SessionRow>, String> {
     let store = &access.store;
     let mut out = Vec::new();
     for started in store
@@ -320,9 +338,7 @@ fn running(access: &SessionAccess, channel: &str, who: &Who) -> Result<Vec<Sessi
             .get_session(&started.session_id)
             .map_err(|e| e.to_string())?
         {
-            if live(&row) {
-                out.push(row);
-            }
+            out.push(row);
         }
     }
     Ok(out)
@@ -404,9 +420,40 @@ fn start_refusal(
             limits.max_running, ctx.channel
         ));
     }
+    let budgets: i64 = list.iter().map(|s| budget(s).max(0)).sum();
+    // A coordinator's own budget for its sessions covers every one it
+    // started, ended or not, in place of the channel's.
+    let shared = who
+        .session_id
+        .as_deref()
+        .and_then(|id| store.coordinator_budget(id).ok().flatten());
+    if let Some(max) = shared {
+        // What an ended session spent, and what a running one may spend.
+        let spent: i64 = match all_started(access, &ctx.channel, who) {
+            Ok(rows) => rows
+                .iter()
+                .map(|r| {
+                    let used = (r.tokens_used + r.open_turn_tokens).max(0);
+                    match live(r) {
+                        true => used.max(r.budget_tokens),
+                        false => used,
+                    }
+                })
+                .sum(),
+            Err(why) => return Some(why),
+        };
+        if spent >= max || budgets > max - spent {
+            return Some(format!(
+                "session_start is refused: the sessions you start may spend {max} tokens between \
+                 them (the budget the operator gave you for your sessions); those that ended \
+                 spent, and those running may spend, {spent} of it, and these would be budgeted \
+                 {budgets} more. Give them smaller budget_tokens, or ask the operator."
+            ));
+        }
+        return None;
+    }
     if let Some(max) = limits.max_tokens {
         let spent: i64 = running.iter().map(|r| r.tokens_used.max(0)).sum();
-        let budgets: i64 = list.iter().map(|s| budget(s).max(0)).sum();
         if spent >= max || budgets > max - spent {
             return Some(format!(
                 "session_start is refused: your sessions on {} may spend {max} tokens between \
@@ -528,6 +575,7 @@ async fn start(
             project_id: None,
             execute_on: s.execute_on,
             started_by: StartedBy::Session,
+            sessions_budget_tokens: None,
         };
         match manager.create(spec).await {
             Ok(row) => {
@@ -570,6 +618,31 @@ async fn start(
 }
 
 /// What `session_status` says of one session.
+/// What a coordinator is woken with when sessions it started changed: what
+/// `session_status` would return of each, as its next prompt.
+pub fn wake_text(store: &Store, coordinator: &str, rows: &[SessionRow]) -> String {
+    let who = Who {
+        key: format!("session:{coordinator}"),
+        label: names::display(store, kind::SESSION, coordinator),
+        session_id: Some(coordinator.to_string()),
+        lane: None,
+    };
+    let views: Vec<Value> = rows.iter().map(|row| view(store, &who, row)).collect();
+    let listed = serde_json::to_string_pretty(&json!({ "sessions": views })).unwrap_or_default();
+    format!(
+        "{WAKE_MARK}: {} you started reported, asked, ended or was refused. This is what \
+         `{STATUS}` says of {}:\n\n{listed}",
+        match rows.len() {
+            1 => "a session".to_string(),
+            n => format!("{n} sessions"),
+        },
+        match rows.len() {
+            1 => "it",
+            _ => "them",
+        }
+    )
+}
+
 fn view(store: &Store, who: &Who, row: &SessionRow) -> Value {
     let reviews: Vec<Value> = store
         .reviews_of_session(&row.id)

@@ -5053,6 +5053,7 @@ async fn start_review_session(
         told_reviews: Vec::new(),
         execute_on: None,
         started_by: crate::session::StartedBy::Operator,
+        sessions_budget_tokens: None,
         request_id: None,
         project_id: None,
         model,

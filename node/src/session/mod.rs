@@ -121,9 +121,14 @@ const CARRY_ON_AFTER_RESTART: &str = "The node restarted during the last turn, w
      are as they were. Tool calls that were running when it stopped may not have finished: check \
      what they changed before repeating them, then carry on with the task.";
 
+/// The project a coordinator's session is kept under on its channel.
+pub const COORDINATOR_PROJECT: &str = "coordinator";
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct NewSession {
     pub channel: String,
+    /// Empty for a coordinator, which works on no repository.
+    #[serde(default)]
     pub repo_path: String,
     #[serde(default)]
     pub branch: Option<String>,
@@ -225,6 +230,11 @@ pub struct NewSession {
     /// is the operator, so an older peer reads the create as before.
     #[serde(default, skip_serializing_if = "StartedBy::is_operator")]
     pub started_by: StartedBy,
+    /// A coordinator's budget for the sessions it starts, all of them
+    /// together, over their lives (`crate::mcp::sessions::Limits`). Absent:
+    /// the channel's `agents.max_tokens`. Refused on any other kind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sessions_budget_tokens: Option<i64>,
 }
 
 /// What started a session (`SessionRow::started_by`). One the operator did
@@ -278,6 +288,9 @@ pub enum Phase {
     #[default]
     Execute,
     Review,
+    /// No repository and no branch: an agent that starts and directs other
+    /// sessions (`crate::mcp::sessions`), with a scratch workspace of its own.
+    Coordinator,
 }
 
 impl Phase {
@@ -286,6 +299,7 @@ impl Phase {
             Self::Plan => "plan",
             Self::Execute => "execute",
             Self::Review => "review",
+            Self::Coordinator => "coordinator",
         }
     }
 
@@ -295,6 +309,7 @@ impl Phase {
         match stored {
             "plan" => Self::Plan,
             "review" => Self::Review,
+            "coordinator" => Self::Coordinator,
             _ => Self::Execute,
         }
     }
@@ -689,6 +704,8 @@ fn kickoff(
                 diff = crate::mcp::review::REVIEW_DIFF,
             ))
         }
+        // A coordinator is started with the operator's own words.
+        Phase::Coordinator => None,
     }
 }
 
@@ -1177,6 +1194,7 @@ impl Manager {
             told_reviews: told_reviews(&carried),
             execute_on: None,
             started_by: StartedBy::Operator,
+            sessions_budget_tokens: None,
             request_id: None,
             project_id: None,
         };
@@ -1303,6 +1321,7 @@ impl Manager {
             told_reviews: told,
             execute_on: None,
             started_by: StartedBy::from_row(old.started_by.as_deref()),
+            sessions_budget_tokens: None,
             request_id: None,
             project_id: None,
         };
@@ -1517,6 +1536,7 @@ impl Manager {
             told_reviews: Vec::new(),
             execute_on: None,
             started_by: StartedBy::Operator,
+            sessions_budget_tokens: None,
             request_id: None,
             project_id: None,
         };
@@ -1965,6 +1985,82 @@ impl Manager {
         for row in rows.iter().filter(|row| row.node_id == self.node_id) {
             self.continue_held_one(row).await;
         }
+    }
+
+    /// Wake each coordinator here whose sessions changed since it was last
+    /// told: one it started reported (ended a turn with something new to
+    /// say), asked the operator, ended, or was refused. It is prompted once,
+    /// between its own turns, with what `session_status` says of them.
+    pub async fn wake_coordinators(&self) {
+        if self.restart.draining() {
+            return;
+        }
+        let ids: Vec<String> = self.live.lock().await.keys().cloned().collect();
+        for id in ids {
+            let Ok(Some(row)) = self.store.get_session(&id) else {
+                continue;
+            };
+            if Phase::from_row(&row.phase) != Phase::Coordinator
+                || row.state != SessionState::Running.as_str()
+                || row.turn_active != 0
+            {
+                continue;
+            }
+            let Some(text) = self.coordinator_news(&row) else {
+                continue;
+            };
+            if let Err(error) = self.node_prompt(&id, text).await {
+                tracing::warn!(session = %id, %error, "could not wake a coordinator");
+            }
+        }
+    }
+
+    /// What a coordinator has not been told of its sessions, as the prompt
+    /// that tells it; what it is told is marked as seen.
+    fn coordinator_news(&self, coordinator: &SessionRow) -> Option<String> {
+        let caller = format!("session:{}", coordinator.id);
+        let started = self
+            .store
+            .started_by_caller(&coordinator.channel, &caller)
+            .ok()?;
+        let mut seen = self.store.coordinator_seen(&coordinator.id).ok()?;
+        let mut changed = Vec::new();
+        for started in started {
+            let Ok(Some(row)) = self.store.get_session(&started.session_id) else {
+                continue;
+            };
+            let state = SessionState::from_stored(&row.state);
+            // Mid-turn, it has not said anything yet: looked at again once
+            // the turn ends.
+            if row.turn_active != 0 && !state.is_terminal() {
+                continue;
+            }
+            let said = self
+                .store
+                .last_event_seq(&row.id, ek::MESSAGE)
+                .ok()
+                .flatten();
+            let now = json!({ "state": row.state, "said": said });
+            let was = seen
+                .get(&row.id)
+                .cloned()
+                .unwrap_or(serde_json::Value::Null);
+            if was == now {
+                continue;
+            }
+            let notable = state.is_terminal()
+                || (state == SessionState::WaitingOnYou && was["state"] != now["state"])
+                || (said.is_some() && was["said"] != now["said"]);
+            seen.insert(row.id.clone(), now);
+            if notable {
+                changed.push(row);
+            }
+        }
+        self.store
+            .set_coordinator_seen(&coordinator.id, &seen)
+            .ok()?;
+        (!changed.is_empty())
+            .then(|| crate::mcp::sessions::wake_text(&self.store, &coordinator.id, &changed))
     }
 
     async fn continue_held_one(&self, old: &SessionRow) -> Option<SessionRow> {
@@ -2574,6 +2670,49 @@ impl Manager {
     /// runs before any project/session/event side effect, so a peer or HTTP
     /// caller cannot use a report ID to inject its narrative into an unrelated
     /// session's orientation.
+    /// A coordinator works on no repository: it names none, nor a branch, a
+    /// base, a task or a review, and it starts from the operator's words.
+    /// The budget its sessions share is a coordinator's alone.
+    fn validate_coordinator(spec: &NewSession) -> Result<(), SessionError> {
+        if spec.phase != Phase::Coordinator {
+            if spec.sessions_budget_tokens.is_some() {
+                return Err(SessionError::Rejected(
+                    "sessions_budget_tokens is only for a coordinator".into(),
+                ));
+            }
+            return Ok(());
+        }
+        let named = [
+            (!spec.repo_path.trim().is_empty(), "a repository"),
+            (spec.branch.is_some(), "a branch"),
+            (spec.base.is_some(), "a base"),
+            (spec.base_sha.is_some(), "a base commit"),
+            (spec.work_item_id.is_some(), "a task"),
+            (spec.review_id.is_some(), "a review"),
+        ];
+        if let Some((_, what)) = named.iter().find(|(named, _)| *named) {
+            return Err(SessionError::Rejected(format!(
+                "a coordinator is given no {}: it starts and directs sessions, and works on no \
+                 repository",
+                what.trim_start_matches("a ")
+            )));
+        }
+        if spec
+            .initial_prompt
+            .as_deref()
+            .is_none_or(|p| p.trim().is_empty())
+            && spec.workspace_id.is_none()
+        {
+            return Err(SessionError::Rejected(
+                "a coordinator starts from what you ask it, so it needs a prompt".into(),
+            ));
+        }
+        if spec.sessions_budget_tokens.is_some_and(|n| n < 0) {
+            return Err(SessionError::BadBudget);
+        }
+        Ok(())
+    }
+
     fn validate_review_context(&self, spec: &NewSession) -> Result<(), SessionError> {
         let requested = spec.review_id.as_deref().map(str::trim);
         if spec.phase != Phase::Review {
@@ -2668,7 +2807,7 @@ impl Manager {
             }
             // The peer resolves the repository on its own disk, so it is sent
             // the forge identity, never this node's path to its clone.
-            if remote.workspace_id.is_none() {
+            if remote.workspace_id.is_none() && remote.phase != Phase::Coordinator {
                 remote.repo_path =
                     crate::forge::forwarded_repo(&Config::state_dir(), remote.repo_path.trim());
             }
@@ -2739,6 +2878,7 @@ impl Manager {
             None => None,
         };
         self.refuse_while_restarting()?;
+        Self::validate_coordinator(&spec)?;
         self.validate_review_context(&spec)?;
         self.check_execute_on(&spec)?;
         // A dangling ancestor is worse than none: it reads as history that
@@ -2903,7 +3043,7 @@ impl Manager {
         // the forge branch it names. Never an operator's checkout, and never
         // a commit of the caller's choosing: a review session's base is the
         // node's, and it arrives with its workspace already made.
-        if spec.workspace_id.is_none() {
+        if spec.workspace_id.is_none() && spec.phase != Phase::Coordinator {
             let repo = crate::forge::session_repo(&Config::state_dir(), spec.repo_path.trim())
                 .map_err(SessionError::Source)?;
             spec.repo_path = repo.to_string_lossy().into_owned();
@@ -2932,6 +3072,13 @@ impl Manager {
                 let project = carried_project.expect("checked above");
                 (project.id, project.name, project.remote_url)
             }
+            // A coordinator's project is its channel's own, with no remote:
+            // its memory is kept apart from any repository's.
+            _ if spec.phase == Phase::Coordinator => (
+                crate::corpus::project::project_id(&spec.channel, COORDINATOR_PROJECT),
+                COORDINATOR_PROJECT.to_string(),
+                None,
+            ),
             Some(workspace_id) => {
                 let canonical = format!("workspace/{workspace_id}");
                 (
@@ -2988,10 +3135,14 @@ impl Manager {
         }
         let id = uuid::Uuid::now_v7().to_string();
         let slug = id.split('-').next_back().unwrap_or("session").to_string();
-        let branch = spec
-            .branch
-            .clone()
-            .unwrap_or_else(|| format!("feat/tracon-{slug}"));
+        let branch = match spec.phase {
+            // No repository, so no branch.
+            Phase::Coordinator => String::new(),
+            _ => spec
+                .branch
+                .clone()
+                .unwrap_or_else(|| format!("feat/tracon-{slug}")),
+        };
         let row = SessionRow {
             id: id.clone(),
             node_id: self.node_id.clone(),
@@ -3046,6 +3197,10 @@ impl Manager {
         };
         self.store.insert_session(&row)?;
         self.store.exhaustion_choose(&id, &on_exhaustion)?;
+        if spec.phase == Phase::Coordinator {
+            self.store
+                .put_coordinator(&id, spec.sessions_budget_tokens)?;
+        }
         // Reviews follow a continuation on the node they are on. One from
         // another node (a moved session) leaves its reviews where they are:
         // the new session resubmits from the branch it was given.
@@ -3522,6 +3677,20 @@ impl Manager {
                 },
                 None,
             ),
+            // A coordinator's scratch workspace: an empty directory, with no
+            // repository in it and no `origin` to fetch from.
+            None if spec.phase == Phase::Coordinator => {
+                let stage = crate::workspace::staging_path(id);
+                let _ = std::fs::remove_dir_all(&stage);
+                std::fs::create_dir_all(&stage)?;
+                let workspace = crate::workspace::Workspace {
+                    id: id.to_string(),
+                    volume: crate::workspace::volume_name(id),
+                    snapshot: crate::workspace::snapshot_path(id),
+                };
+                crate::workspace::import(self.backend.as_ref(), &workspace, &stage).await?;
+                (workspace, None)
+            }
             None => {
                 // `create` resolved the repository to its managed clone. One
                 // not on this node yet is cloned now, with the channel's
@@ -3629,7 +3798,13 @@ impl Manager {
             }
         };
         let snapshot = crate::workspace::export(self.backend.as_ref(), &workspace).await?;
-        crate::workspace::sanitize_git(&snapshot)?;
+        // A coordinator's scratch starts with no repository; one it made
+        // there itself is scrubbed like any other.
+        let scratch_without_git = spec.phase == Phase::Coordinator
+            && std::fs::symlink_metadata(snapshot.join(".git")).is_err();
+        if !scratch_without_git {
+            crate::workspace::sanitize_git(&snapshot)?;
+        }
         // The origin the workspace names, if it is the gateway's: a resumed
         // workspace keeps the one it was seeded with.
         let workspace_origin = std::fs::read_to_string(snapshot.join(".git").join("config"))
@@ -3671,6 +3846,7 @@ impl Manager {
                 "branch": branch,
                 "source": match (&spec.workspace_id, &synced) {
                     (Some(_), _) => "resumed",
+                    (None, None) if spec.phase == Phase::Coordinator => "scratch",
                     (None, Some(sync)) if sync.empty => "empty repository",
                     (None, _) => "imported",
                 },
@@ -3828,22 +4004,32 @@ impl Manager {
         if let Some(image) = &image.image {
             environment.image = image.clone();
         }
-        let upstreams = self
-            .tools
-            .broker
-            .read()
-            .map(|broker| {
-                broker.session_attachments(&self.cfg.live().upstreams, &spec.channel, &self.node_id)
-            })
-            .unwrap_or_default();
+        // A coordinator reaches nothing from its sandbox but the model
+        // gateway: no upstream, and none of the hosts sessions may reach.
+        let coordinator = spec.phase == Phase::Coordinator;
+        let upstreams = match coordinator {
+            true => Vec::new(),
+            false => self
+                .tools
+                .broker
+                .read()
+                .map(|broker| {
+                    broker.session_attachments(
+                        &self.cfg.live().upstreams,
+                        &spec.channel,
+                        &self.node_id,
+                    )
+                })
+                .unwrap_or_default(),
+        };
+        let mut grant = crate::environment::session_grant(&self.cfg, &environment, id, upstreams);
+        if coordinator {
+            grant.hosts.clear();
+            grant.patterns.clear();
+        }
         let egress = self
             .backend
-            .egress_grant(crate::environment::session_grant(
-                &self.cfg,
-                &environment,
-                id,
-                upstreams,
-            ))
+            .egress_grant(grant)
             .map_err(|error| {
                 tracing::info!(session = %id, %error, "the session keeps the harness proxy");
             })
@@ -5948,6 +6134,29 @@ impl Manager {
 
     /// Stop a live session. The operator's actual "Stop" action.
     pub async fn stop(&self, id: &str) -> Result<(), SessionError> {
+        // A coordinator's sessions are stopped before it, so none is left
+        // running with no one to direct it.
+        if let Some(row) = self
+            .store
+            .get_session(id)?
+            .filter(|row| Phase::from_row(&row.phase) == Phase::Coordinator)
+        {
+            let caller = format!("session:{id}");
+            for started in self.store.started_by_caller(&row.channel, &caller)? {
+                let live = self
+                    .store
+                    .get_session(&started.session_id)?
+                    .is_some_and(|s| !SessionState::from_stored(&s.state).is_terminal());
+                if live {
+                    if let Err(error) = self.terminate(&started.session_id).await {
+                        tracing::warn!(
+                            coordinator = %id, session = %started.session_id, %error,
+                            "could not stop a coordinator's session"
+                        );
+                    }
+                }
+            }
+        }
         self.terminate(id).await
     }
 

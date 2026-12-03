@@ -113,7 +113,7 @@ Booleans are integers, 0 or 1.
 
 | Kind | What | Tables |
 |---|---|---|
-| `session` | sessions and what they spent, the launch manifests they started with, channels, nodes, record names, schedules and their runs, and which agent started a session | `session`, `turn_usage`, `model_usage`, `harness_request_usage`, `sandbox_usage`, `provider_limit_snapshot`, `exhaustion`, `operator_notification`, `launch_manifest`, `manifest_item`, `channel`, `node`, `node_channel`, `entity_name`, `schedule`, `schedule_run`, `session_starter` |
+| `session` | sessions and what they spent, the launch manifests they started with, channels, nodes, record names, schedules and their runs, which agent started a session, and a coordinator's shared budget and what it was last told | `session`, `turn_usage`, `model_usage`, `harness_request_usage`, `sandbox_usage`, `provider_limit_snapshot`, `exhaustion`, `operator_notification`, `launch_manifest`, `manifest_item`, `channel`, `node`, `node_channel`, `entity_name`, `schedule`, `schedule_run`, `session_starter`, `coordinator` |
 | `event` | session logs: every transcript event, the node's and external harnesses' | `event`, `external_event` |
 | `work_item` | the ledger | `work_item`, `project`, `pipeline_follow` |
 | `decision` | what was asked and answered: approvals, permission requests, questions, review decisions, authority grants and actions, recipe offers, senders muted for a session | `approval`, `permission_request`, `operator_question`, `review_decision`, `authority_grant`, `authority_action`, `repo_recipe_offer`, `session_mute` |

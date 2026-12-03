@@ -680,6 +680,7 @@ async fn a_meshed_node_refuses_sessions_on_channels_without_keys() {
         told_reviews: Vec::new(),
         execute_on: None,
         started_by: Default::default(),
+        sessions_budget_tokens: None,
         request_id: None,
         project_id: None,
     };

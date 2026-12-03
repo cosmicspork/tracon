@@ -2125,6 +2125,16 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (session_id, sender)
     );
     "#,
+    // 105: a coordinator session (`Phase::Coordinator`): the budget its
+    // sessions share, and what it was last told of each of them, so it is
+    // woken once for each change (`SessionManager::wake_coordinators`).
+    r#"
+    CREATE TABLE coordinator (
+        session_id              TEXT PRIMARY KEY,
+        sessions_budget_tokens  INTEGER,
+        seen                    TEXT NOT NULL DEFAULT '{}'
+    );
+    "#,
 ];
 
 /// Migrations that SQL alone cannot express, run right after the numbered
