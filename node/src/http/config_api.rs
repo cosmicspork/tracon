@@ -854,6 +854,10 @@ pub async fn patch_config(
     if !errors.is_empty() {
         return Err(refused_keys(&errors));
     }
+    let errors = refused_repo_tables(&s.cfg, &text, &ops);
+    if !errors.is_empty() {
+        return Err(refused_keys(&errors));
+    }
     if changes.is_empty() && !names_a_secret(&ops) {
         return Ok(Json(json!({
             "changed": [],
@@ -880,6 +884,41 @@ pub async fn patch_config(
         "pending_restart": pending,
         "audit_id": outcome.audit_id,
     })))
+}
+
+/// A `[[repo]]` entry named by a forge identity that `ops` would add or
+/// change, on a node where such setups are the channels' records
+/// (`repo_records::record_mode`): refused, naming where it is set now.
+fn refused_repo_tables(cfg: &Config, text: &str, ops: &[Op]) -> Vec<KeyError> {
+    if !crate::repo_records::record_mode(cfg) {
+        return Vec::new();
+    }
+    let Ok(after) = edit::apply_to_text(text, ops) else {
+        return Vec::new();
+    };
+    let path = Config::config_path();
+    let (Ok(before), Ok(after)) = (edit::load_text(text, &path), edit::load_text(&after, &path))
+    else {
+        return Vec::new();
+    };
+    after
+        .repo
+        .iter()
+        .filter(|entry| crate::repo_records::identity(entry).is_some())
+        .filter(|entry| {
+            !before.repo.iter().any(|was| {
+                was.path == entry.path
+                    && crate::repo_records::setup_json(was) == crate::repo_records::setup_json(entry)
+            })
+        })
+        .map(|entry| KeyError {
+            key: "repo".into(),
+            message: format!(
+                "a [[repo]] table for {} is refused: a repository's setup belongs to a channel now; set it in Settings → Repositories or with `tracon repo set`",
+                entry.path.display()
+            ),
+        })
+        .collect()
 }
 
 /// The newly saved efforts `ops` would write that the provider's list does

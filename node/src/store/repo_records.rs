@@ -99,6 +99,86 @@ impl Store {
     }
 }
 
+/// A `[[repo]]` entry waiting for this node's operator before it is signed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProposalRow {
+    /// The node whose file holds it, this node's own included.
+    pub node: String,
+    pub repo: String,
+    pub channel: Option<String>,
+    pub setup: String,
+    pub received_ms: i64,
+}
+
+fn proposal(r: &Row<'_>) -> rusqlite::Result<ProposalRow> {
+    Ok(ProposalRow {
+        node: r.get(0)?,
+        repo: r.get(1)?,
+        channel: r.get(2)?,
+        setup: r.get(3)?,
+        received_ms: r.get(4)?,
+    })
+}
+
+impl Store {
+    /// Replace what `node` proposes with `proposals` (repo, channel, setup):
+    /// the latest list is the whole of it.
+    pub fn repo_proposals_set(
+        &self,
+        node: &str,
+        proposals: &[(String, Option<String>, String)],
+        now: i64,
+    ) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let tx = conn.unchecked_transaction()?;
+        tx.execute("DELETE FROM repo_proposal WHERE node = ?1", [node])?;
+        for (repo, channel, setup) in proposals {
+            tx.execute(
+                "INSERT OR REPLACE INTO repo_proposal (node, repo, channel, setup_json, received_ms)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![node, repo, channel, setup, now],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Every waiting proposal, by repository then node.
+    pub fn repo_proposals(&self) -> Result<Vec<ProposalRow>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT node, repo, channel, setup_json, received_ms FROM repo_proposal ORDER BY repo, node",
+        )?;
+        let rows = stmt.query_map([], proposal)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Drop what waits for `repo`, from `node` or from every node.
+    pub fn repo_proposals_drop(&self, repo: &str, node: Option<&str>) -> Result<usize> {
+        let conn = self.conn.lock().unwrap();
+        Ok(match node {
+            Some(node) => conn.execute(
+                "DELETE FROM repo_proposal WHERE repo = ?1 AND node = ?2",
+                [repo, node],
+            )?,
+            None => conn.execute("DELETE FROM repo_proposal WHERE repo = ?1", [repo])?,
+        })
+    }
+
+    /// The channel and repository of this node's latest sessions on ordinary
+    /// channels, newest first: which channel a repository is worked on in.
+    pub fn recent_session_channels(&self, limit: usize) -> Result<Vec<(String, String)>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT channel, repo_path FROM session
+             WHERE channel NOT LIKE '@%' AND repo_path <> ''
+             ORDER BY created_ms DESC LIMIT ?1",
+        )?;
+        let rows = stmt.query_map([limit as i64], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

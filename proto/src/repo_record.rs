@@ -79,6 +79,21 @@ impl RepoRecord {
     }
 }
 
+/// A setup a node that does not hold the operator key asks one that does to
+/// sign: an entry from its own `node.toml`, for a repository no record
+/// sets yet or whose record says otherwise. The holder signs it only when
+/// nothing disagrees with it, and otherwise shows its operator the choice.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RepoProposal {
+    /// The repository's forge identity.
+    pub repo: String,
+    /// The channel the proposer would give it to, when it could tell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel: Option<String>,
+    /// The setup as compact JSON, as a record would carry it.
+    pub setup: String,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

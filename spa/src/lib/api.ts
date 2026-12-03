@@ -973,6 +973,8 @@ export const api = {
       ops,
     }),
   repoEnvironments: (node = '') => call<RepoEnvironments>('GET', nodePath(node, '/api/repos/environments')),
+  resolveRepoWaiting: (body: { repo: string; from?: string | null; channel: string }) =>
+    call<{ repo: string; channel: string; issued_ms: number }>('POST', '/api/repos/waiting/resolve', body),
   buildRepoEnvironment: (repo: string) =>
     call<{ repo: string; since_ms: number }>('POST', '/api/repos/environments/build', { repo }),
   offerRecipe: (

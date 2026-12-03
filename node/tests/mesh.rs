@@ -1823,3 +1823,69 @@ async fn a_repository_setup_given_to_a_channel_reaches_its_nodes_and_follows_eac
     );
     assert_eq!(a.client.send_signed_records(), 1, "only the re-add");
 }
+
+/// A node without the operator key sends its `[[repo]]` entries to one that
+/// holds it; one no channel could be told for waits for the operator there,
+/// whose choice reaches the proposer as a record and settles its own entry.
+/// Both nodes read the one state directory, so "B does not hold the key" is
+/// the private half removed while B acts, and written back for A.
+#[tokio::test]
+async fn a_nodes_own_repository_entry_is_proposed_to_the_key_and_settled_by_the_operators_choice() {
+    use tracon::config::Repo;
+    use tracon::policy::bundle;
+    state::isolate();
+    let (a, b) = pair().await;
+    let (signing, _) = bundle::generate_key();
+    bundle::write_key(&signing).unwrap();
+    let orbit = "github.com/acme/orbit";
+    a.client.refresh_members().await.unwrap();
+    b.client.refresh_members().await.unwrap();
+    b.store
+        .set_node_holds_operator_key(&a.id.node_id(), true)
+        .unwrap();
+    b.client.config().live_repo.set(vec![Repo {
+        path: orbit.into(),
+        checks: Some(vec!["beta's".into()]),
+        ..Default::default()
+    }]);
+
+    assert!(bundle::drop_key().unwrap());
+    assert_eq!(b.client.repo_tick_at(now_ms()), 1, "sent to A");
+    assert_eq!(
+        b.client.repo_tick_at(now_ms()),
+        0,
+        "and not again unchanged"
+    );
+    b.client.drain_once().await.unwrap();
+    bundle::write_key(&signing).unwrap();
+    a.client.pull_once().await.unwrap();
+    // B is in two ordinary channels, and so is A: no channel can be told.
+    let waiting = tracon::repo_migration::waiting(&a.store);
+    assert_eq!(waiting.len(), 1, "{waiting:?}");
+    assert_eq!(waiting[0]["why"], "no channel could be told");
+    assert_eq!(waiting[0]["proposals"][0]["node"], b.id.node_id());
+
+    tracon::repo_migration::resolve(
+        a.client.config(),
+        &a.store,
+        orbit,
+        Some(&b.id.node_id()),
+        "personal",
+    )
+    .unwrap();
+    assert_eq!(a.client.send_signed_records(), 1);
+    a.client.drain_once().await.unwrap();
+    b.client.pull_once().await.unwrap();
+    let cfg = b.client.config();
+    assert!(
+        cfg.file_repos().is_empty(),
+        "the channel settled B's own entry"
+    );
+    let entry = cfg
+        .repos()
+        .iter()
+        .find(|e| e.path == std::path::Path::new(orbit))
+        .cloned()
+        .unwrap();
+    assert_eq!(entry.checks, Some(vec!["beta's".to_string()]));
+}

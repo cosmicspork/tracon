@@ -183,6 +183,18 @@ keeps a record only if the operator key it pins signed it and it is newer than t
 holds; a node that does not hold the channel never receives it. The record carries the
 whole entry except the image a node pinned.
 
+On a node in a mesh that pins the operator key, every `[[repo]]` entry named by a forge
+identity moves into a record this way on its own. Where the key is held, the node takes
+its own entries and those other nodes send it, and signs each repository's that no
+other node's entry or record disagrees with, for the channel its latest session there
+was on, or the only ordinary channel it holds. A node without the key sends its entries
+to the nodes that hold it and drops each once a record settles it. A repository whose
+nodes' entries disagree, or whose channel could not be told, waits in **Settings →
+Repositories** for you to pick which setup the channel keeps; two tables are never merged
+silently. An entry for an absolute path names one checkout and stays the node's own.
+Afterwards a `[[repo]]` table for a forge identity is refused by the configuration
+editor; set it in Settings or with `tracon repo set` instead.
+
 From then on an edit of that repository, in **Settings → Repositories**, with `tracon
 repo set` or `tracon repo rm`, or from an approved setup proposal, is signed as a new
 record and sent to the channel. On a node that does not hold the operator key such an
