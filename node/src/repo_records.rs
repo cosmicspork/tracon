@@ -164,7 +164,7 @@ fn pinned() -> Option<[u8; 32]> {
 /// it.
 pub fn accept(
     cfg: &Config,
-    store: &Store,
+    store: &Arc<Store>,
     record: &RepoRecord,
     on: &str,
     from_node: &str,
@@ -186,6 +186,7 @@ pub fn accept(
         .map_err(|e| Refused::Setup(e.to_string()))?;
     if kept {
         load(cfg, store);
+        crate::repo_migration::record_kept(cfg, store, record);
     }
     Ok(kept)
 }
@@ -199,7 +200,16 @@ fn sign_and_keep(
     repo: &str,
     setup: Option<&Repo>,
 ) -> Result<RepoRecord, String> {
-    let setup = setup.map(setup_json);
+    sign_setup(store, channel, repo, setup.map(setup_json))
+}
+
+/// [`sign_and_keep`] over a setup already in a record's form.
+pub(crate) fn sign_setup(
+    store: &Store,
+    channel: &str,
+    repo: &str,
+    setup: Option<String>,
+) -> Result<RepoRecord, String> {
     let held = store.repo_record_get(repo).map_err(|e| e.to_string())?;
     let issued_ms = crate::store::now_ms().max(held.map_or(0, |h| h.record.issued_ms + 1));
     let message = proto::repo_record::message(channel, repo, issued_ms, setup.as_deref());
@@ -218,6 +228,17 @@ fn sign_and_keep(
         .repo_record_put(&record, &me, crate::store::now_ms())
         .map_err(|e| e.to_string())?;
     Ok(record)
+}
+
+/// Queue records this node signed for the mesh, once kept and loaded.
+pub(crate) fn send(cfg: &Config, records: Vec<RepoRecord>) {
+    cfg.recorded.send(records);
+}
+
+/// Whether repository setups are the channels' on this node: it is in a
+/// mesh and pins an operator key, which is what signs and checks them.
+pub fn record_mode(cfg: &Config) -> bool {
+    cfg.mesh.hub().is_some() && pinned().is_some()
 }
 
 /// What an edit of the merged table comes to: the file's entries, and each
@@ -318,6 +339,22 @@ pub fn sign(cfg: &Config, store: &Store, plan: &Plan) -> Result<Vec<RepoRecord>,
 /// [`plan`] then [`sign`]: the file's entries `after` leaves.
 pub fn split(cfg: &Config, store: &Store, after: &[Repo]) -> Result<Vec<Repo>, String> {
     let plan = plan(store, after)?;
+    if record_mode(cfg) && !crate::policy::bundle::holds_key() {
+        // A new or changed entry a channel would own is the operator key's
+        // to sign; this node's file is not where it goes.
+        let before = cfg.file_repos();
+        if let Some(added) = plan.file.iter().find(|entry| {
+            identity(entry).is_some()
+                && !before
+                    .iter()
+                    .any(|was| was.path == entry.path && setup_json(was) == setup_json(entry))
+        }) {
+            return Err(format!(
+                "{}'s setup would belong to a channel; set it on a node that holds the operator key",
+                added.path.display()
+            ));
+        }
+    }
     sign(cfg, store, &plan)?;
     Ok(plan.file)
 }

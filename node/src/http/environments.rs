@@ -79,6 +79,9 @@ pub async fn list(State(s): State<AppState>) -> ApiResult<Json<Value>> {
         "hash": hash,
         // Whether this node can sign a change to a channel's entry.
         "holds_operator_key": crate::policy::bundle::holds_key(),
+        // `[[repo]]` entries, this node's or another's, waiting for the
+        // operator before a channel owns them.
+        "waiting": crate::repo_migration::waiting(s.store()),
     })))
 }
 
@@ -519,6 +522,70 @@ pub async fn share(
     .await?;
     let record = crate::repo_records::share(&s.cfg, s.store(), repo, channel)
         .map_err(|error| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, error))?;
+    Ok(Json(json!({
+        "repo": record.repo,
+        "channel": record.channel,
+        "issued_ms": record.issued_ms,
+    })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResolveBody {
+    repo: String,
+    /// The node whose entry the channel keeps; left out, the channel's own
+    /// record is kept.
+    #[serde(default)]
+    from: Option<String>,
+    channel: String,
+}
+
+/// `POST /api/repos/waiting/resolve`: the operator's choice for a
+/// repository whose nodes' entries disagree, or whose channel could not be
+/// told: the setup kept is signed for `channel`, and the others are dropped.
+/// An admin action, on a node that holds the operator key.
+pub async fn resolve(
+    State(s): State<AppState>,
+    req: AdminRequest,
+) -> Result<Json<Value>, super::passkey::Refusal> {
+    let body: ResolveBody = req.json()?;
+    let (repo, channel) = (body.repo.trim(), body.channel.trim());
+    let from = body
+        .from
+        .as_deref()
+        .map(str::trim)
+        .filter(|f| !f.is_empty());
+    for text in [repo, channel].into_iter().chain(from) {
+        if let Some(c) = super::config_api::hidden_char(text, &[]) {
+            return Err(ApiError::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                format!(
+                    "{} holds U+{:04X}, a character a confirmation could not show",
+                    super::config_prompt::quote(text),
+                    c as u32
+                ),
+            )
+            .into());
+        }
+    }
+    let whose = match from {
+        Some(node) => format!("the setup {} proposed", super::config_prompt::quote(node)),
+        None => "the setup the channel holds".to_string(),
+    };
+    req.confirm(
+        &s,
+        &format!(
+            "Keep {whose} for {} on channel {}",
+            super::config_prompt::quote(repo),
+            super::config_prompt::quote(channel)
+        ),
+    )
+    .await?;
+    let record = crate::repo_migration::resolve(&s.cfg, s.store(), repo, from, channel)
+        .map_err(|error| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, error))?;
+    if let Some(mesh) = &s.mesh {
+        mesh.send_signed_records();
+    }
     Ok(Json(json!({
         "repo": record.repo,
         "channel": record.channel,

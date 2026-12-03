@@ -2476,6 +2476,15 @@ export interface RepoEnvironments {
   }[]
   /** Whether this node holds the operator key, which signs a change to a channel's entry. */
   holds_operator_key?: boolean
+  /** `[[repo]]` entries, this node's or another's, waiting for the operator before a channel owns them. */
+  waiting?: RepoWaiting[]
+}
+
+export interface RepoWaiting {
+  repo: string
+  why: string
+  record?: { channel: string; issued_ms: number; entry?: RepoEntry | null; removed: boolean } | null
+  proposals: { node: string; channel?: string | null; entry?: RepoEntry | null; received_ms: number }[]
 }
 
 /**

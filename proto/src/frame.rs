@@ -419,6 +419,14 @@ pub enum Payload {
     RepoRecords {
         records: Vec<crate::repo_record::RepoRecord>,
     },
+    /// Direct only, to a node that holds the operator key: the sender's own
+    /// `[[repo]]` entries for repositories it would have a channel own, all
+    /// of them each time, so the latest list replaces the last. The holder
+    /// signs one no other node or record disagrees with, and shows its
+    /// operator the rest. An older receiver drops this kind.
+    RepoProposals {
+        proposals: Vec<crate::repo_record::RepoProposal>,
+    },
 }
 
 /// A node's aggregate state for one channel, for an opted-in hub replica.

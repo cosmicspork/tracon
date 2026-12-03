@@ -205,6 +205,46 @@
     forms = next
   }
 
+  // A repository whose nodes' entries disagree, or whose channel could not
+  // be told, waits for the operator's choice.
+  let keepChannel = $state<Record<string, string>>({})
+
+  function nodeName(id: string): string {
+    if (id === store.node?.id) return 'this node'
+    return store.nodes.find((node) => node.id === id)?.name ?? 'a node not seen lately'
+  }
+
+  function setupLine(entry: RepoEntry | null | undefined): string {
+    if (!entry) return 'no setup'
+    const parts: string[] = []
+    if (entry.build?.length) parts.push(`${entry.build.length} build step${entry.build.length === 1 ? '' : 's'}`)
+    else if (entry.dockerfile) parts.push(`builds ${entry.dockerfile}`)
+    if (entry.prepare?.length) parts.push(`${entry.prepare.length} prepare`)
+    parts.push(entry.checks?.length ? `checks: ${entry.checks.join(', ')}` : 'no checks')
+    if (entry.egress?.length) parts.push(`egress ${entry.egress.join(', ')}`)
+    return parts.join(' · ')
+  }
+
+  async function keep(repo: string, from: string | null, fallback: string | null | undefined) {
+    if (busy) return
+    const channel = (keepChannel[repo] || fallback || '').trim()
+    if (!channel) {
+      error = `Name the channel that owns ${repo}.`
+      return
+    }
+    busy = `keep:${repo}`
+    note = ''
+    try {
+      await api.resolveRepoWaiting({ repo, from, channel })
+      note = `${repo} is now channel ${channel}'s.`
+      await load(false)
+    } catch (cause) {
+      error = cause instanceof Error ? cause.message : String(cause)
+    } finally {
+      busy = ''
+    }
+  }
+
   async function build(repo: string) {
     if (busy) return
     busy = `build:${repo}`
@@ -333,6 +373,41 @@
   {/if}
 
   <RecipeOffers bind:offers onaccepted={() => void load(true)} />
+
+  {#if loaded?.waiting?.length}
+    <div class="waiting">
+      <p><strong>Waiting for you</strong>: repository setups a channel will own.
+        {#if loaded.holds_operator_key === false}Choose on a node that holds the operator key.{/if}</p>
+      {#each loaded.waiting as item (item.repo)}
+        {@const fallback = item.record?.channel ?? item.proposals.find((p) => p.channel)?.channel}
+        <div class="choice">
+          <code>{item.repo}</code> <small class="dim">{item.why}</small>
+          {#if item.record}
+            <div class="option">
+              <span>The channel's ({item.record.channel}): {item.record.removed ? 'removed' : setupLine(item.record.entry)}</span>
+              {#if loaded.holds_operator_key}
+                <button class="btn" type="button" disabled={busy !== ''} onclick={() => void keep(item.repo, null, fallback)}>Keep</button>
+              {/if}
+            </div>
+          {/if}
+          {#each item.proposals as proposal (proposal.node)}
+            <div class="option">
+              <span>From {nodeName(proposal.node)}: {setupLine(proposal.entry)}</span>
+              {#if loaded.holds_operator_key}
+                <button class="btn" type="button" disabled={busy !== ''} onclick={() => void keep(item.repo, proposal.node, fallback)}>Keep</button>
+              {/if}
+            </div>
+          {/each}
+          {#if loaded.holds_operator_key}
+            <label class="channel">
+              <span>Channel</span>
+              <input bind:value={keepChannel[item.repo]} placeholder={fallback ?? 'personal'} spellcheck="false" />
+            </label>
+          {/if}
+        </div>
+      {/each}
+    </div>
+  {/if}
 
   {#if loaded}
     {#if forms.length === 0 && removing.length === 0}
@@ -624,6 +699,10 @@
   .bad, .error { color: var(--crit); }
   .dim, .note, .error { margin: 0; font-size: 12.5px; }
   .dim { color: var(--dim); }
+  .waiting { border: 1px solid var(--line, currentColor); border-radius: 6px; padding: 8px 10px; margin: 8px 0; }
+  .waiting .choice { margin: 6px 0; }
+  .waiting .option { display: flex; gap: 8px; align-items: center; justify-content: space-between; font-size: 12.5px; margin: 4px 0 0 12px; }
+  .waiting .channel { display: flex; gap: 6px; align-items: center; margin: 4px 0 0 12px; font-size: 12.5px; }
   .note { color: var(--ok); }
   .removed { opacity: 0.75; }
   .removed .line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }

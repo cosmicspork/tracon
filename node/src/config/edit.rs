@@ -897,6 +897,30 @@ pub fn update_repos_at<T, E: From<EditError>>(
     Ok((value, outcome))
 }
 
+/// Keep in the file's `[[repo]]` table only the entries `keep` says, without
+/// touching the channels' records: what a record settles leaves the file.
+pub fn retain_file_repos(
+    cfg: &Config,
+    store: &Arc<Store>,
+    actor: &str,
+    keep: impl Fn(&super::Repo) -> bool,
+) -> Result<usize, EditError> {
+    let _repos = repo_lock();
+    let path = Config::config_path();
+    let mut gone = 0;
+    let outcome = update_at(&path, store, actor, |file| {
+        let kept: Vec<super::Repo> = file.repo.iter().filter(|e| keep(e)).cloned().collect();
+        gone = file.repo.len() - kept.len();
+        Op::replace_repos(&file.repo, &kept)
+    })?;
+    if outcome.wrote() {
+        cfg.apply_edit_at(&path, &outcome);
+    } else {
+        cfg.live_repo.set(outcome.config.repo.clone());
+    }
+    Ok(gone)
+}
+
 fn read(path: &Path) -> Result<Vec<u8>, EditError> {
     match std::fs::read(path) {
         Ok(bytes) => Ok(bytes),

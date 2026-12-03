@@ -190,6 +190,9 @@ pub struct MeshClient {
     /// members. A snapshot goes out again only when one of those changed or
     /// [`SNAPSHOT_REFRESH_MS`] has passed.
     snapshots_sent: Mutex<HashMap<String, SentSnapshot>>,
+    /// The last repository proposals sent to the key's holders: their hash,
+    /// and when.
+    proposals_sent: Mutex<Option<([u8; 32], i64)>>,
     /// Peers watching this node's reviews, and this node watching peers'.
     watches: Arc<super::review_events::Watches>,
     /// What each channel was last told of this node's reviews, by id: the
@@ -303,6 +306,7 @@ impl MeshClient {
             rereading: Mutex::new(HashMap::new()),
             relisting: Mutex::new(HashMap::new()),
             snapshots_sent: Mutex::new(HashMap::new()),
+            proposals_sent: Mutex::new(None),
             watches: Arc::new(super::review_events::Watches::default()),
             review_sent: Mutex::new(review_sent),
             review_dirty: Mutex::new(std::collections::HashSet::new()),
@@ -1809,6 +1813,19 @@ impl MeshClient {
                 let n = self.apply_events_batch(sender, session_id, events);
                 return Opened::from(n > 0);
             }
+            Payload::RepoProposals { proposals } if env.is_direct() => {
+                if !crate::policy::bundle::holds_key() {
+                    return Opened::Ignored;
+                }
+                let now = now_ms();
+                crate::repo_migration::receive(&self.store, sender, proposals, now);
+                let signed =
+                    crate::repo_migration::settle(&self.cfg, &self.store, &self.node_id(), now);
+                if !signed.is_empty() {
+                    self.send_signed_records();
+                }
+                return Opened::Applied;
+            }
             Payload::RepoRecords { records } if !env.is_direct() => {
                 let now = now_ms();
                 let mut kept = 0;
@@ -2376,6 +2393,61 @@ impl MeshClient {
         sent
     }
 
+    /// Move this node's `[[repo]]` entries towards the channels' records
+    /// (`crate::repo_migration`): where the operator key is, sign what
+    /// nothing disagrees with; elsewhere, send the entries to the nodes that
+    /// hold it, when they changed or an hour on. How many records it signed
+    /// or proposals it sent.
+    pub fn repo_tick_at(&self, now: i64) -> usize {
+        if !crate::repo_records::record_mode(&self.cfg) {
+            return 0;
+        }
+        let me = self.node_id();
+        if crate::policy::bundle::holds_key() {
+            let signed = crate::repo_migration::settle(&self.cfg, &self.store, &me, now);
+            if !signed.is_empty() {
+                self.send_signed_records();
+            }
+            return signed.len();
+        }
+        let proposals = crate::repo_migration::proposals(&self.cfg, &self.store, now);
+        let Ok(bytes) = serde_json::to_vec(&proposals) else {
+            return 0;
+        };
+        let hash: [u8; 32] = Sha256::digest(&bytes).into();
+        let due = match *self.proposals_sent.lock().unwrap() {
+            None => !proposals.is_empty(),
+            Some((last, at)) => last != hash || now - at >= 3600 * 1000,
+        };
+        if !due {
+            return 0;
+        }
+        let holders: Vec<String> = self
+            .store
+            .list_nodes()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|node| node.holds_operator_key == Some(true) && node.id != me)
+            .map(|node| node.id)
+            .collect();
+        let mut sent = 0;
+        for holder in &holders {
+            let payload = Payload::RepoProposals {
+                proposals: proposals.clone(),
+            };
+            match self.enqueue_direct(MESH_CHANNEL, holder, &payload) {
+                Ok(()) => sent += 1,
+                Err(error) => {
+                    tracing::debug!(%holder, %error, "repository proposals not queued")
+                }
+            }
+        }
+        if sent > 0 {
+            *self.proposals_sent.lock().unwrap() = Some((hash, now));
+        }
+        sent
+    }
+
     /// Send each repository record this node signs to the channel that owns
     /// it, as it is signed.
     async fn records_loop(&self) {
@@ -2690,6 +2762,7 @@ impl MeshClient {
             if hub_up && n.is_multiple_of(10) {
                 self.send_snapshots();
                 self.send_rollups();
+                self.repo_tick_at(now_ms());
                 // Also what picks up a rollout `tracon policy push` wrote to
                 // the shared database.
                 self.reconcile_deliveries(None);

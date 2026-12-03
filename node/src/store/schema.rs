@@ -2168,6 +2168,20 @@ const MIGRATIONS: &[&str] = &[
     );
     CREATE INDEX repo_record_channel ON repo_record(channel);
     "#,
+    // 109: `[[repo]]` entries a node's own file holds, or another node sent
+    // (`Payload::RepoProposals`), that this node, holding the operator key,
+    // has not signed as records: each waits for its operator because
+    // something disagrees with it or no channel could be told.
+    r#"
+    CREATE TABLE repo_proposal (
+        node        TEXT NOT NULL,
+        repo        TEXT NOT NULL,
+        channel     TEXT,
+        setup_json  TEXT NOT NULL,
+        received_ms INTEGER NOT NULL,
+        PRIMARY KEY (node, repo)
+    );
+    "#,
 ];
 
 /// Migrations that SQL alone cannot express, run right after the numbered
