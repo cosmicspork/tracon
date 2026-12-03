@@ -254,6 +254,7 @@ async fn an_explicit_model_the_channel_cannot_authenticate_is_refused_by_create_
             told_reviews: Vec::new(),
             execute_on: None,
             started_by: Default::default(),
+            sessions_budget_tokens: None,
             request_id: None,
             project_id: None,
         })
@@ -3566,6 +3567,7 @@ async fn orientation_on(
                 told_reviews: Vec::new(),
                 execute_on: None,
                 started_by: Default::default(),
+                sessions_budget_tokens: None,
                 request_id: None,
                 project_id: None,
             },
@@ -3726,6 +3728,7 @@ async fn an_execute_session_starts_on_its_plan_without_a_nudge() {
                 told_reviews: Vec::new(),
                 execute_on: None,
                 started_by: Default::default(),
+                sessions_budget_tokens: None,
                 request_id: None,
                 project_id: None,
             },
@@ -5136,6 +5139,7 @@ async fn a_review_sent_back_while_its_continuation_is_made_is_told_once() {
         told_reviews: tracon::session::told_reviews(&carried),
         execute_on: None,
         started_by: Default::default(),
+        sessions_budget_tokens: None,
         request_id: None,
         project_id: None,
     };
@@ -5518,6 +5522,7 @@ async fn a_harness_that_never_starts_fails_the_session_visibly_and_removes_the_h
                 told_reviews: Vec::new(),
                 execute_on: None,
                 started_by: Default::default(),
+                sessions_budget_tokens: None,
                 request_id: None,
                 project_id: None,
             },
@@ -8003,6 +8008,7 @@ async fn a_moved_session_takes_over_a_peers_item_and_project_but_not_its_review(
             told_reviews: Vec::new(),
             execute_on: None,
             started_by: Default::default(),
+            sessions_budget_tokens: None,
             request_id: None,
             project_id: Some("p-moved".into()),
         })

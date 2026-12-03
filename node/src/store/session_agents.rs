@@ -120,6 +120,67 @@ impl Store {
         Ok(n > 0)
     }
 
+    /// Keep a coordinator's shared budget for its sessions; `None` leaves
+    /// it to the channel's `agents.max_tokens`.
+    pub fn put_coordinator(&self, session_id: &str, sessions_budget: Option<i64>) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO coordinator (session_id, sessions_budget_tokens) VALUES (?1, ?2)
+             ON CONFLICT(session_id) DO UPDATE SET sessions_budget_tokens = excluded.sessions_budget_tokens",
+            params![session_id, sessions_budget],
+        )?;
+        Ok(())
+    }
+
+    /// A coordinator's shared budget for its sessions, if it set one.
+    pub fn coordinator_budget(&self, session_id: &str) -> Result<Option<i64>> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn
+            .query_row(
+                "SELECT sessions_budget_tokens FROM coordinator WHERE session_id = ?1",
+                params![session_id],
+                |r| r.get::<_, Option<i64>>(0),
+            )
+            .optional()?
+            .flatten())
+    }
+
+    /// What a coordinator was last told of each session it started, by
+    /// session id.
+    pub fn coordinator_seen(
+        &self,
+        session_id: &str,
+    ) -> Result<serde_json::Map<String, serde_json::Value>> {
+        let conn = self.conn.lock().unwrap();
+        let text: Option<String> = conn
+            .query_row(
+                "SELECT seen FROM coordinator WHERE session_id = ?1",
+                params![session_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(text
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default())
+    }
+
+    pub fn set_coordinator_seen(
+        &self,
+        session_id: &str,
+        seen: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO coordinator (session_id, seen) VALUES (?1, ?2)
+             ON CONFLICT(session_id) DO UPDATE SET seen = excluded.seen",
+            params![
+                session_id,
+                serde_json::Value::Object(seen.clone()).to_string()
+            ],
+        )?;
+        Ok(())
+    }
+
     /// The senders muted for `session_id`.
     pub fn mutes(&self, session_id: &str) -> Result<Vec<MuteRow>> {
         let conn = self.conn.lock().unwrap();
@@ -170,5 +231,17 @@ mod tests {
         );
         store.set_mute("s2", "external", None, false).unwrap();
         assert!(!store.is_muted("s2", "external").unwrap());
+    }
+
+    #[test]
+    fn a_coordinators_budget_and_what_it_saw_are_kept_apart() {
+        let store = Store::open_in_memory().unwrap();
+        assert_eq!(store.coordinator_budget("c").unwrap(), None);
+        let mut seen = serde_json::Map::new();
+        seen.insert("s2".into(), serde_json::json!("running"));
+        store.set_coordinator_seen("c", &seen).unwrap();
+        store.put_coordinator("c", Some(9000)).unwrap();
+        assert_eq!(store.coordinator_budget("c").unwrap(), Some(9000));
+        assert_eq!(store.coordinator_seen("c").unwrap(), seen);
     }
 }

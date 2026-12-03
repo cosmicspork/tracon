@@ -640,6 +640,7 @@ async fn start(
         project_id: None,
         execute_on: spec.execute_on,
         started_by: crate::session::StartedBy::Schedule,
+        sessions_budget_tokens: None,
     };
     let session = manager
         .create(new)

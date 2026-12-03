@@ -1258,6 +1258,9 @@ pub async fn serve(listen: SocketAddr) -> Result<()> {
                 // A session the node stopped under while it waited on the
                 // operator is carried on once they have decided.
                 manager.continue_held().await;
+                // A coordinator whose sessions reported, asked or ended is
+                // told, between its own turns.
+                manager.wake_coordinators().await;
                 // Schedules due fire here, whether or not anyone is
                 // watching; a run a stop cut off is asked for again.
                 crate::schedule::tick(&manager).await;

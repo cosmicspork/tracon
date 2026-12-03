@@ -523,6 +523,12 @@ impl Audience {
             Self::Session(Phase::Plan) => Tools::PLAN_TOOLS.contains(&name),
             Self::Session(Phase::Execute) => !Tools::NOT_EXECUTE.contains(&name),
             Self::Session(Phase::Review) => Tools::REVIEW_TOOLS.contains(&name),
+            // Every plugin's and `[[mcp_server]]`'s tool offered on its
+            // channel: those act through the plugin or the server, never in
+            // a repository's workspace.
+            Self::Session(Phase::Coordinator) => {
+                Tools::COORDINATOR_TOOLS.contains(&name) || name.contains(upstream::SEPARATOR)
+            }
             Self::External => !Tools::NOT_EXTERNAL.contains(&name),
         }
     }
@@ -667,6 +673,77 @@ impl Tools {
         gitlab::MR_READY,
     ];
 
+    /// The tools a coordinator gets: the session tools, and every node tool
+    /// that needs no repository. The forge tools here read a change, a run or
+    /// an issue, or act on one that exists; nothing submits a change, runs
+    /// checks, touches a workspace's stash or branch, starts a service, asks
+    /// for egress or sets a repository up, since it has no repository.
+    pub const COORDINATOR_TOOLS: &'static [&'static str] = &[
+        sessions::START,
+        sessions::STATUS,
+        sessions::MESSAGE,
+        sessions::STOP,
+        memory::RECALL,
+        memory::RETAIN,
+        memory::AMEND,
+        docs::DOC_READ,
+        docs::DOC_SEARCH,
+        docs::DOC_WRITE,
+        docs::DOC_EDIT,
+        docs::DOC_ARCHIVE,
+        docs::DOC_DELETE,
+        work::WORK_READY,
+        work::WORK_DISCOVER,
+        work::WORK_LIST,
+        work::WORK_SHOW,
+        work::WORK_UPDATE,
+        work::WORK_DELETE,
+        operator::ASK,
+        operator::QUESTION_STATUS,
+        operator::NOTIFY,
+        operator::REPORT,
+        operator::REPORT_STATUS,
+        review::SUBMIT_REPORT,
+        review::REPORT_STATUS,
+        approvals::STATUS,
+        fetch::WEB_FETCH,
+        search::WEB_SEARCH,
+        github::PR_STATUS,
+        github::PR_THREADS,
+        github::PR_FOR_BRANCH,
+        github::RUN_STATUS,
+        github::RUN_LOGS,
+        github::RUN_WAIT,
+        github::PR_COMMENT,
+        github::ISSUE_COMMENT,
+        github::PR_REPLY,
+        github::PR_READY,
+        github::PR_MERGE,
+        github::RUN_RERUN,
+        github::RUN_DISPATCH,
+        gitlab::MR_STATUS,
+        gitlab::MR_DISCUSSIONS,
+        gitlab::MR_FOR_BRANCH,
+        gitlab::PIPELINE_STATUS,
+        gitlab::PIPELINE_WAIT,
+        gitlab::PIPELINE_LIST_BY_SHA,
+        gitlab::JOB_TRACE,
+        gitlab::MR_COMMENT,
+        gitlab::MR_REPLY,
+        gitlab::MR_READY,
+        gitlab::MR_MERGE,
+        gitlab::PIPELINE_RETRY,
+        gitlab::PIPELINE_RUN,
+        gitlab::JOB_PLAY,
+        issues::ISSUE_READ,
+        issues::ISSUE_LIST,
+        issues::ISSUE_CREATE,
+        issues::ISSUE_EDIT,
+        issues::ISSUE_CLOSE,
+        issues::ISSUE_REOPEN,
+        issues::ISSUE_COMMENT,
+    ];
+
     /// What a session of each phase calls on most turns, marked
     /// `anthropic/alwaysLoad` so a harness that defers MCP tools behind a
     /// search (Claude Code, `adapter::claude`) keeps these loaded: each
@@ -686,6 +763,12 @@ impl Tools {
             ],
             Phase::Execute => &[review::SUBMIT, review::STATUS, show::SHOW, operator::ASK],
             Phase::Review => &[review::VERDICT, show::SHOW],
+            Phase::Coordinator => &[
+                sessions::START,
+                sessions::STATUS,
+                sessions::MESSAGE,
+                operator::ASK,
+            ],
         }
     }
 

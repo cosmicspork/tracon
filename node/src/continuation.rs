@@ -1124,6 +1124,7 @@ pub async fn carry_on(
         told_reviews: crate::session::told_reviews(&carried),
         execute_on: ask.execute_on,
         started_by: ask.started_by,
+        sessions_budget_tokens: None,
         request_id: None,
         project_id: None,
     };
