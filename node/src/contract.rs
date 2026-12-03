@@ -62,6 +62,7 @@ pub const KINDS: &[(&str, &[&str])] = &[
             "channel",
             "node",
             "node_channel",
+            "repo_record",
             "entity_name",
             "schedule",
             "schedule_run",

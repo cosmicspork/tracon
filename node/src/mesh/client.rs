@@ -429,6 +429,11 @@ impl MeshClient {
         &self.hub_url
     }
 
+    /// The configuration the client was started with.
+    pub fn config(&self) -> &Arc<Config> {
+        &self.cfg
+    }
+
     pub fn store(&self) -> &Arc<Store> {
         &self.store
     }
@@ -485,6 +490,8 @@ impl MeshClient {
         tokio::spawn(async move { c.members_loop().await });
         let c = self.clone();
         tokio::spawn(async move { c.watch_loop().await });
+        let c = self.clone();
+        tokio::spawn(async move { c.records_loop().await });
         tap_tx
     }
 
@@ -1697,6 +1704,37 @@ impl MeshClient {
                 let n = self.apply_events_batch(sender, session_id, events);
                 return Opened::from(n > 0);
             }
+            Payload::RepoRecords { records } if !env.is_direct() => {
+                let now = now_ms();
+                let mut kept = 0;
+                for record in records {
+                    match crate::repo_records::accept(
+                        &self.cfg,
+                        &self.store,
+                        record,
+                        &env.channel,
+                        sender,
+                        now,
+                    ) {
+                        Ok(true) => {
+                            kept += 1;
+                            tracing::info!(from = %sender, repo = %record.repo, channel = %record.channel, removed = record.setup.is_none(), "repository setup taken from the channel");
+                        }
+                        Ok(false) => {}
+                        Err(crate::repo_records::Refused::NoPin) => {
+                            tracing::debug!(from = %sender, repo = %record.repo, "repository record not kept: this node pins no operator key");
+                        }
+                        Err(why) => {
+                            tracing::warn!(from = %sender, repo = %record.repo, %why, "repository record refused");
+                            self.note_refusal(format!(
+                                "{}'s setup from {sender}: {why}",
+                                record.repo
+                            ));
+                        }
+                    }
+                }
+                return Opened::from(kept > 0);
+            }
             Payload::ChangesRequest {
                 channel,
                 after_site_seq,
@@ -2219,6 +2257,48 @@ impl MeshClient {
         for (channel, payload) in frames::schedules(&self.store, &me) {
             if sent.contains(&channel) {
                 let _ = self.enqueue(&channel, None, &payload);
+            }
+        }
+        // And the channel's repository records, signed by the operator key
+        // wherever they were: a node that joined, or was away past the hub's
+        // retention, learns each repository's setup.
+        for channel in &sent {
+            let records = self.store.repo_records_in(channel).unwrap_or_default();
+            if !records.is_empty() {
+                let _ = self.enqueue(channel, None, &Payload::RepoRecords { records });
+            }
+        }
+        sent
+    }
+
+    /// Send each repository record this node signs to the channel that owns
+    /// it, as it is signed.
+    async fn records_loop(&self) {
+        loop {
+            self.cfg.recorded.signed().await;
+            self.send_signed_records();
+        }
+    }
+
+    /// Queue the records this node signed and has not yet sent, each on its
+    /// own channel.
+    pub fn send_signed_records(&self) -> usize {
+        let mut by_channel: std::collections::BTreeMap<String, Vec<_>> = Default::default();
+        for record in self.cfg.recorded.take_outgoing() {
+            by_channel
+                .entry(record.channel.clone())
+                .or_default()
+                .push(record);
+        }
+        let mut sent = 0;
+        for (channel, records) in by_channel {
+            let count = records.len();
+            match self.enqueue(&channel, None, &Payload::RepoRecords { records }) {
+                Ok(()) => sent += count,
+                // Not lost: the channel's records go beside its next snapshot.
+                Err(error) => {
+                    tracing::warn!(%channel, %error, "repository records not queued; they go with the next snapshot")
+                }
             }
         }
         sent

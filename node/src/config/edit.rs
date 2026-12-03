@@ -729,7 +729,8 @@ pub fn replace_repos_expecting_at(
             current: snapshot.hash,
         });
     }
-    let ops = Op::replace_repos(&snapshot.config.repo, entries)?;
+    let entries = crate::repo_records::split(cfg, store, entries).map_err(EditError::Invalid)?;
+    let ops = Op::replace_repos(&snapshot.config.repo, &entries)?;
     let outcome = edit_at(path, store, &ops, Some(expected_hash), actor)?;
     cfg.apply_edit_at(path, &outcome);
     Ok(outcome)
@@ -882,6 +883,9 @@ pub fn update_repos_at<T, E: From<EditError>>(
     let _repos = repo_lock();
     let mut entries = cfg.repos().as_ref().clone();
     let value = change(&mut entries)?;
+    // A recorded repository's entry is the channel's: signed as a record,
+    // never written to the file.
+    let entries = crate::repo_records::split(cfg, store, &entries).map_err(EditError::Invalid)?;
     let outcome = update_at(path, store, actor, |file| {
         Op::replace_repos(&file.repo, &entries)
     })?;

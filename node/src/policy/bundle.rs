@@ -129,6 +129,16 @@ pub fn holds_key() -> bool {
     SigningKey::from_bytes(&private).verifying_key().to_bytes() == public
 }
 
+/// `message` signed by the operator key, hex, on a node that [holds](holds_key)
+/// it: what a member checks against its pin (a mesh move, for one).
+pub fn sign_as_operator(message: &str) -> Result<String, BundleError> {
+    if !holds_key() {
+        return Err(BundleError::NoKey);
+    }
+    let signing = SigningKey::from_bytes(&read_hex_key(&Paths::signing_key())?);
+    Ok(hex::encode(signing.sign(message.as_bytes()).to_bytes()))
+}
+
 /// The operator key's private half, for sealing to another node the operator
 /// chose. `NoKey` unless this node [holds](holds_key) it.
 pub(crate) fn private_key_hex() -> Result<String, BundleError> {

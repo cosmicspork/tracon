@@ -411,6 +411,14 @@ pub enum Payload {
         changes: Vec<Change>,
         done: bool,
     },
+    /// Repository setups owned by this channel, each signed by the operator
+    /// key: sent when one changes, and beside each snapshot so a node that
+    /// joined or fell behind learns them. Any member may pass them along;
+    /// each receiver keeps a record only if its own pinned key signed it and
+    /// it is newer than the one it holds. An older receiver drops this kind.
+    RepoRecords {
+        records: Vec<crate::repo_record::RepoRecord>,
+    },
 }
 
 /// A node's aggregate state for one channel, for an opted-in hub replica.

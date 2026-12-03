@@ -56,8 +56,15 @@ pub async fn list(State(s): State<AppState>) -> ApiResult<Json<Value>> {
             })
             .collect();
         let ensuring: Vec<_> = ensuring.iter().filter(|path| ours(path)).collect();
+        // The channel whose record this entry is, when it is one: its
+        // setup is the same on every node of the channel.
+        let channel = crate::repo_records::identity(entry)
+            .and_then(|id| s.store().repo_record_get(&id).ok().flatten())
+            .filter(|held| held.record.setup.is_some())
+            .map(|held| json!({ "name": held.record.channel, "issued_ms": held.record.issued_ms }));
         entries.push(json!({
             "entry": entry,
+            "channel": channel,
             "builds": builds,
             "hold": hold,
             "refused": refused,
@@ -70,6 +77,8 @@ pub async fn list(State(s): State<AppState>) -> ApiResult<Json<Value>> {
         "presets": crate::config::egress_presets(),
         "entries": entries,
         "hash": hash,
+        // Whether this node can sign a change to a channel's entry.
+        "holds_operator_key": crate::policy::bundle::holds_key(),
     })))
 }
 
@@ -118,10 +127,36 @@ pub async fn save(
     crate::config::validate_repos(&body.entries)
         .map_err(|error| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, error))?;
     let (text, now) = super::config_api::read_expected(&expected)?;
-    let ops = crate::config::Op::replace_repos(&now.repo, &body.entries)
+    // A recorded repository's entry is its channel's, signed as a record
+    // rather than written to the file.
+    let plan = crate::repo_records::plan(s.store(), &body.entries)
+        .map_err(|error| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, error))?;
+    if !plan.changes.is_empty() && !crate::policy::bundle::holds_key() {
+        let first = &plan.changes[0];
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            format!(
+                "{}'s setup belongs to channel {}; change it on a node that holds the operator key",
+                first.repo, first.channel
+            ),
+        )
+        .into());
+    }
+    let ops = crate::config::Op::replace_repos(&now.repo, &plan.file)
         .map_err(super::config_api::edit_refusal)?;
-    let (changes, summary) = super::config_api::prompt(&text, &ops)?;
-    if changes.is_empty() {
+    let (changes, file_summary) = if ops.is_empty() {
+        (Vec::new(), String::new())
+    } else {
+        super::config_api::prompt(&text, &ops)?
+    };
+    let summary = plan
+        .changes
+        .iter()
+        .map(|change| change.describe())
+        .chain((!file_summary.is_empty()).then_some(file_summary))
+        .collect::<Vec<_>>()
+        .join("; ");
+    if changes.is_empty() && plan.changes.is_empty() {
         return Ok(Json(json!({
             "changed": false,
             "restart_required": false,
@@ -137,12 +172,12 @@ pub async fn save(
         "Settings (repositories)",
     )
     .map_err(super::config_api::edit_refusal)?;
-    if outcome.wrote() {
+    if outcome.wrote() || !plan.changes.is_empty() {
         warm_newly_lent(&s, &now.repo, &body.entries);
     }
     let (restart_required, pending) = super::config_api::restart_owed(&s, &outcome).await;
     Ok(Json(json!({
-        "changed": outcome.wrote(),
+        "changed": outcome.wrote() || !plan.changes.is_empty(),
         "restart_required": restart_required,
         "pending_restart": pending,
         "hash": outcome.new_hash,
@@ -440,4 +475,53 @@ mod tests {
         std::fs::create_dir_all(dest.join(".git")).unwrap();
         assert!(uncloned(root, "gitlab.com/group/sub/proj").is_none());
     }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShareBody {
+    /// The entry's path, a forge identity (`github.com/owner/name`).
+    repo: String,
+    channel: String,
+}
+
+/// `POST /api/repos/share`: make a repository's entry the setup `channel`
+/// owns, signed by the operator key and sent to every node of the channel,
+/// which then runs the repository with it. The entry leaves `node.toml`. An
+/// admin action, on a node that holds the operator key.
+pub async fn share(
+    State(s): State<AppState>,
+    req: AdminRequest,
+) -> Result<Json<Value>, super::passkey::Refusal> {
+    let body: ShareBody = req.json()?;
+    let (repo, channel) = (body.repo.trim(), body.channel.trim());
+    for text in [repo, channel] {
+        if let Some(c) = super::config_api::hidden_char(text, &[]) {
+            return Err(ApiError::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                format!(
+                    "{} holds U+{:04X}, a character a confirmation could not show",
+                    super::config_prompt::quote(text),
+                    c as u32
+                ),
+            )
+            .into());
+        }
+    }
+    req.confirm(
+        &s,
+        &format!(
+            "Give the setup of {} to channel {}: every node that holds it runs the repository with it",
+            super::config_prompt::quote(repo),
+            super::config_prompt::quote(channel)
+        ),
+    )
+    .await?;
+    let record = crate::repo_records::share(&s.cfg, s.store(), repo, channel)
+        .map_err(|error| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, error))?;
+    Ok(Json(json!({
+        "repo": record.repo,
+        "channel": record.channel,
+        "issued_ms": record.issued_ms,
+    })))
 }
