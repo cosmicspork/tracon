@@ -122,6 +122,15 @@ node's (`here`) and each peer's as it last reported them (`reported_ms`). While 
 is unreachable its schedules are still listed, with `unreachable` saying so, and a
 change to one is refused with the reason rather than sent.
 
+In the interface, **Schedules** in the navigation lists them grouped by the node that
+keeps each one, with when each comes next, its rule in words and its last runs; each
+has Run now, Pause or Resume, and Edit, and **New schedule** opens the same form with
+the command line that makes it. A peer's that cannot be reached is dimmed with its
+actions off. Home has a **scheduled** lane of what comes next, and a paused schedule is
+waiting on you there with why it paused. The composer's **when** segment keeps a start
+as a schedule instead (once, later, or on a repeat) and saves it rather than starting
+it.
+
 ### Where a session executes
 
 A session has two places: the node that supervises it (its record, its card, its

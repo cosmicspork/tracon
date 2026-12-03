@@ -5,6 +5,9 @@ import type { NameKind } from './names'
 import type { AttachmentUpload, StagedAttachment } from './attachments'
 import type { ReviewThread, createBody } from './reviewThreads'
 import type {
+  NewSchedule,
+  Schedule,
+  ScheduleRun,
   ProviderCatalogue,
   ChangeDraft,
   Askable,
@@ -946,6 +949,14 @@ export const api = {
       nodePath(node, '/api/repos/offer'),
       body,
     ),
+  schedules: () => call<{ node_id: string; schedules: Schedule[] }>('GET', '/api/schedules'),
+  createSchedule: (body: NewSchedule) => call<Schedule>('POST', '/api/schedules', body),
+  updateSchedule: (id: string, change: Record<string, unknown>) =>
+    call<Schedule>('PATCH', `/api/schedules/${encodeURIComponent(id)}`, change),
+  deleteSchedule: (id: string) => call<null>('DELETE', `/api/schedules/${encodeURIComponent(id)}`),
+  runSchedule: (id: string) => call<ScheduleRun>('POST', `/api/schedules/${encodeURIComponent(id)}/run`),
+  pauseSchedule: (id: string) => call<Schedule>('POST', `/api/schedules/${encodeURIComponent(id)}/pause`),
+  resumeSchedule: (id: string) => call<Schedule>('POST', `/api/schedules/${encodeURIComponent(id)}/resume`),
   recipeOffers: (node = '') => call<{ offers: RecipeOffer[] }>('GET', nodePath(node, '/api/repos/offers')),
   recipeOffer: (id: string, path = '', replaceImage = false, keepCredentials = false, node = '', applyBuild = true) => {
     // A peer's offer is compared as it would be placed by default: a

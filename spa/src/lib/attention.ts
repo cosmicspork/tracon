@@ -22,6 +22,7 @@ import type {
   Promotion,
   RecipeOffer,
   Review,
+  Schedule,
 } from './types'
 
 export type Lane =
@@ -50,6 +51,7 @@ export type Thread =
   | (Base & { kind: 'issue'; issue: OperatorIssue })
   | (Base & { kind: 'promotion'; promotion: Promotion })
   | (Base & { kind: 'offer'; offer: RecipeOffer })
+  | (Base & { kind: 'schedule'; schedule: Schedule })
 
 export interface Attention {
   /** The number the badge and the heading show: actionable human decisions. */
@@ -66,6 +68,8 @@ export interface AttentionInput {
   issues?: OperatorIssue[]
   promotions?: Promotion[]
   offers?: RecipeOffer[]
+  /** Paused schedules wait on the operator to resume them. */
+  schedules?: Schedule[]
   nodes?: NodeInfo[]
   mesh?: MeshState | null
   now?: number
@@ -80,6 +84,7 @@ const RANK: Record<Thread['kind'], number> = {
   issue: 3,
   promotion: 4,
   offer: 5,
+  schedule: 6,
 }
 
 export interface Verdict {
@@ -218,6 +223,19 @@ export function attention(input: AttentionInput): Attention {
       offer,
       created_ms: offer.received_ms,
       ...YOURS,
+    })
+  }
+
+  // A paused schedule fires again only once it is resumed, and only the
+  // operator resumes it. One on a node out of reach waits for that node.
+  for (const schedule of input.schedules ?? []) {
+    if (!schedule.paused) continue
+    threads.push({
+      key: `schedule:${schedule.id}`,
+      kind: 'schedule',
+      schedule,
+      created_ms: schedule.paused.at_ms,
+      ...(schedule.unreachable ? { lane: 'external' as const, reason: schedule.unreachable } : YOURS),
     })
   }
 

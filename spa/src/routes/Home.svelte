@@ -15,6 +15,7 @@
   import PermissionCard from '../components/PermissionCard.svelte'
   import PromotionCard from '../components/PromotionCard.svelte'
   import RecipeOfferCard from '../components/RecipeOfferCard.svelte'
+  import ScheduleRow from '../components/ScheduleRow.svelte'
   import ReviewCard from '../components/ReviewCard.svelte'
   import SessionRow from '../components/SessionRow.svelte'
   import SetupCard from '../components/SetupCard.svelte'
@@ -29,10 +30,13 @@
   import { combineLoads, hasAnswer, loadPhase } from '../lib/load'
   import { eligibleNodes, modelsForChannel } from '../lib/nodes'
   import { router } from '../lib/router.svelte'
+  import { nextUp, untilLabel } from '../lib/schedules'
   import { store } from '../lib/store.svelte'
   import type { Session, WorkView } from '../lib/types'
 
   const running = $derived(store.queue.running)
+  // The next runs across the mesh, each on the node that keeps it.
+  const scheduled = $derived(nextUp(store.schedules))
   // The home shows what landed lately; the whole history has its own screen.
   const landed = $derived(store.queue.ended.slice(0, 6))
   // One classification for the whole page, and the same one the rail counts.
@@ -45,6 +49,7 @@
       issues: store.issues,
       promotions: store.queue.promotions,
       offers: store.offers,
+      schedules: store.schedules,
       nodes: store.nodes,
       mesh: store.mesh,
       now: clock.now,
@@ -206,6 +211,8 @@
     <OperatorIssueCard issue={thread.issue} done={refreshInterventions} />
   {:else if thread.kind === 'offer'}
     <RecipeOfferCard offer={thread.offer} />
+  {:else if thread.kind === 'schedule'}
+    <ScheduleRow schedule={thread.schedule} runs={false} />
   {:else}
     <PromotionCard promotion={thread.promotion} />
   {/if}
@@ -297,6 +304,25 @@
 {/if}
 
 <ExternalAgents />
+
+{#if scheduled.length}
+  <section>
+    <LaneHeader
+      heading="scheduled"
+      count={scheduled.length}
+      hint={`next: ${untilLabel(scheduled[0].next_due_ms ?? clock.now, clock.now)} on ${scheduled[0].node_name ?? 'this node'}`}
+    >
+      {#snippet aside()}
+        <a class="lnk" href="/schedules">all schedules</a>
+      {/snippet}
+    </LaneHeader>
+    <div class="rows">
+      {#each scheduled as s (s.id)}
+        <ScheduleRow schedule={s} runs={false} />
+      {/each}
+    </div>
+  </section>
+{/if}
 
 {#if landed.length}
   <section>
