@@ -383,6 +383,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/repos/environments/build", post(environments::build))
         .route("/api/repos/share", post(environments::share))
         .route("/api/repos/waiting/resolve", post(environments::resolve))
+        .route("/api/repos/waiting/decline", post(environments::decline))
         .route(
             "/api/workspaces/import",
             post(api::import_workspace).layer(DefaultBodyLimit::max(

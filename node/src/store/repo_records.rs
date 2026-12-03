@@ -2,7 +2,7 @@
 //! signed record per repository (`crate::repo_records`). Whoever stores one
 //! has already checked its signature against the pinned operator key.
 
-use proto::repo_record::{RepoBuild, RepoRecord};
+use proto::repo_record::{RepoBuild, RepoEdit, RepoRecord};
 use rusqlite::{params, OptionalExtension, Row};
 
 use super::{Result, Store};
@@ -182,6 +182,97 @@ impl Store {
         Ok(rows
             .map(|r| r.map(|row| row.build))
             .collect::<rusqlite::Result<_>>()?)
+    }
+}
+
+/// An edit of a channel's repository setup as this node keeps it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EditRow {
+    /// The node that made it, this node's own included.
+    pub node: String,
+    pub edit: RepoEdit,
+    pub received_ms: i64,
+    /// When this node's operator declined it.
+    pub declined_ms: Option<i64>,
+}
+
+const EDIT_COLUMNS: &str = "node, repo, channel, setup_json, made_ms, received_ms, declined_ms";
+
+fn edit_row(r: &Row<'_>) -> rusqlite::Result<EditRow> {
+    Ok(EditRow {
+        node: r.get(0)?,
+        edit: RepoEdit {
+            repo: r.get(1)?,
+            channel: r.get(2)?,
+            setup: r.get(3)?,
+            made_ms: r.get(4)?,
+        },
+        received_ms: r.get(5)?,
+        declined_ms: r.get(6)?,
+    })
+}
+
+impl Store {
+    /// Keep `node`'s edit unless it already sent a newer one, or this one.
+    /// A newer edit is no longer declined. Whether it was kept.
+    pub fn repo_edit_put(&self, node: &str, edit: &RepoEdit, now: i64) -> Result<bool> {
+        let conn = self.conn.lock().unwrap();
+        let changed = conn.execute(
+            "INSERT INTO repo_edit (node, repo, channel, setup_json, made_ms, received_ms, declined_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL)
+             ON CONFLICT(node, repo) DO UPDATE SET channel = ?3, setup_json = ?4, made_ms = ?5,
+                 received_ms = ?6, declined_ms = NULL
+             WHERE excluded.made_ms > repo_edit.made_ms",
+            params![node, edit.repo, edit.channel, edit.setup, edit.made_ms, now],
+        )?;
+        Ok(changed > 0)
+    }
+
+    /// Every edit held, declined ones included, by repository then node.
+    pub fn repo_edits(&self) -> Result<Vec<EditRow>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {EDIT_COLUMNS} FROM repo_edit ORDER BY repo, node"
+        ))?;
+        let rows = stmt.query_map([], edit_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The edits `node` made, by repository.
+    pub fn repo_edits_of(&self, node: &str) -> Result<Vec<RepoEdit>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {EDIT_COLUMNS} FROM repo_edit WHERE node = ?1 ORDER BY repo"
+        ))?;
+        let rows = stmt.query_map([node], edit_row)?;
+        Ok(rows
+            .map(|r| r.map(|row| row.edit))
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Drop the edits for `repo`: `node`'s, or every node's. With `before`,
+    /// only those made before it. How many.
+    pub fn repo_edits_drop(
+        &self,
+        repo: &str,
+        node: Option<&str>,
+        before: Option<i64>,
+    ) -> Result<usize> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn.execute(
+            "DELETE FROM repo_edit WHERE repo = ?1 AND (?2 IS NULL OR node = ?2)
+                 AND (?3 IS NULL OR made_ms < ?3)",
+            params![repo, node, before],
+        )?)
+    }
+
+    /// Mark `node`'s edit for `repo` declined. Whether there was one.
+    pub fn repo_edit_decline(&self, repo: &str, node: &str, now: i64) -> Result<bool> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn.execute(
+            "UPDATE repo_edit SET declined_ms = ?3 WHERE repo = ?1 AND node = ?2",
+            params![repo, node, now],
+        )? > 0)
     }
 }
 

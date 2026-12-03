@@ -2491,13 +2491,33 @@ export interface RepoEnvironments {
   holds_operator_key?: boolean
   /** `[[repo]]` entries, this node's or another's, waiting for the operator before a channel owns them. */
   waiting?: RepoWaiting[]
+  forwarded?: RepoForwarded[]
 }
 
 export interface RepoWaiting {
   repo: string
   why: string
   record?: { channel: string; issued_ms: number; entry?: RepoEntry | null; removed: boolean } | null
-  proposals: { node: string; channel?: string | null; entry?: RepoEntry | null; received_ms: number }[]
+  /** Each node's `[[repo]]` entry, and each change a node without the
+      operator key made (`edit`, removing the setup when `removed`). */
+  proposals: {
+    node: string
+    channel?: string | null
+    entry?: RepoEntry | null
+    received_ms: number
+    edit?: boolean
+    removed?: boolean
+    made_ms?: number
+  }[]
+}
+
+/** A change this node made to a channel's setup, waiting for the operator key's operator. */
+export interface RepoForwarded {
+  repo: string
+  channel?: string | null
+  entry?: RepoEntry | null
+  removed: boolean
+  made_ms: number
 }
 
 /**

@@ -435,6 +435,15 @@ pub enum Payload {
     RepoBuilds {
         builds: Vec<crate::repo_record::RepoBuild>,
     },
+    /// Direct only, to a node that holds the operator key: changes to the
+    /// channels' repository setups made on the sender, which does not hold
+    /// it, each waiting there for the operator to confirm or decline. All of
+    /// the sender's pending edits each time; a receiver keeps a repository's
+    /// edit only if it is newer than the one it holds from that sender. An
+    /// older receiver drops this kind.
+    RepoEdits {
+        edits: Vec<crate::repo_record::RepoEdit>,
+    },
 }
 
 /// A node's aggregate state for one channel, for an opted-in hub replica.

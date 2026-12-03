@@ -1804,8 +1804,8 @@ async fn a_repository_setup_given_to_a_channel_reaches_its_nodes_and_follows_eac
     assert_eq!(checks(&b), None);
     assert_eq!(checks(&a), None);
 
-    // Without the key, a change to a channel's setup is refused, and nothing
-    // is signed.
+    // Without the key, a change to a channel's setup is not signed: it waits
+    // to be sent to a node that holds the key.
     set_checks(&["make"]).unwrap();
     assert_eq!(
         checks(&a),
@@ -1813,15 +1813,133 @@ async fn a_repository_setup_given_to_a_channel_reaches_its_nodes_and_follows_eac
         "re-added as the channel's"
     );
     assert!(bundle::drop_key().unwrap());
-    let Err(refused) = set_checks(&["other"]) else {
-        panic!("a change without the key was taken");
-    };
-    assert!(
-        refused.contains("belongs to channel personal")
-            && refused.contains("holds the operator key"),
-        "{refused}"
+    set_checks(&["other"]).unwrap();
+    assert_eq!(
+        checks(&a),
+        Some(vec!["make".to_string()]),
+        "not signed here"
     );
+    let pending = tracon::repo_records::pending_edits(&a.store);
+    assert_eq!(pending.len(), 1, "{pending:?}");
+    assert_eq!(pending[0].channel.as_deref(), Some("personal"));
     assert_eq!(a.client.send_signed_records(), 1, "only the re-add");
+}
+
+/// A change to a channel's setup made on a node without the operator key is
+/// sent to one that holds it, where it waits for the operator: confirmed,
+/// it is signed and reaches the channel, settling the change on the node
+/// that made it; declined, nothing is signed and it stops waiting until a
+/// newer change comes. Both nodes read the one state directory, so "B does
+/// not hold the key" is the private half removed while B acts.
+#[tokio::test]
+async fn a_change_without_the_key_is_confirmed_or_declined_where_the_key_is() {
+    use tracon::config::Repo;
+    use tracon::policy::bundle;
+    state::isolate();
+    let (a, b) = pair().await;
+    let (signing, _) = bundle::generate_key();
+    bundle::write_key(&signing).unwrap();
+    let orbit = "github.com/acme/orbit";
+    a.client.refresh_members().await.unwrap();
+    b.client.refresh_members().await.unwrap();
+    b.store
+        .set_node_holds_operator_key(&a.id.node_id(), true)
+        .unwrap();
+    let checks = |node: &Node| {
+        node.client
+            .config()
+            .repos()
+            .iter()
+            .find(|entry| entry.path == std::path::Path::new(orbit))
+            .and_then(|entry| entry.checks.clone())
+    };
+    let set_checks = |node: &Node, list: &[&str]| {
+        let list: Vec<String> = list.iter().map(|c| c.to_string()).collect();
+        tracon::config::edit::update_repos(node.client.config(), &node.store, "test", |entries| {
+            match entries
+                .iter_mut()
+                .find(|entry| entry.path == std::path::Path::new(orbit))
+            {
+                Some(entry) => entry.checks = Some(list),
+                None => entries.push(Repo {
+                    path: orbit.into(),
+                    checks: Some(list),
+                    ..Default::default()
+                }),
+            }
+            Ok::<_, String>(())
+        })
+    };
+    // The channel owns orbit, and both nodes run it with `make`.
+    set_checks(&a, &["make"]).unwrap();
+    tracon::repo_records::share(a.client.config(), &a.store, orbit, "personal").unwrap();
+    a.client.send_signed_records();
+    a.client.drain_once().await.unwrap();
+    b.client.pull_once().await.unwrap();
+    assert_eq!(checks(&b), Some(vec!["make".to_string()]));
+
+    // B, without the key, changes it: sent to A, and nothing signed.
+    assert!(bundle::drop_key().unwrap());
+    set_checks(&b, &["just check"]).unwrap();
+    assert_eq!(checks(&b), Some(vec!["make".to_string()]));
+    assert_eq!(b.client.send_edits_at(now_ms(), false), 1, "sent to A");
+    assert_eq!(
+        b.client.send_edits_at(now_ms(), false),
+        0,
+        "and not again unchanged"
+    );
+    b.client.drain_once().await.unwrap();
+    bundle::write_key(&signing).unwrap();
+    a.client.pull_once().await.unwrap();
+    assert_eq!(
+        checks(&a),
+        Some(vec!["make".to_string()]),
+        "not until confirmed"
+    );
+    let waiting = tracon::repo_migration::waiting(&a.store);
+    assert_eq!(waiting.len(), 1, "{waiting:?}");
+    assert_eq!(
+        waiting[0]["why"],
+        "changed on a node without the operator key"
+    );
+    let edit = &waiting[0]["proposals"][0];
+    assert_eq!(edit["node"], b.id.node_id());
+    assert_eq!(edit["edit"], true);
+    assert_eq!(edit["entry"]["checks"][0], "just check");
+
+    // Declined: nothing is signed, and it no longer waits.
+    tracon::repo_migration::decline(&a.store, orbit, &b.id.node_id()).unwrap();
+    assert!(tracon::repo_migration::waiting(&a.store).is_empty());
+    assert_eq!(a.client.send_signed_records(), 0);
+
+    // A newer change waits again; confirmed, it is the channel's, and B's
+    // change is settled.
+    assert!(bundle::drop_key().unwrap());
+    set_checks(&b, &["just check", "make lint"]).unwrap();
+    assert_eq!(b.client.send_edits_at(now_ms(), false), 1);
+    b.client.drain_once().await.unwrap();
+    bundle::write_key(&signing).unwrap();
+    a.client.pull_once().await.unwrap();
+    assert_eq!(tracon::repo_migration::waiting(&a.store).len(), 1);
+    tracon::repo_migration::resolve(
+        a.client.config(),
+        &a.store,
+        orbit,
+        Some(&b.id.node_id()),
+        "personal",
+    )
+    .unwrap();
+    assert!(tracon::repo_migration::waiting(&a.store).is_empty());
+    let confirmed = Some(vec!["just check".to_string(), "make lint".to_string()]);
+    assert_eq!(checks(&a), confirmed);
+    assert_eq!(a.client.send_signed_records(), 1);
+    a.client.drain_once().await.unwrap();
+    b.client.pull_once().await.unwrap();
+    assert_eq!(checks(&b), confirmed);
+    assert!(
+        tracon::repo_records::pending_edits(&b.store).is_empty(),
+        "the record settled B's change"
+    );
 }
 
 /// How a node's builds of a channel's repository stand reaches the other

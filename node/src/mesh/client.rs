@@ -193,6 +193,8 @@ pub struct MeshClient {
     /// The last repository proposals sent to the key's holders: their hash,
     /// and when.
     proposals_sent: Mutex<Option<([u8; 32], i64)>>,
+    /// The pending repository edits this node last sent, and when.
+    edits_sent: Mutex<Option<([u8; 32], i64)>>,
     /// Peers watching this node's reviews, and this node watching peers'.
     watches: Arc<super::review_events::Watches>,
     /// What each channel was last told of this node's reviews, by id: the
@@ -307,6 +309,7 @@ impl MeshClient {
             relisting: Mutex::new(HashMap::new()),
             snapshots_sent: Mutex::new(HashMap::new()),
             proposals_sent: Mutex::new(None),
+            edits_sent: Mutex::new(None),
             watches: Arc::new(super::review_events::Watches::default()),
             review_sent: Mutex::new(review_sent),
             review_dirty: Mutex::new(std::collections::HashSet::new()),
@@ -1857,6 +1860,17 @@ impl MeshClient {
                 }
                 return Opened::from(kept > 0);
             }
+            Payload::RepoEdits { edits } if env.is_direct() => {
+                if !crate::policy::bundle::holds_key() {
+                    return Opened::Ignored;
+                }
+                let kept =
+                    crate::repo_migration::receive_edits(&self.store, sender, edits, now_ms());
+                if kept > 0 {
+                    tracing::info!(from = %sender, kept, "changes to channels' repository setups wait for the operator");
+                }
+                return Opened::from(kept > 0);
+            }
             Payload::RepoBuilds { builds } if !env.is_direct() => {
                 let mut kept = 0;
                 for build in builds {
@@ -2428,6 +2442,7 @@ impl MeshClient {
             }
             return signed.len();
         }
+        self.send_edits_at(now, false);
         let proposals = crate::repo_migration::proposals(&self.cfg, &self.store, now);
         let Ok(bytes) = serde_json::to_vec(&proposals) else {
             return 0;
@@ -2473,7 +2488,59 @@ impl MeshClient {
             self.cfg.recorded.signed().await;
             self.send_signed_records();
             self.send_builds();
+            self.send_edits_at(now_ms(), true);
         }
+    }
+
+    /// The nodes this one knows hold the operator key, itself aside.
+    fn key_holders(&self) -> Vec<String> {
+        let me = self.node_id();
+        self.store
+            .list_nodes()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|node| node.holds_operator_key == Some(true) && node.id != me)
+            .map(|node| node.id)
+            .collect()
+    }
+
+    /// Send this node's pending edits of the channels' repository setups to
+    /// the nodes that hold the operator key: when `now` is asked for, when
+    /// they changed, or an hour on. How many nodes they were queued for.
+    pub fn send_edits_at(&self, now: i64, force: bool) -> usize {
+        if !crate::repo_records::record_mode(&self.cfg) || crate::policy::bundle::holds_key() {
+            return 0;
+        }
+        let edits = crate::repo_records::pending_edits(&self.store);
+        if edits.is_empty() {
+            return 0;
+        }
+        let Ok(bytes) = serde_json::to_vec(&edits) else {
+            return 0;
+        };
+        let hash: [u8; 32] = Sha256::digest(&bytes).into();
+        let due = force
+            || match *self.edits_sent.lock().unwrap() {
+                None => true,
+                Some((last, at)) => last != hash || now - at >= 3600 * 1000,
+            };
+        if !due {
+            return 0;
+        }
+        let mut sent = 0;
+        for holder in self.key_holders() {
+            let payload = Payload::RepoEdits {
+                edits: edits.clone(),
+            };
+            match self.enqueue_direct(MESH_CHANNEL, &holder, &payload) {
+                Ok(()) => sent += 1,
+                Err(error) => tracing::debug!(%holder, %error, "repository edits not queued"),
+            }
+        }
+        if sent > 0 {
+            *self.edits_sent.lock().unwrap() = Some((hash, now));
+        }
+        sent
     }
 
     /// Queue what this node said of its builds and has not yet sent, each
