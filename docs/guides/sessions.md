@@ -1171,6 +1171,33 @@ the session doing it, with **Stop following up** for that one change
 (`POST /api/reviews/{id}/follow-up` with `{"stop": true}`). The node still never
 merges, approves, retries a pipeline or comments.
 
+### The Reviews page
+
+**Reviews**, in the navigation after Sessions (move or hide it in **Settings → General →
+Navigation**), lists every review this node holds or mirrors, newest first, in four views:
+
+- **Needs a look**: published changes where something happened since you last opened the
+  review: a check failed on the head, new comments or reviews arrived, the change
+  conflicts with its base, or the base branch's CI failed on the merge commit. Opening the
+  review takes it off the list until something new happens; so does the condition
+  clearing.
+- **Open**: reviews waiting on a verdict or on publishing. Home still shows them first.
+- **Published**: each row says what the forge says now (open, draft, merged or closed),
+  CI on the head or, once merged, on the base branch, comments you have not read and the
+  follow-ups made.
+- **All**: the three above, then the rejected ones.
+
+Filter by channel, repository and *from a harness I ran*, or find one by title, branch
+or change number. A review held by a node that cannot be reached is shown as last
+mirrored, dimmed. The page carries no count: what waits on you stays on Home.
+
+After a GitHub change merges, the node reads the base branch's checks on the merge
+commit until they finish (or for six hours), and records them on the session as a
+`forge_follow` event (*CI failed on `test` on the base after the merge*). Nothing is
+started by a failure there. `GET /api/reviews` takes `view` (`needs_look`, `open`,
+`published`, `decided`, `all`), `channel`, `repo`, `source=external`, `q` and the
+`before` of the last page.
+
 ## Databases a session can start
 
 A session starts what the node's `[[service]]` catalogue offers with

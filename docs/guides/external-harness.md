@@ -73,10 +73,11 @@ can fix it and resubmit with the same `review_id` without waiting on anyone. A
 resubmission on a new commit never shows the last commit's results. So an agent
 can run targeted tests itself and leave the full suite to the node.
 
-A decided review has no session to lead back to it, so the history lists it:
-**all reviews** beside *Landed recently* on the home (`/reviews`) shows every
-decided review this node holds or mirrors, newest first, with its verdict, where
-it came from and the change it published; **external only** narrows it to yours.
+A review has no session to lead back to it, so **Reviews** in the navigation
+(`/reviews`, also **all reviews** beside *Landed recently* on the home) lists it
+with every other review this node holds or mirrors, newest first: open, published
+or rejected, with a link to the change it published; **from a harness I ran**
+narrows it to yours.
 
 With `check_submissions` off, a submission runs nothing, but a reviewer still
 gets the checks: one started on it (by you, or by an `auto` trigger the channel

@@ -11000,7 +11000,7 @@ async fn decided_reviews_are_listed_for_the_history_screen() {
     ] {
         let (status, body) = f.call("GET", &format!("/api/reviews?{query}"), None).await;
         assert_eq!(status, StatusCode::OK, "{query}: {body}");
-        assert_eq!(listed(&body), [id.clone()], "{query}: {body}");
+        assert_eq!(listed(&body), std::slice::from_ref(&id), "{query}: {body}");
         assert_eq!(body["reviews"][0]["decided_ms"], Value::Null, "{body}");
     }
     for query in ["view=published", "q=nothing-like-it", "repo=other/repo"] {

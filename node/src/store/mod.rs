@@ -1481,6 +1481,7 @@ impl Store {
                         title: edited.filter(|t| !t.trim().is_empty()).unwrap_or(title),
                         provider: r.get("provider")?,
                         project: target.as_ref().map(|t| t.project.clone()),
+                        base: target.as_ref().map(|t| t.base.clone()),
                         branch: target.map(|t| t.branch),
                         state: r.get("state")?,
                         publish_result: r.get("publish_result")?,
@@ -3709,8 +3710,10 @@ mod records {
         /// What it was approved as: the operator's edit, else the agent's.
         pub title: String,
         pub provider: String,
-        /// The forge project, and the branch it publishes.
+        /// The forge project, the branch it publishes to, and the branch
+        /// it publishes.
         pub project: Option<String>,
+        pub base: Option<String>,
         pub branch: Option<String>,
         /// The review's state: `approved` or `rejected` once decided.
         pub state: String,
@@ -5081,7 +5084,7 @@ mod tests {
             .unwrap();
         let all = store.decided_reviews(None, false, None, 10).unwrap();
         assert_eq!(ids(all.clone()), ["a", "b", "c"]);
-        assert_eq!(all[0].decided_ms, 50);
+        assert_eq!(all[0].decided_ms, Some(50));
     }
 
     /// The scheduled sweep archives only this node's own ended sessions,
