@@ -19,11 +19,19 @@ fn uuid() -> String {
     uuid::Uuid::now_v7().to_string()
 }
 
+/// A v7 id from a given instant: ids from the same instant share their
+/// first 8 characters (the top of the timestamp) whatever the clock does
+/// between mintings, which `now_v7` across a ~65 s boundary does not.
+fn uuid_at(at: uuid::Timestamp) -> String {
+    uuid::Uuid::new_v7(at).to_string()
+}
+
 #[tokio::test]
 async fn a_rename_is_validated_unique_revertible_and_resolvable() {
     state::isolate();
     let h = harness().await;
-    let (s1, s2) = (uuid(), uuid());
+    let minted = uuid::Timestamp::now(uuid::NoContext);
+    let (s1, s2) = (uuid_at(minted), uuid_at(minted));
     h.store
         .insert_session(&session_row(&s1, "n1", "personal"))
         .unwrap();
@@ -32,7 +40,7 @@ async fn a_rename_is_validated_unique_revertible_and_resolvable() {
         .unwrap();
     // A peer's session, mirrored here.
     h.store.ensure_peer_node("peer-b").unwrap();
-    let theirs = uuid();
+    let theirs = uuid_at(minted);
     h.store
         .insert_session(&session_row(&theirs, "peer-b", "personal"))
         .unwrap();
@@ -182,7 +190,7 @@ async fn a_rename_is_validated_unique_revertible_and_resolvable() {
     assert_eq!((st, v["id"].clone()), (StatusCode::OK, json!(s2)));
     let (st, v) = resolve(generated("session", &s2)).await;
     assert_eq!((st, v["id"].clone()), (StatusCode::OK, json!(s2)));
-    // An 8-character prefix of ids minted in the same minute names all of
+    // An 8-character prefix of ids minted in the same instant names all of
     // them: candidates, newest first.
     let (st, v) = resolve(s1[..8].to_string()).await;
     assert_eq!(st, StatusCode::CONFLICT, "{v}");
