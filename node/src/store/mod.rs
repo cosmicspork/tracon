@@ -3091,7 +3091,7 @@ mod records {
     /// One runtime a node offers: its name, its tier, and whether it is
     /// what the node's placement rules pick now for a session that names
     /// none.
-    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
     pub struct OfferedRuntime {
         pub runtime: String,
         pub tier: String,
@@ -3102,6 +3102,30 @@ mod records {
         /// more memory" compares. Absent from older builds.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub memory_bytes: Option<u64>,
+        /// The CPUs a session gets there; none when the node sets none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub cpu: Option<f64>,
+        /// The disk a session gets there; none when the node sets none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub disk_bytes: Option<u64>,
+        /// How many sessions run there at once; none for no limit.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub max_sessions: Option<u32>,
+        /// Whether a session can start there now, and why not when it
+        /// cannot. Absent from older builds: unknown.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub ready: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub not_ready: Option<String>,
+        /// A DigitalOcean sandbox is sized to what the repository needs
+        /// (`memory_bytes` and `cpu` are its floor); the others are held
+        /// to their figures.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pub sized_to_fit: bool,
+        /// Whether this build said its limits at all: false for an older
+        /// one, whose figures are unknown rather than absent.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pub limits: bool,
     }
 
     /// One harness a node runs: the version it pins and the one its image

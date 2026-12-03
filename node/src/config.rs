@@ -2302,6 +2302,14 @@ pub struct Repo {
     /// for sessions here; one start may name its own list.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub also_read: Vec<String>,
+    /// The memory a session on this repository needs (`"6G"`,
+    /// `limits::parse_size`): a runtime that gives less is refused for it,
+    /// with the key that sets its figure. Empty: nothing is assumed.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub needs_memory: String,
+    /// The CPUs a session on this repository needs, held the same way.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub needs_cpu: Option<f64>,
 }
 
 /// The hosts each egress preset stands for. A preset is the registry and the

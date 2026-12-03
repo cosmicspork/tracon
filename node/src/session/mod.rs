@@ -3066,6 +3066,11 @@ impl Manager {
             if let Some(chosen) = remote.execute_on {
                 self.check_peer_runtime(node, chosen)?;
             }
+            // Held to what the repository needs, as the peer said its
+            // runtimes; one it would not fit is redirected or refused here.
+            if let Some(kind) = self.fit_needs(Some(node), &remote.repo_path, remote.execute_on)? {
+                remote.execute_on = Some(kind);
+            }
             // The peer resolves the repository on its own disk, so it is sent
             // the forge identity, never this node's path to its clone.
             // Each repository it reads goes by its identity too.
@@ -3153,6 +3158,9 @@ impl Manager {
         Self::validate_coordinator(&spec)?;
         self.validate_review_context(&spec)?;
         self.check_execute_on(&spec)?;
+        if let Some(kind) = self.fit_needs(None, &spec.repo_path, spec.execute_on)? {
+            spec.execute_on = Some(kind);
+        }
         // A dangling ancestor is worse than none: it reads as history that
         // can be followed and cannot.
         for ancestor in [
@@ -6013,7 +6021,37 @@ impl Manager {
             ..spec.clone()
         })?;
         self.check_execute_on(spec)?;
+        self.fit_needs(spec.node_id.as_deref(), &spec.repo_path, spec.execute_on)?;
         Ok(())
+    }
+
+    /// Hold a start to what its repository's `[[repo]]` entry needs
+    /// (`needs_memory`, `needs_cpu`) on `node` (absent: this one): a chosen
+    /// runtime that gives less is refused, with the figure and the key that
+    /// sets it; with none chosen, a default that gives less is passed over
+    /// for one the node offers that fits (`Ok(Some)`), else refused. An
+    /// older peer that said no figures is not held.
+    pub fn fit_needs(
+        &self,
+        node: Option<&str>,
+        repo: &str,
+        chosen: Option<crate::provider::ProviderKind>,
+    ) -> Result<Option<crate::provider::ProviderKind>, SessionError> {
+        let needs = placing::needs_of(&self.cfg, repo);
+        if !needs.any() {
+            return Ok(None);
+        }
+        let (offered, name) = match node.filter(|n| !n.is_empty() && *n != self.node_id) {
+            Some(peer) => (
+                self.store
+                    .get_node(peer)?
+                    .map(|row| row.runtimes())
+                    .unwrap_or_default(),
+                self.store.node_display_name(peer),
+            ),
+            None => (self.offered_runtimes(), self.cfg.node_name.clone()),
+        };
+        placing::fit(chosen, &offered, &needs, &name).map_err(SessionError::Rejected)
     }
 
     /// The runtimes this node offers a session (`placing::offered`).

@@ -50,6 +50,12 @@ const node = (o = {}) => ({
   ...o,
 })
 
+/** A node's own Kubernetes pods, small, and a cloud sandbox sized to fit. */
+const LIMITED = [
+  { runtime: 'kubernetes', tier: 'container', default: true, cpu: 1, memory_bytes: 2 * 2 ** 30, disk_bytes: 10 * 2 ** 30, max_sessions: 2, ready: true, limits: true },
+  { runtime: 'digitalocean', tier: 'microvm', default: false, cpu: 4, memory_bytes: 8 * 2 ** 30, max_sessions: 6, ready: true, sized_to_fit: true, limits: true },
+]
+
 const peer = (o = {}) =>
   node({
     id: PEER,
@@ -587,6 +593,38 @@ export default [
     api: base({ 'GET /api/repos/also-read': { also_read: ['acme/orbit-proto'] } }),
     act: async (page) => {
       await page.locator('button.seg', { hasText: 'also reads' }).first().click()
+    },
+  },
+  {
+    id: 'home-composer-runtime-limits',
+    area: 'home',
+    route: '/',
+    title: 'Where it runs: each sandbox with what a session gets, held to what the repository needs',
+    note: 'The repository needs 6 GB: the Kubernetes pod (2 GB) is disabled with the key that sets it, "let it decide" says in amber that it would use the cloud sandbox, which is sized to fit.',
+    since: '#1281',
+    api: base({
+      '/api/nodes': [node({ runtimes: LIMITED }), peer({ runtimes: [{ runtime: 'podman', tier: 'container', default: true }] })],
+      'GET /api/repos/needs': { memory_bytes: 6 * 2 ** 30, cpu: null },
+    }),
+    act: async (page) => {
+      await page.locator('.cmp [data-seg="runtime"]').click()
+    },
+  },
+  {
+    id: 'home-composer-node-limits',
+    area: 'home',
+    route: '/',
+    title: 'Which node: each one with what it can run, before the click',
+    note: 'Each node with its default runtime\'s figures under it; work-pod is an older build whose limits are unknown and stays selectable.',
+    since: '#1281',
+    api: base({
+      '/api/nodes': [node({ runtimes: LIMITED }), peer({ runtimes: [{ runtime: 'podman', tier: 'container', default: true }] })],
+      'GET /api/repos/needs': { memory_bytes: 6 * 2 ** 30, cpu: null },
+    }),
+    act: async (page) => {
+      await page.locator('.cmp [data-seg="channel"]').click()
+      await page.locator('.pop .opt', { hasText: 'work' }).click()
+      await page.locator('.cmp [data-seg="runner"]').click()
     },
   },
   {

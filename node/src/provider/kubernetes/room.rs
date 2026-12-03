@@ -63,11 +63,11 @@ pub fn needs(resources: &KubeResources) -> (u64, u64) {
     )
 }
 
-fn millis(quantity: &str) -> u64 {
+pub(crate) fn millis(quantity: &str) -> u64 {
     kube_quantity(quantity).map_or(0, |cores| (cores * 1000.0).ceil() as u64)
 }
 
-fn bytes(quantity: &str) -> u64 {
+pub(crate) fn bytes(quantity: &str) -> u64 {
     kube_quantity(quantity).map_or(0, |bytes| bytes.ceil() as u64)
 }
 

@@ -101,11 +101,21 @@ pub fn offered(
     let elastic = crate::provider::digitalocean::runtime::enabled(cfg);
     let prefer =
         elastic && (local.is_none() || cfg.live().placement.digitalocean == DoMode::Prefer);
-    let runtime = |kind: ProviderKind, default: bool| crate::store::OfferedRuntime {
-        runtime: kind.as_str().to_string(),
-        tier: tier_name(kind).to_string(),
-        default,
-        memory_bytes: crate::provider::memory::limit(cfg, kind, None, false).bytes,
+    let runtime = |kind: ProviderKind, default: bool| {
+        let sizing = sizing(cfg, kind);
+        crate::store::OfferedRuntime {
+            runtime: kind.as_str().to_string(),
+            tier: tier_name(kind).to_string(),
+            default,
+            memory_bytes: crate::provider::memory::limit(cfg, kind, None, false).bytes,
+            cpu: sizing.cpu,
+            disk_bytes: sizing.disk_bytes,
+            max_sessions: sizing.max_sessions,
+            ready: None,
+            not_ready: None,
+            sized_to_fit: kind == ProviderKind::DigitalOcean,
+            limits: true,
+        }
     };
     let mut offered = Vec::new();
     if let Some(kind) = local {
@@ -115,6 +125,164 @@ pub fn offered(
         offered.push(runtime(ProviderKind::DigitalOcean, prefer));
     }
     offered
+}
+
+/// What a session gets on `kind` besides its memory: its CPUs, disk and
+/// how many run at once, as the node holds them.
+pub struct Sizing {
+    pub cpu: Option<f64>,
+    pub disk_bytes: Option<u64>,
+    pub max_sessions: Option<u32>,
+}
+
+pub fn sizing(cfg: &crate::config::Config, kind: ProviderKind) -> Sizing {
+    use crate::config::limits::parse_size;
+    let live = cfg.live();
+    let size = |value: &str| parse_size(value).ok();
+    match kind {
+        ProviderKind::Podman => Sizing {
+            cpu: live.runtime.podman.cpu,
+            disk_bytes: None,
+            max_sessions: live.local_max_sessions(),
+        },
+        ProviderKind::Apple => Sizing {
+            cpu: live.runtime.apple.cpu,
+            disk_bytes: None,
+            max_sessions: live.local_max_sessions(),
+        },
+        ProviderKind::Kubernetes => {
+            let session = live.runtime.kubernetes.resources.session();
+            let millis = crate::provider::kubernetes::room::millis(&session.cpu_request);
+            Sizing {
+                cpu: (millis > 0).then_some(millis as f64 / 1000.0),
+                disk_bytes: session
+                    .disk_limit
+                    .as_deref()
+                    .map(crate::provider::kubernetes::room::bytes)
+                    .filter(|bytes| *bytes > 0),
+                max_sessions: live.local_max_sessions(),
+            }
+        }
+        ProviderKind::DigitalOcean => Sizing {
+            cpu: live.digitalocean.cpu,
+            disk_bytes: size(&live.digitalocean.disk),
+            max_sessions: Some(live.digitalocean.max_sessions).filter(|n| *n > 0),
+        },
+    }
+}
+
+/// What a repository's `[[repo]]` entry says its sessions need: memory in
+/// bytes and CPUs. Nothing is assumed where it says nothing.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Needs {
+    pub memory_bytes: Option<u64>,
+    pub cpu: Option<f64>,
+}
+
+impl Needs {
+    pub fn any(&self) -> bool {
+        self.memory_bytes.is_some() || self.cpu.is_some()
+    }
+}
+
+/// The needs of the repository a start names (a path or a forge identity).
+pub fn needs_of(cfg: &crate::config::Config, repo: &str) -> Needs {
+    let repo = repo.trim();
+    if repo.is_empty() {
+        return Needs::default();
+    }
+    let path = crate::forge::session_repo(&crate::config::Config::state_dir(), repo)
+        .unwrap_or_else(|_| std::path::PathBuf::from(repo));
+    cfg.repos()
+        .iter()
+        .find(|entry| entry.matches(&path))
+        .map(|entry| Needs {
+            memory_bytes: crate::config::limits::parse_size(&entry.needs_memory).ok(),
+            cpu: entry.needs_cpu,
+        })
+        .unwrap_or_default()
+}
+
+/// Why a session on `offered` would not get what `needs` asks, naming the
+/// figure, the need and the key that sets the limit; `None` when it would,
+/// when the node said no figures (an older build), or when the runtime
+/// sizes its sandbox to the need.
+pub fn short_of(
+    offered: &crate::store::OfferedRuntime,
+    needs: &Needs,
+    node: &str,
+) -> Option<String> {
+    if !offered.limits || offered.sized_to_fit {
+        return None;
+    }
+    let kind = ProviderKind::parse(&offered.runtime)?;
+    let place = crate::provider::memory::place(kind, node);
+    let size = crate::provider::memory::size;
+    if let (Some(need), Some(has)) = (needs.memory_bytes, offered.memory_bytes) {
+        if has < need {
+            return Some(format!(
+                "the repository's entry needs {} (`needs_memory`); a session on {place} gets {} \
+                 (`{}`)",
+                size(need),
+                size(has),
+                crate::provider::memory::key(kind)
+            ));
+        }
+    }
+    if let (Some(need), Some(has)) = (needs.cpu, offered.cpu) {
+        if has + f64::EPSILON < need {
+            return Some(format!(
+                "the repository's entry needs {need} CPU (`needs_cpu`); a session on {place} gets \
+                 {has} (`{}`)",
+                cpu_key(kind)
+            ));
+        }
+    }
+    None
+}
+
+/// The key that sets a session's CPUs on `kind`.
+pub fn cpu_key(kind: ProviderKind) -> &'static str {
+    match kind {
+        ProviderKind::Podman => "runtime.podman.cpu",
+        ProviderKind::Apple => "runtime.apple.cpu",
+        ProviderKind::Kubernetes => "runtime.kubernetes.cpu",
+        ProviderKind::DigitalOcean => "digitalocean.cpu",
+    }
+}
+
+/// Where a start with `needs` goes among `offered`: the runtime it chose,
+/// held to its figures; else the default when it fits, else the first that
+/// fits (`Ok(Some)`, a redirect); else refused with the default's reason.
+/// `Ok(None)` leaves the choice as it was.
+pub fn fit(
+    chosen: Option<ProviderKind>,
+    offered: &[crate::store::OfferedRuntime],
+    needs: &Needs,
+    node: &str,
+) -> Result<Option<ProviderKind>, String> {
+    if !needs.any() {
+        return Ok(None);
+    }
+    if let Some(chosen) = chosen {
+        return match offered.iter().find(|r| r.runtime == chosen.as_str()) {
+            Some(r) => match short_of(r, needs, node) {
+                Some(why) => Err(why),
+                None => Ok(None),
+            },
+            None => Ok(None),
+        };
+    }
+    let Some(default) = offered.iter().find(|r| r.default).or(offered.first()) else {
+        return Ok(None);
+    };
+    let Some(why) = short_of(default, needs, node) else {
+        return Ok(None);
+    };
+    match offered.iter().find(|r| short_of(r, needs, node).is_none()) {
+        Some(other) => Ok(ProviderKind::parse(&other.runtime)),
+        None => Err(why),
+    }
 }
 
 /// A runtime's tier as the session row and the hello spell it.
@@ -459,6 +627,70 @@ mod tests {
             closed: None,
             room: None,
         }
+    }
+
+    fn offered(
+        runtime: &str,
+        default: bool,
+        memory_gb: u64,
+        cpu: f64,
+    ) -> crate::store::OfferedRuntime {
+        crate::store::OfferedRuntime {
+            runtime: runtime.into(),
+            tier: "container".into(),
+            default,
+            memory_bytes: Some(memory_gb << 30),
+            cpu: Some(cpu),
+            disk_bytes: None,
+            max_sessions: None,
+            ready: Some(true),
+            not_ready: None,
+            sized_to_fit: runtime == "digitalocean",
+            limits: true,
+        }
+    }
+
+    #[test]
+    fn a_runtime_short_of_the_need_is_refused_or_passed_over() {
+        let needs = Needs {
+            memory_bytes: Some(6 << 30),
+            cpu: None,
+        };
+        let pod = offered("kubernetes", true, 2, 1.0);
+        let why = short_of(&pod, &needs, "home").unwrap();
+        assert_eq!(
+            why,
+            "the repository's entry needs 6 GB (`needs_memory`); a session on home's Kubernetes \
+             runtime gets 2 GB (`runtime.kubernetes.memory`)"
+        );
+        let cloud = offered("digitalocean", false, 2, 1.0);
+        assert_eq!(short_of(&cloud, &needs, "home"), None, "sized to fit");
+        let both = [pod.clone(), cloud];
+        assert_eq!(
+            fit(None, &both, &needs, "home"),
+            Ok(Some(ProviderKind::DigitalOcean))
+        );
+        assert_eq!(
+            fit(Some(ProviderKind::Kubernetes), &both, &needs, "home"),
+            Err(why.clone())
+        );
+        assert_eq!(
+            fit(None, std::slice::from_ref(&pod), &needs, "home"),
+            Err(why)
+        );
+        assert_eq!(fit(None, &both, &Needs::default(), "home"), Ok(None));
+        let cpu = Needs {
+            memory_bytes: None,
+            cpu: Some(4.0),
+        };
+        assert!(short_of(&pod, &cpu, "home")
+            .unwrap()
+            .contains("(`runtime.kubernetes.cpu`)"));
+        let older = crate::store::OfferedRuntime {
+            limits: false,
+            ..pod
+        };
+        assert_eq!(short_of(&older, &needs, "home"), None, "figures unknown");
     }
 
     fn placement(text: &str) -> crate::provider::requirements::Placement {
