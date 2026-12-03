@@ -750,6 +750,8 @@ mod tests {
             warn_direct: Some(false),
             service_volumes: vec!["postgres".into()],
             also_read: vec!["github.com/acme/shared".into()],
+            needs_memory: String::new(),
+            needs_cpu: None,
         }
     }
 

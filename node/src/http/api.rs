@@ -1617,6 +1617,17 @@ pub async fn repo_branches(
     Ok(Json(json!({ "default": default, "branches": branches })))
 }
 
+/// What a repository's `[[repo]]` entry says its sessions need, for the
+/// composer to hold each runtime's figures to before a start: memory in
+/// bytes and CPUs, null where it says nothing.
+pub async fn repo_needs(
+    State(s): State<AppState>,
+    Query(q): Query<RepoBranchesQuery>,
+) -> Json<serde_json::Value> {
+    let needs = crate::session::placing::needs_of(&s.cfg, &q.repo);
+    Json(json!({ "memory_bytes": needs.memory_bytes, "cpu": needs.cpu }))
+}
+
 #[derive(Deserialize)]
 pub struct ForgeQuery {
     channel: String,

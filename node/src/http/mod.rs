@@ -359,6 +359,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/plugins/{name}/icon", get(plugins::icon))
         .route("/api/repos/recent", get(api::recent_repos))
         .route("/api/repos/branches", get(api::repo_branches))
+        .route("/api/repos/needs", get(api::repo_needs))
         .route("/api/repos/clone", post(api::clone_repo))
         .route(
             "/api/repos/environments",
@@ -1622,9 +1623,11 @@ pub(crate) async fn verify_node(
         policy_sha256: policy.as_ref().map(|bundle| bundle.sha256.clone()),
         policy_receipt_v1: Some(true),
         harnesses_json: serde_json::to_string(&harnesses).ok(),
-        runtimes_json: serde_json::to_string(&crate::session::placing::offered(
+        runtimes_json: serde_json::to_string(&offered_now(
             cfg,
             backend.kind(),
+            ready,
+            failed.as_ref().map(|f| f.detail.clone()),
         ))
         .ok(),
         name: cfg.node_name.clone(),
@@ -1639,6 +1642,33 @@ pub(crate) async fn verify_node(
     };
     store.put_node(&row)?;
     Ok(row)
+}
+
+/// The runtimes this node offers, each with whether a session can start
+/// there now: its own as its boundary checks found, DigitalOcean as its
+/// runtime says.
+fn offered_now(
+    cfg: &Config,
+    backend_kind: &str,
+    ready: bool,
+    failed: Option<String>,
+) -> Vec<crate::store::OfferedRuntime> {
+    let mut offered = crate::session::placing::offered(cfg, backend_kind);
+    for runtime in &mut offered {
+        let health = match runtime.runtime.as_str() {
+            "digitalocean" => match crate::provider::digitalocean::runtime::global() {
+                Some(rt) => rt.health(cfg),
+                None => Err("its runtime has not started yet".to_string()),
+            },
+            _ if ready => Ok(()),
+            _ => Err(failed
+                .clone()
+                .unwrap_or_else(|| "a boundary check failed".into())),
+        };
+        runtime.ready = Some(health.is_ok());
+        runtime.not_ready = health.err();
+    }
+    offered
 }
 
 /// How often a running node looks for definitions that changed under it.

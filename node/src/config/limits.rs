@@ -171,6 +171,14 @@ pub fn apply(config: &mut Config) -> Result<(), String> {
         }
     }
 
+    for repo in &config.repo {
+        let key = format!("[[repo]] {} needs_memory", repo.path.display());
+        memory(&key, &repo.needs_memory)?;
+        if let Some(cpu) = repo.needs_cpu {
+            millis(&format!("[[repo]] {} needs_cpu", repo.path.display()), cpu)?;
+        }
+    }
+
     let k = &mut config.runtime.kubernetes;
     let session = &mut k.resources.session;
     if let Some(bytes) = memory("runtime.kubernetes.memory", &k.memory)? {
