@@ -10981,6 +10981,34 @@ async fn decided_reviews_are_listed_for_the_history_screen() {
     let (status, body) = f.call("GET", "/api/reviews?state=decided", None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["reviews"], json!([]), "{body}");
+    // Open, it is in the open view and in all, and found by what it says.
+    let listed = |body: &Value| {
+        body["reviews"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["id"].as_str().unwrap().to_string())
+            .collect::<Vec<_>>()
+    };
+    for query in [
+        "view=open",
+        "view=all",
+        "",
+        "q=THE%20THING",
+        "repo=owner/name",
+        "view=open&channel=work",
+    ] {
+        let (status, body) = f.call("GET", &format!("/api/reviews?{query}"), None).await;
+        assert_eq!(status, StatusCode::OK, "{query}: {body}");
+        assert_eq!(listed(&body), std::slice::from_ref(&id), "{query}: {body}");
+        assert_eq!(body["reviews"][0]["decided_ms"], Value::Null, "{body}");
+    }
+    for query in ["view=published", "q=nothing-like-it", "repo=other/repo"] {
+        let (_, body) = f.call("GET", &format!("/api/reviews?{query}"), None).await;
+        assert_eq!(listed(&body), Vec::<String>::new(), "{query}: {body}");
+    }
+    let (status, body) = f.call("GET", "/api/reviews?view=later", None).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
 
     let (status, body) = f
         .call(
@@ -11013,6 +11041,12 @@ async fn decided_reviews_are_listed_for_the_history_screen() {
     assert_eq!(body["reviews"], json!([]), "{body}");
     let (status, body) = f.call("GET", "/api/reviews?state=new", None).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let (_, body) = f.call("GET", "/api/reviews?view=open", None).await;
+    assert_eq!(
+        body["reviews"],
+        json!([]),
+        "decided, it is open no more: {body}"
+    );
     let (status, body) = f.call("GET", "/api/reviews?before=nope", None).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
 }

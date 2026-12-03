@@ -94,7 +94,26 @@ pub struct Snapshot {
     /// by name, as `checks` spells them.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub stale_checks: BTreeMap<String, String>,
+    /// Once merged: the commit the merge made on the base branch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merge_sha: Option<String>,
+    /// When following first saw it merged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merged_ms: Option<i64>,
+    /// The base branch's CI on `merge_sha`, by check, as `checks` spells it.
+    /// Read after the merge until it settles ([`BASE_CI_SETTLED`]); nothing
+    /// is started by a failure there.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub base_checks: BTreeMap<String, String>,
+    /// The base branch's CI on the merge commit is done, or was waited for
+    /// long enough: it is read no more.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub base_settled: bool,
 }
+
+/// How long after a merge the base branch's CI on the merge commit is read
+/// for: a branch with no CI, or one that never finishes, is let go then.
+pub const BASE_CI_SETTLED: Duration = Duration::from_secs(6 * 60 * 60);
 
 impl Snapshot {
     pub fn closed(&self) -> bool {
@@ -173,6 +192,11 @@ impl Snapshot {
             conflicts,
             checks_sha: head.map(str::to_string),
             stale_checks,
+            merge_sha: status["merge_commit_sha"]
+                .as_str()
+                .filter(|sha| !sha.is_empty())
+                .map(str::to_string),
+            ..Default::default()
         }
     }
 
@@ -215,6 +239,7 @@ impl Snapshot {
             conflicts: status["has_conflicts"].as_bool(),
             checks_sha: head.map(str::to_string),
             stale_checks,
+            ..Default::default()
         }
     }
 }
@@ -332,6 +357,145 @@ pub fn forge_state(
             })
         })
     }))
+}
+
+/// What the reviews list shows of a published change, from the follow
+/// snapshots: where the request stands, its CI (on the head, or on the base
+/// branch's merge commit once merged), comments the operator has not seen,
+/// a follow-up running, and why it needs a look, if it does.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct Standing {
+    /// `open`, `merged` or `closed`.
+    pub state: String,
+    pub draft: bool,
+    /// `passed`, `failed` or `pending`; none when nothing ran.
+    pub ci: Option<&'static str>,
+    /// `head`, or `base` for the base branch's CI on the merge commit.
+    pub ci_on: &'static str,
+    pub conflicts: bool,
+    /// Comments and reviews since the operator last opened the review.
+    pub unread: u64,
+    /// Follow-ups made, while following up is still on for it.
+    pub follow_ups: i64,
+    /// When following last recorded something.
+    pub looked_ms: i64,
+    /// Why it needs a look: `ci_failed`, `comments`, `conflicts`,
+    /// `base_ci_failed`. Empty once the operator opened it after the last
+    /// change, or when nothing calls for one.
+    pub needs_look: Vec<&'static str>,
+    /// Every comment and review the change has, for marking it seen.
+    #[serde(skip)]
+    pub comments: u64,
+}
+
+fn verdict_of(checks: &BTreeMap<String, String>) -> Option<&'static str> {
+    if checks.is_empty() {
+        None
+    } else if checks.values().any(|v| v == "failed") {
+        Some("failed")
+    } else if checks.values().any(|v| v == "pending") {
+        Some("pending")
+    } else {
+        Some("passed")
+    }
+}
+
+/// [`Standing`] for `review`, or `None` before following first looked.
+pub fn standing(
+    store: &crate::store::Store,
+    review: &crate::store::ReviewRow,
+) -> Result<Option<Standing>, crate::store::StoreError> {
+    let Some(session) = review.session_id.as_deref() else {
+        return Ok(None);
+    };
+    let opened: Vec<PublicationRow> = store
+        .publications_for_review(&review.id)?
+        .into_iter()
+        .filter(|row| row.state == "opened")
+        .collect();
+    let mut latest = None;
+    for row in &opened {
+        latest = store.event_at_end(session, ek::FORGE_FOLLOW, &row.id, true)?;
+        if latest.is_some() {
+            break;
+        }
+    }
+    let Some((looked_ms, payload)) = latest else {
+        return Ok(None);
+    };
+    let Ok(now) = serde_json::from_value::<Snapshot>(payload["snapshot"].clone()) else {
+        return Ok(None);
+    };
+    // The comments the operator has seen: as many as there were when they
+    // last opened it, else as many as the first look found.
+    let mut first = None;
+    for row in opened.iter().rev() {
+        first = store.event_at_end(session, ek::FORGE_FOLLOW, &row.id, false)?;
+        if first.is_some() {
+            break;
+        }
+    }
+    let seen = store.review_seen(&review.id)?;
+    let baseline = match seen {
+        Some((_, comments)) => comments,
+        None => first
+            .and_then(|(_, p)| p["snapshot"]["comments"].as_u64())
+            .unwrap_or(0),
+    };
+    let merged = now.state == "merged";
+    let (ci, ci_on) = if merged && !now.base_checks.is_empty() {
+        (verdict_of(&now.base_checks), "base")
+    } else {
+        (verdict_of(&now.checks), "head")
+    };
+    let follow_ups = store
+        .follow_up(&review.id)?
+        .filter(|row| row.stopped_ms.is_none())
+        .map_or(0, |row| row.count);
+    let mut standing = Standing {
+        state: now.state.clone(),
+        draft: now.draft,
+        ci,
+        ci_on,
+        conflicts: now.state == "open" && now.conflicts == Some(true),
+        unread: now.comments.saturating_sub(baseline),
+        follow_ups,
+        looked_ms,
+        needs_look: Vec::new(),
+        comments: now.comments,
+    };
+    if now.state == "open" && verdict_of(&now.checks) == Some("failed") {
+        standing.needs_look.push("ci_failed");
+    }
+    if standing.unread > 0 {
+        standing.needs_look.push("comments");
+    }
+    if standing.conflicts {
+        standing.needs_look.push("conflicts");
+    }
+    if merged && verdict_of(&now.base_checks) == Some("failed") {
+        standing.needs_look.push("base_ci_failed");
+    }
+    // Opened since the last change: it has had its look.
+    if seen.is_some_and(|(at, _)| at >= looked_ms) {
+        standing.needs_look.clear();
+    }
+    Ok(Some(standing))
+}
+
+/// The operator opened `review`: what its change has now is seen, so it
+/// leaves "needs a look" until something new happens.
+pub fn mark_seen(
+    store: &crate::store::Store,
+    review: &crate::store::ReviewRow,
+) -> Result<(), crate::store::StoreError> {
+    if review.state != "approved" {
+        return Ok(());
+    }
+    if let Some(standing) = standing(store, review)? {
+        store.put_review_seen(&review.id, crate::store::now_ms(), standing.comments)?;
+    }
+    Ok(())
 }
 
 /// Following up failed checks on `review`'s change, for its review page:
@@ -497,7 +661,10 @@ pub async fn tick(tools: &Tools) -> Vec<Followed> {
                     .flatten()
             })
             .and_then(|payload| serde_json::from_value(payload["snapshot"].clone()).ok());
-        if before.as_ref().is_some_and(Snapshot::closed) {
+        if let Some(before) = before.as_ref().filter(|before| before.closed()) {
+            if let Some(now) = after_merge(tools, &publication, before).await {
+                said_after_merge(manager, &session_id, &review, &publication, before, now);
+            }
             continue;
         }
         let host = publication.result.as_deref().and_then(host_of);
@@ -522,6 +689,14 @@ pub async fn tick(tools: &Tools) -> Vec<Followed> {
                 continue;
             }
         };
+        // When it was first seen merged, kept on every look after.
+        let mut now = now;
+        if now.state == "merged" {
+            now.merged_ms = before
+                .as_ref()
+                .and_then(|before| before.merged_ms)
+                .or(Some(now_ms()));
+        }
         // The first look is the baseline: what the request already was
         // when the node began following it is not news.
         let said = match &before {
@@ -558,6 +733,68 @@ pub async fn tick(tools: &Tools) -> Vec<Followed> {
         }
     }
     followed
+}
+
+/// The base branch's CI on a merged change's merge commit, read again until
+/// it settles: `Some` with the snapshot to record when it says something
+/// new. GitHub only; a GitLab change, or one whose merge commit was not
+/// read, is let go at its merge as before.
+async fn after_merge(
+    tools: &Tools,
+    publication: &PublicationRow,
+    before: &Snapshot,
+) -> Option<Snapshot> {
+    if before.state != "merged" || before.base_settled || publication.provider != "github" {
+        return None;
+    }
+    let sha = before.merge_sha.as_deref()?;
+    let ctx = CallContext::external(None, &publication.channel, &publication.node_id);
+    let rollup = github::commit_checks(&tools.broker, &tools.http, &ctx, &publication.project, sha)
+        .await
+        .ok()?;
+    let read = Snapshot::from_github(&json!({ "checks": rollup, "head_sha": sha }));
+    let mut now = before.clone();
+    now.base_checks = read.checks;
+    let done =
+        !now.base_checks.is_empty() && now.base_checks.values().all(|verdict| verdict != "pending");
+    let waited = before
+        .merged_ms
+        .is_some_and(|at| now_ms() - at >= BASE_CI_SETTLED.as_millis() as i64);
+    now.base_settled = done || waited;
+    (now != *before).then_some(now)
+}
+
+/// Record what the base branch's CI said of a merged change, and push a
+/// failure there once. Nothing is started by it.
+fn said_after_merge(
+    manager: &crate::session::Manager,
+    session_id: &str,
+    review: &crate::store::ReviewRow,
+    publication: &PublicationRow,
+    before: &Snapshot,
+    now: Snapshot,
+) {
+    let mut said = Vec::new();
+    for (name, verdict) in &now.base_checks {
+        if verdict == "failed" && before.base_checks.get(name) != Some(verdict) {
+            said.push(format!("CI failed on `{name}` on the base after the merge"));
+        }
+    }
+    manager.record_new_event(NewEvent {
+        session_id: session_id.to_string(),
+        work_item_id: None,
+        kind: ek::FORGE_FOLLOW.into(),
+        ref_id: Some(publication.id.clone()),
+        payload: json!({
+            "review_id": review.id,
+            "url": publication.result,
+            "published_sha": publication.pushed_sha.as_deref().unwrap_or(&publication.head_sha),
+            "changes": said,
+            "snapshot": now,
+        }),
+        at_ms: now_ms(),
+        mono_ms: 0,
+    });
 }
 
 /// What a channel's `follow_up` binding asks of a failed check on a change

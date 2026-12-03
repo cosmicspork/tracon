@@ -46,14 +46,14 @@ const memory = () => {
 test("nothing saved is today's navigation, everything shown, no plugin entries", () => {
   const s = memory()
   const list = loadNav('n1', s)
-  expect(keys(list)).toEqual(['home', 'tasks', 'sessions', 'schedules', 'docs', 'memories', 'plugins', 'usage'])
+  expect(keys(list)).toEqual(['home', 'tasks', 'sessions', 'reviews', 'schedules', 'docs', 'memories', 'plugins', 'usage'])
   expect(isDefaultNav(list)).toBe(true)
-  expect(keys(drawNav(list, []))).toEqual(['home', 'tasks', 'sessions', 'schedules', 'docs', 'memories', 'plugins', 'usage'])
+  expect(keys(drawNav(list, []))).toEqual(['home', 'tasks', 'sessions', 'reviews', 'schedules', 'docs', 'memories', 'plugins', 'usage'])
 })
 
 test('the order can change and is kept per node', () => {
   const s = memory()
-  let list = moveEntry(defaultNav(), 7, -7) // Usage to the top
+  let list = moveEntry(defaultNav(), 8, -8) // Usage to the top
   list = moveEntry(list, 1, 1) // Home below Tasks
   expect(keys(list).slice(0, 3)).toEqual(['usage', 'tasks', 'home'])
   saveNav('n1', list, s)
@@ -65,9 +65,9 @@ test('the order can change and is kept per node', () => {
 })
 
 test('entries can be hidden and shown again; Home cannot be hidden', () => {
-  let list = setHidden(defaultNav(), 5, true) // Memories
+  let list = setHidden(defaultNav(), 6, true) // Memories
   expect(keys(drawNav(list, []))).not.toContain('memories')
-  list = setHidden(list, 5, false)
+  list = setHidden(list, 6, false)
   expect(keys(drawNav(list, []))).toContain('memories')
   expect(setHidden(list, 0, true)).toBe(list)
   // Not even from storage.
@@ -79,7 +79,7 @@ test('Settings is fixed: never in the list, whatever is stored', () => {
   const list = normalizeNav([{ kind: 'builtin', id: 'settings' }, { kind: 'builtin', id: 'usage' }])
   expect(keys(list)).not.toContain('settings')
   // Missing built-ins come back where today's order has them.
-  expect(keys(list)).toEqual(['home', 'tasks', 'sessions', 'schedules', 'docs', 'memories', 'plugins', 'usage'])
+  expect(keys(list)).toEqual(['home', 'tasks', 'sessions', 'reviews', 'schedules', 'docs', 'memories', 'plugins', 'usage'])
   expect(normalizeNav('nonsense')).toEqual(defaultNav())
 })
 
@@ -127,14 +127,14 @@ test("the mark's petals are the first six visible entries, and More lists the re
   list = moveEntry(list, list.length - 2, -(list.length - 3)) // Workboard second
   const { bar, more } = phoneNav(drawNav(list, [plugin('workboard'), plugin('hora')]))
   expect(bar).toHaveLength(PHONE_BAR)
-  expect(keys(bar)).toEqual(['home', 'plugin:workboard', 'tasks', 'schedules', 'docs', 'memories'])
-  expect(keys(more)).toEqual(['plugins', 'usage', 'plugin:hora'])
+  expect(keys(bar)).toEqual(['home', 'plugin:workboard', 'tasks', 'reviews', 'schedules', 'docs'])
+  expect(keys(more)).toEqual(['memories', 'plugins', 'usage', 'plugin:hora'])
 })
 
 test('the petals end with More, which is current for any screen not on them', () => {
   const drawn = drawNav(addPlugin(defaultNav(), 'hora'), [plugin('hora')])
   const p = petals(drawn, 'tasks', 0)
-  expect(p.map((x) => x.key)).toEqual(['home', 'tasks', 'sessions', 'schedules', 'docs', 'memories', 'more'])
+  expect(p.map((x) => x.key)).toEqual(['home', 'tasks', 'sessions', 'reviews', 'schedules', 'docs', 'more'])
   expect(p.find((x) => x.current)?.key).toBe('tasks')
   expect(p.at(-1)).toMatchObject({ more: true, href: '/more', current: false, entry: null })
   expect(petals(drawn, 'usage', 0).find((x) => x.current)?.key).toBe('more')
@@ -146,7 +146,7 @@ test('Home carries the dot while something waits, and fewer entries make fewer p
   expect(petals(drawn, 'home', 2).filter((x) => x.dot).map((x) => x.key)).toEqual(['home'])
   expect(petals(drawn, 'home', 0).some((x) => x.dot)).toBe(false)
   let few = defaultNav()
-  for (const i of [7, 6, 5, 4, 3]) few = setHidden(few, i, true)
+  for (const i of [8, 7, 6, 5, 4, 3]) few = setHidden(few, i, true)
   expect(petals(drawNav(few, []), 'home', 0).map((x) => x.key)).toEqual(['home', 'tasks', 'sessions', 'more'])
 })
 
@@ -158,5 +158,6 @@ test("a plugin's page is its entry's while it has one, on any channel; Plugins' 
   expect(activeKey('/settings', drawn)).toBe('settings')
   expect(activeKey('/nodes/enroll', drawn)).toBe('settings')
   expect(activeKey('/sessions/s1', drawn)).toBe('sessions')
-  expect(activeKey('/reviews/r1', drawn)).toBe('home')
+  expect(activeKey('/reviews/r1', drawn)).toBe('reviews')
+  expect(activeKey('/reviews', drawn)).toBe('reviews')
 })
