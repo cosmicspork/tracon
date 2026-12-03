@@ -111,6 +111,10 @@ A repository with no `[[repo]]` entry is refused; draft one with
 `check_run` alone leaves them unchecked and the external review trigger at
 `manual`. `run_containers`, the one switch 0.60 had for both, is still read for
 one release as setting both, with a warning at startup.
+`web_search` is offered here too when the node's `[search]` names a provider:
+it needs no sandbox or workspace, only the channel, and each search counts toward
+`[spend] infra_usd_per_day` and is logged on the channel's external log
+(`web_searched`). `web_fetch` is not, since it reads through a session's proxy.
 `work_close` takes the item's id, and refuses one a running session holds.
 `work_list` and `work_show` read the channel's ledger (`worktree` narrows it to
 that repository's project), and `work_update` and `work_delete` change or remove

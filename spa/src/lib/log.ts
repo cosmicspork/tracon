@@ -805,6 +805,16 @@ export function eventLine(e: Event): EventLine | null {
       const by = str(p.decided_by) === 'operator' ? 'the operator allowed it' : str(p.decided_by) === 'grant' ? "on the channel's fetch list" : ''
       return line('sys', [`fetched ${url}`, moved, typeof p.status === 'number' ? String(p.status) : '', digest, by])
     }
+    case 'web_searched': {
+      // A search sent to the node's one provider: what was asked, how many
+      // results came back, and what it counted toward the day's spend.
+      const query = `“${str(p.query)}”`
+      const provider = str(p.provider) === 'kagi' ? 'Kagi' : str(p.provider) === 'duckduckgo' ? 'DuckDuckGo' : str(p.provider)
+      if (str(p.status) !== 'ok') return line('crit', [`search failed`, query, str(p.error) || str(p.status)])
+      const n = typeof p.results === 'number' ? p.results : 0
+      const usd = typeof p.usd === 'number' && p.usd > 0 ? `$${p.usd.toFixed(3)}` : ''
+      return line('sys', [`searched ${provider} for ${query}`, `${n} ${n === 1 ? 'result' : 'results'}`, usd])
+    }
     default:
       return null
   }

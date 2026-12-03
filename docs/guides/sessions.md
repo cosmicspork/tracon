@@ -586,9 +586,24 @@ at most 10 MB of body and follows at most five redirects, each one decided again
 same list before it is followed: a redirect to a URL the list does not cover stops and
 names the URL, for the agent to ask about on its own. The node never dials an address
 its egress proxy refuses, and every fetch, failed ones included, is on the session's
-log as evidence: the URL, the final URL, the status and the body's SHA-256. Claude
-Code's WebSearch is different: the provider runs the search, so the request only
-reaches the provider through the model gateway, which forwards it as asked.
+log as evidence: the URL, the final URL, the status and the body's SHA-256.
+
+Finding a page is **`web_search`**, offered only on a node whose `[search]` names a
+provider (Kagi or DuckDuckGo): the node sends the query to that provider, and only
+that one, and hands back numbered titles, links and snippets, with related searches
+when the provider gives any. A provider that fails fails the search, with why (a
+refused credential, a rate limit or DuckDuckGo's bot check, a timeout); the node
+never tries another. A search reads no page: each result is read with `web_fetch`,
+under the allow list above. It is offered on every channel, to plan, execute and
+review sessions and to external harnesses, and the orientation names the provider.
+Each billed search (a Kagi answer; DuckDuckGo bills nothing) counts `[search]
+usd_per_search` toward `[spend] infra_usd_per_day`, and once the day's infrastructure
+spend reaches it a search is refused before it is sent, saying so, until the local
+day turns. Every search, failed ones included, is on the caller's log as a
+`web_searched` event: the provider, query, recency, limit, outcome, result URLs and
+what it was counted as costing. Claude Code's own WebSearch is not in a session's
+tools by default; an operator who lists it in their harness tools keeps it, and it
+runs on the model provider's search, through the model gateway.
 
 A repository's warm-up asks too. A registry often sends its downloads to another
 host (Nova's go to a Cloudflare R2 bucket), and the warm-up is the first thing to find

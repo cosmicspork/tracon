@@ -3872,6 +3872,8 @@ impl Manager {
                     prepared: prepared.as_ref(),
                     stale_base: stale.as_deref(),
                     scratchpad: Some(&scratchpad),
+                    search_provider: crate::mcp::search::configured(&self.cfg.live().search)
+                        .map(crate::mcp::search::Provider::label),
                 },
             )
         };

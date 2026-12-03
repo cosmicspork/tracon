@@ -216,10 +216,11 @@
 <LoadGate status={infra} what="infrastructure cost" onretry={() => infra.retry()} retrying={infra.pending}>
   {#if spend}
     <p class="spend" class:near={spend.state === 'near'} class:at={spend.state === 'at'}>
-      {infraSpendLine(spend)}{#if spend.state === 'at'}{' · limit reached: no new session goes to DigitalOcean today'}{:else if spend.state === 'near'}{' · near the limit'}{/if}{#if spend.running}{` · ${spend.running} running`}{/if}
+      {infraSpendLine(spend)}{#if spend.state === 'at'}{' · limit reached: no new session goes to DigitalOcean and no web search is sent today'}{:else if spend.state === 'near'}{' · near the limit'}{/if}{#if spend.running}{` · ${spend.running} running`}{/if}
       <Help label="About the infrastructure limit"
-        >Set in node.toml as <code>[spend] infra_usd_per_day</code>; unset or 0 means no limit. At the limit, new sessions stay off
-        DigitalOcean until the local day turns. Running sandboxes are not stopped.</Help
+        >Set in node.toml as <code>[spend] infra_usd_per_day</code>; unset or 0 means no limit. It counts sandbox time and
+        <code>web_search</code> calls (each at <code>[search] usd_per_search</code>). At the limit, new sessions stay off
+        DigitalOcean and no search is sent until the local day turns. Running sandboxes are not stopped.</Help
       >
     </p>
   {/if}
