@@ -175,6 +175,8 @@ impl Rig {
                 login: None,
                 price: None,
                 models: Vec::new(),
+                discover: true,
+                models_defaulted: false,
             },
         );
 

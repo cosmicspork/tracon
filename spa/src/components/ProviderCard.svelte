@@ -11,7 +11,7 @@
     openExternal,
     prepareExternalOpen,
   } from '../lib/external'
-  import { formatDuration } from '../lib/format'
+  import { formatAge, formatDuration, formatTokens } from '../lib/format'
   import {
     completionInstruction,
     disconnectLoses,
@@ -39,7 +39,15 @@
     type SaveOutcome,
   } from '../lib/config-form'
   import ConfigField from './settings/ConfigField.svelte'
-  import type { ConfigOp, ModelDecl, ProviderConfig, ProviderConnectResult, ProviderInfo, ProviderSignIn } from '../lib/types'
+  import type {
+    ConfigOp,
+    ModelDecl,
+    ProviderCatalogue,
+    ProviderConfig,
+    ProviderConnectResult,
+    ProviderInfo,
+    ProviderSignIn,
+  } from '../lib/types'
 
   let {
     p,
@@ -97,8 +105,40 @@
   let modelsBusy = $state(false)
   let modelsError = $state('')
   let modelsSaved = $state('')
+
+  // What the provider itself lists (`GET /api/node/catalogue`), read on the
+  // serving node only: a peer's list is its own.
+  let listed = $state<ProviderCatalogue | null>(null)
+  let listing = $state(false)
+  let listError = $state('')
+  async function loadCatalogue() {
+    if (!config) return
+    try {
+      listed = (await api.catalogue()).providers[p.name] ?? null
+    } catch {
+      listed = null
+    }
+  }
+  async function listAgain() {
+    listing = true
+    listError = ''
+    try {
+      await api.refreshModels()
+    } catch (caught) {
+      listError = caught instanceof Error ? caught.message : String(caught)
+    }
+    await loadCatalogue()
+    listing = false
+  }
+  /** Whether the provider's own list stands: discovery on and one fetch done. */
+  const discovered = $derived(!!listed?.discover && !!listed?.catalogue?.fetched_ms)
+  const catalogueModels = $derived(listed?.catalogue?.models ?? [])
+  /** The efforts the provider lists for a model, when it lists any. */
+  const effortsOf = (id: string) => catalogueModels.find((m) => m.id === id)?.efforts ?? []
+  // Built-in defaults the node filled in, not lines of node.toml.
+  const defaulted = $derived(!Array.isArray((context?.document as { providers?: Record<string, { models?: unknown }> } | undefined)?.providers?.[p.name]?.models))
   $effect(() => {
-    const loaded = config ? $state.snapshot(config.models) : []
+    const loaded = config && !(discovered && defaulted) ? $state.snapshot(config.models) : []
     models = loaded
     origins = loaded.map((_, i) => i)
     modelsSaved = ''
@@ -109,11 +149,11 @@
     return new Set(ids).size === ids.length
   })
   const modelRows = $derived(models.map((model, i) => ({ origin: origins[i] ?? null, model: { ...model } })))
-  const modelEdits = $derived(context ? modelOps(context, p.name, modelRows) : [])
+  const modelEdits = $derived(context ? modelOps(context, p.name, modelRows, discovered) : [])
   const modelsDirty = $derived(modelEdits.length > 0)
 
   function addModel() {
-    models.push({ id: '', name: '', reasoning: true })
+    models.push({ id: '', name: '' })
     origins.push(null)
   }
   function removeModel(index: number) {
@@ -141,6 +181,7 @@
       modelsSaved = outcome.result.restart_required
         ? 'Saved to node.toml; the rest applies once the node restarts.'
         : 'Saved to node.toml; the pickers follow once the harness answers.'
+      void loadCatalogue()
     } else {
       modelsError = said(outcome)
     }
@@ -242,6 +283,7 @@
     void desktopManagedLocal().then((value) => {
       managedLocal = value
     })
+    void loadCatalogue()
   })
 
   async function act(f: () => Promise<unknown>) {
@@ -501,35 +543,68 @@
             {config.shape}-compatible · {config.upstream}
           {/if}
         </span>
+        {#if listed?.discover}
+          <details class="declared" open={catalogueModels.length > 0 && catalogueModels.length <= 6}>
+            <summary
+              >Listed by {providerLabel(p.name)} · {catalogueModels.length}{#if listed.catalogue?.fetched_ms}{' · '}{formatAge(listed.catalogue.fetched_ms, clock.now)} ago{/if}</summary
+            >
+            <div class="models">
+              {#if listed.catalogue?.error}
+                <div class="listfail" role="alert">
+                  <small>Listing failed {listed.catalogue.error_ms ? `${formatAge(listed.catalogue.error_ms, clock.now)} ago` : ''}: {listed.catalogue.error}{listed.catalogue.fetched_ms ? ' · the last list stands' : ' · only the models below are offered'}</small>
+                </div>
+              {/if}
+              {#if catalogueModels.length}
+                <div class="drow mhead" aria-hidden="true"><span>Model id</span><span>Name</span><span>Context</span><span>Efforts</span></div>
+                {#each catalogueModels as d (d.id)}
+                  <div class="drow">
+                    <code>{d.id}</code>
+                    <span>{d.name || d.id}{#if d.retires_at}<span class="dep" title="deprecated{d.deprecated_at ? ` since ${d.deprecated_at.slice(0, 10)}` : ''}">retires {d.retires_at.slice(0, 10)}</span>{/if}</span>
+                    <span>{d.context ? formatTokens(d.context) : 'not said'}</span>
+                    <span>{d.efforts?.length ? d.efforts.map((e) => (e === d.default_effort ? `${e}*` : e)).join(' ') : ''}</span>
+                  </div>
+                {/each}
+              {:else if !listed.catalogue?.fetched_ms}
+                <div class="empty">Not listed yet: the declared models below are offered until it is.</div>
+              {/if}
+              <div class="model-acts">
+                <button class="lnk" type="button" onclick={listAgain} disabled={listing}>{listing ? 'Listing…' : 'List again'}</button>
+                {#if listError}<small class="bad">{listError}</small>{/if}
+              </div>
+            </div>
+          </details>
+        {/if}
         <details class="declared" open={models.length > 0 && models.length <= 4}>
-          <summary>Declared models · {models.length}</summary>
+          <summary>{discovered ? 'Overrides and models not listed' : 'Declared models'} · {models.length}</summary>
           <div class="models">
+            {#if discovered}
+              <small class="note">An entry with a listed model's id changes only what it sets; another id adds a model; Hide leaves one out of the picker.</small>
+            {/if}
             {#if models.length}
               <div class="mrow mhead" aria-hidden="true">
-                <span>Model id</span><span>Name</span><span>Context</span><span>Output</span><span>Reasons</span><span>Attach</span><span>Parallel</span><span>Effort</span><span></span>
+                <span>Model id</span><span>Name</span><span>Context</span><span>Parallel</span><span>Effort</span><span>Hide</span><span></span>
               </div>
               {#each models as m, i (i)}
+                {@const efforts = effortsOf(m.id.trim())}
                 <div class="mrow">
                   <input bind:value={m.id} placeholder="the provider's model id" aria-label="Model id" disabled={!editable} spellcheck="false" />
                   <input bind:value={m.name} placeholder="shown in the picker" aria-label="Model name" disabled={!editable} spellcheck="false" />
                   <input type="number" min="0" bind:value={m.context} placeholder="default" aria-label="Context tokens" disabled={!editable} />
-                  <input type="number" min="0" bind:value={m.output} placeholder="default" aria-label="Output tokens" disabled={!editable} />
-                  <input type="checkbox" bind:checked={m.reasoning} aria-label="Reasoning" disabled={!editable} />
-                  <input type="checkbox" bind:checked={m.attachment} aria-label="Attachments" disabled={!editable} />
                   <input type="checkbox" checked={m.parallel_tools !== false} onchange={(e) => (m.parallel_tools = e.currentTarget.checked)} aria-label="Parallel tool calls" disabled={!editable} />
                   <select bind:value={m.reasoning_effort} aria-label="Reasoning effort" disabled={!editable}>
                     <option value="">default</option>
-                    {#each REASONING_EFFORTS as effort (effort)}<option value={effort}>{effort}</option>{/each}
+                    {#each efforts.length ? efforts : REASONING_EFFORTS as effort (effort)}<option value={effort}>{effort}</option>{/each}
                   </select>
+                  <input type="checkbox" bind:checked={m.hidden} aria-label="Hide from the picker" disabled={!editable} />
                   <button class="lnk" type="button" onclick={() => removeModel(i)} disabled={!editable} aria-label={`Remove ${m.id || 'model'}`}>Remove</button>
                 </div>
               {/each}
-            {:else}
+            {:else if !discovered}
               <div class="empty">No models declared: nothing is offered under {p.name}.</div>
             {/if}
             {#if editable && save}
               <div class="model-acts">
-                <button class="lnk" type="button" onclick={addModel} disabled={modelsBusy}>+ Add model</button>
+                <button class="lnk" type="button" onclick={addModel} disabled={modelsBusy}>{discovered ? '+ Override or add a model' : '+ Add model'}</button>
                 {#if modelsDirty}
                   <button class="btn p" type="button" onclick={saveDeclaredModels} disabled={!modelsValid || modelsBusy}>
                     {modelsBusy ? 'Saving…' : 'Save models'}
@@ -825,9 +900,32 @@
   }
   .mrow {
     display: grid;
-    grid-template-columns: minmax(9rem, 2fr) minmax(7rem, 2fr) 5.5rem 5.5rem 4rem 4rem 4.5rem 6rem auto;
+    grid-template-columns: minmax(9rem, 2fr) minmax(7rem, 2fr) 5.5rem 4.5rem 6rem 3.5rem auto;
     gap: 0.4rem;
     align-items: center;
+  }
+  .drow {
+    display: grid;
+    grid-template-columns: minmax(9rem, 2fr) minmax(7rem, 2fr) 5rem minmax(6rem, 1.5fr);
+    gap: 0.4rem;
+    align-items: baseline;
+    overflow-wrap: anywhere;
+  }
+  .drow.mhead {
+    font-size: 0.8em;
+    opacity: 0.7;
+  }
+  .dep {
+    margin-left: 6px;
+    font-size: 0.8em;
+    color: var(--wait);
+  }
+  .listfail small,
+  .note {
+    color: var(--ink2);
+  }
+  .listfail small {
+    color: var(--crit);
   }
   .mrow.mhead {
     font-size: 0.8em;
@@ -883,8 +981,12 @@
     .mrow input:not([type='checkbox']) {
       min-width: 0;
     }
-    .mrow.mhead {
+    .mrow.mhead,
+    .drow.mhead {
       display: none;
+    }
+    .drow {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     }
   }
 </style>

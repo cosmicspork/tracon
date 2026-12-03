@@ -289,7 +289,9 @@ pub fn harness_wiring(
             name: name.clone(),
             shape: provider.shape.clone(),
             base_url: base.clone(),
-            models: provider.models.clone(),
+            // What the provider lists, with the declared entries over it
+            // (`catalogue::merge`).
+            models: crate::catalogue::merged(name, provider),
         });
         // Only the Anthropic shape is wired by environment, because only
         // Claude Code reads one. Everything else reaches the gateway through

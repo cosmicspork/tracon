@@ -337,11 +337,10 @@ pub const KEYS: &[KeySpec] = &[
     live("providers.*.models.id"),
     live("providers.*.models.name"),
     live("providers.*.models.context"),
-    live("providers.*.models.output"),
-    live("providers.*.models.reasoning"),
-    live("providers.*.models.attachment"),
     live("providers.*.models.parallel_tools"),
     live("providers.*.models.reasoning_effort"),
+    live("providers.*.models.hidden"),
+    live("providers.*.discover"),
     // [memory]
     live("memory.promote_at"),
     // [supervision]

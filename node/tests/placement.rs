@@ -207,6 +207,8 @@ async fn node_with(fake: &FakeDo, client_repo: &str, adjust: impl FnOnce(&mut Co
             login: None,
             price: None,
             models: Vec::new(),
+            discover: true,
+            models_defaulted: false,
         },
     );
     cfg.placement.digitalocean = DoMode::Overflow;

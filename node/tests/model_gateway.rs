@@ -116,6 +116,7 @@ struct Harness {
     store: Arc<Store>,
     manager: Manager,
     seen: Seen,
+    state: AppState,
 }
 
 async fn harness(broker_toml: &str, allow: &[&str]) -> Harness {
@@ -134,6 +135,8 @@ async fn harness(broker_toml: &str, allow: &[&str]) -> Harness {
             login: None,
             price: None,
             models: Vec::new(),
+            discover: true,
+            models_defaulted: false,
         },
     );
     // A ChatGPT/Codex subscription, answered by the same stub.
@@ -146,6 +149,8 @@ async fn harness(broker_toml: &str, allow: &[&str]) -> Harness {
             login: None,
             price: None,
             models: Vec::new(),
+            discover: true,
+            models_defaulted: false,
         },
     );
     cfg.providers.insert(
@@ -157,6 +162,7 @@ async fn harness(broker_toml: &str, allow: &[&str]) -> Harness {
             login: None,
             price: None,
             models: Vec::new(),
+            ..Default::default()
         },
     );
     let cfg = Arc::new(cfg);
@@ -192,13 +198,14 @@ async fn harness(broker_toml: &str, allow: &[&str]) -> Harness {
         enroll: Default::default(),
     };
     let app = tracon::http::harness_router(state.clone());
-    let api = tracon::http::router(state);
+    let api = tracon::http::router(state.clone());
     Harness {
         app,
         api,
         store,
         manager,
         seen,
+        state,
     }
 }
 
@@ -434,6 +441,58 @@ async fn the_probe_lists_models_and_cannot_call_inference() {
     let seen = h.seen.requests.lock().unwrap();
     assert_eq!(seen.len(), 1, "only the models list was forwarded");
     assert_eq!(header(&seen[0].2, "x-api-key"), Some("real-key"));
+}
+
+/// The node lists each provider's models through its own gateway with the
+/// probe token, keeps the list in its store, and a failure keeps the last
+/// good list (#1318).
+#[tokio::test]
+async fn the_node_lists_each_providers_models_through_its_gateway() {
+    state::isolate();
+    let h = harness(STORE, LOOPBACK).await;
+    let page = json!({
+        "data": [{"id": "claude-x", "display_name": "Claude X", "max_input_tokens": 200000, "lifecycle": "active"}],
+        "has_more": false,
+        "last_id": "claude-x",
+    });
+    let page: &'static str = Box::leak(page.to_string().into_boxed_str());
+    *h.seen.answer.lock().unwrap() = Some((200, Vec::new(), page));
+    tracon::http::api::refresh_catalogues(&h.state).await;
+    let stub = tracon::catalogue::get("stub").expect("listed");
+    assert_eq!(stub.models.len(), 1);
+    assert_eq!(stub.models[0].context, Some(200_000));
+    assert!(stub.fetched_ms.is_some());
+    assert_eq!(h.store.provider_catalogues().unwrap()["stub"], stub);
+    {
+        let seen = h.seen.requests.lock().unwrap();
+        let asked: Vec<_> = seen.iter().map(|r| r.1.as_str()).collect();
+        assert!(asked.contains(&"/v1/models?limit=1000"), "{asked:?}");
+        assert!(
+            asked
+                .iter()
+                .any(|a| a.starts_with("/codex/models?client_version=")),
+            "{asked:?}"
+        );
+        assert!(seen
+            .iter()
+            .all(|r| header(&r.2, "x-api-key") == Some("real-key")
+                || header(&r.2, "authorization").is_some_and(|a| a.contains("real-key"))));
+    }
+    // The merged list is what the harness is wired with.
+    let wiring = tracon::gateway::model::harness_wiring(&h.state.cfg, "h", "t", |_, _| true);
+    let stub_wired = wiring.providers.iter().find(|p| p.name == "stub").unwrap();
+    assert_eq!(stub_wired.models[0].id, "claude-x");
+
+    // A failure keeps what was listed, and says why.
+    *h.seen.answer.lock().unwrap() = None;
+    *h.seen.refuse.lock().unwrap() = Some(503);
+    tracon::http::api::refresh_catalogues(&h.state).await;
+    let after = tracon::catalogue::get("stub").unwrap();
+    assert_eq!(after.models, stub.models);
+    assert!(
+        after.error.as_deref().is_some_and(|e| e.contains("503")),
+        "{after:?}"
+    );
 }
 
 #[tokio::test]

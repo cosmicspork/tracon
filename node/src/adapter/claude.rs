@@ -27,11 +27,6 @@ use super::{
 use crate::adapter::types::{self, PermissionOption, ToolCall, ToolCallUpdate, Usage};
 use crate::runner::{RunKind, RunLabels, Runner, RunnerCommand, RunnerError, Spawned};
 
-/// The models this adapter offers. Claude Code has no catalogue endpoint of
-/// its own; these are the aliases it resolves to whatever is current, which is
-/// also what keeps a pinned node from silently following a model change.
-const ALIASES: &[&str] = &["opus", "sonnet", "haiku"];
-
 pub struct ClaudeAdapter {
     pinned: String,
 }
@@ -1293,39 +1288,40 @@ impl HarnessAdapter for ClaudeAdapter {
     /// provider's `models` is the whole answer when it names any — mapped the
     /// same way `native.rs` maps a declaring harness's models to
     /// `ModelOption`, minus the `provider/` prefix that addressing needs
-    /// there: `--model` forwards a bare id here. A provider that names
-    /// none, or an anthropic-shaped provider not found at all, falls back to
-    /// the fixed alias list unchanged.
+    /// there: `--model` forwards a bare id here. Its models are the merged
+    /// list (`catalogue::merge`): what Anthropic lists, with the declared
+    /// entries over it. With none, no Claude model is offered, and the node
+    /// says why (no Anthropic provider, discovery failed, or every model
+    /// hidden); there is no fixed alias list to fall back on.
     async fn probe_models(
         &self,
         _runner: &dyn Runner,
         wiring: &crate::gateway::model::Wiring,
     ) -> Result<Vec<ModelOption>, AdapterError> {
-        let declared = wiring
+        let Some(provider) = wiring
             .providers
             .iter()
             .find(|p| p.shape == crate::config::SHAPE_ANTHROPIC)
-            .filter(|p| !p.models.is_empty())
-            .map(|p| {
-                p.models
-                    .iter()
-                    .map(|model| ModelOption {
-                        value: model.id.clone(),
-                        name: model.label().to_string(),
-                        harnesses: Vec::new(),
-                    })
-                    .collect::<Vec<_>>()
-            });
-        Ok(declared.unwrap_or_else(|| {
-            ALIASES
-                .iter()
-                .map(|a| ModelOption {
-                    value: (*a).to_string(),
-                    name: (*a).to_string(),
-                    harnesses: Vec::new(),
-                })
-                .collect()
-        }))
+        else {
+            tracing::info!("no Claude model is offered: no Anthropic provider is connected");
+            return Ok(Vec::new());
+        };
+        if provider.models.is_empty() {
+            let why = match crate::catalogue::get(&provider.name).and_then(|c| c.error) {
+                Some(error) => format!("listing Anthropic's models failed: {error}"),
+                None => "every Anthropic model is hidden or none is listed".to_string(),
+            };
+            tracing::warn!("no Claude model is offered: {why}");
+        }
+        Ok(provider
+            .models
+            .iter()
+            .map(|model| ModelOption {
+                value: model.id.clone(),
+                name: model.label().to_string(),
+                harnesses: Vec::new(),
+            })
+            .collect())
     }
 
     async fn launch(

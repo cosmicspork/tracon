@@ -558,10 +558,25 @@ shape = "anthropic"                 # or "openai", "openai-codex"; the shape als
 # login = "anthropic"               # the subscription sign-in the node runs: "anthropic", or "openai" for ChatGPT/Codex;
                                     # a sign-in per set of channels is held under `credential`, and
                                     # each further one under `<credential>@<channel>`
-# models = [                        # what the picker offers and tracon-agent is told; a built-in provider
-#   { id = "claude-opus-5-5", name = "Claude Opus 5.5", context = 1000000, output = 128000, reasoning = true, attachment = true },
-#   # parallel_tools = false, reasoning_effort = "high": read by the native harness only (parallel is on by default)
-# ]                                 # left without models gets the current generation; `models = []` declares none
+# discover = true                   # list the provider's own models (on by default): fetched through the
+                                    # node's gateway with its probe token on start, a sign-in, a save of
+                                    # the provider, Settings' "List again" and every 24 hours, and kept
+                                    # as node data (never written here, never replicated). anthropic:
+                                    # active models, and deprecated ones until they retire; openai-codex:
+                                    # the listed models the API serves; openai: every entry (llama.cpp's
+                                    # running --ctx-size as the context; its embedding models left out).
+                                    # A failed listing keeps the last good list. false: `models` only
+# models = [                        # with discovery, overrides by id (only the fields set), models the
+#   { id = "claude-opus-5-5", name = "Opus", context = 200000 },   # provider does not list, and
+#   { id = "claude-haiku-5-5", hidden = true },                    # `hidden` ones left out of the picker;
+#   # parallel_tools = false, reasoning_effort = "high": read by the native harness only (parallel is on
+#   # by default). An effort the provider does not list for the model is refused at the save; one it
+#   # stops listing is launched as the nearest it supports, and the node logs it
+# ]                                 # without discovery (or before the first listing), exactly what is
+                                    # offered; a built-in provider left without models falls back on the
+                                    # current generation until it is listed. `output`, `reasoning` and
+                                    # `attachment` were removed (#1318): read by nothing, they are taken
+                                    # out of node.toml on start, the original kept as node.toml.pre-models
 # [providers.anthropic.price]
 # input_per_mtok = 3.0
 # output_per_mtok = 15.0

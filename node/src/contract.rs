@@ -147,6 +147,11 @@ const WORKSPACE_DIRS: &[&str] = &["workspaces", "workspace-staging"];
 /// exported.
 pub const OMITTED_TABLES: &[(&str, &str)] = &[
     (
+        "provider_catalogue",
+        "each provider's model list as it last gave it: fetched again from the provider, and \
+         an upstream such as 127.0.0.1 exists on one node only",
+    ),
+    (
         "kv",
         "node settings, among them the hash of the operator token",
     ),

@@ -2031,6 +2031,38 @@ impl Store {
         Ok(())
     }
 
+    /// Every provider's kept model list (`catalogue::Catalogue`), by name.
+    pub fn provider_catalogues(
+        &self,
+    ) -> Result<std::collections::BTreeMap<String, crate::catalogue::Catalogue>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare("SELECT provider, catalogue FROM provider_catalogue")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        let mut out = std::collections::BTreeMap::new();
+        for row in rows {
+            let (name, json) = row?;
+            if let Ok(catalogue) = serde_json::from_str(&json) {
+                out.insert(name, catalogue);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Keep `provider`'s model list as last fetched.
+    pub fn put_provider_catalogue(
+        &self,
+        provider: &str,
+        catalogue: &crate::catalogue::Catalogue,
+    ) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO provider_catalogue (provider, catalogue) VALUES (?1, ?2)
+             ON CONFLICT(provider) DO UPDATE SET catalogue = excluded.catalogue",
+            rusqlite::params![provider, serde_json::to_string(catalogue)?],
+        )?;
+        Ok(())
+    }
+
     /// Record where session `id` executes: the runtime placement put it on,
     /// and that runtime's tier.
     pub fn set_session_runs_on(&self, id: &str, runtime: &str, tier: &str) -> Result<()> {

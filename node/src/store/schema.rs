@@ -2024,6 +2024,15 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE session ADD COLUMN runs_on_tier TEXT;
     ALTER TABLE node ADD COLUMN runtimes_json TEXT;
     "#,
+    // 99: each provider's model list as it last gave it (`catalogue`), with
+    // when it was fetched and why the last fetch failed. Node data: never
+    // written to node.toml, never replicated.
+    r#"
+    CREATE TABLE provider_catalogue (
+        provider     TEXT PRIMARY KEY,
+        catalogue    TEXT NOT NULL
+    );
+    "#,
 ];
 
 /// Migrations that SQL alone cannot express, run right after the numbered

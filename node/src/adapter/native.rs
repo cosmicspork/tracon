@@ -126,12 +126,18 @@ fn providers_document(wiring: &Wiring) -> Value {
     )
 }
 
-/// What the agent reads of a declared model: its window, and the two
-/// settings it applies per model, parallel calls always and the effort
-/// only when set.
+/// What the agent reads of a model: its window, and the two settings it
+/// applies per model, parallel calls always and the effort when one is set
+/// or the provider names a default. A set effort the provider no longer
+/// supports is launched as the nearest it does (`catalogue::launch_effort`),
+/// and the node says so.
 fn model_entry(m: &crate::config::ModelDecl) -> Value {
     let mut entry = json!({"id": m.id, "context": m.context, "parallel_tools": m.parallel_tools});
-    if let Some(effort) = &m.reasoning_effort {
+    let (effort, substituted) = crate::catalogue::launch_effort(m);
+    if let Some(note) = substituted {
+        tracing::warn!("{note}");
+    }
+    if let Some(effort) = effort {
         entry["reasoning_effort"] = json!(effort);
     }
     entry

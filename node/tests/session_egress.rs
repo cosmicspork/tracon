@@ -118,6 +118,8 @@ fn provider(credential: &str, shape: &str) -> Provider {
         login: None,
         price: None,
         models: Vec::new(),
+        discover: true,
+        models_defaulted: false,
     }
 }
 

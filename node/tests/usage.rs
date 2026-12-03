@@ -108,6 +108,8 @@ async fn harness() -> Harness {
             login: None,
             price: None,
             models: Vec::new(),
+            discover: true,
+            models_defaulted: false,
         },
     );
     let cfg = Arc::new(cfg);
