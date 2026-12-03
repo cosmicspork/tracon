@@ -894,7 +894,13 @@ async fn a_published_review_says_where_its_request_stands_on_the_forge() {
     let (_, body) = f.call("GET", &format!("/api/reviews/{id}"), None).await;
     assert_eq!(
         body["forge_state"],
-        json!({ "state": "merged", "draft": false }),
+        json!({
+            "state": "merged",
+            "draft": false,
+            "head_sha": null,
+            "conflicts": null,
+            "paused_until_ms": null,
+        }),
         "{body}"
     );
 }

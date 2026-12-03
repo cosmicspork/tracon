@@ -135,6 +135,16 @@ describe('the published change in the review header', () => {
     expect(publishedLabel('github', { number: 149 }, { state: 'open', draft: true })).toBe('PR #149 · open · draft')
     expect(publishedLabel('gitlab', { number: 7 }, { state: 'closed', draft: false })).toBe('MR !7 · closed')
     expect(publishedLabel('gitlab', { number: null }, undefined)).toBe('MR')
+    expect(publishedLabel('github', { number: 9 }, { state: 'open', draft: false, conflicts: true })).toBe(
+      'PR #9 · open · conflicts with its base',
+    )
+    const until = new Date(2026, 11, 3, 14, 5).getTime()
+    const paused = publishedLabel('github', { number: 9 }, { state: 'open', draft: false, paused_until_ms: until })
+    expect(paused).toStartWith("PR #9 · open · following paused by the forge's rate limit until ")
+    expect(paused).toContain('05')
+    expect(publishedLabel('github', { number: 9 }, { state: 'merged', draft: false, conflicts: true, paused_until_ms: until })).toBe(
+      'PR #9 · merged',
+    )
   })
 })
 

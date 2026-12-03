@@ -1002,7 +1002,9 @@ async fn merge_request(
             "target_branch": mr["target_branch"],
             "merge_status": mr["detailed_merge_status"],
             "has_conflicts": mr["has_conflicts"],
+            "head_sha": mr["sha"],
             "pipeline": mr["head_pipeline"]["status"],
+            "pipeline_sha": mr["head_pipeline"]["sha"],
             "notes": mr["user_notes_count"],
             "last_note_at": last_note_at,
             "approved": approvals["approved"],
@@ -1209,9 +1211,21 @@ async fn get(http: &reqwest::Client, token: &str, url: &str) -> Result<Value, St
         .await
         .map_err(|e| format!("gitlab: {e}"))?;
     let status = res.status();
+    let until = (status.as_u16() == 429).then(|| {
+        let now = crate::store::now_ms();
+        res.headers()
+            .get("retry-after")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.trim().parse::<i64>().ok())
+            .map_or(now + 60_000, |secs| now + secs * 1000)
+    });
     let v: Value = res.json().await.unwrap_or(Value::Null);
     if !status.is_success() {
-        return Err(format!("gitlab answered {status}: {}", v["message"]));
+        let said = format!("gitlab answered {status}: {}", v["message"]);
+        return Err(match until {
+            Some(until) => crate::forge::rate_limited(&said, until),
+            None => said,
+        });
     }
     Ok(v)
 }

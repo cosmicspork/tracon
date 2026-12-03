@@ -70,6 +70,22 @@ pub struct Snapshot {
     /// same. GitHub only; GitLab's status says nothing of one.
     #[serde(default)]
     pub changes_requested_ms: Option<i64>,
+    /// The change's head commit as the forge has it now. `None` in a
+    /// snapshot from before it was read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head_sha: Option<String>,
+    /// Whether the change conflicts with its base: `None` while the forge
+    /// has not worked it out yet (GitHub computes it in the background).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conflicts: Option<bool>,
+    /// The commit `checks` ran on: always the head. A result for any other
+    /// commit is never the change's state; it is kept in `stale_checks`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checks_sha: Option<String>,
+    /// Results the forge returned for a commit that is not the head now,
+    /// by name, as `checks` spells them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub stale_checks: BTreeMap<String, String>,
 }
 
 impl Snapshot {
@@ -86,20 +102,30 @@ impl Snapshot {
         } else {
             "open"
         };
-        let checks = status["checks"]["runs"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|run| {
-                let name = run["name"].as_str()?.to_string();
-                let verdict = match (run["status"].as_str(), run["conclusion"].as_str()) {
-                    (Some("completed"), Some("success" | "neutral" | "skipped")) => "passed",
-                    (Some("completed"), _) => "failed",
-                    _ => "pending",
-                };
-                Some((name, verdict.to_string()))
-            })
-            .collect();
+        let head = status["head_sha"].as_str().filter(|sha| !sha.is_empty());
+        let (mut checks, mut stale_checks) = (BTreeMap::new(), BTreeMap::new());
+        for run in status["checks"]["runs"].as_array().into_iter().flatten() {
+            let Some(name) = run["name"].as_str() else {
+                continue;
+            };
+            let verdict = match (run["status"].as_str(), run["conclusion"].as_str()) {
+                (Some("completed"), Some("success" | "neutral" | "skipped")) => "passed",
+                (Some("completed"), _) => "failed",
+                _ => "pending",
+            };
+            // A run that names a commit other than the head is not the
+            // change's state, whatever it says.
+            let ran_on = run["head_sha"].as_str().filter(|sha| !sha.is_empty());
+            let into = match (ran_on, head) {
+                (Some(ran), Some(head)) if ran != head => &mut stale_checks,
+                _ => &mut checks,
+            };
+            into.insert(name.to_string(), verdict.to_string());
+        }
+        let conflicts = match status["mergeable"].as_bool() {
+            Some(mergeable) => Some(!mergeable),
+            None => (status["mergeable_state"] == "dirty").then_some(true),
+        };
         let decision = match status["review_decision"].as_str() {
             Some("APPROVED") | Some("approved") => Some("approved".to_string()),
             Some("CHANGES_REQUESTED") | Some("changes_requested") => {
@@ -128,6 +154,10 @@ impl Snapshot {
             comments: status["comments"].as_u64().unwrap_or(0) + reviews.len() as u64,
             commented_ms: submitted(None).max(at(&status["last_comment_at"])),
             changes_requested_ms: submitted(Some("CHANGES_REQUESTED")),
+            head_sha: head.map(str::to_string),
+            conflicts,
+            checks_sha: head.map(str::to_string),
+            stale_checks,
         }
     }
 
@@ -138,14 +168,22 @@ impl Snapshot {
             Some("closed") => "closed",
             _ => "open",
         };
-        let mut checks = BTreeMap::new();
+        let head = status["head_sha"].as_str().filter(|sha| !sha.is_empty());
+        let (mut checks, mut stale_checks) = (BTreeMap::new(), BTreeMap::new());
         if let Some(pipeline) = status["pipeline"].as_str() {
             let verdict = match pipeline {
                 "success" | "skipped" | "manual" => "passed",
                 "failed" | "canceled" => "failed",
                 _ => "pending",
             };
-            checks.insert("pipeline".to_string(), verdict.to_string());
+            let ran_on = status["pipeline_sha"]
+                .as_str()
+                .filter(|sha| !sha.is_empty());
+            let into = match (ran_on, head) {
+                (Some(ran), Some(head)) if ran != head => &mut stale_checks,
+                _ => &mut checks,
+            };
+            into.insert("pipeline".to_string(), verdict.to_string());
         }
         Self {
             state: state.into(),
@@ -157,6 +195,10 @@ impl Snapshot {
                 .as_str()
                 .and_then(crate::session::exhaustion::rfc3339_ms),
             changes_requested_ms: None,
+            head_sha: head.map(str::to_string),
+            conflicts: status["has_conflicts"].as_bool(),
+            checks_sha: head.map(str::to_string),
+            stale_checks,
         }
     }
 }
@@ -176,16 +218,32 @@ pub fn changes(before: &Snapshot, now: &Snapshot) -> Vec<String> {
     } else if !before.draft && now.draft {
         said.push("converted to draft".into());
     }
+    // New commits: what CI said of the old head says nothing of the new
+    // one, so each result on it is news.
+    let moved = matches!(
+        (&before.head_sha, &now.head_sha),
+        (Some(was), Some(is)) if was != is
+    );
+    if moved {
+        said.push("new commits".into());
+    }
+    let none = BTreeMap::new();
+    let before_checks = if moved { &none } else { &before.checks };
     for (name, verdict) in &now.checks {
-        if verdict == "failed" && before.checks.get(name) != Some(verdict) {
+        if verdict == "failed" && before_checks.get(name) != Some(verdict) {
             said.push(format!("CI failed on `{name}`"));
         }
     }
     let all_passed = |checks: &BTreeMap<String, String>| {
         !checks.is_empty() && checks.values().all(|verdict| verdict == "passed")
     };
-    if all_passed(&now.checks) && !all_passed(&before.checks) {
+    if all_passed(&now.checks) && !all_passed(before_checks) {
         said.push("CI passed".into());
+    }
+    match (before.conflicts, now.conflicts) {
+        (Some(true), Some(false)) => said.push("no longer conflicts with its base".into()),
+        (was, Some(true)) if was != Some(true) => said.push("conflicts with its base".into()),
+        _ => {}
     }
     let again = matches!(
         (before.changes_requested_ms, now.changes_requested_ms),
@@ -219,21 +277,71 @@ pub fn forge_state(
     let Some(session) = review.session_id.as_deref() else {
         return Ok(None);
     };
-    let Some(publication) = store
+    let opened: Vec<PublicationRow> = store
         .publications_for_review(&review.id)?
         .into_iter()
-        .find(|row| row.state == "opened")
-    else {
+        .filter(|row| row.state == "opened")
+        .collect();
+    let Some(newest) = opened.first() else {
         return Ok(None);
     };
-    Ok(store
-        .latest_event_payload(session, ek::FORGE_FOLLOW, &publication.id)?
-        .and_then(|payload| {
-            let snapshot = &payload["snapshot"];
-            snapshot["state"].as_str().map(|state| {
-                json!({ "state": state, "draft": snapshot["draft"].as_bool().unwrap_or(false) })
+    // A resubmission's publication follows the same request as the one
+    // before it, so what was last seen may be recorded against either.
+    let mut payload = None;
+    for row in &opened {
+        payload = store.latest_event_payload(session, ek::FORGE_FOLLOW, &row.id)?;
+        if payload.is_some() {
+            break;
+        }
+    }
+    let paused = newest
+        .result
+        .as_deref()
+        .and_then(host_of)
+        .and_then(|host| paused_until(&host, now_ms()));
+    Ok(payload.and_then(|payload| {
+        let snapshot = &payload["snapshot"];
+        snapshot["state"].as_str().map(|state| {
+            json!({
+                "state": state,
+                "draft": snapshot["draft"].as_bool().unwrap_or(false),
+                "head_sha": snapshot["head_sha"],
+                "conflicts": snapshot["conflicts"],
+                "paused_until_ms": paused,
             })
-        }))
+        })
+    }))
+}
+
+/// Forge hosts whose rate limit paused following, each with when it may be
+/// read again (epoch ms). Kept in memory: a restart reads once, and a host
+/// still limited pauses again.
+static PAUSED: std::sync::Mutex<BTreeMap<String, i64>> = std::sync::Mutex::new(BTreeMap::new());
+
+/// Until when following is paused on `host`, if it is at `now`.
+pub fn paused_until(host: &str, now: i64) -> Option<i64> {
+    let mut paused = PAUSED.lock().unwrap_or_else(|p| p.into_inner());
+    match paused.get(host).copied() {
+        Some(until) if until > now => Some(until),
+        Some(_) => {
+            paused.remove(host);
+            None
+        }
+        None => None,
+    }
+}
+
+fn pause(host: &str, until: i64) {
+    let mut paused = PAUSED.lock().unwrap_or_else(|p| p.into_inner());
+    let at = paused.entry(host.to_string()).or_insert(until);
+    *at = (*at).max(until);
+}
+
+/// The host of a request's URL: `github.com`, `gitlab.example.com`.
+pub fn host_of(url: &str) -> Option<String> {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let host = rest.split('/').next()?.to_ascii_lowercase();
+    (!host.is_empty()).then_some(host)
 }
 
 /// The request's number on its forge, from the URL publication recorded.
@@ -319,25 +427,50 @@ pub async fn tick(tools: &Tools) -> Vec<Followed> {
         .publications_opened(manager.node_id())
         .unwrap_or_default();
     let mut followed = Vec::new();
-    for publication in opened {
+    for rows in by_change(opened) {
+        // The newest publication of the change is the one followed; the
+        // ones a resubmission replaced are the same request.
+        let Some(publication) = rows.last().cloned() else {
+            continue;
+        };
         let Ok(Some(review)) = store.get_review(&publication.review_id) else {
             continue;
         };
         let Some(session_id) = review.session_id.clone() else {
             continue;
         };
-        let before: Option<Snapshot> = store
-            .latest_event_payload(&session_id, ek::FORGE_FOLLOW, &publication.id)
-            .ok()
-            .flatten()
+        let before: Option<Snapshot> = rows
+            .iter()
+            .rev()
+            .find_map(|row| {
+                store
+                    .latest_event_payload(&session_id, ek::FORGE_FOLLOW, &row.id)
+                    .ok()
+                    .flatten()
+            })
             .and_then(|payload| serde_json::from_value(payload["snapshot"].clone()).ok());
         if before.as_ref().is_some_and(Snapshot::closed) {
+            continue;
+        }
+        let host = publication.result.as_deref().and_then(host_of);
+        if host
+            .as_deref()
+            .is_some_and(|host| paused_until(host, now_ms()).is_some())
+        {
             continue;
         }
         let now = match look(tools, &publication).await {
             Ok(now) => now,
             Err(error) => {
-                tracing::debug!(publication = %publication.id, %error, "request not read");
+                match (crate::forge::rate_limited_until(&error), host.as_deref()) {
+                    (Some(until), Some(host)) => {
+                        tracing::info!(%host, until_ms = until, "the forge rate-limited following; paused for that host");
+                        pause(host, until);
+                    }
+                    _ => {
+                        tracing::debug!(publication = %publication.id, %error, "request not read")
+                    }
+                }
                 continue;
             }
         };
@@ -356,6 +489,9 @@ pub async fn tick(tools: &Tools) -> Vec<Followed> {
             payload: json!({
                 "review_id": review.id,
                 "url": publication.result,
+                // The revision the node published: a CI result is the
+                // published one's only while `snapshot.head_sha` is this.
+                "published_sha": publication.pushed_sha.as_deref().unwrap_or(&publication.head_sha),
                 "changes": said,
                 "snapshot": now,
             }),
@@ -373,6 +509,33 @@ pub async fn tick(tools: &Tools) -> Vec<Followed> {
         }
     }
     followed
+}
+
+/// Opened publications grouped by the request they opened (forge, project
+/// and number), each group oldest first. A resubmitted review publishes
+/// again to the request it already opened; the request is still followed
+/// once. A row with no request recorded is its own group.
+fn by_change(opened: Vec<PublicationRow>) -> Vec<Vec<PublicationRow>> {
+    let mut groups: Vec<Vec<PublicationRow>> = Vec::new();
+    let mut at: BTreeMap<(String, String, u64), usize> = BTreeMap::new();
+    for row in opened {
+        let key = row
+            .result
+            .as_deref()
+            .and_then(number_of)
+            .map(|n| (row.provider.clone(), row.project.clone(), n));
+        match key.and_then(|key| match at.get(&key) {
+            Some(&i) => Some(i),
+            None => {
+                at.insert(key, groups.len());
+                None
+            }
+        }) {
+            Some(i) => groups[i].push(row),
+            None => groups.push(vec![row]),
+        }
+    }
+    groups
 }
 
 /// Carry what the forge shows onto the work item the submitting session

@@ -3110,3 +3110,18 @@ mod tests {
         );
     }
 }
+
+/// The words a forge's rate-limit refusal carries after what it said, so a
+/// caller that waits can find when: ` (rate-limited until <epoch ms>)`.
+const RATE_LIMITED: &str = " (rate-limited until ";
+
+/// `said`, marked as the forge's rate limit, to be tried again at `until_ms`.
+pub fn rate_limited(said: &str, until_ms: i64) -> String {
+    format!("{said}{RATE_LIMITED}{until_ms})")
+}
+
+/// When an error from [`rate_limited`] says to try again, in epoch ms.
+pub fn rate_limited_until(error: &str) -> Option<i64> {
+    let (_, rest) = error.rsplit_once(RATE_LIMITED)?;
+    rest.strip_suffix(')')?.parse().ok()
+}
