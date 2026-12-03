@@ -54,6 +54,12 @@ already says must pass before a change is reviewed; leaving one out is not a fix
      work. These become the operator's standing notes on this channel once allowed, so
      write them for someone who has never seen the repository, and leave out anything
      the code already says.
+   - `blocked` and `blocked_on`: when your own work cannot go on until the setup changes
+     (a system package or toolchain the sandbox lacks), set `blocked: true` and say what
+     in `blocked_on`, in a line. The operator may then allow it and restart the session
+     in the new setup: a new session carries the work on in this workspace, uncommitted
+     files kept, but not this conversation. Leave a note in the workspace of anything it
+     should know before you propose.
 
 ## What not to do
 

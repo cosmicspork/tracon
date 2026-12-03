@@ -877,6 +877,21 @@ export default [
     }),
   },
   {
+    id: 'sessions-setup-rebuild',
+    area: 'sessions',
+    route: `/sessions/${S.transcript.id}`,
+    title: 'A session whose setup proposal was allowed with a restart, while the setup rebuilds',
+    note: 'The banner names the step (building the image, preparing, starting the new session) and how long it and the whole rebuild have taken; the session is not shown as waiting on the operator.',
+    since: 'feat/setup-restart',
+    api: page(S.transcript, {
+      events: [
+        ...opening(S.transcript.id, { prompt: 'Make the gateway build against the system OpenSSL.' }),
+        ev(S.transcript.id, 'message', { text: 'openssl-sys cannot find libssl here. I proposed a setup that installs libssl-dev and pkg-config.' }, -400000),
+      ],
+      detail: { setup_rebuild: { session_id: S.transcript.id, step: 'image', started_ms: -95000, step_started_ms: -95000 } },
+    }),
+  },
+  {
     id: 'sessions-also-read',
     area: 'sessions',
     route: `/sessions/${S.transcript.id}`,

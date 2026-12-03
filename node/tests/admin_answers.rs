@@ -167,6 +167,13 @@ fn admin_answers_on(h: &Harness, node: &str) -> Vec<(&'static str, &'static str)
     );
     approval(
         h,
+        "restart",
+        "repo_setup_propose",
+        node,
+        json!({ "checks": ["just check"], "repo": "/work/x" }),
+    );
+    approval(
+        h,
         "trial",
         "repo_setup_try",
         node,
@@ -193,6 +200,7 @@ fn admin_answers_on(h: &Harness, node: &str) -> Vec<(&'static str, &'static str)
 fn admin_options() -> Vec<(&'static str, &'static str)> {
     vec![
         ("propose", "allow_once"),
+        ("restart", "allow_restart"),
         ("trial", "allow_once"),
         ("egress", "allow_repo"),
         ("plugin", "allow_once"),
@@ -217,6 +225,7 @@ async fn an_admin_answer_from_afar_needs_a_passkey_bound_to_it() {
         let summary = refused["step_up"]["summary"].as_str().unwrap_or_default();
         let expected = match id {
             "propose" => "Allow repository setup for /work/x",
+            "restart" => "Allow repository setup for /work/x and restart the session",
             "trial" => "Build Dockerfile for /work/x with the network",
             "plugin" => "Install plugin sql-review 0.1.0 from cosmicspork/sql-review",
             _ => "Save example.org to the repository's egress",

@@ -17,6 +17,13 @@ const sorted = (v) => {
   return v
 }
 
+const SETUP_OPTIONS = [
+  { option_id: 'allow_once', name: 'Allow', kind: 'allow_once' },
+  { option_id: 'allow_restart', name: 'Allow and restart session', kind: 'allow_restart' },
+  { option_id: 'reject_once', name: 'Reject', kind: 'reject_once' },
+  { option_id: 'request_changes', name: 'Request changes', kind: 'request_changes' },
+]
+
 const CARD_OPTIONS = [
   { option_id: 'allow_once', name: 'Allow once', kind: 'allow_once' },
   { option_id: 'reject_once', name: 'Reject', kind: 'reject_once' },
@@ -154,6 +161,15 @@ const SCHEMAS = {
         type: 'string',
         description: 'What the trial showed, and anything you could not settle, in a few sentences the operator will read.',
       },
+      blocked: {
+        type: 'boolean',
+        description:
+          'True when this session cannot go on with its work until the setup changes. The operator may then allow it and restart this session in the new setup.',
+      },
+      blocked_on: {
+        type: 'string',
+        description: 'With `blocked`: what it cannot do, in a line (`libssl-dev is missing, so the crate does not build`).',
+      },
       repo: { type: 'string', description: 'Filled in by the node: the repository this session works in.' },
     },
     required: ['checks'],
@@ -167,7 +183,7 @@ const PRESENT = {
   github_issue_comment: ['markdown', ['body'], []],
   'jira-review__create': ['markdown', ['description'], []],
   request_egress: ['markdown', [], ['host']],
-  repo_setup_propose: ['markdown', ['why'], []],
+  repo_setup_propose: ['markdown', ['why', 'run_notes'], ['blocked', 'blocked_on']],
   service_start: ['markdown', [], ['name']],
 }
 
@@ -194,7 +210,9 @@ function summarize(tool, args) {
       s = `${tool} ${args.name}`
       break
     case 'repo_setup_propose':
-      s = withSaid(`${tool} ${args.repo}`, first('why'))
+      s = args.blocked === true
+        ? withSaid(`${tool} ${args.repo} (the session is blocked on it)`, first('blocked_on'))
+        : withSaid(`${tool} ${args.repo}`, first('why'))
       break
     default:
       s = `${tool} ${JSON.stringify(sorted(args))}`
@@ -346,6 +364,7 @@ Not settled: \`static.rust-lang.org\` is only needed when \`rust-toolchain.toml\
 // ---- states ------------------------------------------------------------
 
 const ID = {
+  proposeBlocked: '0199f2e0-4c1a-7b2d-9e3f-5a7c9e1b3d58',
   comment: '0199f2d1-8a4e-7c3b-b1d2-4e6f8a0c2e47',
   reply: '0199f2d2-3b5c-7d1e-a0f2-6c8e0a2b4d61',
   merge: '0199f2d3-9c1d-7e4f-82a3-1b5d7f9b1c35',
@@ -481,7 +500,20 @@ const egress = approval(ID.egress, 'request_egress', {
 
 const service = approval(ID.service, 'service_start', { name: 'postgres', wait_secs: 30 })
 
-const propose = approval(ID.propose, 'repo_setup_propose', proposeArgs)
+const propose = approval(ID.propose, 'repo_setup_propose', proposeArgs, {}, { options: SETUP_OPTIONS })
+
+const proposeBlocked = approval(
+  ID.proposeBlocked,
+  'repo_setup_propose',
+  {
+    ...proposeArgs,
+    blocked: true,
+    blocked_on: 'libssl-dev is missing, so openssl-sys does not build',
+    why: 'The trial passed once the Dockerfile installed libssl-dev and pkg-config.',
+  },
+  {},
+  { options: SETUP_OPTIONS },
+)
 
 const unnamed = approval(ID.unnamed, 'github_issue_comment', {
   repo: 'acme/orbit',
@@ -591,6 +623,12 @@ export default [
     since: '#391',
     title: "Repository entry proposed from a session",
     note: 'repo_setup_propose: why renders as a document, the locked repo leads the form, checks/prepare/egress are one entry per line (a comma inside a command stays in it), long field descriptions, and a title from the first line of why.',
+  }),
+  at(ID.proposeBlocked, proposeBlocked, {
+    id: 'approvals-setup-propose-blocked',
+    since: 'feat/setup-restart',
+    title: 'A setup proposal from a session the old setup blocks',
+    note: 'The title and the note above the answers say the session is blocked and on what; "Allow and restart session" sits beside Allow, and the note says Allow leaves the session in its old sandbox.',
   }),
   at(ID.propose, propose, {
     id: 'approvals-setup-propose-edited',

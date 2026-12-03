@@ -120,7 +120,8 @@ export function editedArguments(
 /**
  * The answers to this card that are an admin action on the node holding it
  * (`admin_answer` on the node): allowing a repository setup proposal, a
- * Dockerfile trial or a plugin's install card, saving an egress host to the
+ * Dockerfile trial or a plugin's install card (and a setup proposal's
+ * restart, which allows it too), saving an egress host to the
  * repository, and saving a fetch pattern to the channel's allow list. That
  * node confirms them with its own passkey; a peer showing the card confirms
  * them with the peer's, and the holder takes that only from a node its
@@ -131,8 +132,8 @@ export function stepUpOptions(p: Pick<Permission, 'raw_input'>): string[] {
   try {
     const input = JSON.parse(p.raw_input)
     if (typeof input?.approval_id !== 'string') return []
-    if (input.tool === 'repo_setup_propose' || input.tool === 'repo_setup_try' || input.tool === 'plugin_install')
-      return ['allow_once']
+    if (input.tool === 'repo_setup_propose') return ['allow_once', 'allow_restart']
+    if (input.tool === 'repo_setup_try' || input.tool === 'plugin_install') return ['allow_once']
     if (input.tool === 'request_egress' || input.tool === 'prepare_egress') return ['allow_repo']
     if (input.tool === 'web_fetch') return ['allow_channel']
     return []

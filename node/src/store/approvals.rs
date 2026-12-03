@@ -97,6 +97,27 @@ pub const PLUGIN_CARD_OPTIONS: &str = r#"[{"option_id":"allow_once","name":"Inst
 /// node: the plugin, waiting on `approval/status`, does what it asked to.
 pub const PLUGIN_CARD_TOOL: &str = "plugin_card";
 
+/// The tool a repository setup proposal is asked as (`mcp::setup::PROPOSE`).
+pub const SETUP_PROPOSE_TOOL: &str = "repo_setup_propose";
+
+/// Write the proposed entry, rebuild the repository's setup, and carry the
+/// session that proposed it on in the new one.
+pub const OPTION_ALLOW_RESTART: &str = "allow_restart";
+
+/// What a setup proposal a session raised offers: write the entry and leave
+/// the session in its old sandbox, write it and restart the session in the
+/// new setup, or no.
+pub const SETUP_CARD_OPTIONS: &str = r#"[{"option_id":"allow_once","name":"Allow","kind":"allow_once"},{"option_id":"allow_restart","name":"Allow and restart session","kind":"allow_restart"},{"option_id":"reject_once","name":"Reject","kind":"reject_once"},{"option_id":"request_changes","name":"Request changes","kind":"request_changes"}]"#;
+
+/// The answers the card for `approval` offers: its tool's, and for a setup
+/// proposal a session raised, the restart as well.
+pub fn options_of(approval: &ApprovalRow) -> &'static str {
+    if approval.tool == SETUP_PROPOSE_TOOL && approval.session_id.is_some() {
+        return SETUP_CARD_OPTIONS;
+    }
+    card_options(&approval.tool)
+}
+
 /// The answers a card for `tool` offers.
 pub fn card_options(tool: &str) -> &'static str {
     match tool {
@@ -711,6 +732,7 @@ impl Store {
                 let options = match approval.tool.as_str() {
                     EGRESS_TOOL | PREPARE_EGRESS_TOOL | PLACE_TOOL | PLUGIN_INSTALL_TOOL
                     | FETCH_TOOL => card_options(&approval.tool),
+                    SETUP_PROPOSE_TOOL => options_of(&approval),
                     _ => options,
                 };
                 Ok(approval.as_card(options, intent))

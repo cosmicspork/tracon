@@ -198,6 +198,16 @@ export interface ProviderSignIn {
 }
 
 /** What a session waiting for a new sign-in to its provider waits on. */
+/** A session's repository setup being rebuilt at the operator's word, to
+ * carry it on in the new setup (`GET /api/sessions/{id}`). */
+export interface SetupRebuild {
+  session_id: string
+  /** `image`, `prepare` or `restart`. */
+  step: string
+  started_ms: number
+  step_started_ms: number
+}
+
 export interface SignInWait {
   provider: string
   credential: string

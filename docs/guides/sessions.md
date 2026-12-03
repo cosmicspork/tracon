@@ -675,7 +675,25 @@ preparation is refused is listed in the trial's `refused` while it runs, and nam
 failure even when it ran out of time. A trial being refused will not recover, and the
 session can cancel it rather than wait it out. `repo_setup_propose` puts it to you on a card, which you may edit. The node
 writes the entry only when you allow it, and a proposal never opens the repository's
-egress to its sessions. Hosts you opened to the session while it tried are suggested in
+egress to its sessions.
+
+A session the old setup blocks (a missing system package or toolchain) says so on the
+card: it proposes with `blocked: true` and what it cannot do. Its card then has a third
+answer beside **Allow** and **Reject**:
+
+- **Allow** writes the entry. The session that proposed it keeps the sandbox it has;
+  sessions started from then on get the new setup.
+- **Allow and restart session** writes the entry, then rebuilds the repository's image
+  and its prepared snapshot on this node. While that runs the session shows *rebuilding
+  its setup*, with the step and how long it has taken. Once it is done the session is
+  put away, a running turn and all, and carried on as a new session on the same
+  workspace and branch, uncommitted files included. That session prepares again in the
+  new sandbox, with a new harness, and its first prompt says the setup changed and how.
+  A step that fails leaves the session as it was, in its old sandbox, and the card's
+  outcome names the step. The entry stays written.
+
+Only you restart a session this way: the session cannot answer its own card. From
+another node's page, the restart is an admin answer, as **Allow** is. Hosts you opened to the session while it tried are suggested in
 `egress`. A draft never has `build` steps. Turn a drafted `dockerfile` into steps
 yourself, as above: unless it begins `FROM ${TRACON_SANDBOX_BASE}`, it is refused.
 
