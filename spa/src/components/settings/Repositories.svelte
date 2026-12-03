@@ -209,6 +209,11 @@
   // be told, waits for the operator's choice.
   let keepChannel = $state<Record<string, string>>({})
 
+  function nodeName(id: string): string {
+    if (id === store.node?.id) return 'this node'
+    return store.nodes.find((node) => node.id === id)?.name ?? 'a node not seen lately'
+  }
+
   function setupLine(entry: RepoEntry | null | undefined): string {
     if (!entry) return 'no setup'
     const parts: string[] = []
@@ -387,7 +392,7 @@
           {/if}
           {#each item.proposals as proposal (proposal.node)}
             <div class="option">
-              <span>From {proposal.node.slice(0, 8)}: {setupLine(proposal.entry)}</span>
+              <span>From {nodeName(proposal.node)}: {setupLine(proposal.entry)}</span>
               {#if loaded.holds_operator_key}
                 <button class="btn" type="button" disabled={busy !== ''} onclick={() => void keep(item.repo, proposal.node, fallback)}>Keep</button>
               {/if}
