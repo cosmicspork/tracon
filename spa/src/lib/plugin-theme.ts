@@ -1,5 +1,6 @@
-// The theme bridge into a plugin's frame. A plugin page is on its own origin
-// and cannot see this page's data-theme, so the interface tells it: once in
+// The theme bridge into a plugin's frame. A plugin page runs in an opaque
+// origin of its own and cannot see this page's data-theme, so the interface
+// tells it: once in
 // the frame's URL (`tracon_theme`, so its first paint is right) and then by
 // message, on load and whenever the resolved theme changes. The plugin side
 // is connectTheme in @tracon/ui.
@@ -51,19 +52,16 @@ type FrameLike = Pick<HTMLIFrameElement, 'addEventListener' | 'removeEventListen
 }
 
 /**
- * Posts the resolved theme to `frame`, to the origin of `url` (never `*`): on
- * the frame's load, when the stored choice changes, and when the system scheme
- * changes while the choice is auto. Returns a function that stops it.
+ * Posts the resolved theme to `frame`: on the frame's load, when the stored
+ * choice changes, and when the system scheme changes while the choice is auto.
+ * The page's origin is opaque, which no target origin names, so the message
+ * goes to `*`; it says only which theme is showing. Returns a function that
+ * stops it.
  */
-export function bridgeFrameTheme(frame: FrameLike, url: string, env: BridgeEnv = browserEnv()): () => void {
-  const origin = new URL(url).origin
+export function bridgeFrameTheme(frame: FrameLike, env: BridgeEnv = browserEnv()): () => void {
   const post = () => {
     const message: ThemeMessage = { type: THEME_MESSAGE, theme: currentTheme(env) }
-    try {
-      frame.contentWindow?.postMessage(message, origin)
-    } catch {
-      /* an origin postMessage refuses (an opaque one): nothing to tell */
-    }
+    frame.contentWindow?.postMessage(message, '*')
   }
   const onSystem = () => {
     if (env.stored() === 'auto') post()

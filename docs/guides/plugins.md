@@ -249,12 +249,16 @@ the card shows the source. The contract for previews, tokens and formats is in
 ### Plugin pages
 
 A plugin whose manifest has `[ui]` (an `entry` under `ui/` and a `title`) gets a page in
-the interface's **Plugins** section. Opening it frames the plugin's `ui/` files, which
-the node serves itself, on a loopback port of the plugin's own: the first free one in
-`[plugins] ui_port_first..ui_port_last` (7440 to 7459 by default), kept for the plugin
-so its origin stays the same. The frame's address carries a capability token minted for
-that plugin and channel; the page's scripts run on the plugin's origin, never the
-interface's, and its CSP lets them talk only to that origin. What the page asks of
+the interface's **Plugins** section. Opening it starts the plugin for the channel if it
+is not running (the page says "Starting" meanwhile) and frames the plugin's `ui/` files,
+which the node serves itself on its own origin, under `/plugin-ui/t/<token>/`, so the
+page opens wherever the interface does: on the node's machine, from the phone, from
+another machine through the node's sign-in. A plugin on another node is opened by going
+to that node's interface; nothing is relayed through the mesh. The token in the address
+is minted for that plugin and channel, and opening the page also needs your sign-in.
+The page never has the interface's origin: the node's answer and the frame both sandbox
+it into an opaque origin, so it cannot read the node's cookie or storage, and the node
+refuses its requests everywhere but its own path. What the page asks of
 `api/...` reaches the plugin's process for the channel as your request: the node passes
 the method, path, body and a few headers, and adds a `tracon-context` header holding the
 same signed caller context a tool call carries, with kind `operator`, tool `tracon/ui`,
@@ -262,13 +266,14 @@ and `arguments_sha256` the hash of `{"body_sha256", "method", "path"}` for that 
 A credential with `select = "profile"` lends such a request only the binding its
 `?profile=` query parameter names, or the bare one without it, and one lent only on
 approval is never lent to a page.
-A page's changes must come from its own origin, and they are logged to the channel's
-external log under `/plugins/<name>/ui`; reads are not logged. `deny = ["ui"]` in the
-plugin's `[[plugin]]` entry (or a signed policy rule denying `<name>__ui`) turns its
-API off; its files are still served. Pages are opened on the node's own machine only:
-the listener is loopback, and reaching it from the phone through the hub comes later.
+A page's changes must come from its own (opaque) origin, and they are logged to the
+channel's external log under `/plugins/<name>/ui`; reads are not logged. `deny = ["ui"]`
+in the plugin's `[[plugin]]` entry (or a signed policy rule denying `<name>__ui`) turns
+its API off; its files are still served.
 Every URL a plugin's page uses must be relative (Vite's `base: './'`, `fetch('api/x')`),
-since it is served under `/t/<token>/`.
+since it is served under `/plugin-ui/t/<token>/`. A page cannot keep anything in
+`localStorage` or cookies (an opaque origin has neither), and the page's API is reached
+by request and answer only: a WebSocket is not proxied.
 
 ### A plugin calling the node
 

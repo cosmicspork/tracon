@@ -1,5 +1,5 @@
 // Plugins (/plugins) and one plugin's page (/plugins/:name): the pages
-// installed plugins bring, each framed from its own loopback origin. The
+// installed plugins bring, each framed sandboxed from the node's origin. The
 // frame's own content is the plugin's, not this interface's, so the audit
 // frames a blank page where the node would serve the plugin's.
 
@@ -51,9 +51,10 @@ const ICONS = {
 }
 
 // A plugin page that keeps the mark's corner clear and says so, as one built
-// on @tracon/ui does with connectChrome(): served by the audit from another
-// origin than the interface's, so the bridge's origin checks hold.
-const CHROME_PAGE_URL = 'http://127.0.0.1:7440/api/audit/chrome-page'
+// on @tracon/ui does with connectChrome(): a path on the interface's origin,
+// as the node answers, framed in an opaque origin by the sandbox, so the
+// bridge's origin checks hold.
+const CHROME_PAGE_URL = '/api/audit/chrome-page'
 const CHROME_PAGE = `<!doctype html><meta charset="utf-8">
 <style>
   :root { color-scheme: light dark; --bg: #101114; --ink: #e8e9ec; --rule: #2a2c33; --tracon-inset-bottom: 0px }
@@ -87,7 +88,6 @@ const CHROME_PAGE = `<!doctype html><meta charset="utf-8">
 
 const opened = (name, title) => ({
   url: 'about:blank',
-  origin: 'http://127.0.0.1:7440',
   title,
   channel: 'personal',
   expires_ms: 3_600_000,
@@ -135,7 +135,7 @@ export default [
     area: 'plugins',
     route: '/plugins/workboard',
     title: 'Plugin page on a phone that answers the chrome message: full height, the mark over it',
-    note: 'The framed page (served on its own origin by the audit) does what connectChrome does: applies tracon_mark and the tracon/chrome message as --tracon-inset-bottom, and answers tracon/chrome-ready. The strip goes, the frame runs to the bottom edge, and the page pads its last line clear of the mark.',
+    note: 'The framed page (sandboxed into an opaque origin) does what connectChrome does: applies tracon_mark and the tracon/chrome message as --tracon-inset-bottom, and answers tracon/chrome-ready. The strip goes, the frame runs to the bottom edge, and the page pads its last line clear of the mark.',
     since: '#1264',
     api: {
       '/api/plugins': PLUGINS,
@@ -176,16 +176,16 @@ export default [
     id: 'plugins-page-refused',
     area: 'plugins',
     route: '/plugins/hoja',
-    title: 'Plugin page: opened off the node’s machine',
+    title: 'Plugin page: the plugin did not start',
     api: {
       '/api/plugins': PLUGINS,
       ...ICONS,
       'POST /api/plugins/hoja/ui': {
-        status: 409,
+        status: 503,
         body: {
           error: {
-            code: 409,
-            message: "plugin UIs are served on the node's loopback only: open them on the node's own machine",
+            code: 503,
+            message: 'plugin hoja did not start on channel personal: its process exited before it was ready',
           },
         },
       },

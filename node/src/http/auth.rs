@@ -254,6 +254,14 @@ fn bearer(headers: &HeaderMap) -> Option<&str> {
 /// access-status probe, and the SPA shell/assets. The shell is open-source
 /// code and the status probe contains no secret; serving them is what lets a
 /// remote login screen render. Every other `/api` path stays gated.
+/// Whether a request is a browser opening a document (`Sec-Fetch-Mode:
+/// navigate`), rather than a page loading or asking for something.
+fn is_navigation(headers: &HeaderMap) -> bool {
+    headers
+        .get("sec-fetch-mode")
+        .is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"navigate"))
+}
+
 fn is_public(req: &Request) -> bool {
     let path = req.uri().path();
     if path == "/api/login" {
@@ -637,17 +645,24 @@ pub async fn guard(
     let origin = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok());
     let local = request_is_local(&req);
 
+    // What a plugin's page loads and asks (`plugin_ui`), from the opaque
+    // origin its sandbox gives it: no cookie comes with it, and the token in
+    // its path is the capability, checked there. Opening the page itself,
+    // a navigation, is the operator's like any other route, below.
+    if super::plugin_ui::is_page_path(req.uri().path()) && !is_navigation(&headers) {
+        return Ok(next.run(req).await);
+    }
+
     // `Origin: null` is what a browser sends from an opaque origin: a
     // sandboxed iframe, a `file://` page, a cross-origin redirect. It is not
     // the absence of an origin — it is one that can never equal this node's,
     // so letting it fall through as `None` would exempt exactly the contexts
     // that most need the check from the same-origin test below. No operator
-    // client is opaque: the interface is served from this node's own origin,
-    // and the one sandboxed surface the node does host, the HTML preview
-    // viewer, is a separate listener this guard never sees, is reached with a
-    // capability token rather than the cookie, and is served under a CSP with
-    // `connect-src 'none'`/`form-action 'none'` so it can originate no
-    // request at all. There is therefore nothing to scope an exception to.
+    // client is opaque: the interface is served from this node's own origin.
+    // The sandboxed surfaces the node hosts are reached with a capability
+    // token rather than the cookie: the HTML preview viewer, a separate
+    // listener this guard never sees, and plugin pages, whose own requests
+    // are let through above and whose every other request ends here.
     if origin.is_some_and(|o| o.trim().eq_ignore_ascii_case("null")) {
         return Err(ApiError::new(
             StatusCode::FORBIDDEN,

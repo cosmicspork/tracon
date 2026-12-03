@@ -1,31 +1,38 @@
 //! Plugin UIs (plan Decision 5): each plugin whose manifest has `[ui]` is
-//! served on a loopback listener of its own, so its pages have an origin of
-//! their own and may talk to it (`connect-src 'self'`) without reaching the
-//! operator's origin or another plugin's.
+//! served on the node's own origin, under `/plugin-ui/t/<token>/...`, so its
+//! pages open wherever the interface does: on the node's machine, from the
+//! phone, from another machine through the node's sign-in.
+//!
+//! A page is not given the interface's origin. Every answer under the prefix
+//! carries a CSP `sandbox` without `allow-same-origin`, so the page runs in an
+//! opaque origin whatever frames it: it cannot read the node's cookie or
+//! storage, and the guard refuses an opaque origin (`Origin: null`) on every
+//! other route, so it cannot call the operator API either. The browser sends
+//! its own requests back here as cross-origin ones, so these answers carry
+//! CORS for the opaque origin (`Access-Control-Allow-Origin: null`), and a
+//! change is taken only from such a page.
 //!
 //! The node serves the files under the build's `ui/` itself, from the
 //! installed archive, and forwards whatever the pages ask of `api/...` to
 //! the plugin's instance for the channel, as the operator's request with a
 //! signed caller context ([`crate::mcp::Tools::ui_for_operator`]).
 //!
-//! Like the document preview listener (`super::preview`), nothing is served
-//! without a capability token in the path, `/t/<token>/...`, minted by the
+//! Nothing is served without a capability token in the path, minted by the
 //! operator API (`POST /api/plugins/{name}/ui`) for one plugin and channel,
-//! held in memory only, and forgotten after an hour unused. A listener
-//! answers only its own plugin's tokens, only to a loopback `Host` naming
-//! its port (no DNS rebinding), and takes a request that changes something
-//! only from a page of its own origin.
+//! held in memory only, and forgotten after an hour unused. Opening the page
+//! itself (a navigation) also needs the operator's sign-in, as every route
+//! does (`auth::guard`); what the page then loads and asks needs the token
+//! only, since an opaque origin carries no cookie.
 
 use std::{
     collections::HashMap,
-    sync::Arc,
     time::{Duration, Instant},
 };
 
 use axum::{
     body::Bytes,
     extract::{DefaultBodyLimit, Path, Request, State},
-    http::{header, HeaderMap, Method, StatusCode, Uri},
+    http::{header, HeaderMap, HeaderValue, Method, StatusCode, Uri},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::any,
@@ -46,11 +53,20 @@ use crate::{
 
 const IDLE_TTL: Duration = Duration::from_secs(60 * 60);
 
-/// What a plugin's pages may do: load what their own origin serves, and
-/// talk to it. No inline script, no plugins, no form posts elsewhere, and
-/// no frames but a `blob:` the page made itself (hoja previews a PDF it
-/// rendered that way).
-pub const PLUGIN_UI_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; media-src 'self' data: blob:; worker-src 'self' blob:; frame-src blob:; object-src 'none'; base-uri 'self'; form-action 'self'";
+/// Where plugin pages are served on the node's origin.
+pub const PREFIX: &str = "/plugin-ui";
+
+/// What a plugin's pages may do: load what the node serves, and talk to it
+/// (the guard keeps everything but this prefix closed to them). No inline
+/// script, no plugins, no form posts elsewhere, and no frames but a `blob:`
+/// the page made itself (hoja previews a PDF it rendered that way). The
+/// `sandbox` gives the page an opaque origin, never the interface's, with
+/// the same allowances the interface frames it with; only the interface may
+/// frame it.
+pub const PLUGIN_UI_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; media-src 'self' data: blob:; worker-src 'self' blob:; frame-src blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'; sandbox allow-scripts allow-forms allow-downloads allow-modals";
+
+/// The origin a plugin's page has: opaque, which a browser names `null`.
+const PAGE_ORIGIN: &str = "null";
 
 /// The largest request a plugin's page may send its API: room for a file a
 /// page uploads whole, and half the largest answer.
@@ -73,16 +89,10 @@ struct TokenEntry {
     last_used: Instant,
 }
 
-struct Listening {
-    port: u16,
-    task: tokio::task::JoinHandle<()>,
-}
-
-/// The node's plugin UI tokens and listeners.
+/// The node's plugin UI tokens.
 #[derive(Default)]
 pub struct PluginUis {
     tokens: Mutex<HashMap<String, TokenEntry>>,
-    listeners: Mutex<HashMap<String, Listening>>,
 }
 
 impl PluginUis {
@@ -117,100 +127,30 @@ impl PluginUis {
         Some(entry.binding.clone())
     }
 
-    /// The port `plugin`'s UI is being served on, if it is.
-    pub fn port(&self, plugin: &str) -> Option<u16> {
-        self.listeners
-            .lock()
-            .get(plugin)
-            .filter(|l| !l.task.is_finished())
-            .map(|l| l.port)
-    }
-
-    /// Serve `plugin`'s UI on `127.0.0.1:port` with the router `app` makes,
-    /// unless it is served there already. A listener on another port, which
-    /// the configured range no longer holds, is closed first.
-    pub fn listen(
-        &self,
-        plugin: &str,
-        port: u16,
-        app: impl FnOnce() -> Router,
-    ) -> std::io::Result<()> {
-        let mut listeners = self.listeners.lock();
-        if let Some(open) = listeners.get(plugin) {
-            if open.port == port && !open.task.is_finished() {
-                return Ok(());
-            }
-            open.task.abort();
-        }
-        listeners.remove(plugin);
-        let std_listener = std::net::TcpListener::bind(("127.0.0.1", port))?;
-        std_listener.set_nonblocking(true)?;
-        let listener = tokio::net::TcpListener::from_std(std_listener)?;
-        let app = app();
-        let name = plugin.to_string();
-        let task = tokio::spawn(async move {
-            if let Err(error) = axum::serve(listener, app).await {
-                tracing::error!(plugin = %name, %error, "plugin UI listener stopped");
-            }
-        });
-        tracing::info!(plugin, port, "plugin UI listener");
-        listeners.insert(plugin.to_string(), Listening { port, task });
-        Ok(())
-    }
-
-    /// Close `plugin`'s listener and forget its tokens: it was removed.
+    /// Forget `plugin`'s tokens: it was removed.
     pub fn stop(&self, plugin: &str) {
-        if let Some(open) = self.listeners.lock().remove(plugin) {
-            open.task.abort();
-        }
         self.tokens.lock().retain(|_, e| e.binding.plugin != plugin);
     }
 }
 
-impl Drop for PluginUis {
-    fn drop(&mut self) {
-        for (_, open) in self.listeners.lock().drain() {
-            open.task.abort();
-        }
-    }
+/// Whether `path` is a plugin page's, under [`PREFIX`].
+pub fn is_page_path(path: &str) -> bool {
+    path.strip_prefix(PREFIX)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
-#[derive(Clone)]
-struct UiState {
-    app: AppState,
-    plugin: Arc<str>,
-    port: u16,
-}
-
-/// The router for `plugin`'s listener on `port`.
-pub fn router(app: AppState, plugin: &str, port: u16) -> Router {
+/// The routes plugin pages are served on, for the node's own router. They
+/// carry their own headers ([`ui_headers`]), not the interface's.
+pub fn routes() -> Router<AppState> {
     Router::new()
-        .route("/t/{token}/", any(serve_entry))
-        .route("/t/{token}/{*path}", any(serve))
-        .fallback(|| async { StatusCode::NOT_FOUND })
+        .route("/plugin-ui/t/{token}/", any(serve_entry))
+        .route("/plugin-ui/t/{token}/{*path}", any(serve))
         .layer(DefaultBodyLimit::max(BODY_MAX))
         .layer(middleware::from_fn(ui_headers))
-        .with_state(UiState {
-            app,
-            plugin: plugin.into(),
-            port,
-        })
-}
-
-/// The `Host` a request names, when it is this listener on loopback.
-fn own_host(headers: &HeaderMap, port: u16) -> Option<String> {
-    let host = headers.get(header::HOST)?.to_str().ok()?;
-    [
-        format!("127.0.0.1:{port}"),
-        format!("localhost:{port}"),
-        format!("[::1]:{port}"),
-    ]
-    .contains(&host.to_ascii_lowercase())
-    .then(|| host.to_string())
 }
 
 async fn serve_entry(
-    state: State<UiState>,
+    state: State<AppState>,
     Path(token): Path<String>,
     method: Method,
     uri: Uri,
@@ -229,43 +169,35 @@ async fn serve_entry(
 }
 
 async fn serve(
-    State(state): State<UiState>,
+    State(state): State<AppState>,
     Path((token, path)): Path<(String, String)>,
     method: Method,
     uri: Uri,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let Some(host) = own_host(&headers, state.port) else {
-        return StatusCode::MISDIRECTED_REQUEST.into_response();
-    };
-    let Some(binding) = state
-        .app
-        .manager
-        .plugin_uis()
-        .lookup(&token)
-        .filter(|b| *b.plugin == *state.plugin)
-    else {
+    let Some(binding) = state.manager.plugin_uis().lookup(&token) else {
         return StatusCode::NOT_FOUND.into_response();
     };
+    // A page's request that is not a plain one is asked about first; the
+    // answer is the CORS headers, which `ui_headers` adds to every answer.
+    if method == Method::OPTIONS {
+        return StatusCode::NO_CONTENT.into_response();
+    }
     if path == "api" || path.starts_with("api/") {
-        return proxy(
-            &state, &binding, &token, method, &uri, &headers, &host, body,
-        )
-        .await;
+        return proxy(&state, &binding, &token, method, &uri, &headers, body).await;
     }
     if !matches!(method, Method::GET | Method::HEAD) {
         return StatusCode::METHOD_NOT_ALLOWED.into_response();
     }
-    static_file(&state, &path, method == Method::HEAD).await
+    static_file(&state, &binding.plugin, &path, method == Method::HEAD).await
 }
 
 /// A file of the active build's `ui/`, or its entry for the bare prefix.
-async fn static_file(state: &UiState, path: &str, head: bool) -> Response {
+async fn static_file(state: &AppState, plugin: &str, path: &str, head: bool) -> Response {
     let build = state
-        .app
         .store()
-        .plugin_get(&state.plugin)
+        .plugin_get(plugin)
         .ok()
         .flatten()
         .filter(|r| r.state != crate::store::plugins::REMOVED)
@@ -283,13 +215,8 @@ async fn static_file(state: &UiState, path: &str, head: bool) -> Response {
             Err(_) => return StatusCode::NOT_FOUND.into_response(),
         },
     };
-    let root = install::build_dir(
-        &Config::state_dir(),
-        &state.plugin,
-        &build.version,
-        &build.digest,
-    )
-    .join("ui");
+    let root =
+        install::build_dir(&Config::state_dir(), plugin, &build.version, &build.digest).join("ui");
     let file = root.join(&relative);
     // A plain file of the tree, and nothing a link leads out of it to.
     let inside = match (
@@ -324,18 +251,17 @@ async fn static_file(state: &UiState, path: &str, head: bool) -> Response {
 /// Forward a request for `api/...` to the plugin as the operator's.
 #[allow(clippy::too_many_arguments)]
 async fn proxy(
-    state: &UiState,
+    state: &AppState,
     binding: &UiBinding,
     token: &str,
     method: Method,
     uri: &Uri,
     headers: &HeaderMap,
-    host: &str,
     body: Bytes,
 ) -> Response {
     if !matches!(method, Method::GET | Method::HEAD) {
         let origin = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok());
-        if origin != Some(format!("http://{host}").as_str()) {
+        if origin != Some(PAGE_ORIGIN) {
             return ApiError::new(
                 StatusCode::FORBIDDEN,
                 "a change to a plugin is taken only from its own pages",
@@ -343,9 +269,9 @@ async fn proxy(
             .into_response();
         }
     }
-    // The path as sent, still percent-encoded, after `/t/<token>`.
+    // The path as sent, still percent-encoded, after `/plugin-ui/t/<token>`.
     let raw = uri.path();
-    let Some(path) = raw.strip_prefix(&format!("/t/{token}")) else {
+    let Some(path) = raw.strip_prefix(&format!("{PREFIX}/t/{token}")) else {
         return StatusCode::NOT_FOUND.into_response();
     };
     let path = match uri.query() {
@@ -362,7 +288,7 @@ async fn proxy(
     let ctx = CallContext::operator(
         format!("/plugins/{}/ui", binding.plugin),
         &binding.channel,
-        &state.app.node_id,
+        &state.node_id,
     );
     let request = UiRequest {
         method,
@@ -371,7 +297,6 @@ async fn proxy(
         body,
     };
     match state
-        .app
         .tools
         .ui_for_operator(&ctx, &binding.plugin, request)
         .await
@@ -404,14 +329,46 @@ async fn ui_headers(request: Request, next: Next) -> Response {
     let mut response = next.run(request).await;
     let headers = response.headers_mut();
     headers.remove(header::SET_COOKIE);
-    headers.insert(header::CACHE_CONTROL, "private, no-store".parse().unwrap());
-    headers.insert("referrer-policy", "no-referrer".parse().unwrap());
-    headers.insert("x-content-type-options", "nosniff".parse().unwrap());
+    headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, no-store"),
+    );
+    headers.insert("referrer-policy", HeaderValue::from_static("no-referrer"));
+    headers.insert(
+        "x-content-type-options",
+        HeaderValue::from_static("nosniff"),
+    );
+    // The page's opaque origin is not the node's: its scripts, styles and
+    // images are cross-origin loads, and its API calls cross-origin requests.
     headers.insert(
         "cross-origin-resource-policy",
-        "same-origin".parse().unwrap(),
+        HeaderValue::from_static("cross-origin"),
     );
-    headers.insert("content-security-policy", PLUGIN_UI_CSP.parse().unwrap());
+    headers.insert(
+        header::ACCESS_CONTROL_ALLOW_ORIGIN,
+        HeaderValue::from_static(PAGE_ORIGIN),
+    );
+    headers.insert(
+        header::ACCESS_CONTROL_ALLOW_METHODS,
+        HeaderValue::from_static("GET, HEAD, POST, PUT, PATCH, DELETE"),
+    );
+    headers.insert(
+        header::ACCESS_CONTROL_ALLOW_HEADERS,
+        HeaderValue::from_static("content-type, accept, if-match, if-none-match"),
+    );
+    headers.insert(
+        header::ACCESS_CONTROL_EXPOSE_HEADERS,
+        HeaderValue::from_static("content-disposition, etag"),
+    );
+    headers.insert(
+        header::ACCESS_CONTROL_MAX_AGE,
+        HeaderValue::from_static("600"),
+    );
+    headers.insert(header::VARY, HeaderValue::from_static("origin"));
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(PLUGIN_UI_CSP),
+    );
     response
 }
 
@@ -449,26 +406,6 @@ mod tests {
     }
 
     #[test]
-    fn only_a_loopback_host_naming_the_port_is_this_listener() {
-        let host = |h: &str| {
-            let mut headers = HeaderMap::new();
-            headers.insert(header::HOST, h.parse().unwrap());
-            own_host(&headers, 7440)
-        };
-        assert_eq!(host("127.0.0.1:7440").as_deref(), Some("127.0.0.1:7440"));
-        assert!(host("localhost:7440").is_some());
-        assert!(host("[::1]:7440").is_some());
-        for other in [
-            "127.0.0.1:7441",
-            "evil.example:7440",
-            "127.0.0.1",
-            "localhost",
-        ] {
-            assert_eq!(host(other), None, "{other}");
-        }
-    }
-
-    #[test]
     fn the_csp_lets_a_page_talk_to_its_own_origin_and_nothing_else() {
         let directives: HashMap<&str, &str> = PLUGIN_UI_CSP
             .split(';')
@@ -482,5 +419,24 @@ mod tests {
         assert_eq!(directives["form-action"], "'self'");
         assert!(!PLUGIN_UI_CSP.contains("unsafe-eval"));
         assert!(!directives["script-src"].contains("unsafe-inline"));
+        // Served on the interface's origin, a page must never have it: the
+        // sandbox makes its origin opaque, and only the interface frames it.
+        assert_eq!(
+            directives["sandbox"],
+            "allow-scripts allow-forms allow-downloads allow-modals"
+        );
+        assert!(!directives["sandbox"].contains("allow-same-origin"));
+        assert!(!directives["sandbox"].contains("allow-top-navigation"));
+        assert!(!directives["sandbox"].contains("allow-popups"));
+        assert_eq!(directives["frame-ancestors"], "'self'");
+    }
+
+    #[test]
+    fn only_the_prefix_is_a_pages_path() {
+        assert!(is_page_path("/plugin-ui"));
+        assert!(is_page_path("/plugin-ui/t/abc/index.html"));
+        assert!(!is_page_path("/plugin-uis"));
+        assert!(!is_page_path("/plugins/hoja"));
+        assert!(!is_page_path("/api/plugin-ui/t/abc/"));
     }
 }

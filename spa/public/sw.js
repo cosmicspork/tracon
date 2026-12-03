@@ -55,6 +55,10 @@ self.addEventListener('fetch', (event) => {
   // wrapping an endless SSE response in a fetch handler breaks it outright.
   if (url.pathname.startsWith('/api/')) return
 
+  // A plugin's page is the plugin's, served fresh under a token that lapses:
+  // never cached, and never mistaken for the interface's shell below.
+  if (url.pathname.startsWith('/plugin-ui/')) return
+
   // Build assets carry a content hash, so a hit is always correct.
   if (url.pathname.startsWith('/assets/')) {
     event.respondWith(
