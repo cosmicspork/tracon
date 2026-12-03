@@ -126,11 +126,20 @@ kind = "podman"                     # Linux; or "kubernetes", for a pod-hosted n
                                     # a Mac's default and the only kind it runs: its sandboxes
                                     # are VMs (see "On a Mac with Apple Containerization").
                                     # "podman" on a Mac is refused
+                                    # Every runtime's table, and [digitalocean], says what a session
+                                    # gets with the same keys: memory and disk as sizes ("512M",
+                                    # "2G", binary units), cpu as a number of CPUs, max_sessions as
+                                    # sessions at once. A key a runtime cannot hold is refused at
+                                    # load, never ignored. The spellings before them (apple limit
+                                    # and cpus, digitalocean limit, [placement] local_limit, and a
+                                    # Kubernetes session's memory_limit and cpu_request) are
+                                    # rewritten at start, comments kept, the original kept as
+                                    # node.toml.pre-limits, and still read for one release
 # [runtime.apple]
 # container = ""                    # Apple's container CLI; empty for /usr/local/bin/container
-# limit = 4                         # most sandboxes at once; unset for no limit of its own
-# cpus = 4                          # each sandbox VM's CPUs and memory ("4G"); unset or empty
-# memory = ""                       # for container's defaults
+# max_sessions = 4                  # most sandboxes at once; unset for no limit of its own
+# cpu = 4                           # each sandbox VM's whole CPUs and memory; unset or empty
+# memory = ""                       # for container's defaults. No disk: a VM's is its image's
 # build_timeout_secs = 1800         # how long one container build of a repository image may take
 # [runtime.podman]                  # every harness, check and preparation runs under tracon-sandbox
                                     # from the harness bundle, over the sandbox protocol, with
@@ -151,6 +160,10 @@ kind = "podman"                     # Linux; or "kubernetes", for a pod-hosted n
                                     # sandbox_images and sandbox_services switches that chose this
                                     # are gone: one set to false is refused at load
 # sandbox_init = false              # start tracon-sandbox under podman's --init, not as PID 1
+# memory = "4G"                     # (under [runtime.podman]) each sandbox's --memory and --cpus;
+# cpu = 2                           # unset for Podman's own. No disk: not every storage driver
+                                    # holds one, so it is refused
+# max_sessions = 4                  # (under [runtime.podman]) sessions at once; one more is full
 # [sandbox]
 # bundle = "/path/to/<version>/amd64" # the harness bundle (scripts/harness-bundle.sh --sandbox)
                                     # holding bin/tracon-sandbox, mounted read-only at /opt/tracon;
@@ -186,10 +199,17 @@ kind = "podman"                     # Linux; or "kubernetes", for a pod-hosted n
                                     # leaves them to the namespace's default service account
 # shm_size = "1Gi"                  # (under [runtime.kubernetes]) memory-backed /dev/shm for browsers;
                                     # counts against the memory limit, so it must fit within it
-# [runtime.kubernetes.resources.session]   # a session's pod; [...resources.command] is a check's
-# cpu_request = "250m"              # or a preparation's (500m, 2Gi, 4Gi), [...resources.probe] a
-# memory_request = "1Gi"            # tool probe's (100m, 128Mi, 512Mi, no /dev/shm).
-# memory_limit = "4Gi"              # Every pod renders its requests and memory limit, so a
+# memory = "4G"                     # (under [runtime.kubernetes]) a session pod's memory limit (its
+# cpu = 0.25                        # request lowered to it when below 1Gi), CPU request, and
+# disk = "20G"                      # ephemeral-storage limit; resources.session's memory_limit or
+                                    # cpu_request set as well is refused
+# max_sessions = 4                  # (under [runtime.kubernetes]) sessions at once on this node's
+                                    # own runtime; the cluster's room counts too
+# [runtime.kubernetes.resources.session]   # a session's pod, past memory and cpu above;
+# memory_request = "1Gi"            # [...resources.command] is a check's or a preparation's
+                                    # (500m, 2Gi, 4Gi), [...resources.probe] a tool probe's (100m,
+                                    # 128Mi, 512Mi, no /dev/shm).
+                                    # Every pod renders its requests and memory limit, so a
 # cpu_limit = "2"                   # LimitRange never fills them in; no CPU limit unless one is
                                     # set (cpu_limit). A limit below its request is refused at load
                                     # Each pod is labelled tracon.dev/kind (session, check, prepare,
@@ -311,9 +331,8 @@ kind = "podman"                     # Linux; or "kubernetes", for a pod-hosted n
 # digitalocean = "off"              # off | overflow (only once every local provider is full) | prefer.
                                     # A node whose own boundary is not verified asks first: a card
                                     # offers DigitalOcean, and nothing moves without it
-# local_limit = 4                   # sessions on this node's own runtime at once; one more is full.
-                                    # On Kubernetes an extra cap: the cluster's room counts too
-                                    # (see "Room and overflow" under "As a Kubernetes pod")
+                                    # Sessions on this node's own runtime at once are its table's
+                                    # max_sessions; one more is full, and overflows or is refused
 # [placement.channel.acme]          # one channel's requirements
 # client = true                     # client work: route must be node-only, and no open resolver
 # forbid_digitalocean = true
@@ -409,7 +428,10 @@ kind = "podman"                     # Linux; or "kubernetes", for a pod-hosted n
                                     # sandbox with why; a slug set here lets sandboxes start without
                                     # the catalog, unpriced. Settings shows the size, its memory and
                                     # price
-# limit = 4                         # sandboxes there at once
+# max_sessions = 4                  # sandboxes there at once
+# memory = "4G"                     # the least memory and the fewest vCPUs the size is chosen for,
+# cpu = 2                           # raised as a [placement] floor raises it. No disk: the catalog
+                                    # does not say one
 # listen = "0.0.0.0:8443"           # where the node takes its sandboxes' TLS connections
 # node_addr = "203.0.113.7:443"     # what they dial as raw TLS: an address, not a name. A load
                                     # balancer's 443 forwarding to listen, or the hub relay listener's

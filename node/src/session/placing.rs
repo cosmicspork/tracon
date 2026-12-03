@@ -55,7 +55,7 @@ pub fn in_play(digitalocean: bool, resolved: &Resolved) -> bool {
 
 /// The node's own runtime as placement sees it: what its verified boundary
 /// gives (a VM of its own per sandbox on a Mac, a container elsewhere),
-/// healthy while the node's checks pass, full at `[placement] local_limit`.
+/// healthy while the node's checks pass, full at the runtime's `max_sessions` (`Config::local_max_sessions`).
 pub fn local_candidate(
     kind: ProviderKind,
     health: Result<(), String>,
@@ -286,7 +286,7 @@ pub fn resolve(cfg: &crate::config::Config, channel: &str, origin: Option<&Path>
     cfg.live().placement.resolve(channel, origin)
 }
 
-/// What counts against `[placement] local_limit`: the live sessions on the
+/// What counts against the runtime's `max_sessions` (`Config::local_max_sessions`): the live sessions on the
 /// node's own runtime, and the ones placed there and still starting. A start
 /// takes minutes between its placement and its harness being up (the
 /// workspace, an image pull), and a burst of starts that only counted live

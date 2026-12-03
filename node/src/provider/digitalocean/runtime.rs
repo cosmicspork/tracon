@@ -961,14 +961,14 @@ impl DoRuntime {
                 health = health.and(Err(format!("its sessions could not be listed: {error}")));
                 crate::provider::Capacity {
                     running: 0,
-                    limit: Some(self.provider.options().settings.limit),
+                    limit: Some(self.provider.options().settings.max_sessions),
                 }
             }
             Err(_) => {
                 health = health.and(Err("it did not answer in time".to_string()));
                 crate::provider::Capacity {
                     running: 0,
-                    limit: Some(self.provider.options().settings.limit),
+                    limit: Some(self.provider.options().settings.max_sessions),
                 }
             }
         };
@@ -1104,8 +1104,11 @@ impl DoRuntime {
     /// `[placement]` `require.memory` floor with the size it resolves to:
     /// what `create` would choose now (`meter::choose`).
     async fn sizing(&self, cfg: &Config) -> Sizing {
-        use super::meter::{choose, floor_mb};
-        let configured = &self.provider.options().settings.size;
+        use super::meter::{choose_for, floor_mb};
+        let settings = &self.provider.options().settings;
+        let configured = &settings.size;
+        let own_floor = crate::config::limits::parse_size(&settings.memory).ok();
+        let vcpus = settings.cpu.map(|cpu| cpu.ceil().max(1.0) as u32);
         let catalog = match self.provider.client() {
             Ok(client) => self.provider.meter().catalog(&client).await,
             Err(error) => Err(error.to_string()),
@@ -1114,7 +1117,14 @@ impl DoRuntime {
             Ok(sizes) => (sizes, None),
             Err(error) => (Vec::new(), Some(error)),
         };
-        let chosen = |floor: Option<u64>| choose(&sizes, configured, floor.map(floor_mb));
+        let chosen = |floor: Option<u64>| {
+            choose_for(
+                &sizes,
+                configured,
+                floor.max(own_floor).map(floor_mb),
+                vcpus,
+            )
+        };
         let placement = &cfg.live().placement;
         let entries = placement
             .channel

@@ -531,6 +531,9 @@ impl KubeSpec {
         if let Some(cpu) = &sizing.cpu_limit {
             limits.insert("cpu".into(), quantity(cpu));
         }
+        if let Some(disk) = &sizing.disk_limit {
+            limits.insert("ephemeral-storage".into(), quantity(disk));
+        }
         ResourceRequirements {
             requests: Some(std::collections::BTreeMap::from([
                 ("cpu".to_string(), quantity(&sizing.cpu_request)),

@@ -881,7 +881,7 @@ session's pod and one check's pod (`resources.session` plus `resources.command`)
 fit on the node pod's machine, or on the roomiest node of the pool (a pool with no node
 has room to wait for, `Fit::awaits_node`): allocatable less the requests of the pods bound there
 that have not ended (`provider::kubernetes::room`), read with cluster-wide read-only
-`get`/`list` on `nodes` and `pods` and kept for 3 s. `[placement] local_limit` still
+`get`/`list` on `nodes` and `pods` and kept for 3 s. `[runtime.kubernetes] max_sessions` still
 caps the count. A node that cannot read them places by count and records why
 (`capacity.unread` in the placement event).
 

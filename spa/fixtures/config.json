@@ -1132,6 +1132,70 @@
       "editable": true,
       "editable_at_node": true,
       "editable_by_peer": true,
+      "exec_path": false,
+      "fs_path": false,
+      "key": "runtime.podman.memory",
+      "path": null,
+      "secret": false,
+      "shape": {
+        "kind": "string",
+        "optional": false
+      }
+    },
+    {
+      "admin": true,
+      "apply": "restart",
+      "editable": true,
+      "editable_at_node": true,
+      "editable_by_peer": true,
+      "exec_path": false,
+      "fs_path": false,
+      "key": "runtime.podman.cpu",
+      "path": null,
+      "secret": false,
+      "shape": {
+        "kind": "float",
+        "optional": true
+      }
+    },
+    {
+      "admin": true,
+      "apply": "restart",
+      "editable": true,
+      "editable_at_node": true,
+      "editable_by_peer": true,
+      "exec_path": false,
+      "fs_path": false,
+      "key": "runtime.podman.disk",
+      "path": null,
+      "secret": false,
+      "shape": {
+        "kind": "string",
+        "optional": false
+      }
+    },
+    {
+      "admin": true,
+      "apply": "live",
+      "editable": true,
+      "editable_at_node": true,
+      "editable_by_peer": true,
+      "exec_path": false,
+      "fs_path": false,
+      "key": "runtime.podman.max_sessions",
+      "path": null,
+      "secret": false,
+      "shape": {
+        "kind": "integer",
+        "optional": true
+      }
+    },
+    {
+      "admin": true,
+      "apply": "restart",
+      "editable": true,
+      "editable_at_node": true,
+      "editable_by_peer": true,
       "exec_path": true,
       "fs_path": false,
       "key": "runtime.apple.container",
@@ -1150,7 +1214,7 @@
       "editable_by_peer": true,
       "exec_path": false,
       "fs_path": false,
-      "key": "runtime.apple.limit",
+      "key": "runtime.apple.max_sessions",
       "path": null,
       "secret": false,
       "shape": {
@@ -1166,11 +1230,11 @@
       "editable_by_peer": true,
       "exec_path": false,
       "fs_path": false,
-      "key": "runtime.apple.cpus",
+      "key": "runtime.apple.cpu",
       "path": null,
       "secret": false,
       "shape": {
-        "kind": "integer",
+        "kind": "float",
         "optional": true
       }
     },
@@ -1183,6 +1247,22 @@
       "exec_path": false,
       "fs_path": false,
       "key": "runtime.apple.memory",
+      "path": null,
+      "secret": false,
+      "shape": {
+        "kind": "string",
+        "optional": false
+      }
+    },
+    {
+      "admin": true,
+      "apply": "restart",
+      "editable": true,
+      "editable_at_node": true,
+      "editable_by_peer": true,
+      "exec_path": false,
+      "fs_path": false,
+      "key": "runtime.apple.disk",
       "path": null,
       "secret": false,
       "shape": {
@@ -1335,6 +1415,70 @@
       "shape": {
         "kind": "integer",
         "optional": false
+      }
+    },
+    {
+      "admin": true,
+      "apply": "restart",
+      "editable": true,
+      "editable_at_node": true,
+      "editable_by_peer": true,
+      "exec_path": false,
+      "fs_path": false,
+      "key": "runtime.kubernetes.memory",
+      "path": null,
+      "secret": false,
+      "shape": {
+        "kind": "string",
+        "optional": false
+      }
+    },
+    {
+      "admin": true,
+      "apply": "restart",
+      "editable": true,
+      "editable_at_node": true,
+      "editable_by_peer": true,
+      "exec_path": false,
+      "fs_path": false,
+      "key": "runtime.kubernetes.cpu",
+      "path": null,
+      "secret": false,
+      "shape": {
+        "kind": "float",
+        "optional": true
+      }
+    },
+    {
+      "admin": true,
+      "apply": "restart",
+      "editable": true,
+      "editable_at_node": true,
+      "editable_by_peer": true,
+      "exec_path": false,
+      "fs_path": false,
+      "key": "runtime.kubernetes.disk",
+      "path": null,
+      "secret": false,
+      "shape": {
+        "kind": "string",
+        "optional": false
+      }
+    },
+    {
+      "admin": true,
+      "apply": "live",
+      "editable": true,
+      "editable_at_node": true,
+      "editable_by_peer": true,
+      "exec_path": false,
+      "fs_path": false,
+      "key": "runtime.kubernetes.max_sessions",
+      "path": null,
+      "secret": false,
+      "shape": {
+        "kind": "integer",
+        "optional": true
       }
     },
     {
@@ -4363,11 +4507,59 @@
       "editable_by_peer": true,
       "exec_path": false,
       "fs_path": false,
-      "key": "digitalocean.limit",
+      "key": "digitalocean.max_sessions",
       "path": null,
       "secret": false,
       "shape": {
         "kind": "integer",
+        "optional": false
+      }
+    },
+    {
+      "admin": true,
+      "apply": "restart",
+      "editable": true,
+      "editable_at_node": true,
+      "editable_by_peer": true,
+      "exec_path": false,
+      "fs_path": false,
+      "key": "digitalocean.memory",
+      "path": null,
+      "secret": false,
+      "shape": {
+        "kind": "string",
+        "optional": false
+      }
+    },
+    {
+      "admin": true,
+      "apply": "restart",
+      "editable": true,
+      "editable_at_node": true,
+      "editable_by_peer": true,
+      "exec_path": false,
+      "fs_path": false,
+      "key": "digitalocean.cpu",
+      "path": null,
+      "secret": false,
+      "shape": {
+        "kind": "float",
+        "optional": true
+      }
+    },
+    {
+      "admin": true,
+      "apply": "restart",
+      "editable": true,
+      "editable_at_node": true,
+      "editable_by_peer": true,
+      "exec_path": false,
+      "fs_path": false,
+      "key": "digitalocean.disk",
+      "path": null,
+      "secret": false,
+      "shape": {
+        "kind": "string",
         "optional": false
       }
     },

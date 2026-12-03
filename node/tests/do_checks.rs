@@ -238,7 +238,7 @@ async fn checks_are_prepared_once_and_forked_per_check() {
         image: image(),
         listen: node.to_string(),
         node_addr: node.to_string(),
-        limit: 8,
+        max_sessions: 8,
         ..Settings::default()
     };
     let client: ClientSource = {

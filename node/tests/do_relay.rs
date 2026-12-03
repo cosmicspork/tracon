@@ -212,7 +212,7 @@ async fn a_digitalocean_sandbox_reaches_the_node_over_the_hubs_url() {
         image: IMAGE.into(),
         listen: listener.local_addr().to_string(),
         relay: true,
-        limit: 2,
+        max_sessions: 2,
         ..Settings::default()
     };
     let client: ClientSource = {

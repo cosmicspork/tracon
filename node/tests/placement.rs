@@ -184,6 +184,14 @@ fn repo(owner: &str) -> String {
 }
 
 async fn node(fake: &FakeDo, client_repo: &str, local_limit: u32) -> Node {
+    node_with(fake, client_repo, |cfg| {
+        cfg.placement.local_limit = Some(local_limit);
+    })
+    .await
+}
+
+/// [`node`], with `adjust` applied to its configuration last.
+async fn node_with(fake: &FakeDo, client_repo: &str, adjust: impl FnOnce(&mut Config)) -> Node {
     let store = Arc::new(Store::open_in_memory().unwrap());
     store.put_node(&node_row(false)).unwrap();
     let mut cfg = Config::default();
@@ -201,7 +209,6 @@ async fn node(fake: &FakeDo, client_repo: &str, local_limit: u32) -> Node {
         },
     );
     cfg.placement.digitalocean = DoMode::Overflow;
-    cfg.placement.local_limit = Some(local_limit);
     cfg.placement.repo.push(RepoPlacement {
         path: client_repo.into(),
         client: true,
@@ -213,9 +220,10 @@ async fn node(fake: &FakeDo, client_repo: &str, local_limit: u32) -> Node {
         image: IMAGE.into(),
         listen: "127.0.0.1:0".into(),
         node_addr: "127.0.0.1:443".into(),
-        limit: 16,
+        max_sessions: 16,
         ..Settings::default()
     };
+    adjust(&mut cfg);
     let cfg = Arc::new(cfg);
 
     let owner = Owner::new("tracon", "n1");
@@ -251,7 +259,10 @@ async fn node(fake: &FakeDo, client_repo: &str, local_limit: u32) -> Node {
     // around the same stand-in.
     runtime::install(do_runtime);
     assert!(runtime::global().is_some());
-    assert!(runtime::enabled(&cfg));
+    assert_eq!(
+        runtime::enabled(&cfg),
+        cfg.placement.digitalocean != DoMode::Off
+    );
 
     let broker: Broker = toml::from_str(BROKER).unwrap();
     let tools = Arc::new(tracon::mcp::Tools {
@@ -558,6 +569,27 @@ async fn placement_asks_overflows_and_keeps_client_work_home() {
         .any(|l| l["capability"] == "dns" && l["value"] == "provider-open"));
 
     burst_at_the_local_limit(&fake, &client_path.to_string_lossy()).await;
+    full_without_digitalocean(&fake, &client_path.to_string_lossy()).await;
+}
+
+/// A runtime's `max_sessions` holds with DigitalOcean off and no
+/// requirement in play, where `[placement] local_limit` was never read:
+/// one session more than it allows is refused, not started (#1282).
+async fn full_without_digitalocean(fake: &FakeDo, client_repo: &str) {
+    let node = node_with(fake, client_repo, |cfg| {
+        cfg.placement.digitalocean = DoMode::Off;
+        cfg.placement.local_limit = None;
+        cfg.runtime.podman.max_sessions = Some(1);
+    })
+    .await;
+    node.store.put_node(&node_row(true)).unwrap();
+    let first = node.start(&repo("placement-max-1")).await;
+    node.event(&first, "session_started", 0).await;
+    let second = node.start(&repo("placement-max-2")).await;
+    let placed = node.event(&second, "placement", 0).await;
+    assert_eq!(placed["decision"], "refuse", "{placed}");
+    let row = node.settled(&second).await;
+    assert_ne!(row.state, "running", "{row:?}");
 }
 
 /// `local_limit` counts sessions placed here and still starting: a burst of

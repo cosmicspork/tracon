@@ -1632,6 +1632,7 @@ fn quiet_load() -> Config {
         Some(migration) => migration.text,
         None => text,
     };
+    let text = super::limits::migrate(&text).map_or(text, |(migrated, _)| migrated);
     Config::from_toml(&text, &path).unwrap_or_default()
 }
 

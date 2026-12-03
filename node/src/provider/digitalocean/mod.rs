@@ -77,7 +77,7 @@ use templates::Templates;
 /// `[digitalocean]`: how this node reaches DigitalOcean's Harness Runtime.
 /// Nothing runs there unless `[placement] digitalocean` is `overflow` or
 /// `prefer` and `credential` is set.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     /// The broker credential holding `DIGITALOCEAN_ACCESS_TOKEN`.
@@ -112,8 +112,19 @@ pub struct Settings {
     /// catalog with at least 2 GiB (`meter::DEFAULT_MIN_MB`). A
     /// `[placement]` `require.memory` floor raises either.
     pub size: String,
-    /// The most sandboxes this node runs there at once.
-    pub limit: u32,
+    /// The most sandboxes this node runs there at once. `limit` before
+    /// #1282 (`config::limits::migrate`).
+    pub max_sessions: u32,
+    /// The least memory (`"4G"`, `config::limits::parse_size`) and the
+    /// fewest vCPUs the size is chosen for; `[placement]` floors raise
+    /// either.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub memory: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cpu: Option<f64>,
+    /// Refused when set: the size catalog says nothing of disk.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub disk: String,
     /// Where the node listens for its sandboxes, `ip:port`. What the public
     /// address forwards to (a load balancer's 443), or the hub relay's
     /// `[mesh.sandbox_relay] target`.
@@ -159,7 +170,10 @@ impl Default for Settings {
             keep_sources: false,
             base_template: "coding-base".into(),
             size: String::new(),
-            limit: 4,
+            max_sessions: 4,
+            memory: String::new(),
+            cpu: None,
+            disk: String::new(),
             listen: String::new(),
             node_addr: String::new(),
             server_name: String::new(),
@@ -412,8 +426,8 @@ pub fn validate(
     if settings.base_template.trim().is_empty() {
         return Err("digitalocean.base_template is empty".into());
     }
-    if settings.limit == 0 {
-        return Err("digitalocean.limit is 0: leave [digitalocean] out, or set [placement] digitalocean = \"off\"".into());
+    if settings.max_sessions == 0 {
+        return Err("digitalocean.max_sessions is 0: leave [digitalocean] out, or set [placement] digitalocean = \"off\"".into());
     }
     if !settings.server_name.is_empty()
         && !settings
@@ -971,10 +985,21 @@ impl SandboxProvider for DoProvider {
         // Decided once, before anything is made: the manifest, the usage
         // row and any fork of it carry this size. One that cannot be
         // chosen refuses the create rather than leave it to the runtime.
-        let floor = spec.resources.memory_bytes.map(meter::floor_mb);
+        // `[digitalocean] memory` and `cpu` raise it, as a placement floor
+        // does.
+        let floor = spec
+            .resources
+            .memory_bytes
+            .max(crate::config::limits::parse_size(&self.options.settings.memory).ok())
+            .map(meter::floor_mb);
+        let vcpus = self
+            .options
+            .settings
+            .cpu
+            .map(|cpu| cpu.ceil().max(1.0) as u32);
         let size = self
             .meter
-            .choose(&client, &self.options.settings.size, floor)
+            .choose(&client, &self.options.settings.size, floor, vcpus)
             .await
             .map_err(|why| failed(format!("no DigitalOcean sandbox was made: {why}")))?;
         let manifest = self.manifest(name, &template, &size.slug)?;
@@ -1374,7 +1399,7 @@ impl SandboxProvider for DoProvider {
             .count() as u32;
         Ok(Capacity {
             running,
-            limit: Some(self.options.settings.limit),
+            limit: Some(self.options.settings.max_sessions),
         })
     }
 }
@@ -1475,7 +1500,7 @@ mod tests {
                 ..settings()
             },
             Settings {
-                limit: 0,
+                max_sessions: 0,
                 ..settings()
             },
             Settings {

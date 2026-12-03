@@ -2190,6 +2190,8 @@ export interface NodeConfig {
   hash: string
   /** The version the running node's live keys came from. */
   running_hash?: string
+  /** Migrations the node made to node.toml at start, each with where the original is kept. */
+  migrations?: { name: string; summary: string; backup: string }[]
   /** node.toml as written, secrets (and keys the node does not read) as `redacted`. */
   document: Record<string, unknown>
   /** node.toml as it loads, every default filled in, redacted the same way. */

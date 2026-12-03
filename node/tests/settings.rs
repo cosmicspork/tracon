@@ -989,6 +989,7 @@ async fn the_config_is_readable_and_carries_no_secrets() {
             "harness",
             "hash",
             "keys",
+            "migrations",
             "node_name",
             "pending_restart",
             "providers",

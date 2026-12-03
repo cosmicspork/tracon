@@ -444,9 +444,13 @@ pub fn load_text(text: &str, path: &Path) -> Result<Config, String> {
 
 /// [`load_text`] under `host`'s rules.
 fn load_text_with(text: &str, path: &Path, host: HostRules) -> Result<Config, String> {
-    match crate::legacy::migrate_config(text) {
-        Some(migration) => Config::from_toml_with(&migration.text, path, host),
-        None => Config::from_toml_with(text, path, host),
+    let text = match crate::legacy::migrate_config(text) {
+        Some(migration) => migration.text,
+        None => text.to_string(),
+    };
+    match super::limits::migrate(&text) {
+        Some((migrated, _)) => Config::from_toml_with(&migrated, path, host),
+        None => Config::from_toml_with(&text, path, host),
     }
 }
 
