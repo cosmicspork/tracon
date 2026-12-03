@@ -65,20 +65,14 @@ pub fn router(state: AppState) -> Router {
         .preview_origin()
         .expect("validated preview origin");
     // The origins this interface is allowed to frame: the node's own
-    // document preview listener, which is sandboxed untrusted HTML, and the
-    // plugin UI listeners (`plugin_ui`), each a sandboxed origin of its own.
-    let plugin_ui_origins = state
-        .cfg
-        .plugins
-        .ui_ports()
-        .map(|port| format!("http://127.0.0.1:{port}"))
-        .collect::<Vec<_>>()
-        .join(" ");
+    // document preview listener, which is sandboxed untrusted HTML, and its
+    // own origin, where plugin pages are served (`plugin_ui`), each under a
+    // CSP sandbox that makes its origin opaque.
     let security_headers = OperatorSecurityHeaders {
         csp: format!(
             "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
              img-src 'self' data: https:; connect-src 'self'; \
-             frame-src {preview_origin} {plugin_ui_origins}; \
+             frame-src 'self' {preview_origin}; \
              object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
         )
         .parse()
@@ -620,6 +614,10 @@ pub fn router(state: AppState) -> Router {
             security_headers,
             security_headers_middleware,
         ))
+        // Plugin pages, after the interface's headers: they carry their own
+        // policy, which sandboxes them, and the interface's would forbid
+        // framing them at all.
+        .merge(plugin_ui::routes())
         .layer(TraceLayer::new_for_http())
         .with_state(state)
 }

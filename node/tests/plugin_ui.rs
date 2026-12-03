@@ -1,27 +1,31 @@
 //! Plugin UIs (`tracon::http::plugin_ui`): the operator API mints a token
-//! for one plugin and channel and starts the plugin's own loopback listener;
-//! that listener serves the build's `ui/` under the token with a CSP that
-//! lets the page talk only to its own origin, and forwards `api/...` to the
+//! for one plugin and channel and starts the plugin; the node's own router
+//! serves the build's `ui/` under `/plugin-ui/t/<token>/` with a CSP that
+//! sandboxes the page into an opaque origin, and forwards `api/...` to the
 //! plugin (here the fake, `support/fake_plugin.rs`) as the operator's
 //! request with a signed caller context, under policy and audit. A plugin
-//! without `[ui]` gets no listener.
+//! without `[ui]` gets no page.
 
 #[path = "support/mod.rs"]
 mod support;
 use support::http::{call, call_local};
 use support::plugin::Verifier;
 
-use std::path::PathBuf;
+use std::{net::SocketAddr, path::PathBuf};
 
 use axum::body::Body;
+use axum::extract::ConnectInfo;
 use axum::http::{Request, StatusCode};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tower::ServiceExt;
 
 use tracon::{
-    config::{Config, PluginEntry, Plugins},
-    http::plugin_ui::{self, UiBinding, PLUGIN_UI_CSP},
+    config::{Config, PluginEntry},
+    http::{
+        auth,
+        plugin_ui::{self, UiBinding, PLUGIN_UI_CSP},
+    },
     plugin::install,
 };
 
@@ -38,19 +42,9 @@ fn manifest(name: &str, ui: bool, credentials: &str) -> String {
     text
 }
 
-/// A port nothing listens on now, for a range of one.
-fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
-}
-
 struct Node {
     h: support::harness::Harness,
     state: PathBuf,
-    port: u16,
 }
 
 /// A node with the fake installed as `name` (with a UI when `ui`), the
@@ -68,14 +62,8 @@ async fn node_declaring(
     entries: Vec<PluginEntry>,
     credentials: &str,
 ) -> Node {
-    let port = free_port();
     let h = support::harness::harness_with(Config {
         plugin: entries,
-        plugins: Plugins {
-            ui_port_first: port,
-            ui_port_last: port,
-            ..Plugins::default()
-        },
         ..Default::default()
     })
     .await;
@@ -94,7 +82,7 @@ async fn node_declaring(
     let data = install::data_dir(&state, name).join(channel);
     std::fs::create_dir_all(&data).unwrap();
     std::fs::write(data.join("tools"), "").unwrap();
-    Node { h, state, port }
+    Node { h, state }
 }
 
 struct Answer {
@@ -122,26 +110,32 @@ impl Node {
         (status.as_u16(), body)
     }
 
-    /// A request to `name`'s listener router, as a page on it sends one.
+    /// A request to the node's router, guard and all, from another machine,
+    /// as a page framed from there sends one: from its opaque origin, with
+    /// no cookie.
     async fn page(
         &self,
-        name: &str,
+        _name: &str,
         method: &str,
         uri: &str,
         headers: &[(&str, &str)],
         body: Option<&str>,
     ) -> Answer {
-        let app = plugin_ui::router(self.h.state.clone(), name, self.port);
+        let app = tracon::http::router(self.h.state.clone()).layer(
+            axum::middleware::from_fn_with_state(self.h.state.clone(), auth::guard),
+        );
         let mut b = Request::builder()
             .method(method)
             .uri(uri)
-            .header("host", format!("127.0.0.1:{}", self.port));
+            .header("host", "node.example:7420");
         for (k, v) in headers {
             b = b.header(*k, *v);
         }
-        let req = b
+        let mut req = b
             .body(body.map_or_else(Body::empty, |b| Body::from(b.to_string())))
             .unwrap();
+        req.extensions_mut()
+            .insert(ConnectInfo(SocketAddr::from(([203, 0, 113, 9], 5000))));
         let res = app.oneshot(req).await.unwrap();
         let status = res.status();
         let headers = res.headers().clone();
@@ -215,7 +209,13 @@ async fn a_query_on_the_entry_still_serves_it() {
         "app.js?tracon_theme=dark",
     ] {
         let a = n
-            .page("pennant", "GET", &format!("/t/{token}/{path}"), &[], None)
+            .page(
+                "pennant",
+                "GET",
+                &format!("/plugin-ui/t/{token}/{path}"),
+                &[],
+                None,
+            )
             .await;
         assert_eq!(a.status, 200, "{path}");
         let want = if path.starts_with("app.js") {
@@ -229,62 +229,126 @@ async fn a_query_on_the_entry_still_serves_it() {
 }
 
 #[tokio::test]
-async fn a_token_opens_its_plugins_page_on_its_own_origin_with_the_csp() {
+async fn a_token_opens_its_plugins_page_on_the_nodes_origin_sandboxed() {
     let n = node("pageant", true, "pages", vec![]).await;
 
-    // Off the node's machine, there is nothing to open: the listener is
-    // loopback only.
-    let (status, body) = call(
+    // From another machine as from this one: a path on the node's origin,
+    // and the plugin started for the channel by the time it is answered.
+    let (status, opened) = call(
         &n.h.operator,
         "POST",
         "/api/plugins/pageant/ui",
         Some(json!({ "channel": "pages" })),
     )
     .await;
-    assert_eq!(status.as_u16(), 409, "{body}");
-
-    let (status, opened) = n.open("pageant", "pages").await;
-    assert_eq!(status, 200, "{opened}");
-    let origin = format!("http://127.0.0.1:{}", n.port);
-    assert_eq!(opened["origin"], origin.as_str());
+    assert_eq!(status.as_u16(), 200, "{opened}");
     assert_eq!(opened["title"], "Pageant");
     assert_eq!(opened["channel"], "pages");
+    assert!(opened.get("origin").is_none(), "{opened}");
     let url = opened["url"].as_str().unwrap();
-    assert!(url.starts_with(&format!("{origin}/t/")), "{url}");
+    assert!(url.starts_with("/plugin-ui/t/"), "{url}");
     assert!(url.ends_with("/index.html"), "{url}");
     let token = token_of(url);
-    assert_eq!(n.h.manager.plugin_uis().port("pageant"), Some(n.port));
-
-    // The listener is up on that port: the entry, over a real connection.
-    let client = reqwest::Client::builder().no_proxy().build().unwrap();
-    let res = client.get(url).send().await.unwrap();
-    assert_eq!(res.status(), 200);
-    assert_eq!(
-        res.headers()["content-security-policy"].to_str().unwrap(),
-        PLUGIN_UI_CSP
+    assert!(
+        n.h.manager
+            .plugins()
+            .status()
+            .iter()
+            .any(|i| i.plugin == "pageant" && i.channel == "pages"),
+        "{:?}",
+        n.h.manager.plugins().status()
     );
-    assert_eq!(res.text().await.unwrap(), INDEX);
 
-    // Its files, under the token, with the CSP and no caching.
+    // Its files, under the token, sandboxed, readable by the page's opaque
+    // origin, and not cached.
     for (path, want, media) in [
         ("", INDEX, "text/html"),
         ("index.html", INDEX, "text/html"),
         ("app.js", APP_JS, "javascript"),
     ] {
         let a = n
-            .page("pageant", "GET", &format!("/t/{token}/{path}"), &[], None)
+            .page(
+                "pageant",
+                "GET",
+                &format!("/plugin-ui/t/{token}/{path}"),
+                &[("origin", "null"), ("sec-fetch-mode", "cors")],
+                None,
+            )
             .await;
         assert_eq!(a.status, 200, "{path}");
         assert_eq!(String::from_utf8_lossy(&a.body), want);
         let content_type = a.headers["content-type"].to_str().unwrap();
         assert!(content_type.contains(media), "{path}: {content_type}");
-        assert_eq!(a.headers["content-security-policy"], PLUGIN_UI_CSP);
+        // The page's own policy, and not the interface's beside it.
+        let csp: Vec<_> = a
+            .headers
+            .get_all("content-security-policy")
+            .iter()
+            .collect();
+        assert_eq!(csp, [PLUGIN_UI_CSP], "{path}");
+        assert!(PLUGIN_UI_CSP.contains("sandbox allow-scripts"));
+        assert!(!PLUGIN_UI_CSP.contains("allow-same-origin"));
+        assert_eq!(a.headers["access-control-allow-origin"], "null");
+        assert_eq!(a.headers["cross-origin-resource-policy"], "cross-origin");
         assert_eq!(a.headers["cache-control"], "private, no-store");
         assert_eq!(a.headers["referrer-policy"], "no-referrer");
+        assert_eq!(a.headers["x-content-type-options"], "nosniff");
     }
 
-    // Nothing outside ui/, nothing without the token, nothing under a token
-    // for another plugin, and nothing for a Host that is not this listener.
+    // A change the page sends is asked about first, and the answer lets it.
+    let a = n
+        .page(
+            "pageant",
+            "OPTIONS",
+            &format!("/plugin-ui/t/{token}/api/things"),
+            &[
+                ("origin", "null"),
+                ("access-control-request-method", "POST"),
+                ("access-control-request-headers", "content-type"),
+            ],
+            None,
+        )
+        .await;
+    assert_eq!(a.status, StatusCode::NO_CONTENT);
+    assert_eq!(a.headers["access-control-allow-origin"], "null");
+    assert!(a.headers["access-control-allow-methods"]
+        .to_str()
+        .unwrap()
+        .contains("POST"));
+    assert!(a.headers["access-control-allow-headers"]
+        .to_str()
+        .unwrap()
+        .contains("content-type"));
+
+    // Opening the page itself is the operator's: a browser elsewhere with
+    // no sign-in gets nothing, though it holds the token.
+    let a = n
+        .page(
+            "pageant",
+            "GET",
+            &format!("/plugin-ui/t/{token}/index.html"),
+            &[("sec-fetch-mode", "navigate")],
+            None,
+        )
+        .await;
+    assert!(a.status.is_client_error(), "{}", a.status);
+    assert_ne!(String::from_utf8_lossy(&a.body), INDEX);
+
+    // The token opens nothing else on the node: the operator API refuses
+    // the page's opaque origin.
+    let a = n
+        .page(
+            "pageant",
+            "GET",
+            "/api/plugins",
+            &[("origin", "null"), ("sec-fetch-mode", "cors")],
+            None,
+        )
+        .await;
+    assert_eq!(a.status, StatusCode::FORBIDDEN);
+
+    // Nothing outside ui/, nothing without the token, and nothing under an
+    // unknown one.
     for path in [
         "missing.js",
         "../tracon-plugin.toml",
@@ -292,16 +356,24 @@ async fn a_token_opens_its_plugins_page_on_its_own_origin_with_the_csp() {
         "..%2fbin/pageant",
     ] {
         let a = n
-            .page("pageant", "GET", &format!("/t/{token}/{path}"), &[], None)
+            .page(
+                "pageant",
+                "GET",
+                &format!("/plugin-ui/t/{token}/{path}"),
+                &[],
+                None,
+            )
             .await;
         assert_eq!(a.status, 404, "{path}");
     }
-    let a = n.page("pageant", "GET", "/index.html", &[], None).await;
-    assert_eq!(a.status, 404);
-    let a = n
-        .page("pageant", "GET", "/t/not-a-token/index.html", &[], None)
-        .await;
-    assert_eq!(a.status, 404);
+    for path in [
+        "/plugin-ui/index.html",
+        "/plugin-ui/t/not-a-token/index.html",
+    ] {
+        let a = n.page("pageant", "GET", path, &[], None).await;
+        assert_eq!(a.status, 404, "{path}");
+    }
+    // A token for another plugin opens that plugin's files, not this one's.
     let (other, _) = n.h.manager.plugin_uis().mint(UiBinding {
         plugin: "someone-else".into(),
         channel: "pages".into(),
@@ -310,35 +382,21 @@ async fn a_token_opens_its_plugins_page_on_its_own_origin_with_the_csp() {
         .page(
             "pageant",
             "GET",
-            &format!("/t/{other}/index.html"),
+            &format!("/plugin-ui/t/{other}/index.html"),
             &[],
             None,
         )
         .await;
     assert_eq!(a.status, 404);
-    let app = plugin_ui::router(n.h.state.clone(), "pageant", n.port);
-    let res = app
-        .oneshot(
-            Request::builder()
-                .uri(format!("/t/{token}/index.html"))
-                .header("host", format!("rebound.example:{}", n.port))
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(res.status(), StatusCode::MISDIRECTED_REQUEST);
 
-    // Opening it again keeps the same port, so the same origin.
+    // Opened again, a new token.
     let (status, again) = n.open("pageant", "pages").await;
     assert_eq!(status, 200, "{again}");
-    assert_eq!(again["origin"], origin.as_str());
     assert_ne!(token_of(again["url"].as_str().unwrap()), token);
 
-    // Removed, its listener closes and its tokens are forgotten.
+    // Removed, its tokens are forgotten.
     let (status, body) = call_local(&n.h.operator, "DELETE", "/api/plugins/pageant", None).await;
     assert_eq!(status.as_u16(), 200, "{body}");
-    assert_eq!(n.h.manager.plugin_uis().port("pageant"), None);
     assert_eq!(n.h.manager.plugin_uis().lookup(&token), None);
     n.shutdown().await;
 }
@@ -349,7 +407,7 @@ async fn a_page_request_may_carry_a_body_up_to_the_limit_and_no_more() {
     let (status, opened) = n.open("largo", "largo-ch").await;
     assert_eq!(status, 200, "{opened}");
     let token = token_of(opened["url"].as_str().unwrap());
-    let origin = format!("http://127.0.0.1:{}", n.port);
+    let origin = "null".to_string();
     let send = |len: usize| {
         let body = "a".repeat(len);
         let (n, token, origin) = (&n, &token, &origin);
@@ -357,7 +415,7 @@ async fn a_page_request_may_carry_a_body_up_to_the_limit_and_no_more() {
             n.page(
                 "largo",
                 "PUT",
-                &format!("/t/{token}/api/files/big.bin"),
+                &format!("/plugin-ui/t/{token}/api/files/big.bin"),
                 &[
                     ("origin", origin.as_str()),
                     ("content-type", "application/octet-stream"),
@@ -388,7 +446,7 @@ async fn api_requests_reach_the_plugin_as_the_operators_signed_and_logged() {
     let (status, opened) = n.open("parlour", "parlour-ch").await;
     assert_eq!(status, 200, "{opened}");
     let token = token_of(opened["url"].as_str().unwrap());
-    let origin = format!("http://127.0.0.1:{}", n.port);
+    let origin = "null".to_string();
 
     // A change from the page, with its own origin.
     let body = r#"{"title":"Ship it"}"#;
@@ -396,7 +454,7 @@ async fn api_requests_reach_the_plugin_as_the_operators_signed_and_logged() {
         .page(
             "parlour",
             "POST",
-            &format!("/t/{token}/api/things?limit=5&q=a%20b"),
+            &format!("/plugin-ui/t/{token}/api/things?limit=5&q=a%20b"),
             &[
                 ("origin", origin.as_str()),
                 ("content-type", "application/json"),
@@ -478,7 +536,7 @@ async fn api_requests_reach_the_plugin_as_the_operators_signed_and_logged() {
         .page(
             "parlour",
             "GET",
-            &format!("/t/{token}/api/things"),
+            &format!("/plugin-ui/t/{token}/api/things"),
             &[],
             None,
         )
@@ -487,7 +545,13 @@ async fn api_requests_reach_the_plugin_as_the_operators_signed_and_logged() {
     assert_eq!(a.json()["context"]["tool"], "tracon/ui");
     // The plugin's own failure is its answer.
     let a = n
-        .page("parlour", "GET", &format!("/t/{token}/api/fail"), &[], None)
+        .page(
+            "parlour",
+            "GET",
+            &format!("/plugin-ui/t/{token}/api/fail"),
+            &[],
+            None,
+        )
         .await;
     assert_eq!(a.status, 500);
 
@@ -497,13 +561,13 @@ async fn api_requests_reach_the_plugin_as_the_operators_signed_and_logged() {
     for headers in [
         vec![],
         vec![("origin", "http://127.0.0.1:7420")],
-        vec![("origin", "null")],
+        vec![("origin", "http://127.0.0.1:7440")],
     ] {
         let a = n
             .page(
                 "parlour",
                 "DELETE",
-                &format!("/t/{token}/api/things/1"),
+                &format!("/plugin-ui/t/{token}/api/things/1"),
                 &headers,
                 None,
             )
@@ -567,7 +631,7 @@ select = "profile"
     let (status, opened) = n.open("pantry", "pantry-ch").await;
     assert_eq!(status, 200, "{opened}");
     let token = token_of(opened["url"].as_str().unwrap());
-    let origin = format!("http://127.0.0.1:{}", n.port);
+    let origin = "null".to_string();
     let lent = |a: &Answer| -> Vec<String> {
         assert_eq!(a.status, 200, "{}", String::from_utf8_lossy(&a.body));
         a.json()["context"]["credentials"]
@@ -583,7 +647,7 @@ select = "profile"
         .page(
             "pantry",
             "GET",
-            &format!("/t/{token}/api/rows?profile=tst&limit=5"),
+            &format!("/plugin-ui/t/{token}/api/rows?profile=tst&limit=5"),
             &[],
             None,
         )
@@ -599,7 +663,7 @@ select = "profile"
         .page(
             "pantry",
             "POST",
-            &format!("/t/{token}/api/rows?profile=prd"),
+            &format!("/plugin-ui/t/{token}/api/rows?profile=prd"),
             &[
                 ("origin", origin.as_str()),
                 ("content-type", "application/json"),
@@ -612,7 +676,13 @@ select = "profile"
     // Absent: the bare binding only.
     for uri in ["api/rows", "api/rows?limit=5", "api/rows?profile="] {
         let a = n
-            .page("pantry", "GET", &format!("/t/{token}/{uri}"), &[], None)
+            .page(
+                "pantry",
+                "GET",
+                &format!("/plugin-ui/t/{token}/{uri}"),
+                &[],
+                None,
+            )
             .await;
         assert_eq!(lent(&a), ["pantry-read"], "{uri}");
     }
@@ -624,7 +694,7 @@ select = "profile"
         .page(
             "pantry",
             "GET",
-            &format!("/t/{token}/api/rows?profile=nope"),
+            &format!("/plugin-ui/t/{token}/api/rows?profile=nope"),
             &[],
             None,
         )
@@ -640,7 +710,7 @@ select = "profile"
         .page(
             "pantry",
             "GET",
-            &format!("/t/{token}/api/rows?profile=tst&profile=prd"),
+            &format!("/plugin-ui/t/{token}/api/rows?profile=tst&profile=prd"),
             &[],
             None,
         )
@@ -682,7 +752,7 @@ async fn an_entry_denying_the_ui_refuses_its_requests_before_the_plugin() {
         .page(
             "pavilion",
             "GET",
-            &format!("/t/{token}/index.html"),
+            &format!("/plugin-ui/t/{token}/index.html"),
             &[],
             None,
         )
@@ -692,7 +762,7 @@ async fn an_entry_denying_the_ui_refuses_its_requests_before_the_plugin() {
         .page(
             "pavilion",
             "GET",
-            &format!("/t/{token}/api/things"),
+            &format!("/plugin-ui/t/{token}/api/things"),
             &[],
             None,
         )
@@ -714,7 +784,7 @@ async fn an_entry_denying_the_ui_refuses_its_requests_before_the_plugin() {
 }
 
 #[tokio::test]
-async fn a_plugin_without_a_ui_gets_no_listener() {
+async fn a_plugin_without_a_ui_gets_no_page() {
     let n = node("plainsong", false, "plain-ch", vec![]).await;
     let (status, body) = n.open("plainsong", "plain-ch").await;
     assert_eq!(status, 409, "{body}");
@@ -725,13 +795,9 @@ async fn a_plugin_without_a_ui_gets_no_listener() {
             .contains("has no UI"),
         "{body}"
     );
-    assert_eq!(n.h.manager.plugin_uis().port("plainsong"), None);
     // Nor does one that is not installed.
     let (status, body) = n.open("nobody", "plain-ch").await;
     assert_eq!(status, 404, "{body}");
-    assert_eq!(n.h.manager.plugin_uis().port("nobody"), None);
-    // Its port was never given out: nothing listens there.
-    assert!(std::net::TcpListener::bind(("127.0.0.1", n.port)).is_ok());
     n.shutdown().await;
 }
 
@@ -752,7 +818,6 @@ async fn a_page_on_a_channel_the_entry_does_not_list_is_refused_and_starts_nothi
     assert_eq!(status, 403, "{body}");
     let message = body["error"]["message"].as_str().unwrap();
     assert!(message.contains("[[plugin]] channels"), "{message}");
-    assert_eq!(n.h.manager.plugin_uis().port("portico"), None);
     assert!(n.h.manager.plugins().status().is_empty());
     n.shutdown().await;
 }

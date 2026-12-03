@@ -2719,8 +2719,8 @@ export type PluginOffered =
 /** A plugin's UI opened for one channel (`POST /api/plugins/{name}/ui`): the
     frame's address on the plugin's own loopback origin, with its capability token. */
 export interface PluginUiOpen {
+  /** A path on the node's origin (`/plugin-ui/t/<token>/...`). */
   url: string
-  origin: string
   title: string
   channel: string
   expires_ms: number

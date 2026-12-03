@@ -544,8 +544,6 @@ kind = "podman"                     # Linux; or "kubernetes", for a pod-hosted n
 # [plugins]
 # owners = ["cosmicspork"]          # GitHub owners whose releases `tracon plugin add` may install;
                                     # changed at the node only. A local archive is not held to it
-# ui_port_first = 7440              # loopback ports plugin pages are served on, one per plugin with
-# ui_port_last = 7459               # a UI, kept for it once given; needs a restart
 
 # [[plugin]]                        # your settings for an installed plugin, by name; may come before
                                     # the install

@@ -18,13 +18,14 @@ pub fn interface_build() -> Option<String> {
     Assets::get("build-id").map(|file| String::from_utf8_lossy(&file.data).trim().to_string())
 }
 
-/// The prefixes only machines ask for: the operator API and the tools door
-/// (`/mcp/external/{channel}`). No interface route lives under them, so a
-/// path there that no route matched is a client asking for something this
-/// node does not have, not a deep link for the interface's router.
-const API_PREFIXES: &[&str] = &["/api", "/mcp"];
+/// The prefixes only machines ask for: the operator API, the tools door
+/// (`/mcp/external/{channel}`) and plugin pages (`plugin_ui`). No interface
+/// route lives under them, so a path there that no route matched is a client
+/// asking for something this node does not have, not a deep link for the
+/// interface's router, and opening one needs the operator's sign-in.
+const API_PREFIXES: &[&str] = &["/api", "/mcp", super::plugin_ui::PREFIX];
 
-/// Whether `path` is `/api`, `/mcp`, or under one of them.
+/// Whether `path` is `/api`, `/mcp`, `/plugin-ui`, or under one of them.
 pub(crate) fn api_only(path: &str) -> bool {
     API_PREFIXES.iter().any(|prefix| {
         path.strip_prefix(prefix)

@@ -610,15 +610,19 @@ async fn the_browser_side_defences_back_the_middleware() {
     assert!(csp.contains("frame-ancestors 'none'"), "{csp}");
     assert!(csp.contains("object-src 'none'"), "{csp}");
     assert!(csp.contains("base-uri 'none'"), "{csp}");
-    // The only thing the operator page may frame is the preview listener,
-    // which is where the sandboxed viewer lives.
-    assert!(csp.contains("frame-src http://127.0.0.1:7422"), "{csp}");
+    // The operator page may frame the preview listener, where the sandboxed
+    // viewer lives, and its own origin, where plugin pages are served under
+    // a CSP sandbox of their own.
+    assert!(
+        csp.contains("frame-src 'self' http://127.0.0.1:7422;"),
+        "{csp}"
+    );
     assert_eq!(res.headers()["x-content-type-options"], "nosniff");
     assert_eq!(res.headers()["referrer-policy"], "no-referrer");
 
-    // That sandboxed viewer is the one context that legitimately has an
-    // opaque origin, and its own CSP leaves it nothing to make a request
-    // with — so no route needs an `Origin: null` exception.
+    // That sandboxed viewer has an opaque origin, and its own CSP leaves it
+    // nothing to make a request with. A plugin page is the other opaque
+    // context; only its own path takes `Origin: null` (tests/plugin_ui.rs).
     let preview = tracon::http::preview::PREVIEW_CSP;
     assert!(preview.contains("connect-src 'none'"), "{preview}");
     assert!(preview.contains("form-action 'none'"), "{preview}");

@@ -86,35 +86,29 @@ type FrameLike = Pick<HTMLIFrameElement, 'addEventListener' | 'removeEventListen
   readonly contentWindow: Pick<Window, 'postMessage'> | null
 }
 
+/** The origin a plugin page has: opaque, which a browser names `null`. */
+export const PAGE_ORIGIN = 'null'
+
 /**
- * Posts the chrome to `frame`, to the origin of `url` (never `*`): on the
- * frame's load, when the mark changes side, and when the viewport crosses the
- * phone breakpoint. `ready(true)` when the frame's own window, from that
- * origin, answers `tracon/chrome-ready`; `ready(false)` on each load, so a new
- * page in the frame keeps the strip until it answers too. Returns a function
- * that stops it.
+ * Posts the chrome to `frame`: on the frame's load, when the mark changes
+ * side, and when the viewport crosses the phone breakpoint. The page's origin
+ * is opaque, which no target origin names, so the message goes to `*`; it says
+ * only where the mark is. `ready(true)` when the frame's own window, from an
+ * opaque origin, answers `tracon/chrome-ready`; `ready(false)` on each load,
+ * so a new page in the frame keeps the strip until it answers too. Returns a
+ * function that stops it.
  */
-export function bridgeFrameChrome(
-  frame: FrameLike,
-  url: string,
-  ready: (answered: boolean) => void,
-  env: ChromeEnv,
-): () => void {
-  const origin = new URL(url).origin
+export function bridgeFrameChrome(frame: FrameLike, ready: (answered: boolean) => void, env: ChromeEnv): () => void {
   const post = () => {
     const message = chromeMessage(env.phone?.matches ?? false, env.side(), env.safeBottom())
-    try {
-      frame.contentWindow?.postMessage(message, origin)
-    } catch {
-      /* an origin postMessage refuses (an opaque one): nothing to tell */
-    }
+    frame.contentWindow?.postMessage(message, '*')
   }
   const onLoad = () => {
     ready(false)
     post()
   }
   const onMessage = (event: MessageEvent) => {
-    if (!frame.contentWindow || event.source !== frame.contentWindow || event.origin !== origin) return
+    if (!frame.contentWindow || event.source !== frame.contentWindow || event.origin !== PAGE_ORIGIN) return
     const data = event.data as { type?: unknown } | null
     if (data && typeof data === 'object' && data.type === CHROME_READY) ready(true)
   }
