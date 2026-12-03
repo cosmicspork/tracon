@@ -358,6 +358,13 @@ test('each 0.29.0 kind reads as a sentence, not its name', () => {
       'fetched https://a.test/x · → https://a.test/y · 200 · sha256 01234567 · the operator allowed it',
     ],
     ['web_fetched', { url: 'https://a.test/x', error: 'more than 5 redirects' }, 'fetch failed · https://a.test/x · more than 5 redirects'],
+    ['web_searched', { provider: 'kagi', query: 'serde', status: 'ok', results: 2, usd: 0.025 }, 'searched Kagi for “serde” · 2 results · $0.025'],
+    ['web_searched', { provider: 'duckduckgo', query: 'serde', status: 'ok', results: 1, usd: 0 }, 'searched DuckDuckGo for “serde” · 1 result'],
+    [
+      'web_searched',
+      { provider: 'kagi', query: 'serde', status: 'rate_limited', error: 'Kagi is rate limiting or challenging the node; try again later' },
+      'search failed · “serde” · Kagi is rate limiting or challenging the node; try again later',
+    ],
     ['placement', { decision: 'place', provider: 'digitalocean' }, "runs on DigitalOcean · this node's own runtime is full or DigitalOcean is preferred"],
     ['placement', { decision: 'place', provider: 'digitalocean', approval_id: 'a1' }, 'runs on DigitalOcean · the operator allowed it'],
     ['placement', { decision: 'place', provider: 'podman' }, 'runs on this node (podman)'],

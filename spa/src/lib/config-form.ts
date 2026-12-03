@@ -183,7 +183,13 @@ const KEY_HELP: Record<string, string> = {
     'Warn on the review, its card and its notification when a review pushes straight to its base with no pull or merge request. A repository entry or the channel’s publish binding may say otherwise.',
   'repo.warn_direct': 'Whether a review that pushes straight to this repository’s base is warned of, in place of [publish] warn_direct.',
   'spend.infra_usd_per_day':
-    'The most DigitalOcean sandbox time may cost per local day. At the limit, new sessions stay off DigitalOcean until the day turns; running ones are not stopped. Empty or 0: no limit.',
+    'The most infrastructure may cost per local day: DigitalOcean sandbox time and web searches. At the limit, new sessions stay off DigitalOcean and no search is sent until the day turns; running sandboxes are not stopped. Empty or 0: no limit.',
+  'search.provider':
+    'The one provider web_search searches with: kagi or duckduckgo. Empty: no search is offered. A provider that fails fails the search; no other is tried.',
+  'search.credential': 'The broker credential holding the provider’s TOKEN. Kagi needs one; DuckDuckGo none.',
+  'search.endpoint': 'The provider’s URL, for a proxy or a stand-in. Empty: the provider’s own.',
+  'search.usd_per_search':
+    'What one search costs, counted toward the daily infrastructure limit. Required for Kagi (your API price); 0 for DuckDuckGo.',
   'providers.*.price.input_per_mtok': 'Model price: what input tokens cost. Inference only; sandbox time is priced from DigitalOcean.',
   'providers.*.price.output_per_mtok': 'Model price: what output tokens cost. Inference only; sandbox time is priced from DigitalOcean.',
 }

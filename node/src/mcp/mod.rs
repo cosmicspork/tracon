@@ -27,6 +27,7 @@ pub mod plugin_host;
 pub mod provider_cli;
 pub mod review;
 pub mod schema;
+pub mod search;
 pub mod services;
 pub mod setup;
 pub mod show;
@@ -585,6 +586,7 @@ impl Tools {
         operator::QUESTION_STATUS,
         operator::NOTIFY,
         fetch::WEB_FETCH,
+        search::WEB_SEARCH,
         work::WORK_READY,
         work::WORK_DISCOVER,
         work::WORK_LIST,
@@ -643,8 +645,9 @@ impl Tools {
         services::STATUS,
         show::SHOW,
         // Reading a page the change refers to, under the channel's fetch
-        // allow list like any session's.
+        // allow list like any session's, and finding one.
         fetch::WEB_FETCH,
+        search::WEB_SEARCH,
         // Bytes a reviewer would otherwise rebuild, such as "before"
         // screenshots of the default branch, found again only for unchanged
         // inputs.
@@ -758,6 +761,9 @@ impl Tools {
             // Fetching a page is decided URL by URL against the channel's
             // fetch allow list, and asked otherwise (`fetch`).
             out.extend(fetch::definitions());
+            // Searching asks the one provider the operator configured and
+            // reads no page; with none configured it is not offered.
+            out.extend(search::definitions(&self.cfg.live().search));
             // Showing work reaches the operator and nothing else: it is read
             // from the node's own snapshot and never leaves tracon.
             out.extend(show::definitions());
@@ -2419,6 +2425,11 @@ impl Tools {
         if let Some(refusal) = self.unoffered(ctx, name, audience) {
             return Err(refusal);
         }
+        // Offered only where `[search]` names a provider, so checked after
+        // the offer, like any tool the caller may not have been given.
+        if name == search::WEB_SEARCH {
+            return self.web_search(ctx, args, gate).await;
+        }
         self.upstream_ready(ctx, name).await?;
         self.plugin_ready(ctx, name, args).await?;
         // A workflow the node does not start is refused before the operator
@@ -2670,6 +2681,85 @@ impl Tools {
             .map(|review| (review, "agent"))
     }
 
+    /// `web_search`: decided by name (the shipped policy allows it; a signed
+    /// denial refuses it, and a bundle that asks puts it on a card), then
+    /// sent to the one configured provider (`search::run`).
+    async fn web_search(
+        &self,
+        ctx: &CallContext,
+        args: &Value,
+        gate: &mut audit::Gate,
+    ) -> Result<Value, String> {
+        let access = self
+            .session
+            .get()
+            .ok_or("web_search is not available on this node")?;
+        access
+            .manager
+            .caller_active(ctx)
+            .map_err(|error| error.to_string())?;
+        let decision = self.decide(ctx, search::WEB_SEARCH, args);
+        let gated = |verdict| audit::Gate {
+            decision: verdict,
+            decided_by: self.decided_by(&decision),
+            rule: decision.rule_id.clone(),
+            reason: decision.reason.clone(),
+            approval_id: None,
+        };
+        match decision.verdict {
+            Verdict::Deny => {
+                *gate = gated(audit::DENIED);
+                Err(format!(
+                    "web_search is refused{}: {}",
+                    decision
+                        .rule_id
+                        .as_deref()
+                        .map(|r| format!(" ({r})"))
+                        .unwrap_or_default(),
+                    decision.reason.as_deref().unwrap_or("the policy denies it")
+                ))
+            }
+            Verdict::Allow => {
+                *gate = gated(audit::POLICY_ALLOWED);
+                self.search_now(ctx, args).await
+            }
+            Verdict::Ask => {
+                let result = self.request_approval(ctx, search::WEB_SEARCH, args).await;
+                *gate = audit::Gate::asked(&result, "policy", decision.rule_id.clone());
+                result
+            }
+        }
+    }
+
+    /// Send one search now, with today's spend as it stands, and record it
+    /// where the caller keeps its log.
+    async fn search_now(&self, ctx: &CallContext, args: &Value) -> Result<Value, String> {
+        let access = self
+            .session
+            .get()
+            .ok_or("web_search is not available on this node")?;
+        let configured = self.cfg.live().search.clone();
+        let spend = crate::metrics::infra_spend_for(&access.store, &self.cfg, &ctx.node_id);
+        let outcome = search::run(
+            search::Searcher {
+                search: &configured,
+                http: &self.http,
+                broker: &self.broker,
+                node_id: &ctx.node_id,
+            },
+            args,
+            &spend,
+        )
+        .await?;
+        access.manager.record_for(
+            ctx,
+            crate::session::state::event_kind::WEB_SEARCHED,
+            None,
+            outcome.evidence,
+        );
+        outcome.result
+    }
+
     /// Whether a decision was the signed policy's or an operator's scoped
     /// grant, which an authority decision names by its id.
     fn decided_by(&self, decision: &Decision) -> &'static str {
@@ -2797,6 +2887,7 @@ impl Tools {
                     .ok_or("web_fetch is not available on this node")?;
                 fetch::run(access, &self.policy, ctx, args, approval).await
             }
+            search::WEB_SEARCH => self.search_now(ctx, args).await,
             review::SUBMIT
             | review::STATUS
             | review::SUBMIT_REPORT

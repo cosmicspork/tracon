@@ -8487,7 +8487,7 @@ pub async fn usage_infra(
         "since_ms": query.since_ms,
         "until_ms": query.until_ms,
         "totals": totals,
-        "spend": crate::metrics::infra_spend(s.store(), &s.cfg),
+        "spend": crate::metrics::infra_spend_for(s.store(), &s.cfg, &s.node_id),
     })))
 }
 

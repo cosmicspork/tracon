@@ -2055,9 +2055,13 @@ export interface SizeFloor {
   error?: string
 }
 
-/** Today's sandbox spend against `[spend] infra_usd_per_day`. */
+/** Today's infrastructure spend (sandboxes and searches) against `[spend] infra_usd_per_day`. */
 export interface InfraSpend {
+  /** Sandboxes and searches together. */
   today_usd: number
+  /** Of `today_usd`, what today's `web_search` calls cost, and how many were sent. Absent from older nodes. */
+  search_usd?: number
+  searches?: number
   limit_usd: number | null
   /** `under`, `near`, `at`, or `none` when no limit is set. */
   state: 'under' | 'near' | 'at' | 'none'
