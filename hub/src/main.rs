@@ -301,6 +301,12 @@ async fn serve() {
         state.claims = Arc::new(
             hub::store::Claims::open(std::path::Path::new(dir)).expect("read claims.json"),
         );
+        state.moved = Arc::new(
+            hub::moved::Moved::open(std::path::Path::new(dir)).expect("read moved.json"),
+        );
+        if let Some(notice) = state.moved.get() {
+            tracing::warn!(to = %notice.to, "this hub's mesh moved; it takes no writes and tells members where");
+        }
     }
     let relay_addr = std::env::var("TRACON_HUB_RELAY_ADDR").ok();
     match std::env::var("TRACON_HUB_RELAY_DOMAIN").ok() {

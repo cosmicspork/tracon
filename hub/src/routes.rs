@@ -74,6 +74,7 @@ pub async fn info(State(s): State<AppState>) -> Json<Value> {
         "hub_binding_sig": s.replica.as_ref().map(|r| r.binding_sig()),
         "replica_channels": s.replica.as_ref().map(|r| r.readable_channels()),
         "replica_undecryptable": s.replica.as_ref().map(|r| r.undecryptable()),
+        "moved": s.moved.get(),
         "sandbox_relay": s.relay.as_ref().map(|r| json!({
             "domain": r.domain(),
             "connect": proto::relay::CONNECT_PATH,
@@ -145,7 +146,11 @@ pub async fn get_frames(
         return Err(err(StatusCode::BAD_REQUEST, "invalid channel name"));
     }
     let me = member_of(&s, &owner)?;
-    in_channel(&me, &q.channel)?;
+    // The member moving the mesh reads every channel, to copy it to home.
+    let mover = s.moved.get().is_some_and(|n| n.by == owner.hex());
+    if !mover {
+        in_channel(&me, &q.channel)?;
+    }
     let limit = q.limit.unwrap_or(200).clamp(1, 1000);
     let page = s
         .frames
@@ -814,4 +819,54 @@ fn may_remove(me: &Member, target: &Member) -> Result<(), (StatusCode, Json<Valu
             "only the member itself or the node that admitted it may remove it",
         ))
     }
+}
+
+// ------------------------------------------------------------------ move
+
+#[derive(Deserialize)]
+pub struct MoveRequest {
+    to: String,
+    issued_ms: i64,
+    sig_hex: String,
+}
+
+/// `POST /v0/move`: a member of `@mesh` records that the mesh moved to
+/// `to`, with the operator's signature, which members check. From then on
+/// this hub takes no writes, and the mover may read every channel. Answers
+/// with the members and each channel's frame range, for the copy.
+pub async fn move_mesh(
+    State(s): State<AppState>,
+    Extension(owner): Extension<Owner>,
+    Json(req): Json<MoveRequest>,
+) -> ApiResult {
+    let me = member_of(&s, &owner)?;
+    in_channel(&me, MESH_CHANNEL)?;
+    if !(req.to.starts_with("https://") || req.to.starts_with("http://")) {
+        return Err(err(StatusCode::BAD_REQUEST, "to is not an http(s) address"));
+    }
+    s.moved
+        .record(crate::moved::Notice {
+            to: req.to.trim_end_matches('/').to_string(),
+            issued_ms: req.issued_ms,
+            sig_hex: req.sig_hex,
+            by: owner.hex(),
+        })
+        .map_err(|e| err(StatusCode::CONFLICT, e))?;
+    tracing::warn!(to = %req.to, by = %owner.hex(), "the mesh moved; this hub takes no more writes");
+    let mut channels = Vec::new();
+    for channel in s.frames.channels().map_err(io)? {
+        let page = s.frames.read(&channel, 0, 1, 0).map_err(io)?;
+        channels.push(json!({
+            "channel": channel,
+            "oldest": page.oldest,
+            "latest": page.latest,
+        }));
+    }
+    Ok((
+        StatusCode::OK,
+        Json(json!({
+            "members": s.members.list().map_err(io)?,
+            "channels": channels,
+        })),
+    ))
 }

@@ -83,6 +83,7 @@ pub fn open(opts: HomeOptions) -> std::io::Result<Home> {
         None,
     );
     state.claims = Arc::new(Claims::open(&opts.data_dir)?);
+    state.moved = Arc::new(crate::moved::Moved::open(&opts.data_dir)?);
     let relay = opts.relay_domain.as_deref().map(|domain| {
         let mut relay_cfg = RelayConfig::new(domain);
         relay_cfg.max_streams_per_node = opts.relay_max_streams;

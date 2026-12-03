@@ -120,7 +120,11 @@ pub type Vouch = Box<dyn Fn(&str) -> bool + Send + Sync>;
 
 pub struct MeshClient {
     identity: Arc<Identity>,
-    hub_url: String,
+    /// The hub dialled now. It changes at runtime only when the hub says the
+    /// mesh moved, under a notice the pinned operator key signed.
+    hub_url: RwLock<String>,
+    /// The last move notice refused, so one is said once.
+    refused_move: Mutex<Option<String>>,
     pub(super) store: Arc<Store>,
     pub(super) bus: Bus,
     /// A handle to ourselves for tasks spawned from `&self` paths.
@@ -250,10 +254,11 @@ impl MeshClient {
         Arc::new_cyclic(|weak| Self {
             weak: weak.clone(),
             identity: Arc::new(identity),
-            hub_url,
+            hub_url: RwLock::new(hub_url),
             store: store.clone(),
             bus: bus.clone(),
             cfg,
+            refused_move: Mutex::new(None),
             http: reqwest::Client::builder()
                 .connect_timeout(Duration::from_secs(10))
                 // A pooled connection idle longer than a proxy in front of
@@ -420,8 +425,89 @@ impl MeshClient {
                 .is_some_and(|n| n.reachable != 0)
     }
 
-    pub fn hub_url(&self) -> &str {
-        &self.hub_url
+    pub fn hub_url(&self) -> String {
+        self.hub_url.read().clone()
+    }
+
+    /// Dial `url` from now on: the outbox drains there, the next pull and
+    /// member refresh go there, and the event stream reconnects to it.
+    pub fn switch_hub(&self, url: &str) {
+        let url = url.trim_end_matches('/').to_string();
+        *self.hub_url.write() = url.clone();
+        self.state.send_modify(|s| s.hub_url = Some(url));
+        self.pull_wake.notify_one();
+        self.drain_wake.notify_one();
+        self.members_wake.notify_one();
+    }
+
+    /// A hub's response said the mesh moved (`x-tracon-moved`). Followed
+    /// only when the operator key this node pins signed the notice: the new
+    /// address is written to `node.toml` (`hub_url`) and dialled at once. A
+    /// node that is home itself, moved to its own address, dials its own
+    /// listener instead.
+    fn note_moved(&self, headers: &reqwest::header::HeaderMap) {
+        let Some(text) = headers
+            .get(hub::moved::HEADER)
+            .and_then(|v| v.to_str().ok())
+        else {
+            return;
+        };
+        let Ok(notice) = serde_json::from_str::<hub::moved::Notice>(text) else {
+            return;
+        };
+        let to = notice.to.trim_end_matches('/').to_string();
+        let home_here = self.cfg.mesh.home
+            && self
+                .cfg
+                .mesh
+                .home_url
+                .as_deref()
+                .is_some_and(|url| url.trim_end_matches('/') == to);
+        let target = if home_here {
+            let mut local = self.cfg.mesh.clone();
+            local.hub_url = None;
+            local.hub()
+        } else {
+            Some(to.clone())
+        };
+        let Some(target) = target else { return };
+        if target == self.hub_url() {
+            return;
+        }
+        let pinned: Option<[u8; 32]> = crate::policy::bundle::public_identity()
+            .ok()
+            .and_then(|hex_key| hex::decode(hex_key).ok())
+            .and_then(|b| b.try_into().ok());
+        let signed = pinned.is_some_and(|key| {
+            proto::moved::verifies(&notice.to, notice.issued_ms, &notice.sig_hex, &key)
+        });
+        if !signed {
+            let mut refused = self.refused_move.lock().unwrap();
+            if refused.as_deref() != Some(text) {
+                *refused = Some(text.to_string());
+                tracing::warn!(to = %to, "the hub says the mesh moved, but the operator key this node pins did not sign it; staying");
+                self.note_refusal(format!(
+                    "the hub says the mesh moved to {to}, unsigned by the pinned operator key; set [mesh] hub_url by hand if it did"
+                ));
+            }
+            return;
+        }
+        let from = self.hub_url();
+        let written = crate::config::update(&self.store, "mesh moved", |_| {
+            Ok::<_, crate::config::EditError>(vec![if home_here {
+                crate::config::Op::remove(crate::config::KeyPath::keys(&["mesh", "hub_url"]))
+            } else {
+                crate::config::Op::set(
+                    crate::config::KeyPath::keys(&["mesh", "hub_url"]),
+                    to.as_str(),
+                )
+            }])
+        });
+        if let Err(error) = written {
+            tracing::error!(%error, "the mesh moved, but node.toml could not be updated; dialling the new hub until a restart");
+        }
+        tracing::warn!(%from, to = %target, "the mesh moved; dialling its new home");
+        self.switch_hub(&target);
     }
 
     pub fn store(&self) -> &Arc<Store> {
@@ -829,6 +915,12 @@ impl MeshClient {
                         delivered += 1;
                         self.delivered.fetch_add(1, Ordering::Relaxed);
                         self.set_state_ok();
+                    }
+                    // A hub whose mesh moved takes no writes: the frame waits
+                    // for the new home, which the response named.
+                    Err(e @ HubError::Refused { status: 410, .. }) => {
+                        self.note_failure(&e);
+                        return Err(e);
                     }
                     // The hub understood and said no: a frame it will never
                     // take (bad signature, not a member of that channel). Drop
@@ -2145,11 +2237,13 @@ impl MeshClient {
     pub async fn sse_once(&self) -> Result<(), HubError> {
         let path = "/v0/events";
         let ts = now_unix();
-        let mut req = self.http.get(format!("{}{}", self.hub_url, path));
+        let dialled = self.hub_url();
+        let mut req = self.http.get(format!("{dialled}{path}"));
         for (k, v) in super::hub_headers::signed(&self.identity, "GET", path, b"", ts) {
             req = req.header(k, v);
         }
         let res = req.send().await.map_err(|e| transport(&e))?;
+        self.note_moved(res.headers());
         if !res.status().is_success() {
             return Err(HubError::Refused {
                 status: res.status().as_u16(),
@@ -2160,6 +2254,10 @@ impl MeshClient {
         let mut stream = res.bytes_stream();
         let mut buf = String::new();
         while let Some(chunk) = stream.next().await {
+            // The mesh moved while this stream was open: reconnect there.
+            if self.hub_url() != dialled {
+                return Ok(());
+            }
             let chunk = chunk.map_err(|e| transport(&e))?;
             buf.push_str(&String::from_utf8_lossy(&chunk));
             while let Some(i) = buf.find('\n') {
@@ -2303,12 +2401,13 @@ impl MeshClient {
         let ts = now_unix();
         let mut req = self
             .http
-            .post(format!("{}{}", self.hub_url, path))
+            .post(format!("{}{}", self.hub_url(), path))
             .header("content-type", "application/json");
         for (k, v) in super::hub_headers::signed(&self.identity, "POST", path, &body, ts) {
             req = req.header(k, v);
         }
         let res = req.body(body).send().await.map_err(|e| transport(&e))?;
+        self.note_moved(res.headers());
         let status = res.status();
         let text = res.text().await.unwrap_or_default();
         if !status.is_success() {
@@ -2345,7 +2444,7 @@ impl MeshClient {
     async fn get_json(&self, path: &str) -> Result<Value, HubError> {
         let send = || {
             let ts = now_unix();
-            let mut req = self.http.get(format!("{}{}", self.hub_url, path));
+            let mut req = self.http.get(format!("{}{}", self.hub_url(), path));
             for (k, v) in super::hub_headers::signed(&self.identity, "GET", path, b"", ts) {
                 req = req.header(k, v);
             }
@@ -2363,6 +2462,7 @@ impl MeshClient {
             }
             Err(e) => return Err(transport(&e)),
         };
+        self.note_moved(res.headers());
         let status = res.status();
         let text = res.text().await.unwrap_or_default();
         if !status.is_success() {

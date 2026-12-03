@@ -10,6 +10,7 @@
 pub mod auth;
 pub mod home;
 pub mod identity;
+pub mod moved;
 pub mod nonce;
 pub mod pokes;
 pub mod replica;
@@ -68,6 +69,8 @@ pub struct AppState {
     pub replica: Option<Arc<replica::Replica>>,
     /// The sandbox relay, when the hub has a relay domain.
     pub relay: Option<Arc<sandbox_relay::SandboxRelay>>,
+    /// Where the mesh moved, once it has (`tracon mesh move-home`).
+    pub moved: Arc<moved::Moved>,
 }
 
 /// Admit the bootstrap keys (`TRACON_HUB_ADMIT`) into `@mesh` if absent.
@@ -129,6 +132,7 @@ pub fn state_for(
         limiter: Arc::new(RateLimit::new()),
         replica,
         relay: None,
+        moved: Arc::new(moved::Moved::in_memory()),
     }
 }
 
@@ -182,6 +186,7 @@ pub fn app_with_state(state: AppState) -> Router {
         .route("/v0/claims/{key}/renewed", post(routes::claim_renewed))
         .route("/v0/relay/listen", get(sandbox_relay::listen))
         .route("/v0/relay/streams/{id}", get(sandbox_relay::stream))
+        .route("/v0/move", post(routes::move_mesh))
         .route("/v0/admit", post(routes::admit))
         .route("/v0/admit/{node_id}", delete(routes::remove_member))
         .route(
@@ -201,6 +206,7 @@ pub fn app_with_state(state: AppState) -> Router {
         // node and a one-time token inside it, which only the node checks.
         .route(proto::relay::CONNECT_PATH, get(sandbox_relay::connect))
         .merge(authed)
+        .layer(middleware::from_fn_with_state(state.clone(), moved::layer))
         .layer(DefaultBodyLimit::max(auth::MAX_BODY))
         .layer(CorsLayer::permissive())
         .layer(tower_http::trace::TraceLayer::new_for_http())

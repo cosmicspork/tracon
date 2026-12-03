@@ -738,3 +738,92 @@ async fn oversize_frame_is_refused() {
     let (st, _) = s(&h, &a, "POST", "/v0/frames", &big).await;
     assert_eq!(st, StatusCode::PAYLOAD_TOO_LARGE);
 }
+
+/// Moving the mesh to home: a member records the operator-signed notice,
+/// after which the hub takes no writes, says where the mesh went on every
+/// response, and lets the mover read every channel to copy it.
+#[tokio::test]
+async fn a_moved_hub_takes_no_writes_and_tells_every_caller_where() {
+    let (a, b, _) = ids();
+    let h = hub_with(&[(&a, &[MESH_CHANNEL, "personal"]), (&b, &[MESH_CHANNEL])]);
+    for _ in 0..3 {
+        let (st, v) = s(&h, &a, "POST", "/v0/frames", &frame(&a, "personal")).await;
+        assert_eq!(st, StatusCode::CREATED, "{v}");
+    }
+    // B is not in `personal` and cannot read it before the move.
+    let read = "/v0/frames?channel=personal&after=0";
+    let (st, _) = s(&h, &b, "GET", read, "").await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+
+    let notice = json!({ "to": "https://mesh.example.org/", "issued_ms": 10, "sig_hex": "ab" });
+    let (st, v) = s(&h, &b, "POST", "/v0/move", &notice.to_string()).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert_eq!(v["members"].as_array().unwrap().len(), 2);
+    let personal = v["channels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["channel"] == "personal")
+        .unwrap();
+    assert_eq!(personal["latest"], 3);
+
+    // The mover reads every channel; a member still reads its own.
+    let (st, v) = s(&h, &b, "GET", read, "").await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert_eq!(v["frames"].as_array().unwrap().len(), 3);
+    // Writes are refused, with the notice, and every response carries it.
+    let res = h
+        .app
+        .clone()
+        .oneshot(signed(&a, "POST", "/v0/frames", &frame(&a, "personal"), now()))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::GONE);
+    let header: Value =
+        serde_json::from_str(res.headers()[hub::moved::HEADER].to_str().unwrap()).unwrap();
+    assert_eq!(header["to"], "https://mesh.example.org");
+    assert_eq!(header["by"], b.node_id());
+    let res = h
+        .app
+        .clone()
+        .oneshot(signed(&a, "GET", read, "", now()))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    assert!(res.headers().contains_key(hub::moved::HEADER));
+    let (_, v) = call(&h.app, Request::get("/v0/info").body(Body::empty()).unwrap()).await;
+    assert_eq!(v["moved"]["to"], "https://mesh.example.org");
+
+    // An older notice does not undo it; a later one moves it again.
+    let older = json!({ "to": "https://old.example.org", "issued_ms": 5, "sig_hex": "ab" });
+    let (st, _) = s(&h, &a, "POST", "/v0/move", &older.to_string()).await;
+    assert_eq!(st, StatusCode::CONFLICT);
+    let later = json!({ "to": "https://later.example.org", "issued_ms": 20, "sig_hex": "ab" });
+    let (st, _) = s(&h, &a, "POST", "/v0/move", &later.to_string()).await;
+    assert_eq!(st, StatusCode::OK);
+}
+
+#[test]
+fn imported_frames_keep_their_seq_and_numbering_continues_past_them() {
+    use hub::store::{FrameStore, FsFrames};
+    let dir = tempfile::tempdir().unwrap();
+    let stores: Vec<Box<dyn FrameStore>> = vec![
+        Box::new(MemoryFrames::new()),
+        Box::new(FsFrames::new(dir.path()).unwrap()),
+    ];
+    for store in stores {
+        store.import("c", 7, "seven", 0).unwrap();
+        store.import("c", 9, "nine", 0).unwrap();
+        store.import("c", 7, "again", 0).unwrap();
+        let page = store.read("c", 0, 10, 1 << 20).unwrap();
+        assert_eq!(
+            page.frames,
+            vec![(7, "seven".to_string()), (9, "nine".to_string())]
+        );
+        assert_eq!(store.append("c", "ten", 0).unwrap(), 10);
+        store.raise_next("empty", 41).unwrap();
+        assert_eq!(store.append("empty", "x", 0).unwrap(), 41);
+        store.raise_next("c", 3).unwrap();
+        assert_eq!(store.append("c", "eleven", 0).unwrap(), 11);
+    }
+}
