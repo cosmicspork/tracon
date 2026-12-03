@@ -8762,6 +8762,18 @@ fn forwarded_scope(s: &AppState, sender: &str, command: &proto::frame::Command) 
             owned_here(s, &review.node_id, "review")?;
             sender_in_channel(s, sender, &review.channel, "review")
         }
+        // A verdict is decided where its review is owned, for a member of
+        // the review's channel; one mirrored here is its owner's to decide,
+        // and deciding it here would record a second outcome beside the
+        // owner's.
+        C::Verdict { review_id, .. } => {
+            let review = s
+                .store()
+                .get_review(review_id)?
+                .ok_or(ApiError(StatusCode::NOT_FOUND, "no such review".into()))?;
+            owned_here(s, &review.node_id, "review")?;
+            sender_in_channel(s, sender, &review.channel, "review")
+        }
         // A thread is changed where its review is owned, for a member of the
         // review's channel; one mirrored here is its owner's to change.
         C::ReviewThread { review_id, .. } => {

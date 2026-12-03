@@ -3152,7 +3152,7 @@ async fn a_peers_review_threads_are_kept_by_the_node_that_holds_it() {
         .command(
             &bi,
             Command::ReviewThread {
-                review_id: other,
+                review_id: other.clone(),
                 change: json!({ "op": "create", "kind": "general", "body": "x" }),
             },
             Duration::from_secs(5),
@@ -3161,6 +3161,37 @@ async fn a_peers_review_threads_are_kept_by_the_node_that_holds_it() {
     assert!(
         matches!(refused, Err(CommandError::Refused(_))),
         "{refused:?}"
+    );
+    // Nor decides one: a verdict is its owner's to record.
+    let refused = a
+        .client
+        .command(
+            &bi,
+            Command::Verdict {
+                review_id: other.clone(),
+                verdict: "reject".into(),
+                reason: Some("no".into()),
+                title: None,
+                body: None,
+                patch: None,
+                head_sha: None,
+                revision_id: None,
+                outputs: None,
+                opener: None,
+            },
+            Duration::from_secs(5),
+        )
+        .await;
+    match refused {
+        Err(CommandError::Refused(why)) => {
+            assert!(why.contains("belongs to another node"), "{why}")
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(
+        b.store.get_review(&other).unwrap().unwrap().state,
+        held_review(&other, &ai).state,
+        "nothing was decided on the copy"
     );
 
     // Unreachable, nothing is changed here in its place.
