@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { groupLog } from './log'
+import { eventLine, groupLog } from './log'
 import { eventsOf, readOnlyReason, subagentLine, subagentsOf, subagentTotal } from './subagents'
 import type { Event } from './types'
 
@@ -83,4 +83,40 @@ test("one sub-agent's own transcript is its calls, asks and their results", () =
 test('only a harness that keeps its sub-agents to itself says the view is read-only', () => {
   expect(readOnlyReason('claude')).toContain('read here but not messaged')
   expect(readOnlyReason('native')).toBe(null)
+})
+
+test('a batch call carries each of its sub-agents, each with its own calls', () => {
+  const sub = (id: string, name: string, status: string) =>
+    ev('subagent', null, { id, name, agent_type: 'explore', parent_tool_call_id: 'c1', status, usage: { requests: 1 } })
+  const log = groupLog([
+    ev('tool_call', 'c1', { title: 'spawn' }),
+    sub('c1/look', 'look', 'working'),
+    sub('c1/test', 'test', 'working'),
+    ev('tool_call', 'c1/look/a', { title: 'glob', parent: 'c1/look' }),
+    ev('tool_call', 'c1/test/b', { title: 'shell', parent: 'c1/test' }),
+    ev('tool_result', 'c1/look/a', { status: 'completed' }),
+    sub('c1/look', 'look', 'idle'),
+    ev('tool_result', 'c1', { status: 'completed' }),
+    ev('subagent_message', null, { from: null, from_id: null, to: 'look', to_id: 'c1/look', text: 'and the hidden ones?' }),
+  ])
+  expect(log.map((e) => e.kind)).toEqual(['tools', 'leaf'])
+  const [spawn] = log[0].tools!
+  expect(spawn.subagent).toBeUndefined()
+  expect(spawn.subagents!.map((s) => [s.state.name, s.state.status, s.children[0].tools!.map((t) => [t.call.ref_id, t.result?.payload.status])])).toEqual([
+    ['look', 'idle', [['c1/look/a', 'completed']]],
+    ['test', 'working', [['c1/test/b', undefined]]],
+  ])
+})
+
+test('messages between agents read as who to whom, and stay with the sub-agent they concern', () => {
+  const said = ev('subagent_message', null, { from: null, to: 'look', to_id: 'c1/look', text: 'and the hidden ones?' })
+  const back = ev('subagent_message', null, { from: 'look', from_id: 'c1/look', to: null, text: 'none' })
+  const yours = ev('subagent_message', null, { from: 'operator', to: 'look', to_id: 'c1/look', text: 'stop at src' })
+  const stop = ev('subagent_stopped', null, { id: 'c1/look', by: 'operator' })
+  expect(eventLine(said)?.text).toBe('the session → look · and the hidden ones?')
+  expect(eventLine(back)?.text).toBe('look → the session · none')
+  expect(eventLine(yours)?.text).toBe('you → look · stop at src')
+  expect(eventLine(stop)?.text).toBe('you stopped a sub-agent · look')
+  const other = ev('subagent_message', null, { from: null, to: 'test', to_id: 'c1/test', text: 'x' })
+  expect(eventsOf([said, back, yours, stop, other], 'c1/look')).toEqual([said, back, yours, stop])
 })

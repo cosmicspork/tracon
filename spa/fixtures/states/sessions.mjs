@@ -248,6 +248,34 @@ function subagentEvents(sid) {
   ]
 }
 
+// tracon-agent handing a batch to two named sub-agents that stay: one
+// returned and was sent a follow-up by the session, the other still working.
+function batchEvents(sid) {
+  const sub = (name, type, status, last, usage, at) =>
+    ev(sid, 'subagent', { id: `c1/${name}`, name, agent_type: type, model: 'local/qwen3-8b', parent_tool_call_id: 'c1', status, last_activity: last, usage: { cost_usd: null, cached_read_tokens: 0, ...usage } }, at)
+  const call = (parent, id, title, kind, at, result = 'completed') => [
+    ev(sid, 'tool_call', { title, kind, status: 'pending', raw_input: {}, locations: [], parent }, at, id),
+    ...(result ? [ev(sid, 'tool_result', { status: result, output: 'ok' }, at + 400, id)] : []),
+  ]
+  return [
+    ...opening(sid, { prompt: 'Survey the gateway and its tests, then add per-channel limits.' }),
+    ev(sid, 'tool_call', { title: 'subagent: 2 tasks', kind: 'think', status: 'pending', raw_input: { context: 'The gateway lives in node/src/gateway.', tasks: [{ name: 'map-gateway' }, { name: 'run-tests' }] }, locations: [] }, -700000, 'c1'),
+    sub('map-gateway', 'explore', 'working', null, { input_tokens: 0, output_tokens: 0, requests: 0 }, -699000),
+    sub('run-tests', 'verify', 'working', null, { input_tokens: 0, output_tokens: 0, requests: 0 }, -699000),
+    ev(sid, 'tool_result', { status: 'completed', output: '{"started":["map-gateway","run-tests"]}' }, -698800, 'c1'),
+    ...call('c1/map-gateway', 'c1/map-gateway/a', 'glob node/src/gateway/**', 'search', -690000),
+    ...call('c1/map-gateway', 'c1/map-gateway/b', 'read node/src/gateway/model.rs', 'read', -680000),
+    ...call('c1/run-tests', 'c1/run-tests/a', 'shell cargo test -p tracon gateway', 'execute', -675000, null),
+    sub('map-gateway', 'explore', 'idle', 'read', { input_tokens: 21400, output_tokens: 1880, requests: 6 }, -640000),
+    ev(sid, 'message', { text: 'The map is back. Asking it about the refusal path before changing anything.' }, -630000),
+    ev(sid, 'tool_call', { title: 'message map-gateway', kind: 'think', status: 'pending', raw_input: { to: 'map-gateway', text: 'Where does it refuse at the ceiling?' }, locations: [] }, -620000, 'c2'),
+    ev(sid, 'subagent_message', { from: null, from_id: null, to: 'map-gateway', to_id: 'c1/map-gateway', text: 'Where does it refuse at the ceiling?' }, -619900),
+    ev(sid, 'tool_result', { status: 'completed', output: 'sent to `map-gateway`' }, -619800, 'c2'),
+    sub('map-gateway', 'explore', 'working', 'read', { input_tokens: 21400, output_tokens: 1880, requests: 6 }, -619700),
+    sub('run-tests', 'verify', 'working', 'shell', { input_tokens: 8800, output_tokens: 410, requests: 3 }, -600000),
+  ]
+}
+
 function workTurn(sid, at = -2620000) {
   return [
     ev(sid, 'thought', { text: 'The ceiling check in metrics.rs already counts tokens per channel per day. A limiter can reuse that window instead of keeping its own.' }, at),
@@ -481,6 +509,7 @@ const S = {
   external: session('a0b7a9c8-7547-4819-b658-c7cf5d3c7479', { harness_id: 'external', harness_version: '', harness_agent: 'claude-code', harness_found: null, harness_protocol: null, harness_session_id: 'mcp-7f3a9c', model: 'external', state: 'running', branch: '', repo_path: '', worktree_path: null, tokens_used: 0, budget_tokens: 0, cost_usd: null, context_used: null, context_size: null, policy_version: 12, manifest_digest: null, work_item_id: null, created_ms: -600000, updated_ms: -20000 }),
   legacy: session('d3eadafb-a87a-4b4c-c98b-faf2806fa7ac', { state: 'closed', end_reason: 'phase_done', harness_id: 'claude-acp', harness_version: '0.9.2', harness_found: '0.9.2', harness_agent: 'claude-code-acp', branch: 'feat/early-gateway', archived_ms: -900000000, legacy_ms: -900000000, created_ms: -1200000000, updated_ms: -1190000000 }),
   remote: session('a7d6c9e8-dbad-4e7f-9cbe-8d2b6f4e7ad9', { node_id: PEER, channel: 'work', state: 'running', branch: 'feat/queue-metrics', repo_path: '/srv/repos/platform/orbit', created_ms: -3600000, updated_ms: -1900000 }),
+  native: session('c4d5e6f7-0a1b-4c2d-9e3f-4a5b6c7d8e9f', { harness_id: 'native', harness_agent: 'tracon-agent', harness_version: '0.9.0', harness_found: '0.9.0', model: 'local/qwen3-8b', state: 'running', turn_active: 1, created_ms: -800000, updated_ms: -3000 }),
   transcript: session('b8c7d0e9-1f2a-4b3c-8d4e-5f6a7b8c9d0e', { state: 'running', turn_active: 1, branch: 'feat/rate-limits', created_ms: -900000, updated_ms: -3000 }),
   long: session('fa0e1d2c-3b4a-4596-8778-695a4b3c2d1e', {
     state: 'running',
@@ -804,6 +833,27 @@ export default [
     api: page(S.transcript, { events: subagentEvents(S.transcript.id) }),
     act: async (page) => {
       await page.locator('.roster .row', { hasText: 'Trace the refusal path' }).click()
+    },
+  },
+  {
+    id: 'sessions-subagent-batch',
+    area: 'sessions',
+    route: `/sessions/${S.native.id}`,
+    title: "tracon-agent's batch: named sub-agents that stay, with messages between them",
+    note: 'One spawn call carries each sub-agent of its batch, each with its own calls; the session\'s follow-up to an idle one reads as who to whom.',
+    since: 'feat/subagents-persist',
+    api: page(S.native, { events: batchEvents(S.native.id) }),
+  },
+  {
+    id: 'sessions-subagent-message',
+    area: 'sessions',
+    route: `/sessions/${S.native.id}`,
+    title: 'One of tracon-agent\'s sub-agents in focus, with a message box and a stop',
+    note: 'Its own calls and the messages to it; Send reaches it with its next result, or starts it again if idle; stop ends it alone.',
+    since: 'feat/subagents-persist',
+    api: page(S.native, { events: batchEvents(S.native.id) }),
+    act: async (page) => {
+      await page.locator('.roster .row', { hasText: 'run-tests' }).click()
     },
   },
   {

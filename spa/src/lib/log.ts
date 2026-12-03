@@ -32,6 +32,10 @@ export interface ToolEntry {
   children?: LogEntry[]
   /// The sub-agent this call started, as it last stood.
   subagent?: Subagent
+  /// Each sub-agent of a batch this call started, with its own log. A
+  /// harness whose sub-agent is named by its call (`subagent`) keeps its log
+  /// in `children`.
+  subagents?: { state: Subagent; children: LogEntry[] }[]
 }
 
 /// A record that says only that the policy let a call through. One the
@@ -104,9 +108,9 @@ export function groupLog(
   for (const e of events) {
     if (ended.has(e)) continue
     if (e.kind === 'subagent') {
-      const key = String(e.payload.parent_tool_call_id ?? e.payload.id)
+      const key = String(e.payload.id)
       const s = subagentOf(e, standing.get(key)?.started_ms)
-      if (s) standing.set(s.parent, s)
+      if (s) standing.set(s.id, s)
       continue
     }
     // A result names no parent; Claude Code's sub-agent calls have ids of
@@ -155,9 +159,17 @@ export function groupLog(
     // tool call starts a new group at its true position.
     out.push({ kind: 'leaf', event: e })
   }
-  for (const [parent, s] of standing) {
-    const entry = calls.get(parent)
-    if (entry) entry.subagent = s
+  for (const s of standing.values()) {
+    const entry = calls.get(s.parent)
+    if (!entry) continue
+    if (s.id === s.parent) {
+      entry.subagent = s
+      continue
+    }
+    // One of a batch: its log is its own, under its line.
+    const children = under.get(s.id) ?? []
+    under.delete(s.id)
+    entry.subagents = [...(entry.subagents ?? []), { state: s, children: groupLog(children, progress, tails, s.id) }]
   }
   for (const [parent, children] of under) {
     const entry = calls.get(parent)
@@ -676,6 +688,13 @@ export function eventLine(e: Event): EventLine | null {
         suspended ? 'left suspended' : 'left as it ended',
       ])
     }
+    case 'subagent_message': {
+      // "the session → look · and the hidden ones?"
+      const who = (name: unknown, fallback: string) => (name === 'operator' ? 'you' : str(name) || fallback)
+      return line('mark', [`${who(p.from, 'the session')} → ${who(p.to, 'the session')}`, str(p.text)])
+    }
+    case 'subagent_stopped':
+      return line('wait', ['you stopped a sub-agent', str(p.id).split('/').at(-1)])
     case 'ci_follow_up': {
       // "CI failed on `node`, reopened, follow-up 1 of 2"
       const checks = Array.isArray(p.checks) ? p.checks.map((c) => `\`${String(c)}\``).join(', ') : ''

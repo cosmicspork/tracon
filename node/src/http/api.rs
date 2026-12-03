@@ -2483,6 +2483,30 @@ pub async fn compact(State(s): State<AppState>, Path(id): Path<String>) -> ApiRe
 }
 
 #[derive(Deserialize)]
+pub struct SubagentMessageBody {
+    text: String,
+}
+
+/// The operator's message to one of a session's sub-agents.
+pub async fn subagent_message(
+    State(s): State<AppState>,
+    Path((id, subagent)): Path<(String, String)>,
+    Json(body): Json<SubagentMessageBody>,
+) -> ApiResult<StatusCode> {
+    s.manager.subagent(&id, &subagent, Some(body.text)).await?;
+    Ok(StatusCode::ACCEPTED)
+}
+
+/// Stops one of a session's sub-agents, and nothing else of the session.
+pub async fn subagent_stop(
+    State(s): State<AppState>,
+    Path((id, subagent)): Path<(String, String)>,
+) -> ApiResult<StatusCode> {
+    s.manager.subagent(&id, &subagent, None).await?;
+    Ok(StatusCode::ACCEPTED)
+}
+
+#[derive(Deserialize)]
 pub struct SessionControlBody {
     #[serde(default)]
     reason: Option<String>,

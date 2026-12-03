@@ -141,6 +141,7 @@ fn spec() -> LaunchSpec {
         mcp_servers: Vec::new(),
         tools: Vec::new(),
         subagents: false,
+        subagent_limits: Default::default(),
         env: Vec::new(),
         secret_env: Default::default(),
         system_prompt_file: None,

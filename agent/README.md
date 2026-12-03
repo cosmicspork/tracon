@@ -198,7 +198,7 @@ them. A successful edit returns fresh anchors around the change.
 ## Subagents
 
 `spawn` hands a task to a subagent: a child conversation in the same process, with the
-same tools (not `spawn`: one level only), its own orientation, and the task as its first
+same tools, its own orientation, and the task as its first
 message. It ends by calling `finish`, a tool whose parameters are the `result_schema`
 the parent gave (default `{summary: string}`); a result that does not fit the schema is
 refused and asked for again, and that object, as JSON, is the spawn call's result. A
@@ -219,9 +219,37 @@ child that answers in prose instead is reminded once, then stopped.
 - **Paid by the parent.** Children use the session's gateway key, so the session's
   budget covers them; each of their requests is reported by id like the parent's, and
   their usage is part of the turn's.
-- **Not journaled.** A child lives only as long as its spawn call; if the process dies
-  during one, the call comes back "outcome unknown" like any other, and the parent may
-  spawn again.
+- **Budget.** A run is told to wrap up once it has made its request budget
+  (`--subagent-requests`, 200), and stopped at half as many again, with what it last said
+  passed on as its result.
+
+### Batches: sub-agents that stay
+
+Under the node, `spawn` also takes a batch: a shared `context` and a list of `tasks`,
+each with a `name`, an `agent_type`, its `task`, and optionally a `model`,
+`result_schema` and `blocking`. Each task becomes a named sub-agent (`crew.rs`):
+
+- **In the background.** The call returns the names at once; each result reaches the
+  parent as a message (`[result from `name`] …`) before its next request. `wait` blocks
+  until named sub-agents, or any of them, are done and returns their results. A task
+  marked `blocking` is waited for in the spawn call itself. A session's turn does not
+  end while its sub-agents work: it waits for their results.
+- **They stay.** One that returns is kept idle with its conversation, and parked after
+  `--subagent-park-secs` (420). `message` sends text to a sub-agent by name, to the
+  agent that started the caller (`parent`), or to a sibling: one at work reads it with
+  its next tool result, an idle, parked or stopped one starts again on it and answers
+  with `finish`. The operator can do the same from the session page
+  (`_tracon/subagent_message`), and stop one alone (`_tracon/subagent_stop`).
+- **Limits.** `--subagent-parallel` (4) work at once, the rest wait for a place;
+  `--subagent-depth` (1) is how deep they nest. The node passes these from
+  `[harness.subagent_limits]`.
+- **Reported.** Each change of standing is a `subagent` update, and each message a
+  `subagent_message`; a sub-agent's calls carry `<spawn id>/<name>` as their parent.
+- **Journaled when idle.** A sub-agent is written to the journal as it goes idle, so a
+  reloaded session has it back, parked. One cut off mid-run is not: its spawn comes back
+  as any call the process died in.
+- **Asked like the parent.** Nothing is allowed because the caller is a child, and
+  there is no mode that approves a child's calls on its own.
 
 ## Using it on a node
 

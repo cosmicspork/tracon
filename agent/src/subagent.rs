@@ -4,26 +4,41 @@
 //!
 //! Children run in this process, on the session's gateway key, so the
 //! parent's budget pays for them and each of their requests is counted and
-//! matched like the parent's. Several spawned in one response run at once.
-//! A child cannot spawn: one level only. A child's model may differ from the
-//! parent's, but only among those the node declares under the same provider.
+//! matched like the parent's. A child's model may differ from the parent's,
+//! but only among those the node declares under the same provider.
+//!
+//! A batch (`tasks`) starts named sub-agents that work in the background and
+//! stay, idle, once they return: see [`crate::crew`]. The flat form (`task`)
+//! runs one child inline, as it always has. Either way a run is told to wrap
+//! up at its request budget and stopped at one and a half times it.
 
 use serde_json::{json, Value};
 
+use crate::crew::Limits;
+
 pub const SPAWN: &str = "spawn";
 pub const FINISH: &str = "finish";
-/// Children of one response running at once; the rest wait their turn.
-pub const MAX_PARALLEL: usize = 4;
-/// A child's model requests, at most, before it is stopped.
-pub const CHILD_MAX_TURNS: u32 = 60;
+pub const WAIT: &str = "wait";
+pub const MESSAGE: &str = "message";
 
 /// Put before the parent's system prompt for a child.
 pub const CHILD_ORIENTATION: &str = "\
 You are a subagent: another agent handed you one task, below, and is waiting for its result. \
-Work on that task alone, with the tools you have; you cannot hand work on to further agents. \
-When it is done, or cannot be done, call `finish` once with the result in the shape it asks \
-for; that ends your work, and nothing you write outside `finish` reaches the agent waiting \
-for you.";
+Work on that task alone, with the tools you have. When it is done, or cannot be done, call \
+`finish` once with the result in the shape it asks for; that ends this piece of work, and \
+nothing you write outside `finish` reaches the agent waiting for you. You may be sent a \
+follow-up later, as a message: answer it the same way, with `finish`. If you have a \
+`message` tool, you can write to the agent that started you (`parent`) or to another \
+subagent by name while you work.";
+
+/// Told to a run that has reached its request budget.
+pub fn wrap_up(budget: u32) -> String {
+    format!(
+        "[harness] You have made {budget} model requests, this task's budget. Wrap up now: call \
+         `finish` with what you have, saying what is left undone. At half as many again you will \
+         be stopped, and only your last words are passed on."
+    )
+}
 
 /// What a child returns when the parent names no shape.
 pub fn default_schema() -> Value {
@@ -39,7 +54,63 @@ pub fn default_schema() -> Value {
     })
 }
 
-pub fn spawn_spec() -> Value {
+pub fn spawn_spec(batch: bool) -> Value {
+    if !batch {
+        return flat_spawn_spec();
+    }
+    json!({
+        "name": SPAWN,
+        "description": "Hand self-contained tasks to named subagents, which work on them with the \
+            same tools and each return an object in the shape you give. By default they work in \
+            the background: this call returns their names at once, and each result reaches you \
+            as a message when it arrives (or call `wait`). A task marked `blocking` is waited for \
+            here and its result returned by this call. A subagent that returns stays: send it a \
+            follow-up with `message` and it answers again. Subagents start with nothing of this \
+            conversation but `context`, so say there and in each task everything they need.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "context": {
+                    "type": "string",
+                    "description": "What every task in the batch needs to know: the goal, where things are, constraints."
+                },
+                "tasks": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "name": {"type": "string", "description": "A short name to address it by, e.g. `find-ledger`."},
+                            "agent_type": {"type": "string", "description": "What kind of work it does, e.g. `explore`, `review`, `implement`. Shown to the operator."},
+                            "task": {"type": "string", "description": "This task, complete in itself."},
+                            "model": {"type": "string", "description": "A model id under this session's provider. Default: your own model."},
+                            "result_schema": {"type": "object", "description": "JSON Schema (an object type) for the result. Default: {summary: string}."},
+                            "blocking": {"type": "boolean", "description": "Wait for it in this call instead of the background."}
+                        },
+                        "required": ["name", "task"]
+                    }
+                },
+                "task": {
+                    "type": "string",
+                    "description": "Instead of `tasks`: one task, run inline and returned by this call."
+                },
+                "model": {
+                    "type": "string",
+                    "description": "A model id under this session's provider, for a cheaper or stronger \
+                        subagent. Default: your own model."
+                },
+                "result_schema": {
+                    "type": "object",
+                    "description": "JSON Schema (an object type) for the result. Default: {summary: string}."
+                }
+            },
+        },
+        "own_schema": false,
+    })
+}
+
+/// The form before batches: one task, run inline. Offered alone where there
+/// is no crew to keep sub-agents in (`--standalone`).
+fn flat_spawn_spec() -> Value {
     json!({
         "name": SPAWN,
         "description": "Hand a self-contained task to a subagent, which works on it with the same \
@@ -70,6 +141,100 @@ pub fn spawn_spec() -> Value {
         // describe.
         "own_schema": false,
     })
+}
+
+pub fn wait_spec() -> Value {
+    json!({
+        "name": WAIT,
+        "description": "Wait for subagents you started to finish, and get their results. Names \
+            none: every one still working. With `any`, returns as soon as the first finishes.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "names": {"type": "array", "items": {"type": "string"}},
+                "any": {"type": "boolean"}
+            }
+        },
+        "own_schema": false,
+    })
+}
+
+pub fn message_spec() -> Value {
+    json!({
+        "name": MESSAGE,
+        "description": "Send a message to a subagent by name, to the agent that started you \
+            (`parent`), or to another subagent. One that is working reads it with its next tool \
+            result; one that is idle starts again on it and answers with its result.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "to": {"type": "string"},
+                "text": {"type": "string"}
+            },
+            "required": ["to", "text"]
+        },
+        "own_schema": false,
+    })
+}
+
+/// One task of a batch, as the model wrote it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Task {
+    pub name: String,
+    pub agent_type: String,
+    pub task: String,
+    pub model: Option<String>,
+    pub schema: Value,
+    pub blocking: bool,
+}
+
+/// A batch's shared context and its tasks; `None` for the flat form.
+pub fn batch(input: &Value) -> Option<Result<(String, Vec<Task>), String>> {
+    let tasks = input.get("tasks")?;
+    let Some(tasks) = tasks.as_array().filter(|t| !t.is_empty()) else {
+        return Some(Err("`tasks` must be a list of at least one task".into()));
+    };
+    let Some(context) = input["context"].as_str().filter(|c| !c.trim().is_empty()) else {
+        return Some(Err(
+            "a batch needs `context`: what every task needs to know".into(),
+        ));
+    };
+    let mut out = Vec::new();
+    for (i, t) in tasks.iter().enumerate() {
+        let Some(task) = t["task"].as_str().filter(|t| !t.trim().is_empty()) else {
+            return Some(Err(format!("task {} has no `task`", i + 1)));
+        };
+        let schema = match t.get("result_schema") {
+            None | Some(Value::Null) => default_schema(),
+            Some(s) if s["type"] == "object" => s.clone(),
+            Some(_) => {
+                return Some(Err(format!(
+                    "task {}: `result_schema` must be a JSON Schema of type object",
+                    i + 1
+                )))
+            }
+        };
+        out.push(Task {
+            name: t["name"]
+                .as_str()
+                .filter(|n| !n.trim().is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| label(task)),
+            agent_type: t["agent_type"]
+                .as_str()
+                .filter(|n| !n.trim().is_empty())
+                .unwrap_or("general")
+                .to_string(),
+            task: task.to_string(),
+            model: t["model"]
+                .as_str()
+                .filter(|m| !m.is_empty())
+                .map(str::to_string),
+            schema,
+            blocking: t["blocking"] == true,
+        });
+    }
+    Some(Ok((context.to_string(), out)))
 }
 
 pub fn finish_spec(schema: &Value) -> Value {
@@ -191,6 +356,8 @@ pub struct Spawner {
     pub model: String,
     pub window: Option<u64>,
     pub siblings: Vec<(String, Option<u64>)>,
+    /// How far sub-agents may go.
+    pub limits: Limits,
 }
 
 impl Spawner {
@@ -303,6 +470,7 @@ mod tests {
             model: "gpt-6".into(),
             window: Some(400_000),
             siblings: vec![("gpt-6".into(), Some(400_000)), ("gpt-6-mini".into(), None)],
+            limits: Limits::default(),
         };
         assert_eq!(s.allows("gpt-6"), Some(Some(400_000)));
         assert_eq!(s.allows("gpt-6-mini"), Some(None));
