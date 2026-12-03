@@ -860,6 +860,57 @@ reserved slug, an unknown format, an HTML body over the per-file limit, a
 `doc_archive` without a boolean `archived`, or a `doc_edit` that does not apply is
 refused before the call is held.
 
+## Where a setting applies
+
+Every setting has one scope, fixed by where it is kept, and the scope says which
+nodes share it:
+
+- **Node**: this node's alone, never replicated. Everything in `node.toml` is node scope,
+  but for a `[[repo]]` entry its channel has recorded, and so is what Settings and the
+  CLI write there.
+- **Channel**: a record signed by the operator key and sent only to the nodes that hold
+  the channel, in a mesh whose nodes pin that key. A node that does not hold the channel
+  never receives it; each node applies the newest record it holds, by when it was signed,
+  never by when it arrived. A change is made on a node that holds the key (see
+  [More nodes](../guides/mesh.md)). Outside a mesh, or before the key is pinned, these
+  are kept by the node like any other of its settings.
+- **Mesh**: signed by the operator key and the same on every node.
+
+The tables of `node.toml`, each node scope:
+
+| table | scope | note |
+|---|---|---|
+| `node_name`, `[harness]`, `[harness.subagent_limits]` | node | |
+| `[boundary]`, `[gateway]`, `[sandbox]`, `[upstreams]`, `[[upstreams.host]]` | node | |
+| `[session]`, `[runtime]` and its `[runtime.*]` tables, `[digitalocean]`, `[digitalocean.templates]` | node | runtimes and their limits |
+| `[placement]`, `[placement.channel.*]`, `[[placement.repo]]`, `[placement.repo.require]` | node | where this node's sessions may run, which another node decides for its own |
+| `[[repo]]` | node, or channel | an entry for an absolute path is always this node's. In a mesh that pins the operator key, an entry named by a forge identity becomes the channel's record (below), and the table is refused here afterwards |
+| `[[service]]`, `[[mcp_server]]`, `[[provider_cli]]` | node | |
+| `[plugins]`, `[[plugin]]` | node | which plugins this node installs, and its settings for them, `channels` (where each is offered) among them |
+| `[providers.*]`, `[providers.*.price]`, `models` | node | an upstream may be one machine's own (`http://127.0.0.1:8080`), and the models a node discovers are its own data |
+| `[publish]`, `[publish.style]`, `[github.dispatch]` | node | the programs this node runs; a channel's publish settings are its bindings |
+| `[mesh]`, `[mesh.sandbox_relay]` | node | the home address, listeners and timers |
+| `[memory]`, `[supervision]`, `[work]`, `[[work.priority]]`, `[review]` | node | |
+| `[notify]`, `[auth]`, `[external]` | node | |
+| `[docs]`, `[[docs.kind]]`, `[embed]` | node | |
+| `[spend]`, `[search]`, `[gc]`, `[metrics]` | node | |
+
+Kept elsewhere, at channel or mesh scope:
+
+| setting | scope | where it is changed |
+|---|---|---|
+| a channel's shared bindings: phase models, budgets and ceilings, exhaustion policy, review triggers, publish settings, the follow-up setting, whether it is archived | channel (`bindings`) | Settings → Channels, `tracon channel bind`. `notify`, `external_stopped` and `external_paused` stay each node's own |
+| the launch manifest: each skill, instruction and agent | channel (`manifest/<kind>/<name>`) | Settings → Channels, a session's setup notes |
+| authority grants and saved fetch allows for the whole channel | channel (`grant/<id>`) | Settings → Permissions & policies. A grant for one session is its node's |
+| a repository's setup, named by a forge identity | channel (`repo_record`) | Settings → Repositories, `tracon repo set` |
+| credentials and provider sign-ins | node, for now | each node holds its own, and hands them to the channel's other nodes with the channel key |
+| policy: the signed rules | mesh | `tracon policy`, Settings → Permissions & policies |
+| the node list | mesh | `tracon mesh invite`, `admit` and `remove`; the hub's member list |
+
+A `[[repo]]` table for a recorded repository is refused by the configuration editor
+with a message naming where it is set now, Settings → Repositories or `tracon repo
+set`. A node never reads a channel's settings out of `node.toml`.
+
 ## Policy
 
 What runs unasked, what is refused with a reason, and what reaches your queue is a
