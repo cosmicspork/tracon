@@ -22,6 +22,8 @@
     bindingLine,
     branchText,
     budgetText,
+    readIdentity,
+    readsText,
     resolvedModel,
     runnerVisible,
     segmentAria,
@@ -87,6 +89,45 @@
   // A coordinator: no repository or branch, and a second budget its sessions share.
   let coordinator = $state(false)
   let sessionsBudget = $state('')
+  // The repositories it reads beside its own: null keeps its repository's
+  // default, which is read for the repository chosen.
+  let alsoRead = $state<string[] | null>(null)
+  let alsoReadDefault = $state<string[]>([])
+  let readTyped = $state('')
+  let readError = $state<string | null>(null)
+  const reads = $derived(alsoRead ?? alsoReadDefault)
+  $effect(() => {
+    const named = workspaceId ? '' : repo.trim()
+    alsoRead = null
+    alsoReadDefault = []
+    if (!named) return
+    let live = true
+    api
+      .alsoReadDefault(named)
+      .then((d) => {
+        if (live) alsoReadDefault = d.also_read
+      })
+      .catch(() => {})
+    return () => {
+      live = false
+    }
+  })
+  function addRead() {
+    const read = readIdentity(readTyped)
+    if (typeof read !== 'string') {
+      readError = read.error
+      return
+    }
+    readError = null
+    readTyped = ''
+    if (!reads.includes(read)) alsoRead = [...reads, read]
+  }
+  /** The folder a read repository lands in: its name, without any `@ref`. */
+  const readName = (read: string) => read.split('@')[0].replace(/\/+$/, '').split('/').at(-1)?.replace(/\.git$/, '') ?? read
+
+  function dropRead(read: string) {
+    alsoRead = reads.filter((r) => r !== read)
+  }
   let modelQuery = $state('')
   // The phase an item was sent here to start: the mode segment's default.
   const initialPhase = phase
@@ -375,6 +416,17 @@
         changed: branch.trim() !== '' || (base.trim() !== '' && base.trim() !== baseBranches?.default),
       },
     )
+    // Other repositories it reads, read-only: shown once there is a default
+    // or a choice, so a bar with neither does not grow a segment.
+    if (hasRepo && !workspaceId && (reads.length > 0 || alsoRead !== null || openKey === 'reads' || alsoReadDefault.length > 0)) {
+      out.push({
+        key: 'reads',
+        label: SEGMENT_LABEL.reads,
+        icon: ICON.repo,
+        value: readsText(reads),
+        changed: alsoRead !== null,
+      })
+    }
     // A task already on the board starts now; a plain prompt can be kept
     // to start later or on a repeat.
     if (!item && !workspaceId) {
@@ -557,15 +609,17 @@
         return
       }
       const lines = prompt.trim().split('\n')
+      // Named only when changed here: otherwise the node takes its repository's default.
+      const readsField = alsoRead === null ? {} : { also_read: alsoRead }
       // A start the node could not answer for keeps its request id, so
       // pressing start again finds the session if it was made.
       const create = (spec: Parameters<typeof api.createSession>[0]) =>
         api.createSession({ ...spec, request_id: startRequest.idFor(spec) })
       const session = item
-        ? await create({ ...common, work_item_id: item.id })
+        ? await create({ ...common, ...readsField, work_item_id: item.id })
         : structured
           ? (await api.compose({ ...common, phase: 'plan', title: lines[0], body: lines.slice(1).join('\n').trim() })).session
-          : await create({ ...common, initial_prompt: prompt.trim() })
+          : await create({ ...common, ...readsField, initial_prompt: prompt.trim() })
       startRequest.settle(null)
       if (!item) rememberChannel(channel)
       await store.refetch()
@@ -928,6 +982,40 @@
           {:else}
             <p class="note crit">Choose a usable runner before selecting a repository.</p>
           {/if}
+        {:else if openKey === 'reads'}
+          <div class="hd">Also reads</div>
+          {#each reads as read (read)}
+            <div class="opt sel">
+              <span class="ck">{ICON.repo}</span>
+              <span><span class="nm">{readName(read)}</span><span class="sub">{read} · read-only at /repos/{readName(read)}</span></span>
+              <button type="button" class="lnk" aria-label="Stop reading {read}" onclick={() => dropRead(read)}>×</button>
+            </div>
+          {:else}
+            <p class="note">Only its own repository.</p>
+          {/each}
+          <div class="fld">
+            <div class="pin">
+              <input
+                bind:value={readTyped}
+                placeholder="github.com/owner/name"
+                aria-label="Another repository to read"
+                spellcheck="false"
+                onkeydown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    addRead()
+                  }
+                }}
+              />
+              <button type="button" class="chip solid pchip" onclick={addRead}>Add</button>
+            </div>
+            {#if readError}<p class="note crit">{readError}</p>{/if}
+          </div>
+          <div class="ft">
+            Each is copied at its default branch and mounted read-only; only its own repository gets a branch, checks and a
+            review. The channel needs a forge credential that can clone each one.
+            {#if alsoRead !== null}<button type="button" class="lnk" onclick={() => (alsoRead = null)}>Use the repository’s default</button>{/if}
+          </div>
         {:else if openKey === 'branch'}
           <div class="fld">
             <label for="composer-branch">Branch</label>

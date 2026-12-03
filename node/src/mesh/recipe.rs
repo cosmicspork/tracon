@@ -749,6 +749,7 @@ mod tests {
             style: None,
             warn_direct: Some(false),
             service_volumes: vec!["postgres".into()],
+            also_read: vec!["github.com/acme/shared".into()],
         }
     }
 
@@ -768,6 +769,7 @@ mod tests {
             "commits",
             "warn_direct",
             "service_volumes",
+            "also_read",
             "path",
         ] {
             assert!(!text.contains(leaked), "{leaked} leaked into {text}");

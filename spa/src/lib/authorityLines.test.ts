@@ -104,3 +104,12 @@ test('a coordinator directs sessions from a scratch folder, and reads no reposit
   expect(not).toContain('Read a repository, submit a change for review, or answer a card')
   expect(not).toContain('Reach any host without asking')
 })
+
+test('the repositories it reads beside its own are named, read-only', () => {
+  const read = (repository: string, name: string) => ({ repository, name, reference: null, commit_sha: null })
+  const lines = authorityLines(
+    view({ access: { ...view().access, also_read: [read('github.com/acme/lib', 'lib'), read('github.com/acme/spec', 'spec')] } }),
+    'execute',
+  )
+  expect(lines[1]).toEqual({ may: true, text: 'Read acme/lib and acme/spec beside it, without changing them' })
+})

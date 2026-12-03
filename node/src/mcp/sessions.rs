@@ -576,6 +576,7 @@ async fn start(
             execute_on: s.execute_on,
             started_by: StartedBy::Session,
             sessions_budget_tokens: None,
+            also_read: None,
         };
         match manager.create(spec).await {
             Ok(row) => {
