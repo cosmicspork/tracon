@@ -82,6 +82,17 @@ name = "describe"
 hint = "read"
 ```
 
+Declared with what each tool takes, a listing reads the tools from the manifest
+without starting the plugin:
+
+```toml
+[[tool]]
+name = "describe"
+hint = "read"
+description = "Describe a table's columns."
+input_schema = { type = "object", properties = { table = { type = "string" } }, required = ["table"] }
+```
+
 **Write every top-level key before the first table.** A key written after `[ui]` or a
 `[[tool]]` belongs to that table in TOML. The parser catches the common case and says
 `tracon-plugin.toml: egress is a top-level key; write it before the first [table], not
@@ -118,6 +129,8 @@ Top level:
 | `name` | string | required | 1-64 letters, digits, `_` or `-`, without `__`; each declared once. `<plugin>__<tool>` must fit in 64 characters, the longest name a model API accepts. |
 | `hint` | `"read"` or `"write"` | required | What the plugin says the tool does. Shown on cards; it never decides anything. |
 | `consequential` | boolean | `false` | Never run because something allows it by name: every call is asked, or runs under a grant naming that exact call. See [Consequential tools](#consequential-tools). |
+| `description` | string | none | What a session is told the tool does, exactly as `tools/list` gives it. Only with `input_schema`. |
+| `input_schema` | table | none | The tool's MCP input schema, exactly as `tools/list` gives it: `type = "object"`, and `required` a list if present. Declared by every tool or by none. When every tool declares one, a session's tool list is read from the manifest and listing never starts the plugin; it starts on the first call or when its page opens. A start whose `tools/list` describes a tool otherwise than declared is refused (`describes query otherwise than it declares`), and the Plugins card shows why. Nodes released before it refuse both keys as unknown fields. |
 
 `[ui]`, optional. A plugin with one gets a page in the interface's Plugins section (see
 [Plugin pages](#plugin-pages)):

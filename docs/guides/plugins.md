@@ -136,7 +136,12 @@ the tools its manifest declares. A plugin that lists a tool it does not declare,
 leaves out one it does, is unhealthy at once with the difference as its last error (`its
 tools disagree with its manifest: lists x not declared; declares y not listed`), offers
 nothing, not even what an earlier start of the build listed, and is not started again
-for that build until you restart, update or roll it back. One that exits or is not ready
+for that build until you restart, update or roll it back. Its tools are offered from what
+the build last listed, kept across node restarts, so only the first listing of a build
+starts it; a manifest whose every `[[tool]]` declares its `input_schema` is listed from
+the manifest itself, and its plugin starts only when a tool is called or its page
+opens. A start whose tools describe themselves otherwise than declared is refused the
+same way. One that exits or is not ready
 is started again after a wait that doubles from 1 second to 60; if it fails again after
 the 60-second wait it is marked unhealthy and left down until it is next used or
 restarted. Its output is kept in memory and in `<state

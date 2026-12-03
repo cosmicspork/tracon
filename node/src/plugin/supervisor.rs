@@ -27,7 +27,10 @@
 //! What a ready start listed is kept in the store for the active build
 //! (`listed`), so its tools are offered on a later `tools/list`, after a node
 //! restart too, without starting it. Another build becoming active, or a
-//! start of the same build that disagrees with its manifest, forgets it.
+//! start of the same build that disagrees with its manifest, forgets it. A
+//! build whose manifest declares every tool's input schema is offered from
+//! that before it ever starts, and a start that describes a tool otherwise
+//! is refused as a disagreement.
 //!
 //! A call holds a `Lease` on its instance: while one is out, the instance is
 //! not stopped for being idle, and its idle time counts from the end of the
@@ -419,10 +422,20 @@ impl Supervisor {
         let listed = match held {
             Some(listed) => listed,
             None => {
-                let kept = self.shared.store.plugin_listed(plugin).ok()??;
-                let listed = Listed {
-                    digest: kept.digest,
-                    tools: kept.tools.into(),
+                let listed = match self.shared.store.plugin_listed(plugin).ok()? {
+                    Some(kept) => Listed {
+                        digest: kept.digest,
+                        tools: kept.tools.into(),
+                    },
+                    // Never started: a manifest that says what each tool
+                    // takes is what its tools are offered from (#1301).
+                    None => {
+                        let build = self.shared.store.plugin_get(plugin).ok()??.active?;
+                        Listed {
+                            tools: build.manifest.declared_tools()?.into(),
+                            digest: build.digest,
+                        }
+                    }
                 };
                 self.shared
                     .listed()
@@ -1065,7 +1078,24 @@ fn disagreement(manifest: &Manifest, tools: &[RemoteTool]) -> Option<String> {
         tools.iter().map(|t| t.remote.as_str()).collect();
     let extra: Vec<&str> = listed.difference(&declared).copied().collect();
     let missing: Vec<&str> = declared.difference(&listed).copied().collect();
-    if extra.is_empty() && missing.is_empty() && listed.len() == tools.len() {
+    // A tool whose manifest says what it takes is offered from that before
+    // the plugin runs, so the running build must say the same.
+    let changed: Vec<&str> = manifest
+        .tools
+        .iter()
+        .filter(|declared| {
+            declared.input_schema.as_ref().is_some_and(|schema| {
+                tools.iter().any(|t| {
+                    t.remote == declared.name
+                        && (t.input_schema != *schema
+                            || t.description.trim()
+                                != declared.description.as_deref().unwrap_or_default().trim())
+                })
+            })
+        })
+        .map(|t| t.name.as_str())
+        .collect();
+    if extra.is_empty() && missing.is_empty() && changed.is_empty() && listed.len() == tools.len() {
         return None;
     }
     let mut parts = Vec::new();
@@ -1077,6 +1107,12 @@ fn disagreement(manifest: &Manifest, tools: &[RemoteTool]) -> Option<String> {
     }
     if listed.len() != tools.len() {
         parts.push("lists a tool twice".into());
+    }
+    if !changed.is_empty() {
+        parts.push(format!(
+            "describes {} otherwise than it declares",
+            changed.join(", ")
+        ));
     }
     Some(format!(
         "its tools disagree with its manifest: {}",

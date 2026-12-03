@@ -561,6 +561,109 @@ async fn listing_a_plugins_known_tools_starts_no_process() {
     rig.manager.plugins().shutdown().await;
 }
 
+/// `text` with each `[[tool]]` declaring what the fake lists for it, so its
+/// tools are offered from the manifest (#1301).
+fn declared(text: &str) -> String {
+    let mut out = String::new();
+    let mut tool = None;
+    for line in text.lines() {
+        if let Some(name) = line
+            .strip_prefix("name = \"")
+            .and_then(|l| l.strip_suffix('"'))
+        {
+            tool = Some(name.to_string());
+        }
+        out.push_str(line);
+        out.push('\n');
+        if line.starts_with("hint = ") {
+            let name = tool.clone().unwrap();
+            out.push_str(&format!(
+                "description = \"The fake's {name}.\"\n\
+                 input_schema = {{ type = \"object\", properties = {{ sql = {{ type = \"string\" }}, \
+                 ms = {{ type = \"integer\" }} }} }}\n"
+            ));
+        }
+    }
+    out
+}
+
+/// A listing on a channel offered three plugins whose manifests say what
+/// their tools take starts none of them, and a call starts the one it
+/// calls: no other gets a data directory on the channel (#1301).
+#[tokio::test]
+async fn tools_declared_in_manifests_are_listed_without_starting_any_plugin() {
+    let rig = rig(
+        "declared",
+        vec![allow("fake", &["query"])],
+        Policy::shipped(),
+    );
+    let third = OPEN
+        .replace("\"open\"", "\"third\"")
+        .replace("bin/open", "bin/third");
+    for (text, digest) in [(FAKE, "d1"), (OPEN, "d2"), (third.as_str(), "d3")] {
+        support::plugin::install_build(&rig.store, &rig.state, &declared(text), &digest.repeat(32));
+    }
+    rig.manager.plugins().stop_plugin("fake").await;
+    rig.manager.plugins().stop_plugin("open").await;
+
+    let names = rig.listed(&rig.ctx).await;
+    for tool in ["fake__query", "fake__fail", "open__query", "third__query"] {
+        assert!(names.iter().any(|n| n == tool), "{tool} in {names:?}");
+    }
+    let fail = rig.offered(&rig.ctx, "fake").await;
+    let fail = fail.iter().find(|t| t["name"] == "fake__fail").unwrap();
+    assert!(
+        fail["inputSchema"]["properties"]["operation_id"].is_object(),
+        "{fail}"
+    );
+    assert!(rig.manager.plugins().status().is_empty(), "nothing started");
+    assert_eq!(rig.lines("fake", "declared", "started"), 0);
+
+    echo(&rig.call("fake__query", json!({})).await);
+    assert_eq!(rig.lines("fake", "declared", "started"), 1);
+    let running: Vec<String> = rig
+        .manager
+        .plugins()
+        .status()
+        .into_iter()
+        .map(|i| i.plugin)
+        .collect();
+    assert_eq!(running, ["fake"]);
+    for other in ["open", "third"] {
+        assert!(!rig.data(other, "declared").exists(), "{other}");
+    }
+    rig.manager.plugins().shutdown().await;
+}
+
+/// A build whose running tools describe themselves otherwise than its
+/// manifest declared is refused at its start, and its Plugins card says why.
+#[tokio::test]
+async fn a_running_build_that_contradicts_its_declared_tools_is_refused() {
+    let rig = rig(
+        "contradicts",
+        vec![allow("fake", &["query"])],
+        Policy::shipped(),
+    );
+    let text = declared(FAKE).replace("The fake's query.", "Something else.");
+    support::plugin::install_build(&rig.store, &rig.state, &text, &"d4".repeat(32));
+    rig.manager.plugins().stop_plugin("fake").await;
+    assert!(rig
+        .listed(&rig.ctx)
+        .await
+        .iter()
+        .any(|t| t == "fake__query"));
+    let out = rig.call("fake__query", json!({})).await;
+    assert_eq!(out["isError"], true, "{out}");
+    let status = rig.status("fake", "contradicts");
+    assert_eq!(status.state, State::Unhealthy);
+    let error = status.last_error.unwrap();
+    assert!(
+        error.contains("describes query otherwise than it declares"),
+        "{error}"
+    );
+    rig.manager.plugins().shutdown().await;
+}
+
 #[tokio::test]
 async fn plugin_entries_decide_as_mcp_server_entries_do() {
     let entry = PluginEntry {
