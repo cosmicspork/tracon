@@ -891,6 +891,12 @@ export interface ReviewAuthorship {
 export interface ForgeState {
   state: 'open' | 'merged' | 'closed'
   draft: boolean
+  /** The change's head as the forge last had it; absent from an older node. */
+  head_sha?: string | null
+  /** Whether it conflicts with its base; null while the forge has not said. */
+  conflicts?: boolean | null
+  /** Following is paused on this forge host by its rate limit, until then. */
+  paused_until_ms?: number | null
 }
 
 /**

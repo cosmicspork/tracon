@@ -377,6 +377,7 @@ pub async fn call(
                 "mergeable": pr["mergeable"],
                 "mergeable_state": pr["mergeable_state"],
                 "head": pr["head"]["ref"],
+                "head_sha": pr["head"]["sha"],
                 "base": pr["base"]["ref"],
                 "comments": pr["comments"],
                 "last_comment_at": last_comment_at,
@@ -1253,7 +1254,8 @@ fn rollup(v: &Value) -> Value {
                 (Some("completed"), _) => failed += 1,
                 _ => pending += 1,
             }
-            json!({ "name": r["name"], "status": r["status"], "conclusion": r["conclusion"] })
+            json!({ "name": r["name"], "status": r["status"], "conclusion": r["conclusion"],
+                    "head_sha": r["head_sha"] })
         })
         .collect();
     json!({
@@ -1387,11 +1389,38 @@ impl Client<'_> {
 async fn read(sent: reqwest::Result<reqwest::Response>) -> Result<Value, String> {
     let res = sent.map_err(|e| format!("github: {e}"))?;
     let status = res.status();
+    let until = rate_limited_until(status.as_u16(), res.headers(), crate::store::now_ms());
     let v: Value = res.json().await.unwrap_or(Value::Null);
     if !status.is_success() {
-        return Err(format!("github answered {status}: {}", v["message"]));
+        let said = format!("github answered {status}: {}", v["message"]);
+        return Err(match until {
+            Some(until) => crate::forge::rate_limited(&said, until),
+            None => said,
+        });
     }
     Ok(v)
+}
+
+/// When GitHub says to try again, for an answer that is its rate limit: a
+/// 429, or a 403 with no requests left or a `Retry-After` (the secondary
+/// limit). `Retry-After` is seconds from now; `x-ratelimit-reset` is epoch
+/// seconds. `None` for any other answer.
+fn rate_limited_until(status: u16, headers: &reqwest::header::HeaderMap, now: i64) -> Option<i64> {
+    let header = |name: &str| {
+        headers
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.trim().parse::<i64>().ok())
+    };
+    let retry_after = header("retry-after").map(|secs| now + secs * 1000);
+    let reset = header("x-ratelimit-reset").map(|epoch| epoch * 1000);
+    let spent = header("x-ratelimit-remaining") == Some(0);
+    match status {
+        429 => Some(retry_after.or(reset).unwrap_or(now + 60_000)),
+        403 if retry_after.is_some() => retry_after,
+        403 if spent => Some(reset.unwrap_or(now + 60_000)),
+        _ => None,
+    }
 }
 
 fn mutation_outcome_error(error: String) -> String {
@@ -1405,6 +1434,46 @@ fn mutation_outcome_error(error: String) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rate_limit_answer_says_when_to_try_again() {
+        use reqwest::header::{HeaderMap, HeaderValue};
+        let headers = |pairs: &[(&'static str, &str)]| {
+            let mut map = HeaderMap::new();
+            for (name, value) in pairs {
+                map.insert(*name, HeaderValue::from_str(value).unwrap());
+            }
+            map
+        };
+        let now = 1_000_000;
+        let spent = headers(&[
+            ("x-ratelimit-remaining", "0"),
+            ("x-ratelimit-reset", "2000"),
+        ]);
+        assert_eq!(rate_limited_until(403, &spent, now), Some(2_000_000));
+        assert_eq!(
+            rate_limited_until(403, &headers(&[("retry-after", "30")]), now),
+            Some(1_030_000),
+            "the secondary limit"
+        );
+        assert_eq!(
+            rate_limited_until(429, &HeaderMap::new(), now),
+            Some(1_060_000)
+        );
+        // A 403 for anything else is not a limit.
+        let left = headers(&[
+            ("x-ratelimit-remaining", "4999"),
+            ("x-ratelimit-reset", "2000"),
+        ]);
+        assert_eq!(rate_limited_until(403, &left, now), None);
+        assert_eq!(rate_limited_until(404, &spent, now), None);
+        let said = crate::forge::rate_limited("github answered 403: \"limit\"", 2_000_000);
+        assert_eq!(crate::forge::rate_limited_until(&said), Some(2_000_000));
+        assert_eq!(
+            crate::forge::rate_limited_until("github answered 403: x"),
+            None
+        );
+    }
 
     #[test]
     fn only_a_moved_base_is_retried() {

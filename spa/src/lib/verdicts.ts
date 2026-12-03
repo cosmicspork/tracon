@@ -151,7 +151,18 @@ export function publishedLabel(
   const gitlab = provider === 'gitlab'
   const name = change.number === null ? (gitlab ? 'MR' : 'PR') : gitlab ? `MR !${change.number}` : `PR #${change.number}`
   if (!forge) return name
-  return `${name} · ${forge.state}${forge.draft && forge.state === 'open' ? ' · draft' : ''}`
+  const open = forge.state === 'open'
+  return [
+    name,
+    forge.state,
+    forge.draft && open ? 'draft' : null,
+    forge.conflicts && open ? 'conflicts with its base' : null,
+    forge.paused_until_ms && open
+      ? `following paused by the forge's rate limit until ${new Date(forge.paused_until_ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+      : null,
+  ]
+    .filter(Boolean)
+    .join(' · ')
 }
 
 /**

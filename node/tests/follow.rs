@@ -21,6 +21,9 @@ struct Forge {
     pr: Value,
     checks: Value,
     reads: usize,
+    /// When set, the pull request is answered with GitHub's rate-limit 403,
+    /// resetting at this epoch second.
+    limited_until: Option<i64>,
 }
 
 type Shared = Arc<Mutex<Forge>>;
@@ -31,9 +34,21 @@ async fn stub(base: &str, forge: Shared) {
         move || {
             let forge = forge.clone();
             async move {
+                use axum::response::IntoResponse;
                 let mut f = forge.lock().unwrap();
                 f.reads += 1;
-                Json(f.pr.clone())
+                if let Some(reset) = f.limited_until {
+                    return (
+                        axum::http::StatusCode::FORBIDDEN,
+                        [
+                            ("x-ratelimit-remaining", "0".to_string()),
+                            ("x-ratelimit-reset", reset.to_string()),
+                        ],
+                        Json(json!({ "message": "API rate limit exceeded" })),
+                    )
+                        .into_response();
+                }
+                Json(f.pr.clone()).into_response()
             }
         }
     };
@@ -46,7 +61,7 @@ async fn stub(base: &str, forge: Shared) {
     };
     let app = Router::new()
         .route("/repos/owner/name/pulls/7", get(pr))
-        .route("/repos/owner/name/commits/abc/check-runs", get(checks))
+        .route("/repos/owner/name/commits/{sha}/check-runs", get(checks))
         .route(
             "/repos/owner/name/pulls/7/reviews",
             get(|| async { Json(json!([])) }),
@@ -428,4 +443,136 @@ async fn a_task_that_needs_acceptance_waits_for_it_on_the_candidate_that_merged(
     let (_, view) = operator("GET", format!("/api/work/{}/continuation", item.id), None).await;
     assert_eq!(view["actions"]["accept"], Value::Null, "{view}");
     assert_eq!(view["next"]["kind"], "done", "{view}");
+}
+
+/// PR 7 open at `head`, with the check runs given (each `(name, conclusion,
+/// the commit it ran on)`), mergeable or not.
+fn set_head(forge: &Shared, head: &str, mergeable: Option<bool>, runs: &[(&str, &str, &str)]) {
+    let mut f = forge.lock().unwrap();
+    f.pr = json!({
+        "number": 7, "title": "t", "state": "open", "draft": false, "merged": false,
+        "mergeable": mergeable,
+        "head": { "ref": "feat", "sha": head }, "base": { "ref": "main" },
+        "comments": 0, "html_url": URL,
+    });
+    f.checks = json!({ "check_runs": runs.iter().map(|(name, conclusion, sha)| json!({
+        "name": name, "status": "completed", "conclusion": conclusion, "head_sha": sha,
+    })).collect::<Vec<_>>() });
+}
+
+#[tokio::test]
+async fn the_head_and_conflict_state_are_recorded_and_ci_is_tied_to_the_head() {
+    let (h, forge, _) = published_item("merge").await;
+    set_head(&forge, "abc", Some(true), &[("test", "failure", "abc")]);
+    assert!(
+        tracon::follow::tick(&h.tools).await.is_empty(),
+        "the baseline"
+    );
+    let seen = h
+        .store
+        .latest_event_payload("s1", "forge_follow", "p1")
+        .unwrap()
+        .unwrap();
+    assert_eq!(seen["published_sha"], "abc");
+    assert_eq!(seen["snapshot"]["head_sha"], "abc");
+    assert_eq!(seen["snapshot"]["checks_sha"], "abc");
+    assert_eq!(seen["snapshot"]["conflicts"], false);
+    assert_eq!(seen["snapshot"]["checks"]["test"], "failed");
+
+    // New commits, and the forge still answers with the old head's run:
+    // that result is stale, never the change's state.
+    set_head(&forge, "def", None, &[("test", "failure", "abc")]);
+    let moved = tracon::follow::tick(&h.tools).await;
+    assert_eq!(moved[0].changes, ["new commits"]);
+    let seen = h
+        .store
+        .latest_event_payload("s1", "forge_follow", "p1")
+        .unwrap()
+        .unwrap();
+    assert_eq!(seen["snapshot"]["head_sha"], "def");
+    assert_eq!(seen["published_sha"], "abc", "what the node published");
+    assert_eq!(seen["snapshot"]["checks"], json!({}), "{seen}");
+    assert_eq!(seen["snapshot"]["stale_checks"]["test"], "failed");
+
+    // The same check failing again, now on the new head, is news; so is a
+    // conflict with the base.
+    set_head(&forge, "def", Some(false), &[("test", "failure", "def")]);
+    let failed = tracon::follow::tick(&h.tools).await;
+    assert_eq!(
+        failed[0].changes,
+        ["CI failed on `test`", "conflicts with its base"]
+    );
+    let (_, review) = support::http::call(&h.operator, "GET", "/api/reviews/r1", None).await;
+    assert_eq!(review["forge_state"]["head_sha"], "def", "{review}");
+    assert_eq!(review["forge_state"]["conflicts"], true, "{review}");
+}
+
+#[tokio::test]
+async fn a_resubmitted_review_is_followed_once() {
+    let (h, forge, _) = published_item("merge").await;
+    assert!(tracon::follow::tick(&h.tools).await.is_empty());
+    // Resubmitted and published again: the same pull request.
+    open_publication(&h, "p2", "c2");
+    let reads = forge.lock().unwrap().reads;
+    assert!(
+        tracon::follow::tick(&h.tools).await.is_empty(),
+        "what was seen before the resubmission is still the baseline"
+    );
+    assert_eq!(forge.lock().unwrap().reads, reads + 1, "one read per tick");
+    assert!(h
+        .store
+        .latest_event_payload("s1", "forge_follow", "p2")
+        .unwrap()
+        .is_none());
+
+    set(&forge, false, "open", false, 1, "success");
+    let moved = tracon::follow::tick(&h.tools).await;
+    assert_eq!(moved.len(), 1, "{moved:?}");
+    assert_eq!(moved[0].publication_id, "p2");
+    assert_eq!(moved[0].changes, ["1 new comment"]);
+    assert_eq!(forge.lock().unwrap().reads, reads + 2);
+}
+
+#[tokio::test]
+async fn a_rate_limited_read_pauses_following_on_that_host_until_the_reset() {
+    let (h, forge, _) = published_item("merge").await;
+    assert!(tracon::follow::tick(&h.tools).await.is_empty());
+    let reset_secs = tracon::store::now_ms() / 1000 + 2;
+    forge.lock().unwrap().limited_until = Some(reset_secs);
+    let reads = forge.lock().unwrap().reads;
+
+    assert!(tracon::follow::tick(&h.tools).await.is_empty());
+    assert_eq!(forge.lock().unwrap().reads, reads + 1);
+    let now = tracon::store::now_ms();
+    assert_eq!(
+        tracon::follow::paused_until("github.test", now),
+        Some(reset_secs * 1000)
+    );
+    let (_, review) = support::http::call(&h.operator, "GET", "/api/reviews/r1", None).await;
+    assert_eq!(
+        review["forge_state"]["paused_until_ms"],
+        reset_secs * 1000,
+        "{review}"
+    );
+
+    // Paused: the host is not asked again before its reset.
+    forge.lock().unwrap().limited_until = None;
+    set(&forge, false, "open", false, 3, "success");
+    assert!(tracon::follow::tick(&h.tools).await.is_empty());
+    assert_eq!(
+        forge.lock().unwrap().reads,
+        reads + 1,
+        "not read while paused"
+    );
+
+    tokio::time::sleep(std::time::Duration::from_millis(
+        (reset_secs * 1000 - tracon::store::now_ms() + 50).max(0) as u64,
+    ))
+    .await;
+    let moved = tracon::follow::tick(&h.tools).await;
+    assert_eq!(moved[0].changes, ["3 new comments"]);
+    assert_eq!(
+        tracon::follow::paused_until("github.test", tracon::store::now_ms()),
+        None
+    );
 }
