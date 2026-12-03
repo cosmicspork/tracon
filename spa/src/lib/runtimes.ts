@@ -3,7 +3,7 @@
 // records it once placement resolves; a start may name one of the runtimes the
 // node offers (`execute_on`). Pure helpers, so the words are tested flat.
 
-import type { NodeInfo, OfferedRuntime, Session } from './types'
+import type { NodeInfo, OfferedRuntime, RepoNeeds, Session } from './types'
 
 /** A runtime by itself, as a person names it. */
 export function runtimeName(runtime: string): string {
@@ -169,4 +169,73 @@ export function parseDestination(value: string): {
   const at = value.indexOf('|')
   if (at < 0) return { nodeId: value, runtime: '' }
   return { nodeId: value.slice(0, at), runtime: value.slice(at + 1) }
+}
+
+/** The key that sets one of a runtime's limits, as Settings and a refusal name it. */
+export function limitKey(runtime: string, what: 'memory' | 'cpu' | 'disk' | 'max_sessions'): string {
+  return runtime === 'digitalocean' ? `digitalocean.${what}` : `runtime.${runtime}.${what}`
+}
+
+/** A CPU count as a person reads it: `2`, `0.5`. */
+function cpus(cpu: number): string {
+  return String(Math.round(cpu * 100) / 100)
+}
+
+/**
+ * What a session gets on `r`, as the pickers show it: `4 CPU · 8 GB · 40 GB disk`,
+ * `at least 8 GB` where the sandbox is sized to fit, `no limits of its own`, or
+ * `limits unknown` from an older build that says none.
+ */
+export function limitsLine(r: OfferedRuntime): string {
+  if (!r.limits) return 'limits unknown'
+  const parts: string[] = []
+  if (r.cpu) parts.push(`${r.sized_to_fit ? 'at least ' : ''}${cpus(r.cpu)} CPU`)
+  if (r.memory_bytes) parts.push(`${r.sized_to_fit && !r.cpu ? 'at least ' : ''}${memorySize(r.memory_bytes)}`)
+  if (r.disk_bytes) parts.push(`${memorySize(r.disk_bytes)} disk`)
+  return parts.length ? parts.join(' · ') : 'no limits of its own'
+}
+
+/** How many run at once there: `3 at once`, or null for no limit (and when unknown). */
+export function atOnce(r: OfferedRuntime): string | null {
+  return r.limits && r.max_sessions ? `${r.max_sessions} at once` : null
+}
+
+/** A node's figures for its node picker: its default runtime's, or `limits unknown`. */
+export function nodeLimits(node: NodeInfo | null | undefined): string {
+  const r = defaultRuntime(node)
+  if (!r) return 'limits unknown'
+  return [limitsLine(r), atOnce(r)].filter(Boolean).join(' · ')
+}
+
+/**
+ * Why a session on `r` would not get what the repository needs, naming the
+ * figure, the need and the key that sets it, as the node refuses it; null
+ * when it would, when the node said no figures, or when it is sized to fit.
+ */
+export function shortOf(r: OfferedRuntime, needs: RepoNeeds | null, nodeName: string, repoName: string): string | null {
+  if (!needs || !r.limits || r.sized_to_fit) return null
+  const on = `a session on ${nodeName} gets`
+  if (needs.memory_bytes && r.memory_bytes && r.memory_bytes < needs.memory_bytes)
+    return `${repoName} needs ${memorySize(needs.memory_bytes)}; ${on} ${memorySize(r.memory_bytes)} (${limitKey(r.runtime, 'memory')})`
+  if (needs.cpu && r.cpu && r.cpu < needs.cpu)
+    return `${repoName} needs ${cpus(needs.cpu)} CPU; ${on} ${cpus(r.cpu)} (${limitKey(r.runtime, 'cpu')})`
+  return null
+}
+
+/**
+ * What a start that leaves the runtime to `node` would do for `needs`: run on
+ * its default, go to another runtime that fits (`redirect`, said in amber),
+ * or be refused (`blocked`, the default's reason).
+ */
+export function nodeFit(
+  node: NodeInfo | null | undefined,
+  needs: RepoNeeds | null,
+  repoName: string,
+): { redirect: OfferedRuntime | null; blocked: string | null; why: string | null } {
+  const fallback = defaultRuntime(node)
+  if (!node || !fallback) return { redirect: null, blocked: null, why: null }
+  const why = shortOf(fallback, needs, node.name, repoName)
+  if (!why) return { redirect: null, blocked: null, why: null }
+  const other = offeredRuntimes(node).find((r) => shortOf(r, needs, node.name, repoName) === null) ?? null
+  return other ? { redirect: other, blocked: null, why } : { redirect: null, blocked: why, why }
 }

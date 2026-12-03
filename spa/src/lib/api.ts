@@ -79,6 +79,7 @@ import type {
   SessionUsage,
   ReviewDetails,
   DecidedReviewPage,
+  RepoNeeds,
   ShownWork,
   ReviewOutputs,
   ReviewDraft,
@@ -428,6 +429,7 @@ export const api = {
   recentRepos: () =>
     call<{ repos: RecentRepo[]; managed: ManagedRepo[] }>('GET', '/api/repos/recent'),
   /** A managed repository's forge branches as its clone last fetched them, the default first. */
+  repoNeeds: (repo: string) => call<RepoNeeds>('GET', `/api/repos/needs?${new URLSearchParams({ repo })}`),
   repoBranches: (repo: string) =>
     call<{ default: string; branches: string[] }>('GET', `/api/repos/branches?${new URLSearchParams({ repo })}`),
   forgeRepos: (channel: string, forge?: string, cursor?: string) => {

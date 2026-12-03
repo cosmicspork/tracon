@@ -42,10 +42,10 @@
   import { defaultRepo, managedFor, projectRepo, repoLabel } from '../lib/repo'
   import { StartRequest } from '../lib/requestId'
   import { router } from '../lib/router.svelte'
-  import { defaultRuntime, isRemote, offeredRuntimes, runsOnLabel, runtimeChoiceText, runtimeVisible, tierName } from '../lib/runtimes'
+  import { atOnce, defaultRuntime, isRemote, limitsLine, nodeFit, nodeLimits, offeredRuntimes, runsOnLabel, runtimeChoiceText, runtimeVisible, shortOf, tierName } from '../lib/runtimes'
   import { store } from '../lib/store.svelte'
   import { defaultWhen, ruleOf, whenLabel, type WhenForm } from '../lib/schedules'
-  import type { ManagedRepo, NodeInfo, PreparationPreview as Preparation, RepoReadiness, WorkView } from '../lib/types'
+  import type { ManagedRepo, NodeInfo, PreparationPreview as Preparation, RepoNeeds, RepoReadiness, WorkView } from '../lib/types'
 
   let {
     item = null,
@@ -323,6 +323,25 @@
       .repoBranches(named)
       .then((d) => {
         if (live) baseBranches = d
+      })
+      .catch(() => {})
+    return () => {
+      live = false
+    }
+  })
+  // What the repository's entry says its sessions need, so a runtime that
+  // gives less is shown as refused before the click, as the node refuses it.
+  let needs = $state<RepoNeeds | null>(null)
+  const needsName = $derived(repoLabel(repo.trim()) || 'this repository')
+  $effect(() => {
+    const named = repo.trim()
+    needs = null
+    if (workspaceId !== null || named === '') return
+    let live = true
+    api
+      .repoNeeds(named)
+      .then((d) => {
+        if (live) needs = d.memory_bytes || d.cpu ? d : null
       })
       .catch(() => {})
     return () => {
@@ -852,12 +871,16 @@
           <div class="hd">Which node supervises it</div>
           {#each store.nodes as n (n.id)}
             {@const reason = nodeBlock(n)}
+            {@const fit = nodeFit(n, needs, needsName)}
             <button type="button" class="opt" class:sel={selectedNode?.id === n.id} class:no={reason !== null} disabled={reason !== null} onclick={() => pickRunner(n.id)}>
               <span class="ck">{selectedNode?.id === n.id ? ICON.check_mark : ''}</span>
               <span
-                ><span class="nm">{n.name}</span><span class="sub" class:crit={reason !== null}
-                  >{reason ?? `${n.is_self ? 'this node' : 'peer'} · ready · ${nodeHarnesses(n).map((h) => h.id).join(', ')}`}</span
-                ></span
+                ><span class="nm">{n.name}</span><span class="sub" class:crit={reason !== null || fit.blocked !== null} class:wait={fit.redirect !== null}
+                  >{reason ??
+                    (fit.redirect
+                      ? `${fit.why}, so this session would use ${runsOnLabel(fit.redirect.runtime, n.is_self)}`
+                      : (fit.blocked ?? `${n.is_self ? 'this node' : 'peer'} · ready · ${nodeHarnesses(n).map((h) => h.id).join(', ')}`))}</span
+                ><span class="sub lim">{nodeLimits(n)}</span></span
               >
               <span class="mt">{offeredRuntimes(n).length ? runtimeChoiceText(n, '') : n.is_self ? 'this node' : 'peer'}</span>
             </button>
@@ -865,24 +888,33 @@
           <div class="ft">Changing the node clears the repository: each node has its own clones.</div>
         {:else if openKey === 'runtime' && selectedNode}
           {@const fallback = defaultRuntime(selectedNode)}
+          {@const fit = nodeFit(selectedNode, needs, needsName)}
           <div class="hd">Where {selectedNode.name} runs this session</div>
           <p class="note">{selectedNode.name} supervises it: it holds the session, brokers its credentials and gates its calls. This chooses the sandbox the agent works in.</p>
-          <button type="button" class="opt" class:sel={runtime === ''} onclick={() => pickRuntime('')}>
+          <button type="button" class="opt" class:sel={runtime === ''} class:no={fit.blocked !== null} disabled={fit.blocked !== null} onclick={() => pickRuntime('')}>
             <span class="ck">{runtime === '' ? ICON.check_mark : ''}</span>
             <span
-              ><span class="nm">Let {selectedNode.name} decide</span><span class="sub"
-                >{fallback ? `today that is ${runsOnLabel(fallback.runtime, selectedNode.is_self)}, by its placement rules` : 'by its placement rules'}</span
+              ><span class="nm">Let {selectedNode.name} decide</span><span class="sub" class:wait={fit.redirect !== null} class:crit={fit.blocked !== null}
+                >{fit.redirect
+                  ? `${fit.why}, so it would use ${runsOnLabel(fit.redirect.runtime, selectedNode.is_self)}`
+                  : (fit.blocked ??
+                    (fallback ? `today that is ${runsOnLabel(fallback.runtime, selectedNode.is_self)}, by its placement rules` : 'by its placement rules'))}</span
               ></span
             >
             <span class="mt"></span>
           </button>
           {#each offeredRuntimes(selectedNode) as r (r.runtime)}
-            <button type="button" class="opt" class:sel={runtime === r.runtime} onclick={() => pickRuntime(r.runtime)}>
+            {@const short = shortOf(r, needs, selectedNode.name, needsName)}
+            {@const down = r.ready === false ? (r.not_ready ?? 'not ready') : null}
+            <button type="button" class="opt" class:sel={runtime === r.runtime} class:no={short !== null} disabled={short !== null} onclick={() => pickRuntime(r.runtime)}>
               <span class="ck">{runtime === r.runtime ? ICON.check_mark : ''}</span>
               <span
-                ><span class="nm">{runsOnLabel(r.runtime, selectedNode.is_self)}</span><span class="sub"
-                  >{[tierName(r.tier), isRemote(r.runtime) ? 'billed while it runs' : `on ${selectedNode.name} itself`].join(' · ')}</span
-                ></span
+                ><span class="nm">{runsOnLabel(r.runtime, selectedNode.is_self)}</span><span class="sub" class:crit={short !== null} class:wait={short === null && down !== null}
+                  >{short ??
+                    [tierName(r.tier), isRemote(r.runtime) ? 'billed while it runs' : `on ${selectedNode.name} itself`, down ? `not ready: ${down}` : null]
+                      .filter(Boolean)
+                      .join(' · ')}</span
+                ><span class="sub lim">{[limitsLine(r), atOnce(r)].filter(Boolean).join(' · ')}</span></span
               >
               <span class="mt">{r.default ? 'default now' : ''}</span>
             </button>
@@ -1483,6 +1515,13 @@
   }
   .sub.crit {
     color: var(--crit);
+  }
+  .sub.wait {
+    color: var(--wait);
+  }
+  .sub.lim {
+    font: 11.5px var(--mono);
+    color: var(--dim);
   }
   .mt {
     font: 11px var(--mono);

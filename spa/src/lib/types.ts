@@ -10,6 +10,23 @@ export interface OfferedRuntime {
   default: boolean
   /** The memory a session's sandbox gets there, when the node holds it to a figure. Absent from older builds. */
   memory_bytes?: number | null
+  /** The CPUs and disk a session gets, and how many run at once; absent where the node sets none. */
+  cpu?: number | null
+  disk_bytes?: number | null
+  max_sessions?: number | null
+  /** Whether a session can start there now, and why not; absent (unknown) from older builds. */
+  ready?: boolean | null
+  not_ready?: string | null
+  /** A DigitalOcean sandbox is sized to what the repository needs. */
+  sized_to_fit?: boolean
+  /** False or absent: an older build that said no limits, so they are unknown. */
+  limits?: boolean
+}
+
+/** What a repository's `[[repo]]` entry says its sessions need (`GET /api/repos/needs`). */
+export interface RepoNeeds {
+  memory_bytes: number | null
+  cpu: number | null
 }
 
 export interface NodeInfo {
