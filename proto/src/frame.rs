@@ -216,6 +216,13 @@ pub enum Payload {
     Questions {
         waiting: Vec<Value>,
     },
+    /// The sender's schedules on one channel, possibly none, each with its
+    /// last runs: sent when one changes or fires, and beside each snapshot.
+    /// An empty list is how a peer learns the last one was removed. An
+    /// older receiver cannot read this kind and drops it.
+    Schedules {
+        schedules: Vec<Value>,
+    },
     /// A bounded, aggregate view for an opt-in hub replica. It deliberately
     /// contains no transcript, file path, prompt, credential, or work payload.
     /// The envelope sender is repeated in `node_id` so a replica can reject a
@@ -710,6 +717,19 @@ pub enum Command {
     /// that it runs an older build.
     ListingRead {
         channel: String,
+    },
+    /// A schedule kept on the receiver, made or changed from a co-member of
+    /// its channel: `action` is `create` (`body` is the new schedule), `update`
+    /// (`body` the changes), `delete`, `run`, `pause` or `resume`, the last
+    /// four on `schedule_id`. Answered with the schedule as the receiver now
+    /// holds it (the run, for `run`). An older peer cannot read this op and
+    /// answers that it runs an older build.
+    Schedule {
+        action: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        schedule_id: Option<String>,
+        #[serde(default)]
+        body: Value,
     },
 }
 

@@ -1907,6 +1907,13 @@ impl MeshClient {
                 sent.push(channel);
             }
         }
+        // Beside each snapshot, the schedules on its channel: a peer that
+        // joined or fell behind learns them without waiting for a change.
+        for (channel, payload) in frames::schedules(&self.store, &me) {
+            if sent.contains(&channel) {
+                let _ = self.enqueue(&channel, None, &payload);
+            }
+        }
         sent
     }
 

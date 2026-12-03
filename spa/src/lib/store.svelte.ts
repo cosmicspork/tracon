@@ -26,6 +26,7 @@ import type {
   ProviderInfo,
   PublicationProgress,
   RecipeOffer,
+  Schedule,
   Queue,
   Review,
   Session,
@@ -73,6 +74,8 @@ class Store {
   issues = $state<OperatorIssue[]>([])
   /** Repository recipes other nodes offered this one, every state. */
   offers = $state<RecipeOffer[]>([])
+  /** Schedules kept here and each peer's as last reported (`/api/schedules`). */
+  schedules = $state<Schedule[]>([])
   sessions = $state<Map<string, Session>>(new Map())
   /** The latest step of each review's publication attempt this tab heard, by review id. */
   publications = $state<Map<string, PublicationProgress>>(new Map())
@@ -230,6 +233,7 @@ class Store {
       'restart',
       'publication',
       'review_detail',
+      'schedules',
     ] as const) {
       source.addEventListener(name, (m) => this.onFrame(JSON.parse((m as MessageEvent).data)))
     }
@@ -316,6 +320,17 @@ class Store {
     if (questions.status === 'fulfilled') this.questions = questions.value.questions
     if (issues.status === 'fulfilled') this.issues = issues.value.issues
     if (offers.status === 'fulfilled') this.offers = offers.value.offers
+    await this.refreshSchedules()
+  }
+
+  /** Schedules, read again when the node says they changed and with the interventions. */
+  async refreshSchedules() {
+    if (this.authRequired) return
+    try {
+      this.schedules = (await api.schedules()).schedules
+    } catch {
+      /* an older node has none; a failure keeps what was shown */
+    }
   }
 
   /** Distinguish "log in" from "unreachable" after the stream drops. */
@@ -364,6 +379,7 @@ class Store {
     this.questions = []
     this.issues = []
     this.offers = []
+    this.schedules = []
     this.authRequired = true
   }
 
@@ -474,6 +490,10 @@ class Store {
       }
       case 'restart': {
         this.restart = frame
+        break
+      }
+      case 'schedules': {
+        void this.refreshSchedules()
         break
       }
       case 'review_detail': {

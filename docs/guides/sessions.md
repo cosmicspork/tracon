@@ -109,6 +109,28 @@ week only; for an hour, `at` is the minute past it). A schedule that could never
 channel) is refused when it is kept, not when it fires. Schedules and their runs are in
 the data export.
 
+A schedule can be kept on another node of its channel: `--node homelab`, or `node_id`
+on `POST /api/schedules`. It is made there by a forwarded command, authorised as a
+forwarded session start is: the node asking and the node keeping it must both be
+members of the schedule's channel (of both channels, when a change moves it to
+another). Changing, pausing, resuming, running and removing a peer's schedule go the
+same way, to the node that keeps it, which decides them under its own checks and
+answers refusals in its own words, prefixed with its name. Each node lists its
+schedules, with their last runs, to the members of each channel whenever one is made,
+changed, removed or fires, and beside each snapshot; `GET /api/schedules` gives this
+node's (`here`) and each peer's as it last reported them (`reported_ms`). While a peer
+is unreachable its schedules are still listed, with `unreachable` saying so, and a
+change to one is refused with the reason rather than sent.
+
+In the interface, **Schedules** in the navigation lists them grouped by the node that
+keeps each one, with when each comes next, its rule in words and its last runs; each
+has Run now, Pause or Resume, and Edit, and **New schedule** opens the same form with
+the command line that makes it. A peer's that cannot be reached is dimmed with its
+actions off. Home has a **scheduled** lane of what comes next, and a paused schedule is
+waiting on you there with why it paused. The composer's **when** segment keeps a start
+as a schedule instead (once, later, or on a repeat) and saves it rather than starting
+it.
+
 ### Where a session executes
 
 A session has two places: the node that supervises it (its record, its card, its

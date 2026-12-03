@@ -212,6 +212,16 @@ reachable again, when the peer is heard from again, and after the host resumes f
 suspend, and applies the answer as that peer's snapshot. The contract version is
 unmoved: an older peer cannot read the op and answers that it runs an older build, and
 its copies settle at its next listing as before.
+A `schedules` payload `{ schedules }` lists the sender's schedules on a channel, each
+with its rule, its start, whether it is paused and its last runs, possibly none: sent
+when one is made, changed, removed or fires, and beside each snapshot. A peer keeps the
+list as last reported and shows it, read-only, while the sender is unreachable. A
+`schedule` command `{ action, schedule_id, body }` makes (`create`), changes (`update`),
+removes (`delete`), runs, pauses or resumes a schedule kept on the receiver, for a
+co-member of the schedule's channel (of both channels, when an update moves it), and
+answers the schedule as the receiver now holds it. The contract version is unmoved: an
+older peer drops the payload, and cannot read the command and answers that it runs an
+older build.
 The `node` payload's row may carry `runtimes`, the runtimes the sender offers a session
 (`{ runtime, tier, default }`), and a `create` command's `spec` or a fork package may
 carry `execute_on`, the one the session must execute on. Both are additive and the

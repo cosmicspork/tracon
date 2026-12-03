@@ -149,6 +149,10 @@ const WORKSPACE_DIRS: &[&str] = &["workspaces", "workspace-staging"];
 /// exported.
 pub const OMITTED_TABLES: &[(&str, &str)] = &[
     (
+        "peer_schedule",
+        "peers' schedules as they last reported them: each is exported by the node that keeps it",
+    ),
+    (
         "provider_catalogue",
         "each provider's model list as it last gave it: fetched again from the provider, and \
          an upstream such as 127.0.0.1 exists on one node only",

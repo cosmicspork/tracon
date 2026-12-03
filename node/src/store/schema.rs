@@ -2069,6 +2069,17 @@ const MIGRATIONS: &[&str] = &[
     CREATE INDEX schedule_run_schedule ON schedule_run(schedule_id, fired_ms);
     CREATE INDEX schedule_run_session ON schedule_run(session_id);
     "#,
+    // 101: each peer's schedules on each channel as it last reported them
+    // (`schedules` payload), shown read-only while it is unreachable.
+    r#"
+    CREATE TABLE peer_schedule (
+        node_id         TEXT NOT NULL,
+        channel         TEXT NOT NULL,
+        schedules_json  TEXT NOT NULL,
+        reported_ms     INTEGER NOT NULL,
+        PRIMARY KEY (node_id, channel)
+    );
+    "#,
 ];
 
 /// Migrations that SQL alone cannot express, run right after the numbered

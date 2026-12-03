@@ -9159,6 +9159,13 @@ impl crate::mesh::forward::CommandExecutor for AppState {
             C::ReviewUnwatch { request } => forwarded_review_unwatch(self, sender, request).await,
             C::ReviewRead { request } => forwarded_review_read(self, sender, request).await,
             C::ListingRead { channel } => forwarded_listing_read(self, &channel),
+            // Checked there: the sender and this node on the schedule's
+            // channel, as for a forwarded session start.
+            C::Schedule {
+                action,
+                schedule_id,
+                body,
+            } => super::schedules::forwarded(self, sender, &action, schedule_id, body),
             // Scoped by `forwarded_scope`: owned here, the sender on its channel.
             C::ReviewThread { review_id, change } => {
                 super::threads::forwarded(self, &review_id, change).await

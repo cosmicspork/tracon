@@ -105,6 +105,10 @@ pub enum Frame {
     ReviewDetail {
         review_id: String,
     },
+    /// Schedules changed here or on a peer, or one fired: the Schedules page
+    /// reads them again. This node's own are listed to the members of each
+    /// of their channels (`Payload::Schedules`).
+    Schedules,
 }
 
 impl Frame {
@@ -129,6 +133,7 @@ impl Frame {
             Frame::Restart(_) => "restart",
             Frame::Publication(_) => "publication",
             Frame::ReviewDetail { .. } => "review_detail",
+            Frame::Schedules => "schedules",
         }
     }
 

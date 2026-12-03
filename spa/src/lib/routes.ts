@@ -72,7 +72,19 @@ export type Screen =
   | { name: 'review' | 'approval' | 'promotion' | 'session' | 'task' | 'plugin'; id: string }
   | { name: 'doc'; channel: string; slug: string; edit: boolean }
   | {
-      name: 'sessions' | 'reviews' | 'enroll' | 'usage' | 'tasks' | 'more' | 'docs' | 'memories' | 'plugins' | 'settings' | 'home'
+      name:
+        | 'sessions'
+        | 'reviews'
+        | 'enroll'
+        | 'usage'
+        | 'tasks'
+        | 'more'
+        | 'docs'
+        | 'memories'
+        | 'schedules'
+        | 'plugins'
+        | 'settings'
+        | 'home'
     }
 
 /** Every screen's name, so a test can hold the screen audit to all of them. */
@@ -92,6 +104,7 @@ export const SCREENS = Object.keys({
   doc: 1,
   docs: 1,
   memories: 1,
+  schedules: 1,
   plugins: 1,
   plugin: 1,
   settings: 1,
@@ -123,6 +136,7 @@ export function screenFor(path: string): Screen {
   if (doc) return { name: 'doc', channel: doc[1], slug: doc[2], edit: Boolean(doc[3]) }
   if (path.startsWith('/docs')) return { name: 'docs' }
   if (path.startsWith('/memories')) return { name: 'memories' }
+  if (path === '/schedules') return { name: 'schedules' }
   const plugin = path.match(/^\/plugins\/([^/]+)\/?$/)
   if (plugin) return { name: 'plugin', id: decodeURIComponent(plugin[1]) }
   if (path === '/plugins') return { name: 'plugins' }
