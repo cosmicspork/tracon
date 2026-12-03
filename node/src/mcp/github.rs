@@ -380,6 +380,8 @@ pub async fn call(
                 "mergeable_state": pr["mergeable_state"],
                 "head": pr["head"]["ref"],
                 "head_sha": pr["head"]["sha"],
+                // Once merged: the commit the merge made on the base.
+                "merge_commit_sha": if pr["merged"] == true { pr["merge_commit_sha"].clone() } else { Value::Null },
                 "base": pr["base"]["ref"],
                 "comments": pr["comments"],
                 "last_comment_at": last_comment_at,
@@ -1245,6 +1247,28 @@ fn review_decision(v: &Value) -> (&'static str, Vec<Value>) {
         "none"
     };
     (decision, latest)
+}
+
+/// The checks on one commit of `repo`, rolled up as `pr_status` rolls up a
+/// head's: what following reads of a merge commit on the base branch.
+pub async fn commit_checks(
+    broker: &SharedBroker,
+    http: &reqwest::Client,
+    ctx: &CallContext,
+    repo: &str,
+    sha: &str,
+) -> Result<Value, String> {
+    let (token, api) = endpoint(broker, ctx)?;
+    let gh = Client {
+        http,
+        token: &token,
+    };
+    let runs = gh
+        .get(&format!(
+            "{api}/repos/{repo}/commits/{sha}/check-runs?per_page=100"
+        ))
+        .await?;
+    Ok(rollup(&runs))
 }
 
 /// Check runs, counted the way a reviewer reads them.
