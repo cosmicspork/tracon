@@ -865,7 +865,9 @@ no rules means everything is asked.
 The signing key is the operator key, and any node holding it signs. `tracon operator
 key share --to <node>` gives it to another member, sealed to that node, after showing
 its name and fingerprint; `tracon operator key drop` removes it from a node; `tracon
-operator key status` lists which nodes hold it. Settings › Permissions & policies signs
+operator key status` lists which nodes hold it; `tracon operator key rotate` replaces it
+and moves every member's pin; `tracon operator key offer --to <node>` and, on that node,
+`tracon operator key accept` pin it on a node that joined before any policy. Settings › Permissions & policies signs
 and applies on a holding node from any signed-in browser, with a passkey for each step
 when the browser is not on the node's own machine.
 

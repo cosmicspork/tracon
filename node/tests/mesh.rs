@@ -1367,6 +1367,93 @@ async fn the_operator_key_is_kept_by_a_peer_only_when_it_is_the_pinned_one() {
     assert!(refusal.contains("operator key refused by"), "{refusal}");
 }
 
+#[tokio::test]
+async fn a_key_rotation_moves_a_peers_pin_and_a_pinless_peer_is_only_offered_one() {
+    use tracon::mesh::client::PIN_OFFER_PREFIX;
+    use tracon::policy::bundle::{self, Paths};
+    state::isolate();
+    let (a, b) = pair().await;
+    // Both nodes share this process's state directory: what is on disk
+    // between A's turn and B's is set to what B would hold.
+    let first = bundle::initialize_shipped().unwrap();
+    let old = first.pubkey_hex.clone();
+    a.client.refresh_members().await.unwrap();
+    b.client.refresh_members().await.unwrap();
+    a.store
+        .set_node_policy_metadata(&b.id.node_id(), Some(&old), Some(&first.sha256), true)
+        .unwrap();
+    let as_b_pinning = |key: &str, sig: &str| {
+        std::fs::write(Paths::public_key(), key).unwrap();
+        std::fs::write(Paths::signature(), sig).unwrap();
+        let _ = std::fs::remove_file(Paths::rotations());
+        let _ = std::fs::remove_file(Paths::signing_key());
+    };
+
+    let (rotation, sent) = a.client.rotate_operator_key().unwrap();
+    assert_eq!(sent, 1, "B pins the key that was rotated away");
+    assert_eq!(rotation.old, old);
+    let new = rotation.new.clone();
+    let new_signing = std::fs::read_to_string(Paths::signing_key()).unwrap();
+    let new_sig = std::fs::read_to_string(Paths::signature()).unwrap();
+    let me = a.store.get_node(&a.id.node_id()).unwrap().unwrap();
+    assert_eq!(me.policy_identity.as_deref(), Some(new.as_str()));
+    // Not sent again until it is due, unless asked.
+    assert_eq!(
+        a.client.send_operator_key_rotations(None, now_ms(), false),
+        0
+    );
+
+    as_b_pinning(&old, &first.sig_hex);
+    a.client.drain_once().await.unwrap();
+    b.client.pull_once().await.unwrap();
+    assert_eq!(bundle::public_identity().unwrap(), new, "B moved its pin");
+    assert_eq!(bundle::current().unwrap().toml, first.toml);
+    assert_eq!(bundle::rotations(), vec![rotation.clone()]);
+    let me = b.store.get_node(&b.id.node_id()).unwrap().unwrap();
+    assert_eq!(me.policy_identity.as_deref(), Some(new.as_str()));
+
+    // A rotation the pinned key did not sign is refused, and the pin stays.
+    let (stranger, _) = bundle::generate_key();
+    let mut forged = rotation.clone();
+    forged.old_sig =
+        hex::encode(ed25519_dalek::Signer::sign(&stranger, b"not the rotation").to_bytes());
+    as_b_pinning(&old, &first.sig_hex);
+    a.client
+        .enqueue_direct(
+            MESH_CHANNEL,
+            &b.id.node_id(),
+            &Payload::OperatorKeyRotation {
+                records: vec![serde_json::to_value(&forged).unwrap()],
+                toml: first.toml.clone(),
+                sig_hex: new_sig.clone(),
+            },
+        )
+        .unwrap();
+    a.client.drain_once().await.unwrap();
+    b.client.pull_once().await.unwrap();
+    assert_eq!(bundle::public_identity().unwrap(), old);
+    let refusal = b.client.snapshot().last_refusal.unwrap_or_default();
+    assert!(refusal.contains("operator key rotation from"), "{refusal}");
+
+    // A node that pins nothing keeps an offered pin for its operator, and
+    // nothing more.
+    std::fs::write(Paths::public_key(), &new).unwrap();
+    std::fs::write(Paths::signature(), &new_sig).unwrap();
+    std::fs::write(Paths::signing_key(), &new_signing).unwrap();
+    assert!(bundle::holds_key());
+    a.client.offer_policy_pin(&b.id.node_id()).unwrap();
+    std::fs::remove_file(Paths::public_key()).unwrap();
+    let _ = std::fs::remove_file(Paths::signing_key());
+    a.client.drain_once().await.unwrap();
+    b.client.pull_once().await.unwrap();
+    assert!(bundle::public_identity().is_err(), "an offer is not a pin");
+    let offers = b.store.kv_with_prefix(PIN_OFFER_PREFIX).unwrap();
+    assert_eq!(offers.len(), 1);
+    assert_eq!(offers[0].0, format!("{PIN_OFFER_PREFIX}{}", a.id.node_id()));
+    let offer: serde_json::Value = serde_json::from_str(&offers[0].1).unwrap();
+    assert_eq!(offer["pubkey_hex"], new.as_str());
+}
+
 /// B's broker, sealed in a directory of its own, holding `glab` as A handed
 /// it over: the copy a revoke from A is for.
 async fn shared_from_a(

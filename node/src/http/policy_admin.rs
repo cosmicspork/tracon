@@ -19,6 +19,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::{
+    mesh::client::{MeshClient, PIN_OFFER_PREFIX},
     policy::bundle,
     store::{now_ms, PolicyRolloutRow},
 };
@@ -323,6 +324,210 @@ pub async fn operator_key(
         "fingerprint": fingerprint,
         "held_here": bundle::holds_key(),
         "holders": holders(&state)?,
+        "rotations": bundle::rotations().len(),
+        "pin_offers": pin_offers(&state)?,
+    })))
+}
+
+/// Pins members offered this node, which pins none yet: who offered each
+/// and the key's fingerprint, for its operator to accept or not.
+fn pin_offers(state: &AppState) -> ApiResult<Vec<Value>> {
+    if bundle::public_identity().is_ok() {
+        return Ok(Vec::new());
+    }
+    let mut offers = Vec::new();
+    for (key, value, updated_ms) in state.store().kv_with_prefix(PIN_OFFER_PREFIX)? {
+        let from = key[PIN_OFFER_PREFIX.len()..].to_string();
+        let Ok(offer) = serde_json::from_str::<Value>(&value) else {
+            continue;
+        };
+        let identity = offer["pubkey_hex"].as_str().unwrap_or_default().to_string();
+        let name = state.store().get_node(&from)?.map(|node| node.name);
+        offers.push(json!({
+            "from": from,
+            "name": name,
+            "fingerprint": proto::enroll::fingerprint_hex(&identity),
+            "identity": identity,
+            "offered_ms": updated_ms,
+        }));
+    }
+    Ok(offers)
+}
+
+fn mesh_of(state: &AppState) -> ApiResult<&MeshClient> {
+    state
+        .mesh
+        .as_deref()
+        .ok_or_else(|| ApiError::new(StatusCode::CONFLICT, "this node is not connected to a mesh"))
+}
+
+/// `POST /api/admin/operator-key/rotate`: replace the operator key with a
+/// new one, at a machine that holds it (`tracon operator key rotate`). The
+/// rotation, signed by both keys, goes to every member that pins the old
+/// one, and to any that was away when it comes back. Other holders of the
+/// old key no longer hold the operator key; share the new one again.
+pub async fn rotate_operator_key(
+    State(state): State<AppState>,
+    _admin: Administrator,
+    _local: Loopback,
+) -> ApiResult<Json<Value>> {
+    holds_key()?;
+    let (rotation, sent) = match &state.mesh {
+        Some(mesh) => mesh
+            .rotate_operator_key()
+            .map_err(|error| ApiError::new(StatusCode::CONFLICT, error.to_string()))?,
+        None => {
+            let (rotation, signed) = {
+                let mut cached = state.tools.policy.write();
+                let (rotation, signed) = bundle::rotate().map_err(bundle_error)?;
+                *cached = signed.policy.clone();
+                (rotation, signed)
+            };
+            state.store().set_node_policy_metadata(
+                &state.node_id,
+                Some(&signed.pubkey_hex),
+                Some(&signed.sha256),
+                true,
+            )?;
+            state
+                .store()
+                .supersede_policy_rollouts("Superseded: the operator key was rotated.")?;
+            (rotation, 0)
+        }
+    };
+    tracing::info!(sent, "operator key rotated");
+    Ok(Json(json!({
+        "old_fingerprint": proto::enroll::fingerprint_hex(&rotation.old),
+        "fingerprint": proto::enroll::fingerprint_hex(&rotation.new),
+        "identity": rotation.new,
+        "sent": sent,
+    })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OfferPinRequest {
+    pub to: String,
+}
+
+/// `POST /api/admin/operator-key/offer-pin` with `{to}`: offer the operator
+/// key's public half to a member that pins none (it joined before any
+/// policy existed). Only at a machine that holds the key; the member's own
+/// operator accepts it there with `tracon operator key accept`.
+pub async fn offer_policy_pin(
+    State(state): State<AppState>,
+    _admin: Administrator,
+    _local: Loopback,
+    Json(request): Json<OfferPinRequest>,
+) -> ApiResult<Json<Value>> {
+    holds_key()?;
+    let mesh = mesh_of(&state)?;
+    let node = state.store().get_node(&request.to)?.ok_or_else(|| {
+        ApiError::new(
+            StatusCode::NOT_FOUND,
+            format!("no member {} is known here", request.to),
+        )
+    })?;
+    if node.is_self != 0 {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "this node already pins the key",
+        ));
+    }
+    if let Some(pin) = node.policy_identity.as_deref() {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            format!(
+                "{} already pins an operator key ({}); a pin is replaced only by a rotation",
+                node.name,
+                proto::enroll::fingerprint_hex(pin).unwrap_or_else(|| pin.to_string())
+            ),
+        ));
+    }
+    mesh.offer_policy_pin(&node.id)
+        .map_err(|error| ApiError::new(StatusCode::CONFLICT, error.to_string()))?;
+    let identity = bundle::public_identity().map_err(bundle_error)?;
+    Ok(Json(json!({
+        "node_id": node.id,
+        "name": node.name,
+        "fingerprint": proto::enroll::fingerprint_hex(&identity),
+    })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AcceptPinRequest {
+    pub from: String,
+    /// The key the operator confirmed: the offer must still be for it.
+    pub identity: String,
+}
+
+/// `POST /api/admin/operator-key/accept-pin` with `{from, identity}`: make
+/// the key a member offered this node's pin, and install the bundle it
+/// signs. Only at this node's own machine, after its operator compared the
+/// fingerprint, and only while the node pins no key.
+pub async fn accept_policy_pin(
+    State(state): State<AppState>,
+    _admin: Administrator,
+    _local: Loopback,
+    Json(request): Json<AcceptPinRequest>,
+) -> ApiResult<Json<Value>> {
+    let key = format!("{PIN_OFFER_PREFIX}{}", request.from);
+    let offer = state
+        .store()
+        .kv_get(&key)?
+        .and_then(|value| serde_json::from_str::<Value>(&value).ok())
+        .ok_or_else(|| {
+            ApiError::new(
+                StatusCode::NOT_FOUND,
+                format!("{} has offered this node no pin", request.from),
+            )
+        })?;
+    let field = |name: &str| offer[name].as_str().unwrap_or_default().to_string();
+    let (toml, sig_hex, pubkey_hex) = (field("toml"), field("sig_hex"), field("pubkey_hex"));
+    if pubkey_hex != request.identity.trim().to_ascii_lowercase() {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "the offer is for another key than the one confirmed",
+        ));
+    }
+    let policy = {
+        let mut cached = state.tools.policy.write();
+        if bundle::public_identity().is_ok() {
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "this node already pins an operator key; a pin is replaced only by a rotation",
+            ));
+        }
+        let policy = bundle::install(&toml, &sig_hex, &pubkey_hex, true).map_err(bundle_error)?;
+        *cached = policy.clone();
+        policy
+    };
+    let sha256 = bundle::sha256(&toml);
+    state
+        .store()
+        .record_policy_installation(&sha256, Some(&request.from), None)?;
+    state.store().set_node_policy_metadata(
+        &state.node_id,
+        Some(&pubkey_hex),
+        Some(&sha256),
+        true,
+    )?;
+    for (offered, _, _) in state.store().kv_with_prefix(PIN_OFFER_PREFIX)? {
+        state.store().kv_delete(&offered)?;
+    }
+    match &state.mesh {
+        Some(mesh) => mesh.note_holds_operator_key(),
+        None => {
+            let _ = state
+                .store()
+                .set_node_holds_operator_key(&state.node_id, false);
+        }
+    }
+    tracing::info!(from = %request.from, "policy pin accepted");
+    Ok(Json(json!({
+        "fingerprint": proto::enroll::fingerprint_hex(&pubkey_hex),
+        "policy_version": policy.version,
     })))
 }
 

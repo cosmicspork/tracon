@@ -4036,6 +4036,24 @@ impl Store {
         Ok(())
     }
 
+    pub fn kv_delete(&self, k: &str) -> Result<bool> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn.execute("DELETE FROM kv WHERE k=?1", [k])? > 0)
+    }
+
+    /// Every key under `prefix`, with its value and when it was written,
+    /// in key order.
+    pub fn kv_with_prefix(&self, prefix: &str) -> Result<Vec<(String, String, i64)>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT k, v, updated_ms FROM kv WHERE substr(k, 1, length(?1)) = ?1 ORDER BY k",
+        )?;
+        let rows = stmt
+            .query_map([prefix], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<std::result::Result<_, _>>()?;
+        Ok(rows)
+    }
+
     /// Set the operator token hash and drop every logged-in client in one
     /// transaction: rotating the token must not leave an old cookie working.
     pub fn set_operator_token(&self, hash: Option<&str>) -> Result<()> {

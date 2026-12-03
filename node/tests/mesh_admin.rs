@@ -1445,3 +1445,113 @@ async fn a_node_not_naming_the_peer_takes_no_admin_request() {
     assert!(b.store.authority_grants(false).unwrap().is_empty());
     assert_ne!(b_bindings(&b)["external_stopped"], true);
 }
+
+#[tokio::test]
+async fn a_node_with_no_pin_takes_one_only_when_its_own_operator_accepts_it() {
+    use tracon::policy::bundle::{self, Paths};
+    let _lock = state::config_lock().await;
+    state::isolate_dirs();
+    let (a, b) = pair(&[]).await;
+    let bi = b.id.node_id();
+    for n in [&a, &b] {
+        let r = local(
+            n,
+            "POST",
+            "/api/auth/token",
+            Some(&json!({ "token_hash": auth::hash(TOKEN) })),
+        )
+        .await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    }
+    let bearer = format!("Bearer {TOKEN}");
+    // Both nodes share this process's state directory: A holds the key
+    // while it offers, and B pins nothing while it accepts.
+    let shipped = bundle::initialize_shipped().unwrap();
+    let signing = std::fs::read_to_string(Paths::signing_key()).unwrap();
+
+    let r = admin(
+        &a,
+        &bearer,
+        "POST",
+        "/api/admin/operator-key/offer-pin",
+        Some(&json!({ "to": bi })),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    std::fs::remove_file(Paths::public_key()).unwrap();
+    std::fs::remove_file(Paths::signing_key()).unwrap();
+    a.client.drain_once().await.unwrap();
+    b.client.pull_once().await.unwrap();
+
+    let r = admin(&b, &bearer, "GET", "/api/admin/operator-key", None).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.body["identity"], Value::Null);
+    let offers = r.body["pin_offers"].as_array().unwrap().clone();
+    assert_eq!(offers.len(), 1, "{}", r.body);
+    assert_eq!(offers[0]["from"], a.id.node_id());
+    assert_eq!(offers[0]["identity"], shipped.pubkey_hex.as_str());
+
+    // Only for the key its operator compared.
+    let wrong = json!({ "from": a.id.node_id(), "identity": "00".repeat(32) });
+    let r = admin(
+        &b,
+        &bearer,
+        "POST",
+        "/api/admin/operator-key/accept-pin",
+        Some(&wrong),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::CONFLICT, "{}", r.body);
+    assert!(bundle::public_identity().is_err());
+
+    let right = json!({ "from": a.id.node_id(), "identity": shipped.pubkey_hex });
+    let r = admin(
+        &b,
+        &bearer,
+        "POST",
+        "/api/admin/operator-key/accept-pin",
+        Some(&right),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(bundle::public_identity().unwrap(), shipped.pubkey_hex);
+    assert!(!bundle::holds_key(), "a pin is not the key");
+    let me = b.store.get_node(&bi).unwrap().unwrap();
+    assert_eq!(
+        me.policy_identity.as_deref(),
+        Some(shipped.pubkey_hex.as_str())
+    );
+
+    // Once pinned, no offer is listed and none can be taken.
+    let r = admin(&b, &bearer, "GET", "/api/admin/operator-key", None).await;
+    assert_eq!(r.body["pin_offers"], json!([]));
+    let r = admin(
+        &b,
+        &bearer,
+        "POST",
+        "/api/admin/operator-key/accept-pin",
+        Some(&right),
+    )
+    .await;
+    assert_ne!(r.status, StatusCode::OK, "{}", r.body);
+
+    // A node that pins a key is not offered another.
+    std::fs::write(Paths::signing_key(), signing).unwrap();
+    a.store
+        .set_node_policy_metadata(&bi, Some(&shipped.pubkey_hex), Some(&shipped.sha256), true)
+        .unwrap();
+    let r = admin(
+        &a,
+        &bearer,
+        "POST",
+        "/api/admin/operator-key/offer-pin",
+        Some(&json!({ "to": bi })),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::CONFLICT, "{}", r.body);
+}
+
+/// As the CLI at the node's own machine: its operator token, from loopback.
+async fn admin(n: &Node, bearer: &str, method: &str, uri: &str, body: Option<&Value>) -> Reply {
+    send(n, method, uri, LOCAL, &[("authorization", bearer)], body).await
+}

@@ -33,6 +33,8 @@ pub enum BundleError {
     Untrusted,
     #[error("a policy bundle or signing identity already exists; initialization never replaces custom policy or rotates keys")]
     AlreadyConfigured,
+    #[error("the key rotation does not follow from the key this node pins: {0}")]
+    BadRotation(String),
 }
 
 /// Where the bundle, its signature, and the keys live.
@@ -53,6 +55,11 @@ impl Paths {
     /// signs policy.
     pub fn signing_key() -> PathBuf {
         crate::config::Config::state_dir().join("policy-key")
+    }
+    /// Every rotation of the operator key this node has made or taken, in
+    /// order: public, and what a member that missed some is sent.
+    pub fn rotations() -> PathBuf {
+        crate::config::Config::state_dir().join("policy-key.rotations")
     }
 }
 
@@ -180,6 +187,188 @@ pub fn drop_key() -> Result<bool, BundleError> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(e) => Err(e.into()),
     }
+}
+
+/// One rotation of the operator key: `old` hands over to `new` at
+/// `issued_ms`. Signed by the old key, which is what a member that pins it
+/// checks, and by the new one, so a rotation can only name a key someone
+/// holds.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Rotation {
+    pub old: String,
+    pub new: String,
+    pub issued_ms: i64,
+    pub old_sig: String,
+    pub new_sig: String,
+}
+
+impl Rotation {
+    /// The bytes both keys sign.
+    fn message(old: &str, new: &str, issued_ms: i64) -> String {
+        format!("tracon-operator-key-rotation/v1\n{old}\n{new}\n{issued_ms}\n")
+    }
+
+    /// Whether both signatures hold for this record's own keys.
+    fn verifies(&self) -> bool {
+        let message = Self::message(&self.old, &self.new, self.issued_ms);
+        let key =
+            |hex_key: &str| -> Option<[u8; 32]> { hex::decode(hex_key).ok()?.try_into().ok() };
+        match (key(&self.old), key(&self.new)) {
+            (Some(old), Some(new)) => {
+                verify(&message, &self.old_sig, &old).is_ok()
+                    && verify(&message, &self.new_sig, &new).is_ok()
+            }
+            _ => false,
+        }
+    }
+}
+
+/// The rotations this node has made or taken, oldest first.
+pub fn rotations() -> Vec<Rotation> {
+    std::fs::read_to_string(Paths::rotations())
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+fn write_rotations(list: &[Rotation]) -> Result<(), BundleError> {
+    let text = serde_json::to_string_pretty(list).map_err(|e| BundleError::Parse(e.to_string()))?;
+    let path = Paths::rotations();
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, text)?;
+    std::fs::rename(&tmp, &path)?;
+    Ok(())
+}
+
+/// Whether `key` is one this node's rotations have moved past: a member
+/// still pinning it is owed the rotations from there.
+pub fn is_rotated_from(key: &str) -> bool {
+    let key = key.trim().to_ascii_lowercase();
+    rotations().iter().any(|r| r.old == key)
+}
+
+/// Replace the operator key with a new one, here, on a node that holds it:
+/// a record signed by both keys, the installed bundle signed again with the
+/// new one, and the new key written. Returns the record and the bundle as
+/// now signed, for the members.
+pub fn rotate() -> Result<(Rotation, SignedBundle), BundleError> {
+    if !holds_key() {
+        return Err(BundleError::NoKey);
+    }
+    let installed = current()?;
+    let old_signing = SigningKey::from_bytes(&read_hex_key(&Paths::signing_key())?);
+    let (new_signing, new_verifying) = generate_key();
+    let old = hex::encode(old_signing.verifying_key().to_bytes());
+    let new = hex::encode(new_verifying.to_bytes());
+    let issued_ms = crate::store::now_ms();
+    let message = Rotation::message(&old, &new, issued_ms);
+    let rotation = Rotation {
+        old,
+        new,
+        issued_ms,
+        old_sig: hex::encode(old_signing.sign(message.as_bytes()).to_bytes()),
+        new_sig: hex::encode(new_signing.sign(message.as_bytes()).to_bytes()),
+    };
+    let sig_hex = hex::encode(new_signing.sign(installed.toml.as_bytes()).to_bytes());
+    let mut list = rotations();
+    list.push(rotation.clone());
+    write_rotations(&list)?;
+    write_key(&new_signing)?;
+    let tmp = Paths::signature().with_extension("tmp");
+    std::fs::write(&tmp, &sig_hex)?;
+    std::fs::rename(&tmp, Paths::signature())?;
+    Ok((rotation, current()?))
+}
+
+/// What came of a rotation a member sent.
+#[derive(Debug, Clone)]
+pub enum Rotated {
+    /// The pin moved to the newest key; the bundle that came with it is
+    /// installed.
+    Moved(Policy),
+    /// This node already pins the newest key.
+    AlreadyCurrent,
+}
+
+/// Take a chain of rotations from a member: from the key this node pins,
+/// each record must follow from the last and verify under both its keys.
+/// The bundle that comes with it must verify under the newest key; it is
+/// installed with the new pin, and a private half of a key rotated away is
+/// removed. A chain that does not start at this node's pin, or breaks, is
+/// refused whole.
+pub fn take_rotation(
+    chain: &[Rotation],
+    bundle: &str,
+    sig_hex: &str,
+) -> Result<Rotated, BundleError> {
+    let pinned = hex::encode(read_hex_key(&Paths::public_key()).map_err(|e| match e {
+        BundleError::Io(_) => BundleError::Untrusted,
+        other => other,
+    })?);
+    let Some(start) = chain.iter().position(|r| r.old == pinned) else {
+        if chain.last().is_some_and(|r| r.new == pinned) || chain.is_empty() {
+            return Ok(Rotated::AlreadyCurrent);
+        }
+        return Err(BundleError::BadRotation(
+            "no rotation in it is from the pinned key".into(),
+        ));
+    };
+    let mut key = pinned.clone();
+    let mut taken = Vec::new();
+    for rotation in &chain[start..] {
+        if rotation.old != key {
+            return Err(BundleError::BadRotation(format!(
+                "a rotation from {} does not follow from {}",
+                short(&rotation.old),
+                short(&key)
+            )));
+        }
+        if !rotation.verifies() {
+            return Err(BundleError::BadRotation(format!(
+                "the rotation to {} is not signed by both keys",
+                short(&rotation.new)
+            )));
+        }
+        key = rotation.new.clone();
+        taken.push(rotation.clone());
+    }
+    let newest: [u8; 32] = hex::decode(&key)
+        .ok()
+        .and_then(|b| b.try_into().ok())
+        .ok_or_else(|| BundleError::BadKey("expected 32 hex bytes".into()))?;
+    verify(bundle, sig_hex.trim(), &newest)?;
+    let mut policy: Policy =
+        toml::from_str(bundle).map_err(|e| BundleError::Parse(e.to_string()))?;
+    policy.trusted = true;
+
+    let mut list = rotations();
+    for rotation in taken {
+        if !list.contains(&rotation) {
+            list.push(rotation);
+        }
+    }
+    write_rotations(&list)?;
+    // A private half of a key that no longer stands for the operator signs
+    // nothing anyone accepts; it is not kept.
+    if let Ok(private) = read_hex_key(&Paths::signing_key()) {
+        if SigningKey::from_bytes(&private).verifying_key().to_bytes() != newest {
+            let _ = std::fs::remove_file(Paths::signing_key());
+        }
+    }
+    let write_atomic = |path: PathBuf, text: &str| -> Result<(), BundleError> {
+        let tmp = path.with_extension("tmp");
+        std::fs::write(&tmp, text)?;
+        std::fs::rename(&tmp, &path)?;
+        Ok(())
+    };
+    write_atomic(Paths::public_key(), &key)?;
+    write_atomic(Paths::signature(), sig_hex.trim())?;
+    write_atomic(Paths::bundle(), bundle)?;
+    Ok(Rotated::Moved(policy))
+}
+
+fn short(key: &str) -> String {
+    proto::enroll::fingerprint_hex(key).unwrap_or_else(|| key.chars().take(12).collect())
 }
 
 /// A verified immutable bundle. The signing key is deliberately not part of
@@ -501,6 +690,110 @@ mod tests {
         assert!(matches!(private_key_hex(), Err(BundleError::NoKey)));
         assert_eq!(public_identity().unwrap(), public);
         assert!(!drop_key().unwrap());
+    }
+
+    #[test]
+    fn a_rotation_moves_every_member_that_pins_the_old_key_and_no_other() {
+        let _dir = in_state_dir();
+        let (first, _) = generate_key();
+        write_key(&first).unwrap();
+        let toml = "version = 3\n";
+        install(
+            toml,
+            &sign(toml).unwrap(),
+            &public_identity().unwrap(),
+            false,
+        )
+        .unwrap();
+        let first_public = public_identity().unwrap();
+
+        // Rotated twice here: the bundle is signed by the newest key.
+        let (one, _) = rotate().unwrap();
+        let (two, signed) = rotate().unwrap();
+        assert_eq!(one.old, first_public);
+        assert_eq!(two.old, one.new);
+        assert_eq!(public_identity().unwrap(), two.new);
+        assert!(holds_key());
+        assert_eq!(signed.pubkey_hex, two.new);
+        assert_eq!(current().unwrap().toml, toml);
+        assert_eq!(rotations(), vec![one.clone(), two.clone()]);
+        assert!(is_rotated_from(&first_public));
+
+        // A member that still pins the first key, and holds it, takes both.
+        let chain = rotations();
+        std::fs::write(Paths::public_key(), &first_public).unwrap();
+        write_key(&first).unwrap();
+        std::fs::remove_file(Paths::rotations()).unwrap();
+        let policy = match take_rotation(&chain, toml, &signed.sig_hex).unwrap() {
+            Rotated::Moved(policy) => policy,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(policy.version, 3);
+        assert_eq!(public_identity().unwrap(), two.new);
+        assert!(
+            !Paths::signing_key().exists(),
+            "the rotated-away key is removed"
+        );
+        assert_eq!(rotations(), chain);
+        // Again: nothing to do.
+        assert!(matches!(
+            take_rotation(&chain, toml, &signed.sig_hex).unwrap(),
+            Rotated::AlreadyCurrent
+        ));
+
+        // A chain not from the pinned key, a broken one, or a forged record
+        // is refused whole.
+        std::fs::write(Paths::public_key(), &first_public).unwrap();
+        let (stranger, stranger_public) = generate_key();
+        let forged = Rotation {
+            old: hex::encode(stranger_public.to_bytes()),
+            new: two.new.clone(),
+            issued_ms: 1,
+            old_sig: String::new(),
+            new_sig: String::new(),
+        };
+        assert!(matches!(
+            take_rotation(std::slice::from_ref(&forged), toml, &signed.sig_hex),
+            Err(BundleError::BadRotation(_))
+        ));
+        assert!(matches!(
+            take_rotation(
+                &[one.clone(), forged.clone(), two.clone()],
+                toml,
+                &signed.sig_hex
+            ),
+            Err(BundleError::BadRotation(_))
+        ));
+        let mut unsigned = one.clone();
+        unsigned.new_sig = unsigned.old_sig.clone();
+        assert!(matches!(
+            take_rotation(&[unsigned], toml, &signed.sig_hex),
+            Err(BundleError::BadRotation(_))
+        ));
+        // Signed by the old key alone, to a key nobody showed they hold.
+        let message = Rotation::message(&first_public, &hex::encode(stranger_public.to_bytes()), 9);
+        let lone = Rotation {
+            old: first_public.clone(),
+            new: hex::encode(stranger_public.to_bytes()),
+            issued_ms: 9,
+            old_sig: hex::encode(first.sign(message.as_bytes()).to_bytes()),
+            new_sig: String::new(),
+        };
+        assert!(matches!(
+            take_rotation(
+                &[lone],
+                toml,
+                &hex::encode(stranger.sign(toml.as_bytes()).to_bytes())
+            ),
+            Err(BundleError::BadRotation(_))
+        ));
+        // A bundle not signed by the newest key.
+        assert!(take_rotation(&chain, toml, &sign_with(&first, toml)).is_err());
+        assert_eq!(public_identity().unwrap(), first_public, "nothing moved");
+    }
+
+    fn sign_with(key: &SigningKey, text: &str) -> String {
+        hex::encode(key.sign(text.as_bytes()).to_bytes())
     }
 
     #[test]

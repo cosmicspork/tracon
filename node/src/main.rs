@@ -1008,6 +1008,36 @@ enum OperatorKeyCommand {
         #[arg(long)]
         yes: bool,
     },
+    /// Replace the operator key with a new one. The rotation is signed by
+    /// both keys and goes to every member, which moves its pin; one that is
+    /// away takes it when it comes back. Other nodes that held the old key
+    /// no longer hold one: share the new key with them again.
+    Rotate {
+        /// Rotate without asking. For scripts.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Offer the operator key's public half to a member that pins none
+    /// (it joined before any policy existed). Its own operator accepts it
+    /// there with `tracon operator key accept`.
+    Offer {
+        /// The member: its name, its `node-…` name, or its id (a unique
+        /// prefix will do).
+        #[arg(long)]
+        to: String,
+    },
+    /// Pin the operator key a member offered this node, after showing its
+    /// fingerprint for you to compare with `tracon operator key status` on a
+    /// node that holds it. Only on a node that pins no key yet.
+    Accept {
+        /// The member that offered it (its name or id, as `status` lists it).
+        /// Needed only when more than one did.
+        #[arg(long)]
+        from: Option<String>,
+        /// Pin it without asking, once the fingerprint is shown. For scripts.
+        #[arg(long)]
+        yes: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -3560,6 +3590,123 @@ async fn operator_key_command(cmd: OperatorKeyCommand) -> Result<()> {
                 }
             );
             println!("held by:      {}", holder_names(&status));
+            for offer in status["pin_offers"].as_array().into_iter().flatten() {
+                println!(
+                    "offered pin:  {} from {} (`tracon operator key accept`)",
+                    offer["fingerprint"].as_str().unwrap_or("?"),
+                    offer["name"]
+                        .as_str()
+                        .or(offer["from"].as_str())
+                        .unwrap_or("?")
+                );
+            }
+            Ok(())
+        }
+        OperatorKeyCommand::Rotate { yes } => {
+            if status["held_here"] != true {
+                anyhow::bail!(
+                    "this node does not hold the operator key; rotate it on a node that does ({})",
+                    holder_names(&status)
+                );
+            }
+            eprintln!("operator key {fingerprint} is replaced by a new one, made here.");
+            eprintln!(
+                "Every member moves its pin to the new key. Other nodes that hold the \
+                 current key ({}) no longer hold one afterwards; share the new key again.",
+                holder_names(&status)
+            );
+            confirm_on_terminal("Rotate the operator key?", yes)?;
+            let v = node_call(Method::POST, "/api/admin/operator-key/rotate", None, None).await?;
+            println!(
+                "rotated: {} -> {}; sent to {} member(s)",
+                v["old_fingerprint"].as_str().unwrap_or("?"),
+                v["fingerprint"].as_str().unwrap_or("?"),
+                v["sent"]
+            );
+            Ok(())
+        }
+        OperatorKeyCommand::Offer { to } => {
+            if status["held_here"] != true {
+                anyhow::bail!(
+                    "this node does not hold the operator key; offer it from a node that does ({})",
+                    holder_names(&status)
+                );
+            }
+            let nodes = node_call(Method::GET, "/api/nodes", None, None).await?;
+            let nodes = nodes.as_array().cloned().unwrap_or_default();
+            let node = resolve_node(&nodes, &to)?;
+            let id = node["id"].as_str().unwrap_or_default();
+            node_call(
+                Method::POST,
+                "/api/admin/operator-key/offer-pin",
+                Some(serde_json::json!({ "to": id })),
+                None,
+            )
+            .await?;
+            println!(
+                "offered {fingerprint} to {}. On that node, run `tracon operator key accept` \
+                 and check it shows {fingerprint}.",
+                node_label(node)
+            );
+            Ok(())
+        }
+        OperatorKeyCommand::Accept { from, yes } => {
+            if status["identity"].is_string() {
+                anyhow::bail!(
+                    "this node already pins operator key {fingerprint}; a pin is replaced only by a rotation"
+                );
+            }
+            let offers = status["pin_offers"].as_array().cloned().unwrap_or_default();
+            let matching: Vec<&serde_json::Value> = offers
+                .iter()
+                .filter(|offer| match &from {
+                    None => true,
+                    Some(from) => {
+                        offer["from"]
+                            .as_str()
+                            .is_some_and(|id| id.starts_with(from.as_str()))
+                            || offer["name"].as_str() == Some(from.as_str())
+                    }
+                })
+                .collect();
+            let offer = match matching.as_slice() {
+                [] => anyhow::bail!(
+                    "no member has offered this node a pin{}; run `tracon operator key offer --to <this node>` on a node that holds the key",
+                    from.map(|f| format!(" as {f}")).unwrap_or_default()
+                ),
+                [one] => *one,
+                _ => anyhow::bail!(
+                    "more than one member offered a pin; name one with --from"
+                ),
+            };
+            let offered = offer["fingerprint"].as_str().unwrap_or("?");
+            eprintln!(
+                "{} offers operator key {offered}.",
+                offer["name"]
+                    .as_str()
+                    .or(offer["from"].as_str())
+                    .unwrap_or("?")
+            );
+            eprintln!(
+                "Pinned, it decides this node's policy from now on. Compare the fingerprint \
+                 with `tracon operator key status` on a node that holds the key."
+            );
+            confirm_on_terminal("Is that the operator key's fingerprint?", yes)?;
+            let v = node_call(
+                Method::POST,
+                "/api/admin/operator-key/accept-pin",
+                Some(serde_json::json!({
+                    "from": offer["from"],
+                    "identity": offer["identity"],
+                })),
+                None,
+            )
+            .await?;
+            println!(
+                "pinned {}; policy v{} installed",
+                v["fingerprint"].as_str().unwrap_or("?"),
+                v["policy_version"]
+            );
             Ok(())
         }
         OperatorKeyCommand::Share { to, yes } => {
