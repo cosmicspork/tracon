@@ -292,6 +292,7 @@ pub const KEYS: &[KeySpec] = &[
     live("repo.style.no_ticket_keys"),
     live("repo.warn_direct"),
     live("repo.service_volumes"),
+    live("repo.also_read"),
     // [[service]]
     restart("service.name"),
     restart("service.command"),

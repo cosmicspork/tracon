@@ -1125,6 +1125,7 @@ pub async fn carry_on(
         execute_on: ask.execute_on,
         started_by: ask.started_by,
         sessions_budget_tokens: None,
+        also_read: None,
         request_id: None,
         project_id: None,
     };

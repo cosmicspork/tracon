@@ -413,6 +413,7 @@ async fn fork_here(
         execute_on: fork.execute_on,
         started_by: crate::session::StartedBy::Operator,
         sessions_budget_tokens: None,
+        also_read: None,
         project_id: source.project_id.clone(),
     };
     // Everything `create` would refuse outright is refused before a

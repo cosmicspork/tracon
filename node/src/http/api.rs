@@ -1234,6 +1234,7 @@ pub(super) async fn import_staged(
             .or_else(|| fork.and_then(|fork| fork.execute_on)),
         started_by: crate::session::StartedBy::Operator,
         sessions_budget_tokens: None,
+        also_read: None,
         request_id: None,
         project_id: project_id.clone(),
     };
@@ -2146,6 +2147,7 @@ async fn compose_inner(s: AppState, c: ComposeBody) -> ApiResult<Response> {
         execute_on: c.execute_on,
         started_by: crate::session::StartedBy::Operator,
         sessions_budget_tokens: None,
+        also_read: None,
         request_id: None,
         project_id: None,
         branch: c.branch,
@@ -2229,7 +2231,34 @@ pub async fn get_session(
         "ceiling": ceiling,
         "exhaustion": exhaustion,
         "shown_work": s.store().shown_work_for_session(&id)?,
+        // The repositories it reads beside its own, read-only.
+        "also_read": s.store().also_read_of(&id)?,
     })))
+}
+
+#[derive(serde::Deserialize)]
+pub struct AlsoReadQuery {
+    /// A forge identity, or this node's clone of one.
+    repo: String,
+}
+
+/// The repositories a new session on `repo` reads beside it unless its start
+/// names others: its `[[repo]]` entry's `also_read`.
+pub async fn also_read_default(
+    State(s): State<AppState>,
+    Query(q): Query<AlsoReadQuery>,
+) -> ApiResult<Json<Value>> {
+    let named = q.repo.trim();
+    let path = crate::forge::session_repo(&crate::config::Config::state_dir(), named)
+        .unwrap_or_else(|_| std::path::PathBuf::from(named));
+    let also_read = s
+        .cfg
+        .repos()
+        .iter()
+        .find(|entry| entry.matches(&path))
+        .map(|entry| entry.also_read.clone())
+        .unwrap_or_default();
+    Ok(Json(json!({ "also_read": also_read })))
 }
 
 /// What the session came to, read from what was recorded: what changed, what

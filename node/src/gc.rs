@@ -401,6 +401,17 @@ pub fn classify_volume(name: &str, created_ms: Option<i64>, owners: &Owners) -> 
     if let Some(key) = name.strip_prefix("workspace-") {
         return workspace_verdict(key, created_ms, owners);
     }
+    // A repository a session reads beside its own: `reads-<n>-<session>`.
+    if let Some((_, session)) = name
+        .strip_prefix("reads-")
+        .and_then(|rest| rest.split_once('-'))
+    {
+        return session_verdict(
+            session,
+            owners,
+            "it is a read-only copy the session read, made again on its next start",
+        );
+    }
     if let Some(run) = name.strip_prefix("check-") {
         return if owners.running_checks.contains(run) {
             verdict(false, "the check is running")
@@ -1283,6 +1294,9 @@ mod tests {
         let o = owners();
         assert!(!classify_volume("tracon-scratch-open", None, &o).0);
         assert!(classify_volume("tracon-scratch-archived", None, &o).0);
+        // A repository a session reads goes with the session.
+        assert!(!classify_volume("tracon-reads-0-open", None, &o).0);
+        assert!(classify_volume("tracon-reads-1-archived", None, &o).0);
         let (remove, reason) = classify_volume("tracon-scratch-gone", None, &o);
         assert!(remove);
         assert!(reason.contains("no session gone"));

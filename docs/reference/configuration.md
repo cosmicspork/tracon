@@ -317,6 +317,11 @@ kind = "podman"                     # Linux; or "kubernetes", for a pod-hosted n
                                     # operator resets one (Settings → System → Service data,
                                     # `tracon repo reset-volume`); a sweep removes it with the
                                     # repository's data once no entry names the repository
+# also_read = ["github.com/owner/lib"] # other repositories a session on this one reads: each is
+                                    # copied from the node's clone at its default branch into
+                                    # /repos/<name> in the sandbox, mounted read-only. The default for
+                                    # sessions here; a start's `also_read` replaces it. The channel must
+                                    # hold a forge credential that can clone each one
 
 # [upstreams]                       # credentials the node attaches to requests for one declared host,
                                     # so the client never holds them (see "Attaching a credential

@@ -35,6 +35,7 @@
   import { ICON } from '../lib/icons'
   import {
     isTerminal,
+    type AlsoRead,
     type Askable,
     type CeilingInfo,
     type OperatorQuestion,
@@ -149,6 +150,8 @@
   let questions = $state<OperatorQuestion[]>([])
   let shownWork = $state<ShownWorkItem[]>([])
   let publications = $state<{ review_id: string; url: string }[]>([])
+  /** The other repositories it has beside its own, read-only. */
+  let alsoRead = $state<AlsoRead[]>([])
   /** Why the session's own read failed, while the list has not shown it either. */
   let readError = $state<{ missing: boolean; text: string } | null>(null)
   async function refreshQuestions() {
@@ -169,6 +172,7 @@
     signInWait = result.sign_in_wait ?? null
     shownWork = result.shown_work ?? []
     publications = result.publications ?? []
+    alsoRead = result.also_read ?? []
   }
 
   const unreachable = $derived(session ? unreachableReason(store.nodes, store.mesh, session.node_id) : null)
@@ -530,6 +534,14 @@
         : ''}</span
     >
     {#if runsOn}<span class="chip" title="where it executes{session.runs_on_tier ? ` · ${tierName(session.runs_on_tier)}` : ''}"><span aria-hidden="true">{ICON.runner}</span> {runsOn}</span>{/if}
+    {#if alsoRead.length}
+      <span
+        class="chip"
+        title={alsoRead
+          .map((r) => `/repos/${r.name} · ${r.repository}${r.reference ? ` at ${r.reference}` : ''}${r.commit_sha ? ` (${r.commit_sha.slice(0, 7)})` : ''}`)
+          .join('\n')}>also reads {alsoRead.map((r) => r.name).join(', ')}</span
+      >
+    {/if}
     {#if session.harness_id === 'external'}
       <span class="mono" title="The external host and its repository stay outside Tracon's supervision.">brokered external attachment</span>
     {/if}

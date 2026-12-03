@@ -1,6 +1,8 @@
-import { expect, test } from 'bun:test'
+import { describe, expect, test } from 'bun:test'
 import {
   bindingLine,
+  readIdentity,
+  readsText,
   branchText,
   budgetText,
   resolvedModel,
@@ -86,4 +88,17 @@ test('arrows move between segments and wrap at the ends', () => {
   expect(stepSegment([...keys], 'channel', -1)).toBe('budget')
   expect(stepSegment([...keys], 'budget', 1)).toBe('channel')
   expect(stepSegment([...keys], 'runner', 1)).toBe('channel')
+})
+
+describe('also reads', () => {
+  test('the segment says nothing else, a name, or how many', () => {
+    expect(readsText([])).toBe('nothing else')
+    expect(readsText(['github.com/acme/lib'])).toBe('lib')
+    expect(readsText(['github.com/acme/lib', 'github.com/acme/proto'])).toBe('2 repositories')
+  })
+  test('a typed repository is a forge identity or says how to name one', () => {
+    expect(readIdentity(' https://github.com/acme/lib.git/ ')).toBe('github.com/acme/lib')
+    expect(readIdentity('gitlab.example.com/group/sub/lib')).toBe('gitlab.example.com/group/sub/lib')
+    expect(readIdentity('acme/lib')).toEqual({ error: 'name it as host/owner/name, e.g. github.com/acme/lib' })
+  })
 })

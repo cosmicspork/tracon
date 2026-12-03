@@ -578,6 +578,18 @@ export default [
     },
   },
   {
+    id: 'home-composer-also-read',
+    area: 'home',
+    route: '/',
+    title: 'The composer with repositories read beside the session\'s own',
+    note: 'The also-reads segment follows the branch; its popover adds a repository by name or URL (with @ref for a branch) and drops one, starting from the repository\'s also_read default.',
+    since: 'feat/also-read',
+    api: base({ 'GET /api/repos/also-read': { also_read: ['acme/orbit-proto'] } }),
+    act: async (page) => {
+      await page.locator('button.seg', { hasText: 'also reads' }).first().click()
+    },
+  },
+  {
     id: 'home-rail-collapsed',
     area: 'home',
     route: '/',
