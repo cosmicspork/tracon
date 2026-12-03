@@ -34,9 +34,6 @@ pub async fn list(State(s): State<AppState>) -> ApiResult<Json<Value>> {
                     == Some(index)
             })
             .collect();
-        // An entry that keeps lending credentials to a preparation a
-        // peer's recipe changed builds nothing until it is started.
-        let hold = crate::mesh::recipe::held(s.store(), entry);
         let refused = refused(entry, builds.first().map(|b| b.repo_path.as_str())).await;
         let ours = |path: &str| {
             repos
@@ -66,7 +63,6 @@ pub async fn list(State(s): State<AppState>) -> ApiResult<Json<Value>> {
             "entry": entry,
             "channel": channel,
             "builds": builds,
-            "hold": hold,
             "refused": refused,
             "unbuilt": unbuilt,
             "ensuring": ensuring,
@@ -189,14 +185,8 @@ pub async fn save(
 
 /// The entries of `after` that lend their preparation credentials `before`
 /// did not lend them: newly lent, or lent a different set. An entry that
-/// lends none, or the same ones in another order, is not among them, nor is
-/// one held for a peer's recipe, which lends nothing until its build is
-/// started.
-fn newly_lent<'a>(
-    store: &crate::store::Store,
-    before: &[Repo],
-    after: &'a [Repo],
-) -> Vec<&'a Repo> {
+/// lends none, or the same ones in another order, is not among them.
+fn newly_lent<'a>(before: &[Repo], after: &'a [Repo]) -> Vec<&'a Repo> {
     let lent = |entry: &Repo| {
         let mut names = entry.prepare_credentials.clone();
         names.sort();
@@ -212,7 +202,6 @@ fn newly_lent<'a>(
                 .find(|was| was.path == entry.path)
                 .is_none_or(|was| lent(was) != lent(entry))
         })
-        .filter(|entry| crate::mesh::recipe::held(store, entry).is_none())
         .collect()
 }
 
@@ -221,7 +210,7 @@ fn newly_lent<'a>(
 /// changes no recipe, so nothing else would warm with it, and the next
 /// check would install from a cache filled without it.
 fn warm_newly_lent(s: &AppState, before: &[Repo], after: &[Repo]) {
-    for entry in newly_lent(s.store(), before, after) {
+    for entry in newly_lent(before, after) {
         let Ok(repo) = repo_root(&entry.path.to_string_lossy()) else {
             tracing::debug!(path = %entry.path.display(), "newly lent entry names no one repository; not warmed");
             continue;
@@ -291,16 +280,6 @@ pub async fn build(
             repo.display()
         ))
     })?;
-    if let Some(hold) = crate::mesh::recipe::held(s.store(), &entry) {
-        return Err(ApiError::new(
-            StatusCode::CONFLICT,
-            format!(
-                "{}; start it with the held entry's Start the build, which says what it lends",
-                crate::mesh::recipe::held_reason(&hold)
-            ),
-        )
-        .into());
-    }
     let Some(builder) = s.manager.backend().image_builder() else {
         return Err(unprocessable(format!(
             "the {} runtime cannot build images",
@@ -427,8 +406,8 @@ mod tests {
     }
 
     /// Only lending a credential anew warms: adding one, or changing which,
-    /// to an entry old or new. Saving the same ones, in any order, taking
-    /// them all away, or lending them to a held entry does not.
+    /// to an entry old or new. Saving the same ones, in any order, or taking
+    /// them all away, does not.
     #[test]
     fn only_an_entry_newly_lent_a_credential_is_warmed_again() {
         let before = [
@@ -444,21 +423,8 @@ mod tests {
             lending("/src/removed", &[]),
             lending("/src/new", &["nova"]),
             lending("/src/new-bare", &[]),
-            lending("/src/held", &["nova"]),
         ];
-        let store = crate::store::Store::open_in_memory().unwrap();
-        store
-            .credential_hold_put(&crate::store::recipe_offers::CredentialHoldRow {
-                path: "/src/held".into(),
-                offer_id: "o1".into(),
-                sender_node: "peer".into(),
-                repo: "github.com/o/r".into(),
-                credentials: vec!["nova".into()],
-                lending_hash: crate::mesh::recipe::lending_hash(&after[6]),
-                created_ms: 0,
-            })
-            .unwrap();
-        let warmed: Vec<_> = newly_lent(&store, &before, &after)
+        let warmed: Vec<_> = newly_lent(&before, &after)
             .into_iter()
             .map(|entry| entry.path.to_string_lossy().into_owned())
             .collect();

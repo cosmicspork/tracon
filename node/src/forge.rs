@@ -880,7 +880,7 @@ pub fn session_repo(state_dir: &Path, repo: &str) -> Result<PathBuf, String> {
     } else {
         lowercase_host(repo)
     };
-    crate::mesh::recipe::valid_identity(&identity)?;
+    valid_identity(&identity)?;
     let root = managed_root(state_dir);
     let dest = root.join(&identity);
     clone_conflict(&root, &dest)?;
@@ -896,7 +896,7 @@ pub fn forwarded_repo(state_dir: &Path, repo: &str) -> String {
     Some(Path::new(repo))
         .filter(|path| path.is_absolute())
         .and_then(|path| managed_identity(state_dir, path))
-        .filter(|identity| crate::mesh::recipe::valid_identity(identity).is_ok())
+        .filter(|identity| valid_identity(identity).is_ok())
         .unwrap_or_else(|| repo.to_string())
 }
 
@@ -920,7 +920,7 @@ pub fn identity_in_managed_spelling(repo: &str) -> Option<String> {
         .windows(2)
         .rposition(|pair| pair == ["tracon", root])
         .map(|at| segments[at + 2..].join("/"))
-        .filter(|identity| crate::mesh::recipe::valid_identity(identity).is_ok())
+        .filter(|identity| valid_identity(identity).is_ok())
 }
 
 /// An identity with its host in lower case, as hosts are spelled in managed
@@ -1007,7 +1007,7 @@ pub fn managed_identity(state_dir: &Path, repo: &Path) -> Option<String> {
 /// path, as it was given.
 pub fn entry_path(state_dir: &Path, repo: &Path) -> PathBuf {
     managed_identity(state_dir, repo)
-        .filter(|identity| crate::mesh::recipe::valid_identity(identity).is_ok())
+        .filter(|identity| valid_identity(identity).is_ok())
         .map(PathBuf::from)
         .unwrap_or_else(|| repo.to_path_buf())
 }
@@ -1097,7 +1097,7 @@ pub async fn ensure_clone_for_build(
 /// `host/owner/name` split into its parts, the owner being every segment
 /// between the host and the name (a GitLab group path).
 pub fn identity_parts(identity: &str) -> Result<(&str, &str, &str), CloneError> {
-    crate::mesh::recipe::valid_identity(identity).map_err(CloneError::Name)?;
+    valid_identity(identity).map_err(CloneError::Name)?;
     let (host, rest) = identity
         .split_once('/')
         .ok_or_else(|| CloneError::Name(format!("{identity:?} names no repository")))?;
@@ -1824,6 +1824,49 @@ fn walk_clones(dir: &Path, host: &str, segments: &mut Vec<String>, out: &mut Vec
         walk_clones(&path, host, segments, out);
         segments.pop();
     }
+}
+
+/// Whether `repo` is a forge identity as `canonical_remote` spells one:
+/// a lower-case host name, then at least an owner and a name, every segment
+/// a plain path component.
+pub fn valid_identity(repo: &str) -> Result<(), String> {
+    let refuse = || {
+        Err(format!(
+            "a repository is named by its forge identity (host/owner/name, like \
+             github.com/owner/name), not {repo:?}"
+        ))
+    };
+    let segments: Vec<&str> = repo.split('/').collect();
+    if repo.len() > 512 || !(3..=8).contains(&segments.len()) {
+        return refuse();
+    }
+    let host = segments[0];
+    let host_ok = host.contains('.')
+        && host.split('.').all(|label| {
+            !label.is_empty()
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        });
+    let rest_ok = segments[1..].iter().all(|part| {
+        !part.is_empty()
+            && !part.starts_with('.')
+            && part
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    });
+    if host_ok && rest_ok {
+        Ok(())
+    } else {
+        refuse()
+    }
+}
+
+/// The forge identity a `[[repo]]` path names by itself, if it does: a
+/// relative path that is one (`github.com/owner/name`).
+pub fn identity_of_path(path: &Path) -> Option<String> {
+    let text = path.to_str()?;
+    (!path.is_absolute() && valid_identity(text).is_ok()).then(|| text.to_string())
 }
 
 #[cfg(test)]
@@ -2593,11 +2636,7 @@ mod tests {
             "github.com/me/proj/",
         ] {
             let error = session_repo(state.path(), malformed).unwrap_err();
-            assert_eq!(
-                Err(error.clone()),
-                crate::mesh::recipe::valid_identity(malformed),
-                "{malformed}"
-            );
+            assert_eq!(Err(error.clone()), valid_identity(malformed), "{malformed}");
             assert!(error.contains("forge identity"), "{error}");
         }
         for refused in [

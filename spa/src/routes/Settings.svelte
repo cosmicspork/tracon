@@ -36,7 +36,6 @@
   import PeerConfig from '../components/settings/PeerConfig.svelte'
   import NodePicker from '../components/settings/NodePicker.svelte'
   import PeerChannels from '../components/settings/PeerChannels.svelte'
-  import PeerRecipes from '../components/settings/PeerRecipes.svelte'
   import { peerFailure } from '../lib/peer-admin'
   import SharedSignIns from '../components/settings/SharedSignIns.svelte'
   import PolicyManagement from '../components/settings/PolicyManagement.svelte'
@@ -1031,7 +1030,7 @@
   <ChannelMeters />
   <LaunchManifest />
   <Repositories />
-  {#if store.nodes.some((node) => !node.is_self)}<PeerConfig only="repo" /><PeerRecipes />{/if}
+  {#if store.nodes.some((node) => !node.is_self)}<PeerConfig only="repo" />{/if}
 {/if}
 
 {#if activeSection === 'access'}

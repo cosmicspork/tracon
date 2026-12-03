@@ -14,7 +14,6 @@
   import OperatorQuestionCard from '../components/OperatorQuestionCard.svelte'
   import PermissionCard from '../components/PermissionCard.svelte'
   import PromotionCard from '../components/PromotionCard.svelte'
-  import RecipeOfferCard from '../components/RecipeOfferCard.svelte'
   import ScheduleRow from '../components/ScheduleRow.svelte'
   import ReviewCard from '../components/ReviewCard.svelte'
   import SessionRow from '../components/SessionRow.svelte'
@@ -70,7 +69,6 @@
       reviews: store.queue.reviews,
       issues: store.issues,
       promotions: store.queue.promotions,
-      offers: store.offers,
       schedules: store.schedules,
       nodes: store.nodes,
       mesh: store.mesh,
@@ -231,8 +229,6 @@
     <ReviewCard review={thread.review} />
   {:else if thread.kind === 'issue'}
     <OperatorIssueCard issue={thread.issue} done={refreshInterventions} />
-  {:else if thread.kind === 'offer'}
-    <RecipeOfferCard offer={thread.offer} />
   {:else if thread.kind === 'schedule'}
     <ScheduleRow schedule={thread.schedule} runs={false} />
   {:else}

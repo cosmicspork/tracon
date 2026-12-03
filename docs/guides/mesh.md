@@ -98,8 +98,7 @@ The same node picker appears where a node's other admin actions live, so a node 
 administer is run from yours: **Settings → Plugins** (check for an update, roll back,
 restart a plugin on a channel), **Settings → Permissions & policies** (make and revoke
 authority grants), **Settings → Channels** (stop or reopen a peer's channel to external
-harnesses, turn its pushes on or off, offer one of its repository recipes and accept
-one offered to it), and **Settings → System → Restart** (now, or when its sessions
+harnesses, turn its pushes on or off), and **Settings → System → Restart** (now, or when its sessions
 finish). Each is one passkey prompt on your node naming the peer and the action, and
 the peer runs it through its own route and pushes it to you as done by your node.
 Installing or removing a plugin, the operator token and passkeys, the mesh's members,

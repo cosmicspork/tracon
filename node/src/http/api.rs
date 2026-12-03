@@ -738,7 +738,7 @@ pub(super) async fn capture_branch_from(
 ) -> Result<transfers::TransferGit, String> {
     let origin = crate::environment::origin_repo(s.store(), Some(&session.id))?
         .and_then(|repo| crate::forge::managed_identity(&crate::config::Config::state_dir(), &repo))
-        .filter(|identity| crate::mesh::recipe::valid_identity(identity).is_ok());
+        .filter(|identity| crate::forge::valid_identity(identity).is_ok());
     transfers::capture_git(
         &s.cfg.live().publish.git,
         snapshot,
@@ -9145,15 +9145,6 @@ fn forwarded_scope(s: &AppState, sender: &str, command: &proto::frame::Command) 
                 _ => Ok(()),
             }
         }
-        // A recipe is offered among the members of an ordinary channel,
-        // never to every node on `@mesh`.
-        C::RecipeOffer { from_channel, .. } if from_channel.starts_with('@') => Err(ApiError(
-            StatusCode::FORBIDDEN,
-            "a recipe is offered on an ordinary channel, to its members".into(),
-        )),
-        C::RecipeOffer { from_channel, .. } => {
-            sender_in_channel(s, sender, from_channel, "recipe offer")
-        }
         // A reviewer starts on a review this node owns, for a member of its
         // channel; one mirrored here is its owner's to start.
         C::StartReviewer { review_id, .. } => {
@@ -9457,15 +9448,6 @@ impl crate::mesh::forward::CommandExecutor for AppState {
                 key,
             )
             .map_err(|refusal| ApiError(StatusCode::CONFLICT, refusal)),
-            C::RecipeOffer {
-                recipe,
-                from_channel,
-                note,
-                not_after_ms,
-            } => {
-                super::recipes::receive(self, sender, recipe, from_channel, note, not_after_ms)
-                    .await
-            }
             C::Create { spec, work_item } => {
                 async {
                     let mut spec: NewSession = serde_json::from_value(spec).map_err(|error| {

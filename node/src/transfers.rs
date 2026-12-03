@@ -487,7 +487,7 @@ fn verify_git(git: &TransferGit) -> Result<(), TransferError> {
         return bad("names a branch that is not a branch name");
     }
     if let Some(origin) = git.origin.as_deref() {
-        if crate::mesh::recipe::valid_identity(origin).is_err() {
+        if crate::forge::valid_identity(origin).is_err() {
             return bad("names an origin that is not a forge repository");
         }
     }

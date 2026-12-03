@@ -110,7 +110,6 @@ async function open(routes: Record<string, Reply>): Promise<{ page: Page; seen: 
     `<body style="margin:0;padding:0 16px"><div id="app"></div><script type="module">${js}</script></body>`
   const all: Record<string, Reply> = {
     'GET /api/repos/environments': { body: ENVIRONMENTS },
-    'GET /api/repos/offers': { body: { offers: [] } },
     ...routes,
   }
   await page.route('http://tracon.test/**', async (route: Route) => {

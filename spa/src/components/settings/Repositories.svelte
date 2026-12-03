@@ -2,14 +2,11 @@
   import { dock } from '../../lib/dock'
   import Help from '../Help.svelte'
   import Card from './Card.svelte'
-  import DecidedOffer from './DecidedOffer.svelte'
-  import RecipeOffers from './RecipeOffers.svelte'
   import { onDestroy, tick } from 'svelte'
   import { api } from '../../lib/api'
   import { autogrow } from '../../lib/autogrow'
   import { router } from '../../lib/router.svelte'
   import { store } from '../../lib/store.svelte'
-  import { forgeIdentity, offerResultLine, offerTargets } from '../../lib/recipes'
   import {
     acceptsUploads,
     blankForm,
@@ -25,11 +22,9 @@
     type RepoForm,
   } from '../../lib/repos'
   import { saveOps } from '../../lib/config-form'
-  import type { RecipeOffer, RecipeOfferResult, RepoEntry, RepoEnvironments, RepoImageBuild } from '../../lib/types'
+  import type { RepoEntry, RepoEnvironments, RepoImageBuild } from '../../lib/types'
 
   let loaded = $state<RepoEnvironments | null>(null)
-  /** Every offer the inbox read: each entry shows the one decided onto it. */
-  let offers = $state<RecipeOffer[]>([])
   let forms = $state<RepoForm[]>([])
   /** Entries removed here and not yet saved, each shown struck through
       where it was (before the form now at `at`) with an Undo. */
@@ -40,7 +35,7 @@
   // edits entries where they were in it and names this version, never a
   // later poll's. Both come from one read of node.toml (`GET /api/config`),
   // so the indices the save names are that version's; the repository list
-  // (`/api/repos/environments`) is read only for builds and holds.
+  // (`/api/repos/environments`) is read only for builds and channel ownership.
   let seeded = $state<RepoEntry[]>([])
   let seededHash = ''
   /** The table as the node has it now, after a save met a newer version. */
@@ -102,10 +97,6 @@
     return loaded?.entries.find((item) => item.entry.path === path)?.builds ?? []
   }
 
-  function holdOf(path: string) {
-    return loaded?.entries.find((item) => item.entry.path === path)?.hold ?? null
-  }
-
   function refusalOf(path: string) {
     return loaded?.entries.find((item) => item.entry.path === path)?.refused ?? null
   }
@@ -116,21 +107,6 @@
 
   function unbuiltOf(path: string) {
     return loaded?.entries.find((item) => item.entry.path === path)?.unbuilt ?? []
-  }
-
-  async function startHeld(path: string, lendingHash: string) {
-    if (busy) return
-    busy = `start:${path}`
-    note = ''
-    try {
-      const started = await api.startHeldBuild(path, lendingHash)
-      note = started.building ? 'Building with the offered preparation now.' : 'Released: the next session or check builds it.'
-      await load(false)
-    } catch (cause) {
-      error = cause instanceof Error ? cause.message : String(cause)
-    } finally {
-      busy = ''
-    }
   }
 
   // Each change is its own operation on `[[repo]]`: an entry removed,
@@ -261,51 +237,6 @@
     }
   }
 
-  // Offering an entry's recipe to channel co-members. Only a saved entry is
-  // offered: the node reads it from its own table.
-  const targets = $derived(offerTargets(store.channels, store.nodes, store.node?.id ?? ''))
-  let offering = $state<string | null>(null)
-  let offerChannel = $state('')
-  let offerNodes = $state<string[]>([])
-  let offerRepo = $state('')
-  let offerNote = $state('')
-  let offerResults = $state<RecipeOfferResult[]>([])
-  const offerPeers = $derived(targets.find((target) => target.channel === offerChannel)?.peers ?? [])
-
-  function startOffer(path: string) {
-    offering = offering === path ? null : path
-    offerChannel = targets[0]?.channel ?? ''
-    offerNodes = (targets[0]?.peers ?? []).map((peer) => peer.id)
-    offerRepo = forgeIdentity(path) ?? ''
-    offerNote = ''
-    offerResults = []
-  }
-
-  function chooseChannel(channel: string) {
-    offerChannel = channel
-    offerNodes = (targets.find((target) => target.channel === channel)?.peers ?? []).map((peer) => peer.id)
-  }
-
-  async function sendOffer(path: string) {
-    if (busy || !offerChannel || !offerNodes.length) return
-    busy = `offer:${path}`
-    error = ''
-    try {
-      const sent = await api.offerRecipe({
-        path,
-        repo: offerRepo.trim() || undefined,
-        channel: offerChannel,
-        to_nodes: offerNodes,
-        note: offerNote.trim() || undefined,
-      })
-      offerResults = sent.results
-    } catch (cause) {
-      error = cause instanceof Error ? cause.message : String(cause)
-    } finally {
-      busy = ''
-    }
-  }
-
   function add() {
     forms = [...forms, blankForm()]
   }
@@ -372,7 +303,6 @@
     </div>
   {/if}
 
-  <RecipeOffers bind:offers onaccepted={() => void load(true)} />
 
   {#if loaded?.waiting?.length}
     <div class="waiting">
@@ -415,7 +345,6 @@
     {/if}
     {#each forms as form, index (index)}
       {@const built = builds(form.path)}
-      {@const hold = holdOf(form.path)}
       {@const refused = refusalOf(form.path)}
       {@const unbuilt = unbuiltOf(form.path)}
       {@const owner = channelOf(form.path)}
@@ -427,9 +356,7 @@
           <small>
             {form.source === 'dockerfile' ? `builds ${form.dockerfile || '…'}` : form.source === 'build' ? 'build steps on the base' : form.source === 'image' ? 'pinned image' : 'harness image'}{form.sessionEgress ? ' · registries open to sessions' : ''}{words(form.serviceVolumes).length ? ` · keeps ${words(form.serviceVolumes).join(', ')} data` : ''}{owner ? ` · ${owner.name}'s setup` : ''}
           </small>
-          <DecidedOffer {offers} path={form.path} part="latest" />
         </summary>
-        <DecidedOffer {offers} path={form.path} part="history" />
         {#if owner}
           <p class="dim owner">
             Channel {owner.name} owns this setup: every node that holds it runs the repository with it.
@@ -531,17 +458,6 @@
           </p>
         {/each}
 
-        {#if hold}
-          <div class="held" role="status">
-            <p>
-              Held: a peer's recipe changed a preparation that gets {hold.credentials.join(', ')}. Start it to build; until
-              then the last image is used.
-            </p>
-            <button class="btn p" type="button" onclick={() => void startHeld(form.path, hold.lending_hash)} disabled={busy !== '' || dirty}>
-              {busy === `start:${form.path}` ? 'Starting…' : `Start the build, lending ${hold.credentials.join(', ')}`}
-            </button>
-          </div>
-        {/if}
         {#if built.length}
           <ul class="builds">
             {#each built as item (item.id)}
@@ -574,58 +490,7 @@
           </p>
         {/if}
 
-        {#if offering === form.path}
-          <div class="offer">
-            <span class="heading">Offer this recipe</span>
-            <small>
-              Sends its Dockerfile, preparation, checks and registries. Not its image, credentials or path.
-            </small>
-            <div class="grid">
-              <label>
-                <span>Channel</span>
-                <select value={offerChannel} onchange={(event) => chooseChannel(event.currentTarget.value)} disabled={busy !== ''}>
-                  {#each targets as target (target.channel)}
-                    <option value={target.channel}>{target.channel}</option>
-                  {/each}
-                </select>
-              </label>
-              <label>
-                <span>Repository</span>
-                <input bind:value={offerRepo} spellcheck="false" placeholder="from the checkout's origin" disabled={busy !== ''} />
-                <small>Its forge identity, like github.com/owner/name.</small>
-              </label>
-              <div class="wide sessions">
-                <span class="heading">To</span>
-                {#each offerPeers as peer (peer.id)}
-                  <label class="opt-check"><input type="checkbox" bind:group={offerNodes} value={peer.id} disabled={busy !== ''} /> {peer.name}</label>
-                {/each}
-              </div>
-              <label class="wide">
-                <span>Note</span>
-                <input bind:value={offerNote} placeholder="optional, shown with the offer" disabled={busy !== ''} />
-              </label>
-            </div>
-            <div class="acts">
-              <button class="btn p" type="button" onclick={() => void sendOffer(form.path)} disabled={busy !== '' || !offerNodes.length}>
-                {busy === `offer:${form.path}` ? 'Offering…' : 'Offer'}
-              </button>
-            </div>
-            {#if offerResults.length}
-              <ul class="builds">
-                {#each offerResults as result (result.node)}
-                  <li class:failed={result.state === 'refused'}><span>{offerResultLine(result)}</span></li>
-                {/each}
-              </ul>
-            {/if}
-          </div>
-        {/if}
-
         <div class="acts">
-          {#if targets.length && form.path && !dirty}
-            <button class="lnk" type="button" onclick={() => startOffer(form.path)} disabled={busy !== ''}>
-              {offering === form.path ? 'Do not offer' : 'Offer to…'}
-            </button>
-          {/if}
           {#if forms.length > 1}
             <button class="lnk" type="button" onclick={() => move(index, index - 1)} disabled={index === 0 || busy !== ''} aria-label="Move {form.path || 'this entry'} up">Move up</button>
             <button class="lnk" type="button" onclick={() => move(index, index + 1)} disabled={index === forms.length - 1 || busy !== ''} aria-label="Move {form.path || 'this entry'} down">Move down</button>
@@ -691,10 +556,6 @@
   .builds details summary { cursor: pointer; color: var(--ink2); }
   .acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
   .entry .acts { margin-top: 12px; }
-  .offer { display: grid; gap: 8px; margin-top: 12px; background: var(--s1); border-radius: 4px; padding: 10px 12px; }
-  .offer input:not([type='checkbox']), .offer select { background: var(--s2); }
-  .held { display: grid; gap: 8px; justify-items: start; margin-top: 12px; background: var(--s1); border-left: 3px solid var(--wait); padding: 8px 10px; }
-  .held p { margin: 0; font-size: 12.5px; }
   .caution { margin: 0; color: var(--wait); font-size: 12.5px; }
   .bad, .error { color: var(--crit); }
   .dim, .note, .error { margin: 0; font-size: 12.5px; }

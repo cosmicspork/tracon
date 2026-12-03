@@ -41,7 +41,6 @@ const ROUTES: &[(&str, &str, Kind)] = &[
     ("GET", "channels", Kind::Read),
     ("PUT", "channels/{}/bindings", Kind::Write(channel_notify)),
     ("GET", "repos/environments", Kind::Read),
-    ("POST", "repos/offer", Kind::Write(recipe_offer)),
     ("GET", "repos/offers", Kind::Read),
     ("GET", "repos/offers/{}", Kind::Read),
     ("POST", "repos/offers/{}/accept", Kind::Write(recipe_accept)),
@@ -174,19 +173,6 @@ fn channel_notify(p: &[String], body: &Value) -> Result<String, String> {
         }
     }
     Ok(format!("Change {}'s notifications", p[0]))
-}
-
-fn recipe_offer(_: &[String], body: &Value) -> Result<String, String> {
-    let what = match (text(body, "path"), text(body, "repo")) {
-        ("", "") => "a repository".to_string(),
-        ("", repo) => repo.to_string(),
-        (path, _) => path.to_string(),
-    };
-    let to = match body["to_nodes"].as_array() {
-        Some(nodes) => format!("{} of {}'s members", nodes.len(), text(body, "channel")),
-        None => format!("{}'s members", text(body, "channel")),
-    };
-    Ok(format!("Offer the recipe for {what} to {to}"))
 }
 
 fn recipe_accept(p: &[String], body: &Value) -> Result<String, String> {

@@ -355,7 +355,7 @@ pub async fn forge_identity(cfg: &Config, repo: &Path) -> Option<String> {
     crate::corpus::project::identify("", repo, &cfg.live().publish.git)
         .await
         .2
-        .filter(|identity| crate::mesh::recipe::valid_identity(identity).is_ok())
+        .filter(|identity| crate::forge::valid_identity(identity).is_ok())
 }
 
 #[cfg(test)]

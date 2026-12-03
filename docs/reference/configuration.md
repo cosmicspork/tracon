@@ -417,8 +417,8 @@ kind = "podman"                     # Linux; or "kubernetes", for a pod-hosted n
                                     # (index digest), the repository by forge identity, its recipe
                                     # (build or Dockerfile, prepare, egress, lockfiles), the harness
                                     # release and each service bundle's name and version. It refuses
-                                    # a key its own recipe does not make (accept the peer's recipe
-                                    # offer first), lists each such template in its hello, names it
+                                    # a key its own recipe does not make (the repository's setup
+                                    # must be a channel both hold), lists each such template in its hello, names it
                                     # <prefix>-tp-<key> (its own sessions in that image start from it
                                     # too) and keeps it 14 days past the last peer's request
 # keep_sources = false              # a pushed source is removed from the registry once its template

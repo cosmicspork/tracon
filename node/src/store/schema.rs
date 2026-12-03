@@ -2182,6 +2182,13 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (node, repo)
     );
     "#,
+    // 110: recipe offers are retired: a repository's setup is its channel's
+    // signed record (migration 108), which replicates, so nothing is offered
+    // node to node, and no entry is held for a peer's changed preparation.
+    r#"
+    DROP TABLE IF EXISTS repo_recipe_offer;
+    DROP TABLE IF EXISTS repo_credential_hold;
+    "#,
 ];
 
 /// Migrations that SQL alone cannot express, run right after the numbered

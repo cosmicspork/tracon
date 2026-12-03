@@ -18,7 +18,6 @@ mod plugins;
 mod policy_admin;
 pub mod preview;
 pub mod push;
-pub mod recipes;
 pub mod schedules;
 pub mod settings;
 mod spa;
@@ -384,12 +383,6 @@ pub fn router(state: AppState) -> Router {
         .route("/api/repos/environments/build", post(environments::build))
         .route("/api/repos/share", post(environments::share))
         .route("/api/repos/waiting/resolve", post(environments::resolve))
-        .route("/api/repos/offer", post(recipes::offer))
-        .route("/api/repos/holds/start", post(recipes::start_held))
-        .route("/api/repos/offers", get(recipes::list))
-        .route("/api/repos/offers/{id}", get(recipes::view))
-        .route("/api/repos/offers/{id}/accept", post(recipes::accept))
-        .route("/api/repos/offers/{id}/decline", post(recipes::decline))
         .route(
             "/api/workspaces/import",
             post(api::import_workspace).layer(DefaultBodyLimit::max(

@@ -2092,8 +2092,7 @@ Invariants on top of the wire:
   (`http::peer_routes`) lets a peer reach: a plugin's update check, rollback and
   restart; making and revoking authority grants; stopping and reopening a channel
   to external harnesses, and its `notify` binding (no other binding: the rest are
-  the channel's own, handed out with its key); offering a repository recipe and
-  accepting one into `[[repo]]`; restarting the node and withdrawing a restart; and
+  the channel's own, handed out with its key); restarting the node and withdrawing a restart; and
   reads of the lists those act on, which need no statement, as a `node.toml` read
   needs none. The same list words the sender's prompt and decides what the owner
   runs. The route sees the peer as its caller, standing for the operator only with a
@@ -2125,59 +2124,14 @@ Invariants on top of the wire:
   later from the outbox. A prompt queued on purpose for an unreachable owner carries
   no deadline and is reported as queued, naming the owner, not as sent. A command
   from a sender on an older build names no deadline and runs as before.
-- **A repository recipe is offered, never applied.** An operator may offer a
-  `[[repo]]` entry's recipe to the other members of a channel it shares with them
-  (`RecipeOffer`, sealed to each receiver like any command). The recipe names the
-  repository by its forge identity (`github.com/owner/name`) and carries only the
-  portable part of the entry: `dockerfile`, `context`, `build` (left out when
-  empty, so an older receiver that refuses the field still takes the rest),
-  `checks`, `prepare`, `egress`, `session_egress` and `timeout_secs`. Build steps
-  run as root on the receiver's own base, so the accept card shows them apart, and
-  they apply by default with an opt-out (`apply_build`) that keeps the entry's own
-  image source as it is. It never carries the entry's
-  `image` (a digest names what one node built or chose), `prepare_credentials`,
-  its `path`, or its `commits` and `style`. Both ends check it: the sender before
-  it sends, and the receiver, which also refuses any field a recipe does not have
-  and holds the sender to the named channel by its own record, as it does every
-  command. Either refuses a command naming a home directory, an egress entry
-  anything `inet_aton` would read as an address, a recipe over 64 KiB, and any
-  command, egress entry, path or note carrying a
-  control, format (bidirectional overrides, zero-width characters) or separator
-  character, so what the operator reads is what runs. The receiver only stages
-  the offer (`repo_recipe_offer`, node-local, never replicated) and announces it,
-  one notification per sender and repository; nothing reaches `node.toml` until
-  the operator, having seen what would change on the entry it lands on, accepts
-  it. Accepting and offering are admin actions (a passkey from off the node), and
-  the accept's prompt names the sender, the repository, the fields that change and
-  what becomes of lent credentials. An accept names the review it was decided on
-  (`viewed_hash`, over the target, the resulting entry and the operator's
-  choices) and is refused if the table has moved since. The entry lands where it
-  already answers for the identity exactly (or for this node's clone of it, or a
-  checkout whose origin it is); a relative entry that only ends the same way is
-  not chosen for the operator. Credentials the entry lends its preparation are
-  dropped when the offer changes that preparation's commands, egress, Dockerfile
-  or context, because a peer would otherwise choose what runs with them and where
-  it may send them. The operator may keep them explicitly; the entry is then held
-  (`repo_credential_hold`, on the preparation's commands and the credentials):
-  `ensure_base`, and so every check, preparation, session and default-branch
-  change, builds and warms nothing for it, using the image it last built, until
-  the operator starts that build, itself an admin action bound to the hold it
-  names, whose prompt names the entry, the peer whose preparation it is and what
-  is lent. A later offer onto a held entry that leaves its preparation as it is
-  keeps it held ("Still held"); one that changes it drops the credentials unless
-  kept again. An operator who rewrites the held entry's `prepare` or its
-  credentials at the node has decided what runs with what, and the hold lapses;
-  narrowing its egress or changing its Dockerfile does not. A write that fails
-  leaves the hold as it was. The accept prompt leads with what becomes of lent
-  credentials, and a peer's name is shown without control or format characters
-  and bounded. Accepting goes through the one `[[repo]]` writer, so the entry
-  keeps its comments and every field the recipe does not carry, and the node then
-  builds and pins its own image from the recipe. A newer offer from the same
-  sender for the same repository supersedes an undecided one; a sender holds at
-  most 32 undecided offers on a node and makes at most 10 an hour; an offer is
-  staged for at least an hour and lapses after 14 days, and is withdrawn once its
-  sender no longer shares its channel. Offers not taken up (superseded,
-  declined, lapsed, withdrawn) are forgotten after a day, accepted ones after 30.
+- **A repository's setup is its channel's signed record.** A `[[repo]]` entry for a
+  forge identity becomes a record (`proto::repo_record`) owned by a channel, signed
+  by the operator key, carried on that channel (`RepoRecords`) and kept by a node
+  only if its pinned key signed it and it is newer than the one held
+  (`repo_records`). Nodes without the key propose their entries to one that holds
+  it (`RepoProposals`); disagreements wait for the operator (`repo_migration`).
+  Recipe offers, which staged one node's entry on another for its operator to
+  accept, and the credential holds they made, are retired (migration 110).
 - **The hello may carry state, not secrets.** A node's models and its provider
   summary (names, states, identities — and a pending login URL) ride the hello,
   sealed to the operator's own mesh. Credential values never do; those move only as
@@ -2669,8 +2623,8 @@ Three surfaces, three answers, and the differences are the point.
   lends: setting or removing the operator token, authority grants, credential
   import, share and forge tokens, provider keys, sign-ins and channels, channel
   bindings, boundary setup, mesh invitation, admission, removal and hub sharing,
-  reopening a channel to external harnesses, offering a repository recipe to
-  peers and accepting one into `[[repo]]`, and passkeys themselves. So are
+  reopening a channel to external harnesses, giving a repository's setup to a
+  channel and choosing between nodes' setups, and passkeys themselves. So are
   the approval answers that change the node rather than let one call run:
   allowing a repository setup proposal (it writes the `[[repo]]` entry),
   allowing a Dockerfile trial (a networked build outside the boundary),

@@ -117,7 +117,7 @@ pub fn proposals(cfg: &Config, store: &Store, now: i64) -> Vec<RepoProposal> {
 pub fn receive(store: &Store, node: &str, proposals: &[RepoProposal], now: i64) {
     let rows: Vec<(String, Option<String>, String)> = proposals
         .iter()
-        .filter(|p| crate::mesh::recipe::valid_identity(&p.repo).is_ok())
+        .filter(|p| crate::forge::valid_identity(&p.repo).is_ok())
         .filter(|p| p.setup.len() <= proto::repo_record::MAX_SETUP_BYTES)
         .map(|p| (p.repo.clone(), p.channel.clone(), p.setup.clone()))
         .collect();
