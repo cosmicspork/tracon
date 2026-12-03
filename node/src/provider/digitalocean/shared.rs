@@ -8,8 +8,8 @@
 //! one it holds stands in its hello ([`Advert`]), which is the only word a
 //! peer takes of it. It refuses a key that differs from its own for the
 //! repository, so a template never holds a recipe the asking node did not
-//! describe; the recipe itself reaches it only as an offer its operator
-//! accepted (`mesh::recipe`). The request runs under this node's own policy,
+//! describe; the recipe itself reaches it only as the setup a channel both
+//! hold owns, signed by the operator key (`repo_records`). The request runs under this node's own policy,
 //! as a forwarded command does.
 //!
 //! An image a peer asked for is named for its key here too, so the builder's
@@ -300,20 +300,17 @@ pub fn prepare_for_peer(
     let repo = match repository.is_empty() {
         true => None,
         false => {
-            crate::mesh::recipe::valid_identity(&repository)?;
+            crate::forge::valid_identity(&repository)?;
             let path =
                 crate::forge::session_repo(&crate::config::Config::state_dir(), &repository)?;
             let repos = builder.cfg.repos();
-            let entry = repos.iter().find(|e| e.matches(&path)).ok_or_else(|| {
+            repos.iter().find(|e| e.matches(&path)).ok_or_else(|| {
                 format!(
-                    "{} has no recipe for {repository}: offer it one, and accept it there \
-                     (Settings, Repositories)",
+                    "{} has no setup for {repository}: give it to a channel that node holds \
+                     (tracon repo share)",
                     builder.cfg.node_name
                 )
             })?;
-            if let Some(hold) = crate::mesh::recipe::held(&builder.store, entry) {
-                return Err(crate::mesh::recipe::held_reason(&hold));
-            }
             Some(path)
         }
     };

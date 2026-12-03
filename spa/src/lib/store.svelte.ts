@@ -25,7 +25,6 @@ import type {
   Permission,
   ProviderInfo,
   PublicationProgress,
-  RecipeOffer,
   Schedule,
   Queue,
   Review,
@@ -72,8 +71,6 @@ class Store {
   questions = $state<OperatorQuestion[]>([])
   /** Issue drafts awaiting authorization, publication or reconciliation. */
   issues = $state<OperatorIssue[]>([])
-  /** Repository recipes other nodes offered this one, every state. */
-  offers = $state<RecipeOffer[]>([])
   /** Schedules kept here and each peer's as last reported (`/api/schedules`). */
   schedules = $state<Schedule[]>([])
   sessions = $state<Map<string, Session>>(new Map())
@@ -304,7 +301,7 @@ class Store {
   }
 
   /**
-   * Questions, issue drafts and recipe offers, which arrive by polling rather
+   * Questions and issue drafts, which arrive by polling rather
    * than by frame.
    * Settled independently: an issue endpoint that fails must not blank the
    * questions, because a blanked list reads as "nothing waiting on you".
@@ -312,14 +309,12 @@ class Store {
   async refreshInterventions() {
     // Nothing to poll at a door that will not open; `refetch` resumes it.
     if (this.authRequired) return
-    const [questions, issues, offers] = await Promise.allSettled([
+    const [questions, issues] = await Promise.allSettled([
       api.operatorQuestions(),
       api.operatorIssues(),
-      api.recipeOffers(),
     ])
     if (questions.status === 'fulfilled') this.questions = questions.value.questions
     if (issues.status === 'fulfilled') this.issues = issues.value.issues
-    if (offers.status === 'fulfilled') this.offers = offers.value.offers
     await this.refreshSchedules()
   }
 
@@ -378,7 +373,6 @@ class Store {
     this.source = null
     this.questions = []
     this.issues = []
-    this.offers = []
     this.schedules = []
     this.authRequired = true
   }

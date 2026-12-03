@@ -250,21 +250,29 @@ fn check(
     }
     Ok(Admitted {
         issuer: statement.issuer.clone(),
-        session: crate::mesh::recipe::without_hidden(&statement.session)
+        session: without_hidden(&statement.session)
             .chars()
             .take(16)
             .collect(),
-        summary: crate::mesh::recipe::without_hidden(&statement.summary),
+        summary: without_hidden(&statement.summary),
     })
 }
 
 fn node_name(cfg: &Config, self_id: &str) -> String {
-    let name = crate::mesh::recipe::without_hidden(cfg.node_name.trim());
+    let name = without_hidden(cfg.node_name.trim());
     if name.is_empty() {
         short(self_id).to_string()
     } else {
         name
     }
+}
+
+/// `text` without control, format or separator characters: how a name a
+/// peer chose for itself is recorded and shown.
+pub(crate) fn without_hidden(text: &str) -> String {
+    text.chars()
+        .filter(|&c| !crate::http::passkey::hidden(c))
+        .collect()
 }
 
 #[cfg(test)]

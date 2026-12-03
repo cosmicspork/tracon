@@ -51,9 +51,6 @@ import type {
   ModelOption,
   NodeConfig,
   RepoEnvironments,
-  RecipeOffer,
-  RecipeOfferResult,
-  RecipeOfferView,
   ConfigOp,
   PeerNodeConfig,
   ConfigPatchResult,
@@ -977,15 +974,6 @@ export const api = {
     call<{ repo: string; channel: string; issued_ms: number }>('POST', '/api/repos/waiting/resolve', body),
   buildRepoEnvironment: (repo: string) =>
     call<{ repo: string; since_ms: number }>('POST', '/api/repos/environments/build', { repo }),
-  offerRecipe: (
-    body: { path?: string; repo?: string; channel: string; to_nodes?: string[]; note?: string },
-    node = '',
-  ) =>
-    call<{ repo: string; expires_ms: number; results: RecipeOfferResult[] }>(
-      'POST',
-      nodePath(node, '/api/repos/offer'),
-      body,
-    ),
   schedules: () => call<{ node_id: string; schedules: Schedule[] }>('GET', '/api/schedules'),
   createSchedule: (body: NewSchedule) => call<Schedule>('POST', '/api/schedules', body),
   updateSchedule: (id: string, change: Record<string, unknown>) =>
@@ -994,36 +982,6 @@ export const api = {
   runSchedule: (id: string) => call<ScheduleRun>('POST', `/api/schedules/${encodeURIComponent(id)}/run`),
   pauseSchedule: (id: string) => call<Schedule>('POST', `/api/schedules/${encodeURIComponent(id)}/pause`),
   resumeSchedule: (id: string) => call<Schedule>('POST', `/api/schedules/${encodeURIComponent(id)}/resume`),
-  recipeOffers: (node = '') => call<{ offers: RecipeOffer[] }>('GET', nodePath(node, '/api/repos/offers')),
-  recipeOffer: (id: string, path = '', replaceImage = false, keepCredentials = false, node = '', applyBuild = true) => {
-    // A peer's offer is compared as it would be placed by default: a
-    // request to a peer takes no query.
-    if (node) return call<RecipeOfferView>('GET', nodePath(node, `/api/repos/offers/${encodeURIComponent(id)}`))
-    const query = new URLSearchParams()
-    if (path) query.set('path', path)
-    if (replaceImage) query.set('replace_image', 'true')
-    if (keepCredentials) query.set('keep_credentials', 'true')
-    if (!applyBuild) query.set('apply_build', 'false')
-    const suffix = query.size ? `?${query}` : ''
-    return call<RecipeOfferView>('GET', `/api/repos/offers/${encodeURIComponent(id)}${suffix}`)
-  },
-  acceptRecipeOffer: (
-    id: string,
-    body: { path: string; replace_image: boolean; keep_credentials: boolean; apply_build?: boolean; viewed_hash: string },
-    node = '',
-  ) =>
-    call<{ accepted: boolean; path: string; changed: boolean; restart_required: boolean; building: boolean }>(
-      'POST',
-      nodePath(node, `/api/repos/offers/${encodeURIComponent(id)}/accept`),
-      body,
-    ),
-  startHeldBuild: (path: string, lendingHash: string) =>
-    call<{ released: boolean; building: boolean }>('POST', '/api/repos/holds/start', {
-      path,
-      lending_hash: lendingHash,
-    }),
-  declineRecipeOffer: (id: string) =>
-    call<{ declined: boolean }>('POST', `/api/repos/offers/${encodeURIComponent(id)}/decline`),
   manifest: (channel: string) =>
     call<ManifestView>('GET', `/api/manifest?channel=${encodeURIComponent(channel)}`),
   importSkill: (channel: string, source: string) =>

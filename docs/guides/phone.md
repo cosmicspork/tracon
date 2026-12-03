@@ -41,7 +41,7 @@ and you are in.
 
 The app then offers to add a passkey. Take it: from off the node, every admin
 action (the operator token, credentials, forge and provider keys, authority grants,
-channel bindings, mesh invitations and members, repository recipe offers, any change
+channel bindings, mesh invitations and members, a channel's repository setups, any change
 to `node.toml`, passkeys themselves) is confirmed with a passkey, one prompt per save, and the cookie alone
 cannot make them. A configuration save's prompt lists the keys it changes. Every
 `node.toml` key can be changed this way except a few changed at the node only: the

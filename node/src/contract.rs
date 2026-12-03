@@ -82,7 +82,6 @@ pub const KINDS: &[(&str, &[&str])] = &[
             "review_decision",
             "authority_grant",
             "authority_action",
-            "repo_recipe_offer",
             "repo_proposal",
             "session_mute",
         ],
@@ -188,10 +187,6 @@ pub const OMITTED_TABLES: &[(&str, &str)] = &[
     (
         "credential_revoke_target",
         "credential revocations, by peer",
-    ),
-    (
-        "repo_credential_hold",
-        "which repositories lend credentials",
     ),
     (
         "mesh_admin_statement",

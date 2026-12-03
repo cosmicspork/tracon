@@ -45,7 +45,6 @@ pub mod plugins;
 pub mod policy_rollouts;
 pub mod publication;
 pub mod queued_prompt;
-pub mod recipe_offers;
 pub mod repo_image;
 pub mod repo_records;
 pub mod reports;

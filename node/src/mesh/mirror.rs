@@ -83,7 +83,7 @@ impl Mirror {
                 // The templates a DigitalOcean builder holds, in its own
                 // verified word; a hello without them says it holds none.
                 if applied == Applied::Stored {
-                    let name = node["name"].as_str().map(super::recipe::without_hidden);
+                    let name = node["name"].as_str().map(super::admin::without_hidden);
                     let reachable = self
                         .store
                         .get_node(sender)
@@ -341,7 +341,7 @@ impl Mirror {
         }
         // A peer names itself; what it says is shown in prompts and
         // notifications, so nothing in it may reorder or hide text.
-        row.name = super::recipe::without_hidden(&row.name);
+        row.name = super::admin::without_hidden(&row.name);
         row.is_self = 0;
         let known = self.store.get_node(sender).ok().flatten();
         // Presence is the hub's word, kept as the member list last gave it:

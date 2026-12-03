@@ -84,7 +84,7 @@ pub fn merged(file: &[Repo], recorded: &Recorded) -> Vec<Repo> {
 
 /// The forge identity an entry's path names by itself, if it does.
 pub fn identity(entry: &Repo) -> Option<String> {
-    crate::mesh::recipe::identity_of_path(&entry.path)
+    crate::forge::identity_of_path(&entry.path)
 }
 
 /// A setup as a record carries it: the entry without its path, which is the
@@ -369,7 +369,7 @@ pub fn share(
     repo: &str,
     channel: &str,
 ) -> Result<RepoRecord, String> {
-    crate::mesh::recipe::valid_identity(repo)?;
+    crate::forge::valid_identity(repo)?;
     if channel.starts_with('@') || !proto::frame::valid_channel(channel) {
         return Err(format!(
             "{channel:?} is not a channel a repository can belong to"

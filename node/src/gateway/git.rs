@@ -106,7 +106,7 @@ pub fn origin_for(
 ) -> Option<String> {
     crate::forge::managed_clone(repo).ok()?;
     let identity = crate::forge::managed_identity(state_dir, repo)?;
-    crate::mesh::recipe::valid_identity(&identity).ok()?;
+    crate::forge::valid_identity(&identity).ok()?;
     origin_url(host, port, channel, &identity)
 }
 

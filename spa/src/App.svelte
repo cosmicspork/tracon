@@ -106,7 +106,6 @@
       reviews: store.queue.reviews,
       issues: store.issues,
       promotions: store.queue.promotions,
-      offers: store.offers,
       schedules: store.schedules,
       nodes: store.nodes,
       mesh: store.mesh,
