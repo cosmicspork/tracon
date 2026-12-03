@@ -155,6 +155,19 @@ impl RevokeOutcome {
     }
 }
 
+/// The private half of the operator key, as hex, in a
+/// [`Payload::OperatorKey`]. Its `Debug` says nothing of it, so a payload
+/// logged whole never carries the key into a log line.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct SecretHex(pub String);
+
+impl std::fmt::Debug for SecretHex {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SecretHex(redacted)")
+    }
+}
+
 /// The plaintext inside a frame. Rows travel as JSON values so this crate has
 /// no dependency on node types.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -331,6 +344,43 @@ pub enum Payload {
         name: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         outcome: Option<RevokeOutcome>,
+    },
+    /// Direct only: the operator key's private half, which the sender's
+    /// operator chose, at the sender's own machine, to give the recipient.
+    /// The recipient keeps it only if `pubkey_hex` is the operator key it
+    /// already pins and the private half is that key's, and answers with
+    /// [`Payload::OperatorKeyReceipt`] either way.
+    OperatorKey {
+        share_id: String,
+        key_hex: SecretHex,
+        pubkey_hex: String,
+    },
+    /// Direct only. The envelope identity authenticates the node that kept
+    /// (or refused) a [`Payload::OperatorKey`].
+    OperatorKeyReceipt {
+        share_id: String,
+        stored: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        detail: Option<String>,
+    },
+    /// Direct only: the operator key's rotations, oldest first, each a
+    /// record `{old, new, issued_ms, old_sig, new_sig}` signed by both keys,
+    /// with the sender's policy bundle signed by the newest key. A receiver
+    /// that pins a key the chain starts from moves its pin along it and
+    /// installs the bundle; any other chain is refused whole.
+    OperatorKeyRotation {
+        records: Vec<serde_json::Value>,
+        toml: String,
+        sig_hex: String,
+    },
+    /// Direct only: the operator key's public half and the bundle it signs,
+    /// offered to a node that pins no key yet (it joined before any policy
+    /// existed). The receiver only keeps the offer; its own operator accepts
+    /// it, at that node, before it becomes the pin.
+    PolicyPinOffer {
+        toml: String,
+        sig_hex: String,
+        pubkey_hex: String,
     },
     /// Direct only: the sender's copy of a shared sign-in is at
     /// `grant_version` and could not be renewed (the hub called it stale, or

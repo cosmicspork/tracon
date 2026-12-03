@@ -397,7 +397,8 @@ on macOS both are `~/Library/Application Support/tracon/`.
 | `credentials.sealed` | the broker | sealed under a key derived from the seed — worthless without it |
 | `node.db` | sessions, corpus, ledger, channel keys, candidates and evidence | back it up |
 | `policy.toml`, `policy.toml.sig`, `policy-key.pub` | the signed bundle the node reads at startup | back it up |
-| `policy-key` | the signing key, if this machine signs bundles | back it up, separately |
+| `policy-key.rotations` | the operator key's rotations this node made or took | back it up with the bundle |
+| `policy-key` | the operator key's private half, if this node holds it | back it up, separately; see [The operator key](#the-operator-key) |
 | `providers/` | harness provider logins | re-doable by logging in again |
 | `plugins/data/` | each installed plugin's own data, by channel (`<name>/<channel>/`, 0700) | back it up |
 | `plugins/logs/` | plugin processes' output, rotated | disposable |
@@ -443,6 +444,47 @@ is the only copy.
 The hub has its own story: `TRACON_HUB_SNAPSHOT_*` writes encrypted snapshots
 to object storage and `tracon-hub restore` reads one back with
 `TRACON_HUB_RESTORE_SEED`.
+
+## The operator key
+
+The policy key is the operator key: every node pins its public half and accepts policy
+signed by it, and any node holding the private half (`policy-key` in the state
+directory) can sign and roll out policy. `tracon operator key status` shows its
+fingerprint and which nodes hold it.
+
+- **Holding it on more than one node.** At a node that holds it, run
+  `tracon operator key share --to <node>`. It shows the receiving node's name and
+  fingerprint; compare the fingerprint with what `tracon mesh id` prints on that node
+  before answering. The key goes sealed to that node alone, and it keeps it only if it
+  is the key it already pins.
+- **Where to keep it.** The expected shape is the always-on node holding it, with a
+  copy on a machine you own and can reach without the mesh. That puts the key on rented
+  infrastructure by choice. Whoever takes that node can sign policy every node accepts,
+  which means allowing anything an agent asks; treat a compromised holder as a reason to
+  rotate.
+- **Taking it off a node.** `tracon operator key drop` on that node removes the private
+  half. The node keeps verifying policy; it can no longer sign it. Dropping it from the
+  last holder leaves nothing able to sign policy, and the command says so first.
+- **Backing it up.** Copy `policy-key` somewhere safe and offline, apart from the rest
+  of the state directory. Restoring it to a node whose `policy-key.pub` matches makes
+  that node a holder again.
+- **Rotating it.** `tracon operator key rotate` at a holder makes a new key, signs a
+  record of the change with both keys, and sends it with the current policy to every
+  member, which moves its pin. A member that is offline takes it when it is back. The
+  other holders' copies of the old key are deleted when they take it, so share the new
+  key with them again, and back it up again. Rotate after a holder is lost or taken:
+  the old key can still sign a rotation of its own, so do it before whoever has it
+  does, from a node you still trust.
+- **A node that pins no key.** A node enrolled before any policy existed has no pin
+  and refuses every bundle. At a holder, `tracon operator key offer --to <node>`; then,
+  at that node, `tracon operator key accept`, which shows the offered key's
+  fingerprint to compare with `tracon operator key status` on the holder. No
+  re-enrollment needed. A node that already pins a key is only ever moved by a
+  rotation.
+- **Lost everywhere.** Nodes keep running the policy they hold, and every unmatched
+  action is still asked. Without the key nothing can sign a rotation, so to sign
+  again a new key has to be pinned on each node, which means `tracon policy keygen
+  --force` on one node and re-enrolling the others.
 
 ## Reading an archive with nothing running
 

@@ -43,6 +43,11 @@ const MAX_BACKOFF: Duration = Duration::from_secs(60);
 /// How long a reachable peer may go without confirming a queued policy bundle
 /// or credential revoke before it is queued again: long enough for a pull and
 /// a receipt, and what catches a frame the hub pruned or lost.
+/// kv key prefix: when this node last queued its key rotations to a member.
+const ROTATION_SENT_PREFIX: &str = "operator_key_rotation_sent:";
+/// kv key prefix: a pin a member offered this node, keyed by that member,
+/// waiting for this node's operator.
+pub const PIN_OFFER_PREFIX: &str = "policy_pin_offer:";
 pub const RESEND_AFTER: Duration = Duration::from_secs(30 * 60);
 
 /// Whether a delivery to one peer is due again, from its durable record:
@@ -781,6 +786,166 @@ impl MeshClient {
             }
         }
         self.reconcile_credential_revokes(only);
+        // A member that was away when the operator key rotated takes the
+        // rotation when it is back.
+        self.send_operator_key_rotations(only, now_ms(), false);
+    }
+
+    /// Seal the operator key's private half to `node`, which the operator
+    /// chose at this machine. The key travels only direct-sealed to that
+    /// node's own key, and only if this node holds it. Returns the share's
+    /// id; the peer's receipt says whether it kept it.
+    pub fn share_operator_key(&self, node: &str) -> Result<String, HubError> {
+        if node == self.node_id() {
+            return Err(HubError::Local("this node is the one sharing it".into()));
+        }
+        let key_hex = crate::policy::bundle::private_key_hex()
+            .map_err(|_| HubError::Local("this node does not hold the operator key".into()))?;
+        let pubkey_hex =
+            crate::policy::bundle::public_identity().map_err(|e| HubError::Local(e.to_string()))?;
+        let share_id = uuid::Uuid::now_v7().to_string();
+        let payload = Payload::OperatorKey {
+            share_id: share_id.clone(),
+            key_hex: proto::frame::SecretHex(key_hex),
+            pubkey_hex,
+        };
+        self.enqueue_direct(MESH_CHANNEL, node, &payload)?;
+        Ok(share_id)
+    }
+
+    /// Rotate the operator key here, on a node that holds it, and send the
+    /// rotation to every member that pins a key it moved past. Rollouts still
+    /// in flight carry the old key's signature, which those members will no
+    /// longer accept, so they are superseded: the rotation carries the
+    /// installed bundle, signed again. Returns the record and how many
+    /// members it was queued to.
+    pub fn rotate_operator_key(
+        &self,
+    ) -> Result<(crate::policy::bundle::Rotation, usize), HubError> {
+        let (rotation, signed) = {
+            let mut cached = self.policy.write();
+            let (rotation, signed) =
+                crate::policy::bundle::rotate().map_err(|e| HubError::Local(e.to_string()))?;
+            *cached = signed.policy.clone();
+            (rotation, signed)
+        };
+        let me = self.node_id();
+        if let Err(error) = self.store.set_node_policy_metadata(
+            &me,
+            Some(&signed.pubkey_hex),
+            Some(&signed.sha256),
+            true,
+        ) {
+            tracing::error!(%error, "rotated policy identity was not recorded");
+        }
+        if let Err(error) = self
+            .store
+            .supersede_policy_rollouts("Superseded: the operator key was rotated.")
+        {
+            tracing::warn!(%error, "rollouts signed by the old key were not superseded");
+        }
+        self.note_holds_operator_key();
+        let sent = self.send_operator_key_rotations(None, now_ms(), true);
+        Ok((rotation, sent))
+    }
+
+    /// Queue this node's rotations, with its bundle, to each member that
+    /// pins a key they moved past (by its hello), or to `only`. A member
+    /// sent one less than [`RESEND_AFTER`] ago is skipped unless `force`.
+    pub fn send_operator_key_rotations(&self, only: Option<&str>, now: i64, force: bool) -> usize {
+        let chain = crate::policy::bundle::rotations();
+        let Some(last) = chain.last() else {
+            return 0;
+        };
+        // Only the node whose pin is where its rotations end sends them: a
+        // bundle it sends verifies under that key.
+        let Ok(signed) = crate::policy::bundle::current() else {
+            return 0;
+        };
+        if last.new != signed.pubkey_hex {
+            return 0;
+        }
+        let nodes = match self.store.list_nodes() {
+            Ok(nodes) => nodes,
+            Err(error) => {
+                tracing::warn!(%error, "operator key rotations not reconciled");
+                return 0;
+            }
+        };
+        let payload = Payload::OperatorKeyRotation {
+            records: chain
+                .iter()
+                .filter_map(|r| serde_json::to_value(r).ok())
+                .collect(),
+            toml: signed.toml.clone(),
+            sig_hex: signed.sig_hex.clone(),
+        };
+        let mut sent = 0;
+        for node in nodes {
+            if node.is_self != 0 || only.is_some_and(|only| only != node.id) {
+                continue;
+            }
+            let Some(pin) = node.policy_identity.as_deref() else {
+                continue;
+            };
+            if !crate::policy::bundle::is_rotated_from(pin) {
+                continue;
+            }
+            let key = format!("{ROTATION_SENT_PREFIX}{}", node.id);
+            if !force {
+                let last_sent = self
+                    .store
+                    .kv_get(&key)
+                    .ok()
+                    .flatten()
+                    .and_then(|v| v.parse::<i64>().ok());
+                if last_sent.is_some_and(|t| now - t < RESEND_AFTER.as_millis() as i64) {
+                    continue;
+                }
+            }
+            match self.enqueue_direct(MESH_CHANNEL, &node.id, &payload) {
+                Ok(()) => {
+                    let _ = self.store.kv_put(&key, &now.to_string());
+                    tracing::info!(to = %node.id, "operator key rotation queued");
+                    sent += 1;
+                }
+                Err(error) => {
+                    tracing::warn!(to = %node.id, %error, "operator key rotation could not be queued")
+                }
+            }
+        }
+        sent
+    }
+
+    /// Offer the operator key's public half, with the bundle it signs, to a
+    /// member that pins no key. Only from a node that holds the key; the
+    /// member's own operator accepts it there.
+    pub fn offer_policy_pin(&self, node: &str) -> Result<(), HubError> {
+        if !crate::policy::bundle::holds_key() {
+            return Err(HubError::Local(
+                "this node does not hold the operator key".into(),
+            ));
+        }
+        let signed =
+            crate::policy::bundle::current().map_err(|e| HubError::Local(e.to_string()))?;
+        let payload = Payload::PolicyPinOffer {
+            toml: signed.toml,
+            sig_hex: signed.sig_hex,
+            pubkey_hex: signed.pubkey_hex,
+        };
+        self.enqueue_direct(MESH_CHANNEL, node, &payload)
+    }
+
+    /// Say in this node's row, and so in its next hello, whether it holds the
+    /// operator key now.
+    pub fn note_holds_operator_key(&self) {
+        let id = self.node_id();
+        let holds = crate::policy::bundle::holds_key();
+        if self.store.set_node_holds_operator_key(&id, holds).is_ok() {
+            if let Ok(Some(row)) = self.store.get_node(&id) {
+                self.bus.publish(Frame::Node(row.to_json()));
+            }
+        }
     }
 
     /// Send an authenticated receiver result back to the node that sent a
@@ -1397,6 +1562,149 @@ impl MeshClient {
                         return Opened::Ignored;
                     }
                 }
+            }
+            Payload::OperatorKey {
+                share_id,
+                key_hex,
+                pubkey_hex,
+            } if env.is_direct() => {
+                // Under the policy lock, as a bundle install is: the key and
+                // the pin it must match are read and written together.
+                let kept = {
+                    let _policy = self.policy.write();
+                    crate::policy::bundle::keep_shared_key(&key_hex.0, pubkey_hex)
+                };
+                let (stored, detail) = match kept {
+                    Ok(kept) => {
+                        tracing::info!(from = %sender, ?kept, "operator key kept");
+                        self.note_holds_operator_key();
+                        (true, None)
+                    }
+                    Err(error) => {
+                        tracing::warn!(from = %sender, %error, "operator key refused");
+                        self.note_refusal(format!("operator key from {sender}: {error}"));
+                        (false, Some(error.to_string()))
+                    }
+                };
+                let receipt = Payload::OperatorKeyReceipt {
+                    share_id: share_id.clone(),
+                    stored,
+                    detail,
+                };
+                if let Err(error) = self.enqueue_direct(&env.channel, sender, &receipt) {
+                    tracing::warn!(to = %sender, %error, "operator key receipt could not be queued");
+                }
+                return Opened::from(stored);
+            }
+            Payload::OperatorKeyRotation {
+                records,
+                toml,
+                sig_hex,
+            } if env.is_direct() => {
+                let chain: Result<Vec<crate::policy::bundle::Rotation>, _> = records
+                    .iter()
+                    .map(|record| serde_json::from_value(record.clone()))
+                    .collect();
+                // Under the policy lock, as a bundle install is: the pin, the
+                // bundle and the cached rules move together.
+                let taken = match chain {
+                    Err(error) => Err(format!("a rotation record is unreadable: {error}")),
+                    Ok(chain) => {
+                        let mut cached = self.policy.write();
+                        match crate::policy::bundle::take_rotation(&chain, toml, sig_hex) {
+                            Ok(crate::policy::bundle::Rotated::Moved(policy)) => {
+                                *cached = policy;
+                                Ok(true)
+                            }
+                            Ok(crate::policy::bundle::Rotated::AlreadyCurrent) => Ok(false),
+                            Err(error) => Err(error.to_string()),
+                        }
+                    }
+                };
+                match taken {
+                    Ok(true) => {
+                        let identity = crate::policy::bundle::public_identity().ok();
+                        let sha256 = crate::policy::bundle::sha256(toml);
+                        tracing::info!(from = %sender, identity = ?identity, "operator key rotation taken");
+                        if let Err(error) =
+                            self.store
+                                .record_policy_installation(&sha256, Some(sender), None)
+                        {
+                            tracing::error!(%error, "installed policy provenance was not recorded");
+                        }
+                        if let Err(error) = self.store.set_node_policy_metadata(
+                            &self.node_id(),
+                            identity.as_deref(),
+                            Some(&sha256),
+                            true,
+                        ) {
+                            tracing::error!(%error, "rotated policy identity was not recorded");
+                        }
+                        self.note_holds_operator_key();
+                        return Opened::Applied;
+                    }
+                    Ok(false) => return Opened::Ignored,
+                    Err(why) => {
+                        tracing::warn!(from = %sender, %why, "operator key rotation refused");
+                        self.note_refusal(format!("operator key rotation from {sender}: {why}"));
+                        return Opened::Ignored;
+                    }
+                }
+            }
+            Payload::PolicyPinOffer {
+                toml,
+                sig_hex,
+                pubkey_hex,
+            } if env.is_direct() => {
+                if crate::policy::bundle::public_identity().is_ok() {
+                    tracing::info!(from = %sender, "policy pin offered, but this node already pins a key");
+                    return Opened::Ignored;
+                }
+                let key: Option<[u8; 32]> = hex::decode(pubkey_hex.trim())
+                    .ok()
+                    .and_then(|b| b.try_into().ok());
+                let coherent = key.is_some_and(|key| {
+                    crate::policy::bundle::verify(toml, sig_hex.trim(), &key).is_ok()
+                });
+                if !coherent {
+                    self.note_refusal(format!(
+                        "policy pin from {sender}: the bundle does not verify under the offered key"
+                    ));
+                    return Opened::Ignored;
+                }
+                let offer = serde_json::json!({
+                    "toml": toml,
+                    "sig_hex": sig_hex.trim(),
+                    "pubkey_hex": pubkey_hex.trim().to_ascii_lowercase(),
+                });
+                return match self
+                    .store
+                    .kv_put(&format!("{PIN_OFFER_PREFIX}{sender}"), &offer.to_string())
+                {
+                    Ok(()) => {
+                        tracing::info!(from = %sender, "policy pin offered; it waits for this node's operator");
+                        Opened::Applied
+                    }
+                    Err(error) => {
+                        tracing::warn!(from = %sender, %error, "policy pin offer not kept");
+                        Opened::Ignored
+                    }
+                };
+            }
+            Payload::OperatorKeyReceipt {
+                share_id,
+                stored,
+                detail,
+            } if env.is_direct() => {
+                if *stored {
+                    tracing::info!(from = %sender, share = %share_id, "operator key kept by the peer");
+                    let _ = self.store.set_node_holds_operator_key(sender, true);
+                } else {
+                    let why = detail.as_deref().unwrap_or("no reason given");
+                    tracing::warn!(from = %sender, share = %share_id, why, "operator key refused by the peer");
+                    self.note_refusal(format!("operator key refused by {sender}: {why}"));
+                }
+                return Opened::Applied;
             }
             Payload::PolicyReceipt {
                 rollout_id,
@@ -2091,6 +2399,7 @@ impl MeshClient {
                     policy_receipt_v1: None,
                     harnesses_json: None,
                     runtimes_json: None,
+                    holds_operator_key: None,
                 });
             }
             let _ = self.store.set_last_seen(id, m["last_seen_ms"].as_i64());

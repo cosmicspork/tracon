@@ -366,8 +366,8 @@ the text's size, the start of its SHA-256 and its first 200 characters, newlines
 escapes (any other character a prompt could not show is refused); starting, joining
 or leaving a mesh names the hub, quoted. What stays at the machine (`auth::Loopback`) is
 what acts on the host itself rather than on configuration: importing a skill package
-(it reads a host directory the caller names), the policy signing key and bundle
-installation, the service lifecycle (install, uninstall), the storage sweep and
+(it reads a host directory the caller names), creating the policy signing key,
+sharing and dropping it, the service lifecycle (install, uninstall), the storage sweep and
 the boundary re-check. Restarting is not among them: it is `POST /api/admin/restart`
 (above), which drains first and works under every supervisor. The desktop app's own
 "Restart node" (General › Version & updates) runs `tracon service restart` through the
@@ -1092,13 +1092,50 @@ serve stale policy but not new policy.
 **Administration is an explicit operator capability, not a loopback exemption.**
 Mesh admission, removal, and hub-key sharing, starting, joining and leaving a mesh,
 and every `node.toml` edit accept authenticated administrators from the remote UI,
-each confirmed there with a passkey (see [Reaching a node](#reaching-a-node)). Policy
-signing/install and host service actions additionally require a local request (see [Reaching a node](#reaching-a-node)), which a proxy on
-the node's own host does not make. Service actions name only the supported fixed supervisor,
+each confirmed there with a passkey (see [Reaching a node](#reaching-a-node)). So are
+policy signing and installation, on any node that holds the operator key (below).
+Creating the first signing identity, sharing, dropping, rotating or pinning the
+operator key, and host
+service actions require a local request (see [Reaching a node](#reaching-a-node)),
+which a proxy on the node's own host does not make. Service actions name only the supported fixed supervisor,
 refuse active work or ambiguous process identity, and report scheduling rather
 than pretending a restart has already succeeded. The restart route that applies a
 configuration change (see [Configuration](#configuration)) drains active work instead
 of refusing it, and also restarts a node in a Kubernetes pod.
+
+**The policy key is the operator key, and more than one node can hold it.** It stands
+for the operator across the mesh: every node pins its public half (`policy-key.pub`,
+handed over at enrollment) and accepts policy only from it. Any node holding the
+private half (`policy-key`) signs and rolls out policy, for an administrator at the
+node or from a browser signed in to it with a passkey confirming each request; a node
+without it refuses to sign and says which nodes hold it. `tracon operator key share
+--to <node>`, run at a holder after it shows the receiver's name and identity
+fingerprint, seals the private half to that node's own key alone
+(`Payload::OperatorKey`, direct). The receiver keeps it only if it is the key it
+already pins, so a share can let a node sign but never change what it trusts, and
+answers with a receipt either way. `tracon operator key drop` removes it from a node,
+which keeps its pin. Each node's hello says whether it holds the key
+(`policy.holds_key`), and policy status lists the holders. The key never appears in an
+API response, a log line (the payload's field redacts itself) or a rollout row. The
+expected shape is the always-on node holding it, with a recovery copy on a machine the
+operator owns; see [RECOVERY.md](RECOVERY.md#the-operator-key).
+
+**The operator key rotates, and a pin moves only along a rotation.** `tracon operator
+key rotate`, at a holder, makes a new key and a record naming the old key, the new one
+and when, signed by both (`policy-key.rotations` keeps every record the node has made
+or taken). The installed bundle is signed again with the new key and travels with the
+records (`Payload::OperatorKeyRotation`, direct) to every member whose hello still
+names a key they moved past; a member that was away takes it when it comes back, from
+the same reconcile that resends rollouts. A member moves its pin only if the records
+form a chain from the key it pins, each signed by both of its keys, and the bundle
+verifies under the last; anything else is refused whole. Rollouts in flight under the
+old key are superseded, and a private half of a key rotated away is deleted wherever it
+is, so the other holders hold nothing until the new key is shared with them. A node
+that joined before any policy existed pins nothing; `tracon operator key offer --to
+<node>`, at a holder, sends it the public half and the bundle
+(`Payload::PolicyPinOffer`), which it only keeps, and its own operator pins it with
+`tracon operator key accept` at that node after comparing the fingerprint. An offer
+never replaces a pin.
 
 **A policy preview is a signed artifact with a fixed baseline.** Application
 compares the preview's expected installed hash while holding the same policy lock
@@ -1254,20 +1291,23 @@ node read them from the call, so a summary adds words but cannot name another to
 profile. The policy haystack is
 `summarize`, unchanged, so a deny rule still matches `profile=<name>`.
 
-**A plugin's UI runs on an origin of its own, and speaks to its plugin as the
-operator.** `http::plugin_ui` gives each plugin whose manifest has `[ui]` a loopback
-listener on a port it keeps (`[plugins] ui_port_first..ui_port_last`, recorded on its
-`plugin` row), so its pages have an origin no other plugin and not the operator's
-interface shares, and what they keep in the browser survives a restart. As with the
-document preview listener, nothing is served without a capability token in the path
-(`/t/<token>/`), minted by `POST /api/plugins/{name}/ui` for one plugin and channel, held
-in memory and forgotten after an hour unused; the mint answers only a caller on the
-node's machine, since the listener is loopback only. A listener answers only its own
-plugin's tokens and only a loopback `Host` naming its port. It serves the active build's
-`ui/` files itself, under a CSP whose `connect-src` and `script-src` are `'self'`, and
-forwards `api/...` to the plugin's instance for the token's channel
-(`Tools::ui_for_operator`): a request that changes something must come from a page of
-the same origin, only a few request headers pass (never a cookie, `Origin` or
+**A plugin's UI runs in an opaque origin, and speaks to its plugin as the
+operator.** `http::plugin_ui` serves each plugin whose manifest has `[ui]` on the node's
+own origin, under `/plugin-ui/t/<token>/`, so its pages open wherever the interface does,
+the phone included, and from another node's interface by going to that node. Every
+answer there carries a CSP `sandbox` without `allow-same-origin`, so a page's origin is
+opaque whatever frames it: it shares no origin with the interface or another plugin,
+cannot read the node's cookie or storage, and `auth::guard` refuses `Origin: null` on
+every other route, so it cannot reach the operator API. Nothing is served without a
+capability token in the path, minted by `POST /api/plugins/{name}/ui` for one plugin and
+channel (which starts the plugin for it), held in memory and forgotten after an hour
+unused. The guard lets a page's own loads and requests through on the token alone, since
+an opaque origin carries no cookie, and holds the page's opening navigation
+(`Sec-Fetch-Mode: navigate`) to the operator's sign-in like any route. The node serves
+the active build's `ui/` files itself, under a CSP whose `connect-src` and `script-src`
+are `'self'`, with CORS for the opaque origin, and forwards `api/...` to the plugin's instance for the token's channel
+(`Tools::ui_for_operator`): a request that changes something must come from an opaque
+origin (`Origin: null`), as the page's do, only a few request headers pass (never a cookie, `Origin` or
 `Referer`), and the caller context rides in a `tracon-context` header, kind `operator`,
 tool `tracon/ui`, with `arguments_sha256` binding the method, the path as sent and the
 body's hash. It is lent credentials by `plugin::lending`, as a tool call is, with each
@@ -1276,10 +1316,10 @@ Policy decides it as `<plugin>__ui`: a signed denial or the entry's `deny`
 refuses it, and otherwise it runs, never held, since the operator is the one asking.
 Changes and refusals are logged to the channel's external log under the lane
 `/plugins/<name>/ui`; reads are not, so a page that polls does not fill the log. The
-interface frames the page in `sandbox="allow-scripts allow-same-origin allow-forms
-allow-downloads allow-modals"`: same-origin is the plugin's own, never the interface's,
-and popups and top-level navigation stay off. Access from the phone through the hub
-waits with the rest of the mesh work.
+interface frames the page with the same sandbox, `sandbox="allow-scripts allow-forms
+allow-downloads allow-modals"`, never `allow-same-origin`, which on this origin would be
+the interface's own; popups and top-level navigation stay off. The proxy is request and
+answer, so a page has no WebSocket to its plugin.
 
 **A plugin calls the node back as itself, on a socket that knows which instance it is.**
 A plugin whose manifest names `node_methods` is started with `--node-socket`, a socket

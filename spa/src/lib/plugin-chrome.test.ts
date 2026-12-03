@@ -2,8 +2,8 @@ import { expect, test } from 'bun:test'
 import type { Side } from '@tracon/ui/bloom'
 import { bridgeFrameChrome, chromeMessage, currentMark, markedFrameUrl, type ChromeEnv } from './plugin-chrome'
 
-const URL_ = 'http://127.0.0.1:7441/t/abc/index.html'
-const ORIGIN = 'http://127.0.0.1:7441'
+const URL_ = 'http://node.example:7420/plugin-ui/t/abc/index.html'
+const ORIGIN = 'null'
 
 test('the message names the mark on a phone and nothing at desktop width', () => {
   expect(chromeMessage(true, 'right', 34)).toEqual({
@@ -56,7 +56,7 @@ const rig = (phone = true, side: Side = 'right') => {
       removeEventListener: (_: string, fn: unknown) => void windowListeners.delete(fn as never),
     } as unknown as ChromeEnv['target'],
   }
-  const stop = bridgeFrameChrome(frame, URL_, (a) => answers.push(a), env)
+  const stop = bridgeFrameChrome(frame, (a) => answers.push(a), env)
   return {
     posts,
     answers,
@@ -77,11 +77,11 @@ const rig = (phone = true, side: Side = 'right') => {
   }
 }
 
-test('it posts the chrome on load, to the frame origin and never *', () => {
+test('it posts the chrome on load, to the opaque page', () => {
   const r = rig()
   expect(r.posts).toEqual([])
   r.load()
-  expect(r.posts).toEqual([{ message: chromeMessage(true, 'right', 34), origin: ORIGIN }])
+  expect(r.posts).toEqual([{ message: chromeMessage(true, 'right', 34), origin: '*' }])
 })
 
 test('it posts again when the mark changes side and when the viewport crosses the breakpoint', () => {
@@ -94,7 +94,7 @@ test('it posts again when the mark changes side and when the viewport crosses th
     null,
     'left',
   ])
-  expect(r.posts.every((p) => p.origin === ORIGIN)).toBe(true)
+  expect(r.posts.every((p) => p.origin === '*')).toBe(true)
 })
 
 test('the answer from the frame gives it the full height; each load takes it back', () => {
@@ -110,7 +110,7 @@ test('the answer from the frame gives it the full height; each load takes it bac
 test('an answer from another window, another origin or of another type is ignored', () => {
   const r = rig()
   r.receive({ type: 'tracon/chrome-ready' }, {})
-  r.receive({ type: 'tracon/chrome-ready' }, r.contentWindow, 'http://127.0.0.1:9999')
+  r.receive({ type: 'tracon/chrome-ready' }, r.contentWindow, 'http://node.example:7420')
   r.receive({ type: 'tracon/theme' })
   r.receive('tracon/chrome-ready')
   r.receive(null)

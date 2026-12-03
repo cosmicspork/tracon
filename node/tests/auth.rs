@@ -610,15 +610,19 @@ async fn the_browser_side_defences_back_the_middleware() {
     assert!(csp.contains("frame-ancestors 'none'"), "{csp}");
     assert!(csp.contains("object-src 'none'"), "{csp}");
     assert!(csp.contains("base-uri 'none'"), "{csp}");
-    // The only thing the operator page may frame is the preview listener,
-    // which is where the sandboxed viewer lives.
-    assert!(csp.contains("frame-src http://127.0.0.1:7422"), "{csp}");
+    // The operator page may frame the preview listener, where the sandboxed
+    // viewer lives, and its own origin, where plugin pages are served under
+    // a CSP sandbox of their own.
+    assert!(
+        csp.contains("frame-src 'self' http://127.0.0.1:7422;"),
+        "{csp}"
+    );
     assert_eq!(res.headers()["x-content-type-options"], "nosniff");
     assert_eq!(res.headers()["referrer-policy"], "no-referrer");
 
-    // That sandboxed viewer is the one context that legitimately has an
-    // opaque origin, and its own CSP leaves it nothing to make a request
-    // with — so no route needs an `Origin: null` exception.
+    // That sandboxed viewer has an opaque origin, and its own CSP leaves it
+    // nothing to make a request with. A plugin page is the other opaque
+    // context; only its own path takes `Origin: null` (tests/plugin_ui.rs).
     let preview = tracon::http::preview::PREVIEW_CSP;
     assert!(preview.contains("connect-src 'none'"), "{preview}");
     assert!(preview.contains("form-action 'none'"), "{preview}");
@@ -1156,8 +1160,23 @@ async fn a_request_relayed_by_a_same_host_proxy_is_not_local() {
     let gated: &[(&str, &str, Option<Value>)] = &[
         ("POST", "/api/manifest/skills", Some(json!({}))),
         ("POST", "/api/admin/policy/initialize", Some(json!({}))),
-        ("POST", "/api/admin/policy/preview", Some(json!({}))),
-        ("POST", "/api/admin/policy/apply", Some(json!({}))),
+        (
+            "POST",
+            "/api/admin/operator-key/share",
+            Some(json!({ "to": "x" })),
+        ),
+        ("POST", "/api/admin/operator-key/drop", None),
+        ("POST", "/api/admin/operator-key/rotate", None),
+        (
+            "POST",
+            "/api/admin/operator-key/offer-pin",
+            Some(json!({ "to": "x" })),
+        ),
+        (
+            "POST",
+            "/api/admin/operator-key/accept-pin",
+            Some(json!({ "from": "x", "identity": "y" })),
+        ),
         (
             "POST",
             "/api/admin/maintenance/boundary-check",
@@ -1168,7 +1187,7 @@ async fn a_request_relayed_by_a_same_host_proxy_is_not_local() {
         ("POST", "/api/maintenance/storage", Some(json!({}))),
     ];
     // And the routes that rewrite what the node is (`node.toml`, the hub it
-    // trusts, the launch manifest) are admin actions: a relayed request is
+    // trusts, the launch manifest, its policy) are admin actions: a relayed request is
     // not the machine, so it is asked for a passkey, which this node, with no
     // public origin, cannot take.
     let hash = {
@@ -1226,6 +1245,18 @@ async fn a_request_relayed_by_a_same_host_proxy_is_not_local() {
             "POST",
             "/api/repos/environments/build",
             Some(json!({ "repo": "/src/x" })),
+        ),
+        // Policy is signed and installed on any node that holds the
+        // operator key, by an administrator confirming the exact request.
+        (
+            "POST",
+            "/api/admin/policy/preview",
+            Some(json!({ "toml": "" })),
+        ),
+        (
+            "POST",
+            "/api/admin/policy/apply",
+            Some(json!({ "toml": "", "signature": "", "bundle_sha256": "" })),
         ),
     ];
     for (host, forwarded) in PROXIES {

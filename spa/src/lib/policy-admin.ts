@@ -55,7 +55,10 @@ export interface PolicyStatus {
   trust_identity: string | null
   installation: PolicyInstallation | null
   rollouts: PolicyRollout[]
+  /** Whether this node holds the operator key (the policy key's private half), so can sign. */
   signing_key_present: boolean
+  /** The nodes known to hold the operator key, by their hellos. Absent from older builds. */
+  key_holders?: { node_id: string; name: string; is_self: boolean }[]
   /** The bundle this build ships. Absent from older builds. */
   shipped?: { version: number; toml: string }
 }

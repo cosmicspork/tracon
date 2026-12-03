@@ -548,8 +548,6 @@ kind = "podman"                     # Linux; or "kubernetes", for a pod-hosted n
 # [plugins]
 # owners = ["cosmicspork"]          # GitHub owners whose releases `tracon plugin add` may install;
                                     # changed at the node only. A local archive is not held to it
-# ui_port_first = 7440              # loopback ports plugin pages are served on, one per plugin with
-# ui_port_last = 7459               # a UI, kept for it once given; needs a restart
 
 # [[plugin]]                        # your settings for an installed plugin, by name; may come before
                                     # the install
@@ -875,6 +873,15 @@ delivers to any peer that was offline when it comes back. A peer that refused th
 bundle is not sent it again; once you have fixed that peer, run `tracon policy push`
 again to resend. A bundle that is missing, unsigned or malformed has no rules, and
 no rules means everything is asked.
+
+The signing key is the operator key, and any node holding it signs. `tracon operator
+key share --to <node>` gives it to another member, sealed to that node, after showing
+its name and fingerprint; `tracon operator key drop` removes it from a node; `tracon
+operator key status` lists which nodes hold it; `tracon operator key rotate` replaces it
+and moves every member's pin; `tracon operator key offer --to <node>` and, on that node,
+`tracon operator key accept` pin it on a node that joined before any policy. Settings › Permissions & policies signs
+and applies on a holding node from any signed-in browser, with a passkey for each step
+when the browser is not on the node's own machine.
 
 A rule allows, denies, or is left to ask. Deny wins over allow whatever the order,
 and anything no rule names is asked. A deny matches its patterns anywhere in the

@@ -475,6 +475,12 @@ pub fn route_summary(method: &Method, path: &str) -> Option<String> {
             format!("Change which channels {name} serves")
         }
         ("POST", ["api", "boundary", "setup"]) => "Set up the boundary".to_string(),
+        ("POST", ["api", "admin", "policy", "preview"]) => {
+            "Sign a policy bundle with the operator key".to_string()
+        }
+        ("POST", ["api", "admin", "policy", "apply"]) => {
+            "Install signed policy and roll it out".to_string()
+        }
         ("POST", ["api", "admin", "mesh", "invitations"]) => {
             "Invite a node to the mesh".to_string()
         }

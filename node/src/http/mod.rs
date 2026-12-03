@@ -65,20 +65,14 @@ pub fn router(state: AppState) -> Router {
         .preview_origin()
         .expect("validated preview origin");
     // The origins this interface is allowed to frame: the node's own
-    // document preview listener, which is sandboxed untrusted HTML, and the
-    // plugin UI listeners (`plugin_ui`), each a sandboxed origin of its own.
-    let plugin_ui_origins = state
-        .cfg
-        .plugins
-        .ui_ports()
-        .map(|port| format!("http://127.0.0.1:{port}"))
-        .collect::<Vec<_>>()
-        .join(" ");
+    // document preview listener, which is sandboxed untrusted HTML, and its
+    // own origin, where plugin pages are served (`plugin_ui`), each under a
+    // CSP sandbox that makes its origin opaque.
     let security_headers = OperatorSecurityHeaders {
         csp: format!(
             "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
              img-src 'self' data: https:; connect-src 'self'; \
-             frame-src {preview_origin} {plugin_ui_origins}; \
+             frame-src 'self' {preview_origin}; \
              object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
         )
         .parse()
@@ -179,6 +173,27 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/admin/policy/preview", post(policy_admin::preview))
         .route("/api/admin/policy/apply", post(policy_admin::apply))
+        .route("/api/admin/operator-key", get(policy_admin::operator_key))
+        .route(
+            "/api/admin/operator-key/share",
+            post(policy_admin::share_operator_key),
+        )
+        .route(
+            "/api/admin/operator-key/drop",
+            post(policy_admin::drop_operator_key),
+        )
+        .route(
+            "/api/admin/operator-key/rotate",
+            post(policy_admin::rotate_operator_key),
+        )
+        .route(
+            "/api/admin/operator-key/offer-pin",
+            post(policy_admin::offer_policy_pin),
+        )
+        .route(
+            "/api/admin/operator-key/accept-pin",
+            post(policy_admin::accept_policy_pin),
+        )
         .route(
             "/api/admin/policy/rollouts/{id}/retry",
             post(policy_admin::retry),
@@ -621,6 +636,10 @@ pub fn router(state: AppState) -> Router {
             security_headers,
             security_headers_middleware,
         ))
+        // Plugin pages, after the interface's headers: they carry their own
+        // policy, which sandboxes them, and the interface's would forbid
+        // framing them at all.
+        .merge(plugin_ui::routes())
         .layer(TraceLayer::new_for_http())
         .with_state(state)
 }
@@ -1682,6 +1701,7 @@ pub(crate) async fn verify_node(
         policy_identity: policy.as_ref().map(|bundle| bundle.pubkey_hex.clone()),
         policy_sha256: policy.as_ref().map(|bundle| bundle.sha256.clone()),
         policy_receipt_v1: Some(true),
+        holds_operator_key: Some(crate::policy::bundle::holds_key()),
         harnesses_json: serde_json::to_string(&harnesses).ok(),
         runtimes_json: serde_json::to_string(&offered_now(
             cfg,

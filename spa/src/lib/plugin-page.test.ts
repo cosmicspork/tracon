@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 import {
   PLUGIN_FRAME_ALLOW,
   PLUGIN_FRAME_SANDBOX,
+  frameUrl,
   otherChannels,
   pageChannel,
   pluginDefaultChannel,
@@ -63,11 +64,23 @@ test('addresses and the tab title', () => {
 
 test('a plugin page may write the clipboard but not read it, and opens no popups', () => {
   const allow = PLUGIN_FRAME_ALLOW.split(';').map((s) => s.trim())
-  expect(allow).toContain('clipboard-write')
+  expect(allow).toContain('clipboard-write *')
   expect(PLUGIN_FRAME_ALLOW).not.toContain('clipboard-read')
   const sandbox = PLUGIN_FRAME_SANDBOX.split(' ')
   expect(sandbox).not.toContain('allow-popups')
   expect(sandbox).not.toContain('allow-top-navigation')
+})
+
+test("a plugin page never shares the interface's origin", () => {
+  expect(PLUGIN_FRAME_SANDBOX.split(' ')).not.toContain('allow-same-origin')
+  expect(PLUGIN_FRAME_SANDBOX.split(' ')).toContain('allow-scripts')
+})
+
+test("the node's path is made whole against the interface's address", () => {
+  expect(frameUrl('/plugin-ui/t/abc/index.html', 'https://node.example/plugins/hoja?channel=x')).toBe(
+    'https://node.example/plugin-ui/t/abc/index.html',
+  )
+  expect(frameUrl('about:blank', 'https://node.example/')).toBe('about:blank')
 })
 
 test('the plugin frame carries the sandbox and the clipboard delegation', async () => {

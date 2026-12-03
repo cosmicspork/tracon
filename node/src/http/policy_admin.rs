@@ -1,7 +1,12 @@
-//! Privileged management of signed local policy and its mesh rollout.
+//! Privileged management of signed local policy, its mesh rollout, and the
+//! operator key that signs it.
 //!
-//! The private signing key is used only to sign an in-memory preview. It never
-//! appears in an API response, a rollout row, or a mesh frame.
+//! The policy key is the operator key: one key for the operator across the
+//! mesh, which any node holding its private half can sign policy with, and
+//! which the operator can give another node from the machine of one that
+//! holds it. The private half is used only to sign an in-memory preview and,
+//! sealed to one peer's own key, to share it. It never appears in an API
+//! response, a log line, a rollout row, or any other mesh frame.
 
 use std::collections::BTreeSet;
 
@@ -14,13 +19,14 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::{
+    mesh::client::{MeshClient, PIN_OFFER_PREFIX},
     policy::bundle,
     store::{now_ms, PolicyRolloutRow},
 };
 
 use super::{
     api::{ApiError, ApiResult, AppState},
-    auth::{Administrator, Loopback},
+    auth::{AdminAction, Administrator, Loopback},
 };
 
 const MAX_POLICY_BYTES: usize = 1_048_576;
@@ -89,7 +95,8 @@ pub async fn status(
         "trust_identity": trust_identity,
         "installation": installation,
         "rollouts": rollouts,
-        "signing_key_present": bundle::Paths::signing_key().is_file(),
+        "signing_key_present": bundle::holds_key(),
+        "key_holders": holders(&state)?,
         // What this build ships, so a newer one than the installed bundle can
         // be previewed and applied through the same signed path.
         "shipped": {
@@ -130,26 +137,29 @@ pub async fn initialize(
 }
 
 /// Parse and sign without touching policy files. Signing requires the existing
-/// key pair; this endpoint can never create or rotate one.
+/// key pair; this endpoint can never create or rotate one. Any node that holds
+/// the operator key signs, for an administrator: at the node, or from afar with
+/// a passkey confirming this exact request.
 pub async fn preview(
     _admin: Administrator,
-    _local: Loopback,
-    Json(request): Json<PreviewRequest>,
+    AdminAction(Json(request)): AdminAction<Json<PreviewRequest>>,
 ) -> ApiResult<Json<Value>> {
+    holds_key()?;
     check_policy_size(&request.toml)?;
     let signed = bundle::preview(&request.toml).map_err(bundle_error)?;
     Ok(Json(bundle_json(signed)))
 }
 
 /// Install exactly a previously previewed signed bundle and optionally create a
-/// durable rollout for selected peers. Installation remains local-loopback only
-/// and is guarded by both the operator credential and machine locality.
+/// durable rollout for selected peers. Done on a node that holds the operator
+/// key, by an administrator: at the node, or from afar with a passkey
+/// confirming this exact request.
 pub async fn apply(
     State(state): State<AppState>,
     _admin: Administrator,
-    _local: Loopback,
-    Json(request): Json<ApplyRequest>,
+    AdminAction(Json(request)): AdminAction<Json<ApplyRequest>>,
 ) -> ApiResult<Json<Value>> {
+    holds_key()?;
     check_policy_size(&request.toml)?;
     if bundle::sha256(&request.toml) != request.bundle_sha256 {
         return Err(ApiError::new(
@@ -264,6 +274,330 @@ pub async fn retry(
         .policy_rollout(&id)?
         .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "policy rollout not found"))?;
     Ok(Json(rollout_json(state.store(), rollout)?))
+}
+
+/// Refuse unless this node holds the operator key.
+fn holds_key() -> ApiResult<()> {
+    if bundle::holds_key() {
+        return Ok(());
+    }
+    Err(ApiError::new(
+        StatusCode::CONFLICT,
+        "this node does not hold the operator key: change policy on a node that does, \
+         or give this one the key with `tracon operator key share --to <this node>` there",
+    ))
+}
+
+/// The nodes this node knows to hold the operator key, by their hellos.
+fn holders(state: &AppState) -> ApiResult<Vec<Value>> {
+    Ok(state
+        .store()
+        .list_nodes()?
+        .into_iter()
+        .filter(|node| {
+            if node.is_self != 0 {
+                bundle::holds_key()
+            } else {
+                node.holds_operator_key == Some(true)
+            }
+        })
+        .map(|node| {
+            json!({
+                "node_id": node.id,
+                "name": node.name,
+                "is_self": node.is_self != 0,
+            })
+        })
+        .collect())
+}
+
+/// `GET /api/admin/operator-key`: the operator key's fingerprint, whether
+/// this node holds it, and which nodes do. Never the key.
+pub async fn operator_key(
+    State(state): State<AppState>,
+    _admin: Administrator,
+) -> ApiResult<Json<Value>> {
+    let identity = bundle::public_identity().ok();
+    let fingerprint = identity.as_deref().and_then(proto::enroll::fingerprint_hex);
+    Ok(Json(json!({
+        "identity": identity,
+        "fingerprint": fingerprint,
+        "held_here": bundle::holds_key(),
+        "holders": holders(&state)?,
+        "rotations": bundle::rotations().len(),
+        "pin_offers": pin_offers(&state)?,
+    })))
+}
+
+/// Pins members offered this node, which pins none yet: who offered each
+/// and the key's fingerprint, for its operator to accept or not.
+fn pin_offers(state: &AppState) -> ApiResult<Vec<Value>> {
+    if bundle::public_identity().is_ok() {
+        return Ok(Vec::new());
+    }
+    let mut offers = Vec::new();
+    for (key, value, updated_ms) in state.store().kv_with_prefix(PIN_OFFER_PREFIX)? {
+        let from = key[PIN_OFFER_PREFIX.len()..].to_string();
+        let Ok(offer) = serde_json::from_str::<Value>(&value) else {
+            continue;
+        };
+        let identity = offer["pubkey_hex"].as_str().unwrap_or_default().to_string();
+        let name = state.store().get_node(&from)?.map(|node| node.name);
+        offers.push(json!({
+            "from": from,
+            "name": name,
+            "fingerprint": proto::enroll::fingerprint_hex(&identity),
+            "identity": identity,
+            "offered_ms": updated_ms,
+        }));
+    }
+    Ok(offers)
+}
+
+fn mesh_of(state: &AppState) -> ApiResult<&MeshClient> {
+    state
+        .mesh
+        .as_deref()
+        .ok_or_else(|| ApiError::new(StatusCode::CONFLICT, "this node is not connected to a mesh"))
+}
+
+/// `POST /api/admin/operator-key/rotate`: replace the operator key with a
+/// new one, at a machine that holds it (`tracon operator key rotate`). The
+/// rotation, signed by both keys, goes to every member that pins the old
+/// one, and to any that was away when it comes back. Other holders of the
+/// old key no longer hold the operator key; share the new one again.
+pub async fn rotate_operator_key(
+    State(state): State<AppState>,
+    _admin: Administrator,
+    _local: Loopback,
+) -> ApiResult<Json<Value>> {
+    holds_key()?;
+    let (rotation, sent) = match &state.mesh {
+        Some(mesh) => mesh
+            .rotate_operator_key()
+            .map_err(|error| ApiError::new(StatusCode::CONFLICT, error.to_string()))?,
+        None => {
+            let (rotation, signed) = {
+                let mut cached = state.tools.policy.write();
+                let (rotation, signed) = bundle::rotate().map_err(bundle_error)?;
+                *cached = signed.policy.clone();
+                (rotation, signed)
+            };
+            state.store().set_node_policy_metadata(
+                &state.node_id,
+                Some(&signed.pubkey_hex),
+                Some(&signed.sha256),
+                true,
+            )?;
+            state
+                .store()
+                .supersede_policy_rollouts("Superseded: the operator key was rotated.")?;
+            (rotation, 0)
+        }
+    };
+    tracing::info!(sent, "operator key rotated");
+    Ok(Json(json!({
+        "old_fingerprint": proto::enroll::fingerprint_hex(&rotation.old),
+        "fingerprint": proto::enroll::fingerprint_hex(&rotation.new),
+        "identity": rotation.new,
+        "sent": sent,
+    })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OfferPinRequest {
+    pub to: String,
+}
+
+/// `POST /api/admin/operator-key/offer-pin` with `{to}`: offer the operator
+/// key's public half to a member that pins none (it joined before any
+/// policy existed). Only at a machine that holds the key; the member's own
+/// operator accepts it there with `tracon operator key accept`.
+pub async fn offer_policy_pin(
+    State(state): State<AppState>,
+    _admin: Administrator,
+    _local: Loopback,
+    Json(request): Json<OfferPinRequest>,
+) -> ApiResult<Json<Value>> {
+    holds_key()?;
+    let mesh = mesh_of(&state)?;
+    let node = state.store().get_node(&request.to)?.ok_or_else(|| {
+        ApiError::new(
+            StatusCode::NOT_FOUND,
+            format!("no member {} is known here", request.to),
+        )
+    })?;
+    if node.is_self != 0 {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "this node already pins the key",
+        ));
+    }
+    if let Some(pin) = node.policy_identity.as_deref() {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            format!(
+                "{} already pins an operator key ({}); a pin is replaced only by a rotation",
+                node.name,
+                proto::enroll::fingerprint_hex(pin).unwrap_or_else(|| pin.to_string())
+            ),
+        ));
+    }
+    mesh.offer_policy_pin(&node.id)
+        .map_err(|error| ApiError::new(StatusCode::CONFLICT, error.to_string()))?;
+    let identity = bundle::public_identity().map_err(bundle_error)?;
+    Ok(Json(json!({
+        "node_id": node.id,
+        "name": node.name,
+        "fingerprint": proto::enroll::fingerprint_hex(&identity),
+    })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AcceptPinRequest {
+    pub from: String,
+    /// The key the operator confirmed: the offer must still be for it.
+    pub identity: String,
+}
+
+/// `POST /api/admin/operator-key/accept-pin` with `{from, identity}`: make
+/// the key a member offered this node's pin, and install the bundle it
+/// signs. Only at this node's own machine, after its operator compared the
+/// fingerprint, and only while the node pins no key.
+pub async fn accept_policy_pin(
+    State(state): State<AppState>,
+    _admin: Administrator,
+    _local: Loopback,
+    Json(request): Json<AcceptPinRequest>,
+) -> ApiResult<Json<Value>> {
+    let key = format!("{PIN_OFFER_PREFIX}{}", request.from);
+    let offer = state
+        .store()
+        .kv_get(&key)?
+        .and_then(|value| serde_json::from_str::<Value>(&value).ok())
+        .ok_or_else(|| {
+            ApiError::new(
+                StatusCode::NOT_FOUND,
+                format!("{} has offered this node no pin", request.from),
+            )
+        })?;
+    let field = |name: &str| offer[name].as_str().unwrap_or_default().to_string();
+    let (toml, sig_hex, pubkey_hex) = (field("toml"), field("sig_hex"), field("pubkey_hex"));
+    if pubkey_hex != request.identity.trim().to_ascii_lowercase() {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "the offer is for another key than the one confirmed",
+        ));
+    }
+    let policy = {
+        let mut cached = state.tools.policy.write();
+        if bundle::public_identity().is_ok() {
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "this node already pins an operator key; a pin is replaced only by a rotation",
+            ));
+        }
+        let policy = bundle::install(&toml, &sig_hex, &pubkey_hex, true).map_err(bundle_error)?;
+        *cached = policy.clone();
+        policy
+    };
+    let sha256 = bundle::sha256(&toml);
+    state
+        .store()
+        .record_policy_installation(&sha256, Some(&request.from), None)?;
+    state.store().set_node_policy_metadata(
+        &state.node_id,
+        Some(&pubkey_hex),
+        Some(&sha256),
+        true,
+    )?;
+    for (offered, _, _) in state.store().kv_with_prefix(PIN_OFFER_PREFIX)? {
+        state.store().kv_delete(&offered)?;
+    }
+    match &state.mesh {
+        Some(mesh) => mesh.note_holds_operator_key(),
+        None => {
+            let _ = state
+                .store()
+                .set_node_holds_operator_key(&state.node_id, false);
+        }
+    }
+    tracing::info!(from = %request.from, "policy pin accepted");
+    Ok(Json(json!({
+        "fingerprint": proto::enroll::fingerprint_hex(&pubkey_hex),
+        "policy_version": policy.version,
+    })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShareRequest {
+    pub to: String,
+}
+
+/// `POST /api/admin/operator-key/share` with `{to}`: seal the operator key to
+/// one peer. Only at the node's own machine (`tracon operator key share`,
+/// which shows the receiver's name and fingerprint first), and only from a
+/// node that holds it.
+pub async fn share_operator_key(
+    State(state): State<AppState>,
+    _admin: Administrator,
+    _local: Loopback,
+    Json(request): Json<ShareRequest>,
+) -> ApiResult<Json<Value>> {
+    holds_key()?;
+    let mesh = state.mesh.as_ref().ok_or_else(|| {
+        ApiError::new(StatusCode::CONFLICT, "this node is not connected to a mesh")
+    })?;
+    let node = state.store().get_node(&request.to)?.ok_or_else(|| {
+        ApiError::new(
+            StatusCode::NOT_FOUND,
+            format!("no member {} is known here", request.to),
+        )
+    })?;
+    if node.is_self != 0 {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "this node already holds the key",
+        ));
+    }
+    let share_id = mesh
+        .share_operator_key(&node.id)
+        .map_err(|error| ApiError::new(StatusCode::CONFLICT, error.to_string()))?;
+    tracing::info!(to = %node.id, share = %share_id, "operator key shared");
+    Ok(Json(json!({
+        "share_id": share_id,
+        "node_id": node.id,
+        "name": node.name,
+    })))
+}
+
+/// `POST /api/admin/operator-key/drop`: remove the operator key's private
+/// half from this node, at its own machine. Its pin stays: it keeps
+/// verifying the policy it can no longer sign.
+pub async fn drop_operator_key(
+    State(state): State<AppState>,
+    _admin: Administrator,
+    _local: Loopback,
+) -> ApiResult<Json<Value>> {
+    let dropped = {
+        let _policy = state.tools.policy.write();
+        bundle::drop_key().map_err(bundle_error)?
+    };
+    match &state.mesh {
+        Some(mesh) => mesh.note_holds_operator_key(),
+        None => {
+            let _ = state
+                .store()
+                .set_node_holds_operator_key(&state.node_id, false);
+        }
+    }
+    Ok(Json(json!({
+        "dropped": dropped,
+        "holders": holders(&state)?,
+    })))
 }
 
 fn selected_targets(state: &AppState, targets: Vec<String>) -> ApiResult<Vec<String>> {

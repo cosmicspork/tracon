@@ -105,6 +105,7 @@ async fn node(default: &'static str) -> Node {
             policy_receipt_v1: None,
             harnesses_json: None,
             runtimes_json: None,
+            holds_operator_key: None,
         })
         .unwrap();
     let mut cfg = Config::default();

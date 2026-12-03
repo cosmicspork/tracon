@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { bridgeFrameTheme, currentTheme, resolveTheme, themedFrameUrl, type BridgeEnv } from './plugin-theme'
 import type { Theme } from './theme'
 
-const URL_ = 'http://127.0.0.1:7441/t/abc/index.html'
+const URL_ = 'http://node.example:7420/plugin-ui/t/abc/index.html'
 
 test('the theme is resolved, never auto: the choice, or the system scheme under auto', () => {
   expect(resolveTheme('light', false)).toBe('light')
@@ -64,26 +64,26 @@ const rig = (stored: Theme = 'auto', systemLight = false) => {
   }
 }
 
-test('it posts the theme on load, to the frame origin and never *', () => {
+test('it posts the theme on load, to the opaque page', () => {
   const r = rig('auto', true)
-  bridgeFrameTheme(r.frame, URL_, r.env)
+  bridgeFrameTheme(r.frame, r.env)
   expect(r.posts).toEqual([])
   r.load()
-  expect(r.posts).toEqual([{ message: { type: 'tracon/theme', theme: 'light' }, origin: 'http://127.0.0.1:7441' }])
+  expect(r.posts).toEqual([{ message: { type: 'tracon/theme', theme: 'light' }, origin: '*' }])
 })
 
 test('it posts again when the stored theme changes', () => {
   const r = rig('dark')
-  bridgeFrameTheme(r.frame, URL_, r.env)
+  bridgeFrameTheme(r.frame, r.env)
   r.choose('light')
   r.choose('auto')
   expect(r.posts.map((p) => (p.message as { theme: string }).theme)).toEqual(['light', 'dark'])
-  expect(r.posts.every((p) => p.origin === 'http://127.0.0.1:7441')).toBe(true)
+  expect(r.posts.every((p) => p.origin === '*')).toBe(true)
 })
 
 test('a system change posts under auto and not under an explicit choice', () => {
   const r = rig('auto', false)
-  bridgeFrameTheme(r.frame, URL_, r.env)
+  bridgeFrameTheme(r.frame, r.env)
   r.system(true)
   expect(r.posts.map((p) => (p.message as { theme: string }).theme)).toEqual(['light'])
   r.choose('dark')
@@ -95,7 +95,7 @@ test('a system change posts under auto and not under an explicit choice', () => 
 
 test('stopping the bridge removes every listener', () => {
   const r = rig()
-  const stop = bridgeFrameTheme(r.frame, URL_, r.env)
+  const stop = bridgeFrameTheme(r.frame, r.env)
   expect(r.listening()).toBe(3)
   stop()
   expect(r.listening()).toBe(0)
