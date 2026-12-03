@@ -122,6 +122,16 @@ pub struct Tool {
     pub hint: Hint,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub consequential: bool,
+    /// What a session is told the tool does, offered with `input_schema`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// The tool's MCP input schema, as its `tools/list` gives it. When every
+    /// tool declares one, the tools are offered from the manifest and a
+    /// listing never starts the plugin; a start whose `tools/list` then
+    /// says otherwise is refused (`supervisor::disagreement`). Declared by
+    /// every tool or by none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_schema: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -471,6 +481,36 @@ impl Manifest {
                     ),
                 );
             }
+            if let Some(schema) = &tool.input_schema {
+                if schema.get("type").and_then(serde_json::Value::as_str) != Some("object")
+                    || schema.get("required").is_some_and(|r| !r.is_array())
+                {
+                    return bad(
+                        &field,
+                        "input_schema must be a table whose type is \"object\", with `required` a list if \
+                         it has one"
+                            .into(),
+                    );
+                }
+            } else if tool.description.is_some() {
+                return bad(
+                    &field,
+                    "description is offered only with input_schema; declare both".into(),
+                );
+            }
+        }
+        let declaring = self
+            .tools
+            .iter()
+            .filter(|t| t.input_schema.is_some())
+            .count();
+        if declaring != 0 && declaring != self.tools.len() {
+            return bad(
+                "tool",
+                "input_schema is declared by every tool or by none: the tools are offered from \
+                 the manifest only when it says what each one takes"
+                    .into(),
+            );
         }
         if let Some(ui) = &self.ui {
             if !under(&ui.entry, "ui") {
@@ -540,6 +580,26 @@ impl Manifest {
     }
 
     /// Whether it may call the node's `method`.
+    /// The tools as a session is offered them, from the manifest alone:
+    /// `Some` when every tool declares its input schema, so a listing need
+    /// not start the plugin to know them.
+    pub fn declared_tools(&self) -> Option<Vec<crate::mcp::upstream::RemoteTool>> {
+        if self.tools.is_empty() {
+            return None;
+        }
+        self.tools
+            .iter()
+            .map(|tool| {
+                Some(crate::mcp::upstream::RemoteTool {
+                    name: crate::mcp::upstream::namespaced(&self.name, &tool.name)?,
+                    remote: tool.name.clone(),
+                    description: tool.description.clone().unwrap_or_default(),
+                    input_schema: tool.input_schema.clone()?,
+                })
+            })
+            .collect()
+    }
+
     pub fn calls_node(&self, method: &str) -> bool {
         self.node_methods.iter().any(|m| m == method)
     }
@@ -684,13 +744,23 @@ pub fn diff(old: &Manifest, new: &Manifest) -> Vec<String> {
     for tool in &new.tools {
         match old.tools.iter().find(|t| t.name == tool.name) {
             None => lines.push(format!("tool `{}` added ({})", tool.name, shown_tool(tool))),
-            Some(was) if was != tool => lines.push(format!(
-                "tool `{}`: {} → {}",
-                tool.name,
-                shown_tool(was),
-                shown_tool(tool)
-            )),
-            Some(_) => {}
+            Some(was) => {
+                if shown_tool(was) != shown_tool(tool) {
+                    lines.push(format!(
+                        "tool `{}`: {} → {}",
+                        tool.name,
+                        shown_tool(was),
+                        shown_tool(tool)
+                    ));
+                }
+                if (&was.description, &was.input_schema) != (&tool.description, &tool.input_schema)
+                {
+                    lines.push(format!(
+                        "tool `{}`: its declared description or input schema changed",
+                        tool.name
+                    ));
+                }
+            }
         }
     }
     for tool in &old.tools {
@@ -825,6 +895,55 @@ consequential = true
 entry = "ui/index.html"
 title = "SQL"
 "#;
+
+    /// Tools that say what they take are offered from the manifest; one
+    /// that says so while another does not, or a schema that is not an
+    /// object's, is refused (#1301).
+    #[test]
+    fn declared_tools_are_offered_from_the_manifest_or_refused_whole() {
+        let schema = "input_schema = { type = \"object\", properties = { sql = { type = \"string\" } }, required = [\"sql\"] }";
+        let both = EXAMPLE
+            .replace(
+                "name = \"query\"\nhint = \"read\"\n",
+                &format!(
+                    "name = \"query\"\nhint = \"read\"\ndescription = \"Run a query.\"\n{schema}\n"
+                ),
+            )
+            .replace(
+                "consequential = true\n",
+                &format!("consequential = true\n{schema}\n"),
+            );
+        let m = Manifest::parse(&both).unwrap();
+        let tools = m.declared_tools().unwrap();
+        assert_eq!(tools[0].name, "sql-review__query");
+        assert_eq!(tools[0].remote, "query");
+        assert_eq!(tools[0].description, "Run a query.");
+        assert_eq!(
+            tools[0].input_schema["required"],
+            serde_json::json!(["sql"])
+        );
+        assert_eq!(tools[1].description, "");
+        assert!(Manifest::parse(EXAMPLE).unwrap().declared_tools().is_none());
+
+        let one = EXAMPLE.replace(
+            "consequential = true\n",
+            &format!("consequential = true\n{schema}\n"),
+        );
+        let error = Manifest::parse(&one).unwrap_err();
+        assert!(error.contains("by every tool or by none"), "{error}");
+        let flat = both.replace(
+            "type = \"object\", properties",
+            "type = \"string\", properties",
+        );
+        let error = Manifest::parse(&flat).unwrap_err();
+        assert!(error.contains("whose type is \"object\""), "{error}");
+        let unschemaed = EXAMPLE.replace(
+            "consequential = true\n",
+            "consequential = true\ndescription = \"x\"\n",
+        );
+        let error = Manifest::parse(&unschemaed).unwrap_err();
+        assert!(error.contains("only with input_schema"), "{error}");
+    }
 
     #[test]
     fn the_contract_example_parses() {
@@ -1176,6 +1295,8 @@ title = "SQL"
             name: "explain".into(),
             hint: Hint::Read,
             consequential: false,
+            description: None,
+            input_schema: None,
         });
         new.tools.retain(|t| t.name != "write");
         new.credentials[0].lend = Lend::Approved;
