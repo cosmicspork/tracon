@@ -132,7 +132,9 @@ kind = "podman"                     # Linux; or "kubernetes", for a pod-hosted n
                                     # sessions at once. A key a runtime cannot hold is refused at
                                     # load, never ignored. The spellings before them (apple limit
                                     # and cpus, digitalocean limit, [placement] local_limit, and a
-                                    # Kubernetes session's memory_limit and cpu_request) are
+                                    # Kubernetes session's memory_limit and cpu_request), and
+                                    # [digitalocean]'s templates, builder and base_template (now
+                                    # [digitalocean.templates] source, builder and base), are
                                     # rewritten at start, comments kept, the original kept as
                                     # node.toml.pre-limits, and still read for one release
 # [runtime.apple]
@@ -403,20 +405,10 @@ kind = "podman"                     # Linux; or "kubernetes", for a pod-hosted n
                                     # registry, with the API token, and only <prefix>-do-sandbox by
                                     # the digest the template records. The registry frees the space
                                     # at its next garbage collection. true keeps every source
-# templates = "own"                 # own (image or registry) | peer: a node that cannot build amd64,
-                                    # which is all the runtime runs (an Apple node), takes ready
-                                    # templates a peer with registry lists for its keys, and asks it
-                                    # to make one it lacks; meanwhile sessions there run in the base's,
-                                    # and Settings says "preparing on <peer>". Name neither image nor
-                                    # registry; needs [mesh] hub_url
-# builder = ""                      # with templates = "peer": the one peer (node name or id) to take
-                                    # templates from; empty for any that lists them
 # image = "…@sha256:…"              # or one image of your own for every session there, built with
                                     # containers/do-sandbox from this release's bundle (and any
                                     # service bundles, which the node takes on trust); name this or
                                     # registry, not both
-# base_template = "coding-base"     # the runtime's base the image is rebased onto (DigitalOcean
-                                    # no longer accepts the old name "sandbox")
 # region = ""                       # the API host's region; empty for the default
 # api_url = ""                      # the API's base URL, for a stand-in; empty for DigitalOcean's
 # size = ""                         # a sandbox size slug; empty for the cheapest size in the
@@ -446,6 +438,17 @@ kind = "podman"                     # Linux; or "kubernetes", for a pod-hosted n
                                     # serves /v0/relay/connect (tracon-hub 0.49.0 or later); an older
                                     # one is named in the provider's health and DigitalOcean is not used
 # server_name = ""                  # SNI to send otherwise; empty is tracon-node
+# [digitalocean.templates]          # where the templates come from and what they are built on
+# source = "own"                    # own (image or registry) | peer: a node that cannot build amd64,
+                                    # which is all the runtime runs (an Apple node), takes ready
+                                    # templates a peer with registry lists for its keys, and asks it
+                                    # to make one it lacks; meanwhile sessions there run in the base's,
+                                    # and Settings says "preparing on <peer>". Name neither image nor
+                                    # registry; needs [mesh] hub_url
+# builder = ""                      # with source = "peer": the one peer (node name or id) to take
+                                    # templates from; empty for any that lists them
+# base = "coding-base"              # the runtime's base the image is rebased onto (DigitalOcean
+                                    # no longer accepts the old name "sandbox")
 
 # [[service]]                       # something a session may start in its sandbox by name
                                     # (`service_start`), never by path or command. The sandbox's

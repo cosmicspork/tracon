@@ -4475,22 +4475,6 @@
       "editable_by_peer": true,
       "exec_path": false,
       "fs_path": false,
-      "key": "digitalocean.base_template",
-      "path": null,
-      "secret": false,
-      "shape": {
-        "kind": "string",
-        "optional": false
-      }
-    },
-    {
-      "admin": true,
-      "apply": "restart",
-      "editable": true,
-      "editable_at_node": true,
-      "editable_by_peer": true,
-      "exec_path": false,
-      "fs_path": false,
       "key": "digitalocean.size",
       "path": null,
       "secret": false,
@@ -4635,7 +4619,7 @@
       "editable_by_peer": true,
       "exec_path": false,
       "fs_path": false,
-      "key": "digitalocean.templates",
+      "key": "digitalocean.templates.source",
       "path": null,
       "secret": false,
       "shape": {
@@ -4655,7 +4639,23 @@
       "editable_by_peer": true,
       "exec_path": false,
       "fs_path": false,
-      "key": "digitalocean.builder",
+      "key": "digitalocean.templates.builder",
+      "path": null,
+      "secret": false,
+      "shape": {
+        "kind": "string",
+        "optional": false
+      }
+    },
+    {
+      "admin": true,
+      "apply": "restart",
+      "editable": true,
+      "editable_at_node": true,
+      "editable_by_peer": true,
+      "exec_path": false,
+      "fs_path": false,
+      "key": "digitalocean.templates.base",
       "path": null,
       "secret": false,
       "shape": {

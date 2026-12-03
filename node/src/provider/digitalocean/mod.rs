@@ -106,8 +106,6 @@ pub struct Settings {
     /// image from it, and the registry bills for what it holds.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub keep_sources: bool,
-    /// The runtime's base template the image is rebased onto.
-    pub base_template: String,
     /// The sandbox size slug; empty for the cheapest in the runtime's
     /// catalog with at least 2 GiB (`meter::DEFAULT_MIN_MB`). A
     /// `[placement]` `require.memory` floor raises either.
@@ -138,19 +136,41 @@ pub struct Settings {
     pub server_name: String,
     /// Reach the node through the hub relay (`[mesh.sandbox_relay]`).
     pub relay: bool,
-    /// Where templates come from: `own` (this node's `image` or `registry`)
-    /// or `peer`, made by a peer with `registry` that builds amd64 (Podman,
-    /// or Kubernetes with BuildKit), which is all the runtime runs: for a
-    /// node that cannot build them (Apple).
-    pub templates: TemplateSource,
-    /// With `templates = "peer"`, the one peer (by node name or id) to take
+    /// Where templates come from and what they are built on
+    /// (`[digitalocean.templates]`).
+    pub templates: TemplateSettings,
+}
+
+/// `[digitalocean.templates]`: `templates`, `builder` and `base_template`
+/// under `[digitalocean]` before #1282 (`config::limits::migrate`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TemplateSettings {
+    /// `own` (this node's `image` or `registry`) or `peer`, made by a peer
+    /// with `registry` that builds amd64 (Podman, or Kubernetes with
+    /// BuildKit), which is all the runtime runs: for a node that cannot
+    /// build them (Apple).
+    pub source: TemplateSource,
+    /// With `source = "peer"`, the one peer (by node name or id) to take
     /// templates from; empty for any that builds them. Left out of a saved
     /// file when empty, as `[runtime.kubernetes] builder` is.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub builder: String,
+    /// The runtime's base template the image is rebased onto.
+    pub base: String,
 }
 
-/// `[digitalocean] templates`.
+impl Default for TemplateSettings {
+    fn default() -> Self {
+        TemplateSettings {
+            source: TemplateSource::Own,
+            builder: String::new(),
+            base: "coding-base".into(),
+        }
+    }
+}
+
+/// `[digitalocean.templates] source`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TemplateSource {
@@ -168,7 +188,6 @@ impl Default for Settings {
             image: String::new(),
             registry: String::new(),
             keep_sources: false,
-            base_template: "coding-base".into(),
             size: String::new(),
             max_sessions: 4,
             memory: String::new(),
@@ -178,8 +197,7 @@ impl Default for Settings {
             node_addr: String::new(),
             server_name: String::new(),
             relay: false,
-            templates: TemplateSource::Own,
-            builder: String::new(),
+            templates: TemplateSettings::default(),
         }
     }
 }
@@ -343,7 +361,7 @@ impl SourceBuilder {
             RuntimeKind::Podman => SourceBuilder::Podman,
             RuntimeKind::Apple => SourceBuilder::None(
                 "an Apple node cannot build amd64: take templates from a peer \
-                 (digitalocean.templates = \"peer\")"
+                 (digitalocean.templates.source = \"peer\")"
                     .into(),
             ),
             RuntimeKind::Kubernetes => match &cfg.runtime.kubernetes.builder {
@@ -372,26 +390,28 @@ pub fn validate(
     }
     settings.reach(mesh.hub_url.as_deref())?;
     settings.listen_addr()?;
-    if settings.templates == TemplateSource::Peer {
+    if settings.templates.source == TemplateSource::Peer {
         if !settings.image.is_empty() || !settings.registry.is_empty() {
             return Err(
-                "digitalocean.templates = \"peer\" takes its templates from a peer: leave \
+                "digitalocean.templates.source = \"peer\" takes its templates from a peer: leave \
                  digitalocean.image and digitalocean.registry out"
                     .into(),
             );
         }
         if mesh.hub_url.is_none() {
             return Err(
-                "digitalocean.templates = \"peer\" asks a peer over the mesh, and [mesh] \
+                "digitalocean.templates.source = \"peer\" asks a peer over the mesh, and [mesh] \
                  hub_url is not set"
                     .into(),
             );
         }
-    } else if !settings.builder.is_empty() {
-        return Err("digitalocean.builder names a peer only with templates = \"peer\"".into());
+    } else if !settings.templates.builder.is_empty() {
+        return Err(
+            "digitalocean.templates.builder names a peer only with source = \"peer\"".into(),
+        );
     }
     match (settings.image.is_empty(), settings.registry.is_empty()) {
-        _ if settings.templates == TemplateSource::Peer => {}
+        _ if settings.templates.source == TemplateSource::Peer => {}
         (false, true) => {
             templates::digest_of(&settings.image)
                 .map_err(|e| format!("digitalocean.image: {e}"))?;
@@ -423,8 +443,8 @@ pub fn validate(
             )
         }
     }
-    if settings.base_template.trim().is_empty() {
-        return Err("digitalocean.base_template is empty".into());
+    if settings.templates.base.trim().is_empty() {
+        return Err("digitalocean.templates.base is empty".into());
     }
     if settings.max_sessions == 0 {
         return Err("digitalocean.max_sessions is 0: leave [digitalocean] out, or set [placement] digitalocean = \"off\"".into());
@@ -1551,8 +1571,11 @@ mod tests {
         // ask through.
         let peer = Settings {
             image: String::new(),
-            templates: TemplateSource::Peer,
-            builder: "amd64-box".into(),
+            templates: TemplateSettings {
+                source: TemplateSource::Peer,
+                builder: "amd64-box".into(),
+                ..Default::default()
+            },
             ..settings()
         };
         let hub = mesh(false, Some("https://hub.example.net"));
@@ -1569,7 +1592,10 @@ mod tests {
         .is_err());
         assert!(validate(
             &Settings {
-                builder: "amd64-box".into(),
+                templates: TemplateSettings {
+                    builder: "amd64-box".into(),
+                    ..Default::default()
+                },
                 ..settings()
             },
             &hub,
@@ -1596,7 +1622,7 @@ mod tests {
 
         cfg.runtime.kind = RuntimeKind::Apple;
         let apple = validate(&built, &standalone, &SourceBuilder::of(&cfg)).unwrap_err();
-        assert!(apple.contains("templates = \"peer\""), "{apple}");
+        assert!(apple.contains("source = \"peer\""), "{apple}");
         // Its own image, or a peer's, on any runtime.
         assert!(validate(&settings(), &standalone, &SourceBuilder::of(&cfg)).is_ok());
 

@@ -52,9 +52,9 @@ pub struct DoRuntime {
     /// Why the hub cannot carry sandboxes over its own URL, once its
     /// `/v0/info` has said so.
     hub_refused: std::sync::Mutex<Option<String>>,
-    /// What asks peers for templates (`templates = "peer"`).
+    /// What asks peers for templates (`[digitalocean.templates] source = "peer"`).
     mesh: OnceLock<Arc<crate::mesh::client::MeshClient>>,
-    /// With `templates = "peer"`: what the stock base's key is made of here.
+    /// With `source = "peer"`: what the stock base's key is made of here.
     peer_base: OnceLock<PeerBase>,
     /// The stock base's portable image, or why it is not known yet.
     peer_default: Mutex<Result<String, String>>,
@@ -266,10 +266,10 @@ impl DoRuntime {
             host: Arc::new(crate::mesh::sandbox_relay::current_host),
             hub_url: cfg.mesh.hub_url.clone(),
         };
-        let source = match (settings.templates, settings.image.is_empty()) {
+        let source = match (settings.templates.source, settings.image.is_empty()) {
             (super::TemplateSource::Peer, _) => Source::Peer {
-                builder: (!settings.builder.trim().is_empty())
-                    .then(|| settings.builder.trim().to_string()),
+                builder: (!settings.templates.builder.trim().is_empty())
+                    .then(|| settings.templates.builder.trim().to_string()),
                 services: super::portable::services(cfg)
                     .into_iter()
                     .map(|(name, _)| name)
@@ -363,7 +363,7 @@ impl DoRuntime {
             _ => super::shared::Shared::in_memory(),
         };
         let mut templates =
-            Templates::new(source, &settings.base_template, &owner.template_stem())?
+            Templates::new(source, &settings.templates.base, &owner.template_stem())?
                 .with_team(&super::portable::team_stem(&owner.prefix))
                 .with_shared(shared)
                 .keeping_sources(settings.keep_sources);
@@ -1368,7 +1368,7 @@ fn source_builder(
     if arch != "amd64" {
         return Err(format!(
             "digitalocean.registry builds templates for amd64, which is all DigitalOcean runs, \
-             and this node is {arch}: take them from a peer (templates = \"peer\")"
+             and this node is {arch}: take them from a peer ([digitalocean.templates] source = \"peer\")"
         ));
     }
     match cfg.runtime.kind {
