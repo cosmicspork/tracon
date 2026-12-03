@@ -306,11 +306,14 @@ fn bind_ipv6_beside(
             drop(ipv4);
             Err(CallbackError::AddrInUse(port))
         }
+        // No IPv6 on this host: a kernel without it, or a container started
+        // without it, refuses the socket's family (EAFNOSUPPORT), which
+        // `io::ErrorKind` does not name. IPv4 loopback alone serves then.
         Err(error)
             if matches!(
                 error.kind(),
                 io::ErrorKind::AddrNotAvailable | io::ErrorKind::Unsupported
-            ) =>
+            ) || no_ipv6(&error) =>
         {
             Ok((ipv4, None))
         }
@@ -319,6 +322,14 @@ fn bind_ipv6_beside(
             Err(CallbackError::Listener)
         }
     }
+}
+
+/// Whether `error` says the host has no IPv6 at all.
+fn no_ipv6(error: &io::Error) -> bool {
+    matches!(
+        error.raw_os_error(),
+        Some(code) if code == libc::EAFNOSUPPORT || code == libc::EPROTONOSUPPORT
+    )
 }
 
 fn listener_error(error: &io::Error, port: u16) -> CallbackError {
