@@ -463,16 +463,13 @@ async fn probe_models_reflects_declared_anthropic_models() {
 /// comes back unchanged, exactly as it did before this adapter read its
 /// wiring at all.
 #[tokio::test]
-async fn probe_models_falls_back_to_aliases_when_none_declared() {
+async fn probe_models_offers_no_claude_model_without_an_anthropic_list() {
     state::isolate();
+    // No fixed alias list stands in for what the account can use (#1318).
     let empty = tracon::gateway::model::Wiring::default();
     let a = ClaudeAdapter::new("2.1.295");
     let models = a.probe_models(&FakeRunner, &empty).await.unwrap();
-    assert_eq!(
-        models.iter().map(|m| m.value.as_str()).collect::<Vec<_>>(),
-        ["opus", "sonnet", "haiku"]
-    );
-    assert!(models.iter().all(|m| m.value == m.name));
+    assert!(models.is_empty(), "{models:?}");
 }
 
 /// A harness killed in the middle of a turn (as the OOM killer does) fails

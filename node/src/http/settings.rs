@@ -48,6 +48,9 @@ pub fn config_view(cfg: &Config) -> Value {
             "credential": p.credential,
             "login": p.login,
             "models": p.models,
+            // `models` filled in from the built-in defaults, not written.
+            "models_defaulted": p.models_defaulted,
+            "discover": p.discover,
         }))).collect::<serde_json::Map<String, Value>>(),
         "supervision": {
             "timeout_secs": cfg.supervision.timeout_secs,
@@ -266,6 +269,29 @@ pub fn apply(cfg: &Config, patch: &Value) -> Result<Patch, String> {
                                 let models = model_list(v, &key)?;
                                 if provider.models == models {
                                     continue;
+                                }
+                                // An effort the provider says a model does
+                                // not support is refused here, with the ones
+                                // it does.
+                                let listed = crate::catalogue::merged(
+                                    name,
+                                    &crate::config::Provider {
+                                        models: Vec::new(),
+                                        ..provider.clone()
+                                    },
+                                );
+                                for m in &models {
+                                    let (Some(effort), Some(known)) = (
+                                        m.reasoning_effort.as_deref(),
+                                        listed.iter().find(|l| l.id == m.id),
+                                    ) else {
+                                        continue;
+                                    };
+                                    if let Some(why) =
+                                        crate::catalogue::unsupported_effort(known, effort)
+                                    {
+                                        return Err(format!("`{key}`: {why}"));
+                                    }
                                 }
                                 let at = KeyPath::keys(&["providers", name]);
                                 // A provider the file does not name comes

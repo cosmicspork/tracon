@@ -2178,13 +2178,40 @@ export interface ModelDecl {
   id: string
   name?: string
   context?: number
-  output?: number
-  reasoning?: boolean
-  attachment?: boolean
   /** Several tool calls in one response (the native harness); absent, on. */
   parallel_tools?: boolean
   /** A reasoning model's effort, on the Responses wire (the native harness); absent, the provider's default. */
   reasoning_effort?: string
+  /** Leave it out of the picker and the harness's catalogue, discovered or declared. */
+  hidden?: boolean
+}
+
+/** One model as its provider listed it (`GET /api/node/catalogue`). */
+export interface DiscoveredModel {
+  id: string
+  name?: string
+  context?: number | null
+  efforts?: string[]
+  default_effort?: string | null
+  parallel_tools?: boolean | null
+  deprecated_at?: string | null
+  retires_at?: string | null
+}
+
+/** A provider's list as the node last fetched it, and the merged list the picker offers. */
+export interface ProviderCatalogue {
+  discover: boolean
+  catalogue: { models: DiscoveredModel[]; fetched_ms: number | null; error?: string | null; error_ms?: number | null } | null
+  merged: {
+    id: string
+    name: string
+    context: number
+    parallel_tools: boolean
+    reasoning_effort: string | null
+    efforts: string[]
+    default_effort: string | null
+    retires_at: string | null
+  }[]
 }
 
 /** A provider entry as the settings pane sees it: the catalogue is writable, the rest is context. */

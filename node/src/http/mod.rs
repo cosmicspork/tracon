@@ -102,6 +102,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/health", get(api::health))
         .route("/api/node", get(api::get_node))
         .route("/api/node/refresh-models", post(api::refresh_models))
+        .route("/api/node/catalogue", get(api::get_catalogue))
         .route("/api/boundary/check", post(api::recheck_boundary))
         .route("/api/boundary/setup", post(api::run_setup))
         // All of node.toml: read with secrets redacted, edited as typed
@@ -1091,10 +1092,17 @@ pub async fn serve(listen: SocketAddr) -> Result<()> {
     // credential there is nothing to inject, so the list stays empty and the interface says to connect a provider.
 
     {
+        // What each provider listed last, until it is asked again.
+        crate::catalogue::load(state.store());
         let probe_state = state.clone();
         let probe_backend = backend.clone();
         tokio::spawn(async move {
             let _ = api::probe_models_into_store(&probe_state, probe_backend.as_ref()).await;
+            // And again each day: a provider's list changes without a sign-in.
+            loop {
+                tokio::time::sleep(crate::catalogue::REFRESH_EVERY).await;
+                let _ = api::probe_models_into_store(&probe_state, probe_backend.as_ref()).await;
+            }
         });
     }
     // With the harness listener up, so the checks that follow can reach it

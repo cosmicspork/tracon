@@ -848,6 +848,12 @@ pub async fn patch_config(
     if !errors.is_empty() {
         return Err(refused_keys(&errors));
     }
+    // A reasoning effort the provider says the model does not support is
+    // refused at the save, with the ones it does (#1318).
+    let errors = refused_efforts(&text, &ops);
+    if !errors.is_empty() {
+        return Err(refused_keys(&errors));
+    }
     if changes.is_empty() && !names_a_secret(&ops) {
         return Ok(Json(json!({
             "changed": [],
@@ -874,6 +880,24 @@ pub async fn patch_config(
         "pending_restart": pending,
         "audit_id": outcome.audit_id,
     })))
+}
+
+/// The newly saved efforts `ops` would write that the provider's list does
+/// not support (`catalogue::refused_efforts`).
+fn refused_efforts(text: &str, ops: &[Op]) -> Vec<KeyError> {
+    let Ok(after) = edit::apply_to_text(text, ops) else {
+        return Vec::new();
+    };
+    let path = Config::config_path();
+    let (Ok(before), Ok(after)) = (edit::load_text(text, &path), edit::load_text(&after, &path))
+    else {
+        // A file that does not load is refused by the edit itself, saying why.
+        return Vec::new();
+    };
+    crate::catalogue::refused_efforts(&before, &after)
+        .into_iter()
+        .map(|(key, message)| KeyError { key, message })
+        .collect()
 }
 
 /// What the node owes a restart once `outcome` is written, as the restart

@@ -1,0 +1,20 @@
+{
+  "data": [
+    {"id": "Qwen/Qwen3-Embedding-0.6B-GGUF:F16", "object": "model", "owned_by": "llamacpp", "source": "preset",
+     "status": {"value": "sleeping", "args": ["<llama-server>", "--embeddings", "--host", "127.0.0.1", "--jinja", "--pooling", "last", "--port", "46587", "--alias", "Qwen/Qwen3-Embedding-0.6B-GGUF:F16", "--ctx-size", "32768", "--hf-repo", "Qwen/Qwen3-Embedding-0.6B-GGUF:F16"],
+      "preset": "[Qwen/Qwen3-Embedding-0.6B-GGUF:F16]\nembeddings = true\npooling = last\nctx-size = 32768\n"},
+     "context_length": 32768,
+     "meta": {"n_ctx": 32768, "n_ctx_train": 32768}},
+    {"id": "meta-models/Muse-Glimmer-30B-GGUF:Q4_K_XL", "object": "model", "owned_by": "llamacpp", "source": "cache",
+     "status": {"value": "unloaded", "args": ["<llama-server>", "--host", "127.0.0.1", "--jinja", "--port", "0", "--alias", "meta-models/Muse-Glimmer-30B-GGUF:Q4_K_XL", "--hf-repo", "meta-models/Muse-Glimmer-30B-GGUF:Q4_K_XL"],
+      "preset": "[meta-models/Muse-Glimmer-30B-GGUF:Q4_K_XL]\njinja = true\n"},
+     "context_length": 131072},
+    {"id": "unsloth/Qwen3-Coder-Next-GGUF:Q4_K_XL", "object": "model", "owned_by": "llamacpp", "source": "preset",
+     "status": {"value": "unloaded", "args": ["<llama-server>", "--host", "127.0.0.1", "--jinja", "--port", "0", "--temperature", "0.7", "--alias", "unsloth/Qwen3-Coder-Next-GGUF:Q4_K_XL", "--ctx-size", "65536", "--hf-repo", "unsloth/Qwen3-Coder-Next-GGUF:Q4_K_XL"],
+      "preset": "[unsloth/Qwen3-Coder-Next-GGUF:Q4_K_XL]\ntemperature = 0.7\nctx-size = 65536\n"},
+     "context_length": 262144},
+    {"id": "preset-only", "object": "model", "owned_by": "llamacpp",
+     "status": {"value": "unloaded", "args": ["<llama-server>"], "preset": "[preset-only]\nctx-size = 16384\n"},
+     "context_length": 131072}
+  ]
+}

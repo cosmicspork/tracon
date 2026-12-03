@@ -953,10 +953,13 @@ const ON_BY_DEFAULT = new Set(['parallel_tools'])
  * written whole, once, after the provider's own keys (`declareOps`): a list
  * of models holds no secret.
  */
-export function modelOps(ctx: FieldContext, provider: string, rows: ModelRow[]): ConfigOp[] {
+export function modelOps(ctx: FieldContext, provider: string, rows: ModelRow[], discovered = false): ConfigOp[] {
   const segs = ['providers', provider, 'models']
-  const loaded = (at(ctx.effective, segs) as Record<string, unknown>[] | undefined) ?? []
   const written = at(ctx.document, segs) as Record<string, unknown>[] | undefined
+  // Built-in defaults the node filled in are a fallback for a provider never
+  // listed: once it has been, they are not entries to keep or edit.
+  const loaded =
+    discovered && !Array.isArray(written) ? [] : ((at(ctx.effective, segs) as Record<string, unknown>[] | undefined) ?? [])
   const now = rows.map((r) => cleanModel(r.model))
   if (!Array.isArray(written)) {
     if (same(now, loaded.map(cleanModel))) return []

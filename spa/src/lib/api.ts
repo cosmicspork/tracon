@@ -5,6 +5,7 @@ import type { NameKind } from './names'
 import type { AttachmentUpload, StagedAttachment } from './attachments'
 import type { ReviewThread, createBody } from './reviewThreads'
 import type {
+  ProviderCatalogue,
   ChangeDraft,
   Askable,
   Continuation,
@@ -1078,6 +1079,8 @@ export const api = {
   /** Ask this node's harness for its model list again. The probe runs on the
       serving node — a peer's catalogue is refreshed by that peer. */
   refreshModels: () => call<ModelOption[]>('POST', '/api/node/refresh-models'),
+  /** Each provider's model list as this node last fetched it, and the merged list. */
+  catalogue: () => call<{ providers: Record<string, ProviderCatalogue> }>('GET', '/api/node/catalogue'),
   // Node-scoped provider actions: the serving node runs them itself or seals
   // the command to the owner. On a peer each one is an admin action confirmed
   // here, which the peer runs only if it names this node in its `[mesh]

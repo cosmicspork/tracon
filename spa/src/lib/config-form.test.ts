@@ -463,7 +463,7 @@ const ANTHROPIC = {
   shape: 'anthropic',
   login: 'anthropic',
   models: [
-    { id: 'sonnet', name: 'Claude Sonnet', reasoning: true },
+    { id: 'sonnet', name: 'Claude Sonnet', hidden: true },
     { id: 'haiku', name: 'Claude Haiku' },
   ],
 }
@@ -477,27 +477,34 @@ test('a built-in provider the file does not name is written key by key before an
   ])
   const rows = ANTHROPIC.models.map((model, origin) => ({ origin, model }))
   expect(modelOps(c, 'anthropic', rows)).toEqual([])
-  const ops = modelOps(c, 'anthropic', [...rows, { origin: null, model: { id: 'opus', name: '', reasoning: true } }])
+  const ops = modelOps(c, 'anthropic', [...rows, { origin: null, model: { id: 'opus', name: '', hidden: true } }])
   expect(ops.slice(0, 4).map((o) => o.op)).toEqual(['set', 'set', 'set', 'set'])
   expect(ops.at(-1)).toEqual({
     op: 'set',
     key: 'providers.anthropic.models',
-    value: [{ id: 'sonnet', name: 'Claude Sonnet', reasoning: true }, { id: 'haiku', name: 'Claude Haiku' }, { id: 'opus', reasoning: true }],
+    value: [{ id: 'sonnet', name: 'Claude Sonnet', hidden: true }, { id: 'haiku', name: 'Claude Haiku' }, { id: 'opus', hidden: true }],
   })
   // Named in the file: nothing to declare.
   expect(declareOps({ ...c, document: { providers: { anthropic: { upstream: 'x' } } } }, 'anthropic')).toEqual([])
 })
 
+test('once a provider is listed, its built-in defaults are not entries: none written writes nothing', () => {
+  const c: FieldContext = { keys: PROVIDER_KEYS, document: {}, effective: { providers: { anthropic: ANTHROPIC } }, redacted: '<redacted>', local: false }
+  expect(modelOps(c, 'anthropic', [], true)).toEqual([])
+  const ops = modelOps(c, 'anthropic', [{ origin: null, model: { id: 'claude-x', hidden: true } }], true)
+  expect(ops.at(-1)).toEqual({ op: 'set', key: 'providers.anthropic.models', value: [{ id: 'claude-x', hidden: true }] })
+})
+
 test('a provider whose models the file lists edits each model where it is', () => {
-  const written = { providers: { 'my.p': { ...ANTHROPIC, models: [{ id: 'sonnet', name: 'Claude Sonnet', reasoning: true, context: 0 }, { id: 'haiku', name: 'Claude Haiku' }] } } }
+  const written = { providers: { 'my.p': { ...ANTHROPIC, models: [{ id: 'sonnet', name: 'Claude Sonnet', hidden: true, context: 0 }, { id: 'haiku', name: 'Claude Haiku' }] } } }
   const c: FieldContext = { keys: PROVIDER_KEYS, document: written, effective: { providers: { 'my.p': ANTHROPIC } }, redacted: '<redacted>', local: false }
   const rows = ANTHROPIC.models.map((model, origin) => ({ origin, model: { ...model } }))
   expect(modelOps(c, 'my.p', rows)).toEqual([])
-  rows[0].model.reasoning = false
+  rows[0].model.hidden = false
   rows[1].model.name = 'Haiku'
   expect(modelOps(c, 'my.p', [rows[1], rows[0]])).toEqual([
     { op: 'set', key: 'providers."my.p".models[1].name', value: 'Haiku' },
-    { op: 'remove', key: 'providers."my.p".models[0].reasoning' },
+    { op: 'remove', key: 'providers."my.p".models[0].hidden' },
     { op: 'reorder', array: 'providers."my.p".models', order: [1, 0] },
   ])
 })

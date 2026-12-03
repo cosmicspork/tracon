@@ -8092,6 +8092,10 @@ pub async fn probe_models_into_store(
     backend: &dyn crate::boundary::Backend,
 ) -> Result<Vec<crate::adapter::ModelOption>, String> {
     let _one = s.manager.probing().await;
+    // The picker lists what each provider lists now, so the lists are asked
+    // for first: on start, a sign-in, a provider saved or removed, and the
+    // card's retry all come through here.
+    refresh_catalogues(s).await;
     let outcome = probe_models_once(s, backend).await;
     // With no model credential left (the last provider removed) nothing on
     // the list could run, so the list goes too.
@@ -8128,6 +8132,92 @@ pub async fn probe_models_into_store(
         ProbeEnd::NoCredential => "no model credential".into(),
         ProbeEnd::Skipped(why) | ProbeEnd::Failed(why) => why,
     })
+}
+
+/// Ask every provider with `discover` on for its model list, through the
+/// node's own gateway with the probe token (`catalogue`), and keep what came
+/// back. A provider whose credential the probe cannot use is not asked; one
+/// that fails keeps its last good list, with the failure beside it, and the
+/// rest are asked all the same.
+pub async fn refresh_catalogues(s: &AppState) {
+    let providers: Vec<(String, crate::config::Provider)> = s
+        .cfg
+        .live()
+        .providers
+        .iter()
+        .filter(|(_, p)| p.discover)
+        .map(|(n, p)| (n.clone(), p.clone()))
+        .collect();
+    for (name, provider) in providers {
+        let usable = s
+            .tools
+            .broker
+            .read()
+            .unwrap()
+            .inject_for_probe_provider(&name, &provider.credential, &s.node_id, &provider.shape)
+            .is_ok();
+        if !usable {
+            continue;
+        }
+        let fetched = crate::catalogue::fetch(&provider.shape, |rest| {
+            let s = s.clone();
+            let name = name.clone();
+            async move { through_gateway(&s, &name, &rest).await }
+        })
+        .await;
+        if let Err(error) = &fetched {
+            tracing::warn!(provider = %name, %error, "could not list the provider's models");
+        }
+        let settled = crate::catalogue::settle(
+            crate::catalogue::get(&name),
+            fetched,
+            crate::store::now_ms(),
+        );
+        if let Err(error) = s.store().put_provider_catalogue(&name, &settled) {
+            tracing::warn!(provider = %name, %error, "could not keep the provider's model list");
+        }
+        crate::catalogue::set(&name, settled);
+    }
+}
+
+/// One `GET` of `rest` (a path under the provider, with its query) through
+/// the node's model gateway as the probe caller, answered as its status and
+/// body: the same route, credential and refusals a harness's call meets.
+async fn through_gateway(
+    s: &AppState,
+    provider: &str,
+    rest: &str,
+) -> Result<(u16, Vec<u8>), String> {
+    let uri: axum::http::Uri = format!("/model/{provider}/{rest}")
+        .parse()
+        .map_err(|e| format!("bad model list path: {e}"))?;
+    let path = rest.split('?').next().unwrap_or_default().to_string();
+    let mut headers = axum::http::HeaderMap::new();
+    let bearer = format!("Bearer {}", s.manager.probe_token());
+    headers.insert(
+        "authorization",
+        bearer
+            .parse()
+            .map_err(|_| "the probe token is not a header value".to_string())?,
+    );
+    let response = crate::gateway::model::handle(
+        State(s.clone()),
+        axum::extract::Path((provider.to_string(), path)),
+        axum::http::Method::GET,
+        uri,
+        headers,
+        axum::body::Bytes::new(),
+    )
+    .await;
+    let status = response.status().as_u16();
+    let body = tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        axum::body::to_bytes(response.into_body(), 64 << 20),
+    )
+    .await
+    .map_err(|_| "the model list did not arrive within 60s".to_string())?
+    .map_err(|e| format!("could not read the model list: {e}"))?;
+    Ok((status, body.to_vec()))
 }
 
 /// Why a model probe ended without a list: no model credential is usable
@@ -8258,6 +8348,44 @@ async fn probe_models_once(
     }
     tracing::info!(models = models.len(), "model list probed");
     Ok(models)
+}
+
+/// `GET /api/node/catalogue`: each provider's model list as this node last
+/// fetched it (`catalogue`), when, and why the last fetch failed, beside the
+/// merged list the picker offers and whether discovery is on. Node data,
+/// read by Settings' provider cards; a peer's is its own.
+pub async fn get_catalogue(State(s): State<AppState>) -> Json<serde_json::Value> {
+    let cfg = s.cfg.live();
+    let providers: serde_json::Map<String, serde_json::Value> = cfg
+        .providers
+        .iter()
+        .map(|(name, p)| {
+            let merged: Vec<serde_json::Value> = crate::catalogue::merged(name, p)
+                .into_iter()
+                .map(|m| {
+                    json!({
+                        "id": m.id,
+                        "name": m.name,
+                        "context": m.context,
+                        "parallel_tools": m.parallel_tools,
+                        "reasoning_effort": m.reasoning_effort,
+                        "efforts": m.efforts,
+                        "default_effort": m.default_effort,
+                        "retires_at": m.retires_at,
+                    })
+                })
+                .collect();
+            (
+                name.clone(),
+                json!({
+                    "discover": p.discover,
+                    "catalogue": crate::catalogue::get(name),
+                    "merged": merged,
+                }),
+            )
+        })
+        .collect();
+    Json(json!({ "providers": providers }))
 }
 
 /// Re-probe the harness for its model list, for when the probe failed at
@@ -10011,7 +10139,10 @@ fn provider_ops(
         shape: body.shape.clone(),
         login: body.login.clone(),
         price: None,
-        models: crate::config::default_models(name),
+        // None written: the node lists the provider's own (`catalogue`), and
+        // a built-in provider never listed falls back on `default_models`.
+        models: Vec::new(),
+        ..Default::default()
     };
     ops.push(crate::config::Op::set_serialized(
         crate::config::KeyPath::keys(&["providers", name]),

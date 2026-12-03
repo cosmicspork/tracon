@@ -3588,12 +3588,22 @@ pub struct Provider {
     /// none on purpose.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub models: Vec<ModelDecl>,
+    /// Ask the provider for its model list (`catalogue`), with `models` as
+    /// overrides by id, additions and `hidden` entries. Off: the declared
+    /// models only, as before #1318.
+    #[serde(default = "on", skip_serializing_if = "is_on")]
+    pub discover: bool,
+    /// `models` were filled in from `default_models` because the operator
+    /// wrote none: a fallback for a provider never discovered, not
+    /// overrides of what it lists.
+    #[serde(skip)]
+    pub models_defaulted: bool,
 }
 
-/// One model this node declares under a provider. The picker offers exactly
-/// what is written here and the gateway serves exactly that, which is the
-/// whole point of declaring rather than probing: there is no catalogue to
-/// subtract a denylist from.
+/// One model this node declares under a provider: with discovery on, an
+/// override of the discovered entry with the same id (only the fields it
+/// sets), a model the provider does not list, or one to hide; with it off,
+/// exactly what the picker offers.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ModelDecl {
     /// The provider's own model id, as the request carries it.
@@ -3601,19 +3611,10 @@ pub struct ModelDecl {
     /// What a person reads in the picker. Empty: the id.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub name: String,
-    /// Context window, in tokens. Zero: the harness's own default.
+    /// Context window, in tokens. Zero: the discovered one, else the
+    /// harness's own default.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub context: u64,
-    /// Maximum output, in tokens. Zero: the harness's own default.
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub output: u64,
-    /// Whether the model reasons, so a harness shows thinking rather than
-    /// discarding it.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub reasoning: bool,
-    /// Whether it accepts attachments.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub attachment: bool,
     /// Whether the model may make several tool calls in one response, which
     /// is what lets subagents run together. Read by the native harness; on
     /// unless turned off, and off, it is asked for one call at a time.
@@ -3624,6 +3625,19 @@ pub struct ModelDecl {
     /// the provider's default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning_effort: Option<String>,
+    /// Leave this model out of the picker and the harness's catalogue,
+    /// whether discovered or declared.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
+    /// What the provider says of it, filled in from its discovered entry
+    /// (`catalogue::merge`) and never written: the efforts it supports, the
+    /// one it uses by default, and when it retires.
+    #[serde(skip)]
+    pub efforts: Vec<String>,
+    #[serde(skip)]
+    pub default_effort: Option<String>,
+    #[serde(skip)]
+    pub retires_at: Option<String>,
 }
 
 /// The reasoning efforts a model declaration may name.
@@ -3636,11 +3650,12 @@ impl Default for ModelDecl {
             id: String::new(),
             name: String::new(),
             context: 0,
-            output: 0,
-            reasoning: false,
-            attachment: false,
             parallel_tools: true,
             reasoning_effort: None,
+            hidden: false,
+            efforts: Vec::new(),
+            default_effort: None,
+            retires_at: None,
         }
     }
 }
@@ -3691,6 +3706,8 @@ impl Default for Provider {
             login: None,
             price: None,
             models: Vec::new(),
+            discover: true,
+            models_defaulted: false,
         }
     }
 }
@@ -3719,6 +3736,8 @@ pub fn default_providers() -> std::collections::BTreeMap<String, Provider> {
                 login: Some("anthropic".into()),
                 price: None,
                 models: default_models("anthropic"),
+                discover: true,
+                models_defaulted: true,
             },
         ),
         (
@@ -3730,6 +3749,8 @@ pub fn default_providers() -> std::collections::BTreeMap<String, Provider> {
                 login: None,
                 price: None,
                 models: default_models("openai"),
+                discover: true,
+                models_defaulted: true,
             },
         ),
         (
@@ -3741,6 +3762,8 @@ pub fn default_providers() -> std::collections::BTreeMap<String, Provider> {
                 login: Some("openai".into()),
                 price: None,
                 models: default_models("openai-codex"),
+                discover: true,
+                models_defaulted: true,
             },
         ),
     ]
@@ -3778,13 +3801,10 @@ fn validate_models(providers: &std::collections::BTreeMap<String, Provider>) -> 
 }
 
 fn hardcoded_default_models(provider: &str) -> Vec<ModelDecl> {
-    let model = |id: &str, name: &str, context: u64, output: u64, attachment: bool| ModelDecl {
+    let model = |id: &str, name: &str, context: u64, _output: u64, _attachment: bool| ModelDecl {
         id: id.into(),
         name: name.into(),
         context,
-        output,
-        reasoning: true,
-        attachment,
         ..Default::default()
     };
     match provider {
@@ -4212,6 +4232,7 @@ impl Config {
                     None => text,
                 };
                 let text = limits::migrate_file(path, text);
+                let text = crate::catalogue::strip_removed_keys_file(path, text);
                 Self::from_toml_with(&text, path, HostRules::here())
             }
             // No file is a node on its defaults; one that is there and
@@ -4326,6 +4347,7 @@ impl Config {
         for (name, provider) in config.providers.iter_mut() {
             if provider.models.is_empty() {
                 provider.models = default_models(name);
+                provider.models_defaulted = !provider.models.is_empty();
             }
         }
         config
@@ -5862,25 +5884,25 @@ models = [{ id = "gpt-6" }]
         // default is a one-line, reviewed change here and above.
         let claude: Vec<_> = default_models("anthropic")
             .into_iter()
-            .map(|m| (m.id, m.context, m.output))
+            .map(|m| (m.id, m.context))
             .collect();
         assert_eq!(
             claude,
             [
-                ("claude-fable-5-2".to_string(), 1_000_000, 128_000),
-                ("claude-opus-5-5".to_string(), 1_000_000, 128_000),
-                ("claude-sonnet-5-5".to_string(), 1_000_000, 128_000),
-                ("claude-haiku-5-5".to_string(), 1_000_000, 128_000),
+                ("claude-fable-5-2".to_string(), 1_000_000),
+                ("claude-opus-5-5".to_string(), 1_000_000),
+                ("claude-sonnet-5-5".to_string(), 1_000_000),
+                ("claude-haiku-5-5".to_string(), 1_000_000),
             ]
         );
         assert_eq!(default_models("openai").len(), 2);
         let codex: Vec<_> = default_models("openai-codex")
             .into_iter()
-            .map(|m| (m.id, m.context, m.output))
+            .map(|m| (m.id, m.context))
             .collect();
         assert_eq!(
             codex,
-            [("gpt-6-luna".to_string(), 400_000, 128_000)],
+            [("gpt-6-luna".to_string(), 400_000)],
             "a ChatGPT sign-in refuses the -codex models"
         );
         assert!(default_models("totally-unknown").is_empty());
