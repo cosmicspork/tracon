@@ -42,6 +42,23 @@ model and its link; `--json` prints the row. A refusal from the node (the item i
 blocked or held by another session, execute without a plan, the channel at its
 ceiling) is printed as the node gave it, and the command fails.
 
+`tracon session start "<prompt>"` starts a session with no work item, from a prompt,
+with the same choices: `--channel`, `--repo`, `--branch`, `--base`, `--model`,
+`--harness`, `--phase`, `--budget` and `--node`. With no `--repo` it starts in the
+current directory's Git repository, by its `origin` remote (or its only remote); a
+directory with no such remote, or one that is not on GitHub or GitLab, is refused
+with a pointer to `--repo`. `-` reads the prompt from stdin, so a script can pipe
+one in:
+
+```sh
+tracon session start "Bump the lockfile and fix what breaks"
+git log -1 --format=%B | tracon session start - --node homelab --budget 400000
+```
+
+It prints the session id and name, node, phase, branch, model and its link; `--json`
+prints the session as the node returned it. Refusals are printed as the node gave
+them, with a non-zero exit, as for `work start`.
+
 **Usage** shows what the node's model gateway counted, per channel, as seen from this
 node. A ChatGPT/Codex subscription is metered in usage windows and credits rather than
 tokens, so for an `openai-codex` provider the page (and the Usage today card in
