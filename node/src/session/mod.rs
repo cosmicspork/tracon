@@ -238,7 +238,9 @@ pub enum StartedBy {
     Operator,
     /// A schedule's run (`schedule::start`).
     Schedule,
-    /// Another session.
+    /// An agent, with `session_start` (`crate::mcp::sessions`): another
+    /// session, or a harness the operator runs themselves. Which one is kept
+    /// by the node it called (`Store::starter_of`).
     Session,
     /// The node, following up on work it published.
     FollowUp,
@@ -4566,28 +4568,38 @@ impl Manager {
 
     /// Prompt a session, or hold the prompt for it while its turn runs.
     pub async fn prompt(&self, id: &str, text: String) -> Result<Prompted, SessionError> {
-        self.prompt_as(id, text, false).await
+        self.prompt_as(id, text, None).await
     }
 
     /// [`Self::prompt`] with words the node wrote itself, not the
     /// operator's: its `user_prompt` is recorded with `origin: "node"`. A
     /// session on another node is prompted as the operator would be.
     pub async fn node_prompt(&self, id: &str, text: String) -> Result<Prompted, SessionError> {
-        self.prompt_as(id, text, true).await
+        self.prompt_as(id, text, Some("node")).await
+    }
+
+    /// [`Self::prompt`] with a message from another agent
+    /// (`crate::mcp::sessions`): its `user_prompt` is recorded with
+    /// `origin: "agent"`, never as the operator's. A session on another node
+    /// is prompted as the operator would be, with the text that says whose
+    /// it is.
+    pub async fn agent_prompt(&self, id: &str, text: String) -> Result<Prompted, SessionError> {
+        self.prompt_as(id, text, Some("agent")).await
     }
 
     async fn prompt_as(
         &self,
         id: &str,
         text: String,
-        node: bool,
+        origin: Option<&'static str>,
     ) -> Result<Prompted, SessionError> {
         self.ensure_active(id)?;
         self.refuse_turn_while_restarting(id)?;
         let (ack, wait) = oneshot::channel();
-        let command = if node {
+        let command = if let Some(origin) = origin {
             Command::NodePrompt {
                 text: text.clone(),
+                origin,
                 ack,
             }
         } else {
@@ -4748,9 +4760,29 @@ impl Manager {
         } else {
             "messages"
         };
+        // A message another agent sent (`session_message`) says whose it is
+        // in its own words; the wrapper must not call it the operator's.
+        let agents = held
+            .iter()
+            .filter(|q| q.text.starts_with(crate::mcp::sessions::AGENT_MARK))
+            .count();
+        let who = if agents == 0 {
+            "the operator"
+        } else if agents == held.len() {
+            "another agent"
+        } else {
+            "the operator and other agents"
+        };
+        let sender = if agents == 0 {
+            "The operator"
+        } else if agents == held.len() {
+            "Another agent"
+        } else {
+            "The operator and other agents"
+        };
         Some(format!(
-            "[tracon] The operator sent you {plural} while this turn was running. \
-             It is from the operator, not part of the {tool} result above; read it \
+            "[tracon] {sender} sent you {plural} while this turn was running. \
+             It is from {who}, not part of the {tool} result above; read it \
              before you carry on.\n\n{said}"
         ))
     }

@@ -1433,16 +1433,23 @@ async fn each_phase_lists_exactly_its_tools_of_the_channels() {
 
     let exec = listed(&t, &CallContext::session("exec", "work", "n1")).await;
     assert_eq!(exec, narrowed(&|n| !Tools::NOT_EXECUTE.contains(&n)));
-    // A verdict is a review session's account of someone else's change, and
-    // closing the item is the operator's; everything else is the execute
-    // session's to use.
-    for withheld in ["review_verdict", "work_close"] {
+    // A verdict is a review session's account of someone else's change,
+    // closing the item is the operator's, and starting or stopping other
+    // sessions directs work an ordinary session does not; everything else is
+    // the execute session's to use.
+    let withheld = [
+        "review_verdict",
+        "work_close",
+        "session_start",
+        "session_stop",
+    ];
+    for withheld in withheld {
         assert!(
             !exec.iter().any(|n| n == withheld),
             "{withheld} in {exec:?}"
         );
     }
-    assert_eq!(exec.len(), channel.len() - 2, "{exec:?}");
+    assert_eq!(exec.len(), channel.len() - withheld.len(), "{exec:?}");
 
     let review = listed(&t, &CallContext::session("review", "work", "n1")).await;
     assert_eq!(review, narrowed(&|n| Tools::REVIEW_TOOLS.contains(&n)));

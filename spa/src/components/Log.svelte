@@ -12,6 +12,7 @@
   import {
     eventLine,
     fallbackLine,
+    senderName,
     gitFetchLine,
     groupLog,
     policyLine,
@@ -78,6 +79,8 @@
     toolOutput = new Map(),
     root = null,
     onfocus = null,
+    onmute = null,
+    muted = new Set<string>(),
   }: {
     events: Event[]
     openChunks: Map<string, { kind: string; text: string }>
@@ -87,6 +90,10 @@
     root?: string | null
     /** Shows one sub-agent's own transcript, when the page can. */
     onfocus?: ((id: string) => void) | null
+    /** Mutes a sender of `session_message` for this session, or lifts it. */
+    onmute?: ((sender: string, label: string, mute: boolean) => void) | null
+    /** The senders muted for this session. */
+    muted?: Set<string>
   } = $props()
 
   const entries = $derived(groupLog(events, toolProgress, toolOutput))
@@ -610,7 +617,25 @@
           {@render ask(item.ask)}
         {:else if item.entry.kind === 'leaf'}
           {@const e = item.entry.event!}
-          {#if e.kind === 'user_prompt' && queuedCount(e) > 0}
+          {#if (e.kind === 'user_prompt' || e.kind === 'prompt_queued') && e.payload.origin === 'agent'}
+            <!-- Another agent's message: its session_message row says whose it is. -->
+          {:else if e.kind === 'session_message' && e.payload.direction === 'in'}
+            {@const from = (e.payload.from ?? {}) as Record<string, unknown>}
+            {@const sender = String(e.payload.sender ?? '')}
+            <div class="r gutter" id={rowId(e)}>
+              <span class="t">{at(e.at_ms)}</span><span class="i acc">{ICON.node_tool}</span>
+              <div class="say md agentmsg">
+                <div class="dim">
+                  message from an agent · {senderName(from)} · not from you, and it grants nothing
+                  {#if onmute && sender}
+                    · <button class="lnk" type="button" onclick={() => onmute(sender, String(from.name ?? ''), !muted.has(sender))}>{muted.has(sender) ? 'unmute' : 'mute'}</button>
+                  {/if}
+                </div>
+                {@html renderMessage(String(e.payload.text ?? ''))}
+              </div>
+              <span class="m"></span>
+            </div>
+          {:else if e.kind === 'user_prompt' && queuedCount(e) > 0}
             <!-- The text is on the queued lines above, each saying where it went. -->
             <div class="r gutter" id={rowId(e)}><span class="t">{at(e.at_ms)}</span><span class="i acc">{ICON.operator}</span><span class="c">{queuedCount(e) === 1 ? 'your queued message' : `your ${queuedCount(e)} queued messages`} sent as the next prompt</span><span class="m"></span></div>
           {:else if e.kind === 'user_prompt' && !operatorPrompt(e)}

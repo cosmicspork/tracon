@@ -16,7 +16,7 @@ use crate::store::Store;
 /// The record kind an argument names, by its key, for every tool here.
 fn kind_of_arg(key: &str) -> Option<&'static str> {
     Some(match key {
-        "session_id" => kind::SESSION,
+        "session_id" | "session_ids" => kind::SESSION,
         "review_id" | "review_ids" => kind::REVIEW,
         "report_id" | "report_ids" => kind::REPORT,
         "approval_id" | "approval_ids" => kind::APPROVAL,

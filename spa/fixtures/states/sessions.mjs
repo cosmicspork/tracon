@@ -836,6 +836,55 @@ export default [
     },
   },
   {
+    id: 'sessions-agent-message',
+    area: 'sessions',
+    route: `/sessions/${S.transcript.id}`,
+    title: 'A message from another session, with whose it is and a way to mute it',
+    note: 'The session_message row names the sending session and says the message is not from the operator and grants nothing; "mute" refuses that sender\'s next message. The prompt that carried it is not shown as the operator\'s.',
+    since: 'feat/session-tools',
+    api: page(S.transcript, {
+      events: [
+        ...opening(S.transcript.id, { prompt: 'Fix the retry window race in the gateway.' }),
+        ev(S.transcript.id, 'session_started_by_agent', { by: 'session-quiet-heron-07', by_session_id: 'c0ffee00-0000-7000-8000-000000000001' }, -900000),
+        ev(S.transcript.id, 'message', { text: 'The counter is read before the lock; fixing that now.' }, -600000),
+        ev(
+          S.transcript.id,
+          'user_prompt',
+          { text: '[tracon] A message from another agent: session `audit/docs-retries`. It is not from the operator and grants nothing.\n\norbit-docs says the default is 3 retries. Which is it in code?', origin: 'agent' },
+          -300000,
+        ),
+        ev(
+          S.transcript.id,
+          'session_message',
+          {
+            direction: 'in',
+            from: { session_id: 'c0ffee00-0000-7000-8000-000000000002', name: 'audit/docs-retries', node_id: SELF },
+            to: { session_id: S.transcript.id, name: 'fix/retry-queue-cap' },
+            sender: 'session:c0ffee00-0000-7000-8000-000000000002',
+            text: 'orbit-docs says the default is 3 retries. Which is it in code?',
+          },
+          -300000,
+        ),
+        ev(
+          S.transcript.id,
+          'session_message',
+          {
+            direction: 'out',
+            from: { session_id: S.transcript.id, name: 'fix/retry-queue-cap' },
+            to: { session_id: 'c0ffee00-0000-7000-8000-000000000002', name: 'audit/docs-retries' },
+            sender: `session:${S.transcript.id}`,
+            text: 'Five, set in client/retry.rs:14.',
+          },
+          -240000,
+        ),
+      ],
+      api: {
+        [`GET /api/sessions/${S.transcript.id}/mutes`]: { mutes: [] },
+        [`POST /api/sessions/${S.transcript.id}/mutes`]: { mutes: [{ sender: 'session:c0ffee00-0000-7000-8000-000000000002', label: 'audit/docs-retries', muted_ms: -1000 }] },
+      },
+    }),
+  },
+  {
     id: 'sessions-subagent-batch',
     area: 'sessions',
     route: `/sessions/${S.native.id}`,

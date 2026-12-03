@@ -55,6 +55,7 @@ pub mod review_thread;
 pub mod rollups;
 pub mod schedule;
 pub mod services;
+pub mod session_agents;
 pub mod shown;
 pub mod snapshot;
 pub mod transfers;

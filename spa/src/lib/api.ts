@@ -98,6 +98,7 @@ import type {
   ReviewerView,
   ForkRequest,
   ForkResult,
+  SenderMute,
 } from './types'
 
 import type { HtmlBundleSelection } from './html-bundle'
@@ -621,6 +622,11 @@ export const api = {
     call<Session>('POST', `/api/sessions/${id}/ask`, attachments.length ? { text, attachments } : { text }),
   /** Compact its conversation with the harness's own compaction; an ended one is reopened for it. */
   compact: (id: string) => call<void>('POST', `/api/sessions/${id}/compact`),
+  /** The senders whose `session_message` this session refuses. */
+  sessionMutes: (id: string) => call<{ mutes: SenderMute[] }>('GET', `/api/sessions/${id}/mutes`),
+  /** Mute a sender of messages to this session, or lift the mute. */
+  muteSender: (id: string, sender: string, label: string | null, muted: boolean) =>
+    call<{ mutes: SenderMute[] }>('POST', `/api/sessions/${id}/mutes`, { sender, label, muted }),
   /** The operator's message to one of a session's sub-agents: one at work reads it with its next result, an idle one starts again on it. */
   subagentMessage: (id: string, subagent: string, text: string) =>
     call<void>('POST', `/api/sessions/${id}/subagents/${encodeURIComponent(subagent)}/message`, { text }),

@@ -65,6 +65,7 @@ pub const KINDS: &[(&str, &[&str])] = &[
             "entity_name",
             "schedule",
             "schedule_run",
+            "session_starter",
         ],
     ),
     ("event", &["event", "external_event"]),
@@ -79,6 +80,7 @@ pub const KINDS: &[(&str, &[&str])] = &[
             "authority_grant",
             "authority_action",
             "repo_recipe_offer",
+            "session_mute",
         ],
     ),
     (
