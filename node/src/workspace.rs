@@ -895,6 +895,16 @@ const NESTED_GIT_DIRS: &[&str] = &["worktrees", "modules"];
 /// linked worktree or submodule directory it carries.  Objects and ordinary
 /// refs remain so the commit and blob identity can be verified without
 /// trusting metadata behavior.
+/// [`sanitize_git`] for a coordinator's scratch workspace, which starts with
+/// no repository: one the agent made there itself is scrubbed like any other,
+/// and none is nothing to scrub.
+pub fn sanitize_scratch(root: &Path) -> Result<(), WorkspaceError> {
+    match std::fs::symlink_metadata(root.join(".git")) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        _ => sanitize_git(root),
+    }
+}
+
 pub fn sanitize_git(root: &Path) -> Result<(), WorkspaceError> {
     let git = root.join(".git");
     let metadata =

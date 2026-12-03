@@ -67,7 +67,10 @@ export function authorityLines(view: SessionAuthority, phase?: string): Authorit
     })
   }
 
-  if (access.workspace_in === 'host') {
+  if (phase === 'coordinator') {
+    lines.push({ may: true, text: 'Start, read, message and stop sessions on its channel' })
+    lines.push({ may: true, text: 'Run commands in an empty scratch folder in its sandbox' })
+  } else if (access.workspace_in === 'host') {
     lines.push({ may: true, text: `Work in ${access.workspace} on the harness's own host` })
   } else {
     const hosts = access.egress
@@ -103,6 +106,9 @@ export function authorityLines(view: SessionAuthority, phase?: string): Authorit
   if (denied.length) lines.push({ may: false, text: capitalised(joined(words(denied))) })
   const refusedTools = tools.filter((t) => t.verdict === 'deny').map((t) => t.name)
   if (refusedTools.length) lines.push({ may: false, text: `Use ${list(refusedTools)}` })
+  if (phase === 'coordinator') {
+    lines.push({ may: false, text: 'Read a repository, submit a change for review, or answer a card' })
+  }
   if (access.workspace_in !== 'host') {
     lines.push({
       may: false,

@@ -2605,8 +2605,12 @@ impl Manager {
         let snapshot = crate::workspace::export(self.backend.as_ref(), &workspace)
             .await
             .map_err(|e| SessionError::Rejected(e.to_string()))?;
-        crate::workspace::sanitize_git(&snapshot)
-            .map_err(|e| SessionError::Rejected(e.to_string()))?;
+        // A coordinator's scratch files download as any workspace's do.
+        match Phase::from_row(&session.phase) {
+            Phase::Coordinator => crate::workspace::sanitize_scratch(&snapshot),
+            _ => crate::workspace::sanitize_git(&snapshot),
+        }
+        .map_err(|e| SessionError::Rejected(e.to_string()))?;
         self.store.update_session(
             session_id,
             SessionPatch {
@@ -3798,12 +3802,9 @@ impl Manager {
             }
         };
         let snapshot = crate::workspace::export(self.backend.as_ref(), &workspace).await?;
-        // A coordinator's scratch starts with no repository; one it made
-        // there itself is scrubbed like any other.
-        let scratch_without_git = spec.phase == Phase::Coordinator
-            && std::fs::symlink_metadata(snapshot.join(".git")).is_err();
-        if !scratch_without_git {
-            crate::workspace::sanitize_git(&snapshot)?;
+        match spec.phase {
+            Phase::Coordinator => crate::workspace::sanitize_scratch(&snapshot)?,
+            _ => crate::workspace::sanitize_git(&snapshot)?,
         }
         // The origin the workspace names, if it is the gateway's: a resumed
         // workspace keeps the one it was seeded with.

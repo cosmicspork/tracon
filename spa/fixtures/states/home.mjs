@@ -540,6 +540,44 @@ export default [
     api: base(),
   },
   {
+    id: 'home-coordinator',
+    area: 'home',
+    route: '/',
+    title: 'A coordinator with the sessions it started under it',
+    note: 'Running lists the coordinator once, with each session it started indented beneath it; a session no coordinator started keeps its own row.',
+    since: 'feat/coordinator',
+    api: base({
+      '/api/queue': queue({
+        running: [
+          session({ id: 's-kid-1', branch: 'audit/gateway-retry', repo_path: '/var/lib/tracon/repos/github.com/acme/gateway/repo', state: 'running', turn_active: 1, created_ms: -1400000, updated_ms: -20000 }),
+          S_RUN,
+          session({ id: 's-coord', phase: 'coordinator', branch: '', repo_path: '', state: 'running', created_ms: -1500000, updated_ms: -60000 }),
+          session({ id: 's-kid-2', branch: 'audit/client-retry', repo_path: '/var/lib/tracon/repos/github.com/acme/client/repo', state: 'waiting_on_you', created_ms: -1400000, updated_ms: -95000 }),
+        ],
+      }),
+      '/api/session-starters': {
+        starters: [
+          { session_id: 's-kid-1', channel: 'personal', caller: 'session:s-coord', label: null, started_ms: -1400000 },
+          { session_id: 's-kid-2', channel: 'personal', caller: 'session:s-coord', label: null, started_ms: -1400000 },
+        ],
+      },
+    }),
+  },
+  {
+    id: 'home-composer-coordinator',
+    area: 'home',
+    route: '/',
+    title: 'The composer starting a coordinator, with its two budgets',
+    note: 'Choosing coordinator drops the repository, branch and when segments; the budget segment and popover carry its own budget and what its sessions may spend between them.',
+    since: 'feat/coordinator',
+    api: base(),
+    act: async (page) => {
+      await page.locator('button.seg', { hasText: 'session' }).first().click()
+      await page.locator('button.opt', { hasText: 'coordinator' }).click()
+      await page.locator('button.seg', { hasText: 'no cap' }).first().click()
+    },
+  },
+  {
     id: 'home-rail-collapsed',
     area: 'home',
     route: '/',

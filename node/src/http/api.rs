@@ -2536,6 +2536,35 @@ pub async fn session_mutes(
     Ok(Json(json!({ "mutes": s.manager.store().mutes(&id)? })))
 }
 
+/// The sessions this session started with `session_start`, as rows, with
+/// the budget a coordinator's sessions share: its page's lane.
+pub async fn started_sessions(
+    State(s): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let store = s.manager.store();
+    let row = store
+        .get_session(&id)?
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "no such session"))?;
+    let mut sessions = Vec::new();
+    for started in store.started_by_caller(&row.channel, &format!("session:{id}"))? {
+        if let Some(row) = store.get_session(&started.session_id)? {
+            sessions.push(row);
+        }
+    }
+    Ok(Json(json!({
+        "sessions_budget_tokens": store.coordinator_budget(&id)?,
+        "sessions": sessions,
+    })))
+}
+
+/// Who started each session an agent started: `session:<id>` or `external`.
+pub async fn session_starters(State(s): State<AppState>) -> ApiResult<Json<Value>> {
+    Ok(Json(
+        json!({ "starters": s.manager.store().all_starters()? }),
+    ))
+}
+
 /// Mute a sender of `session_message` for a session, or lift the mute.
 pub async fn mute_sender(
     State(s): State<AppState>,

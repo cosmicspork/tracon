@@ -6,6 +6,7 @@
   import { nameOf } from '../lib/names'
   import { nodeById, nodeLabel } from '../lib/nodes'
   import { sessionRunsOn } from '../lib/runtimes'
+  import { repoLabel } from '../lib/repo'
   import { store } from '../lib/store.svelte'
   import { meterShare, sessionIcon, sessionTone } from '../lib/tone'
   import { ICON } from '../lib/icons'
@@ -63,7 +64,8 @@
       failed: 'Failed',
     }[session.state],
   )
-  const repo = $derived(session.repo_path.split('/').at(-1) ?? session.repo_path)
+  // A managed clone's last segment is `repo`; the one above it is its name.
+  const repo = $derived(repoLabel(session.repo_path))
   const owner = $derived(nodeById(store.nodes, session.node_id))
   const stale = $derived(owner !== undefined && !owner.is_self && !owner.reachable)
   // An ended session's last update is when it ended, and showing that as a
@@ -104,7 +106,7 @@
           {#if externalAgent(session.harness_session_id, session.harness_agent)}<span><span class="i">{ICON.subagent}</span>{externalAgent(session.harness_session_id, session.harness_agent)}</span>{/if}
           <span><span class="i">{ICON.node_tool}</span>{session.channel}</span>
         {:else}
-          <span><span class="i">{ICON.repo}</span>{repo}</span>
+          {#if session.repo_path}<span><span class="i">{ICON.repo}</span>{repo}</span>{/if}
           <span><span class="i">{ICON.thought_or_model}</span>{session.model.split('/').at(-1)}</span>
           <span><span class="i">{session.phase === 'plan' ? ICON.plan_update : ICON.execute}</span>{session.phase}</span>
           <span><span class="i">{ICON.node_tool}</span>{session.channel}</span>

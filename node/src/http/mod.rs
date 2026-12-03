@@ -446,6 +446,8 @@ pub fn router(state: AppState) -> Router {
             "/api/sessions/{id}/mutes",
             get(api::session_mutes).post(api::mute_sender),
         )
+        .route("/api/sessions/{id}/started", get(api::started_sessions))
+        .route("/api/session-starters", get(api::session_starters))
         .route(
             "/api/sessions/{id}/subagents/{subagent}/message",
             post(api::subagent_message),

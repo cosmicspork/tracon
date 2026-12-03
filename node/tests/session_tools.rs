@@ -436,6 +436,8 @@ async fn a_coordinator_starts_in_an_empty_scratch_workspace_with_its_own_tools()
     let row = h.store.get_session(&id).unwrap().unwrap();
     let scratch = std::path::PathBuf::from(row.worktree_path.unwrap());
     assert_eq!(std::fs::read_dir(&scratch).unwrap().count(), 0, "empty");
+    // Its scratch files download as any workspace's do.
+    h.manager.snapshot_workspace(&id).await.unwrap();
     let worktree = h
         .store
         .last_event_payload(&id, "worktree")
@@ -548,6 +550,22 @@ async fn stopping_a_coordinator_stops_its_sessions_first() {
     let id = row["id"].as_str().unwrap().to_string();
     until_running(&h, &id).await;
     child_of(&h, &id, "c1");
+    let (status, lane) = support::http::call(
+        &h.operator,
+        "GET",
+        &format!("/api/sessions/{id}/started"),
+        None,
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::OK, "{lane}");
+    assert_eq!(lane["sessions"][0]["id"], "c1", "{lane}");
+    let (_, starters) =
+        support::http::call(&h.operator, "GET", "/api/session-starters", None).await;
+    assert_eq!(
+        starters["starters"][0]["caller"],
+        format!("session:{id}"),
+        "{starters}"
+    );
     h.manager.stop(&id).await.unwrap();
     assert_eq!(h.store.get_session("c1").unwrap().unwrap().state, "closed");
     assert_eq!(h.store.get_session(&id).unwrap().unwrap().state, "closed");

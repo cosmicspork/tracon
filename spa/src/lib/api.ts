@@ -99,6 +99,8 @@ import type {
   ForkRequest,
   ForkResult,
   SenderMute,
+  SessionStarter,
+  StartedSessions,
 } from './types'
 
 import type { HtmlBundleSelection } from './html-bundle'
@@ -500,7 +502,8 @@ export const api = {
   },
   createSession: (spec: {
     channel: string
-    repo_path: string
+    /** Empty, or left out, for a coordinator. */
+    repo_path?: string
     workspace_id?: string
     branch?: string
     base?: string
@@ -511,8 +514,10 @@ export const api = {
     node_id?: string
     /** One runtime the node offers; absent lets its placement rules decide. */
     execute_on?: string
-    phase?: 'plan' | 'execute'
+    phase?: 'plan' | 'execute' | 'coordinator'
     harness?: string
+    /** A coordinator's: what the sessions it starts may spend between them. */
+    sessions_budget_tokens?: number
     /** The caller's id for this start: sent again with the same id after
         an `outcome_unknown` 504, the node answers with the session the
         first made rather than starting a second. */
@@ -622,6 +627,10 @@ export const api = {
     call<Session>('POST', `/api/sessions/${id}/ask`, attachments.length ? { text, attachments } : { text }),
   /** Compact its conversation with the harness's own compaction; an ended one is reopened for it. */
   compact: (id: string) => call<void>('POST', `/api/sessions/${id}/compact`),
+  /** The sessions this one started, with the budget a coordinator's sessions share. */
+  startedSessions: (id: string) => call<StartedSessions>('GET', `/api/sessions/${id}/started`),
+  /** Who started each session an agent started, for grouping a coordinator's under it. */
+  sessionStarters: () => call<{ starters: SessionStarter[] }>('GET', '/api/session-starters'),
   /** The senders whose `session_message` this session refuses. */
   sessionMutes: (id: string) => call<{ mutes: SenderMute[] }>('GET', `/api/sessions/${id}/mutes`),
   /** Mute a sender of messages to this session, or lift the mute. */
