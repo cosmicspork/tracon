@@ -249,7 +249,8 @@ pub const MIGRATION: &str = "limits";
 
 /// What Settings says of that migration.
 pub const MIGRATION_SUMMARY: &str = "Limits were renamed to memory, cpu, disk and max_sessions \
-     under each runtime's table (#1282).";
+     under each runtime's table, and DigitalOcean's template settings moved under \
+     [digitalocean.templates] (#1282).";
 
 /// `text` with every old spelling of a limit rewritten to the new one,
 /// comments and layout kept, and what was renamed; `None` when the file
@@ -280,6 +281,40 @@ pub fn migrate(text: &str) -> Option<(String, Vec<Renamed>)> {
         "max_sessions",
         &mut renamed,
     );
+
+    // DigitalOcean's template settings group under `[digitalocean.templates]`:
+    // where they come from (`templates`, a string before), the one peer to
+    // take them from, and the runtime base they are rebased onto.
+    for (from, to) in [
+        ("templates", "source"),
+        ("builder", "builder"),
+        ("base_template", "base"),
+    ] {
+        let Some(table) = table_mut(&mut doc, &["digitalocean"]) else {
+            break;
+        };
+        if table.get(from).is_none_or(|i| i.is_table_like())
+            || table
+                .get("templates")
+                .and_then(Item::as_table_like)
+                .is_some_and(|t| t.contains_key(to))
+        {
+            continue;
+        }
+        let decor = table.key(from).map(|k| k.leaf_decor().clone());
+        let Some(item) = table.remove(from) else {
+            continue;
+        };
+        let group = ensure_table(&mut doc, &["digitalocean", "templates"]);
+        group.insert(to, item);
+        if let (Some(decor), Some(mut key)) = (decor, group.key_mut(to)) {
+            *key.leaf_decor_mut() = decor;
+        }
+        renamed.push(Renamed {
+            from: format!("digitalocean.{from}"),
+            to: format!("digitalocean.templates.{to}"),
+        });
+    }
 
     // `[placement] local_limit` capped the node's own runtime, whichever it
     // was: it moves to that runtime's table. On a Mac with an Apple limit of
@@ -468,6 +503,47 @@ mod tests {
         assert_eq!(spell(2 << 30), "2G");
         assert_eq!(spell(1536 << 20), "1536M");
         assert_eq!(quantity(2 << 30), "2Gi");
+    }
+
+    #[test]
+    fn digitaloceans_template_settings_move_under_one_table() {
+        let text = r#"[digitalocean]
+# from the amd64 box
+templates = "peer"
+builder = "amd64-box"
+base_template = "coding-base-2"
+region = "sfo"
+"#;
+        let (out, renamed) = migrate(text).unwrap();
+        let moved: Vec<_> = renamed
+            .iter()
+            .map(|r| (r.from.as_str(), r.to.as_str()))
+            .collect();
+        assert_eq!(
+            moved,
+            [
+                ("digitalocean.templates", "digitalocean.templates.source"),
+                ("digitalocean.builder", "digitalocean.templates.builder"),
+                ("digitalocean.base_template", "digitalocean.templates.base"),
+            ]
+        );
+        assert!(
+            out.contains("[digitalocean.templates]\n# from the amd64 box\nsource = \"peer\""),
+            "{out}"
+        );
+        assert!(migrate(&out).is_none());
+        let path = std::path::Path::new("node.toml");
+        let old = super::super::edit::load_text(text, path).unwrap();
+        let new = Config::from_toml(&out, path).unwrap();
+        assert_eq!(old.digitalocean, new.digitalocean);
+        let templates = &new.digitalocean.templates;
+        assert_eq!(
+            templates.source,
+            crate::provider::digitalocean::TemplateSource::Peer
+        );
+        assert_eq!(templates.builder, "amd64-box");
+        assert_eq!(templates.base, "coding-base-2");
+        assert_eq!(new.digitalocean.region, "sfo");
     }
 
     #[test]

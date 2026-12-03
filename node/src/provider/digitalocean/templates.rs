@@ -22,7 +22,7 @@
 //! name moved (an upgrade) has no previous one to fall back on, and waits.
 //!
 //! A node that cannot build amd64 takes its templates from a peer instead
-//! (`[digitalocean] templates = "peer"`): each image there is a portable
+//! (`[digitalocean.templates] source = "peer"`): each image there is a portable
 //! key ([`super::portable`]), and its template is the one a builder says in
 //! its hello is ready for that key ([`super::peers`], [`super::shared`]).
 
@@ -54,7 +54,7 @@ pub enum TemplateState {
     Failed {
         reason: String,
     },
-    /// Being made by a peer (`[digitalocean] templates = "peer"`), as its
+    /// Being made by a peer (`[digitalocean.templates] source = "peer"`), as its
     /// hello says, or asked of it.
     OnPeer {
         peer: String,
