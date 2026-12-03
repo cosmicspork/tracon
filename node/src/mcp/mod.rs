@@ -785,9 +785,6 @@ impl Tools {
         fetch::WEB_FETCH,
         services::START,
         services::STATUS,
-        setup::DRAFT,
-        setup::TRY,
-        setup::PROPOSE,
         stash::PUT,
         stash::GET,
     ];
@@ -3096,7 +3093,19 @@ impl Tools {
                     .session
                     .get()
                     .ok_or("repository setup is not available on this node")?;
-                setup::write(access, ctx, args)
+                let restart = approval
+                    .and_then(|id| access.store.get_approval(id).ok().flatten())
+                    .is_some_and(|row| {
+                        row.answer_option_id.as_deref()
+                            == Some(crate::store::approvals::OPTION_ALLOW_RESTART)
+                    });
+                let before = setup::entry_now(access, ctx, args);
+                let written = setup::write(access, ctx, args)?;
+                if restart {
+                    setup::restart(access, ctx, before, written).await
+                } else {
+                    Ok(setup::kept_sandbox(written))
+                }
             }
             setup::TRY => {
                 if !gated.one_shot {
@@ -4314,7 +4323,18 @@ impl Tools {
         // Saving a fetch card's pattern to the channel fetches as allowing
         // it once does, after the pattern is on the channel's allow list.
         let saves_fetch = approval.tool == fetch::WEB_FETCH && option_id == fetch::OPTION_SAVE;
-        if option_id != OPTION_ALLOW_ONCE && !saves_fetch {
+        // Restarting the session in its new setup writes the entry as
+        // allowing it does; the restart follows the write (`setup::restart`).
+        let restarts = option_id == crate::store::approvals::OPTION_ALLOW_RESTART;
+        if restarts
+            && crate::store::approvals::options_of(&approval)
+                != crate::store::approvals::SETUP_CARD_OPTIONS
+        {
+            return Err(rejected(
+                "only a setup proposal a session raised restarts that session",
+            ));
+        }
+        if option_id != OPTION_ALLOW_ONCE && !saves_fetch && !restarts {
             let (state, reason, note) = if option_id == OPTION_REQUEST_CHANGES {
                 let Some(notes) = notes.or(reason) else {
                     return Err(SessionError::Unfit(vec![schema::FieldError {
@@ -5873,6 +5893,10 @@ fn prose_title(name: &str, args: &Value) -> Option<String> {
                 false => format!("{name} {}: {}", id("cli"), argv.join(" ")),
             }
         }
+        setup::PROPOSE if args["blocked"] == true => with(
+            format!("{name} {} (the session is blocked on it)", id("repo")),
+            first_line("blocked_on"),
+        ),
         setup::PROPOSE => with(format!("{name} {}", id("repo")), first_line("why")),
         setup::TRY => format!(
             "{name} {}: build {} from {}",

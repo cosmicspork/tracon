@@ -821,3 +821,115 @@ async fn a_builder_lost_after_the_build_was_accepted_leaves_its_reason() {
     assert!(seen["at_ms"].as_i64().unwrap() >= since, "{seen}");
     assert!(backend.builds().is_empty());
 }
+
+async fn external(h: &Harness, name: &str, args: Value) -> Result<Value, String> {
+    let ctx = tracon::mcp::CallContext::external(Some("my-harness".into()), "personal", "n1");
+    h.tools.call(&ctx, name, &args).await
+}
+
+fn with_credential(h: &Harness) {
+    h.tools.broker.write().unwrap().put(
+        "gh",
+        tracon::broker::Credential {
+            env: [("GH_TOKEN".to_string(), "t".to_string())]
+                .into_iter()
+                .collect(),
+            channels: vec!["personal".into()],
+            ..Default::default()
+        },
+    );
+}
+
+/// A harness the operator runs sets a repository up as a session does, naming
+/// it by forge identity: only one its channel can clone, read and tried in
+/// the node's own clone, with preparation reaching only the entry's egress,
+/// and proposed on a card that has no session to restart.
+#[tokio::test]
+async fn a_harness_you_run_names_the_repository_it_sets_up() {
+    let h = harness().await;
+    let dir = repository_for(&h, "ext");
+    let identity = tracon::forge::managed_identity(&Config::state_dir(), dir.path()).unwrap();
+
+    let refused = external(&h, "repo_setup_draft", json!({}))
+        .await
+        .unwrap_err();
+    assert!(refused.contains("`repository`"), "{refused}");
+    let refused = external(&h, "repo_setup_draft", json!({ "repository": identity }))
+        .await
+        .unwrap_err();
+    assert!(refused.contains("holds no forge credential"), "{refused}");
+    // A session sets up its own repository, never one it names.
+    let refused = tool_as(
+        &h,
+        "ext",
+        "repo_setup_draft",
+        json!({ "repository": identity }),
+    )
+    .await
+    .unwrap_err();
+    assert!(refused.contains("leave `repository` out"), "{refused}");
+
+    with_credential(&h);
+    let draft = external(&h, "repo_setup_draft", json!({ "repository": identity }))
+        .await
+        .unwrap();
+    assert_eq!(draft["entry"]["checks"], json!(["just check"]), "{draft}");
+
+    // Its trial reaches the hosts the entry names: it has no session grant.
+    let trial = external(
+        &h,
+        "repo_setup_try",
+        json!({
+            "repository": identity,
+            "checks": ["true"],
+            "egress": ["registry.example.org"],
+            "wait_secs": 0,
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        trial["egress_tried"],
+        json!(["registry.example.org"]),
+        "{trial}"
+    );
+    assert_eq!(trial["egress_not_tried"], json!([]), "{trial}");
+    let id = trial["id"].as_str().unwrap();
+    external(
+        &h,
+        "repo_setup_try",
+        json!({ "repository": identity, "trial_id": id, "cancel": true }),
+    )
+    .await
+    .unwrap();
+
+    let asked = external(
+        &h,
+        "repo_setup_propose",
+        json!({
+            "repository": identity,
+            "checks": ["just check"],
+            "why": "drafted from outside",
+            "run_notes": "`just dev` serves it.",
+        }),
+    )
+    .await
+    .unwrap();
+    let approval = asked["approval_id"].as_str().unwrap().to_string();
+    let card = h.store.get_approval(&approval).unwrap().unwrap();
+    assert!(card.session_id.is_none());
+    assert_eq!(
+        tracon::store::approvals::options_of(&card),
+        tracon::store::approvals::CARD_OPTIONS
+    );
+    let (status, body) = answer(&h, &approval, json!({ "option_id": "allow_restart" })).await;
+    assert_ne!(status, StatusCode::OK, "{body}");
+    let (status, body) = answer(&h, &approval, json!({ "option_id": "allow_once" })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let done = settled(&h, &approval).await;
+    assert_eq!(done.state, "succeeded", "{:?}", done.reason);
+    let repos = h.manager.cfg().repos();
+    assert!(repos.iter().any(|e| e.matches(dir.path())));
+    let (_, notes, _) = h.store.manifest_contents("personal").unwrap();
+    assert_eq!(notes.len(), 1, "{notes:?}");
+}

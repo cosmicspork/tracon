@@ -1339,3 +1339,68 @@ mod tests {
         assert!(normalize(Path::new("/etc/x")).is_none());
     }
 }
+
+/// A session being carried on in its repository's new setup: the operator
+/// allowed its proposal with a restart, and the node is rebuilding what its
+/// next sandbox starts from. Kept in this process only; a node restart drops
+/// it, and the session is then as the restart left it.
+#[derive(Debug, Clone, Serialize)]
+pub struct Rebuild {
+    pub session_id: String,
+    /// `image`, `prepare` or `restart`.
+    pub step: &'static str,
+    pub started_ms: i64,
+    pub step_started_ms: i64,
+}
+
+fn rebuilds() -> &'static Mutex<HashMap<String, Rebuild>> {
+    static REBUILDS: std::sync::OnceLock<Mutex<HashMap<String, Rebuild>>> =
+        std::sync::OnceLock::new();
+    REBUILDS.get_or_init(Default::default)
+}
+
+/// The rebuild `session_id` is waiting on, if one is running.
+pub fn rebuilding(session_id: &str) -> Option<Rebuild> {
+    rebuilds().lock().unwrap().get(session_id).cloned()
+}
+
+/// A rebuild's place in [`rebuilding`] while it runs: dropped, it is gone.
+pub struct Rebuilding {
+    session_id: String,
+}
+
+impl Rebuilding {
+    /// `None` when one is already running for the session.
+    pub fn start(session_id: &str) -> Option<Self> {
+        let now = crate::store::now_ms();
+        let mut running = rebuilds().lock().unwrap();
+        if running.contains_key(session_id) {
+            return None;
+        }
+        running.insert(
+            session_id.to_string(),
+            Rebuild {
+                session_id: session_id.to_string(),
+                step: "image",
+                started_ms: now,
+                step_started_ms: now,
+            },
+        );
+        Some(Self {
+            session_id: session_id.to_string(),
+        })
+    }
+
+    pub fn step(&self, step: &'static str) {
+        if let Some(rebuild) = rebuilds().lock().unwrap().get_mut(&self.session_id) {
+            rebuild.step = step;
+            rebuild.step_started_ms = crate::store::now_ms();
+        }
+    }
+}
+
+impl Drop for Rebuilding {
+    fn drop(&mut self) {
+        rebuilds().lock().unwrap().remove(&self.session_id);
+    }
+}

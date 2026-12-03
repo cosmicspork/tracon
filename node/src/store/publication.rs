@@ -356,6 +356,46 @@ impl Store {
         Ok(payload.and_then(|p| serde_json::from_str(&p).ok()))
     }
 
+    /// The first or the latest event of `kind` on `session_id` about
+    /// `ref_id`, with when it was recorded.
+    pub fn event_at_end(
+        &self,
+        session_id: &str,
+        kind: &str,
+        ref_id: &str,
+        latest: bool,
+    ) -> Result<Option<(i64, serde_json::Value)>> {
+        let conn = self.conn.lock().unwrap();
+        let order = if latest { "DESC" } else { "ASC" };
+        let row: Option<(i64, String)> = conn
+            .query_row(
+                &format!(
+                    "SELECT at_ms, payload FROM event WHERE session_id=?1 AND kind=?2 AND ref_id=?3
+                     ORDER BY seq {order} LIMIT 1"
+                ),
+                params![session_id, kind, ref_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        Ok(row.and_then(|(at, p)| serde_json::from_str(&p).ok().map(|p| (at, p))))
+    }
+
+    /// When the operator last opened `review_id`'s page, and how many
+    /// comments its change had then (`follow::standing`). Kept on this node.
+    pub fn review_seen(&self, review_id: &str) -> Result<Option<(i64, u64)>> {
+        Ok(self
+            .kv_get(&format!("review_seen:{review_id}"))?
+            .and_then(|v| serde_json::from_str::<serde_json::Value>(&v).ok())
+            .and_then(|v| Some((v["ms"].as_i64()?, v["comments"].as_u64().unwrap_or(0)))))
+    }
+
+    pub fn put_review_seen(&self, review_id: &str, at_ms: i64, comments: u64) -> Result<()> {
+        self.kv_put(
+            &format!("review_seen:{review_id}"),
+            &serde_json::json!({ "ms": at_ms, "comments": comments }).to_string(),
+        )
+    }
+
     /// Record the latest mark of `review_id`'s change ready or back into a
     /// draft (`mcp::review::record_change_ready`). Kept by review, not on a
     /// session's log, because a review an external harness submitted has no

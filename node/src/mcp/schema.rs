@@ -144,7 +144,10 @@ const PRESENTATIONS: &[(&str, &str, &[&str], &[&str])] = &[
         super::setup::PROPOSE,
         "markdown",
         &["why", "run_notes"],
-        &[],
+        // The session's own account of what blocks it, not the operator's
+        // to rewrite; and the repository a harness the operator runs named,
+        // which is the call.
+        &["blocked", "blocked_on", "repository"],
     ),
     (super::services::START, "markdown", &[], &["name"]),
     // A plugin is installed as published or not: the card's summary is the
@@ -188,6 +191,7 @@ const PRESENTATIONS: &[(&str, &str, &[&str], &[&str])] = &[
             "image",
             "build_source",
             "build_recipe",
+            "repository",
         ],
     ),
     // The title says which way the call turns it, ready or back to draft.

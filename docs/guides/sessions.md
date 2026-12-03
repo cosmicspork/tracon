@@ -675,7 +675,25 @@ preparation is refused is listed in the trial's `refused` while it runs, and nam
 failure even when it ran out of time. A trial being refused will not recover, and the
 session can cancel it rather than wait it out. `repo_setup_propose` puts it to you on a card, which you may edit. The node
 writes the entry only when you allow it, and a proposal never opens the repository's
-egress to its sessions. Hosts you opened to the session while it tried are suggested in
+egress to its sessions.
+
+A session the old setup blocks (a missing system package or toolchain) says so on the
+card: it proposes with `blocked: true` and what it cannot do. Its card then has a third
+answer beside **Allow** and **Reject**:
+
+- **Allow** writes the entry. The session that proposed it keeps the sandbox it has;
+  sessions started from then on get the new setup.
+- **Allow and restart session** writes the entry, then rebuilds the repository's image
+  and its prepared snapshot on this node. While that runs the session shows *rebuilding
+  its setup*, with the step and how long it has taken. Once it is done the session is
+  put away, a running turn and all, and carried on as a new session on the same
+  workspace and branch, uncommitted files included. That session prepares again in the
+  new sandbox, with a new harness, and its first prompt says the setup changed and how.
+  A step that fails leaves the session as it was, in its old sandbox, and the card's
+  outcome names the step. The entry stays written.
+
+Only you restart a session this way: the session cannot answer its own card. From
+another node's page, the restart is an admin answer, as **Allow** is. Hosts you opened to the session while it tried are suggested in
 `egress`. A draft never has `build` steps. Turn a drafted `dockerfile` into steps
 yourself, as above: unless it begins `FROM ${TRACON_SANDBOX_BASE}`, it is refused.
 
@@ -1201,6 +1219,33 @@ the cap the node stops and the review waits on you, saying so. The review page's
 the session doing it, with **Stop following up** for that one change
 (`POST /api/reviews/{id}/follow-up` with `{"stop": true}`). The node still never
 merges, approves, retries a pipeline or comments.
+
+### The Reviews page
+
+**Reviews**, in the navigation after Sessions (move or hide it in **Settings → General →
+Navigation**), lists every review this node holds or mirrors, newest first, in four views:
+
+- **Needs a look**: published changes where something happened since you last opened the
+  review: a check failed on the head, new comments or reviews arrived, the change
+  conflicts with its base, or the base branch's CI failed on the merge commit. Opening the
+  review takes it off the list until something new happens; so does the condition
+  clearing.
+- **Open**: reviews waiting on a verdict or on publishing. Home still shows them first.
+- **Published**: each row says what the forge says now (open, draft, merged or closed),
+  CI on the head or, once merged, on the base branch, comments you have not read and the
+  follow-ups made.
+- **All**: the three above, then the rejected ones.
+
+Filter by channel, repository and *from a harness I ran*, or find one by title, branch
+or change number. A review held by a node that cannot be reached is shown as last
+mirrored, dimmed. The page carries no count: what waits on you stays on Home.
+
+After a GitHub change merges, the node reads the base branch's checks on the merge
+commit until they finish (or for six hours), and records them on the session as a
+`forge_follow` event (*CI failed on `test` on the base after the merge*). Nothing is
+started by a failure there. `GET /api/reviews` takes `view` (`needs_look`, `open`,
+`published`, `decided`, `all`), `channel`, `repo`, `source=external`, `q` and the
+`before` of the last page.
 
 ## Databases a session can start
 

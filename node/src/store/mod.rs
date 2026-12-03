@@ -1393,35 +1393,76 @@ impl Store {
         before: Option<(i64, &str)>,
         limit: usize,
     ) -> Result<Vec<DecidedReview>> {
+        self.review_history(
+            &ReviewListing {
+                view: ReviewView::Decided,
+                channel,
+                external,
+                ..ReviewListing::default()
+            },
+            before,
+            limit,
+        )
+    }
+
+    /// The review history: code reviews in one view, newest first by when
+    /// they were decided (or submitted, while open), a page at a time.
+    pub fn review_history(
+        &self,
+        listing: &ReviewListing<'_>,
+        before: Option<(i64, &str)>,
+        limit: usize,
+    ) -> Result<Vec<DecidedReview>> {
+        let states = match listing.view {
+            ReviewView::Open => "r.state IN ('new','claimed','revising','publishing')",
+            ReviewView::Published => "r.state = 'approved'",
+            ReviewView::Decided => "r.state IN ('approved','rejected')",
+            ReviewView::All => "1",
+        };
         let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare(
+        let mut stmt = conn.prepare(&format!(
             "SELECT * FROM (
                 SELECT r.id, r.node_id, r.channel, r.session_id, r.lane, r.kind, r.title,
-                    r.edited_title, r.provider, r.target, r.state, r.publish_result,
-                    COALESCE((SELECT MAX(d.decided_ms) FROM review_decision d
-                              WHERE d.review_id = r.id AND d.decision IN ('approved', 'rejected')),
-                             r.updated_ms) AS decided_ms
+                    r.edited_title, r.provider, r.target, r.state, r.publish_result, r.created_ms,
+                    CASE WHEN r.state IN ('approved', 'rejected') THEN
+                        COALESCE((SELECT MAX(d.decided_ms) FROM review_decision d
+                                  WHERE d.review_id = r.id AND d.decision IN ('approved', 'rejected')),
+                                 r.updated_ms)
+                    END AS decided_ms
                 FROM review r
-                WHERE r.state IN ('approved', 'rejected') AND r.kind != ?1
+                WHERE {states} AND r.kind != ?1
                   AND (?2 IS NULL OR r.channel = ?2)
                   AND (?3 = 0 OR r.session_id IS NULL)
+                  AND (?7 IS NULL OR json_extract(r.target, '$.project') = ?7)
+                  AND (?8 IS NULL
+                       OR instr(lower(COALESCE(r.edited_title, '')), ?8) > 0
+                       OR instr(lower(r.title), ?8) > 0
+                       OR instr(lower(COALESCE(json_extract(r.target, '$.branch'), '')), ?8) > 0
+                       OR instr(lower(COALESCE(r.publish_result, '')), ?8) > 0)
              )
-             WHERE ?4 IS NULL OR decided_ms < ?4 OR (decided_ms = ?4 AND id < ?5)
-             ORDER BY decided_ms DESC, id DESC LIMIT ?6",
-        )?;
+             WHERE ?4 IS NULL OR COALESCE(decided_ms, created_ms) < ?4
+                OR (COALESCE(decided_ms, created_ms) = ?4 AND id < ?5)
+             ORDER BY COALESCE(decided_ms, created_ms) DESC, id DESC LIMIT ?6",
+        ))?;
         let (before_ms, before_id) = match before {
             Some((ms, id)) => (Some(ms), id),
             None => (None, ""),
         };
+        let search = listing
+            .search
+            .map(|q| q.trim().trim_start_matches(['#', '!']).to_lowercase())
+            .filter(|q| !q.is_empty());
         let rows = stmt
             .query_map(
                 rusqlite::params![
                     reports::KIND,
-                    channel,
-                    external,
+                    listing.channel,
+                    listing.external,
                     before_ms,
                     before_id,
-                    limit as i64
+                    limit as i64,
+                    listing.project,
+                    search,
                 ],
                 |r| {
                     let title: String = r.get("title")?;
@@ -1429,6 +1470,8 @@ impl Store {
                     let target: String = r.get("target")?;
                     let target =
                         serde_json::from_str::<crate::review::publish::Target>(&target).ok();
+                    let created_ms: i64 = r.get("created_ms")?;
+                    let decided_ms: Option<i64> = r.get("decided_ms")?;
                     Ok(DecidedReview {
                         id: r.get("id")?,
                         node_id: r.get("node_id")?,
@@ -1438,10 +1481,13 @@ impl Store {
                         title: edited.filter(|t| !t.trim().is_empty()).unwrap_or(title),
                         provider: r.get("provider")?,
                         project: target.as_ref().map(|t| t.project.clone()),
+                        base: target.as_ref().map(|t| t.base.clone()),
                         branch: target.map(|t| t.branch),
                         state: r.get("state")?,
                         publish_result: r.get("publish_result")?,
-                        decided_ms: r.get("decided_ms")?,
+                        decided_ms,
+                        created_ms,
+                        at_ms: decided_ms.unwrap_or(created_ms),
                     })
                 },
             )?
@@ -3688,14 +3734,43 @@ mod records {
         /// What it was approved as: the operator's edit, else the agent's.
         pub title: String,
         pub provider: String,
-        /// The forge project, and the branch it publishes.
+        /// The forge project, the branch it publishes to, and the branch
+        /// it publishes.
         pub project: Option<String>,
+        pub base: Option<String>,
         pub branch: Option<String>,
-        /// `approved` or `rejected`.
+        /// The review's state: `approved` or `rejected` once decided.
         pub state: String,
         /// The published change's address, once there is one.
         pub publish_result: Option<String>,
-        pub decided_ms: i64,
+        /// When it was decided; none while it is open.
+        pub decided_ms: Option<i64>,
+        pub created_ms: i64,
+        /// What the history is ordered by: decided, else submitted.
+        pub at_ms: i64,
+    }
+
+    /// Which reviews `Store::review_history` lists.
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+    pub enum ReviewView {
+        Open,
+        Published,
+        #[default]
+        Decided,
+        All,
+    }
+
+    /// The filters of `Store::review_history`.
+    #[derive(Debug, Clone, Default)]
+    pub struct ReviewListing<'a> {
+        pub view: ReviewView,
+        pub channel: Option<&'a str>,
+        /// Only reviews from a harness the operator runs.
+        pub external: bool,
+        /// The forge project (`owner/name`).
+        pub project: Option<&'a str>,
+        /// Matched against the title, the branch and the change's address.
+        pub search: Option<&'a str>,
     }
 
     /// What became of a decided code review, as its owner lists it to peers:
@@ -5014,7 +5089,7 @@ mod tests {
         let last = first.last().unwrap();
         assert_eq!(
             ids(store
-                .decided_reviews(None, false, Some((last.decided_ms, &last.id)), 2)
+                .decided_reviews(None, false, Some((last.at_ms, &last.id)), 2)
                 .unwrap()),
             ["a"]
         );
@@ -5033,7 +5108,7 @@ mod tests {
             .unwrap();
         let all = store.decided_reviews(None, false, None, 10).unwrap();
         assert_eq!(ids(all.clone()), ["a", "b", "c"]);
-        assert_eq!(all[0].decided_ms, 50);
+        assert_eq!(all[0].decided_ms, Some(50));
     }
 
     /// The scheduled sweep archives only this node's own ended sessions,

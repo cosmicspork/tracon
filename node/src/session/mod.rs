@@ -558,6 +558,27 @@ fn restart_note(old: &SessionRow, carried: &[ReviewRow]) -> String {
     handoff(old, &why, carried)
 }
 
+/// What a session carried on in its repository's new setup is told: that
+/// its sandbox was rebuilt from the entry its predecessor proposed, what
+/// changed, and the usual handoff.
+fn setup_note(old: &SessionRow, change: &str, carried: &[ReviewRow]) -> String {
+    let why = format!(
+        "This session continues session {}, which proposed a new setup for its repository. \
+         The operator allowed it and asked for the work to carry on in it: the node rebuilt \
+         the repository's image and preparation, stopped that session, and started this one \
+         in a fresh sandbox from the new setup, with `prepare` run again. You inherit none of \
+         its context",
+        old.id,
+    );
+    let mut note = handoff(old, &why, carried);
+    note.push_str(&format!(
+        "\n\nWhat changed in the setup:\n\n{change}\n\nUncommitted files in the workspace \
+         were kept. What the old sandbox could not do should work now; check it before working \
+         around it again."
+    ));
+    note
+}
+
 /// What a session carrying on one the node put away while it waited on the
 /// operator is told: the handoff, then what the operator decided, as the
 /// status tools returned it. A review it takes over is the handoff's to tell,
@@ -1302,6 +1323,61 @@ impl Manager {
         };
         let choice = self.store.exhaustion(id)?.map(|row| row.choice());
         self.continue_work(held, &old, None, note, told_reviews(&carried), choice)
+            .await
+    }
+
+    /// Carry `id` on in its repository's new setup: put it away now, a turn
+    /// and all, and continue its work as a new session on its workspace
+    /// (uncommitted files included) and branch, which prepares in the new
+    /// sandbox and is told what changed (`change`). The operator's answer to
+    /// the setup proposal it raised; the session cannot ask for this itself.
+    pub async fn restart_in_new_setup(
+        &self,
+        id: &str,
+        change: &str,
+    ) -> Result<SessionRow, SessionError> {
+        let held = self.continuing().await;
+        let old = self.store.get_session(id)?.ok_or(SessionError::NotFound)?;
+        if old.node_id != self.node_id {
+            return Err(SessionError::Rejected(
+                "the session runs on another node; it is restarted there".into(),
+            ));
+        }
+        if SessionState::from_stored(&old.state).is_terminal() {
+            return Err(SessionError::Rejected(format!(
+                "the session already {}; start it again in the new setup by hand",
+                old.state
+            )));
+        }
+        if old.state != SessionState::Suspended.as_str() {
+            self.send(id, Command::SuspendForSetup).await?;
+            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(60);
+            loop {
+                let now = self.store.get_session(id)?.ok_or(SessionError::NotFound)?;
+                if now.state == SessionState::Suspended.as_str() {
+                    break;
+                }
+                if SessionState::from_stored(&now.state).is_terminal() {
+                    return Err(SessionError::Rejected(format!(
+                        "the session {} before it could be restarted",
+                        now.state
+                    )));
+                }
+                if tokio::time::Instant::now() >= deadline {
+                    return Err(SessionError::Rejected(
+                        "the session did not stop within a minute; it carries on in its old \
+                         sandbox"
+                            .into(),
+                    ));
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+        }
+        let old = self.store.get_session(id)?.ok_or(SessionError::NotFound)?;
+        let carried = self.store.carried_reviews(&old.id)?;
+        let note = setup_note(&old, change, &carried);
+        let choice = self.store.exhaustion(id)?.map(|row| row.choice());
+        self.continue_work(&held, &old, None, note, told_reviews(&carried), choice)
             .await
     }
 

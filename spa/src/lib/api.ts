@@ -15,6 +15,7 @@ import type {
   Continuation,
   SessionExhaustion,
   SignInWait,
+  SetupRebuild,
   ExternalEvent,
   ExternalView,
   AuthorityGrant,
@@ -78,8 +79,8 @@ import type {
   Session,
   SessionUsage,
   ReviewDetails,
-  DecidedReviewPage,
   RepoNeeds,
+  ReviewHistoryPage,
   ShownWork,
   ReviewOutputs,
   ReviewDraft,
@@ -463,6 +464,7 @@ export const api = {
       exhaustion?: SessionExhaustion | null
       /** Set while it waits for a new sign-in. Absent from an older node. */
       sign_in_wait?: SignInWait | null
+      setup_rebuild?: SetupRebuild | null
       /** Absent from a node that predates `show_work`. */
       shown_work?: ShownWork[]
       /** What this session's reviews put on the forge. Absent from older nodes. */
@@ -702,7 +704,7 @@ export const api = {
     call<{ text: string; updated_ms: number | null }>('GET', `/api/sessions/${id}/draft`),
   review: (id: string) => call<ReviewDetails>('GET', `/api/reviews/${id}`),
   /** A page of decided reviews, newest first (`historyQuery` builds the query). */
-  decidedReviews: (query: string) => call<DecidedReviewPage>('GET', `/api/reviews?${query}`),
+  reviewHistory: (query: string) => call<ReviewHistoryPage>('GET', `/api/reviews?${query}`),
   /** One reviewed file as it was submitted, for the diff editor. */
   reviewFile: (id: string, path: string) =>
     call<{ path: string; text: string | null }>(

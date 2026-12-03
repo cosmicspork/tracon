@@ -519,11 +519,14 @@ async fn entry_repo(
     }
     Err(format!(
         "{} has no [[repo]] entry on this node, so there is no image, preparation or checks \
-         to run it with. A session on this repository drafts one with {} and proposes it to \
-         the operator, or the operator adds one to node.toml; until then, test where your \
-         toolchain is",
+         to run it with. Draft one with {} (naming the repository by its forge identity in \
+         `{}`), try it with {} and propose it to the operator with {}, or the operator adds \
+         one to node.toml; until then, test where your toolchain is",
         repo.display(),
-        super::setup::DRAFT
+        super::setup::DRAFT,
+        super::setup::REPOSITORY,
+        super::setup::TRY,
+        super::setup::PROPOSE,
     ))
 }
 

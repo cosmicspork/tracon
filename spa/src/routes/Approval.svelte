@@ -469,8 +469,12 @@
     }
   }
 
+  /** The answers that run the call as edited: allowing it, saving a fetch's
+   * pattern first, or a setup proposal's restart after it is written. */
+  const runsCall = (optionId: string) => optionId === 'allow_once' || optionId === 'allow_channel' || optionId === 'allow_restart'
+
   async function answer(
-    optionId: 'allow_once' | 'allow_session' | 'allow_repo' | 'allow_channel' | 'reject_once' | 'request_changes',
+    optionId: 'allow_once' | 'allow_session' | 'allow_repo' | 'allow_channel' | 'allow_restart' | 'reject_once' | 'request_changes',
     next: string | null = null,
   ) {
     if (!details || !open) return
@@ -485,7 +489,7 @@
       await api.answer(
         id,
         optionId,
-        optionId === 'allow_once' || optionId === 'allow_channel' ? changedArguments(original, edited) : undefined,
+        runsCall(optionId) ? changedArguments(original, edited) : undefined,
         {
           ...(optionId === 'reject_once' ? { reason: text } : optionId === 'request_changes' ? { notes: text } : {}),
           argumentsHash: details.arguments_hash,
@@ -493,7 +497,7 @@
         },
       )
       await store.refetch()
-      if (optionId === 'allow_once' || optionId === 'allow_channel') {
+      if (runsCall(optionId)) {
         // Accepted is not run: the page stays until the call has.
         await load()
         await follow()
@@ -1139,6 +1143,13 @@
     </div>
   {/if}
 
+  {#if open && can.has('allow_restart')}
+    <div class="banner" data-testid="setup-restart-note">
+      {#if original.blocked === true}the session is blocked on it{#if typeof original.blocked_on === 'string'}: {original.blocked_on}{/if}{:else}a session proposed it{/if}
+      <b>· Allow writes the entry and the session keeps its old sandbox; Allow and restart session rebuilds the setup and carries the session on in it, uncommitted files kept</b>
+    </div>
+  {/if}
+
   {#if open}
     <div class="decide">
       {#if can.has('allow_once')}
@@ -1163,6 +1174,15 @@
             >Allow, then next{#if !surface.phone}<kbd class="outline">Shift Enter</kbd>{/if}</button
           >
         {/if}
+      {/if}
+      <!-- A setup proposal its session raised: carry the session on in the new setup. -->
+      {#if can.has('allow_restart')}
+        <button
+          class="btn"
+          disabled={allow.disabled}
+          title="Writes the entry, rebuilds the repository's image and preparation, then carries the session on in the new setup, uncommitted files kept"
+          onclick={() => answer('allow_restart')}>Allow and restart session</button
+        >
       {/if}
       <!-- A host a session asked to reach: how long it stays open. -->
       {#if can.has('allow_session')}

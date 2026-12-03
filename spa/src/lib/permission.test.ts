@@ -59,7 +59,7 @@ test('an egress ask is told apart from a held call', () => {
 
 test('a peer leaves the answers that need the owning node’s passkey to that node', () => {
   const held = (tool: string) => ({ raw_input: JSON.stringify({ tool, arguments: {}, approval_id: 'a1' }) })
-  expect(stepUpOptions(held('repo_setup_propose'))).toEqual(['allow_once'])
+  expect(stepUpOptions(held('repo_setup_propose'))).toEqual(['allow_once', 'allow_restart'])
   expect(stepUpOptions(held('repo_setup_try'))).toEqual(['allow_once'])
   expect(stepUpOptions(held('plugin_install'))).toEqual(['allow_once'])
   expect(stepUpOptions(held('request_egress'))).toEqual(['allow_repo'])
@@ -85,7 +85,7 @@ test('a card is only this node’s own when its owner is known to be this node',
   expect(peerAdminCard(nodes, setup('peer'))).toBe(true)
   expect(peerAdminCard(nodes, setup('self'))).toBe(false)
   // Before the node list has loaded, or for an owner it does not name.
-  expect(withheldOptions([], setup('self'))).toEqual(['allow_once'])
-  expect(withheldOptions(nodes, setup('gone'))).toEqual(['allow_once'])
+  expect(withheldOptions([], setup('self'))).toEqual(['allow_once', 'allow_restart'])
+  expect(withheldOptions(nodes, setup('gone'))).toEqual(['allow_once', 'allow_restart'])
   expect(peerAdminCard(nodes, setup('gone'))).toBe(false)
 })

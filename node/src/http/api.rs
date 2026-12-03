@@ -1498,31 +1498,62 @@ pub async fn list_sessions(
 
 #[derive(Deserialize)]
 pub struct ListReviews {
-    /// Only `decided` is listed; the open ones are on the queue.
+    /// `needs_look`, `open`, `published`, `decided` or `all` (the default
+    /// is `all`). `state=decided` is the older spelling of `view=decided`.
+    view: Option<String>,
     state: Option<String>,
     /// `external`: only reviews from a harness the operator runs.
     source: Option<String>,
     channel: Option<String>,
-    /// The `next` of the page before: `{decided_ms}:{id}`.
+    /// The forge project, `owner/name`.
+    repo: Option<String>,
+    /// Matched against the title, the branch and the change's address.
+    q: Option<String>,
+    /// The `next` of the page before: `{at_ms}:{id}`.
     before: Option<String>,
     limit: Option<usize>,
 }
 
-/// The review history: decided code reviews, newest first, a page at a
-/// time, from this node's own and the ones it mirrors, each once with the
-/// node that holds it. `next` is what `before` takes for the page after, or
-/// null on the last.
+/// How many recent published reviews "needs a look" weighs: it is worked
+/// out from the follow snapshots, so it is not a query the store can page.
+const NEEDS_LOOK_SCAN: usize = 300;
+
+/// The review history: every code review this node holds or mirrors, in one
+/// view, newest first, a page at a time, each once with the node that holds
+/// it. A published row carries `standing`, what the forge says about the
+/// change now. `next` is what `before` takes for the page after, or null on
+/// the last.
 pub async fn list_reviews(
     State(s): State<AppState>,
     Query(q): Query<ListReviews>,
 ) -> ApiResult<Json<serde_json::Value>> {
-    if q.state.as_deref().is_some_and(|state| state != "decided") {
-        return Err(ApiError(
-            StatusCode::BAD_REQUEST,
-            "only decided reviews are listed (state=decided); open ones are on the home screen"
-                .into(),
-        ));
-    }
+    use crate::store::{ReviewListing, ReviewView};
+    let view = match (
+        q.view.as_deref().filter(|v| !v.is_empty()),
+        q.state.as_deref(),
+    ) {
+        (None, None | Some("")) | (Some("all"), _) => Some(ReviewView::All),
+        (None, Some("decided")) | (Some("decided"), _) => Some(ReviewView::Decided),
+        (None, Some(other)) => {
+            return Err(ApiError(
+                StatusCode::BAD_REQUEST,
+                format!(
+                    "{other:?} is not a state to list; use view (needs_look, open, published, all)"
+                ),
+            ))
+        }
+        (Some("open"), _) => Some(ReviewView::Open),
+        (Some("published"), _) => Some(ReviewView::Published),
+        (Some("needs_look"), _) => None,
+        (Some(other), _) => {
+            return Err(ApiError(
+                StatusCode::BAD_REQUEST,
+                format!(
+                    "{other:?} is not a view; needs_look, open, published, decided and all are"
+                ),
+            ))
+        }
+    };
     let external = match q.source.as_deref() {
         None | Some("") | Some("any") => false,
         Some("external") => true,
@@ -1551,22 +1582,92 @@ pub async fn list_reviews(
         }
     };
     let limit = q.limit.unwrap_or(50).clamp(1, 200);
-    let channel = q.channel.as_deref().filter(|c| !c.is_empty());
-    // One more than asked, to know whether there is a page after.
-    let mut rows = s
-        .store()
-        .decided_reviews(channel, external, before, limit + 1)?;
-    let more = rows.len() > limit;
-    rows.truncate(limit);
+    let listing = ReviewListing {
+        view: view.unwrap_or(ReviewView::Published),
+        channel: q.channel.as_deref().filter(|c| !c.is_empty()),
+        external,
+        project: q.repo.as_deref().map(str::trim).filter(|r| !r.is_empty()),
+        search: q.q.as_deref().map(str::trim).filter(|r| !r.is_empty()),
+    };
+    let store = s.store();
+    let standing_of = |id: &str| -> Result<Option<crate::follow::Standing>, ApiError> {
+        Ok(match store.get_review(id)? {
+            Some(review) if review.state == "approved" => crate::follow::standing(store, &review)?,
+            _ => None,
+        })
+    };
+    let mut rows: Vec<(crate::store::DecidedReview, Option<crate::follow::Standing>)> = Vec::new();
+    let more = if view.is_some() {
+        // One more than asked, to know whether there is a page after.
+        let mut page = store.review_history(&listing, before, limit + 1)?;
+        let more = page.len() > limit;
+        page.truncate(limit);
+        for row in page {
+            let standing = standing_of(&row.id)?;
+            rows.push((row, standing));
+        }
+        more
+    } else {
+        let mut seen = 0;
+        let mut cursor = before.map(|(ms, id)| (ms, id.to_string()));
+        let mut more = false;
+        'scan: while seen < NEEDS_LOOK_SCAN {
+            let page = store.review_history(
+                &listing,
+                cursor.as_ref().map(|(ms, id)| (*ms, id.as_str())),
+                100,
+            )?;
+            let last = page.len() < 100;
+            for row in page {
+                seen += 1;
+                cursor = Some((row.at_ms, row.id.clone()));
+                let standing = standing_of(&row.id)?;
+                if standing
+                    .as_ref()
+                    .is_some_and(|st| !st.needs_look.is_empty())
+                {
+                    if rows.len() == limit {
+                        more = true;
+                        break 'scan;
+                    }
+                    rows.push((row, standing));
+                }
+            }
+            if last {
+                break;
+            }
+        }
+        more
+    };
     let next = more
-        .then(|| rows.last().map(|r| format!("{}:{}", r.decided_ms, r.id)))
+        .then(|| rows.last().map(|(r, _)| format!("{}:{}", r.at_ms, r.id)))
         .flatten();
+    let nodes: std::collections::HashMap<String, (bool, Option<i64>)> = store
+        .list_nodes()?
+        .into_iter()
+        .map(|n| {
+            (
+                n.id.clone(),
+                (n.is_self != 0 || n.reachable != 0, n.last_seen_ms),
+            )
+        })
+        .collect();
     let reviews: Vec<serde_json::Value> = rows
         .into_iter()
-        .map(|r| {
+        .map(|(r, standing)| {
             let held_here = r.node_id == s.node_id;
+            let (reachable, last_seen) = if held_here {
+                (true, None)
+            } else {
+                nodes.get(&r.node_id).cloned().unwrap_or((false, None))
+            };
             let mut row = json!(r);
             row["held_here"] = json!(held_here);
+            row["reachable"] = json!(reachable);
+            if !reachable {
+                row["mirrored_ms"] = json!(last_seen);
+            }
+            row["standing"] = json!(standing);
             row
         })
         .collect();
@@ -2227,6 +2328,8 @@ pub async fn get_session(
         "waiting": waiting,
         // Waiting for a new sign-in to its provider (`session::sign_in`).
         "sign_in_wait": s.manager.sign_in_wait(&id),
+        // Its repository's setup being rebuilt, to carry it on in the new one.
+        "setup_rebuild": crate::repo_setup::rebuilding(&id),
         "questions": questions,
         "publications": s.store().session_publications(&id).unwrap_or_default()
             .into_iter()
@@ -3147,6 +3250,15 @@ fn admin_answer_of(
             what: "allowing a repository setup proposal writes node.toml",
             summary: format!("Allow repository setup for {repo}"),
         }),
+        crate::mcp::setup::PROPOSE
+            if option_id == crate::store::approvals::OPTION_ALLOW_RESTART =>
+        {
+            Some(AdminAnswer {
+                what: "allowing a repository setup proposal writes node.toml and rebuilds the \
+                       repository's image",
+                summary: format!("Allow repository setup for {repo} and restart the session"),
+            })
+        }
         crate::mcp::setup::TRY if allow => Some(AdminAnswer {
             what: "allowing a Dockerfile trial builds it with the network, outside the boundary",
             summary: {
@@ -3386,7 +3498,7 @@ pub async fn get_approval(
         "lane": a.lane,
         // Someone already had it open, unless that was this same client.
         "claimed_before_ms": before.claimed_ms,
-        "options": serde_json::from_str::<Value>(crate::store::approvals::card_options(&a.tool))
+        "options": serde_json::from_str::<Value>(crate::store::approvals::options_of(&a))
             .unwrap_or_default(),
         // A plugin's build, what it says the tool does and reaches, and what
         // an approved run is lent: facts about the build, not a live read.
@@ -3586,6 +3698,10 @@ pub async fn get_review(
     let mut detail = review_detail(&s, &r).await?;
     if r.node_id != s.node_id {
         read_from_owner(&s, &r, &mut detail).await;
+    }
+    // Opening it is the look "needs a look" asks for.
+    if let Err(e) = crate::follow::mark_seen(s.store(), &r) {
+        tracing::warn!(review = %id, "marking a review seen: {e}");
     }
     Ok(Json(detail))
 }

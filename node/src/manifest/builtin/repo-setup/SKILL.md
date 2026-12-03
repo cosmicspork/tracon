@@ -22,6 +22,10 @@ already says must pass before a change is reviewed; leaving one out is not a fix
 
 ## How
 
+A session sets up the repository it works in. From a harness the operator runs,
+name the repository by its forge identity in `repository`
+(`github.com/owner/name`) on every call; the node works in its own clone of it.
+
 1. **Draft.** Call `repo_setup_draft`. It reads the default branch (a devcontainer,
    lockfiles, a `just check` recipe, `package.json` scripts, Cargo) and returns a draft,
    where each field came from, notes on what it could not settle, and the entry the node
@@ -54,6 +58,12 @@ already says must pass before a change is reviewed; leaving one out is not a fix
      work. These become the operator's standing notes on this channel once allowed, so
      write them for someone who has never seen the repository, and leave out anything
      the code already says.
+   - `blocked` and `blocked_on`: when your own work cannot go on until the setup changes
+     (a system package or toolchain the sandbox lacks), set `blocked: true` and say what
+     in `blocked_on`, in a line. The operator may then allow it and restart the session
+     in the new setup: a new session carries the work on in this workspace, uncommitted
+     files kept, but not this conversation. Leave a note in the workspace of anything it
+     should know before you propose.
 
 ## What not to do
 

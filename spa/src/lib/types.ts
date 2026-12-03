@@ -215,6 +215,16 @@ export interface ProviderSignIn {
 }
 
 /** What a session waiting for a new sign-in to its provider waits on. */
+/** A session's repository setup being rebuilt at the operator's word, to
+ * carry it on in the new setup (`GET /api/sessions/{id}`). */
+export interface SetupRebuild {
+  session_id: string
+  /** `image`, `prepare` or `restart`. */
+  step: string
+  started_ms: number
+  step_started_ms: number
+}
+
 export interface SignInWait {
   provider: string
   credential: string
@@ -1708,11 +1718,35 @@ export interface ChannelBindings {
 }
 
 /** One decided review in the review history (`GET /api/reviews`). */
-export interface DecidedReview {
+/** What the forge says of a published change now, from the node's follow snapshots. */
+export interface ReviewStanding {
+  /** `open`, `merged` or `closed`. */
+  state: string
+  draft: boolean
+  /** Null when nothing ran. */
+  ci: 'passed' | 'failed' | 'pending' | null
+  /** `base`: the base branch's CI on the merge commit. */
+  ci_on: 'head' | 'base'
+  conflicts: boolean
+  /** Comments and reviews since the operator last opened it. */
+  unread: number
+  /** Follow-ups made, while following up is on. */
+  follow_ups: number
+  looked_ms: number
+  /** Why it needs a look; empty when it does not. */
+  needs_look: ('ci_failed' | 'comments' | 'conflicts' | 'base_ci_failed')[]
+}
+
+/** One row of the review list (`GET /api/reviews`). */
+export interface ReviewHistoryRow {
   id: string
   /** The node that holds it: this one, or the peer it is mirrored from. */
   node_id: string
   held_here: boolean
+  /** False when its node is a peer not heard from: the row is as last mirrored. */
+  reachable?: boolean
+  /** When an unreachable holder was last seen. */
+  mirrored_ms?: number | null
   channel: string
   /** The submitting session; null for a harness the operator runs. */
   session_id: string | null
@@ -1722,15 +1756,23 @@ export interface DecidedReview {
   provider: string
   project: string | null
   branch: string | null
-  state: 'approved' | 'rejected'
+  /** The branch it publishes to. */
+  base: string | null
+  state: 'new' | 'claimed' | 'revising' | 'publishing' | 'approved' | 'rejected'
   /** The published change's address, once there is one. */
   publish_result: string | null
-  decided_ms: number
+  /** Null while it is open. */
+  decided_ms: number | null
+  created_ms: number
+  /** What the list is ordered by: decided, else submitted. */
+  at_ms: number
+  /** Published rows the node has followed; null otherwise. */
+  standing: ReviewStanding | null
 }
 
-/** A page of the review history; `next` is the `before` of the page after, or null on the last. */
-export interface DecidedReviewPage {
-  reviews: DecidedReview[]
+/** A page of the review list; `next` is the `before` of the page after, or null on the last. */
+export interface ReviewHistoryPage {
+  reviews: ReviewHistoryRow[]
   next: string | null
 }
 
