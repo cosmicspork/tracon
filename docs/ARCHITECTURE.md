@@ -618,6 +618,15 @@ calls nest under the `Agent` call, their words stay out of the session's, and th
 asks reach the node exactly as the parent's do. Nothing is allowed because the caller
 is a child.
 
+A session reads other repositories beside its own (`NewSession::also_read`, or its
+`[[repo]]` entry's default). Each is seeded from the node's managed clone, exactly as a
+workspace is, into a volume of its own (`reads-<n>-<session>`), and mounted read-only at
+`/repos/<name>`. The copy has no `origin`, so nothing is fetched or pushed from it; the
+gateway refuses Git traffic to any repository but the session's own, and the review,
+checks, credentials and publication stay tied to that one. The create refuses a
+repository the channel holds no forge credential for. The list and the commit each copy
+was made at are kept in `session_also_read`, which a continuation or fork carries on.
+
 One agent can also direct whole sessions on its channel with four node tools
 (`mcp::sessions`): `session_start`, `session_status`, `session_message` and
 `session_stop`. The node runs no loop of its own for this. The caller is a session or

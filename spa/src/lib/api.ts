@@ -102,6 +102,7 @@ import type {
   SenderMute,
   SessionStarter,
   StartedSessions,
+  AlsoRead,
 } from './types'
 
 import type { HtmlBundleSelection } from './html-bundle'
@@ -466,7 +467,12 @@ export const api = {
       shown_work?: ShownWork[]
       /** What this session's reviews put on the forge. Absent from older nodes. */
       publications?: { review_id: string; url: string }[]
+      /** The repositories it reads beside its own. Absent from older nodes. */
+      also_read?: AlsoRead[]
     }>('GET', `/api/sessions/${id}`),
+  /** What a new session on `repo` reads beside it by default: its `[[repo]]` entry's `also_read`. */
+  alsoReadDefault: (repo: string) =>
+    call<{ also_read: string[] }>('GET', `/api/repos/also-read?repo=${encodeURIComponent(repo)}`),
   /** What this session may do, and what it would still have to ask about.
       Read-only: the node answers it by running its own policy and grants. */
   sessionAuthority: (id: string) =>
@@ -520,6 +526,8 @@ export const api = {
     harness?: string
     /** A coordinator's: what the sessions it starts may spend between them. */
     sessions_budget_tokens?: number
+    /** Other repositories it reads, by forge identity; absent takes its repository's default. */
+    also_read?: string[]
     /** The caller's id for this start: sent again with the same id after
         an `outcome_unknown` 504, the node answers with the session the
         first made rather than starting a second. */

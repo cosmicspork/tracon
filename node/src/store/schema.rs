@@ -2135,6 +2135,20 @@ const MIGRATIONS: &[&str] = &[
         seen                    TEXT NOT NULL DEFAULT '{}'
     );
     "#,
+    // 106: the repositories a session reads beside its own
+    // (`NewSession::also_read`), each mounted read-only at `/repos/<name>`,
+    // with the commit its copy was made at.
+    r#"
+    CREATE TABLE session_also_read (
+        session_id   TEXT NOT NULL,
+        position     INTEGER NOT NULL,
+        repository   TEXT NOT NULL,
+        reference    TEXT,
+        name         TEXT NOT NULL,
+        commit_sha   TEXT,
+        PRIMARY KEY (session_id, position)
+    );
+    "#,
 ];
 
 /// Migrations that SQL alone cannot express, run right after the numbered

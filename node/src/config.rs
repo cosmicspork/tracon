@@ -2296,6 +2296,12 @@ pub struct Repo {
     /// starts empty in each session.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub service_volumes: Vec<String>,
+    /// Other repositories, by forge identity (`github.com/owner/name`), that
+    /// a session on this one reads: each is cloned read-only into
+    /// `/repos/<name>` in its sandbox (`NewSession::also_read`). The default
+    /// for sessions here; one start may name its own list.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub also_read: Vec<String>,
 }
 
 /// The hosts each egress preset stands for. A preset is the registry and the

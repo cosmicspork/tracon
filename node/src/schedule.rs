@@ -641,6 +641,7 @@ async fn start(
         execute_on: spec.execute_on,
         started_by: crate::session::StartedBy::Schedule,
         sessions_budget_tokens: None,
+        also_read: None,
     };
     let session = manager
         .create(new)

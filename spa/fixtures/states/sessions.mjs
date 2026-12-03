@@ -892,6 +892,26 @@ export default [
     }),
   },
   {
+    id: 'sessions-also-read',
+    area: 'sessions',
+    route: `/sessions/${S.transcript.id}`,
+    title: 'A session reading two other repositories beside its own',
+    note: 'The header chip names the read-only copies under /repos, and its tooltip gives each one\'s repository, branch and commit; the authority panel says it reads them without changing them.',
+    since: 'feat/also-read',
+    api: (() => {
+      const reads = [
+        { repository: 'github.com/acme/orbit-proto', reference: null, name: 'orbit-proto', commit_sha: '4d1c9a07e2b85f3361c0aa9d7e214b5c08f3e6a1' },
+        { repository: 'github.com/acme/orbit-docs', reference: 'release/2.4', name: 'orbit-docs', commit_sha: 'b7e02f91c4d36a85e19f0c3b2a7d6e48f15c9a20' },
+      ]
+      const a = authority(S.transcript)
+      return page(S.transcript, {
+        events: opening(S.transcript.id, { prompt: 'Make the gateway match the retry window the proto and the docs describe.' }),
+        detail: { also_read: reads },
+        authority: { ...a, access: { ...a.access, also_read: reads } },
+      })
+    })(),
+  },
+  {
     id: 'sessions-agent-message',
     area: 'sessions',
     route: `/sessions/${S.transcript.id}`,

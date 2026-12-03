@@ -5054,6 +5054,7 @@ async fn start_review_session(
         execute_on: None,
         started_by: crate::session::StartedBy::Operator,
         sessions_budget_tokens: None,
+        also_read: None,
         request_id: None,
         project_id: None,
         model,

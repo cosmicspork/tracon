@@ -1460,6 +1460,8 @@ export interface SessionAuthority {
     node_copy?: string | null
     repo: string
     branch: string
+    /** Read-only beside it. Absent from an older node. */
+    also_read?: AlsoRead[]
     external_broker: boolean
   }
   limits: {
@@ -2998,4 +3000,14 @@ export interface SessionStarter {
   caller: string
   label: string | null
   started_ms: number
+}
+
+/** A repository a session reads beside its own, read-only at `/repos/<name>`. */
+export interface AlsoRead {
+  repository: string
+  /** The branch it is read at; its default branch when null. */
+  reference: string | null
+  name: string
+  /** The commit its copy was made at, once the session started. */
+  commit_sha: string | null
 }

@@ -270,6 +270,7 @@ fn spec(model: &str, harness: Option<&str>) -> NewSession {
         execute_on: None,
         started_by: Default::default(),
         sessions_budget_tokens: None,
+        also_read: None,
         request_id: None,
         project_id: None,
     }

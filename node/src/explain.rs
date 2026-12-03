@@ -202,6 +202,8 @@ pub fn session_authority(
         "node_copy": node_copy,
         "repo": session.repo_path,
         "branch": session.branch,
+        // Read-only beside it, at `/repos/<name>`.
+        "also_read": store.also_read_of(&session.id).unwrap_or_default(),
         "external_broker": cfg.external.enabled,
     });
 

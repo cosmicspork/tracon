@@ -1,6 +1,6 @@
 //! Sessions an agent started with `session_start` (`crate::mcp::sessions`),
-//! kept by the caller that started them, and the senders a session's
-//! operator muted.
+//! kept by the caller that started them, the senders a session's operator
+//! muted, and the repositories a session reads beside its own.
 //!
 //! A caller is `session:<id>` for a session this node runs, or `external`
 //! for the harnesses the operator runs themselves on a channel, which share
@@ -34,6 +34,18 @@ impl StarterRow {
             started_ms: r.get("started_ms")?,
         })
     }
+}
+
+/// A repository a session reads beside its own (`NewSession::also_read`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AlsoReadRow {
+    pub repository: String,
+    /// The ref it is read at; its default branch when `None`.
+    pub reference: Option<String>,
+    /// Where it is in the sandbox: `/repos/<name>`.
+    pub name: String,
+    /// The commit its copy was made at, once the session started.
+    pub commit_sha: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -94,6 +106,51 @@ impl Store {
             conn.prepare("SELECT * FROM session_starter ORDER BY started_ms, session_id")?;
         let rows = stmt
             .query_map([], StarterRow::from_row)?
+            .collect::<std::result::Result<_, _>>()?;
+        Ok(rows)
+    }
+
+    /// Keep the repositories `session_id` reads, in order.
+    pub fn put_also_read(&self, session_id: &str, rows: &[AlsoReadRow]) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "DELETE FROM session_also_read WHERE session_id = ?1",
+            params![session_id],
+        )?;
+        for (position, row) in rows.iter().enumerate() {
+            conn.execute(
+                "INSERT INTO session_also_read
+                 (session_id, position, repository, reference, name, commit_sha)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    session_id,
+                    position as i64,
+                    row.repository,
+                    row.reference,
+                    row.name,
+                    row.commit_sha
+                ],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// The repositories `session_id` reads beside its own, in order.
+    pub fn also_read_of(&self, session_id: &str) -> Result<Vec<AlsoReadRow>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT repository, reference, name, commit_sha FROM session_also_read
+             WHERE session_id = ?1 ORDER BY position",
+        )?;
+        let rows = stmt
+            .query_map(params![session_id], |r| {
+                Ok(AlsoReadRow {
+                    repository: r.get(0)?,
+                    reference: r.get(1)?,
+                    name: r.get(2)?,
+                    commit_sha: r.get(3)?,
+                })
+            })?
             .collect::<std::result::Result<_, _>>()?;
         Ok(rows)
     }
@@ -243,6 +300,23 @@ mod tests {
         );
         store.set_mute("s2", "external", None, false).unwrap();
         assert!(!store.is_muted("s2", "external").unwrap());
+    }
+
+    #[test]
+    fn a_sessions_extra_repositories_are_kept_in_order() {
+        let store = Store::open_in_memory().unwrap();
+        let row = |name: &str| AlsoReadRow {
+            repository: format!("github.com/acme/{name}"),
+            reference: None,
+            name: name.into(),
+            commit_sha: None,
+        };
+        store.put_also_read("s", &[row("b"), row("a")]).unwrap();
+        let mut again = vec![row("b"), row("a")];
+        again[1].commit_sha = Some("abc".into());
+        store.put_also_read("s", &again).unwrap();
+        assert_eq!(store.also_read_of("s").unwrap(), again);
+        assert!(store.also_read_of("t").unwrap().is_empty());
     }
 
     #[test]

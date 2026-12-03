@@ -66,7 +66,7 @@ pub fn staging_path(id: &str) -> PathBuf {
         .join(safe_id(id))
 }
 
-fn safe_id(id: &str) -> String {
+pub fn safe_id(id: &str) -> String {
     id.bytes()
         .map(|b| {
             if b.is_ascii_alphanumeric() {
