@@ -82,9 +82,17 @@ pub fn ceiling(store: &Store, bindings: &Value, channel: &str) -> CeilingInfo {
 /// Today's infrastructure spend against `[spend] infra_usd_per_day`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct InfraSpend {
-    /// Ended sandboxes' cost today plus running ones' so far. Unpriced
-    /// sandboxes add nothing, and are counted in `unpriced`.
+    /// Ended sandboxes' cost today plus running ones' so far, plus today's
+    /// searches (`search_usd`). Unpriced sandboxes add nothing, and are
+    /// counted in `unpriced`.
     pub today_usd: f64,
+    /// Of `today_usd`, what today's searches cost (`web_search`, each at
+    /// the `[search] usd_per_search` it was sent under), and how many were
+    /// sent.
+    #[serde(default)]
+    pub search_usd: f64,
+    #[serde(default)]
+    pub searches: i64,
     pub limit_usd: Option<f64>,
     /// `under`, `near`, `at`, or `none` when no limit is set.
     pub state: String,
@@ -105,25 +113,43 @@ impl InfraSpend {
     }
 }
 
-/// Today's spend on sandboxes, on every channel, against the node's limit.
+/// Today's spend on sandboxes and searches, on every channel, against the
+/// node's limit.
 pub fn infra_spend(store: &Store, cfg: &Config) -> InfraSpend {
+    let node = store.self_node_id().ok().flatten().unwrap_or_default();
+    infra_spend_for(store, cfg, &node)
+}
+
+/// [`infra_spend`], for node `node`'s own searches.
+pub fn infra_spend_for(store: &Store, cfg: &Config, node: &str) -> InfraSpend {
     let since = crate::corpus::promote::chrono_free::day_start_ms();
     infra_spend_since(
         store,
+        node,
         cfg.live().spend.infra_limit(),
         since,
         crate::store::now_ms(),
     )
 }
 
-fn infra_spend_since(store: &Store, limit: Option<f64>, since: i64, now: i64) -> InfraSpend {
+fn infra_spend_since(
+    store: &Store,
+    node: &str,
+    limit: Option<f64>,
+    since: i64,
+    now: i64,
+) -> InfraSpend {
     let rows = store
         .sandboxes_between(since, None, None)
+        .unwrap_or_default();
+    let (searches, search_usd) = store
+        .web_search_spend_since(node, since)
         .unwrap_or_default();
     let today_usd: f64 = rows
         .iter()
         .filter_map(|r| r.cost_between(since, None, now))
-        .sum();
+        .sum::<f64>()
+        + search_usd;
     let state = match limit {
         None => "none",
         Some(l) if today_usd >= l => "at",
@@ -132,6 +158,8 @@ fn infra_spend_since(store: &Store, limit: Option<f64>, since: i64, now: i64) ->
     };
     InfraSpend {
         today_usd,
+        search_usd,
+        searches,
         limit_usd: limit,
         state: state.into(),
         running: rows.iter().filter(|r| r.ended_ms.is_none()).count() as i64,
@@ -867,16 +895,19 @@ mod tests {
         sandbox(&store, "b", "ch", day, None, Some(2.0));
         sandbox(&store, "c", "ch", day, Some(day + H), None);
         let now = day + 2 * H;
-        let s = infra_spend_since(&store, None, day, now);
+        let s = infra_spend_since(&store, "n1", None, day, now);
         assert_eq!(s.today_usd, 5.0);
         assert_eq!(s.state, "none");
         assert_eq!((s.running, s.unpriced), (1, 1));
         assert_eq!(
-            infra_spend_since(&store, Some(10.0), day, now).state,
+            infra_spend_since(&store, "n1", Some(10.0), day, now).state,
             "under"
         );
-        assert_eq!(infra_spend_since(&store, Some(6.0), day, now).state, "near");
-        let at = infra_spend_since(&store, Some(5.0), day, now);
+        assert_eq!(
+            infra_spend_since(&store, "n1", Some(6.0), day, now).state,
+            "near"
+        );
+        let at = infra_spend_since(&store, "n1", Some(5.0), day, now);
         assert!(at.at(), "{at:?}");
         assert!(at.reason().contains("$5.00"), "{}", at.reason());
     }

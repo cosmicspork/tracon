@@ -163,6 +163,13 @@ pub mod event_kind {
     /// allowed it (`decided_by`: `policy`, `grant` or `operator`, with the
     /// `rule` or `approval_id`), or the `error` that stopped it.
     pub const WEB_FETCHED: &str = "web_fetched";
+    /// A web search went to the node's provider for the caller
+    /// (`web_search`), or failed: `provider`, `query`, `recency`, `limit`,
+    /// `status` (`ok` or why it failed), `results` and their `urls`, and
+    /// `usd`, what it was counted as costing toward `[spend]
+    /// infra_usd_per_day` (0 when the provider did not bill it). Never the
+    /// credential.
+    pub const WEB_SEARCHED: &str = "web_searched";
     /// A provider CLI ran on the node for the caller (`provider_cli_run`):
     /// `cli`, `argv` (secret-looking ones redacted), `credential` (its name),
     /// `prefix` (the allowed prefix it began with, if any), `exit`,

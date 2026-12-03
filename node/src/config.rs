@@ -87,6 +87,9 @@ pub struct Config {
     pub placement: crate::provider::requirements::Placement,
     /// What the node may spend on infrastructure: off unless set.
     pub spend: Spend,
+    /// The one search provider `web_search` uses: unset, no search is
+    /// offered.
+    pub search: Search,
     pub metrics: Metrics,
     /// What every sandbox is given: the harness bundle.
     pub sandbox: Sandbox,
@@ -184,18 +187,109 @@ pub struct Metrics {
     pub listen: Option<SocketAddr>,
 }
 
-/// `[spend]`: limits on what the node spends on infrastructure, the
-/// sandboxes an elastic provider (DigitalOcean) runs for it, by the hour.
+/// `[spend]`: limits on what the node spends on infrastructure: the
+/// sandboxes an elastic provider (DigitalOcean) runs for it, by the hour,
+/// and the searches `web_search` sends its provider (`[search]`).
 /// Inference is held by each channel's token ceiling, not here.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Spend {
-    /// US dollars of sandbox time per local day. Once today's (ended
-    /// sandboxes' plus running ones' so far) reaches it, no new session is
-    /// placed on DigitalOcean until the day turns; running ones are not
-    /// stopped. Unset or 0: no limit.
+    /// US dollars of infrastructure per local day: sandbox time and searches.
+    /// Once today's (ended sandboxes' plus running ones' so far, plus the
+    /// day's billed searches) reaches it, no new session is placed on
+    /// DigitalOcean and no search is sent until the day turns; running ones
+    /// are not stopped. Unset or 0: no limit.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub infra_usd_per_day: Option<f64>,
+}
+
+/// `[search]`: the one provider `web_search` searches with
+/// (`crate::mcp::search`). Unset or no `provider`: the tool is not offered.
+/// There is no fallback: a provider that fails fails the call.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Search {
+    /// `kagi` or `duckduckgo`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    /// The broker credential (kind env) holding `TOKEN`: required for
+    /// Kagi, unread for DuckDuckGo. Resolved node-wide: a configured search
+    /// is offered on every channel.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub credential: Option<String>,
+    /// The provider's URL, for a proxy or a stand-in. Unset: its own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub endpoint: Option<String>,
+    /// Results when a call names no `limit`; at most 20. Unset: 10.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_results: Option<u32>,
+    /// One search, end to end. Unset or 0: 30.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timeout_secs: Option<u64>,
+    /// What one billed search costs, counted toward `[spend]
+    /// infra_usd_per_day`. Required for Kagi; 0 for DuckDuckGo.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub usd_per_search: Option<f64>,
+}
+
+impl Search {
+    /// Whether `web_search` is offered: a provider is named.
+    pub fn is_configured(&self) -> bool {
+        self.provider
+            .as_deref()
+            .is_some_and(|p| !p.trim().is_empty())
+    }
+}
+
+/// Refuse a `[search]` that could not search: an unknown provider, Kagi
+/// without its credential or price, a price that is not a finite amount of
+/// zero or more, or an endpoint that is not http(s).
+pub fn validate_search(search: &Search) -> Result<(), String> {
+    if !search.is_configured() {
+        return Ok(());
+    }
+    let provider = search.provider.as_deref().unwrap_or_default().trim();
+    if crate::mcp::search::Provider::parse(provider).is_none() {
+        return Err(format!(
+            "[search] provider {provider:?} is not one tracon searches with; use \"kagi\" or \"duckduckgo\""
+        ));
+    }
+    if let Some(price) = search.usd_per_search {
+        if !price.is_finite() || price < 0.0 {
+            return Err(format!(
+                "[search] usd_per_search must be 0 or more US dollars, not {price}"
+            ));
+        }
+    }
+    if provider == "kagi" {
+        if search
+            .credential
+            .as_deref()
+            .is_none_or(|c| c.trim().is_empty())
+        {
+            return Err(
+                "[search] provider \"kagi\" needs credential: the broker credential holding its TOKEN"
+                    .into(),
+            );
+        }
+        if search.usd_per_search.is_none() {
+            return Err(
+                "[search] provider \"kagi\" needs usd_per_search: what one search costs, \
+                 counted toward [spend] infra_usd_per_day"
+                    .into(),
+            );
+        }
+    }
+    if let Some(endpoint) = search.endpoint.as_deref() {
+        let parsed = url::Url::parse(endpoint.trim())
+            .map_err(|e| format!("[search] endpoint {endpoint:?} is not a URL: {e}"))?;
+        if !matches!(parsed.scheme(), "http" | "https") {
+            return Err(format!(
+                "[search] endpoint {endpoint:?} must be http or https"
+            ));
+        }
+    }
+    Ok(())
 }
 
 impl Spend {
@@ -3798,6 +3892,7 @@ impl Default for Config {
             upstreams: Upstreams::default(),
             placement: Default::default(),
             spend: Spend::default(),
+            search: Search::default(),
             metrics: Metrics::default(),
             sandbox: Sandbox::default(),
             digitalocean: Default::default(),
@@ -4265,6 +4360,7 @@ impl Config {
         validate_doc_kinds(&config.docs.kind)
             .map_err(|error| format!("{}: {error}", path.display()))?;
         validate_metrics(&config).map_err(|error| format!("{}: {error}", path.display()))?;
+        validate_search(&config.search).map_err(|error| format!("{}: {error}", path.display()))?;
         validate_plugin_ui_ports(&config)
             .map_err(|error| format!("{}: {error}", path.display()))?;
         validate_sandbox(&config).map_err(|error| format!("{}: {error}", path.display()))?;

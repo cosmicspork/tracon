@@ -22,7 +22,7 @@
 # refuses a different bundle under the version it already runs, and offers
 # the shipped one only when its version is higher.
 
-version = 32
+version = 33
 
 # --- 1. The harness and Git's internals stay the node's ---------------------
 # The harness's own configuration is the node's to write, not the session's.
@@ -153,6 +153,16 @@ verdict = "allow"
 reason = "Running checks or one command on a copy of a commit, in the repository's image with no network, changes nothing outside that copy, and the operator turned it on."
 kinds = ["tool"]
 matches = ["check_run", "check_run_status", "check_run_cancel"]
+
+# A search sends a query to the one provider the operator configured
+# (`[search]`) and brings back titles, links and snippets. It reads no page:
+# each result is still fetched only under `web_fetch`'s own decision.
+[[rule]]
+id = "web-search"
+verdict = "allow"
+reason = "A search sends a query to the search provider the operator configured and returns titles, links and snippets; it reads no page and changes nothing, and the operator turned it on."
+kinds = ["tool"]
+matches = ["web_search"]
 
 # Writing to the forge or the tracker — a comment, an edited field, a new
 # issue, a pipeline run — is named nowhere here, so every one of them is asked. A comment is
