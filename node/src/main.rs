@@ -437,6 +437,45 @@ enum DataCommand {
 
 #[derive(Subcommand)]
 enum SessionCommand {
+    /// Start a session from a prompt, with no work item: what the Composer
+    /// starts, from a terminal. The node decides as it does for the
+    /// Composer, and its refusal is printed as it words it.
+    Start {
+        /// The first prompt; `-` reads it from stdin.
+        prompt: String,
+        #[arg(long, default_value = "personal")]
+        channel: String,
+        /// The forge repository (`github.com/owner/name` or a remote URL).
+        /// Unset: the current directory's Git remote.
+        #[arg(long, value_name = "REPO")]
+        repo: Option<String>,
+        /// Unset: the node names a new `feat/tracon-…` branch.
+        #[arg(long)]
+        branch: Option<String>,
+        /// The forge branch a new branch starts from instead of the default.
+        #[arg(long)]
+        base: Option<String>,
+        /// `provider/model`. Unset: the channel's binding for the phase.
+        #[arg(long)]
+        model: Option<String>,
+        /// Unset: the node's `[harness] id`.
+        #[arg(long)]
+        harness: Option<String>,
+        /// A plan session needs a work item, so the node refuses one here
+        /// in its own words; use `tracon work start` for that.
+        #[arg(long, value_parser = ["plan", "execute"], default_value = "execute")]
+        phase: String,
+        /// The session's token budget. Unset: the node's default.
+        #[arg(long, value_name = "TOKENS")]
+        budget: Option<i64>,
+        /// A node's name, a unique prefix of its id, or `self`. Unset: the
+        /// node this command talks to.
+        #[arg(long)]
+        node: Option<String>,
+        /// Print the session as the node returned it.
+        #[arg(long)]
+        json: bool,
+    },
     /// Read a portable session package (the file a session export downloads)
     /// without a node, a store, or a harness: a summary, or `--jsonl` for one
     /// tagged JSON record per line.
@@ -2924,6 +2963,34 @@ async fn data_command(cmd: DataCommand) -> Result<()> {
 async fn session_command(cmd: SessionCommand) -> Result<()> {
     use reqwest::Method;
     match cmd {
+        SessionCommand::Start {
+            prompt,
+            channel,
+            repo,
+            branch,
+            base,
+            model,
+            harness,
+            phase,
+            budget,
+            node,
+            json,
+        } => {
+            session_start(SessionStart {
+                prompt,
+                channel,
+                repo,
+                branch,
+                base,
+                model,
+                harness,
+                phase,
+                budget,
+                node,
+                json,
+            })
+            .await
+        }
         SessionCommand::Show { package, jsonl } => {
             let transfer = tracon::transfers::read_package(&package)?;
             let records = tracon::transfers::package_jsonl(&transfer);
@@ -4623,7 +4690,7 @@ async fn work_start(a: WorkStart) -> Result<()> {
         .filter(|r| !r.trim().is_empty())
         .unwrap_or_else(|| uuid::Uuid::now_v7().to_string());
     body["request_id"] = json!(request_id);
-    let row = post_start(&body, &id, &channel, &request_id).await?;
+    let row = post_start(&body, Some(&id), &channel, &request_id).await?;
     if a.json {
         println!("{}", serde_json::to_string_pretty(&row)?);
         return Ok(());
@@ -4669,15 +4736,190 @@ async fn work_start(a: WorkStart) -> Result<()> {
     Ok(())
 }
 
-/// `POST /api/sessions` for `work start`. A node that forwarded the start to
-/// a peer and heard nothing back in time cannot say whether the peer made
-/// the session: then the item's sessions are read for one with this
-/// request id, and the same body, id and all, is sent once more, which the
-/// owner answers with the session the first made if it made one. Still
-/// nothing, and what is printed says how to check and how to retry safely.
+/// What `tracon session start` was given.
+struct SessionStart {
+    prompt: String,
+    channel: String,
+    repo: Option<String>,
+    branch: Option<String>,
+    base: Option<String>,
+    model: Option<String>,
+    harness: Option<String>,
+    phase: String,
+    budget: Option<i64>,
+    node: Option<String>,
+    json: bool,
+}
+
+/// A forge repository as a session start names it: a remote URL in any
+/// spelling becomes `host/owner/name`; anything else goes as given, for the
+/// node to judge.
+fn start_repo(given: &str) -> String {
+    let given = given.trim();
+    if given.contains("://") || given.contains('@') {
+        if let Some(identity) = tracon::corpus::project::canonical_remote(given) {
+            return identity;
+        }
+    }
+    given.trim_end_matches('/').to_string()
+}
+
+/// The forge repository the current directory's Git checkout pushes to: its
+/// `origin`, else its only remote. `None` with the reason, when there is
+/// none a session could start in.
+fn cwd_repo() -> std::result::Result<String, String> {
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .args(args)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+    };
+    let url = match git(&["remote", "get-url", "origin"]) {
+        Some(url) if !url.is_empty() => url,
+        _ => {
+            let remotes = git(&["remote"])
+                .ok_or("the current directory is not a Git checkout")?
+                .lines()
+                .map(str::to_string)
+                .collect::<Vec<_>>();
+            match remotes.as_slice() {
+                [only] => git(&["remote", "get-url", only])
+                    .ok_or_else(|| format!("its remote {only} has no URL"))?,
+                [] => return Err("the current directory's Git checkout has no remote".into()),
+                _ => {
+                    return Err(format!(
+                        "the current directory's Git checkout has no origin and {} other remotes",
+                        remotes.len()
+                    ))
+                }
+            }
+        }
+    };
+    tracon::corpus::project::canonical_remote(&url)
+        .filter(|identity| tracon::forge::ForgeRepo::from_remote(identity).is_some())
+        .ok_or_else(|| format!("its remote {url} is not a GitHub or GitLab repository"))
+}
+
+/// A thin client over `POST /api/sessions` for a session with no work item:
+/// the repository from `--repo` or the current directory's remote, the node
+/// by name, and the prompt from the argument or stdin. Everything else is the
+/// node's to decide, and its refusal is printed as it comes back.
+async fn session_start(a: SessionStart) -> Result<()> {
+    use reqwest::Method;
+    use serde_json::json;
+    let prompt = if a.prompt == "-" {
+        let mut text = String::new();
+        std::io::Read::read_to_string(&mut std::io::stdin(), &mut text)?;
+        text
+    } else {
+        a.prompt
+    };
+    if prompt.trim().is_empty() {
+        anyhow::bail!("the prompt is empty");
+    }
+    let (repo, from_cwd) = match a.repo.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
+        Some(r) => (start_repo(r), false),
+        None => (
+            cwd_repo().map_err(|why| {
+                anyhow::anyhow!("{why}: give the repository to start in with --repo <forge url>")
+            })?,
+            true,
+        ),
+    };
+
+    let nodes = node_call(Method::GET, "/api/nodes", None, None).await?;
+    let nodes = nodes.as_array().cloned().unwrap_or_default();
+    let target = match a.node.as_deref() {
+        Some(text) => {
+            let n = resolve_node(&nodes, text)?;
+            if n["is_self"] != true && n["reachable"] == false {
+                eprintln!(
+                    "warning: node {} is not reachable now; the node forwarding to it will say if it cannot",
+                    node_label(n)
+                );
+            }
+            n["id"].as_str().map(str::to_string)
+        }
+        None => None,
+    };
+
+    let mut body = json!({
+        "channel": a.channel,
+        "repo_path": repo,
+        "phase": a.phase,
+        "initial_prompt": prompt,
+    });
+    let fields = [
+        ("branch", a.branch),
+        ("base", a.base),
+        ("model", a.model),
+        ("harness", a.harness),
+        ("node_id", target),
+    ];
+    for (key, value) in fields {
+        if let Some(value) = value.filter(|v| !v.trim().is_empty()) {
+            body[key] = json!(value);
+        }
+    }
+    if let Some(b) = a.budget {
+        body["budget_tokens"] = json!(b);
+    }
+    let request_id = uuid::Uuid::now_v7().to_string();
+    body["request_id"] = json!(request_id);
+    let row = match post_start(&body, None, &a.channel, &request_id).await {
+        Ok(row) => row,
+        Err(e) if from_cwd && e.downcast_ref::<NodeRefusal>().is_some() => {
+            return Err(e.context(format!(
+                "{repo} is the current directory's remote; give another with --repo <forge url>"
+            )))
+        }
+        Err(e) => return Err(e),
+    };
+    if a.json {
+        println!("{}", serde_json::to_string_pretty(&row)?);
+        return Ok(());
+    }
+    let sid = row["id"].as_str().unwrap_or("?");
+    let name = row["name"]
+        .as_str()
+        .filter(|n| !n.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| tracon::names::session(sid));
+    let on = row["node_id"].as_str().unwrap_or("");
+    let node_name = nodes
+        .iter()
+        .find(|n| n["id"] == on)
+        .map(node_label)
+        .unwrap_or_else(|| tracon::names::node(on, None));
+    println!("started {sid} {name}");
+    println!("  node         {node_name}");
+    println!(
+        "  phase        {}",
+        row["phase"].as_str().unwrap_or(&a.phase)
+    );
+    println!("  branch       {}", row["branch"].as_str().unwrap_or(""));
+    println!("  model        {}", row["model"].as_str().unwrap_or(""));
+    println!(
+        "  harness      {}",
+        row["harness_id"].as_str().unwrap_or("")
+    );
+    println!("  repository   {repo}");
+    println!("  open         {}/sessions/{sid}", node_url()?);
+    Ok(())
+}
+
+/// `POST /api/sessions` for `work start` and `session start`. A node that
+/// forwarded the start to a peer and heard nothing back in time cannot say
+/// whether the peer made the session: then the item's sessions, when there
+/// is an item, are read for one with this request id, and the same body, id
+/// and all, is sent once more, which the owner answers with the session the
+/// first made if it made one. Still nothing, and what is printed says how to
+/// check and how to retry safely.
 async fn post_start(
     body: &serde_json::Value,
-    task: &str,
+    task: Option<&str>,
     channel: &str,
     request_id: &str,
 ) -> Result<serde_json::Value> {
@@ -4695,8 +4937,10 @@ async fn post_start(
             Err(e) => match e.downcast_ref::<NodeRefusal>() {
                 Some(r) if r.kind.as_deref() == Some("outcome_unknown") => {
                     unknown = r.message.clone();
-                    if let Some(row) = session_by_request(task, request_id).await {
-                        return Ok(row);
+                    if let Some(task) = task {
+                        if let Some(row) = session_by_request(task, request_id).await {
+                            return Ok(row);
+                        }
                     }
                     if attempt == 0 {
                         eprintln!(
@@ -4709,6 +4953,12 @@ async fn post_start(
             },
         }
     }
+    let Some(task) = task else {
+        anyhow::bail!(
+            "{unknown}\n\nThe session may still be created. Look for it in Sessions on channel \
+             {channel} before starting it again."
+        )
+    };
     let task_name = tracon::names::task(task);
     anyhow::bail!(
         "{unknown}\n\nThe session may still be created. Check with `tracon work show {task_name} \

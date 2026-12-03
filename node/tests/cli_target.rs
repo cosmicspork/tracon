@@ -827,3 +827,223 @@ async fn work_start_that_stays_unknown_names_the_check_and_the_safe_retry() {
     assert!(stderr.contains("may still be created"), "{stderr}");
     assert!(!stdout.contains("started"), "{stdout}");
 }
+
+/// `tracon session start` with the scratch node, in `cwd`, with `stdin` fed
+/// to it when given.
+async fn session_start(
+    node: &Served,
+    dir: &Path,
+    cwd: &Path,
+    stdin: Option<&str>,
+    args: &[&str],
+) -> (bool, String, String) {
+    use tokio::io::AsyncWriteExt;
+    let mut all = vec!["session", "start"];
+    all.extend_from_slice(args);
+    let mut cmd = tracon(dir, &all);
+    cmd.env("TRACON_URL", &node.url)
+        .current_dir(cwd)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    if stdin.is_some() {
+        cmd.stdin(std::process::Stdio::piped());
+    }
+    let mut child = cmd.spawn().unwrap();
+    if let Some(text) = stdin {
+        let mut pipe = child.stdin.take().unwrap();
+        pipe.write_all(text.as_bytes()).await.unwrap();
+        drop(pipe);
+    }
+    let out = child.wait_with_output().await.unwrap();
+    let (stdout, stderr) = text(&out);
+    (out.status.success(), stdout, stderr)
+}
+
+/// A scratch Git checkout with the remotes given, as `(name, url)`.
+fn checkout(name: &str, remotes: &[(&str, &str)]) -> PathBuf {
+    let dir = state::scratch(&format!("cli-checkout-{name}"));
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .args(args)
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    };
+    git(&["init", "-q"]);
+    for (remote, url) in remotes {
+        git(&["remote", "add", remote, url]);
+    }
+    dir
+}
+
+#[tokio::test]
+async fn session_start_sends_the_prompt_and_every_choice_and_prints_the_session() {
+    let (node, dir) = work_node("session-start-flags").await;
+    node.answer_sessions.store(true, Ordering::SeqCst);
+    let elsewhere = state::scratch("cli-session-start-nowhere");
+
+    let (ok, stdout, stderr) = session_start(
+        &node,
+        &dir,
+        &elsewhere,
+        None,
+        &[
+            "Bump the lockfile",
+            "--repo",
+            "git@github.com:Example/Other.git",
+            "--branch",
+            "feat/bump",
+            "--base",
+            "develop",
+            "--model",
+            "m/a",
+            "--harness",
+            "native",
+            "--budget",
+            "5000",
+            "--node",
+            "bazzite",
+        ],
+    )
+    .await;
+    assert!(ok, "{stderr}");
+    let sent = posted(&node);
+    assert_eq!(sent.len(), 1);
+    let spec = sent[0].as_object().unwrap();
+    assert_eq!(spec["channel"], "personal");
+    assert_eq!(spec["repo_path"], "github.com/Example/Other");
+    assert_eq!(spec["initial_prompt"], "Bump the lockfile");
+    assert_eq!(spec["phase"], "execute");
+    assert_eq!(spec["branch"], "feat/bump");
+    assert_eq!(spec["base"], "develop");
+    assert_eq!(spec["model"], "m/a");
+    assert_eq!(spec["harness"], "native");
+    assert_eq!(spec["budget_tokens"], 5000);
+    assert_eq!(spec["node_id"], PEER_B);
+    assert!(!spec.contains_key("work_item_id"), "{spec:?}");
+    assert!(
+        !spec["request_id"].as_str().unwrap_or("").is_empty(),
+        "every start carries a request id"
+    );
+    let name = tracon::names::session("0190aaaa-0000-7000-8000-00000000c0de");
+    assert!(
+        stdout.contains(&format!(
+            "started 0190aaaa-0000-7000-8000-00000000c0de {name}"
+        )),
+        "the id and the name: {stdout}"
+    );
+    assert!(stdout.contains("node         bazzite\n"), "{stdout}");
+
+    // `--json` prints the session as the node returned it.
+    let (ok, stdout, stderr) = session_start(
+        &node,
+        &dir,
+        &elsewhere,
+        None,
+        &["again", "--repo", "github.com/example/widgets", "--json"],
+    )
+    .await;
+    assert!(ok, "{stderr}");
+    let row: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(row["id"], "0190aaaa-0000-7000-8000-00000000c0de");
+    assert_eq!(row["repo_path"], "github.com/example/widgets");
+}
+
+#[tokio::test]
+async fn session_start_reads_the_prompt_from_stdin_and_the_repository_from_the_checkout() {
+    let (node, dir) = work_node("session-start-cwd").await;
+    node.answer_sessions.store(true, Ordering::SeqCst);
+    let here = checkout(
+        "origin",
+        &[
+            ("upstream", "https://gitlab.com/other/thing.git"),
+            ("origin", "https://github.com/example/widgets.git"),
+        ],
+    );
+
+    let (ok, _, stderr) =
+        session_start(&node, &dir, &here, Some("Fix the flaky test\n"), &["-"]).await;
+    assert!(ok, "{stderr}");
+    let spec = &posted(&node)[0];
+    assert_eq!(spec["repo_path"], "github.com/example/widgets");
+    assert_eq!(spec["initial_prompt"], "Fix the flaky test\n");
+
+    // No origin: the only remote.
+    let only = checkout("only", &[("forge", "git@gitlab.com:group/sub/proj.git")]);
+    let (ok, _, stderr) = session_start(&node, &dir, &only, None, &["go"]).await;
+    assert!(ok, "{stderr}");
+    assert_eq!(posted(&node)[1]["repo_path"], "gitlab.com/group/sub/proj");
+}
+
+#[tokio::test]
+async fn session_start_with_no_forge_remote_here_names_the_repo_flag() {
+    let (node, dir) = work_node("session-start-no-remote").await;
+    node.answer_sessions.store(true, Ordering::SeqCst);
+    let cases = [
+        (
+            state::scratch("cli-session-start-plain"),
+            "not a Git checkout",
+        ),
+        (checkout("none", &[]), "has no remote"),
+        (
+            checkout(
+                "two",
+                &[
+                    ("a", "https://github.com/o/a"),
+                    ("b", "https://github.com/o/b"),
+                ],
+            ),
+            "no origin and 2 other remotes",
+        ),
+        (
+            checkout("elsewhere", &[("origin", "https://example.com/o/r.git")]),
+            "is not a GitHub or GitLab repository",
+        ),
+    ];
+    for (cwd, says) in cases {
+        let (ok, stdout, stderr) = session_start(&node, &dir, &cwd, None, &["go"]).await;
+        assert!(!ok, "{stdout}");
+        assert!(stderr.contains(says), "{says}: {stderr}");
+        assert!(stderr.contains("--repo"), "{stderr}");
+    }
+    assert!(posted(&node).is_empty(), "nothing was posted");
+
+    let (ok, _, stderr) = session_start(
+        &node,
+        &dir,
+        &checkout("empty", &[("origin", "https://github.com/o/r")]),
+        Some("  \n"),
+        &["-"],
+    )
+    .await;
+    assert!(!ok);
+    assert!(stderr.contains("the prompt is empty"), "{stderr}");
+}
+
+#[tokio::test]
+async fn session_start_prints_the_nodes_refusal_and_fails() {
+    let (node, dir) = work_node("session-start-refused").await;
+    let elsewhere = state::scratch("cli-session-start-refused-cwd");
+
+    // A plan session needs a work item; the node says so.
+    let (ok, stdout, stderr) = session_start(
+        &node,
+        &dir,
+        &elsewhere,
+        None,
+        &[
+            "plan it",
+            "--repo",
+            "github.com/example/widgets",
+            "--phase",
+            "plan",
+        ],
+    )
+    .await;
+    assert!(!ok, "{stdout}");
+    assert_eq!(posted(&node).len(), 1);
+    let refusal = tracon::session::SessionError::WorkItemRequired.to_string();
+    assert!(stderr.contains(&refusal), "{stderr}");
+    assert!(!stdout.contains("started"), "{stdout}");
+}
