@@ -142,8 +142,13 @@ there afterwards is a newer record that every node of the channel applies, order
 when it was signed rather than by when it arrived. A node that does not hold the key
 refuses a change to them; make it on one that does. The bindings each node keeps for
 itself, `notify`, `external_stopped` and `external_paused`, stay that node's, and a
-key handoff no longer carries bindings for a channel with a record. The data export
-carries the records (`setting_record`).
+key handoff no longer carries bindings for a channel with a record. The channel's
+launch manifest (each skill, instruction and agent) and its grants that hold for the
+whole channel, the fetch allow list among them, are records the same way: signed where
+the key is, applied on every node of the channel, and refused as a change on a node
+without the key. An address allowed from an approval card there is saved for that
+session alone. A grant for one session is always its node's. The data export carries
+the records (`setting_record`).
 
 **Moving or forking a session.** A session screen's **Move or fork** panel sends work
 to another node of the channel, or forks it here.

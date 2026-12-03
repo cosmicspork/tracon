@@ -62,6 +62,21 @@ impl Store {
         Ok(())
     }
 
+    /// Store a grant as a channel's signed record gives it
+    /// (`crate::channel_settings`), its revocation included.
+    pub fn authority_grant_put(&self, row: &AuthorityGrantRow) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO authority_grant (id, action, verdict, target, channel, session_id, revision, expires_ms, revoked_ms, reason, created_ms)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)
+             ON CONFLICT(id) DO UPDATE SET action=?2, verdict=?3, target=?4, channel=?5,
+                 session_id=?6, revision=?7, expires_ms=?8, revoked_ms=?9, reason=?10, created_ms=?11",
+            rusqlite::params![row.id, row.action, row.verdict, row.target, row.channel, row.session_id,
+                row.revision, row.expires_ms, row.revoked_ms, row.reason, row.created_ms],
+        )?;
+        Ok(())
+    }
+
     pub fn authority_grant_revoke(&self, id: &str) -> Result<bool> {
         let conn = self.conn.lock().unwrap();
         Ok(conn.execute(

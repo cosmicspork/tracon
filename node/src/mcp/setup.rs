@@ -616,6 +616,8 @@ pub fn write(access: &SessionAccess, ctx: &CallContext, args: &Value) -> Result<
             None => ctx.channel.clone(),
         };
         let name = run_notes_name(&repo);
+        let cfg = access.manager.cfg().clone();
+        crate::channel_settings::writer(&cfg, &access.store, &channel)?;
         access
             .store
             .manifest_put_text(
@@ -625,6 +627,15 @@ pub fn write(access: &SessionAccess, ctx: &CallContext, args: &Value) -> Result<
                 notes,
             )
             .map_err(|e| e.to_string())?;
+        if let Err(error) = crate::channel_settings::publish_manifest(
+            &cfg,
+            &access.store,
+            &channel,
+            crate::store::manifest::KIND_INSTRUCTION,
+            &name,
+        ) {
+            tracing::warn!(%error, "operator notes kept here were not signed for the channel");
+        }
         out["run_notes"] = json!({
             "channel": channel,
             "name": name,
