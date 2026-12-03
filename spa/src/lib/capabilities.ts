@@ -68,7 +68,7 @@ export function roomLine(room: Record<string, unknown> | null | undefined): Else
   const text = roomWords(room)
   if (!text || !room) return null
   if (typeof room.unread === 'string') {
-    return { label: 'room', tone: 'off', text: 'not read', detail: `${room.unread}; placement counts sessions only ([placement] local_limit)` }
+    return { label: 'room', tone: 'off', text: 'not read', detail: `${room.unread}; placement counts sessions only (the runtime's max_sessions)` }
   }
   return {
     label: 'room',

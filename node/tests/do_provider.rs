@@ -434,7 +434,7 @@ async fn a_session_runs_on_digitalocean_minus_digitalocean() {
         image: IMAGE.into(),
         listen: node.to_string(),
         node_addr: node.to_string(),
-        limit: 2,
+        max_sessions: 2,
         ..Settings::default()
     };
     let client: ClientSource = {

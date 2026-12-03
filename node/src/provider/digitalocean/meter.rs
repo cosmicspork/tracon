@@ -148,6 +148,48 @@ pub fn choose(sizes: &[Size], configured: &str, floor_mb: Option<u64>) -> Result
     }
 }
 
+/// [`choose`], then, when the size has fewer vCPUs than `vcpus`
+/// (`[digitalocean] cpu`), the cheapest with at least as many and at least
+/// the memory already chosen. A CPU floor cannot be checked against a
+/// catalog not read.
+pub fn choose_for(
+    sizes: &[Size],
+    configured: &str,
+    floor_mb: Option<u64>,
+    vcpus: Option<u32>,
+) -> Result<Chosen, String> {
+    let chosen = choose(sizes, configured, floor_mb)?;
+    let Some(vcpus) = vcpus else {
+        return Ok(chosen);
+    };
+    if sizes.is_empty() {
+        return Err(format!(
+            "DigitalOcean's size catalog could not be read, so `[digitalocean] cpu` of {vcpus} \
+             could not be checked against it"
+        ));
+    }
+    let base = sizes.iter().find(|s| s.slug == chosen.slug);
+    if base.is_some_and(|b| b.vcpus >= vcpus) {
+        return Ok(chosen);
+    }
+    let mb = base.map_or(floor_mb.unwrap_or(0), |b| b.memory_mb);
+    sizes
+        .iter()
+        .filter(|s| s.memory_mb >= mb && s.vcpus >= vcpus)
+        .min_by(|a, b| {
+            a.price_per_hour_usd
+                .total_cmp(&b.price_per_hour_usd)
+                .then_with(|| a.slug.cmp(&b.slug))
+        })
+        .map(Chosen::of)
+        .ok_or_else(|| {
+            format!(
+                "no DigitalOcean size has {vcpus} vCPUs and {}",
+                spell_mb(mb)
+            )
+        })
+}
+
 impl Meter {
     /// Note into `store` from now on; before it is set nothing is noted.
     pub fn set_store(&self, store: Arc<Store>) {
@@ -194,12 +236,12 @@ impl Meter {
         client: &Client,
         configured: &str,
         floor_mb: Option<u64>,
+        vcpus: Option<u32>,
     ) -> Result<Chosen, String> {
         match self.catalog(client).await {
-            Ok(sizes) => choose(&sizes, configured, floor_mb),
-            Err(unread) => {
-                choose(&[], configured, floor_mb).map_err(|why| format!("{why} ({unread})"))
-            }
+            Ok(sizes) => choose_for(&sizes, configured, floor_mb, vcpus),
+            Err(unread) => choose_for(&[], configured, floor_mb, vcpus)
+                .map_err(|why| format!("{why} ({unread})")),
         }
     }
 
@@ -410,5 +452,45 @@ mod tests {
             .map(|r| r.sandbox_id)
             .collect();
         assert_eq!(running, ["a", "new"]);
+    }
+
+    /// `[digitalocean] cpu` raises the size to one with as many vCPUs and
+    /// no less memory (#1282).
+    #[test]
+    fn a_cpu_floor_raises_the_size() {
+        let sizes = vec![
+            Size {
+                slug: "s-2-2".into(),
+                vcpus: 2,
+                memory_mb: 2048,
+                price_per_hour_usd: 0.02,
+                ..Default::default()
+            },
+            Size {
+                slug: "s-4-4".into(),
+                vcpus: 4,
+                memory_mb: 4096,
+                price_per_hour_usd: 0.05,
+                ..Default::default()
+            },
+            Size {
+                slug: "s-4-2".into(),
+                vcpus: 4,
+                memory_mb: 2048,
+                price_per_hour_usd: 0.04,
+                ..Default::default()
+            },
+        ];
+        assert_eq!(choose_for(&sizes, "", None, None).unwrap().slug, "s-2-2");
+        assert_eq!(choose_for(&sizes, "", None, Some(2)).unwrap().slug, "s-2-2");
+        assert_eq!(choose_for(&sizes, "", None, Some(3)).unwrap().slug, "s-4-2");
+        assert_eq!(
+            choose_for(&sizes, "", Some(4096), Some(4)).unwrap().slug,
+            "s-4-4"
+        );
+        assert!(choose_for(&sizes, "", None, Some(8))
+            .unwrap_err()
+            .contains("8 vCPUs"));
+        assert!(choose_for(&[], "s-2-2", None, Some(2)).is_err());
     }
 }

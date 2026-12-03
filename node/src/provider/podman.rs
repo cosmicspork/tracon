@@ -168,6 +168,9 @@ pub struct PodmanOptions {
     /// Catalogue service bundles mounted read-only into every sandbox, with
     /// where.
     pub service_bundles: Vec<(PathBuf, String)>,
+    /// What a sandbox gets when its spec says nothing: `[runtime.podman]
+    /// memory` and `cpu`.
+    pub resources: Resources,
 }
 
 pub struct PodmanProvider {
@@ -210,6 +213,7 @@ impl PodmanProvider {
                 .collect(),
             snapshot_repo: crate::sandbox_images::snapshot_repo(),
             service_bundles: service_bundles(cfg),
+            resources: cfg.podman_resources(),
         })
     }
 
@@ -251,8 +255,14 @@ impl PodmanProvider {
             socket_dir: self.socket_dir(name),
             pin: spec.bootstrap.cert_pin.clone(),
             entry,
-            cpu_millis: spec.resources.cpu_millis,
-            memory_bytes: spec.resources.memory_bytes,
+            cpu_millis: spec
+                .resources
+                .cpu_millis
+                .or(self.options.resources.cpu_millis),
+            memory_bytes: spec
+                .resources
+                .memory_bytes
+                .or(self.options.resources.memory_bytes),
             connect_timeout_ms: self.options.connect_timeout.as_millis() as u64,
             log_file: (!create_only).then(|| self.log_file(name)),
             user: self.options.user.clone(),
@@ -1147,6 +1157,7 @@ mod tests {
                     dir.path().join("browser"),
                     "/opt/tracon-services/browser".into(),
                 )],
+                resources: Resources::default(),
             },
             Box::new(fake.clone()),
         );
@@ -1679,6 +1690,7 @@ mod snapshot_tests {
                 env: vec![("DISABLE_TELEMETRY".into(), "1".into())],
                 snapshot_repo: "localhost/spike-snapshot".into(),
                 service_bundles: Vec::new(),
+                resources: Resources::default(),
             },
             Box::new(fake.clone()),
         )

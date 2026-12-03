@@ -213,12 +213,14 @@ fn write_atomic(path: &Path, bytes: &[u8], mode_of: Option<&Path>) -> std::io::R
     written
 }
 
-/// `text` as a start reads it: the retired harness migrated.
+/// `text` as a start reads it: the retired harness and the old limit
+/// spellings migrated.
 fn migrated(text: &str) -> String {
-    match crate::legacy::migrate_config(text) {
+    let text = match crate::legacy::migrate_config(text) {
         Some(migration) => migration.text,
         None => text.to_string(),
-    }
+    };
+    super::limits::migrate(&text).map_or(text, |(migrated, _)| migrated)
 }
 
 /// Why `current` is to blame for failing to start, against `good`; `None`

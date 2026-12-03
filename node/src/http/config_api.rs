@@ -227,6 +227,20 @@ pub(crate) fn view(s: &AppState) -> Result<Value, Refused> {
     v["effective"] = serde_json::to_value(&effective).unwrap_or_default();
     v["toml"] = json!(rendered);
     v["redacted"] = json!(REDACTED);
+    // A migration the node made at start, by the original it kept.
+    v["migrations"] = json!([crate::config::limits::MIGRATION]
+        .into_iter()
+        .filter_map(|name| {
+            let backup = crate::legacy::config_backup_path(&path, name);
+            backup.exists().then(|| {
+                json!({
+                    "name": name,
+                    "summary": crate::config::limits::MIGRATION_SUMMARY,
+                    "backup": backup.display().to_string(),
+                })
+            })
+        })
+        .collect::<Vec<_>>());
     v["keys"] = KEYS.iter().map(spec_json).collect();
     Ok(v)
 }

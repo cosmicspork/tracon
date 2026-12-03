@@ -846,7 +846,7 @@ pub struct Manager {
     continuing: Arc<Mutex<()>>,
     /// Creates in flight by their request id; see [`RequestLocks`].
     requests: Arc<RequestLocks>,
-    /// What counts against `[placement] local_limit`: the live sessions
+    /// What counts against the runtime's `max_sessions` (`Config::local_max_sessions`): the live sessions
     /// not placed on DigitalOcean, and the ones placed here still starting.
     slots: Arc<placing::Slots>,
     /// Sessions waiting for a new sign-in to their provider.
@@ -3043,7 +3043,12 @@ impl Manager {
         use crate::provider::{Placement, ProviderKind, Room};
         let resolved = placing::resolve(&self.cfg, channel, origin);
         let runtime = do_runtime::global().filter(|_| do_runtime::enabled(&self.cfg));
-        if unschedulable.is_none() && !placing::in_play(runtime.is_some(), &resolved) {
+        // A limit of the node's own is held by placement: one more session
+        // is full, and is refused or overflows as placement decides.
+        let local_limit = self.cfg.live().local_max_sessions();
+        if unschedulable.is_none()
+            && !placing::in_play(runtime.is_some() || local_limit.is_some(), &resolved)
+        {
             self.slots.local(id);
             return Ok(placing::Placed::Local);
         }
@@ -3055,7 +3060,7 @@ impl Manager {
                 kind,
                 placing::node_health(node.as_ref()),
                 self.running_locally(id).await,
-                self.cfg.live().placement.local_limit,
+                local_limit,
             );
             local.room = match unschedulable {
                 Some(said) => Some(Room::unschedulable(said)),

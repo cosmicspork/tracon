@@ -118,7 +118,7 @@ and an emptyDir at `/tmp` that `TMPDIR` names.
   none. The runtime is **full** when a session's pod and one check's pod
   (`[runtime.kubernetes.resources.session]` plus `[...resources.command]`, as
   configured) do not fit together: that reserve keeps room for the session's checks.
-  `[placement] local_limit` stays an extra cap, and whichever is reached first makes it
+  `[runtime.kubernetes] max_sessions` stays an extra cap, and whichever is reached first makes it
   full, so `overflow` moves the session to DigitalOcean with no count to tune. The read
   is kept for 3 seconds, so a burst of starts reads it once; two sessions that start
   together can both fit on paper, which the grace below catches. The placement event's

@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod edit;
 pub mod last_good;
+pub mod limits;
 pub mod live;
 pub mod path_guard;
 pub mod upstreams;
@@ -163,20 +164,6 @@ impl Sandbox {
 /// Refuse a sandbox setting that cannot work rather than run sessions in
 /// sandboxes that are not there.
 pub fn validate_sandbox(config: &Config) -> Result<(), String> {
-    let memory = &config.runtime.apple.memory;
-    let digits = memory.trim_end_matches(['K', 'M', 'G', 'T']);
-    if !memory.is_empty()
-        && (digits.is_empty()
-            || !digits.bytes().all(|b| b.is_ascii_digit())
-            || memory.len() - digits.len() > 1)
-    {
-        return Err(format!(
-            "runtime.apple.memory: {memory:?} is not a size such as 4G or 2048M"
-        ));
-    }
-    if config.runtime.apple.cpus == Some(0) || config.runtime.apple.limit == Some(0) {
-        return Err("runtime.apple.cpus and runtime.apple.limit must be at least 1".into());
-    }
     if let Some(url) = config.sandbox.release_url.as_deref() {
         let parsed =
             url::Url::parse(url.trim()).map_err(|error| format!("sandbox.release_url: {error}"))?;
@@ -1766,6 +1753,20 @@ pub struct PodmanRuntime {
     /// Start `tracon-sandbox` under Podman's `--init` rather than as the
     /// container's PID 1.
     pub sandbox_init: bool,
+    /// What each sandbox gets: memory (`"4G"`, `limits::parse_size`) and
+    /// CPUs (`--memory`, `--cpus`); empty or unset for Podman's own.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub memory: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cpu: Option<f64>,
+    /// Refused when set: Podman cannot hold a container to a disk size on
+    /// every storage driver (`limits::validate`).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub disk: String,
+    /// The most sessions at once here; one more is full. Unset: no limit
+    /// of its own (`[placement] local_limit`, read for one release).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_sessions: Option<u32>,
 }
 
 #[cfg(test)]
@@ -2048,11 +2049,15 @@ pub struct AppleRuntime {
     /// installer puts it.
     pub container: String,
     /// Most sandboxes at once; none for no limit of the provider's own.
-    pub limit: Option<u32>,
-    /// CPUs and memory (`4G`, `2048M`) each sandbox's VM gets; empty for
-    /// `container`'s defaults.
-    pub cpus: Option<u32>,
+    pub max_sessions: Option<u32>,
+    /// CPUs (whole) and memory (`"4G"`, `limits::parse_size`) each
+    /// sandbox's VM gets; unset or empty for `container`'s defaults. `cpus`
+    /// before #1282 (`limits::migrate`).
+    pub cpu: Option<f64>,
     pub memory: String,
+    /// Refused when set: a VM's disk is the image's.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub disk: String,
     /// How long one `container build` of a repository's image may take.
     pub build_timeout_secs: u64,
 }
@@ -2061,9 +2066,10 @@ impl Default for AppleRuntime {
     fn default() -> Self {
         Self {
             container: String::new(),
-            limit: None,
-            cpus: None,
+            max_sessions: None,
+            cpu: None,
             memory: String::new(),
+            disk: String::new(),
             build_timeout_secs: 30 * 60,
         }
     }
@@ -2503,6 +2509,20 @@ pub struct Kubernetes {
     /// gateway, the model gateway and the proxies all travel over that one
     /// connection. The `tracon-sandbox` NetworkPolicy allows nothing else.
     pub sandbox_port: u16,
+    /// What a session's pod gets: its memory limit and CPU request, over
+    /// `resources.session`'s `memory_limit` and `cpu_request`, and its
+    /// ephemeral-storage limit (`disk`). Sizes as `limits::parse_size`
+    /// reads them.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub memory: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cpu: Option<f64>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub disk: String,
+    /// The most sessions at once on this node's own runtime; one more is
+    /// full. `[placement] local_limit`, read for one release.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_sessions: Option<u32>,
 }
 
 /// The port a pod-hosted node takes its sandboxes' connections on by
@@ -2674,6 +2694,10 @@ pub struct KubeResources {
     pub session: PodResources,
     pub command: PodResources,
     pub probe: PodResources,
+    /// A session pod's ephemeral-storage limit, from `[runtime.kubernetes]
+    /// disk` as a quantity (`limits::apply`).
+    #[serde(skip)]
+    pub session_disk: Option<String>,
 }
 
 /// One kind of sandbox pod's requests and limits, as Kubernetes quantities
@@ -2702,6 +2726,9 @@ pub struct PodSizing {
     pub memory_request: String,
     pub memory_limit: String,
     pub cpu_limit: Option<String>,
+    /// The ephemeral-storage limit, a session's only (`[runtime.kubernetes]
+    /// disk`).
+    pub disk_limit: Option<String>,
 }
 
 impl PodResources {
@@ -2711,6 +2738,7 @@ impl PodResources {
             memory_request: self.memory_request.clone().unwrap_or(base.memory_request),
             memory_limit: self.memory_limit.clone().unwrap_or(base.memory_limit),
             cpu_limit: self.cpu_limit.clone().or(base.cpu_limit),
+            disk_limit: base.disk_limit,
         }
     }
 }
@@ -2725,6 +2753,7 @@ impl KubeResources {
             memory_request: "1Gi".into(),
             memory_limit: "4Gi".into(),
             cpu_limit: None,
+            disk_limit: self.session_disk.clone(),
         })
     }
 
@@ -2737,6 +2766,7 @@ impl KubeResources {
             memory_request: "2Gi".into(),
             memory_limit: "4Gi".into(),
             cpu_limit: None,
+            disk_limit: None,
         })
     }
 
@@ -2750,6 +2780,7 @@ impl KubeResources {
             memory_request: "128Mi".into(),
             memory_limit: "512Mi".into(),
             cpu_limit: None,
+            disk_limit: None,
         })
     }
 }
@@ -2902,6 +2933,10 @@ impl Default for Kubernetes {
             shm_size: "1Gi".into(),
             internal_cidrs: Vec::new(),
             sandbox_port: KUBE_SANDBOX_PORT,
+            memory: String::new(),
+            cpu: None,
+            disk: String::new(),
+            max_sessions: None,
         }
     }
 }
@@ -4081,6 +4116,7 @@ impl Config {
                     }
                     None => text,
                 };
+                let text = limits::migrate_file(path, text);
                 Self::from_toml_with(&text, path, HostRules::here())
             }
             // No file is a node on its defaults; one that is there and
@@ -4232,6 +4268,7 @@ impl Config {
         validate_plugin_ui_ports(&config)
             .map_err(|error| format!("{}: {error}", path.display()))?;
         validate_sandbox(&config).map_err(|error| format!("{}: {error}", path.display()))?;
+        limits::apply(&mut config).map_err(|error| format!("{}: {error}", path.display()))?;
         validate_priorities(&config.work.priority)
             .map_err(|error| format!("{}: {error}", path.display()))?;
         upstreams::validate_upstreams(&config.upstreams)
