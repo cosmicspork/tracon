@@ -197,7 +197,14 @@ editor; set it in Settings or with `tracon repo set` instead.
 From then on an edit of that repository, in **Settings → Repositories**, with `tracon
 repo set` or `tracon repo rm`, or from an approved setup proposal, is signed as a new
 record and sent to the channel. On a node that does not hold the operator key such an
-edit is refused; make it on one that does. Settings and `tracon repo ls` name the
+edit is not signed there: it is sent to the nodes that hold the key, again every hour
+until a record settles it, and waits in their **Settings → Repositories** under
+**Waiting for you**. The operator confirms it, which signs it as the channel's record, or
+declines it, which signs nothing; a newer change from that node waits again. Until then
+the node that made it keeps running the channel's current setup, and its Settings shows
+the change as sent for confirmation. A new repository entry for a forge identity made
+there is sent the same way, for the channel its sessions use. Outside a mesh, such an
+edit is refused. Settings and `tracon repo ls` name the
 channel that owns each such entry, and the data export carries the records
 (`repo_record`).
 

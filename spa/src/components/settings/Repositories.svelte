@@ -139,7 +139,9 @@
       if (outcome.kind === 'saved') {
         await load(true)
         void store.refreshRestart()
-        note = 'Saved to node.toml. It applies to the next session and the next check; no restart.'
+        note = loaded?.forwarded?.length
+          ? 'Saved. A change to a channel’s setup was sent to a node that holds the operator key, and applies once its operator confirms it.'
+          : 'Saved to node.toml. It applies to the next session and the next check; no restart.'
       } else if (outcome.kind === 'conflict') {
         await reread()
       } else if (outcome.kind === 'refused') {
@@ -213,6 +215,27 @@
     parts.push(entry.checks?.length ? `checks: ${entry.checks.join(', ')}` : 'no checks')
     if (entry.egress?.length) parts.push(`egress ${entry.egress.join(', ')}`)
     return parts.join(' · ')
+  }
+
+  async function decline(repo: string, from: string) {
+    if (busy) return
+    busy = `decline:${repo}`
+    note = ''
+    try {
+      await api.declineRepoWaiting({ repo, from })
+      note = `The change ${nodeName(from)} made to ${repo} is declined.`
+      await load(false)
+    } catch (cause) {
+      error = cause instanceof Error ? cause.message : String(cause)
+    } finally {
+      busy = ''
+    }
+  }
+
+  // This node's own change to a channel's setup, still waiting for the
+  // operator on a node that holds the key.
+  function forwardedOf(path: string) {
+    return loaded?.forwarded?.find((item) => item.repo === path) ?? null
   }
 
   async function keep(repo: string, from: string | null, fallback: string | null | undefined) {
@@ -320,7 +343,7 @@
 
   {#if loaded?.waiting?.length}
     <div class="waiting">
-      <p><strong>Waiting for you</strong>: repository setups a channel will own.
+      <p><strong>Waiting for you</strong>: repository setups a channel will own, and changes to them.
         {#if loaded.holds_operator_key === false}Choose on a node that holds the operator key.{/if}</p>
       {#each loaded.waiting as item (item.repo)}
         {@const fallback = item.record?.channel ?? item.proposals.find((p) => p.channel)?.channel}
@@ -334,11 +357,19 @@
               {/if}
             </div>
           {/if}
-          {#each item.proposals as proposal (proposal.node)}
+          {#each item.proposals as proposal (`${proposal.edit ? 'edit' : 'entry'}:${proposal.node}`)}
             <div class="option">
-              <span>From {nodeName(proposal.node)}: {setupLine(proposal.entry)}</span>
-              {#if loaded.holds_operator_key}
-                <button class="btn" type="button" disabled={busy !== ''} onclick={() => void keep(item.repo, proposal.node, fallback)}>Keep</button>
+              {#if proposal.edit}
+                <span>Changed on {nodeName(proposal.node)}: {proposal.removed ? 'removed' : setupLine(proposal.entry)}</span>
+                {#if loaded.holds_operator_key}
+                  <button class="btn" type="button" disabled={busy !== ''} onclick={() => void keep(item.repo, proposal.node, fallback)}>Confirm</button>
+                  <button class="btn" type="button" disabled={busy !== ''} onclick={() => void decline(item.repo, proposal.node)}>Decline</button>
+                {/if}
+              {:else}
+                <span>From {nodeName(proposal.node)}: {setupLine(proposal.entry)}</span>
+                {#if loaded.holds_operator_key}
+                  <button class="btn" type="button" disabled={busy !== ''} onclick={() => void keep(item.repo, proposal.node, fallback)}>Keep</button>
+                {/if}
               {/if}
             </div>
           {/each}
@@ -348,6 +379,17 @@
               <input bind:value={keepChannel[item.repo]} placeholder={fallback ?? 'personal'} spellcheck="false" />
             </label>
           {/if}
+        </div>
+      {/each}
+    </div>
+  {/if}
+
+  {#if loaded?.forwarded?.some((item) => !forms.some((form) => form.path === item.repo))}
+    <div class="waiting">
+      <p><strong>Sent for confirmation</strong>: setups changed here that apply once the operator confirms them on a node that holds the operator key.</p>
+      {#each loaded.forwarded.filter((item) => !forms.some((form) => form.path === item.repo)) as item (item.repo)}
+        <div class="choice">
+          <code>{item.repo}</code> <small class="dim">{item.removed ? 'removing it' : setupLine(item.entry)}{item.channel ? ` · channel ${item.channel}` : ''}</small>
         </div>
       {/each}
     </div>
@@ -374,8 +416,14 @@
         {#if owner}
           <p class="dim owner">
             Channel {owner.name} owns this setup: every node that holds it runs the repository with it.
-            {#if loaded.holds_operator_key === false}Change it on a node that holds the operator key; a save here is refused.{:else}A save signs it with the operator key and sends it to them.{/if}
+            {#if loaded.holds_operator_key === false}A save here is sent to a node that holds the operator key, and applies once its operator confirms it.{:else}A save signs it with the operator key and sends it to them.{/if}
           </p>
+          {#if forwardedOf(form.path)}
+            {@const sent = forwardedOf(form.path)}
+            <p class="dim owner">
+              Your change ({sent?.removed ? 'removing it' : setupLine(sent?.entry)}) waits for the operator on a node that holds the key.
+            </p>
+          {/if}
           {#if owner.nodes?.length}
             <ul class="node-builds">
               {#each owner.nodes as built (built.node)}

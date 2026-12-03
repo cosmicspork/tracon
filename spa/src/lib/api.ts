@@ -972,6 +972,8 @@ export const api = {
   repoEnvironments: (node = '') => call<RepoEnvironments>('GET', nodePath(node, '/api/repos/environments')),
   resolveRepoWaiting: (body: { repo: string; from?: string | null; channel: string }) =>
     call<{ repo: string; channel: string; issued_ms: number }>('POST', '/api/repos/waiting/resolve', body),
+  declineRepoWaiting: (body: { repo: string; from: string }) =>
+    call<{ repo: string; from: string; declined: boolean }>('POST', '/api/repos/waiting/decline', body),
   buildRepoEnvironment: (repo: string) =>
     call<{ repo: string; since_ms: number }>('POST', '/api/repos/environments/build', { repo }),
   schedules: () => call<{ node_id: string; schedules: Schedule[] }>('GET', '/api/schedules'),

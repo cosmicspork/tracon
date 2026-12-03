@@ -94,6 +94,26 @@ pub struct RepoProposal {
     pub setup: String,
 }
 
+/// A change to a channel's repository setup made on a node that does not
+/// hold the operator key, sent to one that does. Its operator confirms it
+/// there, which signs it as the channel's record, or declines it. A
+/// node's newest edit for a repository replaces its last.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RepoEdit {
+    /// The repository's forge identity.
+    pub repo: String,
+    /// The channel that owns it, or that the sender would give it to; `None`
+    /// when it could not tell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel: Option<String>,
+    /// The setup as compact JSON, as a record would carry it; `None` removes
+    /// the repository's setup.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup: Option<String>,
+    /// When the sender made it.
+    pub made_ms: i64,
+}
+
 /// How the current record of a repository stands on one node that built
 /// it, as that node says on the repository's channel: built, rebuilding, or
 /// failed at a step. Each node sends only its own; the newest `at_ms` from

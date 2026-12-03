@@ -86,6 +86,23 @@ pub async fn list(State(s): State<AppState>) -> ApiResult<Json<Value>> {
         // `[[repo]]` entries, this node's or another's, waiting for the
         // operator before a channel owns them.
         "waiting": crate::repo_migration::waiting(s.store()),
+        // This node's own changes to channels' setups, sent to a node that
+        // holds the operator key and not yet settled.
+        "forwarded": crate::repo_records::pending_edits(s.store())
+            .into_iter()
+            .map(|edit| json!({
+                "repo": edit.repo,
+                "channel": edit.channel,
+                "entry": edit.setup.as_deref().and_then(|setup| {
+                    serde_json::from_str::<Repo>(setup).ok().map(|mut entry| {
+                        entry.path = edit.repo.clone().into();
+                        entry
+                    })
+                }),
+                "removed": edit.setup.is_none(),
+                "made_ms": edit.made_ms,
+            }))
+            .collect::<Vec<_>>(),
     })))
 }
 
@@ -170,7 +187,11 @@ pub async fn save(
     // rather than written to the file.
     let plan = crate::repo_records::plan(s.store(), &body.entries)
         .map_err(|error| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, error))?;
-    if !plan.changes.is_empty() && !crate::policy::bundle::holds_key() {
+    // Without the operator key, a change to a channel's setup is sent to
+    // the nodes that hold it, for their operator to confirm; outside a mesh
+    // there is no one to send it to.
+    let forwarded = !plan.changes.is_empty() && !crate::policy::bundle::holds_key();
+    if forwarded && !crate::repo_records::record_mode(&s.cfg) {
         let first = &plan.changes[0];
         return Err(ApiError::new(
             StatusCode::CONFLICT,
@@ -191,7 +212,13 @@ pub async fn save(
     let summary = plan
         .changes
         .iter()
-        .map(|change| change.describe())
+        .map(|change| match forwarded {
+            true => format!(
+                "{}, sent to a node that holds the operator key for its operator to confirm",
+                change.describe()
+            ),
+            false => change.describe(),
+        })
         .chain((!file_summary.is_empty()).then_some(file_summary))
         .collect::<Vec<_>>()
         .join("; ");
@@ -217,6 +244,11 @@ pub async fn save(
     let (restart_required, pending) = super::config_api::restart_owed(&s, &outcome).await;
     Ok(Json(json!({
         "changed": outcome.wrote() || !plan.changes.is_empty(),
+        // Repositories whose change waits for the operator key's operator.
+        "forwarded": match forwarded {
+            true => plan.changes.iter().map(|c| c.repo.clone()).collect::<Vec<_>>(),
+            false => Vec::new(),
+        },
         "restart_required": restart_required,
         "pending_restart": pending,
         "hash": outcome.new_hash,
@@ -575,7 +607,10 @@ pub async fn resolve(
         }
     }
     let whose = match from {
-        Some(node) => format!("the setup {} proposed", super::config_prompt::quote(node)),
+        Some(node) => format!(
+            "the setup {} proposed or changed it to",
+            super::config_prompt::quote(node)
+        ),
         None => "the setup the channel holds".to_string(),
     };
     req.confirm(
@@ -597,4 +632,51 @@ pub async fn resolve(
         "channel": record.channel,
         "issued_ms": record.issued_ms,
     })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeclineBody {
+    repo: String,
+    /// The node whose change is declined.
+    from: String,
+}
+
+/// `POST /api/repos/waiting/decline`: the operator declines a change a node
+/// without the operator key made to a channel's setup. Nothing is signed;
+/// the change stops waiting until that node sends a newer one. An admin
+/// action.
+pub async fn decline(
+    State(s): State<AppState>,
+    req: AdminRequest,
+) -> Result<Json<Value>, super::passkey::Refusal> {
+    let body: DeclineBody = req.json()?;
+    let (repo, from) = (body.repo.trim(), body.from.trim());
+    for text in [repo, from] {
+        if let Some(c) = super::config_api::hidden_char(text, &[]) {
+            return Err(ApiError::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                format!(
+                    "{} holds U+{:04X}, a character a confirmation could not show",
+                    super::config_prompt::quote(text),
+                    c as u32
+                ),
+            )
+            .into());
+        }
+    }
+    req.confirm(
+        &s,
+        &format!(
+            "Decline the change {} made to {}",
+            super::config_prompt::quote(from),
+            super::config_prompt::quote(repo)
+        ),
+    )
+    .await?;
+    crate::repo_migration::decline(s.store(), repo, from)
+        .map_err(|error| ApiError::new(StatusCode::NOT_FOUND, error))?;
+    Ok(Json(
+        json!({ "repo": repo, "from": from, "declined": true }),
+    ))
 }

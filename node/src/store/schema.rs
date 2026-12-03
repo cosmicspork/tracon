@@ -2205,6 +2205,23 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (repo, node)
     );
     "#,
+    // 112: changes to a channel's repository setup made on a node that does
+    // not hold the operator key (`Payload::RepoEdits`): on that node, its
+    // own, sent until a record settles them; on one that holds the key,
+    // each node's newest per repository, waiting for the operator, who
+    // signs it or declines it.
+    r#"
+    CREATE TABLE repo_edit (
+        node        TEXT NOT NULL,
+        repo        TEXT NOT NULL,
+        channel     TEXT,
+        setup_json  TEXT,
+        made_ms     INTEGER NOT NULL,
+        received_ms INTEGER NOT NULL,
+        declined_ms INTEGER,
+        PRIMARY KEY (node, repo)
+    );
+    "#,
 ];
 
 /// Migrations that SQL alone cannot express, run right after the numbered

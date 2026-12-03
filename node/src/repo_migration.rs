@@ -20,7 +20,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use proto::repo_record::{RepoProposal, RepoRecord};
+use proto::repo_record::{RepoEdit, RepoProposal, RepoRecord};
 
 use crate::config::{Config, Repo};
 use crate::repo_records::{identity, setup_json};
@@ -126,6 +126,44 @@ pub fn receive(store: &Store, node: &str, proposals: &[RepoProposal], now: i64) 
     }
 }
 
+/// Keep the edits `node`, which does not hold the operator key, made to the
+/// channels' repository setups, each newer than the one held from it, for
+/// the operator here to confirm or decline. How many were kept.
+pub fn receive_edits(store: &Store, node: &str, edits: &[RepoEdit], now: i64) -> usize {
+    if node == crate::repo_records::OWN_EDITS {
+        return 0;
+    }
+    edits
+        .iter()
+        .filter(|e| crate::forge::valid_identity(&e.repo).is_ok())
+        .filter(|e| {
+            e.setup
+                .as_ref()
+                .is_none_or(|setup| setup.len() <= proto::repo_record::MAX_SETUP_BYTES)
+        })
+        .filter(|e| e.channel.as_deref().is_none_or(proto::frame::valid_channel))
+        .filter(|e| match store.repo_edit_put(node, e, now) {
+            Ok(kept) => kept,
+            Err(error) => {
+                tracing::warn!(%node, repo = %e.repo, %error, "a repository edit was not kept");
+                false
+            }
+        })
+        .count()
+}
+
+/// The operator's refusal of `node`'s edit for `repo`: it stops waiting
+/// here, and stays declined until that node sends a newer one.
+pub fn decline(store: &Store, repo: &str, node: &str) -> Result<(), String> {
+    match store
+        .repo_edit_decline(repo, node, crate::store::now_ms())
+        .map_err(|e| e.to_string())?
+    {
+        true => Ok(()),
+        false => Err(format!("{node} sent no change to {repo}")),
+    }
+}
+
 /// On a node that holds the operator key: take this node's own entries in
 /// as proposals, sign each repository's that nothing disagrees with, and
 /// take what was signed out of the file. Returns what it signed, already
@@ -198,6 +236,13 @@ pub fn settle(cfg: &Config, store: &Arc<Store>, me: &str, now: i64) -> Vec<RepoR
 /// record was issued after this node proposed the entry, which is the
 /// channel settling it.
 pub fn record_kept(cfg: &Config, store: &Arc<Store>, record: &RepoRecord) {
+    // This node's own edit of the repository is settled by a record issued
+    // after it: the operator signed it, or something else since.
+    let _ = store.repo_edits_drop(
+        &record.repo,
+        Some(crate::repo_records::OWN_EDITS),
+        Some(record.issued_ms),
+    );
     let proposed_ms = store
         .kv_get(&format!("{PROPOSED_PREFIX}{}", record.repo))
         .ok()
@@ -254,18 +299,30 @@ fn tidy_file(
 }
 
 /// What waits for the operator: each repository with proposals that were
-/// not signed, the channel's record beside them.
+/// not signed, or edits from nodes without the operator key not yet
+/// confirmed or declined, the channel's record beside them.
 pub fn waiting(store: &Store) -> Vec<serde_json::Value> {
     let mut by_repo: BTreeMap<String, Vec<crate::store::repo_records::ProposalRow>> =
         BTreeMap::new();
     for row in store.repo_proposals().unwrap_or_default() {
         by_repo.entry(row.repo.clone()).or_default().push(row);
     }
-    by_repo
+    let mut edits: BTreeMap<String, Vec<crate::store::repo_records::EditRow>> = BTreeMap::new();
+    for row in store.repo_edits().unwrap_or_default() {
+        if row.node != crate::repo_records::OWN_EDITS && row.declined_ms.is_none() {
+            edits.entry(row.edit.repo.clone()).or_default().push(row);
+        }
+    }
+    let repos: std::collections::BTreeSet<String> =
+        by_repo.keys().chain(edits.keys()).cloned().collect();
+    repos
         .into_iter()
-        .map(|(repo, rows)| {
+        .map(|repo| {
+            let rows = by_repo.remove(&repo).unwrap_or_default();
+            let edits = edits.remove(&repo).unwrap_or_default();
             let held = store.repo_record_get(&repo).ok().flatten();
             let why = match &held {
+                _ if !edits.is_empty() => "changed on a node without the operator key",
                 Some(_) => "differs from the setup its channel holds",
                 None if rows.iter().any(|row| row.setup != rows[0].setup) => {
                     "nodes' tables disagree"
@@ -278,6 +335,25 @@ pub fn waiting(store: &Store) -> Vec<serde_json::Value> {
                     entry
                 })
             };
+            let proposals = rows.iter().map(|row| {
+                serde_json::json!({
+                    "node": row.node,
+                    "channel": row.channel,
+                    "entry": entry(&row.setup),
+                    "received_ms": row.received_ms,
+                })
+            });
+            let edits = edits.iter().map(|row| {
+                serde_json::json!({
+                    "node": row.node,
+                    "channel": row.edit.channel,
+                    "entry": row.edit.setup.as_deref().and_then(entry),
+                    "removed": row.edit.setup.is_none(),
+                    "edit": true,
+                    "made_ms": row.edit.made_ms,
+                    "received_ms": row.received_ms,
+                })
+            });
             serde_json::json!({
                 "repo": repo,
                 "why": why,
@@ -287,21 +363,16 @@ pub fn waiting(store: &Store) -> Vec<serde_json::Value> {
                     "entry": crate::repo_records::entry_of(&held.record),
                     "removed": held.record.setup.is_none(),
                 })),
-                "proposals": rows.iter().map(|row| serde_json::json!({
-                    "node": row.node,
-                    "channel": row.channel,
-                    "entry": entry(&row.setup),
-                    "received_ms": row.received_ms,
-                })).collect::<Vec<_>>(),
+                "proposals": edits.chain(proposals).collect::<Vec<_>>(),
             })
         })
         .collect()
 }
 
 /// The operator's choice for a waiting repository: the setup `from` node
-/// proposed, or the record's when `from` is `None`, signed afresh for
-/// `channel`. Every proposal for it is dropped, and this node's own entry
-/// leaves the file.
+/// sent as an edit or proposed, or the record's when `from` is `None`,
+/// signed afresh for `channel`. Every proposal for it is dropped, and every
+/// edit made before it, and this node's own entry leaves the file.
 pub fn resolve(
     cfg: &Config,
     store: &Arc<Store>,
@@ -324,7 +395,19 @@ pub fn resolve(
         return Err(format!("this node does not hold channel {channel}"));
     }
     let rows = store.repo_proposals().map_err(|e| e.to_string())?;
+    let edited = store
+        .repo_edits()
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .find(|row| {
+            Some(row.node.as_str()) == from
+                && row.node != crate::repo_records::OWN_EDITS
+                && row.edit.repo == repo
+                && row.declined_ms.is_none()
+        });
     let setup = match from {
+        // A node's edit, when it sent one, is what it asks for now.
+        Some(_) if edited.is_some() => edited.and_then(|row| row.edit.setup),
         Some(node) => Some(
             rows.iter()
                 .find(|row| row.repo == repo && row.node == node)
@@ -344,6 +427,10 @@ pub fn resolve(
     let record = crate::repo_records::sign_setup(store, channel, repo, setup)?;
     store
         .repo_proposals_drop(repo, None)
+        .map_err(|e| e.to_string())?;
+    // Every node's edit made before this choice is settled by it.
+    store
+        .repo_edits_drop(repo, None, Some(record.issued_ms))
         .map_err(|e| e.to_string())?;
     crate::repo_records::load(cfg, store);
     crate::repo_records::send(cfg, vec![record.clone()]);

@@ -333,13 +333,30 @@ pub fn plan(store: &Store, after: &[Repo]) -> Result<Plan, String> {
     Ok(Plan { file, changes })
 }
 
-/// Sign, keep and send what `plan` changes. Refused, signing nothing, on a
-/// node that does not hold the operator key.
+/// Sign, keep and send what `plan` changes. On a node in a mesh that does
+/// not hold the operator key, each change is sent to the nodes that do, for
+/// their operator to confirm ([`forward`]), and nothing is signed here;
+/// outside a mesh it is refused.
 pub fn sign(cfg: &Config, store: &Store, plan: &Plan) -> Result<Vec<RepoRecord>, String> {
     let Some(first) = plan.changes.first() else {
         return Ok(Vec::new());
     };
     if !crate::policy::bundle::holds_key() {
+        if record_mode(cfg) {
+            let edits = plan
+                .changes
+                .iter()
+                .map(|change| {
+                    (
+                        change.repo.clone(),
+                        Some(change.channel.clone()),
+                        change.entry.as_ref().map(setup_json),
+                    )
+                })
+                .collect();
+            forward(cfg, store, edits)?;
+            return Ok(Vec::new());
+        }
         return Err(format!(
             "{}'s setup belongs to channel {}; change it on a node that holds the operator key",
             first.repo, first.channel
@@ -361,25 +378,75 @@ pub fn sign(cfg: &Config, store: &Store, plan: &Plan) -> Result<Vec<RepoRecord>,
 
 /// [`plan`] then [`sign`]: the file's entries `after` leaves.
 pub fn split(cfg: &Config, store: &Store, after: &[Repo]) -> Result<Vec<Repo>, String> {
-    let plan = plan(store, after)?;
+    let mut plan = plan(store, after)?;
     if record_mode(cfg) && !crate::policy::bundle::holds_key() {
         // A new or changed entry a channel would own is the operator key's
-        // to sign; this node's file is not where it goes.
+        // to sign; this node's file is not where it goes. It is sent to the
+        // nodes that hold the key, for the channel its sessions here use.
         let before = cfg.file_repos();
-        if let Some(added) = plan.file.iter().find(|entry| {
-            identity(entry).is_some()
-                && !before
-                    .iter()
-                    .any(|was| was.path == entry.path && setup_json(was) == setup_json(entry))
-        }) {
-            return Err(format!(
-                "{}'s setup would belong to a channel; set it on a node that holds the operator key",
-                added.path.display()
-            ));
+        let (added, file): (Vec<Repo>, Vec<Repo>) = std::mem::take(&mut plan.file)
+            .into_iter()
+            .partition(|entry| {
+                identity(entry).is_some()
+                    && !before
+                        .iter()
+                        .any(|was| was.path == entry.path && setup_json(was) == setup_json(entry))
+            });
+        plan.file = file;
+        if !added.is_empty() {
+            let edits = added
+                .iter()
+                .filter_map(|entry| {
+                    let id = identity(entry)?;
+                    let channel = crate::repo_migration::owner_for(store, &id);
+                    Some((id, channel, Some(setup_json(entry))))
+                })
+                .collect();
+            forward(cfg, store, edits)?;
         }
     }
     sign(cfg, store, &plan)?;
     Ok(plan.file)
+}
+
+/// The node an edit this node made is kept under: its own edits are the
+/// ones with no sender.
+pub const OWN_EDITS: &str = "";
+
+/// Keep each edit (repository, channel, setup or `None` for a removal) as
+/// this node's, to send to the nodes that hold the operator key until a
+/// record settles it, and wake the sender.
+fn forward(
+    cfg: &Config,
+    store: &Store,
+    edits: Vec<(String, Option<String>, Option<String>)>,
+) -> Result<(), String> {
+    let now = crate::store::now_ms();
+    for (repo, channel, setup) in edits {
+        let held = store
+            .repo_edits_of(OWN_EDITS)
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .find(|edit| edit.repo == repo)
+            .map_or(0, |edit| edit.made_ms);
+        let edit = proto::repo_record::RepoEdit {
+            repo,
+            channel,
+            setup,
+            made_ms: now.max(held + 1),
+        };
+        store
+            .repo_edit_put(OWN_EDITS, &edit, now)
+            .map_err(|e| e.to_string())?;
+        tracing::info!(repo = %edit.repo, removed = edit.setup.is_none(), "a change to a channel's repository setup is sent to the operator key");
+    }
+    cfg.recorded.0.wake.notify_one();
+    Ok(())
+}
+
+/// This node's own edits still waiting for the operator key.
+pub fn pending_edits(store: &Store) -> Vec<proto::repo_record::RepoEdit> {
+    store.repo_edits_of(OWN_EDITS).unwrap_or_default()
 }
 
 /// Make the file's entry for `repo` (a forge identity) the setup `channel`
