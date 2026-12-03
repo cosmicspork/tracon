@@ -107,7 +107,7 @@
                       >{limitsLine(r)}{#if r.limits}<small>{limitKey(r.runtime, 'memory')} · {limitKey(r.runtime, 'cpu')}{r.disk_bytes ? ` · ${limitKey(r.runtime, 'disk')}` : ''}</small>{/if}</td
                     >
                     <td
-                      >{r.limits ? (r.max_sessions ?? 'no limit') : 'unknown'}{#if r.limits}<small>{limitKey(r.runtime, 'max_sessions')}</small>{/if}</td
+                      >{r.limits ? (r.max_sessions ? `${r.max_sessions} at once` : 'no limit') : 'unknown'}{#if r.limits}<small>{limitKey(r.runtime, 'max_sessions')}</small>{/if}</td
                     >
                     <td class:bad={r.ready === false}>{r.ready === true ? 'ready' : r.ready === false ? (r.not_ready ?? 'not ready') : 'unknown'}</td>
                   </tr>
@@ -252,6 +252,24 @@
     color: var(--wait);
   }
   @media (max-width: 700px) {
+    /* One runtime per block on a phone: four columns do not fit. */
+    .runtimes thead {
+      display: none;
+    }
+    .runtimes,
+    .runtimes tbody,
+    .runtimes tr,
+    .runtimes td {
+      display: block;
+    }
+    .runtimes tr {
+      border-top: 1px solid var(--rule);
+      padding: 6px 0;
+    }
+    .runtimes td {
+      border-top: 0;
+      padding: 1px 0;
+    }
     .head {
       grid-template-columns: minmax(0, 1fr) auto;
       gap: 4px 12px;
