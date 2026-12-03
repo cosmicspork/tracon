@@ -863,6 +863,40 @@ impl MeshClient {
         }
     }
 
+    /// Seal the operator key's private half to `node`, which the operator
+    /// chose at this machine. The key travels only direct-sealed to that
+    /// node's own key, and only if this node holds it. Returns the share's
+    /// id; the peer's receipt says whether it kept it.
+    pub fn share_operator_key(&self, node: &str) -> Result<String, HubError> {
+        if node == self.node_id() {
+            return Err(HubError::Local("this node is the one sharing it".into()));
+        }
+        let key_hex = crate::policy::bundle::private_key_hex()
+            .map_err(|_| HubError::Local("this node does not hold the operator key".into()))?;
+        let pubkey_hex =
+            crate::policy::bundle::public_identity().map_err(|e| HubError::Local(e.to_string()))?;
+        let share_id = uuid::Uuid::now_v7().to_string();
+        let payload = Payload::OperatorKey {
+            share_id: share_id.clone(),
+            key_hex: proto::frame::SecretHex(key_hex),
+            pubkey_hex,
+        };
+        self.enqueue_direct(MESH_CHANNEL, node, &payload)?;
+        Ok(share_id)
+    }
+
+    /// Say in this node's row, and so in its next hello, whether it holds the
+    /// operator key now.
+    pub fn note_holds_operator_key(&self) {
+        let id = self.node_id();
+        let holds = crate::policy::bundle::holds_key();
+        if self.store.set_node_holds_operator_key(&id, holds).is_ok() {
+            if let Ok(Some(row)) = self.store.get_node(&id) {
+                self.bus.publish(Frame::Node(row.to_json()));
+            }
+        }
+    }
+
     /// Send an authenticated receiver result back to the node that sent a
     /// rollout. Old sources omit rollout metadata, so no speculative receipt
     /// is generated for them.

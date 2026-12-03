@@ -582,6 +582,7 @@ async fn placement_asks_overflows_and_keeps_client_work_home() {
         .any(|l| l["capability"] == "dns" && l["value"] == "provider-open"));
 
     chosen_runtimes(&fake, &client_path.to_string_lossy()).await;
+    held_to_what_the_repository_needs(&fake, &client_path.to_string_lossy()).await;
     burst_at_the_local_limit(&fake, &client_path.to_string_lossy()).await;
     full_without_digitalocean(&fake, &client_path.to_string_lossy()).await;
 }
@@ -718,6 +719,102 @@ async fn chosen_runtimes(fake: &FakeDo, client_repo: &str) {
     assert_eq!(wire["runtimes"][0]["runtime"], "kubernetes", "{wire}");
     let read = NodeRow::from_json(&wire).unwrap();
     assert_eq!(read.runtimes(), peer.runtimes());
+}
+
+/// A repository whose entry says what it needs (#1281): a runtime that
+/// gives less is refused with the figure and its key, a start that chose
+/// nothing goes to one that fits, and a peer is held to what its hello said.
+async fn held_to_what_the_repository_needs(fake: &FakeDo, client_repo: &str) {
+    let node = node_with(fake, client_repo, |cfg| {
+        cfg.placement.local_limit = None;
+        cfg.runtime.podman.memory = "2G".into();
+        cfg.runtime.podman.cpu = Some(2.0);
+        cfg.repo.push(tracon::config::Repo {
+            path: "github.com/needy/repo".into(),
+            needs_memory: "6G".into(),
+            ..Default::default()
+        });
+    })
+    .await;
+    node.store.put_node(&node_row(true)).unwrap();
+    let offered = node.manager.offered_runtimes();
+    assert_eq!(offered[0].runtime, "podman");
+    assert_eq!(offered[0].memory_bytes, Some(2 << 30));
+    assert_eq!(offered[0].cpu, Some(2.0));
+    assert!(offered[0].limits);
+    assert!(offered[1].sized_to_fit, "DigitalOcean sizes to the need");
+
+    let (status, body) = node
+        .start_with(&repo("needy"), json!({"execute_on": "podman"}))
+        .await;
+    assert!(status.is_client_error(), "{status} {body}");
+    let said = body["error"]["message"].as_str().unwrap_or_default();
+    assert!(said.contains("needs 6 GB (`needs_memory`)"), "{body}");
+    assert!(
+        said.contains("gets 2 GB (`runtime.podman.memory`)"),
+        "{body}"
+    );
+
+    // Choosing nothing: Podman is passed over for DigitalOcean.
+    let (status, body) = node.start_with(&repo("needy"), json!({})).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let sent = body["id"].as_str().unwrap().to_string();
+    let placed = node.event(&sent, "placement", 0).await;
+    assert_eq!(placed["provider"], "digitalocean", "{placed}");
+    assert_eq!(placed["chosen"], "digitalocean", "{placed}");
+
+    // A repository that says nothing is not held.
+    let (status, body) = node
+        .start_with(&repo("roomy"), json!({"execute_on": "podman"}))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+
+    // What the composer reads.
+    let response = node
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/repos/needs?repo=github.com/needy/repo")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    let needs: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(needs["memory_bytes"], json!(6u64 << 30), "{needs}");
+    assert_eq!(needs["cpu"], Value::Null, "{needs}");
+
+    // A peer: held to the figures its hello gave, and not when it gave none.
+    let mut peer = node_row(true);
+    peer.id = "n3".into();
+    peer.name = "home".into();
+    peer.is_self = 0;
+    peer.runtimes_json = Some(
+        r#"[{"runtime":"kubernetes","tier":"container","default":true,"memory_bytes":2147483648,"limits":true}]"#
+            .into(),
+    );
+    node.store.put_node(&peer).unwrap();
+    let needy = repo("needy");
+    let short = node
+        .manager
+        .fit_needs(Some("n3"), &needy, None)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        short.contains("home's Kubernetes runtime gets 2 GB"),
+        "{short}"
+    );
+    peer.runtimes_json =
+        Some(r#"[{"runtime":"kubernetes","tier":"container","default":true}]"#.into());
+    node.store.put_node(&peer).unwrap();
+    assert_eq!(
+        node.manager.fit_needs(Some("n3"), &needy, None).unwrap(),
+        None
+    );
 }
 
 /// A runtime's `max_sessions` holds with DigitalOcean off and no

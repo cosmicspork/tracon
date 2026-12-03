@@ -65,20 +65,14 @@ pub fn router(state: AppState) -> Router {
         .preview_origin()
         .expect("validated preview origin");
     // The origins this interface is allowed to frame: the node's own
-    // document preview listener, which is sandboxed untrusted HTML, and the
-    // plugin UI listeners (`plugin_ui`), each a sandboxed origin of its own.
-    let plugin_ui_origins = state
-        .cfg
-        .plugins
-        .ui_ports()
-        .map(|port| format!("http://127.0.0.1:{port}"))
-        .collect::<Vec<_>>()
-        .join(" ");
+    // document preview listener, which is sandboxed untrusted HTML, and its
+    // own origin, where plugin pages are served (`plugin_ui`), each under a
+    // CSP sandbox that makes its origin opaque.
     let security_headers = OperatorSecurityHeaders {
         csp: format!(
             "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
              img-src 'self' data: https:; connect-src 'self'; \
-             frame-src {preview_origin} {plugin_ui_origins}; \
+             frame-src 'self' {preview_origin}; \
              object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
         )
         .parse()
@@ -380,6 +374,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/plugins/{name}/icon", get(plugins::icon))
         .route("/api/repos/recent", get(api::recent_repos))
         .route("/api/repos/branches", get(api::repo_branches))
+        .route("/api/repos/needs", get(api::repo_needs))
         .route("/api/repos/clone", post(api::clone_repo))
         .route(
             "/api/repos/environments",
@@ -641,6 +636,10 @@ pub fn router(state: AppState) -> Router {
             security_headers,
             security_headers_middleware,
         ))
+        // Plugin pages, after the interface's headers: they carry their own
+        // policy, which sandboxes them, and the interface's would forbid
+        // framing them at all.
+        .merge(plugin_ui::routes())
         .layer(TraceLayer::new_for_http())
         .with_state(state)
 }
@@ -1644,9 +1643,11 @@ pub(crate) async fn verify_node(
         policy_receipt_v1: Some(true),
         holds_operator_key: Some(crate::policy::bundle::holds_key()),
         harnesses_json: serde_json::to_string(&harnesses).ok(),
-        runtimes_json: serde_json::to_string(&crate::session::placing::offered(
+        runtimes_json: serde_json::to_string(&offered_now(
             cfg,
             backend.kind(),
+            ready,
+            failed.as_ref().map(|f| f.detail.clone()),
         ))
         .ok(),
         name: cfg.node_name.clone(),
@@ -1661,6 +1662,33 @@ pub(crate) async fn verify_node(
     };
     store.put_node(&row)?;
     Ok(row)
+}
+
+/// The runtimes this node offers, each with whether a session can start
+/// there now: its own as its boundary checks found, DigitalOcean as its
+/// runtime says.
+fn offered_now(
+    cfg: &Config,
+    backend_kind: &str,
+    ready: bool,
+    failed: Option<String>,
+) -> Vec<crate::store::OfferedRuntime> {
+    let mut offered = crate::session::placing::offered(cfg, backend_kind);
+    for runtime in &mut offered {
+        let health = match runtime.runtime.as_str() {
+            "digitalocean" => match crate::provider::digitalocean::runtime::global() {
+                Some(rt) => rt.health(cfg),
+                None => Err("its runtime has not started yet".to_string()),
+            },
+            _ if ready => Ok(()),
+            _ => Err(failed
+                .clone()
+                .unwrap_or_else(|| "a boundary check failed".into())),
+        };
+        runtime.ready = Some(health.is_ok());
+        runtime.not_ready = health.err();
+    }
+    offered
 }
 
 /// How often a running node looks for definitions that changed under it.

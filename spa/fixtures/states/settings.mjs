@@ -1437,6 +1437,22 @@ export default [
       await scrollTo(page, '[session]')
     },
   }),
+  S('mesh-runtime-limits', '/settings#mesh', 'Nodes: what each one can run', {
+    since: '#1281',
+    note: 'Each node lists its runtimes: what a session gets, how many at once and whether it is ready, each limit with the key that sets it. The gone node is an older build: limits unknown.',
+    over: {
+      '/api/nodes': [
+        selfNode({
+          runtimes: [
+            { runtime: 'kubernetes', tier: 'container', default: true, cpu: 1, memory_bytes: 2 * 2 ** 30, disk_bytes: 10 * 2 ** 30, max_sessions: 2, ready: true, limits: true },
+            { runtime: 'digitalocean', tier: 'microvm', default: false, cpu: 4, memory_bytes: 8 * 2 ** 30, max_sessions: 6, ready: false, not_ready: 'the template for orbit is still building', sized_to_fit: true, limits: true },
+          ],
+        }),
+        peerNode({ runtimes: [{ runtime: 'podman', tier: 'container', default: true, cpu: 8, memory_bytes: 16 * 2 ** 30, max_sessions: 3, ready: true, limits: true }] }),
+        goneNode(),
+      ],
+    },
+  }),
   S('config-remote', '/settings#config', 'Configuration: reached remotely', {
     since: 'PR 17',
     note: 'Not loopback: keys only the host changes are disabled with "Edit at the node" and the reason; the rest edit, confirmed with a passkey.',

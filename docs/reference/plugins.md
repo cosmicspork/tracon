@@ -1300,19 +1300,29 @@ A plugin whose manifest has `[ui]` gets a page in the interface's **Plugins** se
   bar (Settings › General › Navigation, or Add to navigation in Settings › Plugins). Its
   entry opens the page on its default channel.
 
-- **Where it is served.** The node serves the active build's `ui/` files itself, on a
-  loopback port kept for the plugin (the first free one in
-  `[plugins] ui_port_first..ui_port_last`, 7440-7459 by default), so its origin is its
-  own and stays the same across restarts. Every URL is under a capability path
-  `/t/<token>/`, minted for one plugin and channel, so every URL your page uses must be
-  relative (`fetch('api/x')`, Vite's `base: './'`).
-- **What the page may do.** Its CSP allows scripts and connections to its own origin only
-  (`default-src`, `script-src`, `connect-src 'self'`; `frame-src blob:`; `object-src
-  'none'`; `form-action 'self'`). The interface frames it in `sandbox="allow-scripts
-  allow-same-origin allow-forms allow-downloads allow-modals"` with
-  `allow="clipboard-write"`: no popups, no top-level navigation. It may write the
-  clipboard on a user gesture (`navigator.clipboard.writeText`), never read it. It may
-  use its own `localStorage`.
+- **Where it is served.** The node serves the active build's `ui/` files itself, on its
+  own origin, under a capability path `/plugin-ui/t/<token>/` minted for one plugin and
+  channel by `POST /api/plugins/{name}/ui` (which also starts the plugin for the channel,
+  and answers `{url, title, channel, expires_ms}` with `url` a path), so every URL your
+  page uses must be relative (`fetch('api/x')`, Vite's `base: './'`). The page opens
+  wherever the node's interface does; opening it (a navigation) needs the operator's
+  sign-in, and what it then loads and asks needs only the token.
+- **What the page may do.** Its CSP sandboxes it into an opaque origin (`sandbox
+  allow-scripts allow-forms allow-downloads allow-modals`, never `allow-same-origin`), lets
+  only the node's interface frame it (`frame-ancestors 'self'`), and allows scripts and
+  connections to the node's origin only (`default-src`, `script-src`, `connect-src
+  'self'`; `frame-src blob:`; `object-src 'none'`; `form-action 'self'`); the node
+  refuses an opaque origin on every route but the page's own. The interface frames it
+  with the same sandbox and `allow="clipboard-write *"`: no popups, no top-level
+  navigation. It may write the clipboard on a user gesture
+  (`navigator.clipboard.writeText`), never read it. It has no `localStorage` or cookies.
+  Its own requests are cross-origin ones from `Origin: null`, which the node answers
+  with `Access-Control-Allow-Origin: null`; a request that is not a plain one is
+  preflighted, and allowed the headers the node passes on.
+- **What it hears from the interface.** The theme (`tracon/theme`) and, on a phone, where
+  the navigation mark is (`tracon/chrome`), posted to `*` since an opaque origin has no
+  name; `connectTheme` and `connectChrome` in `@tracon/ui` take them, and check that they
+  come from the parent window.
 - **Its API.** A request to `api/...` reaches your process for that channel, over the
   plugin socket, as an HTTP request to `/api/...`. The node passes the method, path, body
   and a few headers, never a cookie, `Origin` or `Referer`, and adds a `tracon-context`

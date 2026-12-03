@@ -195,6 +195,19 @@ describe('the API is never touched', () => {
   })
 })
 
+test('a plugin page is never answered for, cached, or taken for the shell', async () => {
+  const sw = load()
+  for (const [path, mode] of [
+    ['/plugin-ui/t/abc/index.html', 'navigate'],
+    ['/plugin-ui/t/abc/app.js', undefined],
+  ] as const) {
+    const { answered } = await handle(sw, path, { mode })
+    expect(answered).toBe(false)
+  }
+  const cached = [...sw.store.values()].flatMap((m) => [...m.keys()])
+  expect(cached.filter((p) => p.startsWith('/plugin-ui'))).toEqual([])
+})
+
 test('a write is left alone even outside the API', async () => {
   const sw = load()
   const { answered } = await handle(sw, '/anything', { method: 'POST' })

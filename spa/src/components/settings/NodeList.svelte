@@ -12,6 +12,7 @@
   import { clock } from '../../lib/clock.svelte'
   import { formatAge } from '../../lib/format'
   import { harnessFact, nodeHarnesses, nodeReadiness } from '../../lib/nodes'
+  import { limitKey, limitsLine, offeredRuntimes, runtimeName, tierName } from '../../lib/runtimes'
   import { store } from '../../lib/store.svelte'
 
   const nodes = $derived(store.nodes)
@@ -93,6 +94,29 @@
               <a class="lnk" href="/usage">Usage</a>
             </span>
           </div>
+          <!-- What each sandbox gives a session, as the composer reads it;
+               each limit names the key that sets it. -->
+          {#if offeredRuntimes(node).length}
+            <table class="runtimes" aria-label="What {node.name} can run">
+              <thead><tr><th>Sandbox</th><th>Each session gets</th><th>At once</th><th>State</th></tr></thead>
+              <tbody>
+                {#each offeredRuntimes(node) as r (r.runtime)}
+                  <tr>
+                    <td>{runtimeName(r.runtime)} · {tierName(r.tier)}{#if r.default}<small> default</small>{/if}</td>
+                    <td
+                      >{limitsLine(r)}{#if r.limits}<small>{limitKey(r.runtime, 'memory')} · {limitKey(r.runtime, 'cpu')}{r.disk_bytes ? ` · ${limitKey(r.runtime, 'disk')}` : ''}</small>{/if}</td
+                    >
+                    <td
+                      >{r.limits ? (r.max_sessions ? `${r.max_sessions} at once` : 'no limit') : 'unknown'}{#if r.limits}<small>{limitKey(r.runtime, 'max_sessions')}</small>{/if}</td
+                    >
+                    <td class:bad={r.ready === false}>{r.ready === true ? 'ready' : r.ready === false ? (r.not_ready ?? 'not ready') : 'unknown'}</td>
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+          {:else}
+            <p class="unknown">limits unknown: {node.name} runs a build that does not say what its runtimes give a session</p>
+          {/if}
         </div>
       {/each}
     </div>
@@ -182,6 +206,39 @@
     min-height: 0;
     font: inherit;
   }
+  .runtimes {
+    margin: 0 14px 12px 0;
+    border-collapse: collapse;
+    font: 12px var(--mono);
+    color: var(--ink2);
+    width: calc(100% - 14px);
+  }
+  .runtimes th {
+    text-align: left;
+    font: 11px var(--mono);
+    color: var(--dim);
+    font-weight: 400;
+    padding: 4px 10px 4px 0;
+  }
+  .runtimes td {
+    padding: 4px 10px 4px 0;
+    vertical-align: top;
+    border-top: 1px solid var(--rule);
+    overflow-wrap: anywhere;
+  }
+  .runtimes small {
+    display: block;
+    color: var(--dim);
+    font-size: 11px;
+  }
+  .runtimes td.bad {
+    color: var(--crit);
+  }
+  .unknown {
+    margin: 0 14px 12px 0;
+    font: 12px var(--mono);
+    color: var(--dim);
+  }
   .actions {
     display: flex;
     gap: 12px;
@@ -195,6 +252,24 @@
     color: var(--wait);
   }
   @media (max-width: 700px) {
+    /* One runtime per block on a phone: four columns do not fit. */
+    .runtimes thead {
+      display: none;
+    }
+    .runtimes,
+    .runtimes tbody,
+    .runtimes tr,
+    .runtimes td {
+      display: block;
+    }
+    .runtimes tr {
+      border-top: 1px solid var(--rule);
+      padding: 6px 0;
+    }
+    .runtimes td {
+      border-top: 0;
+      padding: 1px 0;
+    }
     .head {
       grid-template-columns: minmax(0, 1fr) auto;
       gap: 4px 12px;

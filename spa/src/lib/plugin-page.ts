@@ -47,12 +47,26 @@ export function pluginTabTitle(title: string, channel: string): string {
   return `${title} · ${channel}`
 }
 
-/** The sandbox a plugin page is framed in: its own origin and scripts, forms,
-    downloads and dialogs, but no popups and no top-level navigation, so the
-    frame cannot take the interface with it. */
-export const PLUGIN_FRAME_SANDBOX = 'allow-scripts allow-same-origin allow-forms allow-downloads allow-modals'
+/** The sandbox a plugin page is framed in: scripts, forms, downloads and
+    dialogs, but no popups and no top-level navigation, so the frame cannot
+    take the interface with it. Never allow-same-origin: the page is served on
+    this interface's own origin, and that would hand it the interface's cookie
+    and storage. The node's answer carries the same sandbox in its CSP, so the
+    page's origin is opaque even framed by something else. */
+export const PLUGIN_FRAME_SANDBOX = 'allow-scripts allow-forms allow-downloads allow-modals'
 
 /** What the frame delegates beyond its sandbox: writing the clipboard (on a
     user gesture), never reading it. Chromium refuses the Clipboard API in a
-    cross-origin frame unless the frame's `allow` names it. */
-export const PLUGIN_FRAME_ALLOW = 'clipboard-write'
+    cross-origin frame unless the frame's `allow` names it, and an opaque
+    origin is named only by `*`. */
+export const PLUGIN_FRAME_ALLOW = 'clipboard-write *'
+
+/** `url` as the node answered it, a path on its origin, made whole against
+    this page's address, so the bridges and the frame read it alike. */
+export function frameUrl(url: string, base: string): string {
+  try {
+    return new URL(url, base).toString()
+  } catch {
+    return url
+  }
+}

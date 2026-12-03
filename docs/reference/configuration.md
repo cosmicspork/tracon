@@ -322,6 +322,10 @@ kind = "podman"                     # Linux; or "kubernetes", for a pod-hosted n
                                     # /repos/<name> in the sandbox, mounted read-only. The default for
                                     # sessions here; a start's `also_read` replaces it. The channel must
                                     # hold a forge credential that can clone each one
+# needs_memory = "6G"               # what a session here needs: a runtime that gives less is
+# needs_cpu = 2                     # refused for it with its figure and the key that sets it, and a
+                                    # start that chose none goes to one that fits (a DigitalOcean
+                                    # sandbox is sized to it). Left out, nothing is assumed
 
 # [upstreams]                       # credentials the node attaches to requests for one declared host,
                                     # so the client never holds them (see "Attaching a credential
@@ -544,8 +548,6 @@ kind = "podman"                     # Linux; or "kubernetes", for a pod-hosted n
 # [plugins]
 # owners = ["cosmicspork"]          # GitHub owners whose releases `tracon plugin add` may install;
                                     # changed at the node only. A local archive is not held to it
-# ui_port_first = 7440              # loopback ports plugin pages are served on, one per plugin with
-# ui_port_last = 7459               # a UI, kept for it once given; needs a restart
 
 # [[plugin]]                        # your settings for an installed plugin, by name; may come before
                                     # the install

@@ -5,17 +5,19 @@
   // plugin is offered there, else the first it is offered on
   // (lib/plugin-page.ts); the tab title says which is open.
   //
-  // The node serves the page on a loopback origin of the plugin's own, behind
-  // a capability token minted here, so its scripts run with neither this
-  // interface's origin nor another plugin's; whatever it asks of its API
-  // reaches the plugin as the operator's request. Popups and top-level
+  // The node serves the page on its own origin, under a capability token
+  // minted here, and sandboxed into an opaque origin both by the frame and by
+  // the node's answer, so its scripts run with neither this interface's
+  // origin nor another plugin's; whatever it asks of its API reaches the
+  // plugin as the operator's request. Opening it starts the plugin if it is
+  // not running, and says so meanwhile. Popups and top-level
   // navigation stay off: the frame cannot take this page with it. It may
   // write the clipboard on a user gesture, never read it.
   import { api } from '../lib/api'
   import { navigation } from '../lib/navigation.svelte'
   import { markSide } from '../lib/markSide.svelte'
   import { bridgeFrameChrome, browserChromeEnv, currentMark, markedFrameUrl } from '../lib/plugin-chrome'
-  import { PLUGIN_FRAME_ALLOW, PLUGIN_FRAME_SANDBOX, pageChannel, pluginTabTitle } from '../lib/plugin-page'
+  import { PLUGIN_FRAME_ALLOW, PLUGIN_FRAME_SANDBOX, frameUrl, pageChannel, pluginTabTitle } from '../lib/plugin-page'
   import { bridgeFrameTheme, currentTheme, themedFrameUrl } from '../lib/plugin-theme'
   import { router } from '../lib/router.svelte'
   import { store } from '../lib/store.svelte'
@@ -65,7 +67,10 @@
       .pluginUi(plugin, on)
       .then((o) => {
         if (plugin !== name || on !== channel) return
-        src = markedFrameUrl(themedFrameUrl(o.url, currentTheme()), currentMark(markSide.side, surface.phone))
+        src = markedFrameUrl(
+          themedFrameUrl(frameUrl(o.url, location.href), currentTheme()),
+          currentMark(markSide.side, surface.phone),
+        )
         opened = o
       })
       .catch((e) => {
@@ -83,7 +88,7 @@
   })
 
   $effect(() => {
-    if (frame && opened) return bridgeFrameTheme(frame, opened.url)
+    if (frame && opened) return bridgeFrameTheme(frame)
   })
 
   $effect(() => {
@@ -92,10 +97,13 @@
       () => markSide.side,
       (fn) => markSide.onChange(fn),
     )
-    return bridgeFrameChrome(frame, opened.url, (answered) => (full = answered), env)
+    return bridgeFrameChrome(frame, (answered) => (full = answered), env)
   })
 
   const problem = $derived(choice && 'error' in choice ? choice.error : error)
+  /** Whether the plugin is running on the channel, so opening it is quick;
+      otherwise the node starts it first. */
+  const running = $derived(summary?.instances.some((i) => i.channel === channel && i.state === 'ready') ?? false)
 </script>
 
 <div class="plugin" class:full>
@@ -105,7 +113,7 @@
       <a class="lnk" href="/plugins">All plugins</a>
     </div>
   {:else if opened}
-    <!-- allow-same-origin is the plugin's own origin, never this one's. -->
+    <!-- Never allow-same-origin: the page is on this interface's own origin. -->
     <iframe
       bind:this={frame}
       title={opened.title}
@@ -116,7 +124,7 @@
       allow={PLUGIN_FRAME_ALLOW}
     ></iframe>
   {:else}
-    <div class="state"><div class="empty">Opening {title}…</div></div>
+    <div class="state"><div class="empty">{running ? 'Opening' : 'Starting'} {title}…</div></div>
   {/if}
 </div>
 

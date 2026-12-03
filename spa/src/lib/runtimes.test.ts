@@ -1,6 +1,12 @@
 import { expect, test } from 'bun:test'
 import {
+  atOnce,
   defaultRuntime,
+  limitKey,
+  limitsLine,
+  nodeFit,
+  nodeLimits,
+  shortOf,
   destinations,
   memorySize,
   outOfMemory,
@@ -119,4 +125,37 @@ test('destinations list node and runtime together', () => {
     runtime: 'digitalocean',
   })
   expect(parseDestination('o|')).toEqual({ nodeId: 'o', runtime: '' })
+})
+
+const GB = 2 ** 30
+const pod: OfferedRuntime = { runtime: 'kubernetes', tier: 'container', default: true, cpu: 1, memory_bytes: 2 * GB, disk_bytes: 10 * GB, max_sessions: 2, limits: true }
+const sized: OfferedRuntime = { runtime: 'digitalocean', tier: 'microvm', default: false, cpu: 4, memory_bytes: 8 * GB, max_sessions: 6, sized_to_fit: true, limits: true }
+
+test('a runtime says what a session gets there, and an older one that it does not know', () => {
+  expect(limitsLine(pod)).toBe('1 CPU · 2 GB · 10 GB disk')
+  expect(limitsLine(sized)).toBe('at least 4 CPU · 8 GB')
+  expect(limitsLine({ ...podman, limits: true })).toBe('no limits of its own')
+  expect(limitsLine(podman)).toBe('limits unknown')
+  expect(atOnce(pod)).toBe('2 at once')
+  expect(atOnce(podman)).toBeNull()
+  expect(nodeLimits(node({ runtimes: [pod, sized] }))).toBe('1 CPU · 2 GB · 10 GB disk · 2 at once')
+  expect(nodeLimits(node({}))).toBe('limits unknown')
+  expect(limitKey('kubernetes', 'memory')).toBe('runtime.kubernetes.memory')
+  expect(limitKey('digitalocean', 'cpu')).toBe('digitalocean.cpu')
+})
+
+test('a runtime short of what the repository needs says so with its key; a sized one fits', () => {
+  const needs = { memory_bytes: 6 * GB, cpu: null }
+  expect(shortOf(pod, needs, 'home', 'orbit')).toBe('orbit needs 6 GB; a session on home gets 2 GB (runtime.kubernetes.memory)')
+  expect(shortOf(sized, needs, 'home', 'orbit')).toBeNull()
+  expect(shortOf(podman, needs, 'home', 'orbit')).toBeNull()
+  expect(shortOf(pod, null, 'home', 'orbit')).toBeNull()
+  expect(shortOf(pod, { memory_bytes: null, cpu: 2 }, 'home', 'orbit')).toBe('orbit needs 2 CPU; a session on home gets 1 (runtime.kubernetes.cpu)')
+
+  const home = node({ name: 'home', runtimes: [pod, sized] })
+  const fit = nodeFit(home, needs, 'orbit')
+  expect(fit.redirect?.runtime).toBe('digitalocean')
+  expect(fit.blocked).toBeNull()
+  expect(nodeFit(node({ name: 'home', runtimes: [pod] }), needs, 'orbit').blocked).toContain('needs 6 GB')
+  expect(nodeFit(home, { memory_bytes: GB, cpu: null }, 'orbit')).toEqual({ redirect: null, blocked: null, why: null })
 })

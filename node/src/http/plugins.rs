@@ -19,7 +19,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::api::{ApiError, ApiResult, AppState, DEFAULT_CHANNELS};
-use super::auth::{AdminAction, Local};
+use super::auth::AdminAction;
 use super::plugin_ui::{self, UiBinding};
 use crate::config::Config;
 use crate::plugin::install::{self, InstallError, Releases, Staged};
@@ -538,24 +538,17 @@ pub struct UiBody {
 
 /// `POST /api/plugins/{name}/ui` with `{channel}`: open the plugin's UI for
 /// that channel's instance (`[session] default_channel` when none is named).
-/// Its listener is started on the port the plugin keeps, if it is not
-/// serving already, and a capability token is minted for the frame:
-/// `{url, origin, title, channel, expires_ms}`. Served on loopback only, so
-/// a caller on another machine is refused rather than handed a URL it
-/// cannot open.
+/// The instance is started if it is not running, and answered once it is
+/// ready, so the page's first requests find it; a capability token is minted
+/// for the frame: `{url, title, channel, expires_ms}`, with `url` a path on
+/// this node's origin (`plugin_ui`), so it opens wherever the interface
+/// does.
 pub async fn ui(
     State(s): State<AppState>,
     Path(name): Path<String>,
-    Local(local): Local,
     body: Option<Json<UiBody>>,
 ) -> ApiResult<Json<Value>> {
     let body = body.map(|Json(b)| b).unwrap_or_default();
-    if !local {
-        return Err(ApiError::new(
-            StatusCode::CONFLICT,
-            "plugin UIs are served on the node's loopback only: open them on the node's own machine",
-        ));
-    }
     let channel = card_channel(&s, body.channel.as_deref())?;
     let build = s
         .store()
@@ -577,36 +570,23 @@ pub async fn ui(
     if let Some(why) = unoffered(&s, &name, &build, &channel) {
         return Err(ApiError::new(StatusCode::FORBIDDEN, why));
     }
-    let live = s.cfg.live();
-    let ports = live.plugins.ui_ports();
-    let Some(port) = s.store().plugin_ui_port(&name, ports.clone())? else {
-        return Err(ApiError::new(
-            StatusCode::SERVICE_UNAVAILABLE,
-            format!(
-                "every port in plugins.ui_port_first..ui_port_last ({}..{}) is another plugin's; widen the range in node.toml",
-                ports.start(),
-                ports.end()
-            ),
-        ));
-    };
     s.manager
-        .plugin_uis()
-        .listen(&name, port, || plugin_ui::router(s.clone(), &name, port))
+        .plugins()
+        .ensure(&name, &channel)
+        .await
         .map_err(|e| {
             ApiError::new(
                 StatusCode::SERVICE_UNAVAILABLE,
-                format!("plugin {name}'s UI cannot listen on 127.0.0.1:{port}: {e}"),
+                format!("plugin {name} did not start on channel {channel}: {e}"),
             )
         })?;
     let (token, expires_ms) = s.manager.plugin_uis().mint(UiBinding {
         plugin: name.clone(),
         channel: channel.clone(),
     });
-    let origin = format!("http://127.0.0.1:{port}");
     let entry = ui.entry.trim_start_matches("ui/");
     Ok(Json(json!({
-        "url": format!("{origin}/t/{token}/{entry}"),
-        "origin": origin,
+        "url": format!("{}/t/{token}/{entry}", plugin_ui::PREFIX),
         "title": ui.title,
         "channel": channel,
         "expires_ms": expires_ms,

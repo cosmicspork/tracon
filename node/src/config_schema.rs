@@ -293,6 +293,8 @@ pub const KEYS: &[KeySpec] = &[
     live("repo.warn_direct"),
     live("repo.service_volumes"),
     live("repo.also_read"),
+    live("repo.needs_memory"),
+    live("repo.needs_cpu"),
     // [[service]]
     restart("service.name"),
     restart("service.command"),
@@ -322,8 +324,6 @@ pub const KEYS: &[KeySpec] = &[
     live("provider_cli.timeout_secs"),
     // [plugins], [[plugin]]
     live("plugins.owners").host_only(),
-    restart("plugins.ui_port_first"),
-    restart("plugins.ui_port_last"),
     live("plugin.name"),
     live("plugin.idle_timeout_secs"),
     live("plugin.timeout_secs"),
