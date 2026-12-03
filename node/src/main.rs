@@ -907,6 +907,20 @@ enum MeshCommand {
         #[arg(long)]
         home: bool,
     },
+    /// Move the mesh from its standalone hub to this node, which is home
+    /// (`[mesh] home = true`): the operator key signs a notice naming `--to`,
+    /// the old hub stops taking writes and tells every member where the mesh
+    /// went, and its members and frames are copied here. Members follow the
+    /// notice when their pinned operator key verifies it.
+    MoveHome {
+        /// The address members reach this node's home listener at
+        /// (`[mesh] home_url`), e.g. https://mesh.example.org
+        #[arg(long)]
+        to: String,
+        /// Move without asking. For scripts.
+        #[arg(long)]
+        yes: bool,
+    },
     /// List the hub's members and their channels.
     Members,
     /// Revoke a member on the hub (a lost or retired node). Allowed for the
@@ -1579,6 +1593,36 @@ async fn mesh_command(cmd: MeshCommand) -> Result<()> {
             println!(
                 "fingerprint: {}",
                 proto::enroll::fingerprint(&id.verifying_key().to_bytes())
+            );
+            Ok(())
+        }
+        MeshCommand::MoveHome { to, yes } => {
+            let cfg = config::Config::try_load().map_err(|e| anyhow::anyhow!(e))?;
+            let from = cfg.mesh.hub_url.clone().ok_or_else(|| {
+                anyhow::anyhow!("this node dials no separate hub; there is nothing to move")
+            })?;
+            if !cfg.mesh.home {
+                anyhow::bail!(
+                    "this node is not home: set [mesh] home = true (and home_listen) and restart it first"
+                );
+            }
+            eprintln!("move the mesh from {from} to this node, reached at {to}.");
+            eprintln!(
+                "The old hub stops taking writes and tells every member to dial {to}; \
+                 members follow only a move the operator key signed. Keep the old hub \
+                 running until every member has moved."
+            );
+            confirm_on_terminal("Move the mesh home?", yes)?;
+            let v = node_call(
+                reqwest::Method::POST,
+                "/api/admin/mesh/move-home",
+                Some(serde_json::json!({ "to": to })),
+                None,
+            )
+            .await?;
+            println!(
+                "moved: {} member(s), {} channel(s), {} frame(s) from {}; this node dials its own home now",
+                v["members"], v["channels"], v["frames"], from
             );
             Ok(())
         }

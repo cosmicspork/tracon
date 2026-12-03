@@ -35,6 +35,7 @@ pub mod envelope;
 pub mod frame;
 pub mod keyring;
 pub mod keys;
+pub mod moved;
 pub mod names;
 pub mod relay;
 pub mod repo_record;

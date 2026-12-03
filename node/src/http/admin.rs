@@ -331,7 +331,7 @@ pub async fn create_invitation(
         .unwrap_or_else(|| mesh.hub_url().to_string());
     let invite = crate::mesh::enroll::open_invite(
         mesh.identity(),
-        mesh.hub_url(),
+        &mesh.hub_url(),
         &named,
         &channels,
         body.ttl_secs,
@@ -373,7 +373,7 @@ pub async fn poll_invitation(
     };
     if invite.received.is_none() {
         if let Some(request) =
-            crate::mesh::enroll::poll_invite(mesh.identity(), mesh.hub_url(), &code)
+            crate::mesh::enroll::poll_invite(mesh.identity(), &mesh.hub_url(), &code)
                 .await
                 .map_err(enrollment_error)?
         {
@@ -452,7 +452,7 @@ pub async fn admit_invitation(
     crate::mesh::enroll::admit(
         s.store(),
         mesh.identity(),
-        mesh.hub_url(),
+        &mesh.hub_url(),
         &request.node_id,
         &request.x25519_pub,
         &request.binding_sig,
@@ -496,7 +496,7 @@ pub async fn cancel_invitation(
 ) -> ApiResult<Json<Value>> {
     let mesh = hub(&s)?;
     let code = invitation_code(&code)?;
-    crate::mesh::enroll::cancel_invite(mesh.identity(), mesh.hub_url(), &code)
+    crate::mesh::enroll::cancel_invite(mesh.identity(), &mesh.hub_url(), &code)
         .await
         .map_err(enrollment_error)?;
     let mut invitations = mesh.invites().lock().map_err(|_| {
@@ -532,7 +532,7 @@ pub async fn remove_member(
         ));
     }
     let mesh = hub(&s)?;
-    crate::mesh::enroll::remove_member(mesh.identity(), mesh.hub_url(), id)
+    crate::mesh::enroll::remove_member(mesh.identity(), &mesh.hub_url(), id)
         .await
         .map_err(enrollment_error)?;
     let directory_refresh_error = mesh
@@ -577,7 +577,7 @@ pub async fn share_with_hub(
     }
     let mesh = hub(&s)?;
     let shared =
-        crate::mesh::enroll::share_with_hub(s.store(), mesh.identity(), mesh.hub_url(), &channels)
+        crate::mesh::enroll::share_with_hub(s.store(), mesh.identity(), &mesh.hub_url(), &channels)
             .await
             .map_err(enrollment_error)?;
     Ok(Json(json!({
@@ -992,4 +992,28 @@ pub async fn cancel_restart(
         ));
     }
     Ok(Json(crate::restart::status(&s.manager).await))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MoveHomeRequest {
+    /// The address members reach this node's home listener at.
+    pub to: String,
+}
+
+/// `POST /api/admin/mesh/move-home` with `{to}`: move the mesh from the hub
+/// this node dials to its own home (`tracon mesh move-home`). Only at the
+/// node's own machine, on a node that is home and holds the operator key,
+/// which signs the notice members follow.
+pub async fn move_home(
+    State(s): State<AppState>,
+    _admin: Administrator,
+    _local: Loopback,
+    Json(body): Json<MoveHomeRequest>,
+) -> ApiResult<Json<Value>> {
+    let mesh = hub(&s)?;
+    let moved = crate::mesh::move_home::move_home(mesh, &body.to)
+        .await
+        .map_err(|error| ApiError::new(StatusCode::CONFLICT, error))?;
+    Ok(Json(serde_json::to_value(moved).unwrap_or(Value::Null)))
 }
