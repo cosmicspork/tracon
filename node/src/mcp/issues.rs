@@ -235,14 +235,16 @@ fn forge(broker: &SharedBroker, ctx: &CallContext, args: &Value) -> Result<Forge
     }
 }
 
-/// A request to the forge, and what it answered.
-async fn send(
+/// A request to the forge, and what it answered; an error says too whether
+/// the request may have reached it (sent, and no answer heard), which a
+/// forge's own refusal or a connection never made says it did not.
+async fn send_reached(
     http: &reqwest::Client,
     forge: &Forge,
     method: reqwest::Method,
     url: &str,
     body: Option<&Value>,
-) -> Result<Value, String> {
+) -> Result<Value, (String, bool)> {
     let mut request = http.request(method, url);
     request = match forge {
         Forge::Github { token, .. } => request
@@ -255,7 +257,11 @@ async fn send(
     if let Some(body) = body {
         request = request.json(body);
     }
-    let res = request.send().await.map_err(|e| format!("forge: {e}"))?;
+    let res = request.send().await.map_err(|e| {
+        // Refused before it was sent: nothing reached the forge.
+        let unsent = e.is_connect() || e.is_builder();
+        (format!("forge: {e}"), !unsent)
+    })?;
     let status = res.status();
     let v: Value = res.json().await.unwrap_or(Value::Null);
     if !status.is_success() {
@@ -267,9 +273,22 @@ async fn send(
             .as_str()
             .map(str::to_string)
             .unwrap_or_else(|| v["message"].to_string());
-        return Err(format!("{name} answered {status}: {said}"));
+        return Err((format!("{name} answered {status}: {said}"), false));
     }
     Ok(v)
+}
+
+/// A request to the forge, and what it answered.
+async fn send(
+    http: &reqwest::Client,
+    forge: &Forge,
+    method: reqwest::Method,
+    url: &str,
+    body: Option<&Value>,
+) -> Result<Value, String> {
+    send_reached(http, forge, method, url, body)
+        .await
+        .map_err(|(error, _)| error)
 }
 
 /// Why a call is refused before its card is raised, if it is: the project
@@ -603,13 +622,57 @@ async fn list(http: &reqwest::Client, forge: &Forge, args: &Value) -> Result<Val
 }
 
 async fn create(http: &reqwest::Client, forge: &Forge, args: &Value) -> Result<Value, String> {
-    let title = text(args, "title").ok_or("title is required")?;
+    create_reached(http, forge, args)
+        .await
+        .map_err(|(error, _)| error)
+}
+
+/// What publishing a `report_issue` draft came to.
+#[derive(Debug)]
+pub enum Publication {
+    /// The issue, as [`ISSUE_CREATE`] answers.
+    Created(Value),
+    /// Nothing reached the forge: the draft can be published again.
+    Refused(String),
+    /// The request was sent and no answer heard: the issue may exist.
+    Uncertain(String),
+}
+
+/// Publish a `report_issue` draft to `project` on GitHub with the
+/// channel's credential, through the same code [`ISSUE_CREATE`] runs, so
+/// there is one path that writes an issue (#1307).
+pub async fn publish_report(
+    broker: &SharedBroker,
+    http: &reqwest::Client,
+    ctx: &CallContext,
+    project: &str,
+    title: &str,
+    body: &str,
+) -> Publication {
+    let args = json!({ "provider": "github", "project": project, "title": title, "body": body });
+    let forge = match forge(broker, ctx, &args) {
+        Ok(forge) => forge,
+        Err(error) => return Publication::Refused(error),
+    };
+    match create_reached(http, &forge, &args).await {
+        Ok(issue) => Publication::Created(issue),
+        Err((error, true)) => Publication::Uncertain(error),
+        Err((error, false)) => Publication::Refused(error),
+    }
+}
+
+async fn create_reached(
+    http: &reqwest::Client,
+    forge: &Forge,
+    args: &Value,
+) -> Result<Value, (String, bool)> {
+    let title = text(args, "title").ok_or(("title is required".to_string(), false))?;
     let body = args.get("body").and_then(Value::as_str).unwrap_or_default();
     let labels = strings(args, "labels").unwrap_or_default();
     let assignees = strings(args, "assignees").unwrap_or_default();
     match forge {
         Forge::Github { api, repo, .. } => {
-            let made = send(
+            let made = send_reached(
                 http,
                 forge,
                 reqwest::Method::POST,
@@ -668,7 +731,7 @@ async fn create(http: &reqwest::Client, forge: &Forge, args: &Value) -> Result<V
             if !labels.is_empty() {
                 body_json["labels"] = json!(labels.join(","));
             }
-            let made = send(
+            let made = send_reached(
                 http,
                 forge,
                 reqwest::Method::POST,

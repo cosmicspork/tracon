@@ -385,6 +385,21 @@ impl Store {
         .optional()
         .map_err(Into::into)
     }
+    /// Replace a draft's text, while it is still a draft: `false` once the
+    /// operator has begun publishing it, published it or discarded it.
+    pub fn revise_issue_draft(
+        &self,
+        id: &str,
+        title: &str,
+        body: &str,
+        attachments_json: &str,
+    ) -> Result<bool> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn.execute(
+            "UPDATE operator_issue SET title=?2, body=?3, attachments_json=?4 WHERE id=?1 AND state='draft'",
+            params![id, title, body, attachments_json],
+        )? == 1)
+    }
     pub fn begin_issue_publication(&self, id: &str) -> Result<bool> {
         let conn = self.conn.lock().unwrap();
         Ok(conn.execute("UPDATE operator_issue SET state='publishing', approved_ms=?2 WHERE id=?1 AND state='draft'", params![id, now_ms()])? == 1)
@@ -549,7 +564,7 @@ impl Store {
     }
 }
 
-/// The number GitHub gave an issue, from the URL `gh issue create` prints.
+/// The number GitHub gave an issue, from its URL.
 pub fn issue_number(url: &str) -> Option<i64> {
     let (path, number) = url.trim().trim_end_matches('/').rsplit_once('/')?;
     if !path.ends_with("/issues")
