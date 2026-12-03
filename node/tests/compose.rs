@@ -56,6 +56,7 @@ impl Harness {
                 policy_sha256: None,
                 policy_receipt_v1: None,
                 harnesses_json: None,
+                runtimes_json: None,
             })
             .unwrap();
         let adapter = Arc::new(FakeAdapter {

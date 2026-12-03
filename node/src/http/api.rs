@@ -991,6 +991,11 @@ pub struct ImportTransferBody {
     budget_tokens: Option<i64>,
     #[serde(default)]
     branch: Option<String>,
+    /// The runtime the imported session executes on, of those this node
+    /// offers. Absent or empty: a fork's own choice, else this node's
+    /// placement rules.
+    #[serde(default, deserialize_with = "crate::provider::de_execute_on")]
+    execute_on: Option<crate::provider::ProviderKind>,
 }
 
 /// Turn one staged, verified transfer into a new, local session. A version 2
@@ -1224,6 +1229,9 @@ pub(super) async fn import_staged(
         harness: fork.and_then(|fork| fork.harness.clone()),
         on_exhaustion: None,
         told_reviews: Vec::new(),
+        execute_on: body
+            .execute_on
+            .or_else(|| fork.and_then(|fork| fork.execute_on)),
         request_id: None,
         project_id: project_id.clone(),
     };
@@ -2063,6 +2071,10 @@ pub struct ComposeBody {
     /// model's credential decides.
     #[serde(default)]
     pub harness: Option<String>,
+    /// The runtime to execute on, of those `node_id` offers; empty, the
+    /// node's placement rules decide (`NewSession::execute_on`).
+    #[serde(default, deserialize_with = "crate::provider::de_execute_on")]
+    pub execute_on: Option<crate::provider::ProviderKind>,
 }
 
 fn plan_phase() -> Phase {
@@ -2096,6 +2108,10 @@ async fn compose_inner(s: AppState, c: ComposeBody) -> ApiResult<Response> {
                 .into(),
         ));
     }
+    // A runtime that cannot be asked for is refused before the item is
+    // written, like the phase above.
+    s.manager
+        .check_runtime_choice(c.node_id.as_deref(), c.execute_on)?;
     let item = crate::corpus::work::create(
         s.store(),
         s.manager.bus(),
@@ -2125,6 +2141,7 @@ async fn compose_inner(s: AppState, c: ComposeBody) -> ApiResult<Response> {
         harness: c.harness,
         on_exhaustion: None,
         told_reviews: Vec::new(),
+        execute_on: c.execute_on,
         request_id: None,
         project_id: None,
         branch: c.branch,

@@ -332,7 +332,9 @@ kind = "podman"                     # Linux; or "kubernetes", for a pod-hosted n
                                     # tries
 # digitalocean = "off"              # off | overflow (only once every local provider is full) | prefer.
                                     # A node whose own boundary is not verified asks first: a card
-                                    # offers DigitalOcean, and nothing moves without it
+                                    # offers DigitalOcean, and nothing moves without it. A start
+                                    # that names its runtime (`execute_on`, `--runs-on`) is not
+                                    # decided here: it runs there or is refused with why
                                     # Sessions on this node's own runtime at once are its table's
                                     # max_sessions; one more is full, and overflows or is refused
 # [placement.channel.acme]          # one channel's requirements

@@ -212,6 +212,12 @@ reachable again, when the peer is heard from again, and after the host resumes f
 suspend, and applies the answer as that peer's snapshot. The contract version is
 unmoved: an older peer cannot read the op and answers that it runs an older build, and
 its copies settle at its next listing as before.
+The `node` payload's row may carry `runtimes`, the runtimes the sender offers a session
+(`{ runtime, tier, default }`), and a `create` command's `spec` or a fork package may
+carry `execute_on`, the one the session must execute on. Both are additive and the
+contract version is unmoved: a node that lists no runtimes predates `execute_on`, so a
+sender never asks it to start a session on a named one; an older owner would ignore
+the field.
 A peer mirrors a session-less card by the channel it was listed on and sends an
 `answer` for it to the card's node, which decides and runs it for a co-member of the
 channel. An `answer` that is an admin action on the card's node (allowing a repository

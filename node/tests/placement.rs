@@ -168,6 +168,7 @@ fn node_row(ready: bool) -> NodeRow {
         policy_sha256: None,
         policy_receipt_v1: None,
         harnesses_json: None,
+        runtimes_json: None,
     }
 }
 
@@ -309,8 +310,18 @@ async fn node_with(fake: &FakeDo, client_repo: &str, adjust: impl FnOnce(&mut Co
 
 impl Node {
     async fn start(&self, repo: &str) -> String {
-        let body =
+        let (status, body) = self.start_with(repo, json!({})).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        body["id"].as_str().unwrap().to_string()
+    }
+
+    /// `POST /api/sessions` for `repo`, with `extra`'s keys added.
+    async fn start_with(&self, repo: &str, extra: Value) -> (StatusCode, Value) {
+        let mut body =
             json!({"channel": "personal", "repo_path": repo, "model": "anthropic-key/claude-x"});
+        for (key, value) in extra.as_object().cloned().unwrap_or_default() {
+            body[key] = value;
+        }
         let response = self
             .app
             .clone()
@@ -329,8 +340,7 @@ impl Node {
             .await
             .unwrap();
         let body: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
-        assert_eq!(status, StatusCode::CREATED, "{body}");
-        body["id"].as_str().unwrap().to_string()
+        (status, body)
     }
 
     /// The `n`th event of `kind`, once there is one.
@@ -568,8 +578,143 @@ async fn placement_asks_overflows_and_keeps_client_work_home() {
         .iter()
         .any(|l| l["capability"] == "dns" && l["value"] == "provider-open"));
 
+    chosen_runtimes(&fake, &client_path.to_string_lossy()).await;
     burst_at_the_local_limit(&fake, &client_path.to_string_lossy()).await;
     full_without_digitalocean(&fake, &client_path.to_string_lossy()).await;
+}
+
+/// A start that names its runtime (`execute_on`, #1280) runs there or is
+/// refused with why: never another runtime, and never a card, since the
+/// operator already chose. Every session records where it runs.
+async fn chosen_runtimes(fake: &FakeDo, client_repo: &str) {
+    let node = node_with(fake, client_repo, |cfg| {
+        cfg.placement.local_limit = None;
+    })
+    .await;
+    let offered = node.manager.offered_runtimes();
+    let names: Vec<(&str, &str, bool)> = offered
+        .iter()
+        .map(|r| (r.runtime.as_str(), r.tier.as_str(), r.default))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("podman", "container", true),
+            ("digitalocean", "microvm", false)
+        ]
+    );
+
+    // Unverified here: chosen DigitalOcean runs there with no card...
+    let (status, body) = node
+        .start_with(&repo("chosen-do"), json!({"execute_on": "digitalocean"}))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let sent = body["id"].as_str().unwrap().to_string();
+    let placed = node.event(&sent, "placement", 0).await;
+    assert_eq!(placed["decision"], "place", "{placed}");
+    assert_eq!(placed["provider"], "digitalocean");
+    assert_eq!(placed["chosen"], "digitalocean");
+    node.event(&sent, "session_started", 0).await;
+    assert!(node.store.approvals_of_session(&sent).unwrap().is_empty());
+    let row = node.store.get_session(&sent).unwrap().unwrap();
+    assert_eq!(row.runs_on.as_deref(), Some("digitalocean"));
+    assert_eq!(row.runs_on_tier.as_deref(), Some("microvm"));
+
+    // ...and chosen Podman is refused, not asked about or sent elsewhere.
+    let (status, body) = node
+        .start_with(
+            &repo("chosen-podman-refused"),
+            json!({"execute_on": "podman"}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let refused = body["id"].as_str().unwrap().to_string();
+    let decision = node.event(&refused, "placement", 0).await;
+    assert_eq!(decision["decision"], "refuse", "{decision}");
+    let row = node.settled(&refused).await;
+    assert_ne!(row.state, "running");
+    let error = row.last_error.unwrap_or_default();
+    assert!(error.contains("podman was chosen"), "{error}");
+    assert!(error.contains("not verified"), "{error}");
+    assert!(node
+        .store
+        .approvals_of_session(&refused)
+        .unwrap()
+        .is_empty());
+
+    // Verified: chosen Podman runs here, and so does a start that names
+    // nothing, both recorded.
+    node.store.put_node(&node_row(true)).unwrap();
+    let (status, body) = node
+        .start_with(&repo("chosen-podman"), json!({"execute_on": "podman"}))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let here = body["id"].as_str().unwrap().to_string();
+    node.event(&here, "session_started", 0).await;
+    let row = node.store.get_session(&here).unwrap().unwrap();
+    assert_eq!(row.runs_on.as_deref(), Some("podman"));
+    assert_eq!(row.runs_on_tier.as_deref(), Some("container"));
+    let (status, body) = node
+        .start_with(&repo("chosen-none"), json!({"execute_on": ""}))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let undecided = body["id"].as_str().unwrap().to_string();
+    node.event(&undecided, "session_started", 0).await;
+    let row = node.store.get_session(&undecided).unwrap().unwrap();
+    assert_eq!(row.runs_on.as_deref(), Some("podman"));
+
+    // A runtime this node does not offer, or none at all, is refused at
+    // the start, in words.
+    let (status, body) = node
+        .start_with(&repo("chosen-k8s"), json!({"execute_on": "kubernetes"}))
+        .await;
+    assert!(status.is_client_error(), "{status} {body}");
+    let said = body["error"]["message"].as_str().unwrap_or_default();
+    assert!(said.contains("does not offer kubernetes"), "{body}");
+    let (status, body) = node
+        .start_with(&repo("chosen-bogus"), json!({"execute_on": "lambda"}))
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert!(body.to_string().contains("no runtime is called"), "{body}");
+
+    // A peer is asked only for a runtime its hello advertised: one that
+    // advertises none predates the choice and would not honour it.
+    use tracon::provider::ProviderKind;
+    node.store.ensure_peer_node("n2").unwrap();
+    let old = node
+        .manager
+        .check_runtime_choice(Some("n2"), Some(ProviderKind::DigitalOcean))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        old.contains("cannot be told where a session executes"),
+        "{old}"
+    );
+    let mut peer = node_row(true);
+    peer.id = "n2".into();
+    peer.name = "home".into();
+    peer.is_self = 0;
+    peer.runtimes_json =
+        Some(r#"[{"runtime":"kubernetes","tier":"container","default":true}]"#.into());
+    node.store.put_node(&peer).unwrap();
+    let unoffered = node
+        .manager
+        .check_runtime_choice(Some("n2"), Some(ProviderKind::DigitalOcean))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        unoffered.contains("home does not offer digitalocean; it offers kubernetes"),
+        "{unoffered}"
+    );
+    node.manager
+        .check_runtime_choice(Some("n2"), Some(ProviderKind::Kubernetes))
+        .unwrap();
+    node.manager.check_runtime_choice(Some("n2"), None).unwrap();
+    // Its hello carries the list, and the mirror reads it back.
+    let wire = peer.to_json();
+    assert_eq!(wire["runtimes"][0]["runtime"], "kubernetes", "{wire}");
+    let read = NodeRow::from_json(&wire).unwrap();
+    assert_eq!(read.runtimes(), peer.runtimes());
 }
 
 /// A runtime's `max_sessions` holds with DigitalOcean off and no

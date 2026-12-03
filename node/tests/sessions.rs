@@ -67,6 +67,7 @@ impl Harness {
                 policy_sha256: None,
                 policy_receipt_v1: None,
                 harnesses_json: None,
+                runtimes_json: None,
             })
             .unwrap();
         let events = Arc::new(Mutex::new(None));
@@ -251,6 +252,7 @@ async fn an_explicit_model_the_channel_cannot_authenticate_is_refused_by_create_
             harness: None,
             on_exhaustion: None,
             told_reviews: Vec::new(),
+            execute_on: None,
             request_id: None,
             project_id: None,
         })
@@ -441,6 +443,7 @@ async fn a_refused_node_refuses_sessions_and_says_which_check_failed() {
             policy_sha256: None,
             policy_receipt_v1: None,
             harnesses_json: None,
+            runtimes_json: None,
         })
         .unwrap();
     let (status, body) = h
@@ -490,6 +493,7 @@ async fn a_version_mismatch_blocks_new_sessions() {
             policy_sha256: None,
             policy_receipt_v1: None,
             harnesses_json: None,
+            runtimes_json: None,
         })
         .unwrap();
     let (status, body) = h
@@ -581,6 +585,7 @@ async fn a_draft_survives_the_node_restarting() {
                 policy_sha256: None,
                 policy_receipt_v1: None,
                 harnesses_json: None,
+                runtimes_json: None,
             })
             .unwrap();
         let id = insert_running_session(&store, 1000);
@@ -875,6 +880,7 @@ async fn a_budget_is_not_changed_for_another_nodes_session_or_an_ended_one() {
             policy_sha256: None,
             policy_receipt_v1: None,
             harnesses_json: None,
+            runtimes_json: None,
         })
         .unwrap();
     h.store.insert_session(&away).unwrap();
@@ -1044,6 +1050,8 @@ fn insert_session_for_item(store: &Arc<Store>, budget: i64, item: Option<&str>) 
             forked_from: None,
             manifest_digest: None,
             open_turn_tokens: 0,
+            runs_on: None,
+            runs_on_tier: None,
             request_id: None,
         })
         .unwrap();
@@ -1181,6 +1189,7 @@ impl Rig {
                 policy_sha256: None,
                 policy_receipt_v1: None,
                 harnesses_json: None,
+                runtimes_json: None,
             })
             .unwrap();
         let session_id = insert_running_session(&store, budget);
@@ -1895,6 +1904,7 @@ async fn a_stop_that_lands_before_the_startup_handoff_is_never_resurrected() {
             policy_sha256: None,
             policy_receipt_v1: None,
             harnesses_json: None,
+            runtimes_json: None,
         })
         .unwrap();
     let session_id = insert_running_session(&store, 10_000);
@@ -2021,6 +2031,7 @@ async fn reconcile_after_restart_closes_paused_sessions_and_keeps_an_external_fe
             policy_sha256: None,
             policy_receipt_v1: None,
             harnesses_json: None,
+            runtimes_json: None,
         })
         .unwrap();
     let managed_id = insert_running_session(&store, 10_000);
@@ -2072,6 +2083,8 @@ async fn reconcile_after_restart_closes_paused_sessions_and_keeps_an_external_fe
             forked_from: None,
             manifest_digest: None,
             open_turn_tokens: 0,
+            runs_on: None,
+            runs_on_tier: None,
             request_id: None,
         })
         .unwrap();
@@ -3121,6 +3134,7 @@ async fn mcp_harness(store_toml: &str) -> (axum::Router, Arc<Store>, Manager) {
             policy_sha256: None,
             policy_receipt_v1: None,
             harnesses_json: None,
+            runtimes_json: None,
         })
         .unwrap();
     let cfg = Arc::new(Config::default());
@@ -3345,6 +3359,7 @@ async fn orientation_on(
             policy_sha256: None,
             policy_receipt_v1: None,
             harnesses_json: None,
+            runtimes_json: None,
         })
         .unwrap();
     // Something to be told: a directive on the channel.
@@ -3472,6 +3487,7 @@ async fn orientation_on(
                 harness: None,
                 on_exhaustion: None,
                 told_reviews: Vec::new(),
+                execute_on: None,
                 request_id: None,
                 project_id: None,
             },
@@ -3630,6 +3646,7 @@ async fn an_execute_session_starts_on_its_plan_without_a_nudge() {
                 harness: None,
                 on_exhaustion: None,
                 told_reviews: Vec::new(),
+                execute_on: None,
                 request_id: None,
                 project_id: None,
             },
@@ -4923,6 +4940,7 @@ async fn a_review_sent_back_while_its_continuation_is_made_is_told_once() {
         harness: None,
         on_exhaustion: None,
         told_reviews: tracon::session::told_reviews(&carried),
+        execute_on: None,
         request_id: None,
         project_id: None,
     };
@@ -5254,6 +5272,7 @@ async fn a_harness_that_never_starts_fails_the_session_visibly_and_removes_the_h
             policy_sha256: None,
             policy_receipt_v1: None,
             harnesses_json: None,
+            runtimes_json: None,
         })
         .unwrap();
     let mut cfg = Config::default();
@@ -5302,6 +5321,7 @@ async fn a_harness_that_never_starts_fails_the_session_visibly_and_removes_the_h
                 harness: None,
                 on_exhaustion: None,
                 told_reviews: Vec::new(),
+                execute_on: None,
                 request_id: None,
                 project_id: None,
             },
@@ -7785,6 +7805,7 @@ async fn a_moved_session_takes_over_a_peers_item_and_project_but_not_its_review(
             harness: None,
             on_exhaustion: None,
             told_reviews: Vec::new(),
+            execute_on: None,
             request_id: None,
             project_id: Some("p-moved".into()),
         })
@@ -8080,12 +8101,26 @@ async fn a_fork_on_the_same_node_branches_from_the_sources_workspace_and_leaves_
         )
         .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+    // Nor a runtime this node does not offer: refused before anything is
+    // made for the fork.
+    let (status, refused) = h
+        .call(
+            "POST",
+            &format!("/api/sessions/{source}/fork"),
+            Some(json!({ "execute_on": "digitalocean" })),
+        )
+        .await;
+    assert!(status.is_client_error(), "{status} {refused}");
+    assert!(
+        refused.to_string().contains("this node offers no runtime"),
+        "{refused}"
+    );
 
     let (status, forked) = h
         .call(
             "POST",
             &format!("/api/sessions/{source}/fork"),
-            Some(json!({ "note": "try the streaming approach instead" })),
+            Some(json!({ "note": "try the streaming approach instead", "execute_on": "" })),
         )
         .await;
     assert_eq!(status, StatusCode::CREATED, "{forked}");

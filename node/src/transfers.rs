@@ -176,6 +176,15 @@ pub struct TransferFork {
     /// A new task made for the fork where it starts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub new_item: Option<ForkItem>,
+    /// The runtime the fork executes on where it starts. Absent: that
+    /// node's placement rules decide. A package naming one is only sent to
+    /// a node that advertises it (`Manager::check_runtime_choice`).
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::provider::de_execute_on"
+    )]
+    pub execute_on: Option<crate::provider::ProviderKind>,
 }
 
 /// A task made for a fork as it starts.

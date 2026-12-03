@@ -47,7 +47,7 @@ use serde::{Deserialize, Serialize};
 use tracon_sandbox::node::{SandboxConn, SandboxServer};
 
 pub use capabilities::{Capabilities, CapabilityReport};
-pub use placement::{place, Candidate, Placement, Room};
+pub use placement::{place, place_on, Candidate, Placement, Room};
 pub use requirements::{DoMode, Requirements};
 
 use crate::boundary::BoundaryReport;
@@ -80,6 +80,26 @@ impl ProviderKind {
         self == Self::DigitalOcean
     }
 
+    /// The provider named `name`, as `as_str` spells it.
+    pub fn parse(name: &str) -> Option<Self> {
+        match name.trim() {
+            "podman" => Some(Self::Podman),
+            "apple" => Some(Self::Apple),
+            "kubernetes" => Some(Self::Kubernetes),
+            "digitalocean" => Some(Self::DigitalOcean),
+            _ => None,
+        }
+    }
+
+    /// How its sandboxes are separated from the host: a VM of their own on a
+    /// Mac and on DigitalOcean, a container elsewhere.
+    pub fn tier(self) -> capabilities::Tier {
+        match self {
+            Self::Apple | Self::DigitalOcean => capabilities::Tier::Microvm,
+            Self::Podman | Self::Kubernetes => capabilities::Tier::Container,
+        }
+    }
+
     /// The provider a boundary backend is, by `Backend::kind`.
     pub fn of_backend(kind: &str) -> Option<Self> {
         match kind {
@@ -88,6 +108,25 @@ impl ProviderKind {
             "apple" => Some(Self::Apple),
             _ => None,
         }
+    }
+}
+
+/// Read an optional runtime choice (`execute_on`): absent, null or empty is
+/// no choice, so the node's placement rules decide; anything else must name
+/// a runtime.
+pub fn de_execute_on<'de, D>(deserializer: D) -> Result<Option<ProviderKind>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let named: Option<String> = Option::deserialize(deserializer)?;
+    match named.as_deref().map(str::trim) {
+        None | Some("") => Ok(None),
+        Some(name) => ProviderKind::parse(name).map(Some).ok_or_else(|| {
+            serde::de::Error::custom(format!(
+                "execute_on: no runtime is called {name:?}; name one of podman, apple, \
+                 kubernetes or digitalocean, or leave it empty to let the node decide"
+            ))
+        }),
     }
 }
 

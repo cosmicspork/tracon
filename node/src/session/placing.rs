@@ -65,9 +65,10 @@ pub fn local_candidate(
     use crate::provider::capabilities::{
         Capabilities, Dns, ImageIdentityKind, Privilege, Route, RuntimeSocket, Tier,
     };
-    let (tier, privilege) = match kind {
-        ProviderKind::Apple => (Tier::Microvm, Privilege::RootInVm),
-        _ => (Tier::Container, Privilege::Unprivileged),
+    let tier = kind.tier();
+    let privilege = match tier {
+        Tier::Microvm => Privilege::RootInVm,
+        Tier::Container => Privilege::Unprivileged,
     };
     Candidate {
         kind,
@@ -84,6 +85,63 @@ pub fn local_candidate(
         closed: None,
         room: None,
     }
+}
+
+/// The runtimes this node offers a session, as its hello advertises them
+/// and a start's `execute_on` may name: its own (`backend_kind`, when that
+/// is a sandbox provider), and DigitalOcean when it is on here. The one
+/// marked `default` is what placement picks now for a session that names
+/// none and asks nothing of a provider: DigitalOcean with `prefer`, or when
+/// it is all there is, else the node's own.
+pub fn offered(
+    cfg: &crate::config::Config,
+    backend_kind: &str,
+) -> Vec<crate::store::OfferedRuntime> {
+    let local = ProviderKind::of_backend(backend_kind);
+    let elastic = crate::provider::digitalocean::runtime::enabled(cfg);
+    let prefer =
+        elastic && (local.is_none() || cfg.live().placement.digitalocean == DoMode::Prefer);
+    let runtime = |kind: ProviderKind, default: bool| crate::store::OfferedRuntime {
+        runtime: kind.as_str().to_string(),
+        tier: tier_name(kind).to_string(),
+        default,
+    };
+    let mut offered = Vec::new();
+    if let Some(kind) = local {
+        offered.push(runtime(kind, !prefer));
+    }
+    if elastic {
+        offered.push(runtime(ProviderKind::DigitalOcean, prefer));
+    }
+    offered
+}
+
+/// A runtime's tier as the session row and the hello spell it.
+pub fn tier_name(kind: ProviderKind) -> &'static str {
+    match kind.tier() {
+        crate::provider::capabilities::Tier::Container => "container",
+        crate::provider::capabilities::Tier::Microvm => "microvm",
+    }
+}
+
+/// Why `chosen` cannot be asked of a node offering `offered`, if it cannot.
+pub fn unoffered(
+    chosen: ProviderKind,
+    offered: &[crate::store::OfferedRuntime],
+    node: &str,
+) -> Option<String> {
+    if offered.iter().any(|r| r.runtime == chosen.as_str()) {
+        return None;
+    }
+    let names: Vec<&str> = offered.iter().map(|r| r.runtime.as_str()).collect();
+    Some(match names.is_empty() {
+        true => format!("{node} offers no runtime to choose"),
+        false => format!(
+            "{node} does not offer {}; it offers {}",
+            chosen.as_str(),
+            names.join(", ")
+        ),
+    })
 }
 
 /// Whether the node's own boundary is verified, as its last checks found.

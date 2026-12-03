@@ -2013,6 +2013,17 @@ const MIGRATIONS: &[&str] = &[
     r#"
     ALTER TABLE approval ADD COLUMN held_for_plugin TEXT;
     "#,
+    // 98: where a session executes, beside the node that supervises it
+    // (`SessionRow::runs_on`): the runtime placement put it on and that
+    // runtime's tier, set when placement resolves and again if the session
+    // is placed again. NULL until then, and on rows from before. A node's
+    // own row carries the runtimes it offers (`NodeRow::runtimes_json`),
+    // advertised in its hello like its models.
+    r#"
+    ALTER TABLE session ADD COLUMN runs_on TEXT;
+    ALTER TABLE session ADD COLUMN runs_on_tier TEXT;
+    ALTER TABLE node ADD COLUMN runtimes_json TEXT;
+    "#,
 ];
 
 /// Migrations that SQL alone cannot express, run right after the numbered

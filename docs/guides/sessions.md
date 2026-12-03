@@ -59,6 +59,36 @@ It prints the session id and name, node, phase, branch, model and its link; `--j
 prints the session as the node returned it. Refusals are printed as the node gave
 them, with a non-zero exit, as for `work start`.
 
+### Where a session executes
+
+A session has two places: the node that supervises it (its record, its card, its
+transcript) and the runtime its sandbox executes on: `podman`, `apple`, `kubernetes`
+or `digitalocean`, each with its tier (a `container`, or a `microvm` with a kernel of
+its own). The session's row records the second as `runs_on` and `runs_on_tier`, set
+when placement resolves and again if the session is placed again (its pod could not
+be scheduled), so a session sent to DigitalOcean by overflow says so.
+
+Each node advertises the runtimes it offers in its hello (`runtimes` on the node:
+its own runtime, and DigitalOcean when `[placement] digitalocean` is on and
+`[digitalocean]` is set up), marking as `default` the one its placement rules pick
+now for a start that asks nothing of a provider. A start can name one of them as
+`execute_on` on `POST /api/sessions`, `/api/compose`, `POST /api/sessions/{id}/fork`,
+a continuation (`execute_on` beside `session_id`), and a transfer's import, or with
+`--runs-on` on `tracon session start`, `tracon work start` and `tracon session fork`.
+Empty or absent, the node's placement rules decide as they always have. Named, the
+session runs there or not at all: a runtime the node does not offer is refused at
+the start, and one it offers but that cannot take the session now (full, its
+boundary not verified, ruled out by the channel's or repository's `[placement]`
+requirements) ends the start with that reason. It never falls back to another
+runtime. DigitalOcean named this way raises no "run on DigitalOcean" card, because
+the operator already chose it; a session overflow sends there still asks as before.
+So `tracon session fork <id> --runs-on digitalocean` hands local work to the cloud
+sandbox on the same node.
+
+A start that names a runtime and a peer is only sent to a peer whose hello listed
+that runtime. A peer on an older build lists none and would ignore the choice, so
+the start is refused here, in words, rather than run wherever that peer's rules say.
+
 **Usage** shows what the node's model gateway counted, per channel, as seen from this
 node. A ChatGPT/Codex subscription is metered in usage windows and credits rather than
 tokens, so for an `openai-codex` provider the page (and the Usage today card in
