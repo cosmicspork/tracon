@@ -79,7 +79,7 @@ fn entry_properties() -> Value {
 fn repository_property() -> Value {
     json!({
         "type": "string",
-        "description": "Only from a harness you run yourself: the repository to set up, by its forge identity (`github.com/owner/name`). The node reads and tries its own clone of it, and the channel must hold a forge credential that can clone it. A session sets up the repository it works in and leaves this out.",
+        "description": "Only for a harness you run yourself: the repository to set up, by its forge identity (`github.com/owner/name`). The node reads and tries its own clone of it, and the channel must hold a forge credential that can clone it.",
     })
 }
 
@@ -150,9 +150,9 @@ pub fn definitions() -> Vec<Value> {
                  Preparation is never lent the entry's `prepare_credentials` (named in \
                  `credentials_not_lent`): a package that needs one fails in a trial, and required \
                  checks install it from the base cache, which is warmed with them. \
-                 From a session, preparation reaches only hosts the session can already reach; \
-                 the rest are listed in `egress_not_tried`, and request_egress asks for one. From \
-                 a harness you run yourself, it reaches only the hosts the entry's `egress` names. Building a \
+                 Preparation reaches only hosts this session can already reach; the rest are \
+                 listed in `egress_not_tried`, and request_egress asks for one. From a harness \
+                 you run yourself, it reaches only the hosts the entry's `egress` names. Building a \
                  `dockerfile` this node has not built before is the operator's to allow, and \
                  approval_status then gives the started trial. {} Returns `running` (call again \
                  with its `trial_id`), `passed`, or `failed` with each step's exit and the end of \
