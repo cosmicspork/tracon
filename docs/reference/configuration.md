@@ -860,6 +860,13 @@ bundle is not sent it again; once you have fixed that peer, run `tracon policy p
 again to resend. A bundle that is missing, unsigned or malformed has no rules, and
 no rules means everything is asked.
 
+The signing key is the operator key, and any node holding it signs. `tracon operator
+key share --to <node>` gives it to another member, sealed to that node, after showing
+its name and fingerprint; `tracon operator key drop` removes it from a node; `tracon
+operator key status` lists which nodes hold it. Settings › Permissions & policies signs
+and applies on a holding node from any signed-in browser, with a passkey for each step
+when the browser is not on the node's own machine.
+
 A rule allows, denies, or is left to ask. Deny wins over allow whatever the order,
 and anything no rule names is asked. A deny matches its patterns anywhere in the
 call, arguments included, except the `title` and `body` of `submit_review` and

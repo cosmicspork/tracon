@@ -1156,8 +1156,12 @@ async fn a_request_relayed_by_a_same_host_proxy_is_not_local() {
     let gated: &[(&str, &str, Option<Value>)] = &[
         ("POST", "/api/manifest/skills", Some(json!({}))),
         ("POST", "/api/admin/policy/initialize", Some(json!({}))),
-        ("POST", "/api/admin/policy/preview", Some(json!({}))),
-        ("POST", "/api/admin/policy/apply", Some(json!({}))),
+        (
+            "POST",
+            "/api/admin/operator-key/share",
+            Some(json!({ "to": "x" })),
+        ),
+        ("POST", "/api/admin/operator-key/drop", None),
         (
             "POST",
             "/api/admin/maintenance/boundary-check",
@@ -1168,7 +1172,7 @@ async fn a_request_relayed_by_a_same_host_proxy_is_not_local() {
         ("POST", "/api/maintenance/storage", Some(json!({}))),
     ];
     // And the routes that rewrite what the node is (`node.toml`, the hub it
-    // trusts, the launch manifest) are admin actions: a relayed request is
+    // trusts, the launch manifest, its policy) are admin actions: a relayed request is
     // not the machine, so it is asked for a passkey, which this node, with no
     // public origin, cannot take.
     let hash = {
@@ -1226,6 +1230,18 @@ async fn a_request_relayed_by_a_same_host_proxy_is_not_local() {
             "POST",
             "/api/repos/environments/build",
             Some(json!({ "repo": "/src/x" })),
+        ),
+        // Policy is signed and installed on any node that holds the
+        // operator key, by an administrator confirming the exact request.
+        (
+            "POST",
+            "/api/admin/policy/preview",
+            Some(json!({ "toml": "" })),
+        ),
+        (
+            "POST",
+            "/api/admin/policy/apply",
+            Some(json!({ "toml": "", "signature": "", "bundle_sha256": "" })),
         ),
     ];
     for (host, forwarded) in PROXIES {

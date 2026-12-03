@@ -366,8 +366,8 @@ the text's size, the start of its SHA-256 and its first 200 characters, newlines
 escapes (any other character a prompt could not show is refused); starting, joining
 or leaving a mesh names the hub, quoted. What stays at the machine (`auth::Loopback`) is
 what acts on the host itself rather than on configuration: importing a skill package
-(it reads a host directory the caller names), the policy signing key and bundle
-installation, the service lifecycle (install, uninstall), the storage sweep and
+(it reads a host directory the caller names), creating the policy signing key,
+sharing and dropping it, the service lifecycle (install, uninstall), the storage sweep and
 the boundary re-check. Restarting is not among them: it is `POST /api/admin/restart`
 (above), which drains first and works under every supervisor. The desktop app's own
 "Restart node" (General › Version & updates) runs `tracon service restart` through the
@@ -1092,13 +1092,32 @@ serve stale policy but not new policy.
 **Administration is an explicit operator capability, not a loopback exemption.**
 Mesh admission, removal, and hub-key sharing, starting, joining and leaving a mesh,
 and every `node.toml` edit accept authenticated administrators from the remote UI,
-each confirmed there with a passkey (see [Reaching a node](#reaching-a-node)). Policy
-signing/install and host service actions additionally require a local request (see [Reaching a node](#reaching-a-node)), which a proxy on
-the node's own host does not make. Service actions name only the supported fixed supervisor,
+each confirmed there with a passkey (see [Reaching a node](#reaching-a-node)). So are
+policy signing and installation, on any node that holds the operator key (below).
+Creating the first signing identity, sharing or dropping the operator key, and host
+service actions require a local request (see [Reaching a node](#reaching-a-node)),
+which a proxy on the node's own host does not make. Service actions name only the supported fixed supervisor,
 refuse active work or ambiguous process identity, and report scheduling rather
 than pretending a restart has already succeeded. The restart route that applies a
 configuration change (see [Configuration](#configuration)) drains active work instead
 of refusing it, and also restarts a node in a Kubernetes pod.
+
+**The policy key is the operator key, and more than one node can hold it.** It stands
+for the operator across the mesh: every node pins its public half (`policy-key.pub`,
+handed over at enrollment) and accepts policy only from it. Any node holding the
+private half (`policy-key`) signs and rolls out policy, for an administrator at the
+node or from a browser signed in to it with a passkey confirming each request; a node
+without it refuses to sign and says which nodes hold it. `tracon operator key share
+--to <node>`, run at a holder after it shows the receiver's name and identity
+fingerprint, seals the private half to that node's own key alone
+(`Payload::OperatorKey`, direct). The receiver keeps it only if it is the key it
+already pins, so a share can let a node sign but never change what it trusts, and
+answers with a receipt either way. `tracon operator key drop` removes it from a node,
+which keeps its pin. Each node's hello says whether it holds the key
+(`policy.holds_key`), and policy status lists the holders. The key never appears in an
+API response, a log line (the payload's field redacts itself) or a rollout row. The
+expected shape is the always-on node holding it, with a recovery copy on a machine the
+operator owns; see [RECOVERY.md](RECOVERY.md#the-operator-key).
 
 **A policy preview is a signed artifact with a fixed baseline.** Application
 compares the preview's expected installed hash while holding the same policy lock

@@ -39,6 +39,10 @@ enum Command {
     /// Manage the signed policy bundle.
     #[command(subcommand)]
     Policy(PolicyCommand),
+    /// The operator: the key that stands for you across the mesh (talks to
+    /// `tracon serve`).
+    #[command(subcommand)]
+    Operator(OperatorCommand),
     /// Join a hub from an invitation URL or code printed by `tracon mesh invite`.
     Enroll {
         invitation: String,
@@ -974,6 +978,39 @@ enum ExternalCommand {
 }
 
 #[derive(Subcommand)]
+enum OperatorCommand {
+    /// The operator key: the policy key, which any node holding it can sign
+    /// policy with.
+    #[command(subcommand)]
+    Key(OperatorKeyCommand),
+}
+
+#[derive(Subcommand)]
+enum OperatorKeyCommand {
+    /// Its fingerprint, whether this node holds it, and which nodes do.
+    Status,
+    /// Give the operator key to another member, sealed to that node alone,
+    /// after showing its name and fingerprint for you to confirm. That node
+    /// can then sign policy too.
+    Share {
+        /// The member: its name, its `node-…` name, or its id (a unique
+        /// prefix will do).
+        #[arg(long)]
+        to: String,
+        /// Share without asking, once the node is shown. For scripts.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Remove the operator key from this node. It keeps verifying policy,
+    /// and can no longer sign it.
+    Drop {
+        /// Drop without asking. For scripts.
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
+#[derive(Subcommand)]
 enum PolicyCommand {
     /// Generate a signing key. The private half stays on this machine and never
     /// reaches the hub, so a compromised hub can serve stale policy but not new.
@@ -1277,6 +1314,7 @@ async fn main() -> Result<()> {
             Ok(())
         }
         Command::Policy(cmd) => policy_command(cmd),
+        Command::Operator(OperatorCommand::Key(cmd)) => operator_key_command(cmd).await,
         Command::Enroll {
             invitation,
             name,
@@ -3462,25 +3500,17 @@ async fn external_command(cmd: ExternalCommand) -> Result<()> {
     }
 }
 
-/// Say which node's operator token is about to change, and ask. Without a
-/// terminal to ask on, only `--yes` goes ahead. The identity check runs first,
-/// so a node this state directory is not is refused before anything is asked.
-async fn confirm_token_change(verb: &str, yes: bool) -> Result<()> {
+/// Ask `question` on the terminal; only yes goes ahead. Without a terminal,
+/// only `--yes` does.
+fn confirm_on_terminal(question: &str, yes: bool) -> Result<()> {
     use std::io::{BufRead, IsTerminal, Write};
-    check_target_identity().await?;
-    let facts = node_facts().await?;
-    eprintln!(
-        "{verb} the operator token of {} at {}; every logged-in client is logged out.",
-        facts.describe(),
-        node_url()?
-    );
     if yes {
         return Ok(());
     }
     if !std::io::stdin().is_terminal() {
         anyhow::bail!("nothing changed: there is no terminal to confirm on; pass --yes");
     }
-    eprint!("Continue? [y/N] ");
+    eprint!("{question} [y/N] ");
     std::io::stderr().flush()?;
     let mut answer = String::new();
     std::io::stdin().lock().read_line(&mut answer)?;
@@ -3489,6 +3519,131 @@ async fn confirm_token_change(verb: &str, yes: bool) -> Result<()> {
     } else {
         anyhow::bail!("nothing changed")
     }
+}
+
+/// The holders `GET /api/admin/operator-key` lists, by name.
+fn holder_names(v: &serde_json::Value) -> String {
+    let names: Vec<String> = v["holders"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|h| {
+            let id = h["node_id"].as_str().unwrap_or("");
+            let name = tracon::names::node(id, h["name"].as_str().filter(|m| !m.is_empty()));
+            if h["is_self"] == true {
+                format!("{name} (this node)")
+            } else {
+                name
+            }
+        })
+        .collect();
+    if names.is_empty() {
+        "none known".into()
+    } else {
+        names.join(", ")
+    }
+}
+
+async fn operator_key_command(cmd: OperatorKeyCommand) -> Result<()> {
+    use reqwest::Method;
+    let status = node_call(Method::GET, "/api/admin/operator-key", None, None).await?;
+    let fingerprint = status["fingerprint"].as_str().unwrap_or("none");
+    match cmd {
+        OperatorKeyCommand::Status => {
+            println!("operator key: {fingerprint}");
+            println!(
+                "held here:    {}",
+                if status["held_here"] == true {
+                    "yes"
+                } else {
+                    "no"
+                }
+            );
+            println!("held by:      {}", holder_names(&status));
+            Ok(())
+        }
+        OperatorKeyCommand::Share { to, yes } => {
+            if status["held_here"] != true {
+                anyhow::bail!(
+                    "this node does not hold the operator key; share it from a node that does ({})",
+                    holder_names(&status)
+                );
+            }
+            let nodes = node_call(Method::GET, "/api/nodes", None, None).await?;
+            let nodes = nodes.as_array().cloned().unwrap_or_default();
+            let node = resolve_node(&nodes, &to)?;
+            if node["is_self"] == true {
+                anyhow::bail!("this node already holds the operator key");
+            }
+            let id = node["id"].as_str().unwrap_or_default();
+            eprintln!("operator key {fingerprint}");
+            eprintln!("give it to:  {}", node_label(node));
+            eprintln!(
+                "its fingerprint: {}",
+                proto::enroll::fingerprint_hex(id).unwrap_or_else(|| "unknown".into())
+            );
+            eprintln!(
+                "That node will be able to sign policy for every node in the mesh, \
+                 until it drops the key or the key is rotated."
+            );
+            confirm_on_terminal(
+                "Is that the node, and its fingerprint as it prints it?",
+                yes,
+            )?;
+            let v = node_call(
+                Method::POST,
+                "/api/admin/operator-key/share",
+                Some(serde_json::json!({ "to": id })),
+                None,
+            )
+            .await?;
+            println!(
+                "sealed to {}; it keeps the key when it next hears from the hub. \
+                 `tracon operator key status` lists it once it says so (share {})",
+                node_label(node),
+                v["share_id"].as_str().unwrap_or("")
+            );
+            Ok(())
+        }
+        OperatorKeyCommand::Drop { yes } => {
+            if status["held_here"] != true {
+                println!("this node does not hold the operator key; nothing to drop");
+                return Ok(());
+            }
+            let others: Vec<&serde_json::Value> = status["holders"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|h| h["is_self"] != true)
+                .collect();
+            if others.is_empty() {
+                eprintln!(
+                    "No other node is known to hold the operator key. Dropped here, nothing \
+                     can sign policy again unless you kept a copy of it."
+                );
+            } else {
+                eprintln!("Also held by: {}", holder_names(&status));
+            }
+            confirm_on_terminal("Remove the operator key from this node?", yes)?;
+            node_call(Method::POST, "/api/admin/operator-key/drop", None, None).await?;
+            println!("dropped; this node still verifies policy signed with it");
+            Ok(())
+        }
+    }
+}
+
+/// Say which node's operator token is about to change, and ask. Without a
+/// terminal to ask on, only `--yes` goes ahead. The identity check runs first,
+/// so a node this state directory is not is refused before anything is asked.
+async fn confirm_token_change(verb: &str, yes: bool) -> Result<()> {
+    check_target_identity().await?;
+    let facts = node_facts().await?;
+    eprintln!(
+        "{verb} the operator token of {} at {}; every logged-in client is logged out.",
+        facts.describe(),
+        node_url()?
+    );
+    confirm_on_terminal("Continue?", yes)
 }
 
 async fn auth_command(cmd: AuthCommand) -> Result<()> {

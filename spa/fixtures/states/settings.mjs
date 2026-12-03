@@ -473,6 +473,10 @@ const POLICY = {
     },
   ],
   signing_key_present: true,
+  key_holders: [
+    { node_id: SELF, name: 'laptop', is_self: true },
+    { node_id: PEER, name: 'workstation', is_self: false },
+  ],
 }
 
 const cap = (available, reason, recovery) => ({ available, reason, recovery })
@@ -1251,6 +1255,12 @@ export default [
       await click(page, 'Preview & sign')
       await page.locator('.target input').first().check()
     },
+  }),
+  S('policies-key-elsewhere', '/settings#policies', 'Policies: this node does not hold the operator key', {
+    note: 'Editing is off here, and the helper names the node that holds the key.',
+    since: '#1293',
+    over: { '/api/admin/policy': { ...POLICY, signing_key_present: false, key_holders: [{ node_id: PEER, name: 'workstation', is_self: false }] } },
+    act: (page) => page.locator('details.edit-policy').evaluate((el) => (el.open = true)),
   }),
   S('policies-uninitialized', '/settings#policies', 'Policies: nothing installed, untrusted, no grants', {
     over: {

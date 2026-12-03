@@ -254,6 +254,8 @@ impl Mirror {
             Payload::KeyHandoff { .. } => Applied::Unhandled("key_handoff"),
             Payload::PolicyBundle { .. } => Applied::Unhandled("policy_bundle"),
             Payload::PolicyReceipt { .. } => Applied::Unhandled("policy_receipt"),
+            Payload::OperatorKey { .. } => Applied::Unhandled("operator_key"),
+            Payload::OperatorKeyReceipt { .. } => Applied::Unhandled("operator_key_receipt"),
             Payload::CredentialHandoff { .. } => Applied::Unhandled("credential_handoff"),
             Payload::CredentialRevoke { .. } => Applied::Unhandled("credential_revoke"),
             Payload::CredentialRequest { .. } => Applied::Unhandled("credential_request"),

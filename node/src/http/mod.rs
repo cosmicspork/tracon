@@ -179,6 +179,15 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/admin/policy/preview", post(policy_admin::preview))
         .route("/api/admin/policy/apply", post(policy_admin::apply))
+        .route("/api/admin/operator-key", get(policy_admin::operator_key))
+        .route(
+            "/api/admin/operator-key/share",
+            post(policy_admin::share_operator_key),
+        )
+        .route(
+            "/api/admin/operator-key/drop",
+            post(policy_admin::drop_operator_key),
+        )
         .route(
             "/api/admin/policy/rollouts/{id}/retry",
             post(policy_admin::retry),
@@ -1621,6 +1630,7 @@ pub(crate) async fn verify_node(
         policy_identity: policy.as_ref().map(|bundle| bundle.pubkey_hex.clone()),
         policy_sha256: policy.as_ref().map(|bundle| bundle.sha256.clone()),
         policy_receipt_v1: Some(true),
+        holds_operator_key: Some(crate::policy::bundle::holds_key()),
         harnesses_json: serde_json::to_string(&harnesses).ok(),
         runtimes_json: serde_json::to_string(&crate::session::placing::offered(
             cfg,

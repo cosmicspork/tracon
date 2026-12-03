@@ -109,6 +109,79 @@ pub fn public_identity() -> Result<String, BundleError> {
     Ok(hex::encode(read_hex_key(&Paths::public_key())?))
 }
 
+/// Whether this node holds the operator key: the private half is here and is
+/// the key the node pins. A private half that is not the pinned key's signs
+/// nothing anyone accepts, so it does not count.
+pub fn holds_key() -> bool {
+    let (Ok(private), Ok(public)) = (
+        read_hex_key(&Paths::signing_key()),
+        read_hex_key(&Paths::public_key()),
+    ) else {
+        return false;
+    };
+    SigningKey::from_bytes(&private).verifying_key().to_bytes() == public
+}
+
+/// The operator key's private half, for sealing to another node the operator
+/// chose. `NoKey` unless this node [holds](holds_key) it.
+pub(crate) fn private_key_hex() -> Result<String, BundleError> {
+    if !holds_key() {
+        return Err(BundleError::NoKey);
+    }
+    Ok(hex::encode(read_hex_key(&Paths::signing_key())?))
+}
+
+/// What came of keeping a shared operator key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kept {
+    /// Written: this node holds it now.
+    Stored,
+    /// It already held exactly this key.
+    AlreadyHeld,
+}
+
+/// Keep the operator key's private half, shared by another node. Only the key
+/// this node already pins is kept: `pubkey_hex` must be the pinned key and
+/// `key_hex` its private half, so a share can never change what this node
+/// trusts, only let it sign.
+pub fn keep_shared_key(key_hex: &str, pubkey_hex: &str) -> Result<Kept, BundleError> {
+    let pinned = read_hex_key(&Paths::public_key()).map_err(|e| match e {
+        BundleError::Io(_) => BundleError::Untrusted,
+        other => other,
+    })?;
+    let offered: [u8; 32] = hex::decode(pubkey_hex.trim())
+        .ok()
+        .and_then(|b| b.try_into().ok())
+        .ok_or_else(|| BundleError::BadKey("expected 32 hex bytes".into()))?;
+    if offered != pinned {
+        return Err(BundleError::KeyMismatch);
+    }
+    let private: [u8; 32] = hex::decode(key_hex.trim())
+        .ok()
+        .and_then(|b| b.try_into().ok())
+        .ok_or_else(|| BundleError::BadKey("expected 32 hex bytes".into()))?;
+    let signing = SigningKey::from_bytes(&private);
+    if signing.verifying_key().to_bytes() != pinned {
+        return Err(BundleError::KeyMismatch);
+    }
+    if holds_key() {
+        return Ok(Kept::AlreadyHeld);
+    }
+    write_key(&signing)?;
+    Ok(Kept::Stored)
+}
+
+/// Remove the operator key's private half from this node. Its pin stays, so
+/// it keeps verifying policy it can no longer sign. `false` when there was
+/// none.
+pub fn drop_key() -> Result<bool, BundleError> {
+    match std::fs::remove_file(Paths::signing_key()) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e.into()),
+    }
+}
+
 /// A verified immutable bundle. The signing key is deliberately not part of
 /// this shape: callers can preview and distribute a signature, never retrieve
 /// the key that made it.
@@ -371,6 +444,64 @@ pub fn verify(bundle: &str, signature_hex: &str, public_key: &[u8; 32]) -> Resul
 mod tests {
     use super::*;
     use crate::policy::{Request, Verdict, WORKING_AGREEMENTS};
+
+    /// The key functions read the state directory; a test that writes key
+    /// files points it at a directory of its own (nextest runs each test in
+    /// a process of its own).
+    fn in_state_dir() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        std::env::set_var("TRACON_STATE_DIR", dir.path());
+        dir
+    }
+
+    #[test]
+    fn a_shared_key_is_kept_only_when_it_is_the_pinned_ones() {
+        let _dir = in_state_dir();
+        let (signing, verifying) = generate_key();
+        let key = hex::encode(signing.to_bytes());
+        let public = hex::encode(verifying.to_bytes());
+        // Nothing pinned: nothing kept, whatever is offered.
+        assert!(matches!(
+            keep_shared_key(&key, &public),
+            Err(BundleError::Untrusted)
+        ));
+        std::fs::write(Paths::public_key(), &public).unwrap();
+        assert!(!holds_key());
+        // Another key, or a private half that is not the pinned key's.
+        let (other, other_public) = generate_key();
+        assert!(matches!(
+            keep_shared_key(
+                &hex::encode(other.to_bytes()),
+                &hex::encode(other_public.to_bytes())
+            ),
+            Err(BundleError::KeyMismatch)
+        ));
+        assert!(matches!(
+            keep_shared_key(&hex::encode(other.to_bytes()), &public),
+            Err(BundleError::KeyMismatch)
+        ));
+        assert!(!Paths::signing_key().exists());
+        // The pinned key's own private half.
+        assert_eq!(keep_shared_key(&key, &public).unwrap(), Kept::Stored);
+        assert!(holds_key());
+        assert_eq!(private_key_hex().unwrap(), key);
+        assert_eq!(keep_shared_key(&key, &public).unwrap(), Kept::AlreadyHeld);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(Paths::signing_key())
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        // Dropped, the pin stays and nothing can sign.
+        assert!(drop_key().unwrap());
+        assert!(!holds_key());
+        assert!(matches!(private_key_hex(), Err(BundleError::NoKey)));
+        assert_eq!(public_identity().unwrap(), public);
+        assert!(!drop_key().unwrap());
+    }
 
     #[test]
     fn a_signed_bundle_verifies() {

@@ -30,6 +30,7 @@ pub fn node_row(id: &str, name: &str) -> NodeRow {
         policy_receipt_v1: None,
         harnesses_json: None,
         runtimes_json: None,
+        holds_operator_key: None,
     }
 }
 

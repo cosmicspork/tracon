@@ -1296,6 +1296,77 @@ async fn a_receiver_refuses_older_and_conflicting_bundles_and_takes_its_own_agai
     assert!(b.store.policy_installation().unwrap().is_none());
 }
 
+/// The operator key, shared from A to B, sealed to B alone: B keeps it only
+/// when it is the key B pins, and A learns from B's receipt either way. Both
+/// nodes read the one state directory here, so B "not holding" the key is
+/// the private half removed after A sealed it.
+#[tokio::test]
+async fn the_operator_key_is_kept_by_a_peer_only_when_it_is_the_pinned_one() {
+    use tracon::policy::bundle;
+    state::isolate();
+    let (a, b) = pair().await;
+    let (signing, _) = bundle::generate_key();
+    bundle::write_key(&signing).unwrap();
+    let identity = bundle::public_identity().unwrap();
+    a.client.refresh_members().await.unwrap();
+    b.client.refresh_members().await.unwrap();
+    assert!(bundle::holds_key());
+
+    let share = a.client.share_operator_key(&b.id.node_id()).unwrap();
+    assert!(bundle::drop_key().unwrap());
+    assert!(!bundle::holds_key());
+    // What sits at the hub for B is sealed: the key is nowhere in it.
+    let key_hex = hex::encode(signing.to_bytes());
+    let outbox = a.store.outbox_peek(100).unwrap();
+    assert!(!outbox.is_empty());
+    assert!(outbox.iter().all(|(_, _, json)| !json.contains(&key_hex)));
+    a.client.drain_once().await.unwrap();
+    b.client.pull_once().await.unwrap();
+    assert!(bundle::holds_key(), "B kept the key");
+    assert_eq!(bundle::public_identity().unwrap(), identity);
+    let me = b.store.get_node(&b.id.node_id()).unwrap().unwrap();
+    assert_eq!(me.holds_operator_key, Some(true));
+    assert_eq!(me.to_json()["policy"]["holds_key"], true);
+    b.client.drain_once().await.unwrap();
+    a.client.pull_once().await.unwrap();
+    let peer = a.store.get_node(&b.id.node_id()).unwrap().unwrap();
+    assert_eq!(peer.holds_operator_key, Some(true), "share {share}");
+
+    // Another key is refused, whatever it claims to be: the pin is B's own.
+    let (other, other_public) = bundle::generate_key();
+    for pubkey in [hex::encode(other_public.to_bytes()), identity.clone()] {
+        a.client
+            .enqueue_direct(
+                MESH_CHANNEL,
+                &b.id.node_id(),
+                &Payload::OperatorKey {
+                    share_id: "forged".into(),
+                    key_hex: proto::frame::SecretHex(hex::encode(other.to_bytes())),
+                    pubkey_hex: pubkey,
+                },
+            )
+            .unwrap();
+        a.client.drain_once().await.unwrap();
+        b.client.pull_once().await.unwrap();
+        // B still holds the pinned key, unchanged.
+        assert!(bundle::holds_key());
+        assert_eq!(
+            std::fs::read_to_string(bundle::Paths::signing_key()).unwrap(),
+            key_hex
+        );
+        let refusal = b.client.snapshot().last_refusal.unwrap_or_default();
+        assert!(
+            refusal.contains("operator key from") && refusal.contains("does not trust"),
+            "{refusal}"
+        );
+    }
+    assert_eq!(bundle::public_identity().unwrap(), identity);
+    b.client.drain_once().await.unwrap();
+    a.client.pull_once().await.unwrap();
+    let refusal = a.client.snapshot().last_refusal.unwrap_or_default();
+    assert!(refusal.contains("operator key refused by"), "{refusal}");
+}
+
 /// B's broker, sealed in a directory of its own, holding `glab` as A handed
 /// it over: the copy a revoke from A is for.
 async fn shared_from_a(
