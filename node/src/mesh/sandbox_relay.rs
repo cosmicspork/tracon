@@ -11,7 +11,6 @@ use std::time::Duration;
 
 use base64::Engine;
 use futures_util::{SinkExt, StreamExt};
-use proto::auth::signed_headers;
 use proto::keys::Identity;
 use sha1::{Digest, Sha1};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -96,7 +95,7 @@ impl SandboxRelay {
     fn signed(&self, path: &str) -> reqwest::RequestBuilder {
         let ts = (crate::store::now_ms() / 1000).max(0) as u64;
         let mut req = self.http.get(format!("{}{}", self.hub_url, path));
-        for (k, v) in signed_headers(&self.identity, "GET", path, b"", ts) {
+        for (k, v) in super::hub_headers::signed(&self.identity, "GET", path, b"", ts) {
             req = req.header(k, v);
         }
         req

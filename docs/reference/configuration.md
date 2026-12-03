@@ -631,6 +631,18 @@ command_timeout_secs = 15
 # renew_credentials = true          # on an always-on node: renew shared subscription sign-ins first
 # admin_peers = ["<node id>"]       # peers that may read and edit this node.toml and sign its providers in,
                                     # each action confirmed with a passkey there; changed here, never by a peer
+# home = true                       # be the mesh's home: serve the hub's routes from this node, so the
+                                    # mesh needs no separate hub; members point hub_url at home_listen,
+                                    # and this node dials it itself when hub_url is unset
+# home_listen = "127.0.0.1:7430"    # only the hub's routes (/v0/*, /health); the interface and /api are refused
+# home_url = "https://mesh.example.org"  # where members reach home; named in this node's invitations
+# home_headers = { "CF-Access-Client-Id" = "cf-id", "CF-Access-Client-Secret" = "cf-secret" }
+                                    # sent with every request to the hub, each the TOKEN of the broker
+                                    # credential named, for an access proxy that wants a service token;
+                                    # the node's signature still authorises the request
+# home_relay_domain = "relay.example.org"  # the sandbox relay through home (WebSocket on home_listen); off unset
+# home_relay_listen = "0.0.0.0:443" # also a raw TLS relay listener; needs home_relay_domain
+# home_retain_days = 14             # days of frames home keeps per channel
 
 [mesh.sandbox_relay]                # reached by remote sandboxes through the hub; off unless enabled.
                                     # They dial the hub's relay listener, or its own URL as a WebSocket;

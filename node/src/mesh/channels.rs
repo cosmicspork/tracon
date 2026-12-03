@@ -65,7 +65,7 @@ pub async fn create_and_sync(
     cfg: &crate::config::Config,
 ) -> Result<(Created, Option<String>), ChannelError> {
     let created = create(store, id, name)?;
-    let Some(hub) = &cfg.mesh.hub_url else {
+    let Some(hub) = &cfg.mesh.hub() else {
         return Ok((created, None));
     };
     let note = match crate::mesh::enroll::sync_own_channels(store, id, hub, &cfg.node_name).await {
@@ -104,7 +104,7 @@ pub async fn leave(
     if store.channel_get(name)?.is_some() && !forget_key {
         return Err(ChannelError::HoldsKey);
     }
-    if let Some(hub) = &cfg.mesh.hub_url {
+    if let Some(hub) = &cfg.mesh.hub() {
         crate::mesh::enroll::leave_channel(id, hub, &id.node_id(), name)
             .await
             .map_err(|e| ChannelError::Hub(e.to_string()))?;

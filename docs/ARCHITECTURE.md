@@ -70,8 +70,8 @@ boundary like any other harness.
   reading, messaging and stopping sessions. It is not a loop in the node.
 - One operator. Every node answers to a single operator identity, and what a node
   holds (credentials, repositories, documents) is decided by the channels it is given.
-  The always-on node is the mesh's meeting point. Until that is built, *The hub* and
-  *Mesh frames* below describe what runs.
+  The always-on node is the mesh's meeting point: with `[mesh] home = true` it serves
+  the hub's routes itself (*The hub*, below), and *Mesh frames* describes what runs.
 - Build on the existing ledger, documents, workspace snapshots, evidence, scoped grants
   and launch manifests. Do not replace the store, and keep any agent loop out of the
   node: `tracon-agent` is a separate harness binary run inside the boundary.
@@ -1881,6 +1881,20 @@ A peer with a role, not a service tier: relay (routes ciphertext frames, keyed p
 channel) and replica/processor (ordering, the nightly batch, for channels it was
 explicitly handed). Both halves are one binary; the relay half never needs plaintext
 and the work channel never gives it any.
+
+**The hub can be the always-on node (home).** `[mesh] home = true` makes `tracon serve`
+open the hub's stores under `<state>/home` and serve its routes (`/v0/*`: membership,
+relay, ordering, the sandbox relay's listen and connect) on `[mesh] home_listen`, a
+listener of its own that answers nothing else: the interface and `/api` are refused
+there. Home admits the node itself, which dials its own listener when `hub_url` is
+unset, and runs no replica, since it already holds its channels as a member. The hub
+was kept apart so rented infrastructure never held channel keys or the policy key;
+with one operator whose always-on node is trusted like the others, that separation
+protects nothing. Every node's requests to the hub may carry `[mesh] home_headers`
+(each a broker credential's `TOKEN`, read per request) for an access proxy that wants
+a service token; the node's signature is still what authorises it. The relay stays
+outside any login proxy: its gate is the TLS pinned to the node and the one-time token
+inside it. The standalone `tracon-hub` keeps working for one release.
 
 **The hub is authoritative for ordering, never for availability.** Every node holds
 a full local replica; reads resolve locally; sessions start with the hub

@@ -212,6 +212,13 @@ pub const KEYS: &[KeySpec] = &[
     restart("mesh.sandbox_relay.enabled"),
     restart("mesh.sandbox_relay.target"),
     restart("mesh.sandbox_relay.max_streams"),
+    restart("mesh.home"),
+    restart("mesh.home_listen"),
+    restart("mesh.home_headers.*"),
+    restart("mesh.home_relay_domain"),
+    restart("mesh.home_relay_listen"),
+    restart("mesh.home_retain_days"),
+    live("mesh.home_url"),
     // [runtime]
     restart("runtime.kind"),
     live("runtime.approved_images"),
