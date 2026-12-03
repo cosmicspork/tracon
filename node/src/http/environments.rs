@@ -22,6 +22,8 @@ pub async fn list(State(s): State<AppState>) -> ApiResult<Json<Value>> {
     let repos = s.cfg.repos();
     let unbuilt = repo_image::unbuilt();
     let ensuring = repo_image::ensuring();
+    let node_builds = s.store().repo_builds()?;
+    let nodes = s.store().list_nodes()?;
     let mut entries: Vec<Value> = Vec::with_capacity(repos.len());
     for (index, entry) in repos.iter().enumerate() {
         // The first matching entry wins, here as everywhere else.
@@ -55,10 +57,16 @@ pub async fn list(State(s): State<AppState>) -> ApiResult<Json<Value>> {
         let ensuring: Vec<_> = ensuring.iter().filter(|path| ours(path)).collect();
         // The channel whose record this entry is, when it is one: its
         // setup is the same on every node of the channel.
-        let channel = crate::repo_records::identity(entry)
+        let held = crate::repo_records::identity(entry)
             .and_then(|id| s.store().repo_record_get(&id).ok().flatten())
-            .filter(|held| held.record.setup.is_some())
-            .map(|held| json!({ "name": held.record.channel, "issued_ms": held.record.issued_ms }));
+            .filter(|held| held.record.setup.is_some());
+        let channel = held.as_ref().map(|held| {
+            json!({
+                "name": held.record.channel,
+                "issued_ms": held.record.issued_ms,
+                "nodes": built_on(&held.record, &node_builds, &nodes),
+            })
+        });
         entries.push(json!({
             "entry": entry,
             "channel": channel,
@@ -79,6 +87,38 @@ pub async fn list(State(s): State<AppState>) -> ApiResult<Json<Value>> {
         // operator before a channel owns them.
         "waiting": crate::repo_migration::waiting(s.store()),
     })))
+}
+
+/// Where `record`'s repository is built, per node that said: `built`,
+/// `rebuilding` or `failed` (with the step) for the current record, or
+/// `pending` for a node still on an older one, `away` when the hub has not
+/// heard from it lately.
+fn built_on(
+    record: &proto::repo_record::RepoRecord,
+    builds: &[crate::store::repo_records::BuildRow],
+    nodes: &[crate::store::NodeRow],
+) -> Vec<Value> {
+    builds
+        .iter()
+        .filter(|row| row.build.repo == record.repo && row.channel == record.channel)
+        .map(|row| {
+            let node = nodes.iter().find(|node| node.id == row.node);
+            let current = row.build.issued_ms >= record.issued_ms;
+            let state = match current {
+                true => row.build.state.as_str(),
+                false => "pending",
+            };
+            json!({
+                "node": row.node,
+                "name": node.map(|node| node.name.as_str()).unwrap_or_default(),
+                "state": state,
+                "step": current.then_some(row.build.step.as_deref()).flatten(),
+                "error": current.then_some(row.build.error.as_deref()).flatten(),
+                "away": node.is_some_and(|node| node.is_self == 0 && node.reachable == 0),
+                "at_ms": row.build.at_ms,
+            })
+        })
+        .collect()
 }
 
 /// Why a session, check or preparation for `entry` would be refused on this

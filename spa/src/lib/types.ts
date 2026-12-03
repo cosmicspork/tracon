@@ -2453,6 +2453,20 @@ export interface RepoImageBuild {
   finished_ms: number | null
 }
 
+/** How one node's builds of a channel's repository stand against its current record. */
+export interface RepoNodeBuild {
+  node: string
+  name: string
+  /** `pending`: the node has not yet built the current record. */
+  state: 'built' | 'rebuilding' | 'failed' | 'pending'
+  /** What it is doing, or failed at: `image`, `snapshot` or `cleanup`. */
+  step?: string | null
+  error?: string | null
+  /** The hub has not heard from the node lately. */
+  away: boolean
+  at_ms: number
+}
+
 export interface RepoEnvironments {
   can_build: boolean
   /** node.toml's version: a save names the one its table was read from. */
@@ -2471,7 +2485,7 @@ export interface RepoEnvironments {
     unbuilt?: RepoUnbuilt[]
     ensuring?: string[]
     /** The channel whose signed record this entry is: the same on every node that holds it. */
-    channel?: { name: string; issued_ms: number } | null
+    channel?: { name: string; issued_ms: number; nodes?: RepoNodeBuild[] } | null
   }[]
   /** Whether this node holds the operator key, which signs a change to a channel's entry. */
   holds_operator_key?: boolean

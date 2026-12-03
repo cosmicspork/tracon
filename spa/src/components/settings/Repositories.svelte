@@ -22,7 +22,7 @@
     type RepoForm,
   } from '../../lib/repos'
   import { saveOps } from '../../lib/config-form'
-  import type { RepoEntry, RepoEnvironments, RepoImageBuild } from '../../lib/types'
+  import type { RepoEntry, RepoEnvironments, RepoImageBuild, RepoNodeBuild } from '../../lib/types'
 
   let loaded = $state<RepoEnvironments | null>(null)
   let forms = $state<RepoForm[]>([])
@@ -99,6 +99,20 @@
 
   function refusalOf(path: string) {
     return loaded?.entries.find((item) => item.entry.path === path)?.refused ?? null
+  }
+
+  // How one node's builds of a channel's repository stand.
+  function nodeBuildLine(built: RepoNodeBuild) {
+    switch (built.state) {
+      case 'built':
+        return 'built'
+      case 'rebuilding':
+        return built.step ? `rebuilding (${built.step})` : 'rebuilding'
+      case 'failed':
+        return built.step ? `failed at ${built.step}` : 'failed'
+      default:
+        return built.away ? 'pending: the node is away' : 'pending'
+    }
   }
 
   function channelOf(path: string) {
@@ -362,6 +376,17 @@
             Channel {owner.name} owns this setup: every node that holds it runs the repository with it.
             {#if loaded.holds_operator_key === false}Change it on a node that holds the operator key; a save here is refused.{:else}A save signs it with the operator key and sends it to them.{/if}
           </p>
+          {#if owner.nodes?.length}
+            <ul class="node-builds">
+              {#each owner.nodes as built (built.node)}
+                <li class={built.state}>
+                  <strong>{built.name || nodeName(built.node)}</strong>
+                  {nodeBuildLine(built)}
+                  {#if built.state === 'failed' && built.error}<pre>{built.error}</pre>{/if}
+                </li>
+              {/each}
+            </ul>
+          {/if}
         {/if}
         <div class="grid">
           <label class="wide">
@@ -563,6 +588,11 @@
   .waiting { border: 1px solid var(--line, currentColor); border-radius: 6px; padding: 8px 10px; margin: 8px 0; }
   .waiting .choice { margin: 6px 0; }
   .waiting .option { display: flex; gap: 8px; align-items: center; justify-content: space-between; font-size: 12.5px; margin: 4px 0 0 12px; }
+  .node-builds { list-style: none; margin: 4px 0 8px; padding: 0; font-size: 12.5px; }
+  .node-builds li { margin: 2px 0; }
+  .node-builds li.failed { color: var(--crit); }
+  .node-builds li.pending, .node-builds li.rebuilding { color: var(--dim); }
+  .node-builds pre { margin: 2px 0 0 12px; white-space: pre-wrap; font-size: 11.5px; max-height: 8em; overflow: auto; }
   .waiting .channel { display: flex; gap: 6px; align-items: center; margin: 4px 0 0 12px; font-size: 12.5px; }
   .note { color: var(--ok); }
   .removed { opacity: 0.75; }

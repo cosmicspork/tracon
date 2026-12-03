@@ -2131,7 +2131,11 @@ Invariants on top of the wire:
   (`repo_records`). Nodes without the key propose their entries to one that holds
   it (`RepoProposals`); disagreements wait for the operator (`repo_migration`).
   Recipe offers, which staged one node's entry on another for its operator to
-  accept, and the credential holds they made, are retired (migration 110).
+  accept, and the credential holds they made, are retired (migration 110). A
+  changed record rebuilds the image and snapshot on each node that built the
+  repository, removes what the old one built once no open session uses it, and
+  each node says how its build stands on the channel (`repo_rebuild`,
+  `RepoBuilds`, `repo_build`).
 - **The hello may carry state, not secrets.** A node's models and its provider
   summary (names, states, identities — and a pending login URL) ride the hello,
   sealed to the operator's own mesh. Credential values never do; those move only as

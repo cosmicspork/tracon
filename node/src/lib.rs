@@ -49,6 +49,7 @@ pub mod providers;
 pub mod readiness;
 pub mod repo_image;
 pub mod repo_migration;
+pub mod repo_rebuild;
 pub mod repo_records;
 pub mod repo_setup;
 pub mod restart;

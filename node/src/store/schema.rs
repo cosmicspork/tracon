@@ -2189,6 +2189,22 @@ const MIGRATIONS: &[&str] = &[
     DROP TABLE IF EXISTS repo_recipe_offer;
     DROP TABLE IF EXISTS repo_credential_hold;
     "#,
+    // 111: how each node's builds of a channel's repository stand against
+    // its current record (`Payload::RepoBuilds`), this node's own included:
+    // the newest a node said per repository.
+    r#"
+    CREATE TABLE repo_build (
+        repo      TEXT NOT NULL,
+        node      TEXT NOT NULL,
+        channel   TEXT NOT NULL,
+        issued_ms INTEGER NOT NULL,
+        state     TEXT NOT NULL,
+        step      TEXT,
+        error     TEXT,
+        at_ms     INTEGER NOT NULL,
+        PRIMARY KEY (repo, node)
+    );
+    "#,
 ];
 
 /// Migrations that SQL alone cannot express, run right after the numbered
