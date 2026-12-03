@@ -33,6 +33,9 @@ pub struct ScheduleRow {
     /// When it fires next. `None` while paused, and for a one-off that has
     /// fired and waits for its run to settle before it is removed.
     pub next_due_ms: Option<i64>,
+    /// Its runs keep their sandbox while they wait on the operator, rather
+    /// than giving it back after `[session] unattended_idle_secs`.
+    pub keep_sandbox: bool,
     pub created_ms: i64,
     pub updated_ms: i64,
 }
@@ -83,6 +86,7 @@ impl ScheduleRow {
             paused_ms: r.get("paused_ms")?,
             paused_reason: r.get("paused_reason")?,
             next_due_ms: r.get("next_due_ms")?,
+            keep_sandbox: r.get::<_, i64>("keep_sandbox").unwrap_or(0) != 0,
             created_ms: r.get("created_ms")?,
             updated_ms: r.get("updated_ms")?,
         })
@@ -111,8 +115,9 @@ impl Store {
         let conn = self.conn.lock().unwrap();
         conn.execute(
             "INSERT INTO schedule (id, node_id, channel, name, start_json, rule_json, overlap,
-                pause_after, paused_ms, paused_reason, next_due_ms, created_ms, updated_ms)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                pause_after, paused_ms, paused_reason, next_due_ms, created_ms, updated_ms,
+                keep_sandbox)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
             params![
                 s.id,
                 s.node_id,
@@ -127,6 +132,7 @@ impl Store {
                 s.next_due_ms,
                 s.created_ms,
                 s.updated_ms,
+                s.keep_sandbox,
             ],
         )?;
         Ok(())
@@ -138,7 +144,7 @@ impl Store {
         let n = conn.execute(
             "UPDATE schedule SET channel = ?2, name = ?3, start_json = ?4, rule_json = ?5,
                 overlap = ?6, pause_after = ?7, paused_ms = ?8, paused_reason = ?9,
-                next_due_ms = ?10, updated_ms = ?11
+                next_due_ms = ?10, updated_ms = ?11, keep_sandbox = ?12
               WHERE id = ?1",
             params![
                 s.id,
@@ -152,6 +158,7 @@ impl Store {
                 s.paused_reason,
                 s.next_due_ms,
                 now_ms(),
+                s.keep_sandbox,
             ],
         )?;
         Ok(n > 0)

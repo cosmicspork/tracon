@@ -69,6 +69,8 @@ fn session_row(id: &str, state: &str, created_ms: i64) -> SessionRow {
         open_turn_tokens: 0,
         runs_on: None,
         runs_on_tier: None,
+        started_by: None,
+        held_on: None,
         request_id: None,
     }
 }

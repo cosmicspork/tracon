@@ -221,6 +221,52 @@ pub struct NewSession {
         deserialize_with = "crate::provider::de_execute_on"
     )]
     pub execute_on: Option<crate::provider::ProviderKind>,
+    /// What starts it. Absent: the operator. Omitted from the wire when it
+    /// is the operator, so an older peer reads the create as before.
+    #[serde(default, skip_serializing_if = "StartedBy::is_operator")]
+    pub started_by: StartedBy,
+}
+
+/// What started a session (`SessionRow::started_by`). One the operator did
+/// not start by hand gives its sandbox back while it waits on them, after
+/// `[session] unattended_idle_secs` (`SessionManager::suspend_unattended`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StartedBy {
+    /// The operator, from the composer, the command line or the API.
+    #[default]
+    Operator,
+    /// A schedule's run (`schedule::start`).
+    Schedule,
+    /// Another session.
+    Session,
+    /// The node, following up on work it published.
+    FollowUp,
+}
+
+impl StartedBy {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Operator => "operator",
+            Self::Schedule => "schedule",
+            Self::Session => "session",
+            Self::FollowUp => "follow_up",
+        }
+    }
+
+    /// A row's, read back; NULL and anything unknown is the operator.
+    pub fn from_row(stored: Option<&str>) -> Self {
+        match stored {
+            Some("schedule") => Self::Schedule,
+            Some("session") => Self::Session,
+            Some("follow_up") => Self::FollowUp,
+            _ => Self::Operator,
+        }
+    }
+
+    pub fn is_operator(&self) -> bool {
+        *self == Self::Operator
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
@@ -1128,6 +1174,7 @@ impl Manager {
             on_exhaustion: None,
             told_reviews: told_reviews(&carried),
             execute_on: None,
+            started_by: StartedBy::Operator,
             request_id: None,
             project_id: None,
         };
@@ -1253,6 +1300,7 @@ impl Manager {
             on_exhaustion: choice,
             told_reviews: told,
             execute_on: None,
+            started_by: StartedBy::from_row(old.started_by.as_deref()),
             request_id: None,
             project_id: None,
         };
@@ -1466,6 +1514,7 @@ impl Manager {
             on_exhaustion: None,
             told_reviews: Vec::new(),
             execute_on: None,
+            started_by: StartedBy::Operator,
             request_id: None,
             project_id: None,
         };
@@ -1977,6 +2026,63 @@ impl Manager {
         }
     }
 
+    /// Put away every live session here that the operator did not start by
+    /// hand (`StartedBy`), that is waiting on them (`waiting_on_you`: a
+    /// question, an approval, a review) with no turn running, and that has
+    /// sat so for `idle`. Its supervisor stops the harness and releases the
+    /// sandbox, keeping the workspace and what it waits on; once that is
+    /// decided it is carried on as a new session on its workspace
+    /// (`wait_moved`), as one the node stopped under is. A schedule whose
+    /// runs keep their sandbox (`keep_sandbox`), or a channel bound with
+    /// `keep_sandbox: true`, keeps them as before.
+    pub async fn suspend_unattended(&self, idle: Duration) {
+        let ids: Vec<String> = self.live.lock().await.keys().cloned().collect();
+        let now = now_ms();
+        for id in ids {
+            let Ok(Some(row)) = self.store.get_session(&id) else {
+                continue;
+            };
+            if row.state != SessionState::WaitingOnYou.as_str() || row.turn_active != 0 {
+                continue;
+            }
+            if !self.unattended(&row) {
+                continue;
+            }
+            let last = self
+                .store
+                .last_event_ms(&id)
+                .ok()
+                .flatten()
+                .unwrap_or(row.updated_ms)
+                .max(row.updated_ms);
+            let idle_ms = now - last;
+            if idle_ms < idle.as_millis() as i64 {
+                continue;
+            }
+            let _ = self.send(&id, Command::SuspendWaiting { idle_ms }).await;
+        }
+    }
+
+    /// Whether `row` gives its sandbox back while it waits: started by
+    /// something other than the operator's hand, on a channel and from a
+    /// schedule that do not keep it.
+    fn unattended(&self, row: &SessionRow) -> bool {
+        if StartedBy::from_row(row.started_by.as_deref()).is_operator() {
+            return false;
+        }
+        if self.bindings(&row.channel)["keep_sandbox"] == true {
+            return false;
+        }
+        let kept = self
+            .store
+            .schedule_run_for_session(&row.id)
+            .ok()
+            .flatten()
+            .and_then(|run| self.store.get_schedule(&run.schedule_id).ok().flatten())
+            .is_some_and(|schedule| schedule.keep_sandbox);
+        !kept
+    }
+
     /// Register an adapter under its own id. Node-spawned sessions on that
     /// harness use it; the node's default is registered at startup, once it
     /// has been probed.
@@ -2215,6 +2321,8 @@ impl Manager {
                     open_turn_tokens: 0,
                     runs_on: None,
                     runs_on_tier: None,
+                    started_by: None,
+                    held_on: None,
                     request_id: None,
                 })
                 .expect("test session row");
@@ -2896,6 +3004,8 @@ impl Manager {
             runs_on: None,
             runs_on_tier: None,
             request_id: spec.request_id.clone(),
+            started_by: Some(spec.started_by.as_str().into()),
+            held_on: None,
         };
         self.store.insert_session(&row)?;
         self.store.exhaustion_choose(&id, &on_exhaustion)?;

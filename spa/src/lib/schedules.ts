@@ -144,7 +144,7 @@ function arg(value: string): string {
 
 /** The command that makes the same schedule from a terminal. */
 export function cliForm(
-  s: Pick<Schedule, 'rule' | 'start' | 'channel' | 'overlap' | 'pause_after'>,
+  s: Pick<Schedule, 'rule' | 'start' | 'channel' | 'overlap' | 'pause_after'> & { keep_sandbox?: boolean },
   node?: string,
 ): string {
   const out = ['tracon schedule add']
@@ -163,6 +163,7 @@ export function cliForm(
   if (s.start.execute_on) out.push(`--runs-on ${arg(s.start.execute_on)}`)
   if (s.overlap === 'start') out.push('--overlap start')
   if (s.pause_after) out.push(`--pause-after ${s.pause_after}`)
+  if (s.keep_sandbox) out.push('--keep-sandbox')
   out.push(quote(s.start.prompt))
   return out.join(' ')
 }

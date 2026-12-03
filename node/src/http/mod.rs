@@ -1308,6 +1308,12 @@ pub async fn serve(listen: SocketAddr) -> Result<()> {
                         .suspend_idle_published(std::time::Duration::from_secs(after))
                         .await;
                 }
+                let unattended = cfg.live().session.unattended_idle_secs;
+                if unattended > 0 {
+                    manager
+                        .suspend_unattended(std::time::Duration::from_secs(unattended))
+                        .await;
+                }
             }
         });
     }

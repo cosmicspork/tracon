@@ -253,6 +253,7 @@ async fn an_explicit_model_the_channel_cannot_authenticate_is_refused_by_create_
             on_exhaustion: None,
             told_reviews: Vec::new(),
             execute_on: None,
+            started_by: Default::default(),
             request_id: None,
             project_id: None,
         })
@@ -1052,6 +1053,8 @@ fn insert_session_for_item(store: &Arc<Store>, budget: i64, item: Option<&str>) 
             open_turn_tokens: 0,
             runs_on: None,
             runs_on_tier: None,
+            started_by: None,
+            held_on: None,
             request_id: None,
         })
         .unwrap();
@@ -2085,6 +2088,8 @@ async fn reconcile_after_restart_closes_paused_sessions_and_keeps_an_external_fe
             open_turn_tokens: 0,
             runs_on: None,
             runs_on_tier: None,
+            started_by: None,
+            held_on: None,
             request_id: None,
         })
         .unwrap();
@@ -3488,6 +3493,7 @@ async fn orientation_on(
                 on_exhaustion: None,
                 told_reviews: Vec::new(),
                 execute_on: None,
+                started_by: Default::default(),
                 request_id: None,
                 project_id: None,
             },
@@ -3647,6 +3653,7 @@ async fn an_execute_session_starts_on_its_plan_without_a_nudge() {
                 on_exhaustion: None,
                 told_reviews: Vec::new(),
                 execute_on: None,
+                started_by: Default::default(),
                 request_id: None,
                 project_id: None,
             },
@@ -3961,7 +3968,12 @@ impl Held {
     }
 
     async fn in_phase(tag: &str, phase: Phase) -> Self {
-        let o = orientation_setup(tag, None, 0, &[], phase).await;
+        Self::on(tag, phase, Arc::new(tracon::runner::local::LocalBackend)).await
+    }
+
+    /// [`Held::in_phase`] on `backend`.
+    async fn on(tag: &str, phase: Phase, backend: Arc<dyn tracon::boundary::Backend>) -> Self {
+        let o = orientation_on(tag, None, 0, &[], phase, backend).await;
         o.manager.set_default_adapter(o.adapter.clone());
         // The kickoff turn has run and the session is idle, its own tool
         // token registered before the test's replaces it.
@@ -4789,6 +4801,116 @@ async fn a_node_stopping_under_a_held_session_carries_it_on_once_answered() {
     tracon::session::materialize::remove(&next.id);
 }
 
+/// A session the operator did not start by hand gives its sandbox back once
+/// it has sat waiting on them: its harness is stopped and its sandbox removed
+/// (on DigitalOcean, the sandbox the provider bills for), the row says
+/// `suspended` with what it waits on, and the answer carries it on as a new
+/// session on its workspace, told the answer and still the schedule's. One
+/// the operator started, or one on a channel bound to keep its sandbox, is
+/// held as before.
+#[tokio::test]
+async fn a_scheduled_session_waiting_on_the_operator_gives_its_sandbox_back() {
+    state::isolate();
+    let killed: Arc<std::sync::Mutex<Vec<String>>> = Default::default();
+    let h = Held::on(
+        "unattended",
+        Phase::Plan,
+        Arc::new(RecordingBackend {
+            inner: tracon::runner::local::LocalBackend,
+            killed: killed.clone(),
+        }),
+    )
+    .await;
+    let asked = h
+        .tool(
+            "ask_operator",
+            json!({ "request_id": "unattended", "question": "Keep the ledger?",
+                    "wait_secs": 0 }),
+        )
+        .await;
+    let question = asked["question_id"].as_str().unwrap().to_string();
+    h.write_plan().await;
+    h.until(|s| s.state == "waiting_on_you", "held").await;
+    let still_held = || async {
+        h.o.manager.suspend_unattended(Duration::ZERO).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(h.session().state, "waiting_on_you");
+    };
+
+    // The operator started it: it keeps its sandbox.
+    assert_eq!(h.session().started_by.as_deref(), Some("operator"));
+    still_held().await;
+
+    // A schedule's run on a channel bound to keep it: kept too.
+    h.o.store
+        .conn()
+        .execute(
+            "UPDATE session SET started_by = 'schedule' WHERE id = ?1",
+            [h.o.row.id.as_str()],
+        )
+        .unwrap();
+    let channel = h.o.store.channel_get("personal").unwrap();
+    let keyring = channel
+        .as_ref()
+        .map(|c| c.keyring.clone())
+        .unwrap_or_default();
+    let bindings = channel
+        .as_ref()
+        .map(|c| c.bindings_json.clone())
+        .unwrap_or_else(|| "{}".into());
+    h.o.store
+        .channel_put("personal", &keyring, r#"{"keep_sandbox":true}"#)
+        .unwrap();
+    still_held().await;
+    h.o.store
+        .channel_put("personal", &keyring, &bindings)
+        .unwrap();
+
+    let container = h.session().container_name.expect("a container");
+    h.o.manager.suspend_unattended(Duration::ZERO).await;
+    let s = h.until(|s| s.state == "suspended", "put away").await;
+    assert_eq!(s.end_reason, None);
+    let held = s.held_on.expect("what it waits on");
+    assert_eq!(held[0]["about"], "Keep the ledger?", "{held}");
+    assert!(
+        killed.lock().unwrap().contains(&container),
+        "its sandbox is released: {:?}",
+        killed.lock().unwrap()
+    );
+    let state =
+        h.o.store
+            .last_event_payload(&h.o.row.id, "state")
+            .unwrap()
+            .unwrap();
+    assert_eq!(state["waiting_on"][0]["id"], question.as_str(), "{state}");
+    assert!(state["reason"].is_string(), "{state}");
+
+    let (status, body) = support::http::call(
+        &h.operator,
+        "POST",
+        &format!("/api/operator/questions/{question}/answer"),
+        Some(json!({ "answer": "yes" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let s = h.until(|s| s.state == "closed", "carried on").await;
+    assert_eq!(s.end_reason.as_deref(), Some("continued"));
+    let next =
+        h.o.store
+            .list_sessions(None)
+            .unwrap()
+            .into_iter()
+            .find(|s| s.continued_from.as_deref() == Some(h.o.row.id.as_str()))
+            .expect("a continuation");
+    assert_eq!(next.started_by.as_deref(), Some("schedule"));
+    let first = first_prompt(&h.o.store, &next.id).await;
+    assert!(first.contains("Keep the ledger?"), "{first}");
+    assert!(first.contains("\"text\": \"yes\""), "{first}");
+    h.o.manager.kill(&next.id).await.ok();
+    tracon::session::materialize::remove(&h.o.row.id);
+    tracon::session::materialize::remove(&next.id);
+}
+
 /// A held session whose review the operator sends back for changes after
 /// the node stopped under it is carried on, and the continuation takes the
 /// review over: its first prompt carries the notes and says a patch came
@@ -4941,6 +5063,7 @@ async fn a_review_sent_back_while_its_continuation_is_made_is_told_once() {
         on_exhaustion: None,
         told_reviews: tracon::session::told_reviews(&carried),
         execute_on: None,
+        started_by: Default::default(),
         request_id: None,
         project_id: None,
     };
@@ -5322,6 +5445,7 @@ async fn a_harness_that_never_starts_fails_the_session_visibly_and_removes_the_h
                 on_exhaustion: None,
                 told_reviews: Vec::new(),
                 execute_on: None,
+                started_by: Default::default(),
                 request_id: None,
                 project_id: None,
             },
@@ -7806,6 +7930,7 @@ async fn a_moved_session_takes_over_a_peers_item_and_project_but_not_its_review(
             on_exhaustion: None,
             told_reviews: Vec::new(),
             execute_on: None,
+            started_by: Default::default(),
             request_id: None,
             project_id: Some("p-moved".into()),
         })

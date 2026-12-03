@@ -97,6 +97,8 @@ mod tests {
             open_turn_tokens: 0,
             runs_on: None,
             runs_on_tier: None,
+            started_by: None,
+            held_on: None,
             request_id: None,
             review_id: None,
             budget_tokens: 0,

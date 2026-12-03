@@ -74,6 +74,8 @@ fn session(id: &str, channel: &str, phase: &str, item: Option<&str>) -> SessionR
         open_turn_tokens: 0,
         runs_on: None,
         runs_on_tier: None,
+        started_by: None,
+        held_on: None,
         request_id: None,
     }
 }

@@ -122,6 +122,12 @@ pub enum Command {
     Suspend {
         idle_ms: i64,
     },
+    /// Put away a session nobody started by hand that has sat waiting on the
+    /// operator: harness stopped, sandbox released, workspace and waits
+    /// kept, carried on once what it waits on is decided.
+    SuspendWaiting {
+        idle_ms: i64,
+    },
     /// End the session once the running turn finishes (now, if none is):
     /// the work item closed, or the phase's artifact landed. A phase that is
     /// done still waits for what the session asked the operator.
@@ -948,6 +954,33 @@ impl Supervisor {
                             if idle {
                                 killed_by_us = true;
                                 self.suspend(json!({ "idle_ms": idle_ms })).await;
+                                break;
+                            }
+                        }
+                        Some(Command::SuspendWaiting { idle_ms }) => {
+                            // Only a session still held on the operator, with
+                            // nothing running, is put away; and only when
+                            // every wait it holds is one the store keeps, so
+                            // that its decision can carry it on (`checks:`
+                            // and egress asks live in this process).
+                            let held = self.active_turn.is_none()
+                                && self.paused_turn.is_none()
+                                && self.exit_due.is_none()
+                                && self.open.lock().await.is_empty()
+                                && self.store.get_session(&self.session_id).ok().flatten()
+                                    .is_some_and(|s| s.state == SessionState::WaitingOnYou.as_str() && s.turn_active == 0);
+                            let open = self.waits.open(&self.session_id);
+                            if held
+                                && !open.is_empty()
+                                && open.iter().all(crate::session::waits::Wait::survives_restart)
+                            {
+                                killed_by_us = true;
+                                self.suspend(json!({
+                                    "reason": "nobody started it by hand, and it sat waiting on the operator",
+                                    "idle_ms": idle_ms,
+                                    "waiting_on": open.iter().map(|w| w.handle()).collect::<Vec<_>>(),
+                                }))
+                                .await;
                                 break;
                             }
                         }
@@ -2442,6 +2475,7 @@ impl Supervisor {
             SessionPatch {
                 state: Some(SessionState::Suspended.as_str().into()),
                 turn_active: Some(false),
+                held_on: detail.get("waiting_on").map(|w| w.to_string()),
                 ..Default::default()
             },
         );
@@ -2455,6 +2489,9 @@ impl Supervisor {
         let mut state = json!({ "state": SessionState::Suspended.as_str(), "end_reason": null });
         if let Some(waiting_on) = detail.get("waiting_on") {
             state["waiting_on"] = waiting_on.clone();
+        }
+        if let Some(reason) = detail.get("reason") {
+            state["reason"] = reason.clone();
         }
         self.record(ek::SESSION_SUSPENDED, None, detail);
         self.record(ek::STATE, None, state);

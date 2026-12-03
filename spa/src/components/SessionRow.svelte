@@ -36,7 +36,7 @@
       waiting_on_you: 'Waiting on you',
       waiting_on_check: 'Waiting on a check',
       queued_for_check: 'Queued for room to check',
-      suspended: 'Suspended · published',
+      suspended: session.held_on?.length ? 'Suspended · waiting on you' : 'Suspended · published',
       closed:
         session.end_reason === 'detached'
           ? 'Detached'
@@ -111,6 +111,11 @@
         {/if}
         <span title="supervised by {runner}"><span class="i">{ICON.harness}</span>{runner}</span>
         {#if runsOn}<span title="where it executes"><span class="i">{ICON.runner}</span>{runsOn}</span>{/if}
+        {#if session.state === 'suspended' && session.held_on?.length}<span class="held" title="what it waits on"
+            >waits on {session.held_on[0].about ?? 'your decision'}{session.held_on.length > 1
+              ? ` and ${session.held_on.length - 1} more`
+              : ''}</span
+          >{/if}
         {#if failure}<span class="fail">{failure}</span>{/if}
       </span>
     </span>

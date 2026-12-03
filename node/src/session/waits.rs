@@ -72,7 +72,7 @@ impl Wait {
 
     /// The handle a held session's log names it by.
     pub fn handle(&self) -> Value {
-        json!({ "tool": self.tool, "id": self.id })
+        json!({ "tool": self.tool, "id": self.id, "about": self.about })
     }
 }
 

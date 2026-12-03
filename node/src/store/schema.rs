@@ -2080,6 +2080,16 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (node_id, channel)
     );
     "#,
+    // 102: what started each session (`SessionRow::started_by`: operator,
+    // schedule, session, follow_up; NULL on older rows, read as the
+    // operator), what a session put away waiting on the operator waits on
+    // (`held_on`), and a schedule whose runs keep their sandbox while they
+    // wait (`keep_sandbox`).
+    r#"
+    ALTER TABLE session ADD COLUMN started_by TEXT;
+    ALTER TABLE session ADD COLUMN held_on TEXT;
+    ALTER TABLE schedule ADD COLUMN keep_sandbox INTEGER NOT NULL DEFAULT 0;
+    "#,
 ];
 
 /// Migrations that SQL alone cannot express, run right after the numbered

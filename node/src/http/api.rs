@@ -1232,6 +1232,7 @@ pub(super) async fn import_staged(
         execute_on: body
             .execute_on
             .or_else(|| fork.and_then(|fork| fork.execute_on)),
+        started_by: crate::session::StartedBy::Operator,
         request_id: None,
         project_id: project_id.clone(),
     };
@@ -2142,6 +2143,7 @@ async fn compose_inner(s: AppState, c: ComposeBody) -> ApiResult<Response> {
         on_exhaustion: None,
         told_reviews: Vec::new(),
         execute_on: c.execute_on,
+        started_by: crate::session::StartedBy::Operator,
         request_id: None,
         project_id: None,
         branch: c.branch,

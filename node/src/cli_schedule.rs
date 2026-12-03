@@ -134,6 +134,11 @@ pub struct PolicyFlags {
     /// Pause after this many failed runs in a row; 0 never pauses.
     #[arg(long, value_name = "N")]
     pause_after: Option<i64>,
+    /// Runs keep their sandbox while they wait on you, rather than giving it
+    /// back after `[session] unattended_idle_secs`. `--keep-sandbox false`
+    /// turns it off again.
+    #[arg(long, value_name = "BOOL", num_args = 0..=1, default_missing_value = "true")]
+    keep_sandbox: Option<bool>,
 }
 
 fn system_zone() -> String {
@@ -225,6 +230,9 @@ impl PolicyFlags {
         if let Some(n) = self.pause_after {
             body["pause_after"] = json!(n);
         }
+        if let Some(keep) = self.keep_sandbox {
+            body["keep_sandbox"] = json!(keep);
+        }
     }
 }
 
@@ -315,6 +323,9 @@ fn print(s: &Value) {
     );
     if let Some(n) = s["pause_after"].as_i64() {
         println!("  pause after  {n} failed runs in a row");
+    }
+    if s["keep_sandbox"] == true {
+        println!("  waiting      keeps its sandbox");
     }
     let runs = s["runs"].as_array().cloned().unwrap_or_default();
     if !runs.is_empty() {

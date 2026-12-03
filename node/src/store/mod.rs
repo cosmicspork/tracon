@@ -337,9 +337,9 @@ impl Store {
                 last_error, turn_active, draft, draft_updated_ms, created_ms, started_mono_ms,
                 ended_mono_ms, updated_ms, project_id, phase, policy_version, review_id,
                 harness_agent, harness_found, harness_protocol, parent_session, continued_from,
-                forked_from, request_id)
+                forked_from, request_id, started_by)
              VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,
-                ?23,?24,?25,?26,?27,?28,?29,?30,?31,?32,?33,?34,?35,?36,?37,?38)",
+                ?23,?24,?25,?26,?27,?28,?29,?30,?31,?32,?33,?34,?35,?36,?37,?38,?39)",
             rusqlite::params![
                 s.id,
                 s.node_id,
@@ -378,7 +378,8 @@ impl Store {
                 s.parent_session,
                 s.continued_from,
                 s.forked_from,
-                s.request_id
+                s.request_id,
+                s.started_by
             ],
         )?;
         // A session taking an item a plugin created changes who holds it.
@@ -1974,9 +1975,10 @@ impl Store {
                 last_error, turn_active, draft, draft_updated_ms, created_ms, started_mono_ms,
                 ended_mono_ms, updated_ms, project_id, phase, policy_version, review_id,
                 harness_agent, harness_found, harness_protocol, legacy_ms, parent_session,
-                continued_from, forked_from, request_id, runs_on, runs_on_tier)
+                continued_from, forked_from, request_id, runs_on, runs_on_tier, started_by,
+                held_on)
              VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,NULL,
-                NULL,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31,?32,?33,?34,?35,?36,?37,?38,?39)
+                NULL,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31,?32,?33,?34,?35,?36,?37,?38,?39,?40,?41)
              ON CONFLICT(id) DO UPDATE SET node_id=?2, channel=?3, work_item_id=?4, repo_path=?5,
                 worktree_path=?6, branch=?7, harness_id=?8, harness_version=?9,
                 harness_session_id=?10, container_name=?11, model=?12, budget_tokens=?13,
@@ -1986,7 +1988,8 @@ impl Store {
                 phase=?27, policy_version=?28, review_id=?29, harness_agent=?30,
                 harness_found=?31, harness_protocol=?32, legacy_ms=?33, parent_session=?34,
                 continued_from=?35, forked_from=?36, request_id=COALESCE(?37, request_id),
-                runs_on=COALESCE(?38, runs_on), runs_on_tier=COALESCE(?39, runs_on_tier)",
+                runs_on=COALESCE(?38, runs_on), runs_on_tier=COALESCE(?39, runs_on_tier),
+                started_by=COALESCE(?40, started_by), held_on=?41",
             rusqlite::params![
                 s.id,
                 s.node_id,
@@ -2026,7 +2029,9 @@ impl Store {
                 s.forked_from,
                 s.request_id,
                 s.runs_on,
-                s.runs_on_tier
+                s.runs_on_tier,
+                s.started_by,
+                s.held_on.as_ref().map(|v| v.to_string())
             ],
         )?;
         Ok(())
@@ -3352,6 +3357,16 @@ mod records {
         pub runs_on: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub runs_on_tier: Option<String>,
+        /// What started it: `operator`, `schedule`, `session` or
+        /// `follow_up` (`session::StartedBy`). NULL on rows from before,
+        /// read as the operator; omitted from the wire when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub started_by: Option<String>,
+        /// A session put away while it waited on the operator: the waits it
+        /// waits on, each `{tool, id, about}`, as it was put away. Cleared
+        /// by nothing; the row is read with its state.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub held_on: Option<serde_json::Value>,
     }
 
     fn default_phase() -> String {
@@ -3406,6 +3421,11 @@ mod records {
                 open_turn_tokens: r.get("open_turn_tokens").unwrap_or(0),
                 runs_on: r.get("runs_on").unwrap_or(None),
                 runs_on_tier: r.get("runs_on_tier").unwrap_or(None),
+                started_by: r.get("started_by").unwrap_or(None),
+                held_on: r
+                    .get::<_, Option<String>>("held_on")
+                    .unwrap_or(None)
+                    .and_then(|text| serde_json::from_str(&text).ok()),
             })
         }
     }
@@ -3737,6 +3757,8 @@ mod records {
         /// Written once, at launch, when the manifest the session was staged
         /// from is known.
         pub manifest_digest: Option<String>,
+        /// What a session put away waiting on the operator waits on, as JSON.
+        pub held_on: Option<String>,
     }
 
     impl SessionPatch {
@@ -3776,6 +3798,7 @@ mod records {
             push!("started_mono_ms", self.started_mono_ms);
             push!("ended_mono_ms", self.ended_mono_ms);
             push!("manifest_digest", self.manifest_digest);
+            push!("held_on", self.held_on);
             (sets, vals)
         }
 
@@ -4856,6 +4879,8 @@ mod tests {
                 open_turn_tokens: 0,
                 runs_on: None,
                 runs_on_tier: None,
+                started_by: None,
+                held_on: None,
                 request_id: None,
             })
             .unwrap();

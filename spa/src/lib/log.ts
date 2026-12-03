@@ -656,6 +656,9 @@ export function eventLine(e: Event): EventLine | null {
     }
     case 'session_suspended': {
       const idle = num(p.idle_ms)
+      // Put away while it waited on the operator: a node stopping, or nobody
+      // having started it by hand.
+      if (Array.isArray(p.waiting_on)) return line('mark', ['suspended', str(p.reason) || 'waiting on you'])
       return line('mark', ['suspended', idle !== null ? `idle ${formatDuration(idle)} after publishing` : 'idle after publishing'])
     }
     case 'approval_settled': {

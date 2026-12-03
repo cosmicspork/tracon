@@ -38,6 +38,10 @@ pub struct NewSchedule {
     /// Pause after this many failed runs in a row. Unset: never.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pause_after: Option<i64>,
+    /// Its runs keep their sandbox while they wait on the operator. Unset:
+    /// they give it back after `[session] unattended_idle_secs`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keep_sandbox: bool,
     /// The node to keep it on and run it. Unset or this node: here; a peer
     /// on the schedule's channel: made there, by a forwarded command.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -66,6 +70,8 @@ pub struct ScheduleChange {
         skip_serializing_if = "Option::is_none"
     )]
     pub pause_after: Option<Option<i64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keep_sandbox: Option<bool>,
 }
 
 fn some_or_null<'de, D>(d: D) -> Result<Option<Option<i64>>, D::Error>
@@ -265,6 +271,7 @@ pub fn act_here(s: &AppState, act: Act, sender: Option<&str>) -> ApiResult<(Stat
                 paused_ms: None,
                 paused_reason: None,
                 next_due_ms: None,
+                keep_sandbox: body.keep_sandbox,
                 created_ms: now,
                 updated_ms: now,
             };
@@ -308,6 +315,9 @@ pub fn act_here(s: &AppState, act: Act, sender: Option<&str>) -> ApiResult<(Stat
             }
             if let Some(after) = change.pause_after {
                 row.pause_after = after.filter(|n| *n != 0);
+            }
+            if let Some(keep) = change.keep_sandbox {
+                row.keep_sandbox = keep;
             }
             check(s, &row)?;
             if moved || (row.next_due_ms.is_none() && row.paused_ms.is_none()) {
