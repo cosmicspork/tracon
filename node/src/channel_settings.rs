@@ -20,6 +20,13 @@
 //! holds with no record, it signs the bindings it holds as the channel's
 //! ([`settle`]). Until now every handoff carried them whole, so the members
 //! already hold the same ones, the last a member edited.
+//!
+//! Manifest items and grants were each node's own, so nodes may disagree.
+//! A node without the key sends the holders each it holds that no record
+//! says, and each the channel's first record overwrote with another value
+//! ([`own_proposals`]). A holder signs one that nothing disagrees with, and
+//! keeps the rest for the operator to choose ([`waiting`], [`resolve`]):
+//! two nodes' items never replace each other silently.
 
 use proto::setting_record::{SettingRecord, BINDINGS};
 use serde_json::Value;
@@ -93,10 +100,32 @@ pub fn accept(
             return Err(Refused::Setup("its bindings are not an object".into()));
         }
     }
+    let had = store
+        .setting_record_get(&record.channel, &record.key)
+        .map_err(|e| Refused::Setup(e.to_string()))?;
+    let local = local_value(store, &record.channel, &record.key);
     let kept = store
         .setting_record_put(record, from_node, now)
         .map_err(|e| Refused::Setup(e.to_string()))?;
     if kept {
+        let displaced = displaced_key(&record.channel, &record.key);
+        match had {
+            // The first record of a setting this node held otherwise: what
+            // it held goes to the operator, not away.
+            None if local.is_some()
+                && local != record.value
+                && !crate::policy::bundle::holds_key() =>
+            {
+                if let Some(local) = &local {
+                    let _ = store.kv_put(&displaced, local);
+                }
+            }
+            // A later record settles what was displaced.
+            Some(_) => {
+                let _ = store.kv_delete(&displaced);
+            }
+            None => {}
+        }
         apply_record(store, record).map_err(Refused::Setup)?;
     }
     Ok(kept)
@@ -158,6 +187,265 @@ fn apply_record(store: &Store, record: &SettingRecord) -> Result<(), String> {
         return store.authority_grant_put(&row).map_err(|e| e.to_string());
     }
     Ok(())
+}
+
+/// Where a value the channel's first record overwrote here is kept, until
+/// a later record settles it.
+const DISPLACED_PREFIX: &str = "setting_displaced:";
+
+fn displaced_key(channel: &str, key: &str) -> String {
+    format!("{DISPLACED_PREFIX}{channel}\u{1f}{key}")
+}
+
+/// What this node holds for a channel's manifest item or channel-wide
+/// grant, as a record's value would say it. `None` for anything else.
+fn local_value(store: &Store, channel: &str, key: &str) -> Option<String> {
+    if let Some(rest) = key.strip_prefix(MANIFEST_PREFIX) {
+        let (kind, name) = rest.split_once('/')?;
+        let row = store.manifest_item(channel, kind, name).ok().flatten()?;
+        return serde_json::to_string(&row).ok();
+    }
+    if let Some(id) = key.strip_prefix(GRANT_PREFIX) {
+        let row = store.authority_grant(id).ok().flatten()?;
+        if row.channel != channel || row.session_id.is_some() || row.revoked_ms.is_some() {
+            return None;
+        }
+        return serde_json::to_string(&row).ok();
+    }
+    None
+}
+
+/// On a node without the operator key: each manifest item and channel-wide
+/// grant it holds that no record says, and each value the first record of
+/// one overwrote here. All of them, each time.
+pub fn own_proposals(store: &Store) -> Vec<proto::setting_record::SettingProposal> {
+    use proto::setting_record::SettingProposal;
+    let mut out = Vec::new();
+    let unrecorded = |channel: &str, key: &str| {
+        store
+            .setting_record_get(channel, key)
+            .ok()
+            .flatten()
+            .is_none()
+    };
+    for channel in store.channel_list().unwrap_or_default() {
+        if channel.name.starts_with('@') {
+            continue;
+        }
+        for row in store.manifest_items(&channel.name).unwrap_or_default() {
+            let key = manifest_key(&row.kind, &row.name);
+            if unrecorded(&channel.name, &key) {
+                if let Ok(value) = serde_json::to_string(&row) {
+                    out.push(SettingProposal {
+                        channel: channel.name.clone(),
+                        key,
+                        value,
+                    });
+                }
+            }
+        }
+    }
+    for row in store.authority_grants(false).unwrap_or_default() {
+        if row.session_id.is_some() || row.channel.starts_with('@') {
+            continue;
+        }
+        let key = grant_key(&row.id);
+        if unrecorded(&row.channel, &key) {
+            if let Ok(value) = serde_json::to_string(&row) {
+                out.push(SettingProposal {
+                    channel: row.channel.clone(),
+                    key,
+                    value,
+                });
+            }
+        }
+    }
+    for (kv, value, _) in store.kv_with_prefix(DISPLACED_PREFIX).unwrap_or_default() {
+        if let Some((channel, key)) = kv[DISPLACED_PREFIX.len()..].split_once('\u{1f}') {
+            out.push(SettingProposal {
+                channel: channel.to_string(),
+                key: key.to_string(),
+                value,
+            });
+        }
+    }
+    out.retain(|p| p.value.len() <= proto::setting_record::MAX_VALUE_BYTES);
+    out
+}
+
+/// On a node that holds the operator key: what `node` proposes now, all of
+/// it, in place of what it proposed before; then [`settle_proposals`].
+pub fn receive_proposals(
+    store: &Store,
+    node: &str,
+    proposals: &[proto::setting_record::SettingProposal],
+    now: i64,
+) -> Vec<SettingRecord> {
+    let proposals: Vec<_> = proposals
+        .iter()
+        .filter(|p| {
+            !p.channel.starts_with('@')
+                && (p.key.starts_with(MANIFEST_PREFIX) || p.key.starts_with(GRANT_PREFIX))
+                && p.value.len() <= proto::setting_record::MAX_VALUE_BYTES
+        })
+        .cloned()
+        .collect();
+    if let Err(error) = store.setting_proposals_replace(node, &proposals, now) {
+        tracing::warn!(%node, %error, "channel setting proposals not kept");
+    }
+    settle_proposals(store)
+}
+
+/// On a node that holds the operator key: drop each proposal the record of
+/// its setting already says, and sign each setting with no record that
+/// every proposal agrees on and that names what its key says. The rest wait
+/// for the operator. What it signed, for the caller to send.
+pub fn settle_proposals(store: &Store) -> Vec<SettingRecord> {
+    if !crate::policy::bundle::holds_key() {
+        return Vec::new();
+    }
+    let mut groups: std::collections::BTreeMap<(String, String), Vec<String>> = Default::default();
+    for row in store.setting_proposals().unwrap_or_default() {
+        groups
+            .entry((row.proposal.channel, row.proposal.key))
+            .or_default()
+            .push(row.proposal.value);
+    }
+    let mut signed = Vec::new();
+    for ((channel, key), values) in groups {
+        let held = store.setting_record_get(&channel, &key).ok().flatten();
+        if let Some(held) = held {
+            if values.iter().all(|v| Some(v) == held.value.as_ref()) {
+                let _ = store.setting_proposals_drop(&channel, &key, None);
+            }
+            continue;
+        }
+        if values.iter().any(|v| *v != values[0]) || !names_its_key(&channel, &key, &values[0]) {
+            continue;
+        }
+        match sign(store, &channel, &key, Some(values[0].clone())) {
+            Ok(record) => {
+                if let Err(error) = apply_record(store, &record) {
+                    tracing::warn!(%channel, %key, %error, "a proposed channel setting could not be applied here");
+                }
+                let _ = store.setting_proposals_drop(&channel, &key, None);
+                signed.push(record);
+            }
+            Err(error) => {
+                tracing::warn!(%channel, %key, %error, "a proposed channel setting could not be signed")
+            }
+        }
+    }
+    signed
+}
+
+/// Whether `value` reads as the manifest item or grant `key` names on
+/// `channel`, as [`apply_record`] would take it.
+fn names_its_key(channel: &str, key: &str, value: &str) -> bool {
+    if let Some(rest) = key.strip_prefix(MANIFEST_PREFIX) {
+        let Some((kind, name)) = rest.split_once('/') else {
+            return false;
+        };
+        return serde_json::from_str::<crate::store::manifest::ManifestItemRow>(value)
+            .is_ok_and(|row| row.channel == channel && row.kind == kind && row.name == name);
+    }
+    if let Some(id) = key.strip_prefix(GRANT_PREFIX) {
+        return serde_json::from_str::<crate::store::AuthorityGrantRow>(value)
+            .is_ok_and(|row| row.id == id && row.channel == channel && row.session_id.is_none());
+    }
+    false
+}
+
+/// What waits for the operator: each channel setting whose proposals were
+/// not signed, the channel's record beside them.
+pub fn waiting(store: &Store) -> Vec<Value> {
+    let mut groups: std::collections::BTreeMap<(String, String), Vec<Value>> = Default::default();
+    for row in store.setting_proposals().unwrap_or_default() {
+        let value: Value = serde_json::from_str(&row.proposal.value).unwrap_or(Value::Null);
+        groups
+            .entry((row.proposal.channel, row.proposal.key))
+            .or_default()
+            .push(serde_json::json!({
+                "node": row.node,
+                "value": value,
+                "received_ms": row.received_ms,
+            }));
+    }
+    groups
+        .into_iter()
+        .map(|((channel, key), proposals)| {
+            let held = store.setting_record_get(&channel, &key).ok().flatten();
+            let why = match &held {
+                Some(_) => "differs from what the channel holds",
+                None if proposals.iter().any(|p| p["value"] != proposals[0]["value"]) => {
+                    "nodes disagree"
+                }
+                None => "not one the channel could take as it is",
+            };
+            let kind = if key.starts_with(MANIFEST_PREFIX) {
+                "manifest"
+            } else {
+                "grant"
+            };
+            serde_json::json!({
+                "channel": channel,
+                "key": key,
+                "kind": kind,
+                "why": why,
+                "record": held.map(|held| serde_json::json!({
+                    "issued_ms": held.issued_ms,
+                    "value": held.value.as_deref().and_then(|v| serde_json::from_str::<Value>(v).ok()),
+                    "removed": held.value.is_none(),
+                })),
+                "proposals": proposals,
+            })
+        })
+        .collect()
+}
+
+/// The operator's choice for a waiting setting: the value `from` node
+/// proposed, signed as the channel's and applied here; or, with no `from`,
+/// the record the channel holds, kept. Every proposal for it is dropped.
+/// The record signed, for the caller to send.
+pub fn resolve(
+    store: &Store,
+    channel: &str,
+    key: &str,
+    from: Option<&str>,
+) -> Result<Option<SettingRecord>, String> {
+    if !crate::policy::bundle::holds_key() {
+        return Err(
+            "this node does not hold the operator key, which signs a channel's settings".into(),
+        );
+    }
+    let rows = store.setting_proposals().map_err(|e| e.to_string())?;
+    let Some(from) = from else {
+        if store
+            .setting_record_get(channel, key)
+            .map_err(|e| e.to_string())?
+            .is_none()
+        {
+            return Err(format!("channel {channel} holds no {key} to keep"));
+        }
+        store
+            .setting_proposals_drop(channel, key, None)
+            .map_err(|e| e.to_string())?;
+        return Ok(None);
+    };
+    let value = rows
+        .into_iter()
+        .find(|row| row.node == from && row.proposal.channel == channel && row.proposal.key == key)
+        .map(|row| row.proposal.value)
+        .ok_or_else(|| format!("{from} proposes nothing for {channel}'s {key}"))?;
+    if !names_its_key(channel, key, &value) {
+        return Err(format!("{from}'s {key} does not read as one"));
+    }
+    let record = sign(store, channel, key, Some(value))?;
+    apply_record(store, &record)?;
+    store
+        .setting_proposals_drop(channel, key, None)
+        .map_err(|e| e.to_string())?;
+    Ok(Some(record))
 }
 
 /// Who may change a channel's replicated settings here.

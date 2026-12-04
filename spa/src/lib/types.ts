@@ -2467,6 +2467,19 @@ export interface RepoNodeBuild {
   at_ms: number
 }
 
+/** A channel setting (a manifest item or a channel-wide grant) its nodes
+    held differently before the operator key signed it, waiting for the
+    operator to pick the one the channel keeps (`GET /api/channels/waiting`). */
+export interface WaitingChannelSetting {
+  channel: string
+  /** `manifest/<kind>/<name>` or `grant/<id>`. */
+  key: string
+  kind: 'manifest' | 'grant'
+  why: string
+  record: { issued_ms: number; value: unknown; removed: boolean } | null
+  proposals: { node: string; value: unknown; received_ms: number }[]
+}
+
 export interface RepoEnvironments {
   can_build: boolean
   /** node.toml's version: a save names the one its table was read from. */

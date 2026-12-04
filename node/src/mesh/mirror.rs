@@ -316,6 +316,7 @@ impl Mirror {
             Payload::RepoBuilds { .. } => Applied::Unhandled("repo_builds"),
             Payload::RepoEdits { .. } => Applied::Unhandled("repo_edits"),
             Payload::SettingRecords { .. } => Applied::Unhandled("setting_records"),
+            Payload::SettingProposals { .. } => Applied::Unhandled("setting_proposals"),
         }
     }
 

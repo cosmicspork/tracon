@@ -81,3 +81,75 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 }
+
+/// What one node proposed for one channel setting.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProposalRow {
+    pub node: String,
+    pub proposal: proto::setting_record::SettingProposal,
+    pub received_ms: i64,
+}
+
+impl Store {
+    /// Replace what `node` proposes with `proposals`, all of them: the
+    /// latest list is the whole of it.
+    pub fn setting_proposals_replace(
+        &self,
+        node: &str,
+        proposals: &[proto::setting_record::SettingProposal],
+        now: i64,
+    ) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let tx = conn.unchecked_transaction()?;
+        tx.execute("DELETE FROM setting_proposal WHERE node = ?1", [node])?;
+        for p in proposals {
+            tx.execute(
+                "INSERT OR REPLACE INTO setting_proposal (node, channel, key, value_json, received_ms)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![node, p.channel, p.key, p.value, now],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn setting_proposals(&self) -> Result<Vec<ProposalRow>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT node, channel, key, value_json, received_ms FROM setting_proposal
+             ORDER BY channel, key, node",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(ProposalRow {
+                node: r.get(0)?,
+                proposal: proto::setting_record::SettingProposal {
+                    channel: r.get(1)?,
+                    key: r.get(2)?,
+                    value: r.get(3)?,
+                },
+                received_ms: r.get(4)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Drop the proposals for one setting: every node's, or `node`'s alone.
+    pub fn setting_proposals_drop(
+        &self,
+        channel: &str,
+        key: &str,
+        node: Option<&str>,
+    ) -> Result<usize> {
+        let conn = self.conn.lock().unwrap();
+        Ok(match node {
+            None => conn.execute(
+                "DELETE FROM setting_proposal WHERE channel = ?1 AND key = ?2",
+                [channel, key],
+            )?,
+            Some(node) => conn.execute(
+                "DELETE FROM setting_proposal WHERE channel = ?1 AND key = ?2 AND node = ?3",
+                [channel, key, node],
+            )?,
+        })
+    }
+}

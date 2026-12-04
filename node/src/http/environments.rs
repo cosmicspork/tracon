@@ -680,3 +680,79 @@ pub async fn decline(
         json!({ "repo": repo, "from": from, "declined": true }),
     ))
 }
+
+/// `GET /api/channels/waiting`: each channel setting (a manifest item or a
+/// channel-wide grant) whose nodes disagree, or that differs from the
+/// channel's record, for the operator to choose
+/// (`crate::channel_settings::waiting`). Kept where the operator key is.
+pub async fn settings_waiting(State(s): State<AppState>) -> Json<Value> {
+    Json(json!({ "waiting": crate::channel_settings::waiting(s.store()) }))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SettingResolveBody {
+    channel: String,
+    key: String,
+    /// The node whose value the channel keeps; left out, the channel's own
+    /// record is kept.
+    #[serde(default)]
+    from: Option<String>,
+}
+
+/// `POST /api/channels/waiting/resolve`: the operator's choice for a
+/// waiting channel setting: the value kept is signed for the channel, and
+/// every node's proposal for it is dropped. An admin action, on a node that
+/// holds the operator key.
+pub async fn settings_resolve(
+    State(s): State<AppState>,
+    req: AdminRequest,
+) -> Result<Json<Value>, super::passkey::Refusal> {
+    let body: SettingResolveBody = req.json()?;
+    let (channel, key) = (body.channel.trim(), body.key.trim());
+    let from = body
+        .from
+        .as_deref()
+        .map(str::trim)
+        .filter(|f| !f.is_empty());
+    for text in [channel, key].into_iter().chain(from) {
+        if let Some(c) = super::config_api::hidden_char(text, &[]) {
+            return Err(ApiError::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                format!(
+                    "{} holds U+{:04X}, a character a confirmation could not show",
+                    super::config_prompt::quote(text),
+                    c as u32
+                ),
+            )
+            .into());
+        }
+    }
+    let whose = match from {
+        Some(node) => format!("the one {} holds", super::config_prompt::quote(node)),
+        None => "the one the channel holds".to_string(),
+    };
+    req.confirm(
+        &s,
+        &format!(
+            "Keep {whose} as {} on channel {}",
+            super::config_prompt::quote(key),
+            super::config_prompt::quote(channel)
+        ),
+    )
+    .await?;
+    let record = crate::channel_settings::resolve(s.store(), channel, key, from)
+        .map_err(|error| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, error))?;
+    let issued_ms = record.as_ref().map(|r| r.issued_ms);
+    if let Some(record) = record {
+        s.cfg.recorded.send_settings(vec![record]);
+        if let Some(mesh) = &s.mesh {
+            mesh.send_settings();
+        }
+    }
+    Ok(Json(json!({
+        "channel": channel,
+        "key": key,
+        "issued_ms": issued_ms,
+    })))
+}

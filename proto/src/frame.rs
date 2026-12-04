@@ -452,6 +452,15 @@ pub enum Payload {
     SettingRecords {
         records: Vec<crate::setting_record::SettingRecord>,
     },
+    /// Direct only, to a node that holds the operator key: the channel
+    /// settings the sender holds that no record says, or that the first
+    /// record overwrote with another value, all of them each time, so the
+    /// latest list replaces the last. The holder shows the ones that differ
+    /// for the operator to choose; it signs nothing on a sender's word
+    /// unless nothing else disagrees. An older receiver drops this kind.
+    SettingProposals {
+        proposals: Vec<crate::setting_record::SettingProposal>,
+    },
 }
 
 /// A node's aggregate state for one channel, for an opted-in hub replica.

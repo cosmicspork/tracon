@@ -383,6 +383,11 @@ pub fn router(state: AppState) -> Router {
         .route("/api/repos/environments/build", post(environments::build))
         .route("/api/repos/share", post(environments::share))
         .route("/api/repos/waiting/resolve", post(environments::resolve))
+        .route("/api/channels/waiting", get(environments::settings_waiting))
+        .route(
+            "/api/channels/waiting/resolve",
+            post(environments::settings_resolve),
+        )
         .route("/api/repos/waiting/decline", post(environments::decline))
         .route(
             "/api/workspaces/import",

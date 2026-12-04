@@ -51,6 +51,7 @@ import type {
   ModelOption,
   NodeConfig,
   RepoEnvironments,
+  WaitingChannelSetting,
   ConfigOp,
   PeerNodeConfig,
   ConfigPatchResult,
@@ -970,6 +971,9 @@ export const api = {
       ops,
     }),
   repoEnvironments: (node = '') => call<RepoEnvironments>('GET', nodePath(node, '/api/repos/environments')),
+  channelSettingsWaiting: () => call<{ waiting: WaitingChannelSetting[] }>('GET', '/api/channels/waiting'),
+  resolveChannelSetting: (body: { channel: string; key: string; from?: string | null }) =>
+    call<{ channel: string; key: string; issued_ms: number | null }>('POST', '/api/channels/waiting/resolve', body),
   resolveRepoWaiting: (body: { repo: string; from?: string | null; channel: string }) =>
     call<{ repo: string; channel: string; issued_ms: number }>('POST', '/api/repos/waiting/resolve', body),
   declineRepoWaiting: (body: { repo: string; from: string }) =>
