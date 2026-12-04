@@ -2494,6 +2494,8 @@ export interface ChannelPlugin {
   newer?: { sha256: string; version: string; schema: number; taken_ms: number; received_ms: number; from: string } | null
   /** What this node, as the owner, last sent the channel's other nodes. */
   sent?: { sha256: string; taken_ms: number; pieces: number } | null
+  /** A move of its data this node asked for, waiting for the owner's last snapshot. */
+  moving?: { from: string; to: string; started_ms: number } | null
 }
 
 export interface ChannelPlugins {

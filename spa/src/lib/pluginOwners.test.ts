@@ -33,7 +33,21 @@ describe('pluginDataRow', () => {
     expect(row.name).toBe('Hours')
     expect(row.owner).toBe('home')
     expect(row.elsewhere).toBe('Read copies on laptop, work-mac')
+    expect(row.settable).toBe(true)
+    expect(row.action).toBe('Move data')
+    expect(row.choices).toEqual(['b', 'c'])
+    expect(pluginDataRow(plugin({ owner: 'a' }), ['a', 'b'], false, nodeName).settable).toBe(false)
+    expect(pluginDataRow(plugin({ owner: 'a' }), ['a'], true, nodeName).settable).toBe(false)
+  })
+
+  test('a move under way says where to and is not offered again', () => {
+    const now = 1_000_000
+    const moving = { from: 'a', to: 'b', started_ms: now - 40_000 }
+    const row = pluginDataRow(plugin({ owner: 'a', moving }), ['a', 'b'], true, nodeName, 'a', now)
+    expect(row.ownerText).toBe('its data is moving to laptop, started 40s ago')
     expect(row.settable).toBe(false)
+    const done = pluginDataRow(plugin({ owner: 'b', moving }), ['a', 'b'], true, nodeName, 'a', now)
+    expect(done.ownerText).toBe('its data is kept here')
   })
 
   test('the owner says when it last sent a snapshot', () => {

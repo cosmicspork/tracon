@@ -1302,6 +1302,16 @@ impl Tools {
             .session
             .get()
             .ok_or("plugins are not available on this node")?;
+        let reads = pt
+            .manifest
+            .tools
+            .iter()
+            .find(|t| t.name == pt.tool)
+            .is_some_and(|t| t.replica == Some(crate::plugin::manifest::ToolReplica::Read));
+        // A write is counted from before its owner is looked up, so a move
+        // of the data waits for it (#1303).
+        let _writing = (pt.manifest.replica.is_some() && !reads)
+            .then(|| crate::plugin_snapshot::writing(&pt.plugin, &ctx.channel));
         // Off the owner of a replicated plugin's data, a read is answered
         // from this node's read copy, and a write is made on the owner
         // (#1303).
@@ -1312,12 +1322,6 @@ impl Tools {
             &pt.plugin,
             &ctx.channel,
         );
-        let reads = pt
-            .manifest
-            .tools
-            .iter()
-            .find(|t| t.name == pt.tool)
-            .is_some_and(|t| t.replica == Some(crate::plugin::manifest::ToolReplica::Read));
         let owner_name = |owner: &str| {
             access
                 .store
@@ -1381,6 +1385,22 @@ impl Tools {
                     },
                 )
                 .await;
+            }
+            crate::plugin_snapshot::Role::Moving { to } if !reads => {
+                return Err(format!(
+                    "nothing ran: plugin {}'s data on {} is moving to node {}; write again once it has arrived",
+                    pt.plugin,
+                    ctx.channel,
+                    owner_name(to)
+                ));
+            }
+            crate::plugin_snapshot::Role::Arriving { from } if !reads => {
+                return Err(format!(
+                    "nothing ran: plugin {}'s data on {} is moving here from node {} and has not arrived yet; write again once it has",
+                    pt.plugin,
+                    ctx.channel,
+                    owner_name(from)
+                ));
             }
             _ => {}
         }

@@ -331,12 +331,15 @@ impl Shared {
     fn data_for(&self, plugin: &str, channel: &str) -> Result<(PathBuf, bool), String> {
         use crate::plugin_snapshot::{role, Role};
         match role(&self.state_dir, &self.store, &self.node_key, plugin, channel) {
-            Role::Local | Role::Owner => data_dir(&self.state_dir, plugin, channel)
+            Role::Local | Role::Owner | Role::Moving { .. } => data_dir(&self.state_dir, plugin, channel)
                 .map(|dir| (dir, false))
                 .map_err(|e| format!("data directory: {e}")),
             Role::Copy { dir, .. } => Ok((dir, true)),
             Role::NoCopy { owner } => Err(format!(
                 "plugin {plugin} on {channel} is answered here from a read copy of the data node {owner} owns, and none this build reads has arrived yet"
+            )),
+            Role::Arriving { from } => Err(format!(
+                "plugin {plugin}'s data on {channel} moved here from node {from}, and its last snapshot has not arrived in a form this build reads yet"
             )),
         }
     }

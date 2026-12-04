@@ -2289,6 +2289,131 @@ async fn the_owners_snapshot_becomes_the_other_nodes_read_copy() {
     );
 }
 
+/// A plugin's data moves (#1303): the record names the new owner and the
+/// old owner's last snapshot, which the new owner takes even when it
+/// arrives after the record, and starts from as its own data. Until it
+/// arrives, the new owner answers neither reads nor writes.
+#[tokio::test]
+async fn a_moved_plugins_data_starts_from_the_old_owners_last_snapshot() {
+    use std::os::unix::fs::PermissionsExt as _;
+    use tracon::config::Config;
+    use tracon::plugin::manifest::Manifest;
+    use tracon::plugin_snapshot::{copy_of, role, take, Role};
+    use tracon::policy::bundle;
+    use tracon::store::plugins::{Build, Pending};
+    state::isolate();
+    let (a, b) = pair().await;
+    let (signing, _) = bundle::generate_key();
+    bundle::write_key(&signing).unwrap();
+    a.client.refresh_members().await.unwrap();
+    let cfg = a.client.config().clone();
+    let manifest = Manifest::parse(
+        "name = \"hours\"\nversion = \"0.1.0\"\ncontract = 1\nexec = [\"bin/hours\", \"serve\"]\nreplica = \"snapshot\"\nexport = [\"bin/hours\", \"export\"]\ndata_schema = 1\n\n[[tool]]\nname = \"log\"\nhint = \"write\"\nreplica = \"queue\"\n",
+    )
+    .unwrap();
+    let digest = "d".repeat(64);
+    let pending = Pending {
+        build: Build {
+            version: "0.1.0".into(),
+            digest: digest.clone(),
+            tree_digest: "t".repeat(64),
+            manifest,
+        },
+        approval_id: "card".into(),
+        tag: None,
+        changelog: None,
+    };
+    for store in [&a.store, &b.store] {
+        store
+            .plugin_stage_pending("hours", "cosmicspork/hours", &pending)
+            .unwrap();
+        store
+            .plugin_activate_pending("hours", "card")
+            .unwrap()
+            .unwrap();
+    }
+    let state_dir = Config::state_dir();
+    let build = tracon::plugin::install::build_dir(&state_dir, "hours", "0.1.0", &digest);
+    std::fs::create_dir_all(build.join("bin")).unwrap();
+    let program = build.join("bin/hours");
+    std::fs::write(
+        &program,
+        "#!/bin/sh\n[ \"$1\" = export ] || exit 2\nshift\nwhile [ $# -gt 0 ]; do case \"$1\" in --data) data=$2; shift 2;; --out) out=$2; shift 2;; *) exit 3;; esac; done\ncp -R \"$data/.\" \"$out/\"\necho '{\"schema\": 1}'\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let data = tracon::plugin::supervisor::data_dir(&state_dir, "hours", "personal").unwrap();
+    std::fs::write(data.join("hours.json"), b"[{\"h\": 3}]").unwrap();
+    let (old, new) = (a.id.node_id(), b.id.node_id());
+
+    // No owner yet: there is nothing to move.
+    let error =
+        tracon::plugin_move::start(&cfg, &a.store, Some(&a.client), "personal", "hours", &new)
+            .unwrap_err();
+    assert!(error.contains("no owner"), "{error}");
+    let record = tracon::plugin_owner::set(&cfg, &a.store, "personal", "hours", &old).unwrap();
+    cfg.recorded.send_settings(vec![record]);
+    a.client.send_settings();
+    a.client.drain_once().await.unwrap();
+    b.client.pull_once().await.unwrap();
+
+    // A's last snapshot; then the record naming B, which B has first.
+    let taken = take(&state_dir, &a.store, "hours", "personal")
+        .await
+        .unwrap();
+    let record = tracon::plugin_owner::sign(
+        &a.store,
+        "personal",
+        "hours",
+        &new,
+        Some(tracon::plugin_owner::From {
+            node: old.clone(),
+            snapshot: taken.sha256.clone(),
+        }),
+    )
+    .unwrap();
+    cfg.recorded.send_settings(vec![record]);
+    a.client.send_settings();
+    a.client.drain_once().await.unwrap();
+    b.client.pull_once().await.unwrap();
+    // Both nodes share one state directory here, so B's data directory is
+    // A's: what it holds now is not what moved.
+    std::fs::write(data.join("hours.json"), b"stale").unwrap();
+    assert_eq!(
+        role(&state_dir, &b.store, &new, "hours", "personal"),
+        Role::Arriving { from: old.clone() }
+    );
+
+    for piece in taken.pieces("hours") {
+        a.client.enqueue("personal", None, &piece).unwrap();
+    }
+    a.client.drain_once().await.unwrap();
+    b.client.pull_once().await.unwrap();
+    assert_eq!(
+        role(&state_dir, &b.store, &new, "hours", "personal"),
+        Role::Owner
+    );
+    assert_eq!(
+        std::fs::read(data.join("hours.json")).unwrap(),
+        b"[{\"h\": 3}]",
+        "B starts from A's last snapshot"
+    );
+    assert!(
+        copy_of(&b.store, "personal", "hours").is_none(),
+        "the copy it came from is gone"
+    );
+    std::fs::write(data.join("hours.json"), b"[{\"h\": 4}]").unwrap();
+    assert_eq!(
+        role(&state_dir, &b.store, &new, "hours", "personal"),
+        Role::Owner
+    );
+    assert_eq!(
+        std::fs::read(data.join("hours.json")).unwrap(),
+        b"[{\"h\": 4}]",
+        "taken once"
+    );
+}
+
 /// A queueable write made off the owner while it is away is answered
 /// `queued` with an operation id, and goes to the owner in a frame sealed
 /// to it; a write that needs the owner is refused and nothing is sent

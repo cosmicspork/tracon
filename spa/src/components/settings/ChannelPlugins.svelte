@@ -2,7 +2,8 @@
   // Where each plugin's data lives on the shown channel (#1303): the node
   // the channel's record names as its owner, for a plugin whose manifest
   // opts in (`replica = "snapshot"`). A plugin that does not keeps its data
-  // on each node. Only a node that holds the operator key names an owner.
+  // on each node. Only a node that holds the operator key names an owner,
+  // or moves the data to another node.
   import Card from './Card.svelte'
   import { api } from '../../lib/api'
   import { nodeDisplayName } from '../../lib/names'
@@ -36,6 +37,14 @@
     void load(channel)
   })
 
+  // While a move this node asked for waits for the owner, look again.
+  $effect(() => {
+    if (!listing?.plugins.some((p) => p.moving)) return
+    const ch = channel
+    const timer = setInterval(() => void load(ch), 5000)
+    return () => clearInterval(timer)
+  })
+
   const rows = $derived(
     (listing?.plugins ?? []).map((p) => ({
       plugin: p,
@@ -43,8 +52,8 @@
     })),
   )
 
-  async function setOwner(plugin: string) {
-    const node = picked[plugin] ?? listing?.holders[0]
+  async function setOwner(plugin: string, choices: string[]) {
+    const node = picked[plugin] ?? choices[0]
     if (!node || busy) return
     busy = plugin
     error = ''
@@ -62,7 +71,7 @@
 {#if error || rows.length}
   <Card
     title="Plugins"
-    note="Where each plugin's data lives on this channel. A plugin that opts in has one owner node, named once by the operator key, which sends the channel's other nodes a read copy after each change; any other keeps its own data on every node."
+    note="Where each plugin's data lives on this channel. A plugin that opts in has one owner node, named by the operator key, which sends the channel's other nodes a read copy after each change; moving its data to another node waits for the owner to stop taking writes and send a last copy. Any other plugin keeps its own data on every node."
   >
     {#if error}<p class="crit" role="alert">{error}</p>{/if}
     <ul class="plugins">
@@ -76,14 +85,19 @@
           {#if row.settable && listing}
             <span class="acts">
               <select
-                aria-label={`Owner of ${row.name}'s data`}
-                value={picked[plugin.name] ?? listing.holders[0]}
+                aria-label={row.action === 'Move data' ? `Move ${row.name}'s data to` : `Owner of ${row.name}'s data`}
+                value={picked[plugin.name] ?? row.choices[0]}
                 onchange={(e) => (picked[plugin.name] = e.currentTarget.value)}
               >
-                {#each listing.holders as id (id)}<option value={id}>{nodeName(id)}</option>{/each}
+                {#each row.choices as id (id)}<option value={id}>{nodeName(id)}</option>{/each}
               </select>
-              <button class="btn" type="button" disabled={busy !== ''} onclick={() => void setOwner(plugin.name)}>
-                {busy === plugin.name ? 'Setting…' : 'Set owner'}
+              <button
+                class="btn"
+                type="button"
+                disabled={busy !== ''}
+                onclick={() => void setOwner(plugin.name, row.choices)}
+              >
+                {busy === plugin.name ? (row.action === 'Move data' ? 'Moving…' : 'Setting…') : row.action}
               </button>
             </span>
           {/if}

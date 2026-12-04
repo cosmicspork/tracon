@@ -388,8 +388,15 @@ pub fn receive(
     if sender == self_id {
         return Ok(Received::Held);
     }
-    match crate::plugin_owner::owner_of(store, channel, plugin) {
-        Some(owner) if owner == sender => {}
+    match crate::plugin_owner::record_of(store, channel, plugin) {
+        Some(owner) if owner.node == sender => {}
+        // The last snapshot of the node the data moved from, which may
+        // arrive after the record naming the new owner.
+        Some(owner)
+            if owner
+                .from
+                .as_ref()
+                .is_some_and(|f| f.node == sender && f.snapshot == *snapshot_sha256) => {}
         Some(_) => {
             return Err(format!(
                 "{sender} does not own plugin {plugin}'s data on {channel}"
@@ -468,6 +475,20 @@ pub fn receive(
     Ok(Received::Complete(copy))
 }
 
+/// Drop the copies this node holds of `plugin`'s data on `channel`: it
+/// owns that data now.
+pub fn forget(state_dir: &Path, store: &Store, plugin: &str, channel: &str) {
+    for (key, held) in [
+        (copy_key(channel, plugin), copy_of(store, channel, plugin)),
+        (newer_key(channel, plugin), newer_of(store, channel, plugin)),
+    ] {
+        if let Some(held) = held {
+            let _ = store.kv_delete(&key);
+            let _ = std::fs::remove_dir_all(copy_dir(state_dir, plugin, channel, &held.sha256));
+        }
+    }
+}
+
 fn put(store: &Store, key: &str, copy: &Copy) -> Result<(), String> {
     store
         .kv_put(
@@ -542,6 +563,12 @@ pub enum Role {
     },
     /// Another node owns the data and no copy this build reads has arrived.
     NoCopy { owner: String },
+    /// The owner, moving the data to `to`: reads are answered from its own
+    /// data, and writes wait for the move.
+    Moving { to: String },
+    /// The owner, the data moved here from `from`, and the last snapshot
+    /// that node sent has not arrived in a form this build reads.
+    Arriving { from: String },
 }
 
 /// How this node (`self_id`) answers `plugin` on `channel` now. A newer
@@ -561,8 +588,9 @@ pub fn role(state_dir: &Path, store: &Store, self_id: &str, plugin: &str, channe
         return Role::Local;
     };
     if owner == self_id {
-        return Role::Owner;
+        return crate::plugin_move::as_owner(state_dir, store, plugin, channel);
     }
+    crate::plugin_move::moved_away(store, plugin, channel);
     if let Some(newer) = newer_of(store, channel, plugin) {
         if readable_here(store, plugin, newer.schema) {
             let _ = keep(state_dir, store, plugin, channel, &newer);
@@ -614,6 +642,52 @@ fn age(ms: i64) -> String {
     }
 }
 
+static WRITING: Mutex<std::collections::BTreeMap<(String, String), usize>> =
+    Mutex::new(std::collections::BTreeMap::new());
+
+/// A write to `plugin` on `channel` running on this node, until dropped.
+pub struct Writing(String, String);
+
+impl Drop for Writing {
+    fn drop(&mut self) {
+        let mut writing = WRITING.lock().unwrap();
+        let key = (std::mem::take(&mut self.0), std::mem::take(&mut self.1));
+        if let Some(n) = writing.get_mut(&key) {
+            *n -= 1;
+            if *n == 0 {
+                writing.remove(&key);
+            }
+        }
+    }
+}
+
+/// Count a write to `plugin` on `channel` as running until the guard drops,
+/// so a move waits for it before its last snapshot.
+pub fn writing(plugin: &str, channel: &str) -> Writing {
+    *WRITING
+        .lock()
+        .unwrap()
+        .entry((plugin.to_string(), channel.to_string()))
+        .or_default() += 1;
+    Writing(plugin.to_string(), channel.to_string())
+}
+
+/// Wait until no write to `plugin` on `channel` runs here, up to `limit`.
+/// Whether none does.
+pub async fn settled(plugin: &str, channel: &str, limit: Duration) -> bool {
+    let key = (plugin.to_string(), channel.to_string());
+    let until = tokio::time::Instant::now() + limit;
+    loop {
+        if !WRITING.lock().unwrap().contains_key(&key) {
+            return true;
+        }
+        if tokio::time::Instant::now() >= until {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
 static CHANGED: Mutex<BTreeSet<(String, String)>> = Mutex::new(BTreeSet::new());
 static WAKE: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
@@ -658,9 +732,23 @@ pub async fn publish(
     if crate::plugin_owner::owner_of(store, channel, plugin).as_deref() != Some(&*self_id) {
         return Ok(false);
     }
+    send(manager, plugin, channel).await.map(|(_, sent)| sent)
+}
+
+/// Take a snapshot of `plugin` on `channel` and send it to the channel
+/// unless it is what was sent last: the snapshot, and whether it was sent.
+pub async fn send(
+    manager: &crate::session::Manager,
+    plugin: &str,
+    channel: &str,
+) -> Result<(Sent, bool), String> {
+    let store = manager.store();
+    let mesh = manager
+        .mesh()
+        .ok_or("this node is not part of a mesh to send a snapshot to")?;
     let taken = take(&Config::state_dir(), store, plugin, channel).await?;
-    if sent_of(store, channel, plugin).is_some_and(|s| s.sha256 == taken.sha256) {
-        return Ok(false);
+    if let Some(sent) = sent_of(store, channel, plugin).filter(|s| s.sha256 == taken.sha256) {
+        return Ok((sent, false));
     }
     let pieces = taken.pieces(plugin);
     for piece in &pieces {
@@ -678,7 +766,7 @@ pub async fn publish(
             &serde_json::to_string(&sent).map_err(|e| e.to_string())?,
         )
         .map_err(|e| e.to_string())?;
-    Ok(true)
+    Ok((sent, true))
 }
 
 /// Run for as long as the node runs: a snapshot of each plugin written to
