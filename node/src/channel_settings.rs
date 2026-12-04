@@ -105,6 +105,16 @@ pub fn accept(
             crate::node_list::parse(value).map_err(Refused::Setup)?;
         }
     }
+    if record.key.starts_with(crate::plugin_owner::PREFIX) {
+        if record.channel.starts_with('@') {
+            return Err(Refused::Setup(
+                "a plugin owner is a setting of a channel, not of the mesh".into(),
+            ));
+        }
+        if let Some(value) = record.value.as_deref() {
+            crate::plugin_owner::parse(value).map_err(Refused::Setup)?;
+        }
+    }
     let had = store
         .setting_record_get(&record.channel, &record.key)
         .map_err(|e| Refused::Setup(e.to_string()))?;

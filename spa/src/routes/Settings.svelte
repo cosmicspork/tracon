@@ -9,6 +9,7 @@
   import { isTauri } from '@tauri-apps/api/core'
   import LaunchManifest from '../components/LaunchManifest.svelte'
   import ChannelSettingsWaiting from '../components/settings/ChannelSettingsWaiting.svelte'
+  import ChannelPlugins from '../components/settings/ChannelPlugins.svelte'
   import Navigation from '../components/settings/Navigation.svelte'
   import QrScanner from '../components/QrScanner.svelte'
   import { api } from '../lib/api'
@@ -1001,6 +1002,7 @@
   <ChannelSettingsWaiting channel={shownCh} />
   {#if shownCh}<LaunchManifest channel={shownCh} />{/if}
   <Repositories channel={shownCh} />
+  {#if shownCh}<ChannelPlugins channel={shownCh} />{/if}
   <Credentials scope={selfName} version={credentialsVersion} onchange={() => (credentialsVersion += 1)} />
 
   <Card title="Forge tokens" scope={selfName} note={`GitHub and GitLab tokens on ${store.node?.name ?? 'the serving node'} and the channels each serves.`}>

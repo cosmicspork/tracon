@@ -111,6 +111,7 @@ Top level:
 | `egress` | array of strings | `[]` | `host` or `host:port`: a DNS name or IPv4 address, port 1-65535, or `*.domain` (optionally with a port) for every host under a domain of at least two labels, such as `*.atlassian.net:443`. Shown on cards, never enforced. Nodes before 0.56 refuse a wildcard. |
 | `formats` | array of strings | `[]` | Document formats this plugin owns: 1-32 lowercase letters, digits or `_`, each listed once. `markdown` and `source` are the node's own. |
 | `node_methods` | array of strings | `[]` | The node methods the plugin calls back (see [Calling the node back](#calling-the-node-back)): `approval/request`, `approval/status`, `approval/withdraw`, `notify`, `tools/call`, `work/create`, `work/show`, `work/list`, `events/subscribe`, each listed once. Naming any adds `--node-socket` to the start. |
+| `replica` | `"snapshot"` | none | One node of each channel owns the plugin's data, named in Settings › Channels › Plugins; the channel's other nodes hold a read copy and send writes to the owner (the owner record is in place; read copies and forwarded writes are still being built, #1303). Every `[[tool]]` then declares its own `replica`. Unset, each node keeps its own data. Refused with any `[[credential]]`: a plugin lent credentials reaches an outside service from its node and is never replicated. Nodes released before it refuse the key as an unknown field. |
 
 `[[credential]]`, one per broker credential the plugin may be lent (see
 [Credentials](#credentials-lent-per-call)):
@@ -130,6 +131,7 @@ Top level:
 | `hint` | `"read"` or `"write"` | required | What the plugin says the tool does. Shown on cards; it never decides anything. |
 | `consequential` | boolean | `false` | Never run because something allows it by name: every call is asked, or runs under a grant naming that exact call. See [Consequential tools](#consequential-tools). |
 | `description` | string | none | What a session is told the tool does, exactly as `tools/list` gives it. Only with `input_schema`. |
+| `replica` | `"read"`, `"queue"` or `"owner"` | none | Only with the top-level `replica`, and then on every tool: how a call on a node that does not own the channel's data is answered. `"read"` answers from the read copy (not for a `hint = "write"` tool); `"queue"` sends the write to the owner, held while it is away; `"owner"` sends it to the owner and is refused while it is away. |
 | `input_schema` | table | none | The tool's MCP input schema, exactly as `tools/list` gives it: `type = "object"`, and `required` a list if present. Declared by every tool or by none. When every tool declares one, a session's tool list is read from the manifest and listing never starts the plugin; it starts on the first call or when its page opens A plugin with no `[[tool]]` is never started to list its tools either. A start whose `tools/list` describes a tool otherwise than declared is refused (`describes query otherwise than it declares`), and the Plugins card shows why. Nodes released before it refuse both keys as unknown fields. |
 
 `[ui]`, optional. A plugin with one gets a page in the interface's Plugins section (see

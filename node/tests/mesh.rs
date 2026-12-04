@@ -2118,6 +2118,66 @@ async fn the_mesh_plugin_record_reaches_every_member() {
     assert_eq!(held(&b.store, "hours").unwrap().1, None);
 }
 
+/// Which node owns a replicated plugin's data on a channel is the
+/// channel's record (#1303): named once where the key is, for a plugin
+/// that opts in and a node holding the channel, and kept by every member.
+#[tokio::test]
+async fn a_plugins_owner_is_named_once_and_reaches_every_member() {
+    use tracon::plugin::manifest::Manifest;
+    use tracon::plugin_owner::{owner_of, set};
+    use tracon::policy::bundle;
+    use tracon::store::plugins::{Build, Pending};
+    state::isolate();
+    let (a, b) = pair().await;
+    let (signing, _) = bundle::generate_key();
+    bundle::write_key(&signing).unwrap();
+    a.client.refresh_members().await.unwrap();
+    let cfg = a.client.config().clone();
+    let install = |replica: bool| {
+        let text = format!(
+            "name = \"hours\"\nversion = \"0.1.0\"\ncontract = 1\nexec = [\"bin/hours\"]\n{}\n[[tool]]\nname = \"log\"\nhint = \"write\"\n{}",
+            if replica { "replica = \"snapshot\"\n" } else { "" },
+            if replica { "replica = \"queue\"\n" } else { "" },
+        );
+        let pending = Pending {
+            build: Build {
+                version: "0.1.0".into(),
+                digest: "d".repeat(64),
+                tree_digest: "t".repeat(64),
+                manifest: Manifest::parse(&text).unwrap(),
+            },
+            approval_id: format!("card-{replica}"),
+            tag: None,
+            changelog: None,
+        };
+        a.store
+            .plugin_stage_pending("hours", "cosmicspork/hours", &pending)
+            .unwrap();
+        a.store
+            .plugin_activate_pending("hours", &pending.approval_id)
+            .unwrap()
+            .unwrap();
+    };
+    let owner = b.id.node_id();
+
+    install(false);
+    let error = set(&cfg, &a.store, "personal", "hours", &owner).unwrap_err();
+    assert!(error.contains("keeps its data on each node"), "{error}");
+
+    install(true);
+    let error = set(&cfg, &a.store, "personal", "hours", &"c".repeat(64)).unwrap_err();
+    assert!(error.contains("does not hold channel personal"), "{error}");
+    let record = set(&cfg, &a.store, "personal", "hours", &owner).unwrap();
+    let error = set(&cfg, &a.store, "personal", "hours", &a.id.node_id()).unwrap_err();
+    assert!(error.contains("already has an owner"), "{error}");
+
+    cfg.recorded.send_settings(vec![record]);
+    a.client.send_settings();
+    a.client.drain_once().await.unwrap();
+    b.client.pull_once().await.unwrap();
+    assert_eq!(owner_of(&b.store, "personal", "hours"), Some(owner));
+}
+
 /// Manifest items were each node's own, so nodes may disagree. One a
 /// node without the key held that no record says is sent to the holder
 /// and signed when nothing disagrees; one the channel's first record
