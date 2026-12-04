@@ -2490,6 +2490,8 @@ export interface ChannelPlugin {
   owner_since_ms: number | null
   /** The read copy this node holds, when another node owns the data and has sent one. */
   copy?: { sha256: string; version: string; schema: number; taken_ms: number; received_ms: number; from: string } | null
+  /** A newer copy whose data schema this node's build cannot read yet, kept until an update reads it. */
+  newer?: { sha256: string; version: string; schema: number; taken_ms: number; received_ms: number; from: string } | null
   /** What this node, as the owner, last sent the channel's other nodes. */
   sent?: { sha256: string; taken_ms: number; pieces: number } | null
 }

@@ -52,5 +52,10 @@ describe('pluginDataRow', () => {
     expect(row.elsewhere).toBe('laptop: read copy, 2m old · also work-mac')
     const none = pluginDataRow(plugin({ owner: 'a' }), ['a', 'b'], false, nodeName, 'b', now)
     expect(none.elsewhere).toBe('laptop: no read copy yet')
+    const newer = { ...copy, schema: 3, version: '0.5.0' }
+    const waiting = pluginDataRow(plugin({ owner: 'a', copy, newer }), ['a', 'b'], false, nodeName, 'b', now)
+    expect(waiting.elsewhere).toBe(
+      "laptop: read copy, 2m old; its build can't read the newest copy (schema 3, from 0.5.0) until the plugin is updated",
+    )
   })
 })

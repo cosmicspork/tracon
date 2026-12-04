@@ -107,12 +107,13 @@ Top level:
 | `name` | string | required | 1-24 lowercase letters, digits or `-`, not starting with `-`. It is the namespace of the tools (`<name>__<tool>`), so it may not be an `[[mcp_server]]`'s name on the node. |
 | `version` | string | required | `N.N.N`, optionally `-pre` and `+build` of letters, digits, `.` and `-`; each number at most 9 digits, 64 characters in all. It must match the archive's name. |
 | `contract` | integer | required | `1`. |
-| `exec` | array of strings | required | The program and its arguments. The first is a plain relative path under `bin/`, and must be a regular, executable file in the archive. No argument may be empty or hold a NUL, or be `--socket`, `--data` or `--node-socket` (or `--socket=…`), which the node appends. |
+| `exec` | array of strings | required | The program and its arguments. The first is a plain relative path under `bin/`, and must be a regular, executable file in the archive. No argument may be empty or hold a NUL, or be `--socket`, `--data`, `--node-socket` or `--read-only` (or `--socket=…`), which the node appends. |
 | `egress` | array of strings | `[]` | `host` or `host:port`: a DNS name or IPv4 address, port 1-65535, or `*.domain` (optionally with a port) for every host under a domain of at least two labels, such as `*.atlassian.net:443`. Shown on cards, never enforced. Nodes before 0.56 refuse a wildcard. |
 | `formats` | array of strings | `[]` | Document formats this plugin owns: 1-32 lowercase letters, digits or `_`, each listed once. `markdown` and `source` are the node's own. |
 | `node_methods` | array of strings | `[]` | The node methods the plugin calls back (see [Calling the node back](#calling-the-node-back)): `approval/request`, `approval/status`, `approval/withdraw`, `notify`, `tools/call`, `work/create`, `work/show`, `work/list`, `events/subscribe`, each listed once. Naming any adds `--node-socket` to the start. |
-| `replica` | `"snapshot"` | none | One node of each channel owns the plugin's data, named in Settings › Channels › Plugins; the channel's other nodes hold a read copy and send writes to the owner (see [Replicated data](#replicated-data); serving from the copy and forwarded writes are still being built, #1303). Every `[[tool]]` then declares its own `replica`. Unset, each node keeps its own data. Refused with any `[[credential]]`: a plugin lent credentials reaches an outside service from its node and is never replicated. Nodes released before it refuse the key as an unknown field. |
+| `replica` | `"snapshot"` | none | One node of each channel owns the plugin's data, named in Settings › Channels › Plugins; the channel's other nodes hold a read copy and send writes to the owner (see [Replicated data](#replicated-data); sending a write to the owner from another node is still being built, #1303). Every `[[tool]]` then declares its own `replica`. Unset, each node keeps its own data. Refused with any `[[credential]]`: a plugin lent credentials reaches an outside service from its node and is never replicated. Nodes released before it refuse the key as an unknown field. |
 | `export` | array of strings | none | Required with `replica`, refused without it: the program and arguments that copy the plugin's data for the channel's other nodes, held to the rules of `exec`, and not taking `--data` or `--out`, which the node appends. See [Replicated data](#replicated-data). |
+| `data_schema` | integer | none | Required with `replica`, refused without it: the newest data schema version this build reads, as its `export` prints it. A read copy of a newer schema is not served on a node running this build; the last one it reads is, until the plugin is updated. |
 
 `[[credential]]`, one per broker credential the plugin may be lent (see
 [Credentials](#credentials-lent-per-call)):
@@ -993,6 +994,15 @@ export identical to the last one sent is not sent again. Each other node keeps t
 whole snapshot from the node the channel's record names, and drops pieces from any other
 node. Settings › Channels › Plugins shows the owner when it last sent one, and each other
 node how old its read copy is.
+
+On a node that does not own the data, the plugin is started with `--read-only` and
+`--data` naming its read copy, a directory the node keeps. It must not write there. A
+tool with `replica = "read"` is answered from it, and the node adds a line to the result
+saying how old the copy is and which node owns the data. A tool with `"queue"` or
+`"owner"` is refused there, naming the owner to make the call on. With no copy yet, or
+none whose schema this build's `data_schema` reads, the plugin is not started and a call
+says why. When a newer copy arrives, the next call starts the plugin afresh on it. The
+plugin's page is served by the same read-only instance.
 
 ## Calling the node back
 

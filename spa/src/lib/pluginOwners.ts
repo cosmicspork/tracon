@@ -45,8 +45,9 @@ export function pluginDataRow(
     elsewhere = `${others.map(nodeName).join(', ')}: read copies · ${sent}`
   } else if (selfId && others.includes(selfId)) {
     const copy = plugin.copy ? `read copy, ${formatAge(plugin.copy.taken_ms, now)} old` : 'no read copy yet'
+    const newer = plugin.newer ? `; its build can't read the newest copy (schema ${plugin.newer.schema}, from ${plugin.newer.version}) until the plugin is updated` : ''
     const rest = others.filter((id) => id !== selfId).map(nodeName)
-    elsewhere = `${nodeName(selfId)}: ${copy}${rest.length ? ` · also ${rest.join(', ')}` : ''}`
+    elsewhere = `${nodeName(selfId)}: ${copy}${newer}${rest.length ? ` · also ${rest.join(', ')}` : ''}`
   } else {
     elsewhere = `Read copies on ${others.map(nodeName).join(', ')}`
   }

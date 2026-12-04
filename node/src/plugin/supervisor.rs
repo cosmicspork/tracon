@@ -239,6 +239,10 @@ struct Inner {
     version: Option<String>,
     digest: Option<String>,
     endpoint: Option<Endpoint>,
+    /// The data directory it was started on, and whether read-only: a
+    /// replicated plugin's read copy on a node that does not own its data
+    /// (`crate::plugin_snapshot::Role`).
+    serving: Option<(PathBuf, bool)>,
 }
 
 struct Run {
@@ -323,6 +327,20 @@ struct Shared {
 }
 
 impl Shared {
+    /// Where `plugin` runs on `channel`, and whether read-only.
+    fn data_for(&self, plugin: &str, channel: &str) -> Result<(PathBuf, bool), String> {
+        use crate::plugin_snapshot::{role, Role};
+        match role(&self.state_dir, &self.store, &self.node_key, plugin, channel) {
+            Role::Local | Role::Owner => data_dir(&self.state_dir, plugin, channel)
+                .map(|dir| (dir, false))
+                .map_err(|e| format!("data directory: {e}")),
+            Role::Copy { dir, .. } => Ok((dir, true)),
+            Role::NoCopy { owner } => Err(format!(
+                "plugin {plugin} on {channel} is answered here from a read copy of the data node {owner} owns, and none this build reads has arrived yet"
+            )),
+        }
+    }
+
     /// The key a plugin is told to verify calls with: the one that signs
     /// them, once the node has one.
     fn node_key(&self) -> String {
@@ -534,6 +552,17 @@ impl Supervisor {
             return Err(format!("plugin {plugin} is not started: {why}"));
         }
         instance.touch();
+        // A replicated plugin off its owner serves its read copy: none yet
+        // starts nothing, and a newer one than it started on starts it
+        // afresh on that one.
+        let wanted = match self.shared.data_for(plugin, &instance.channel) {
+            Ok(wanted) => wanted,
+            Err(why) => return Err(why),
+        };
+        let started_on = instance.inner().serving.clone();
+        if instance.state.borrow().live() && started_on.is_some_and(|s| s != wanted) {
+            Self::stop(instance, "its read copy changed").await;
+        }
         // Once more if it stopped while this waited: an idle stop that began
         // before this use, or a stop for an update, which the next start
         // answers with what is active now.
@@ -806,15 +835,11 @@ async fn once(
     if let Err(why) = verified {
         return (Outcome::Fatal(why), Duration::ZERO);
     }
-    let data = match data_dir(&shared.state_dir, plugin, &instance.channel) {
-        Ok(dir) => dir,
-        Err(e) => {
-            return (
-                Outcome::Failed(format!("data directory: {e}")),
-                Duration::ZERO,
-            )
-        }
+    let (data, read_only) = match shared.data_for(plugin, &instance.channel) {
+        Ok(wanted) => wanted,
+        Err(why) => return (Outcome::Failed(why), Duration::ZERO),
     };
+    instance.inner().serving = Some((data.clone(), read_only));
     let socket = match socket_dir() {
         Ok(dir) => dir.join(format!("{}.sock", hex::encode(rand::random::<[u8; 6]>()))),
         Err(e) => {
@@ -864,6 +889,9 @@ async fn once(
         .arg(&socket)
         .arg("--data")
         .arg(&data);
+    if read_only {
+        command.arg("--read-only");
+    }
     if let Some(listening) = &node_socket {
         command.arg("--node-socket").arg(&listening.path);
     }

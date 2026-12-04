@@ -1257,6 +1257,48 @@ impl Tools {
             .session
             .get()
             .ok_or("plugins are not available on this node")?;
+        // Off the owner of a replicated plugin's data, a read is answered
+        // from this node's read copy, and a write is made on the owner
+        // (#1303).
+        let role = crate::plugin_snapshot::role(
+            &crate::config::Config::state_dir(),
+            &access.store,
+            &ctx.node_id,
+            &pt.plugin,
+            &ctx.channel,
+        );
+        let reads = pt
+            .manifest
+            .tools
+            .iter()
+            .find(|t| t.name == pt.tool)
+            .is_some_and(|t| t.replica == Some(crate::plugin::manifest::ToolReplica::Read));
+        let owner_name = |owner: &str| {
+            access
+                .store
+                .get_node(owner)
+                .ok()
+                .flatten()
+                .map(|n| n.name)
+                .filter(|n| !n.is_empty())
+                .unwrap_or_else(|| owner.to_string())
+        };
+        match &role {
+            crate::plugin_snapshot::Role::Copy { owner, .. }
+            | crate::plugin_snapshot::Role::NoCopy { owner }
+                if !reads =>
+            {
+                return Err(format!(
+                    "nothing ran: {}__{} writes plugin {}'s data on {}, which node {} owns; make the call there",
+                    pt.plugin,
+                    pt.tool,
+                    pt.plugin,
+                    ctx.channel,
+                    owner_name(owner)
+                ));
+            }
+            _ => {}
+        }
         let parts = self.plugin_call_parts(ctx, pt, args, approval).await?;
         let preview_token = match approval {
             Some(id) => access.store.preview_token(id).map_err(|e| e.to_string())?,
@@ -1301,7 +1343,17 @@ impl Tools {
         if writes && result.is_ok() {
             crate::plugin_snapshot::changed(&pt.plugin, &ctx.channel);
         }
-        result
+        match role {
+            crate::plugin_snapshot::Role::Copy { owner, copy, .. } => result.map(|value| {
+                crate::plugin_snapshot::from_copy(
+                    value,
+                    &copy,
+                    &owner_name(&owner),
+                    crate::store::now_ms(),
+                )
+            }),
+            _ => result,
+        }
     }
 
     /// What a call to a build with `manifest` is lent, by binding: what

@@ -644,6 +644,7 @@ pub async fn channel_plugins(
             "owner": held.map(|(_, node, _)| node),
             "owner_since_ms": held.map(|(_, _, ms)| ms),
             "copy": crate::plugin_snapshot::copy_of(s.store(), &channel, &row.name),
+            "newer": crate::plugin_snapshot::newer_of(s.store(), &channel, &row.name),
             "sent": crate::plugin_snapshot::sent_of(s.store(), &channel, &row.name),
         }));
     }
