@@ -693,3 +693,30 @@ async fn a_mesh_member_that_does_not_hold_the_channel_answers_its_cards() {
         .expect_err("not in the mesh");
     assert!(refusal.contains("channel"), "{refusal}");
 }
+
+/// A template is built only for a node that shares a channel with the
+/// builder: a member of the mesh alone is refused before anything is
+/// prepared.
+#[tokio::test]
+async fn a_template_is_built_only_for_a_node_sharing_a_channel() {
+    let peer = Identity::from_seed(&[50u8; 32]);
+    let (h, state) = mesh_rig(&peer, &[]).await;
+    let ask = || Command::DoTemplatePrepare {
+        repository: String::new(),
+        commit: String::new(),
+        key: "a".repeat(64),
+    };
+    // Sharing `personal`: past the sender check, to what this node builds.
+    let refusal = execute(&state, &peer, ask())
+        .await
+        .expect_err("no provider here");
+    assert!(refusal.contains("DigitalOcean"), "{refusal}");
+    // In the mesh, sharing no channel: refused for who asks.
+    h.store
+        .node_channels_set(&peer.node_id(), &[MESH_CHANNEL.into()])
+        .unwrap();
+    let refusal = execute(&state, &peer, ask())
+        .await
+        .expect_err("shares nothing");
+    assert!(refusal.contains("shares a channel"), "{refusal}");
+}
