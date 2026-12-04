@@ -52,3 +52,11 @@ itself ignore both: `setup`, `check-boundary` (which asks this machine's node on
 that node holds the Kubernetes sandbox port), `service`, `enroll`, `mesh id`,
 `credential import|ls|rm`, `policy keygen|init|sign|show`, and `session show` and
 `data show`, which read a file and need no node at all. `--help` on any of them says more.
+
+`--node <name or id>` runs a command that talks to the node on another node of the mesh
+instead, through the node this CLI talks to: `tracon --node homelab plugin rollback
+sql-review`, or `tracon --node homelab plugin ls`. A read runs as any member of the
+mesh may; a change carries the operator's word, which the serving node gives at its own
+machine when it holds the operator key (otherwise the refusal names the mesh's home,
+where it is confirmed). A command that sends a query or uploads a file is refused with
+`--node`, and so are the ones that act on this machine itself.

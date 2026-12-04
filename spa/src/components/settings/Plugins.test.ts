@@ -16,10 +16,12 @@ import { appCss } from '../../lib/app-css'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
 
-// With \`#peers\`, the node knows a peer to administer from here.
+// With \`#peers\`, the node knows a peer to administer from here, picked
+// with Settings' one node switcher.
 const harness = `
   <script>
     import Plugins from ${JSON.stringify(`${here}Plugins.svelte`)}
+    import NodePicker from ${JSON.stringify(`${here}NodePicker.svelte`)}
     import { store } from ${JSON.stringify(`${here}../../lib/store.svelte.ts`)}
     if (location.hash === '#peers')
       store.nodes = [
@@ -29,6 +31,7 @@ const harness = `
     if (location.hash === '#default') store.nodes = [{ id: 'self', name: 'bazzite', is_self: true, reachable: true, default_channel: 'orbit' }]
     const channels = location.hash === '#nochannels' ? [] : ['personal', 'orbit']
   </script>
+  <NodePicker />
   <Plugins {channels} />
 `
 const entry = `

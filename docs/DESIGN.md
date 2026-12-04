@@ -219,9 +219,12 @@ changed on both sides is named with both values for the operator to choose. A
 refusal is shown next to the key it is about. Advanced shows the file as the node
 reads it, secrets redacted, with its version.
 
-**Administer a peer.** Settings → Configuration → "A peer's node.toml" (or a peer's
-repositories under Channels & repositories, read-only) → choose the node → the same
-Configuration form, read from that peer, secrets and comments left out. Every
+**Administer a peer.** One node switcher, under the section links of Plugins,
+Channels & repositories, Permissions & policies, Configuration and System, picks the node
+every node-scope card there reads and changes ("editing homelab from bazzite"): its
+plugins, its channel bindings and repositories, its local grants, its restart, and in
+Configuration the same form, read from that peer, secrets and comments left out. The
+CLI's `--node` does the same for any command that talks to the node. Every
 member of the mesh sees a peer's settings; a change carries the operator's word. Edit
 a table → Save → the same confirmation sheet, its line starting with the peer's name
 and the start of its id ("On beta (217a7211…): Change node.toml: review.max_files") →
