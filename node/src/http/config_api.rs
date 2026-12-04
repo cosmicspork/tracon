@@ -154,9 +154,6 @@ fn spec_json(spec: &config_schema::KeySpec) -> Value {
         "editable_at_node": !spec.host_only || config_schema::editable_at_node(spec.key),
         "editable_by_peer": refused_to(&spec.key.split('.').collect::<Vec<_>>(), Editor::Peer).is_none(),
     });
-    if let Some(why) = config_schema::peer_refusal(&spec.key.split('.').collect::<Vec<_>>()) {
-        v["why_not_by_peer"] = json!(why);
-    }
     if spec.host_only {
         v["why_not"] = json!(config_schema::host_only_reason(spec.key));
     }
@@ -457,9 +454,8 @@ pub(crate) enum Editor {
     Local,
     /// The operator elsewhere, confirmed with this node's passkey.
     Remote,
-    /// An admin peer, its operator confirmed with that peer's passkey
-    /// (`mesh::admin`): everything a remote edit may change, but who may
-    /// administer this node.
+    /// Another node of the mesh, with the operator's word for the edit
+    /// (`mesh::admin`): everything a remote edit may change.
     Peer,
 }
 
@@ -475,11 +471,6 @@ impl Editor {
 /// Whether `key` (an exact schema key) may not be changed by this editor,
 /// and why.
 fn refused_to(segs: &[&str], editor: Editor) -> Option<&'static str> {
-    if editor == Editor::Peer {
-        if let Some(why) = config_schema::peer_refusal(segs) {
-            return Some(why);
-        }
-    }
     let spec = config_schema::lookup(segs);
     (spec.host_only && !spec.key.is_empty())
         .then_some(spec.key)
@@ -1076,6 +1067,18 @@ pub(crate) async fn on_peer_status(
     node_id: &str,
     command: proto::frame::Command,
 ) -> Result<(StatusCode, Value), Refused> {
+    let (status, body) = on_peer_answer(s, node_id, command).await?;
+    peer_outcome(s, node_id, status, body)
+}
+
+/// What the peer's route answered, its status as it said (`None` when it
+/// does not read), before any refusal is made this node's own; or why the
+/// peer could not be asked.
+pub(crate) async fn on_peer_answer(
+    s: &AppState,
+    node_id: &str,
+    command: proto::frame::Command,
+) -> Result<(Option<StatusCode>, Value), Refused> {
     use crate::mesh::forward::CommandError;
     let mesh = s.mesh.as_ref().ok_or_else(|| {
         peer_refusal(
@@ -1129,6 +1132,18 @@ pub(crate) async fn on_peer_status(
         .as_u64()
         .and_then(|n| u16::try_from(n).ok())
         .and_then(|n| StatusCode::from_u16(n).ok());
+    Ok((status, answer["body"].clone()))
+}
+
+/// A peer's answer as this node gives it: a success as it came, anything
+/// else as the peer's refusal ([`relay_refusal`]).
+pub(crate) fn peer_outcome(
+    s: &AppState,
+    node_id: &str,
+    status: Option<StatusCode>,
+    body: Value,
+) -> Result<(StatusCode, Value), Refused> {
+    let answer = json!({ "body": body });
     match status {
         Some(status) if status.is_success() => Ok((status, answer["body"].clone())),
         Some(status) => Err(relay_refusal(
@@ -1546,41 +1561,11 @@ mod tests {
         );
     }
 
-    /// A peer may change what a remote edit may, but never who may reach
-    /// this node: not the key, not a table holding it, not by removing it.
+    /// With the operator's word, a peer edits what the operator could at a
+    /// remote browser: who reaches the node and where its credentials go
+    /// included (#1299), and nothing only the host changes.
     #[test]
-    fn a_peer_never_changes_who_may_reach_the_node() {
-        let hub = toml::Value::String("https://hub.example".into());
-        let set = op_set("mesh.hub_url", hub.clone());
-        assert!(check_named(std::slice::from_ref(&set), Editor::Remote).is_empty());
-        assert!(check_named(std::slice::from_ref(&set), Editor::Local).is_empty());
-        let errors = check_named(std::slice::from_ref(&set), Editor::Peer);
-        assert!(
-            errors[0].message.contains("never by a peer"),
-            "{}",
-            errors[0].message
-        );
-        let removed = Op::remove(KeyPath::parse("mesh.hub_url").unwrap());
-        assert_eq!(check_named(&[removed], Editor::Peer).len(), 1);
-        // A table set or removed whole that holds it, before or after.
-        let mut table = toml::Table::new();
-        table.insert("hub_url".into(), hub.clone());
-        let errors = check_changes(
-            &[change(
-                "mesh",
-                Some(toml::Value::Table(table.clone())),
-                None,
-            )],
-            Editor::Peer,
-        );
-        assert!(!errors.is_empty());
-        let errors = check_changes(
-            &[change("mesh", None, Some(toml::Value::Table(table)))],
-            Editor::Peer,
-        );
-        assert!(!errors.is_empty());
-        // The rest of [mesh] and [auth], and where credentials go, too; the
-        // keys around them are a peer's to change.
+    fn a_peer_changes_what_a_remote_editor_may() {
         for key in [
             "mesh.hub_url",
             "auth.public_origin",
@@ -1588,9 +1573,8 @@ mod tests {
             "embed.base_url",
         ] {
             let op = op_set(key, toml::Value::String("https://h.example".into()));
-            assert_eq!(
-                check_named(std::slice::from_ref(&op), Editor::Peer).len(),
-                1,
+            assert!(
+                check_named(std::slice::from_ref(&op), Editor::Peer).is_empty(),
                 "{key}"
             );
             assert!(check_named(&[op], Editor::Remote).is_empty(), "{key}");

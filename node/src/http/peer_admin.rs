@@ -179,8 +179,8 @@ const MAX_REQUEST_BODY: usize = 256 * 1024;
 
 /// A: `/api/nodes/{id}/admin/{*rest}`, any method: run `/api/{rest}` on peer
 /// `id` as its own interface would, for an operator administering it from
-/// here. Only the routes the peer lets an admin peer reach
-/// (`peer_routes`) are sent. A read needs no confirmation; anything else is
+/// here. Only what means nothing over the mesh is refused
+/// (`peer_routes`). A read needs no confirmation; anything else is
 /// confirmed here with a prompt naming the peer and what the request does
 /// there, and signed for exactly this request on exactly that peer, which
 /// checks it again. The peer's answer comes back as its own route gave it;
@@ -235,26 +235,44 @@ async fn relay_here(
         body.as_ref().unwrap_or(&serde_json::Value::Null),
     )
     .map_err(|why| ApiError::new(StatusCode::FORBIDDEN, why))?;
-    let mut command = proto::frame::Command::AdminRequest {
+    // A read runs for no one, unless the route keeps it for an
+    // administrator: then, as for a write, the operator's word goes with it.
+    let read = line.is_none();
+    let line = line.unwrap_or_else(|| format!("Read {}", clean_text(&path, 120)));
+    let command = proto::frame::Command::AdminRequest {
         method,
         path,
         body,
         statement: None,
     };
-    if let Some(line) = line {
+    let signed = |command: &proto::frame::Command| -> Result<proto::frame::Command, Refused> {
         let summary = summary_for(s, node_id, &line)?;
-        let op_hash = crate::mesh::admin::op_hash(node_id, &command);
-        let signed = confirm(s, &parts, node_id, &op_hash, &summary)?;
+        let op_hash = crate::mesh::admin::op_hash(node_id, command);
+        let word = confirm(s, &parts, node_id, &op_hash, &summary)?;
+        let mut command = command.clone();
         if let proto::frame::Command::AdminRequest { statement, .. } = &mut command {
-            *statement = Some(Box::new(signed));
+            *statement = Some(Box::new(word));
         }
+        Ok(command)
+    };
+    // A read retried with a confirmation is one the peer kept for an
+    // administrator: confirm it now rather than ask the peer again.
+    let confirming = !read || parts.headers.contains_key(passkey::STEP_UP_HEADER);
+    let first = match confirming {
+        true => signed(&command)?,
+        false => command.clone(),
+    };
+    let (mut status, mut answer) = super::config_api::on_peer_answer(s, node_id, first).await?;
+    if !confirming && status == Some(StatusCode::UNAUTHORIZED) {
+        let again = signed(&command)?;
+        (status, answer) = super::config_api::on_peer_answer(s, node_id, again).await?;
     }
-    let (status, body) = super::config_api::on_peer_status(s, node_id, command).await?;
+    let (status, body) = super::config_api::peer_outcome(s, node_id, status, answer)?;
     Ok((status, axum::Json(body)).into_response())
 }
 
-/// B: an admin peer's `admin_request`, run through this node's own route for
-/// it. `admitted` is the statement `mesh::admin::admit` checked and spent;
+/// B: a peer's `admin_request`, run through this node's own route for it.
+/// `admitted` is the operator's word `mesh::admin::admit` checked and spent;
 /// only a read runs without one. The route sees a [`passkey::PeerAdmin`]
 /// caller, which stands for the operator here only when confirmed. A write
 /// that went through is logged and pushed to the operator, naming the peer.
@@ -274,18 +292,18 @@ pub(crate) async fn run_for_peer(
     )
     .map_err(|why| ApiError::new(StatusCode::FORBIDDEN, why))?;
     let peer = match (&line, admitted) {
-        (None, _) => passkey::PeerAdmin {
-            actor: format!("peer {} (read)", crate::mesh::admin::short(sender)),
-            confirmed: false,
-        },
-        (Some(_), Some(admitted)) => passkey::PeerAdmin {
+        (_, Some(admitted)) => passkey::PeerAdmin {
             actor: admitted.actor(),
             confirmed: true,
+        },
+        (None, None) => passkey::PeerAdmin {
+            actor: format!("peer {} (read)", crate::mesh::admin::short(sender)),
+            confirmed: false,
         },
         (Some(_), None) => {
             return Err(ApiError::new(
                 StatusCode::FORBIDDEN,
-                "an admin action from a peer must carry its operator's statement",
+                "a change from a peer must carry the operator's word for it",
             ))
         }
     };
@@ -304,14 +322,27 @@ pub(crate) async fn run_for_peer(
         .map_err(|e| ApiError::new(StatusCode::BAD_REQUEST, e.to_string()))?;
     let actor = peer.actor.clone();
     req.extensions_mut().insert(peer);
-    let res = super::router(s.clone())
-        .oneshot(req)
-        .await
-        .unwrap_or_else(|never| match never {});
-    let status = res.status();
-    let bytes = axum::body::to_bytes(res.into_body(), 4 << 20)
-        .await
-        .unwrap_or_default();
+    // A route that answers as a stream (events, logs) never ends its body:
+    // the peer gets what it sent within the command's time, and no more.
+    let within = std::time::Duration::from_secs(s.cfg.mesh.command_timeout_secs.max(1));
+    let ran = tokio::time::timeout(within, async {
+        let res = super::router(s.clone())
+            .oneshot(req)
+            .await
+            .unwrap_or_else(|never| match never {});
+        let status = res.status();
+        let bytes = axum::body::to_bytes(res.into_body(), 4 << 20)
+            .await
+            .unwrap_or_default();
+        (status, bytes)
+    })
+    .await;
+    let Ok((status, bytes)) = ran else {
+        return Err(ApiError::new(
+            StatusCode::GATEWAY_TIMEOUT,
+            "that route did not finish its answer in time; a stream is not read from another node",
+        ));
+    };
     let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_else(|_| {
         serde_json::Value::String(String::from_utf8_lossy(&bytes).into_owned())
     });

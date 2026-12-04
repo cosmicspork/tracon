@@ -2372,7 +2372,6 @@ export interface ConfigKeySpec {
   /** False for a key no peer changes, even one the node lets administer it
       (`[auth]`, `[mesh]`, where credentials go, and host-only keys), with why. */
   editable_by_peer?: boolean
-  why_not_by_peer?: string
   /** What the key holds, traced from the structs that read it. */
   shape?: ConfigShape
   /** The array of tables the key is a field of (`service`, `repo`,

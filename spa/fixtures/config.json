@@ -942,7 +942,7 @@
       "apply": "restart",
       "editable": true,
       "editable_at_node": true,
-      "editable_by_peer": false,
+      "editable_by_peer": true,
       "exec_path": false,
       "fs_path": false,
       "key": "mesh.hub_url",
@@ -951,15 +951,14 @@
       "shape": {
         "kind": "string",
         "optional": true
-      },
-      "why_not_by_peer": "decides who may reach or administer this node, so it is changed at the node or with its own passkey, never by a peer"
+      }
     },
     {
       "admin": true,
       "apply": "restart",
       "editable": true,
       "editable_at_node": true,
-      "editable_by_peer": false,
+      "editable_by_peer": true,
       "exec_path": false,
       "fs_path": false,
       "key": "mesh.heartbeat_secs",
@@ -968,15 +967,14 @@
       "shape": {
         "kind": "integer",
         "optional": false
-      },
-      "why_not_by_peer": "decides who may reach or administer this node, so it is changed at the node or with its own passkey, never by a peer"
+      }
     },
     {
       "admin": true,
       "apply": "restart",
       "editable": true,
       "editable_at_node": true,
-      "editable_by_peer": false,
+      "editable_by_peer": true,
       "exec_path": false,
       "fs_path": false,
       "key": "mesh.poll_secs",
@@ -985,15 +983,14 @@
       "shape": {
         "kind": "integer",
         "optional": false
-      },
-      "why_not_by_peer": "decides who may reach or administer this node, so it is changed at the node or with its own passkey, never by a peer"
+      }
     },
     {
       "admin": true,
       "apply": "restart",
       "editable": true,
       "editable_at_node": true,
-      "editable_by_peer": false,
+      "editable_by_peer": true,
       "exec_path": false,
       "fs_path": false,
       "key": "mesh.command_timeout_secs",
@@ -1002,15 +999,14 @@
       "shape": {
         "kind": "integer",
         "optional": false
-      },
-      "why_not_by_peer": "decides who may reach or administer this node, so it is changed at the node or with its own passkey, never by a peer"
+      }
     },
     {
       "admin": true,
       "apply": "restart",
       "editable": true,
       "editable_at_node": true,
-      "editable_by_peer": false,
+      "editable_by_peer": true,
       "exec_path": false,
       "fs_path": false,
       "key": "mesh.stream_open_timeout_secs",
@@ -1019,15 +1015,14 @@
       "shape": {
         "kind": "integer",
         "optional": false
-      },
-      "why_not_by_peer": "decides who may reach or administer this node, so it is changed at the node or with its own passkey, never by a peer"
+      }
     },
     {
       "admin": true,
       "apply": "restart",
       "editable": true,
       "editable_at_node": true,
-      "editable_by_peer": false,
+      "editable_by_peer": true,
       "exec_path": false,
       "fs_path": false,
       "key": "mesh.stream_idle_secs",
@@ -1036,15 +1031,14 @@
       "shape": {
         "kind": "integer",
         "optional": false
-      },
-      "why_not_by_peer": "decides who may reach or administer this node, so it is changed at the node or with its own passkey, never by a peer"
+      }
     },
     {
       "admin": true,
       "apply": "restart",
       "editable": true,
       "editable_at_node": true,
-      "editable_by_peer": false,
+      "editable_by_peer": true,
       "exec_path": false,
       "fs_path": false,
       "key": "mesh.stream_max_body_bytes",
@@ -1053,15 +1047,14 @@
       "shape": {
         "kind": "integer",
         "optional": false
-      },
-      "why_not_by_peer": "decides who may reach or administer this node, so it is changed at the node or with its own passkey, never by a peer"
+      }
     },
     {
       "admin": true,
       "apply": "restart",
       "editable": true,
       "editable_at_node": true,
-      "editable_by_peer": false,
+      "editable_by_peer": true,
       "exec_path": false,
       "fs_path": false,
       "key": "mesh.stream_max_response_bytes",
@@ -1070,15 +1063,14 @@
       "shape": {
         "kind": "integer",
         "optional": false
-      },
-      "why_not_by_peer": "decides who may reach or administer this node, so it is changed at the node or with its own passkey, never by a peer"
+      }
     },
     {
       "admin": true,
       "apply": "restart",
       "editable": true,
       "editable_at_node": true,
-      "editable_by_peer": false,
+      "editable_by_peer": true,
       "exec_path": false,
       "fs_path": false,
       "key": "mesh.stream_max_concurrent",
@@ -1087,8 +1079,7 @@
       "shape": {
         "kind": "integer",
         "optional": false
-      },
-      "why_not_by_peer": "decides who may reach or administer this node, so it is changed at the node or with its own passkey, never by a peer"
+      }
     },
     {
       "admin": true,
@@ -1111,7 +1102,7 @@
       "apply": "restart",
       "editable": true,
       "editable_at_node": true,
-      "editable_by_peer": false,
+      "editable_by_peer": true,
       "exec_path": false,
       "fs_path": false,
       "key": "mesh.sandbox_relay.enabled",
@@ -1120,15 +1111,14 @@
       "shape": {
         "kind": "bool",
         "optional": false
-      },
-      "why_not_by_peer": "decides who may reach or administer this node, so it is changed at the node or with its own passkey, never by a peer"
+      }
     },
     {
       "admin": true,
       "apply": "restart",
       "editable": true,
       "editable_at_node": true,
-      "editable_by_peer": false,
+      "editable_by_peer": true,
       "exec_path": false,
       "fs_path": false,
       "key": "mesh.sandbox_relay.target",
@@ -1137,15 +1127,14 @@
       "shape": {
         "kind": "string",
         "optional": false
-      },
-      "why_not_by_peer": "decides who may reach or administer this node, so it is changed at the node or with its own passkey, never by a peer"
+      }
     },
     {
       "admin": true,
       "apply": "restart",
       "editable": true,
       "editable_at_node": true,
-      "editable_by_peer": false,
+      "editable_by_peer": true,
       "exec_path": false,
       "fs_path": false,
       "key": "mesh.sandbox_relay.max_streams",
@@ -1154,15 +1143,14 @@
       "shape": {
         "kind": "integer",
         "optional": false
-      },
-      "why_not_by_peer": "decides who may reach or administer this node, so it is changed at the node or with its own passkey, never by a peer"
+      }
     },
     {
       "admin": true,
       "apply": "restart",
       "editable": true,
       "editable_at_node": true,
-      "editable_by_peer": false,
+      "editable_by_peer": true,
       "exec_path": false,
       "fs_path": false,
       "key": "mesh.home",
@@ -1171,15 +1159,14 @@
       "shape": {
         "kind": "bool",
         "optional": false
-      },
-      "why_not_by_peer": "decides who may reach or administer this node, so it is changed at the node or with its own passkey, never by a peer"
+      }
     },
     {
       "admin": true,
       "apply": "restart",
       "editable": true,
       "editable_at_node": true,
-      "editable_by_peer": false,
+      "editable_by_peer": true,
       "exec_path": false,
       "fs_path": false,
       "key": "mesh.home_listen",
@@ -1188,15 +1175,14 @@
       "shape": {
         "kind": "string",
         "optional": false
-      },
-      "why_not_by_peer": "decides who may reach or administer this node, so it is changed at the node or with its own passkey, never by a peer"
+      }
     },
     {
       "admin": true,
       "apply": "restart",
       "editable": true,
       "editable_at_node": true,
-      "editable_by_peer": false,
+      "editable_by_peer": true,
       "exec_path": false,
       "fs_path": false,
       "key": "mesh.home_headers.*",
@@ -1205,15 +1191,14 @@
       "shape": {
         "kind": "string",
         "optional": false
-      },
-      "why_not_by_peer": "decides who may reach or administer this node, so it is changed at the node or with its own passkey, never by a peer"
+      }
     },
     {
       "admin": true,
       "apply": "restart",
       "editable": true,
       "editable_at_node": true,
-      "editable_by_peer": false,
+      "editable_by_peer": true,
       "exec_path": false,
       "fs_path": false,
       "key": "mesh.home_relay_domain",
@@ -1222,15 +1207,14 @@
       "shape": {
         "kind": "string",
         "optional": true
-      },
-      "why_not_by_peer": "decides who may reach or administer this node, so it is changed at the node or with its own passkey, never by a peer"
+      }
     },
     {
       "admin": true,
       "apply": "restart",
       "editable": true,
       "editable_at_node": true,
-      "editable_by_peer": false,
+      "editable_by_peer": true,
       "exec_path": false,
       "fs_path": false,
       "key": "mesh.home_relay_listen",
@@ -1239,15 +1223,14 @@
       "shape": {
         "kind": "string",
         "optional": true
-      },
-      "why_not_by_peer": "decides who may reach or administer this node, so it is changed at the node or with its own passkey, never by a peer"
+      }
     },
     {
       "admin": true,
       "apply": "restart",
       "editable": true,
       "editable_at_node": true,
-      "editable_by_peer": false,
+      "editable_by_peer": true,
       "exec_path": false,
       "fs_path": false,
       "key": "mesh.home_retain_days",
@@ -1256,15 +1239,14 @@
       "shape": {
         "kind": "integer",
         "optional": false
-      },
-      "why_not_by_peer": "decides who may reach or administer this node, so it is changed at the node or with its own passkey, never by a peer"
+      }
     },
     {
       "admin": true,
       "apply": "live",
       "editable": true,
       "editable_at_node": true,
-      "editable_by_peer": false,
+      "editable_by_peer": true,
       "exec_path": false,
       "fs_path": false,
       "key": "mesh.home_url",
@@ -1273,8 +1255,7 @@
       "shape": {
         "kind": "string",
         "optional": true
-      },
-      "why_not_by_peer": "decides who may reach or administer this node, so it is changed at the node or with its own passkey, never by a peer"
+      }
     },
     {
       "admin": true,
@@ -2708,7 +2689,7 @@
       "array": "mcp_server",
       "editable": true,
       "editable_at_node": true,
-      "editable_by_peer": false,
+      "editable_by_peer": true,
       "exec_path": false,
       "fs_path": false,
       "key": "mcp_server.url",
@@ -2717,8 +2698,7 @@
       "shape": {
         "kind": "string",
         "optional": false
-      },
-      "why_not_by_peer": "decides where this node sends a credential, so it is changed at the node or with its own passkey, never by a peer"
+      }
     },
     {
       "admin": true,
@@ -2744,7 +2724,7 @@
       "array": "mcp_server",
       "editable": true,
       "editable_at_node": true,
-      "editable_by_peer": false,
+      "editable_by_peer": true,
       "exec_path": false,
       "fs_path": false,
       "key": "mcp_server.credential",
@@ -2753,8 +2733,7 @@
       "shape": {
         "kind": "string",
         "optional": true
-      },
-      "why_not_by_peer": "decides where this node sends a credential, so it is changed at the node or with its own passkey, never by a peer"
+      }
     },
     {
       "admin": true,
@@ -2762,7 +2741,7 @@
       "array": "mcp_server",
       "editable": true,
       "editable_at_node": true,
-      "editable_by_peer": false,
+      "editable_by_peer": true,
       "exec_path": false,
       "fs_path": false,
       "key": "mcp_server.header",
@@ -2771,8 +2750,7 @@
       "shape": {
         "kind": "string",
         "optional": true
-      },
-      "why_not_by_peer": "decides where this node sends a credential, so it is changed at the node or with its own passkey, never by a peer"
+      }
     },
     {
       "admin": true,
@@ -2868,7 +2846,7 @@
       "array": "provider_cli",
       "editable": true,
       "editable_at_node": true,
-      "editable_by_peer": false,
+      "editable_by_peer": true,
       "exec_path": true,
       "fs_path": false,
       "key": "provider_cli.binary",
@@ -2877,8 +2855,7 @@
       "shape": {
         "kind": "string",
         "optional": false
-      },
-      "why_not_by_peer": "decides where this node sends a credential, so it is changed at the node or with its own passkey, never by a peer"
+      }
     },
     {
       "admin": true,
@@ -2886,7 +2863,7 @@
       "array": "provider_cli",
       "editable": true,
       "editable_at_node": true,
-      "editable_by_peer": false,
+      "editable_by_peer": true,
       "exec_path": false,
       "fs_path": false,
       "key": "provider_cli.credential",
@@ -2895,8 +2872,7 @@
       "shape": {
         "kind": "string",
         "optional": true
-      },
-      "why_not_by_peer": "decides where this node sends a credential, so it is changed at the node or with its own passkey, never by a peer"
+      }
     },
     {
       "admin": true,
@@ -3114,7 +3090,7 @@
       "apply": "restart",
       "editable": true,
       "editable_at_node": true,
-      "editable_by_peer": false,
+      "editable_by_peer": true,
       "exec_path": false,
       "fs_path": false,
       "key": "providers.*.credential",
@@ -3123,15 +3099,14 @@
       "shape": {
         "kind": "string",
         "optional": false
-      },
-      "why_not_by_peer": "decides where this node sends a credential, so it is changed at the node or with its own passkey, never by a peer"
+      }
     },
     {
       "admin": true,
       "apply": "restart",
       "editable": true,
       "editable_at_node": true,
-      "editable_by_peer": false,
+      "editable_by_peer": true,
       "exec_path": false,
       "fs_path": false,
       "key": "providers.*.upstream",
@@ -3140,8 +3115,7 @@
       "shape": {
         "kind": "string",
         "optional": false
-      },
-      "why_not_by_peer": "decides where this node sends a credential, so it is changed at the node or with its own passkey, never by a peer"
+      }
     },
     {
       "admin": true,
@@ -3164,7 +3138,7 @@
       "apply": "restart",
       "editable": true,
       "editable_at_node": true,
-      "editable_by_peer": false,
+      "editable_by_peer": true,
       "exec_path": false,
       "fs_path": false,
       "key": "providers.*.login",
@@ -3173,8 +3147,7 @@
       "shape": {
         "kind": "string",
         "optional": true
-      },
-      "why_not_by_peer": "decides where this node sends a credential, so it is changed at the node or with its own passkey, never by a peer"
+      }
     },
     {
       "admin": true,
@@ -3475,7 +3448,7 @@
       "apply": "restart",
       "editable": true,
       "editable_at_node": true,
-      "editable_by_peer": false,
+      "editable_by_peer": true,
       "exec_path": false,
       "fs_path": false,
       "key": "embed.base_url",
@@ -3484,8 +3457,7 @@
       "shape": {
         "kind": "string",
         "optional": false
-      },
-      "why_not_by_peer": "decides where this node sends a credential, so it is changed at the node or with its own passkey, never by a peer"
+      }
     },
     {
       "admin": true,
@@ -3524,7 +3496,7 @@
       "apply": "restart",
       "editable": true,
       "editable_at_node": true,
-      "editable_by_peer": false,
+      "editable_by_peer": true,
       "exec_path": false,
       "fs_path": true,
       "key": "embed.api_key_file",
@@ -3533,8 +3505,7 @@
       "shape": {
         "kind": "string",
         "optional": true
-      },
-      "why_not_by_peer": "decides where this node sends a credential, so it is changed at the node or with its own passkey, never by a peer"
+      }
     },
     {
       "admin": true,
@@ -4031,7 +4002,7 @@
       "apply": "live",
       "editable": true,
       "editable_at_node": true,
-      "editable_by_peer": false,
+      "editable_by_peer": true,
       "exec_path": false,
       "fs_path": false,
       "key": "upstreams.preparation",
@@ -4044,8 +4015,7 @@
         ],
         "kind": "enum",
         "optional": false
-      },
-      "why_not_by_peer": "decides where this node sends a credential, so it is changed at the node or with its own passkey, never by a peer"
+      }
     },
     {
       "admin": true,
@@ -4053,7 +4023,7 @@
       "array": "upstreams.host",
       "editable": true,
       "editable_at_node": true,
-      "editable_by_peer": false,
+      "editable_by_peer": true,
       "exec_path": false,
       "fs_path": false,
       "key": "upstreams.host.host",
@@ -4062,8 +4032,7 @@
       "shape": {
         "kind": "string",
         "optional": false
-      },
-      "why_not_by_peer": "decides where this node sends a credential, so it is changed at the node or with its own passkey, never by a peer"
+      }
     },
     {
       "admin": true,
@@ -4071,7 +4040,7 @@
       "array": "upstreams.host",
       "editable": true,
       "editable_at_node": true,
-      "editable_by_peer": false,
+      "editable_by_peer": true,
       "exec_path": false,
       "fs_path": false,
       "key": "upstreams.host.credential",
@@ -4080,8 +4049,7 @@
       "shape": {
         "kind": "string",
         "optional": false
-      },
-      "why_not_by_peer": "decides where this node sends a credential, so it is changed at the node or with its own passkey, never by a peer"
+      }
     },
     {
       "admin": true,
@@ -4089,7 +4057,7 @@
       "array": "upstreams.host",
       "editable": true,
       "editable_at_node": true,
-      "editable_by_peer": false,
+      "editable_by_peer": true,
       "exec_path": false,
       "fs_path": false,
       "key": "upstreams.host.attach",
@@ -4103,8 +4071,7 @@
         ],
         "kind": "enum",
         "optional": false
-      },
-      "why_not_by_peer": "decides where this node sends a credential, so it is changed at the node or with its own passkey, never by a peer"
+      }
     },
     {
       "admin": true,
@@ -4112,7 +4079,7 @@
       "array": "upstreams.host",
       "editable": true,
       "editable_at_node": true,
-      "editable_by_peer": false,
+      "editable_by_peer": true,
       "exec_path": false,
       "fs_path": false,
       "key": "upstreams.host.header",
@@ -4121,8 +4088,7 @@
       "shape": {
         "kind": "string",
         "optional": false
-      },
-      "why_not_by_peer": "decides where this node sends a credential, so it is changed at the node or with its own passkey, never by a peer"
+      }
     },
     {
       "admin": true,
@@ -4130,7 +4096,7 @@
       "array": "upstreams.host",
       "editable": true,
       "editable_at_node": true,
-      "editable_by_peer": false,
+      "editable_by_peer": true,
       "exec_path": false,
       "fs_path": false,
       "key": "upstreams.host.value",
@@ -4139,8 +4105,7 @@
       "shape": {
         "kind": "string",
         "optional": false
-      },
-      "why_not_by_peer": "decides where this node sends a credential, so it is changed at the node or with its own passkey, never by a peer"
+      }
     },
     {
       "admin": true,
@@ -4148,7 +4113,7 @@
       "array": "upstreams.host",
       "editable": true,
       "editable_at_node": true,
-      "editable_by_peer": false,
+      "editable_by_peer": true,
       "exec_path": false,
       "fs_path": false,
       "key": "upstreams.host.username",
@@ -4157,8 +4122,7 @@
       "shape": {
         "kind": "string",
         "optional": false
-      },
-      "why_not_by_peer": "decides where this node sends a credential, so it is changed at the node or with its own passkey, never by a peer"
+      }
     },
     {
       "admin": true,
@@ -4166,7 +4130,7 @@
       "array": "upstreams.host",
       "editable": true,
       "editable_at_node": true,
-      "editable_by_peer": false,
+      "editable_by_peer": true,
       "exec_path": false,
       "fs_path": false,
       "key": "upstreams.host.password",
@@ -4175,8 +4139,7 @@
       "shape": {
         "kind": "string",
         "optional": false
-      },
-      "why_not_by_peer": "decides where this node sends a credential, so it is changed at the node or with its own passkey, never by a peer"
+      }
     },
     {
       "admin": true,
@@ -4184,7 +4147,7 @@
       "array": "upstreams.host",
       "editable": true,
       "editable_at_node": true,
-      "editable_by_peer": false,
+      "editable_by_peer": true,
       "exec_path": false,
       "fs_path": false,
       "key": "upstreams.host.sessions",
@@ -4193,8 +4156,7 @@
       "shape": {
         "kind": "bool",
         "optional": false
-      },
-      "why_not_by_peer": "decides where this node sends a credential, so it is changed at the node or with its own passkey, never by a peer"
+      }
     },
     {
       "admin": true,
@@ -4970,7 +4932,7 @@
       "apply": "restart",
       "editable": true,
       "editable_at_node": true,
-      "editable_by_peer": false,
+      "editable_by_peer": true,
       "exec_path": false,
       "fs_path": false,
       "key": "auth.public_origin",
@@ -4979,15 +4941,14 @@
       "shape": {
         "kind": "string",
         "optional": true
-      },
-      "why_not_by_peer": "decides who may reach or administer this node, so it is changed at the node or with its own passkey, never by a peer"
+      }
     },
     {
       "admin": true,
       "apply": "restart",
       "editable": true,
       "editable_at_node": true,
-      "editable_by_peer": false,
+      "editable_by_peer": true,
       "exec_path": false,
       "fs_path": false,
       "key": "auth.trusted_proxies",
@@ -4997,8 +4958,7 @@
         "item": "string",
         "kind": "list",
         "optional": false
-      },
-      "why_not_by_peer": "decides who may reach or administer this node, so it is changed at the node or with its own passkey, never by a peer"
+      }
     }
   ],
   "redacted": "<redacted>",

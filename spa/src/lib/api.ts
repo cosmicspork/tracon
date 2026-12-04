@@ -354,7 +354,7 @@ export function answerBody(
  * is empty, or the peer's, run there over the mesh (`/api/nodes/{id}/admin/...`).
  * A peer answers any mesh member's read, runs a write only with the operator's
  * word for it (signed by the operator key, here or at the mesh's home), runs
- * only the admin routes it lets a peer reach, and takes no query. A write is
+ * no other node's route or browser sign-in route, and takes no query. A write is
  * confirmed with a prompt naming the peer.
  */
 export function nodePath(node: string | undefined, path: string): string {

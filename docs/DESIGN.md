@@ -226,8 +226,8 @@ member of the mesh sees a peer's settings; a change carries the operator's word.
 a table → Save → the same confirmation sheet, its line starting with the peer's name
 and the start of its id ("On beta (217a7211…): Change node.toml: review.max_files") →
 passkey (on a node that holds the operator key) or "Confirm at home" (on one that
-does not) → the peer checks the operator key's signature and writes it; its own phone is told. `[auth]`, `[mesh]`,
-where credentials go and host-only keys are shown disabled with the reason. A peer that
+does not) → the peer checks the operator key's signature and writes it; its own phone is told. Host-only keys (listeners, paths, the images the node runs)
+are shown disabled with the reason. A peer that
 is away refuses at once; nothing waits to run when it returns.
 
 **Sign in from another browser.** The desktop app against a remote node (or any

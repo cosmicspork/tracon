@@ -111,10 +111,15 @@ pub fn admit(
     if matches!(command, Command::ConfigRead) {
         return Ok(None);
     }
-    // A read of a list a peer's admin action works on needs no statement,
-    // as `ConfigRead` needs none; which reads there are is the owner's
-    // allowlist's to say (`http::peer_routes`).
-    if let Command::AdminRequest { method, .. } = command {
+    // A read needs no word from the operator, as `ConfigRead` needs none:
+    // it runs for no one, and a route kept for an administrator refuses it.
+    // One that carries the operator's word runs for the operator.
+    if let Command::AdminRequest {
+        method,
+        statement: None,
+        ..
+    } = command
+    {
         if method == "GET" {
             return Ok(None);
         }

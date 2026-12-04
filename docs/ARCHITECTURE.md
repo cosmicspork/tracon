@@ -331,14 +331,11 @@ what the peer's own `GET /api/config` would. An edit is decided first on the ask
 it: the version it names, the characters it holds (none a prompt could not show), keys
 a peer may change, and the prompt, worked out from that file by the same code and
 prefixed `On <peer name> (<first 8 of its id>…): ` within the same 600 characters (the
-name is the peer's own word; the id is not). A peer may change everything a remote edit
-with the node's own passkey may, except who may reach the node and where it sends its
-credentials (`config_schema::NOT_BY_PEER`): all of `[auth]` and `[mesh]` (the hub
-among them), a provider's `upstream`, `credential` and
-`login`, and the embedding `base_url` and `api_key_file`. Those, and the host-only
-keys, are changed at the node, or remotely with its own passkey; a peer that could
-change them could strand the node's own operator, keep its grant past its removal, or
-send a credential to a host of its choosing. Then it is confirmed: where the asking
+name is the peer's own word; the id is not). With the operator's word a peer changes
+everything a remote edit with the node's own passkey may (#1299): who reaches the node
+and where its credentials go included, since the word is the operator's, not the
+peer's. Only the host-only keys (listeners, paths, the images and bundle the node
+runs) stay with the node's own machine. Then it is confirmed: where the asking
 node holds the operator key, there (a passkey off that node's machine), and that node
 signs an operator assertion for exactly that edit on exactly that peer with the key;
 where it does not, at the mesh's home, which signs it and hands it back to the asking
@@ -2107,22 +2104,21 @@ Invariants on top of the wire:
   once. The owner never sees the passkey and never trusts the sender's description
   of the command: the assertion binds the command's own bytes (for an answer, the card, the option and any edited
   arguments). An `admin_request` runs one of the owner's own
-  admin routes as its interface would, and only a route the owner's fixed list
-  (`http::peer_routes`) lets a peer reach: a plugin's update check, rollback and
-  restart; making and revoking authority grants; stopping and reopening a channel
-  to external harnesses, and its `notify` binding (no other binding: the rest are
-  the channel's own, handed out with its key); restarting the node and withdrawing a restart; and
-  reads of the lists those act on, which need no assertion, as a `node.toml` read
-  needs none. The same list words the sender's prompt and decides what the owner
-  runs. The route sees the peer as its caller, standing for the operator only with a
-  spent assertion, so it keeps its own checks; the owner logs what ran and pushes it
-  to its operator, naming the peer and the operator session that confirmed it. No
-  peer changes who may reach or administer a node or where it sends its credentials
-  (`[auth]`, `[mesh]`, a provider's upstream, credential and
-  sign-in, the embedding endpoint and key, the operator token and passkeys, the
-  mesh's members and hub sharing, credentials and forge tokens), and none signs
-  policy, sets up the boundary, installs or removes a plugin, or installs the
-  service: those are not on the list.
+  routes as its interface would. There is no list of the routes a peer may reach
+  (#1299): a `GET` runs with no assertion, as any member may read, and anything
+  else only with one. The route sees the peer as its caller, standing for the
+  operator only with a spent assertion, so it keeps its own checks: a route kept
+  for an administrator refuses an unconfirmed read, and one kept for the node's
+  own machine (`auth::Loopback`: policy signing, the boundary, the service, host
+  directories) refuses a peer either way. What never travels, because it means
+  nothing over the mesh (`http::peer_routes`): another node's routes
+  (`/api/nodes/...`, which would relay the request on under the owner's name) and
+  the browser's own sign-in, session and passkey routes. The sender words its
+  prompt from the request (known writes by name, any other as its method, path
+  and body keys), and the owner gives up on an answer still running past the
+  command's time, so a streamed route is never read over the mesh. The owner logs
+  what ran and pushes it to its operator, naming the peer and the operator session
+  that confirmed it.
 - **A key handoff is taken only from a member.** A peer's `key_handoff` lands only
   for a channel the sender is a member of by the receiver's record (asked of the
   hub once more if the record lacks it, at most once a minute per sender), since a
@@ -2671,7 +2667,7 @@ Three surfaces, three answers, and the differences are the point.
   allowing an egress host for the repository, saving a fetch pattern to the
   channel's allow list, and allowing a plugin's install or update card. Most peer commands are authorised by channel membership; the
   admin ones (a peer's provider sign-ins, its `node.toml`, answers that
-  allow its admin cards, and the admin routes it lets a peer reach) need the
+  allow its admin cards, and its routes other than reads) need the
   operator's word, an assertion signed by the operator key the peer pins
   (see [Mesh frames](#mesh-frames)). Each handler takes an `AdminAction` extractor, which
   reads the body once and hashes the request it is about to run:

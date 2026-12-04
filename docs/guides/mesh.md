@@ -92,12 +92,12 @@ operator's word with a prompt naming the peer and what the answer does there (an
 which arguments you edited). Without it, the peer refuses the answer and says why; an
 admin answer also needs both nodes to be members of the card's channel. Refusing a
 card, or any other answer, needs only that the answering node is a member of the
-mesh. A peer may change any key a remote edit may, except who may reach the node and
-where its credentials go: all of `[auth]` and `[mesh]` (the hub among them), a
-provider's `upstream`, `credential` and `login`, and `[embed] base_url` and
-`api_key_file`. Those, like the host-only keys, are changed at the node or with its
-own passkey. The `[mesh] admin_peers` list earlier builds read is gone, and a node
-ignores it.
+mesh. With the operator's word, any key a remote edit may change can be changed from
+another node, `[auth]`, `[mesh]` and where credentials go included; only the host-only
+keys (listeners, paths, the images the node runs) stay with the node's own machine. The
+same goes for the node's other routes: any of them runs from another node's Settings
+with the operator's word, except the browser's own sign-in and passkey routes. The
+`[mesh] admin_peers` list earlier builds read is gone, and a node ignores it.
 
 The same node picker appears where a node's other admin actions live, so a node you
 administer is run from yours: **Settings → Plugins** (check for an update, roll back,

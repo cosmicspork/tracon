@@ -170,12 +170,10 @@ verbatim. The op is additive and the contract version is unmoved: a node that pr
 it answers that it runs an older build.
 An `admin_request` command `{ method, path, body?, statement? }` runs one of the
 owner's own admin routes for a mesh member, as its interface would: `path` is the
-route's path with no query, `body` its JSON body. The owner runs only the routes it
-lets a peer reach (plugin update, rollback and restart; authority grants; stopping
-and reopening a channel to external harnesses and its `notify` binding; offering a
-repository recipe and accepting one; restarting the node; and reads of the lists they
-act on), and every one but a read only with a statement for exactly this command on
-itself. It answers `{ status, body }`, the route's own
+route's path with no query, `body` its JSON body. A `GET` runs with no statement and
+stands for no one; anything else runs only with a statement for exactly this command
+on itself, and stands for the operator. A route decides as it does for a browser. No
+`/api/nodes/`, `/api/auth/` or `/api/passkeys/` path is run for a peer. It answers `{ status, body }`, the route's own
 answer. The op is additive and the contract version is unmoved: a node that predates
 it answers that it runs an older build.
 Version 4 lets a review row and a queued card name no session: a harness the operator

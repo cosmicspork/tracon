@@ -580,64 +580,6 @@ pub fn host_only_reason(key: &str) -> &'static str {
     }
 }
 
-/// Keys no peer changes, even with the operator's word, each a key or a
-/// table (`*` a map entry) covering everything under it, and why: who may
-/// reach this node (`[auth]`, `[mesh]` and the hub among it), and where it sends its credentials (a provider's
-/// upstream, credential and sign-in, the embedding endpoint and key, an MCP
-/// server's address, credential and header). A peer
-/// that could change these could strand this node's own operator, keep its
-/// grant past its removal, or redirect a credential to a host of its choosing.
-/// They are changed at the node, or remotely with this node's own passkey.
-pub const NOT_BY_PEER: &[(&str, &str)] = &[
-    ("auth", WHO_REACHES),
-    ("mesh", WHO_REACHES),
-    ("providers.*.upstream", WHERE_CREDENTIALS_GO),
-    ("providers.*.credential", WHERE_CREDENTIALS_GO),
-    ("providers.*.login", WHERE_CREDENTIALS_GO),
-    ("embed.base_url", WHERE_CREDENTIALS_GO),
-    ("embed.api_key_file", WHERE_CREDENTIALS_GO),
-    ("upstreams", WHERE_CREDENTIALS_GO),
-    ("mcp_server.url", WHERE_CREDENTIALS_GO),
-    ("mcp_server.credential", WHERE_CREDENTIALS_GO),
-    ("mcp_server.header", WHERE_CREDENTIALS_GO),
-    ("provider_cli.binary", WHERE_CREDENTIALS_GO),
-    ("provider_cli.credential", WHERE_CREDENTIALS_GO),
-];
-
-/// Keys inside a [`NOT_BY_PEER`] table a peer this node lets administer it
-/// may still change, because they decide neither who reaches it nor where a
-/// credential goes. `mesh.renew_credentials` only makes this node renew the
-/// shared sign-ins it already holds first, which Settings › Mesh offers to
-/// set on whichever holder should.
-pub const BY_PEER_ANYWAY: &[&str] = &["mesh.renew_credentials"];
-
-const WHO_REACHES: &str = "decides who may reach or administer this node, so it is changed at the node or with its own passkey, never by a peer";
-const WHERE_CREDENTIALS_GO: &str = "decides where this node sends a credential, so it is changed at the node or with its own passkey, never by a peer";
-
-/// Why `key` (table segments, any index left out) is not changed by an edit
-/// from a peer, if it is not: it is one of [`NOT_BY_PEER`] or lies under one.
-/// A table that only holds one (`providers.x`, `embed`) is decided by the
-/// keys an edit of it writes or removes, which are checked one by one.
-pub fn peer_refusal(key: &[&str]) -> Option<&'static str> {
-    if BY_PEER_ANYWAY
-        .iter()
-        .any(|allowed| allowed.split('.').eq(key.iter().copied()))
-    {
-        return None;
-    }
-    NOT_BY_PEER
-        .iter()
-        .find(|(pattern, _)| {
-            let parts: Vec<&str> = pattern.split('.').collect();
-            parts.len() <= key.len()
-                && parts
-                    .iter()
-                    .zip(key)
-                    .all(|(p, k)| *p == "*" || *k == "*" || p == k)
-        })
-        .map(|(_, why)| *why)
-}
-
 /// Whether a host-only key may still be changed by an edit made at the
 /// node. The state mount may not: the path guard refuses any edit of it.
 pub fn editable_at_node(key: &str) -> bool {
@@ -1189,41 +1131,6 @@ mod tests {
         );
         assert_eq!(array_of("providers.*.upstream"), None);
         assert_eq!(array_of("session.budget_tokens"), None);
-    }
-
-    #[test]
-    fn who_may_reach_a_node_and_where_its_credentials_go_are_not_a_peers_to_change() {
-        for key in [
-            &["mesh", "hub_url"][..],
-            &["mesh"],
-            &["auth"],
-            &["auth", "public_origin"],
-            &["auth", "trusted_proxies"],
-            &["providers", "anthropic", "upstream"],
-            &["providers", "mine", "credential"],
-            &["providers", "*", "login"],
-            &["embed", "base_url"],
-            &["embed", "api_key_file"],
-            &["upstreams"],
-            &["upstreams", "preparation"],
-            &["upstreams", "host", "credential"],
-            &["upstreams", "host", "host"],
-        ] {
-            assert!(peer_refusal(key).is_some(), "{key:?}");
-        }
-        for key in [
-            &["providers", "anthropic", "models"][..],
-            &["providers", "anthropic"],
-            &["embed", "enabled"],
-            &["review", "max_files"],
-            &["session", "budget_tokens"],
-            &["mesh", "renew_credentials"],
-        ] {
-            assert!(peer_refusal(key).is_none(), "{key:?}");
-        }
-        assert!(peer_refusal(&["embed", "base_url"])
-            .unwrap()
-            .contains("credential"));
     }
 
     #[test]
