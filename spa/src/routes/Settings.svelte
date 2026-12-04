@@ -2,7 +2,7 @@
   // Canonical configuration home. Connections can target one selected node;
   // shared channels, devices, mesh, policy, and maintenance retain distinct
   // scopes so a local host change is never mistaken for a peer or device change.
-  import { onMount, tick } from 'svelte'
+  import { onMount, tick, untrack } from 'svelte'
   import Name from '../components/Name.svelte'
   import { generatedName, nodeDisplayName } from '../lib/names'
   import { isTauri } from '@tauri-apps/api/core'
@@ -36,6 +36,7 @@
   import NodeList from '../components/settings/NodeList.svelte'
   import PeerConfig from '../components/settings/PeerConfig.svelte'
   import NodePicker from '../components/settings/NodePicker.svelte'
+  import { settingsNode } from '../lib/settingsNode.svelte'
   import PeerChannels from '../components/settings/PeerChannels.svelte'
   import { peerFailure } from '../lib/peer-admin'
   import SharedSignIns from '../components/settings/SharedSignIns.svelte'
@@ -98,6 +99,10 @@
   // Old anchors (#maintenance, #devices, #data, #repositories) are moved to
   // the section that holds them now by the router; see lib/routes.ts.
   const sections = SETTINGS_SECTIONS
+  /** The sections whose node-scope cards follow the one node switcher: a
+      peer's plugins, channel bindings and repositories, grants, node.toml
+      and restart are read and changed there (#1299). */
+  const NODE_SCOPED: readonly string[] = ['plugins', 'channels', 'policies', 'config', 'system']
   const activeSection = $derived(settingsSection(router.hash))
   // A phone scrolls the tabs sideways; the open one must not be off-screen.
   let sectionNav = $state<HTMLElement>()
@@ -309,9 +314,10 @@
           ? 'plugin:jira-review__transition:<sha256, from the card>'
           : 'canonical, no-space identifier',
   )
-  /** The node whose local grants are shown and changed: empty for this
-      one, or a peer, changed with the operator's word for it. */
-  let grantsNode = $state('')
+  /** The node whose local grants are shown and changed, as the switcher
+      picks it: empty for this one, or a peer, changed with the operator's
+      word for it. */
+  const grantsNode = $derived(settingsNode.node)
   let authorityError = $state('')
   const grantsNodeName = $derived(grantsNode ? nodeDisplayName(store.nodes, grantsNode) : (store.node?.name ?? 'the serving node'))
   async function loadAuthority() {
@@ -327,15 +333,17 @@
       authorityError = peerFailure(store.nodes, reading, cause)
     }
   }
-  function pickGrantsNode(next: string) {
-    grantsNode = next
-    authority = null
-    authorityError = ''
-    grantConfirmation = null
-    revoking = ''
-    void loadAuthority()
-  }
-  void loadAuthority()
+  // Read again whenever the switcher picks another node.
+  $effect(() => {
+    void grantsNode
+    untrack(() => {
+      authority = null
+      authorityError = ''
+      grantConfirmation = null
+      revoking = ''
+      void loadAuthority()
+    })
+  })
   function preparedGrant(): Omit<AuthorityGrant, 'id' | 'revoked_ms' | 'created_ms'> {
     return {
       ...grant,
@@ -711,6 +719,7 @@
     <a href="#{id}" class:on={activeSection === id} aria-current={activeSection === id ? 'page' : undefined}>{label}</a>
   {/each}
 </nav>
+{#if NODE_SCOPED.includes(activeSection)}<NodePicker />{/if}
 
 {#if error}<div class="banner crit">{error}</div>{/if}
 {#if !local && activeSection !== 'general'}
@@ -1027,12 +1036,12 @@
   {/if}
 
   {#if store.channels.length}<ChannelNotifications />{/if}
-  {#if store.nodes.some((node) => !node.is_self)}<PeerChannels />{/if}
+  {#if settingsNode.node}<PeerChannels />{/if}
   <ChannelMeters />
   <ChannelSettingsWaiting />
   <LaunchManifest />
   <Repositories />
-  {#if store.nodes.some((node) => !node.is_self)}<PeerConfig only="repo" />{/if}
+  {#if settingsNode.node}<PeerConfig only="repo" />{/if}
 {/if}
 
 {#if activeSection === 'access'}
@@ -1189,7 +1198,6 @@
   <PolicyManagement onapplied={loadAuthority} />
 
   <Card title="Local grants" note={`Exceptions on ${grantsNodeName} only. Consequential actions no grant matches still ask.`}>
-    {#snippet actions()}<NodePicker value={grantsNode} onchange={pickGrantsNode} />{/snippet}
     {#if authorityError}
       <div class="empty bad">{authorityError}</div>
     {:else if !authority}
@@ -1263,8 +1271,7 @@
 {/if}
 
 {#if activeSection === 'config'}
-  <ConfigForm onsaved={loadConfig} />
-  {#if store.nodes.some((node) => !node.is_self)}<PeerConfig />{/if}
+  {#if settingsNode.node}<PeerConfig />{:else}<ConfigForm onsaved={loadConfig} />{/if}
 {/if}
 
 {#if activeSection === 'system'}

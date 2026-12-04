@@ -6,9 +6,9 @@
   // removing stay with `tracon plugin`. A peer is administered the same way
   // from here (`node`), each change with the operator's word for it; its
   // processes' logs stay on it.
-  import { onMount } from 'svelte'
+  import { untrack } from 'svelte'
   import Card from './Card.svelte'
-  import NodePicker from './NodePicker.svelte'
+  import { settingsNode } from '../../lib/settingsNode.svelte'
   import PluginIcon from '../PluginIcon.svelte'
   import { hasPlugin, pluginIconUrl } from '../../lib/nav'
   import { navigation } from '../../lib/navigation.svelte'
@@ -23,8 +23,9 @@
       node has one; otherwise the first of these is picked. */
   let { channels = [] }: { channels?: string[] } = $props()
 
-  /** The node administered: empty for this one, or a peer's id. */
-  let node = $state('')
+  /** The node administered, as Settings' switcher picks it: empty for this
+      one, or a peer's id. */
+  const node = $derived(settingsNode.node)
   let plugins = $state<PluginSummary[] | null>(null)
   let error = $state('')
   let busy = $state(false)
@@ -149,17 +150,16 @@
 
   const answer = { allow: 'Runs', ask: 'Asked', deny: 'Refused' } as const
 
-  function pick(next: string) {
-    node = next
+  // Read again whenever the switcher picks another node.
+  $effect(() => {
+    void node
     plugins = null
     error = ''
     logs = {}
     notes = {}
     confirming = null
-    void load()
-  }
-
-  onMount(() => void load())
+    untrack(() => void load())
+  })
 </script>
 
 <Card
@@ -167,7 +167,6 @@
   note="Plugins installed on the node, the channels each is offered on (its [[plugin]] channels and the credentials it declares decide), how each tool is answered by the signed policy and its [[plugin]] entry, and a process for each channel whose sessions used one. A process stops after its idle timeout, and an unhealthy one stays down until it is used again or restarted. Check for an update (it raises an update card, and nothing is installed until the card is allowed) and roll back to the previous version here, on this node or on a peer, with the operator's word for a peer. Install and remove with tracon plugin on the node itself."
 >
   {#snippet actions()}
-    <NodePicker value={node} onchange={pick} />
     {#if plugins?.length && (nodeDefault || channels.length)}
       <label class="to">
         Cards to

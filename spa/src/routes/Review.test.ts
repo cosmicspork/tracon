@@ -245,7 +245,9 @@ test('the opener shows only where approval sends a description, and only with th
 test('approval is gated on the opener and carries it to the node, which composes the body', () => {
   const conditions = review.slice(review.indexOf('const conditions = $derived('))
   expect(conditions.slice(0, conditions.indexOf('})\n'))).toContain('opener: opening')
-  expect(review).toContain("where: remoteOwner ? nodeLabel(store.nodes, remoteOwner) : surface.phone ? 'the desktop' : null")
+  // A peer's review is no exception: the opener written here goes with the verdict.
+  expect(review).toContain("where: surface.phone ? 'the desktop' : null")
+  expect(review).toContain('{@const locked = busy || publishing || surface.phone}\n    <label class="opener">')
   const decide = review.slice(review.indexOf('async function decide('))
   const call = decide.slice(0, decide.indexOf('})\n'))
   expect(call).toContain("opener: verdict === 'approve' && opening ? opener : undefined")

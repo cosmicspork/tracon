@@ -7,7 +7,8 @@
   // a prompt naming the peer and what changes. `only` shows one table read-only, as Repositories shows
   // `[[repo]]`.
   import Card from './Card.svelte'
-  import { generatedName } from '../../lib/names'
+  import { settingsNode } from '../../lib/settingsNode.svelte'
+  import { untrack } from 'svelte'
   import ConfigForm from './ConfigForm.svelte'
   import { api } from '../../lib/api'
   import { store } from '../../lib/store.svelte'
@@ -16,7 +17,8 @@
   let { only = '' }: { only?: string } = $props()
 
   const peers = $derived(store.nodes.filter((node) => !node.is_self))
-  let selected = $state('')
+  // The peer Settings' switcher picks; this card shows only for one.
+  const selected = $derived(settingsNode.node)
   let cfg = $state<PeerNodeConfig | null>(null)
   let refusal = $state('')
   let busy = $state('')
@@ -25,7 +27,6 @@
     cfg === null || !only ? '' : JSON.stringify(cfg.document[only] ?? [], null, 2),
   )
   async function load(id: string) {
-    selected = id
     cfg = null
     refusal = ''
     if (!id) return
@@ -39,6 +40,11 @@
     }
   }
 
+
+  $effect(() => {
+    const id = selected
+    untrack(() => void load(id))
+  })
 </script>
 
 <Card
@@ -48,15 +54,6 @@
   {#if peers.length === 0}
     <div class="empty">No peers. Pair a hub and enroll another node to administer it from here.</div>
   {:else}
-    <label class="field">
-      <span>Node</span>
-      <select value={selected} onchange={(event) => void load(event.currentTarget.value)}>
-        <option value="">Choose a peer</option>
-        {#each peers as peer (peer.id)}
-          <option value={peer.id}>{peer.name || generatedName('node', peer.id)}{peer.reachable ? '' : ' (unreachable)'}</option>
-        {/each}
-      </select>
-    </label>
     {#if busy === 'load'}
       <small>Reading…</small>
     {:else if refusal}

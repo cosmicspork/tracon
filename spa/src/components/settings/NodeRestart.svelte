@@ -6,9 +6,9 @@
   // off it, the passkey prompt confirms the restart, and a refusal is shown
   // inline. A peer is restarted the same way from here, with the operator's
   // word for it; its status is read from it.
-  import { onMount } from 'svelte'
+  import { untrack } from 'svelte'
   import Card from './Card.svelte'
-  import NodePicker from './NodePicker.svelte'
+  import { settingsNode } from '../../lib/settingsNode.svelte'
   import RestartAction from '../RestartAction.svelte'
   import { api } from '../../lib/api'
   import { peerFailure } from '../../lib/peer-admin'
@@ -16,8 +16,9 @@
   import { store } from '../../lib/store.svelte'
   import type { RestartStatus } from '../../lib/types'
 
-  /** The node restarted: empty for this one, or a peer's id. */
-  let node = $state('')
+  /** The node restarted, as Settings' switcher picks it: empty for this
+      one, or a peer's id. */
+  const node = $derived(settingsNode.node)
   let peer = $state<RestartStatus | null>(null)
   let failure = $state('')
 
@@ -26,7 +27,6 @@
   const ask = $derived(status ? restartAsk(status) : null)
 
   async function pick(next: string) {
-    node = next
     peer = null
     failure = ''
     if (!next) return void store.refreshRestart()
@@ -38,13 +38,13 @@
     }
   }
 
-  onMount(() => {
-    void store.refreshRestart()
+  $effect(() => {
+    const next = node
+    untrack(() => void pick(next))
   })
 </script>
 
 <Card title="Restart" note="Restart this node, or a peer, with the operator's word for it: running turns are waited for or ended as you choose, and this page reconnects when this node is back.">
-  {#snippet actions()}<NodePicker value={node} onchange={(next) => void pick(next)} />{/snippet}
   {#if failure}
     <p class="blocked">{failure}</p>
   {:else if !status || !view}

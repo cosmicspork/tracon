@@ -161,3 +161,18 @@ export function peerAdminCard(nodes: NodeInfo[], p: Pick<Permission, 'node_id' |
   const owner = nodeById(nodes, p.node_id)
   return !!owner && !owner.is_self && stepUpOptions(p).length > 0
 }
+
+/** Whether this is a peer's held call to a plugin's tool (`plugin__tool`),
+    whose Allow the peer takes only once its plugin's preview of the call
+    has been shown (#1299): the card sends it to its page, which reads the
+    preview from the peer, rather than offering Allow itself. */
+export function peerPreviewFirst(nodes: NodeInfo[], p: Pick<Permission, 'node_id' | 'raw_input'>): boolean {
+  const owner = nodeById(nodes, p.node_id)
+  if (!owner || owner.is_self || !p.raw_input) return false
+  try {
+    const input = JSON.parse(p.raw_input)
+    return typeof input?.approval_id === 'string' && typeof input?.tool === 'string' && input.tool.includes('__')
+  } catch {
+    return false
+  }
+}

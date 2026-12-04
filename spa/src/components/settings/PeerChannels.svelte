@@ -6,14 +6,16 @@
   // member. The peer runs a change only with the operator's word for it, signed by the operator key,
   // confirmed here or at the mesh's home with a prompt naming the peer.
   import Card from './Card.svelte'
+  import { settingsNode } from '../../lib/settingsNode.svelte'
+  import { untrack } from 'svelte'
   import { api } from '../../lib/api'
-  import { nodeDisplayName } from '../../lib/names'
   import { externalStopped, notifyEnabled, peerFailure } from '../../lib/peer-admin'
   import { store } from '../../lib/store.svelte'
   import type { ChannelInfo } from '../../lib/types'
 
   const peers = $derived(store.nodes.filter((node) => !node.is_self))
-  let selected = $state('')
+  // The peer Settings' switcher picks; this card shows only for one.
+  const selected = $derived(settingsNode.node)
   let channels = $state<ChannelInfo[] | null>(null)
   let failure = $state('')
   let busy = $state('')
@@ -23,7 +25,6 @@
   const shown = $derived((channels ?? []).filter((c) => !c.archived && !c.name.startsWith('@')))
 
   async function load(id: string) {
-    selected = id
     channels = null
     failure = ''
     pending = null
@@ -53,6 +54,11 @@
       busy = ''
     }
   }
+
+  $effect(() => {
+    const id = selected
+    untrack(() => void load(id))
+  })
 </script>
 
 <Card
@@ -62,15 +68,6 @@
   {#if peers.length === 0}
     <div class="empty">No peers.</div>
   {:else}
-    <label class="field">
-      <span>Node</span>
-      <select value={selected} onchange={(event) => void load(event.currentTarget.value)}>
-        <option value="">Choose a peer</option>
-        {#each peers as peer (peer.id)}
-          <option value={peer.id}>{nodeDisplayName(store.nodes, peer.id)}{peer.reachable ? '' : ' (unreachable)'}</option>
-        {/each}
-      </select>
-    </label>
     {#if failure}<small class="bad" role="alert">{failure}</small>{/if}
     {#if busy === 'load'}
       <small>Reading…</small>

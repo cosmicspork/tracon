@@ -10,9 +10,19 @@ use clap::{Parser, Subcommand};
 #[derive(Parser)]
 #[command(name = "tracon", version, about = "tracon node")]
 struct Cli {
+    /// Run the command on another node of the mesh, by name or id, through
+    /// the node this CLI talks to: a read as any member may, a change with
+    /// the operator's word for it. Only for commands that talk to
+    /// `tracon serve`. `session start`, `work start` and `schedule add`
+    /// read it as the node the session runs on, which places it from here.
+    #[arg(long, global = true, value_name = "NODE")]
+    node: Option<String>,
     #[command(subcommand)]
     command: Command,
 }
+
+/// The peer `--node` names, as given; resolved to an id on first use.
+static PEER: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
 #[derive(Subcommand)]
 enum Command {
@@ -1103,7 +1113,33 @@ async fn main() -> Result<()> {
         )
         .init();
 
-    let command = Cli::parse().command;
+    let cli = Cli::parse();
+    let command = cli.command;
+    if let Some(node) = cli.node.filter(|n| !n.trim().is_empty()) {
+        // These run on this machine itself, never through `tracon serve`.
+        if matches!(
+            command,
+            Command::Serve { .. }
+                | Command::Setup { .. }
+                | Command::CheckBoundary { .. }
+                | Command::Enroll { .. }
+                | Command::Service(_)
+        ) {
+            anyhow::bail!("--node is for commands that talk to tracon serve; this one runs on this machine itself");
+        }
+        // `session start`, `work start` and `schedule add` name the node a
+        // session runs on with `--node` of their own, which places it from
+        // this node as before; the flag is theirs, not a peer to send them to.
+        let own = matches!(
+            command,
+            Command::Session(SessionCommand::Start { .. })
+                | Command::Work(WorkCommand::Start { .. })
+                | Command::Schedule(cli_schedule::ScheduleCommand::Add { .. })
+        );
+        if !own {
+            let _ = PEER.set(node.trim().to_string());
+        }
+    }
     // A listing piped into `head` is cut off on purpose: end quietly, as
     // other tools do, rather than panic in `println!`. Not for the node,
     // which writes to its harnesses' pipes and must outlive any one of them.
@@ -2935,7 +2971,64 @@ async fn node_call(
     if !matches!(method, reqwest::Method::GET | reqwest::Method::HEAD) {
         check_target_identity().await?;
     }
-    node_request(method, path, body, if_match).await
+    let path = on_peer(path).await?;
+    node_request(method, &path, body, if_match).await
+}
+
+/// `path` as the node this CLI talks to runs it for the peer `--node`
+/// names (#1299): its `node.toml` at `/api/nodes/{id}/config`, any other
+/// route at `/api/nodes/{id}/admin/...`. Unchanged with no `--node`.
+async fn on_peer(path: &str) -> Result<String> {
+    let Some(named) = PEER.get() else {
+        return Ok(path.to_string());
+    };
+    static ID: tokio::sync::OnceCell<String> = tokio::sync::OnceCell::const_new();
+    let id = ID
+        .get_or_try_init(|| async {
+            let nodes = node_request(reqwest::Method::GET, "/api/nodes", None, None).await?;
+            peer_id(&nodes, named)
+        })
+        .await?;
+    peer_path(id, path)
+}
+
+/// The id of the peer `named` (an id, a unique id prefix of 8 or more, or
+/// a name) among the nodes `GET /api/nodes` listed.
+fn peer_id(nodes: &serde_json::Value, named: &str) -> Result<String> {
+    let rows = nodes.as_array().cloned().unwrap_or_default();
+    let fits: Vec<&serde_json::Value> = rows
+        .iter()
+        .filter(|n| {
+            let id = n["id"].as_str().unwrap_or_default();
+            id == named
+                || (named.len() >= 8 && id.starts_with(named))
+                || n["name"].as_str() == Some(named)
+        })
+        .collect();
+    match fits.as_slice() {
+        [one] if one["is_self"].as_bool() == Some(true) => {
+            anyhow::bail!("--node {named} is the node this CLI talks to: leave --node out")
+        }
+        [one] => Ok(one["id"].as_str().unwrap_or_default().to_string()),
+        [] => {
+            anyhow::bail!("no node of the mesh is named {named}: `tracon mesh members` lists them")
+        }
+        _ => anyhow::bail!("more than one node answers to {named}: give its id"),
+    }
+}
+
+/// Where `path` runs for peer `id`.
+fn peer_path(id: &str, path: &str) -> Result<String> {
+    if path.contains('?') {
+        anyhow::bail!("this command sends a query, which no request to another node carries: run it on that node");
+    }
+    let rest = path
+        .strip_prefix("/api/")
+        .ok_or_else(|| anyhow::anyhow!("{path} is not a route another node runs"))?;
+    Ok(match rest {
+        "config" => format!("/api/nodes/{id}/config"),
+        rest => format!("/api/nodes/{id}/admin/{rest}"),
+    })
 }
 
 /// One request to the target node, unchecked: [`node_call`] is the way in.
@@ -2955,8 +3048,12 @@ enum NodeBody {
     Bytes(Vec<u8>),
 }
 
-/// [`node_call`] with bytes for its body.
+/// [`node_call`] with bytes for its body. Never to a peer: an admin request
+/// over the mesh carries JSON.
 async fn node_upload(path: &str, bytes: Vec<u8>) -> Result<serde_json::Value> {
+    if PEER.get().is_some() {
+        anyhow::bail!("an upload is not sent to another node: run it on that node");
+    }
     check_target_identity().await?;
     node_send(
         reqwest::Method::POST,
@@ -5859,6 +5956,7 @@ mod tests {
     use super::plugin_tool_line;
     use super::resolve_prefix;
     use super::{awaited_build, build_started, offered_line, AwaitedBuild};
+    use super::{peer_id, peer_path};
     use serde_json::json;
 
     /// `tracon mesh members` prints each member's whole node id, since no
@@ -6118,5 +6216,38 @@ mod tests {
             .unwrap_err()
             .to_string()
             .contains("no memory starts with 0200 on personal"));
+    }
+
+    /// `--node` names a peer by name, id or id prefix, never the serving
+    /// node, and runs its route through the serving node (#1299).
+    #[test]
+    fn node_names_a_peer_and_its_routes_go_through_the_serving_node() {
+        let nodes = json!([
+            { "id": "a".repeat(64), "name": "bazzite", "is_self": true },
+            { "id": "b".repeat(64), "name": "homelab", "is_self": false },
+            { "id": "bc".repeat(32), "name": "twin", "is_self": false },
+        ]);
+        assert_eq!(peer_id(&nodes, "homelab").unwrap(), "b".repeat(64));
+        assert_eq!(peer_id(&nodes, &"b".repeat(64)).unwrap(), "b".repeat(64));
+        assert_eq!(peer_id(&nodes, "bcbcbcbc").unwrap(), "bc".repeat(32));
+        assert!(peer_id(&nodes, "bazzite")
+            .unwrap_err()
+            .to_string()
+            .contains("leave --node out"));
+        assert!(peer_id(&nodes, "nobody").is_err());
+        assert!(
+            peer_id(&nodes, "b").is_err(),
+            "too short a prefix names nothing"
+        );
+        let id = "b".repeat(64);
+        assert_eq!(
+            peer_path(&id, "/api/config").unwrap(),
+            format!("/api/nodes/{id}/config")
+        );
+        assert_eq!(
+            peer_path(&id, "/api/plugins/hora/rollback").unwrap(),
+            format!("/api/nodes/{id}/admin/plugins/hora/rollback")
+        );
+        assert!(peer_path(&id, "/api/docs?channel=x").is_err());
     }
 }

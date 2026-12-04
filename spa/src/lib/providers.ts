@@ -59,6 +59,7 @@ export function disconnectLoses(
   p: ProviderInfo,
   signIn: ProviderSignIn,
   peerName: (id: string) => string = (id) => id,
+  where = 'this node',
 ): string | null {
   const others = signIns(p).filter((other) => other !== signIn)
   const lost = signIn.channels.filter((channel) => !others.some((other) => other.bound.includes(channel)))
@@ -66,8 +67,8 @@ export function disconnectLoses(
   if (!lost.length && !peers.length) return null
   const label = providerLabel(p.name)
   const taken = lost.length
-    ? `Disconnecting ${signInLabel(signIn)} takes ${label} from ${lost.join(', ')} on this node`
-    : `Disconnecting ${signInLabel(signIn)} leaves no channel here without ${label}`
+    ? `Disconnecting ${signInLabel(signIn)} takes ${label} from ${lost.join(', ')} on ${where}`
+    : `Disconnecting ${signInLabel(signIn)} leaves no channel on ${where} without ${label}`
   const copies = peers.length ? `; the shared copies on ${peers.join(', ')} stay there` : ''
   return `${taken}${copies}.`
 }
