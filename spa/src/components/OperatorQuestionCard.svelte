@@ -5,6 +5,7 @@
   import { ICON } from '../lib/icons'
   import { renderMessage } from '../lib/markdown'
   import { store } from '../lib/store.svelte'
+  import { nodeLabel } from '../lib/nodes'
   import type { OperatorQuestion } from '../lib/types'
 
   let { question, done }: { question: OperatorQuestion; done?: () => void } = $props()
@@ -14,22 +15,26 @@
   const choices = $derived.by(() => {
     try { return JSON.parse(question.choices_json) as string[] } catch { return [] }
   })
-  // A peer's question is answered here but withdrawn only where it was asked.
+  // A question mirrored here is answered here, and the node that asked it
+  // releases its session. One read from a peer's own list (`held_by`) is
+  // answered on that peer, and any question is withdrawn where it was
+  // asked; both with the operator's word when that is a peer (#1299).
   const own = $derived(question.node_id === store.node?.id)
+  const askedOn = $derived(own ? '' : question.node_id)
   // The note goes with a picked choice, or alone as the answer: a choice
   // such as "Other" is worth little without the words that explain it.
   async function submit(choice?: string) {
     const text = answer.trim()
     if ((!choice && !text) || busy) return
     busy = true; error = null
-    try { await api.answerOperatorQuestion(question.id, { choice, text: text || undefined }); done?.() }
+    try { await api.answerOperatorQuestion(question.id, { choice, text: text || undefined }, question.held_by ?? ''); done?.() }
     catch (e) { error = e instanceof Error ? e.message : String(e) }
     finally { busy = false }
   }
   async function cancel() {
     if (busy) return
     busy = true; error = null
-    try { await api.cancelOperatorQuestion(question.id); done?.() }
+    try { await api.cancelOperatorQuestion(question.id, askedOn); done?.() }
     catch (e) { error = e instanceof Error ? e.message : String(e) }
     finally { busy = false }
   }
@@ -39,7 +44,7 @@
   <span class="age">{formatAge(question.created_ms, clock.now)}</span>
   <span class="gi" aria-hidden="true">{ICON.report_message}</span>
   <div class="col">
-  <div class="label"><em>Operator question</em>{#if question.session_id}{' · '}<a href="/sessions/{question.session_id}">session</a>{/if}</div>
+  <div class="label"><em>Operator question</em>{#if !own}{' · on '}{nodeLabel(store.nodes, question.node_id)}{/if}{#if question.session_id}{' · '}<a href="/sessions/{question.session_id}">session</a>{/if}</div>
   <!-- An agent's words, rendered as its messages in the log are: Markdown,
        with nothing fetched and embedded HTML escaped. -->
   <div class="prompt md">{@html renderMessage(question.prompt)}</div>
@@ -57,9 +62,7 @@
     <button class="btn" class:p={!choices.length} type="submit" disabled={busy || !answer.trim()}>
       {choices.length ? 'Send note only' : 'Answer'}
     </button>
-    {#if own}
-      <button type="button" class="lnk d" onclick={cancel} disabled={busy}>Cancel question</button>
-    {/if}
+    <button type="button" class="lnk d" onclick={cancel} disabled={busy}>Cancel question</button>
   </form>
   {#if error}<div class="error">{error}</div>{/if}
   </div>

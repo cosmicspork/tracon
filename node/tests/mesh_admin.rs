@@ -1646,3 +1646,53 @@ async fn a_node_with_no_pin_takes_one_only_when_its_own_operator_accepts_it() {
 async fn admin(n: &Node, bearer: &str, method: &str, uri: &str, body: Option<&Value>) -> Reply {
     send(n, method, uri, LOCAL, &[("authorization", bearer)], body).await
 }
+
+/// What could not travel before (#1299) is a route like any other: A's
+/// operator reads B's issue drafts, as any member may, and discards one on
+/// B with the operator's word (none to give at A's machine).
+#[tokio::test]
+async fn a_peers_issue_draft_is_read_and_discarded_from_another_node() {
+    let _lock = state::config_lock().await;
+    state::isolate_dirs();
+    let (a, b) = pair(&[identity(1).node_id()]).await;
+    let bi = b.id.node_id();
+    b.store
+        .insert_issue_draft(&tracon::store::IssueDraftRow {
+            id: "draft-1".into(),
+            session_id: None,
+            channel: "personal".into(),
+            title: "A flaky test".into(),
+            body: "It fails one run in ten.".into(),
+            attachments_json: "[]".into(),
+            state: "draft".into(),
+            published_url: None,
+            publish_error: None,
+            created_ms: tracon::store::now_ms(),
+            approved_ms: None,
+            published_number: None,
+            decided_ms: None,
+            discard_reason: None,
+            node_id: Some(bi.clone()),
+        })
+        .unwrap();
+    let r = local(
+        &a,
+        "GET",
+        &format!("/api/nodes/{bi}/admin/operator/issues"),
+        None,
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.body["issues"][0]["id"], "draft-1", "{}", r.body);
+    let r = local(
+        &a,
+        "POST",
+        &format!("/api/nodes/{bi}/admin/operator/issues/draft-1/discard"),
+        Some(&json!({ "reason": "not ours" })),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let row = b.store.issue_draft("draft-1").unwrap().unwrap();
+    assert_eq!(row.state, "discarded");
+    assert_eq!(row.discard_reason.as_deref(), Some("not ours"));
+}

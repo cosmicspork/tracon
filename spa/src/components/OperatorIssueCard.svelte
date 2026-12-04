@@ -5,6 +5,8 @@
   import { ICON } from '../lib/icons'
   import { renderMessage } from '../lib/markdown'
   import type { OperatorIssue } from '../lib/types'
+  import { nodeLabel } from '../lib/nodes'
+  import { store } from '../lib/store.svelte'
   let { issue, done }: { issue: OperatorIssue; done?: () => void } = $props()
   let busy = $state(false)
   let error = $state<string | null>(null)
@@ -13,7 +15,7 @@
   async function publish() {
     if (busy || issue.state !== 'draft') return
     busy = true; error = null
-    try { await api.publishOperatorIssue(issue.id); done?.() }
+    try { await api.publishOperatorIssue(issue.id, issue.held_by ?? ''); done?.() }
     catch (e) { error = e instanceof Error ? e.message : String(e) }
     finally { busy = false }
   }
@@ -22,14 +24,14 @@
   async function discard() {
     if (busy || (issue.state !== 'draft' && issue.state !== 'uncertain')) return
     busy = true; error = null
-    try { await api.discardOperatorIssue(issue.id, discardReason); discarding = false; done?.() }
+    try { await api.discardOperatorIssue(issue.id, discardReason, issue.held_by ?? ''); discarding = false; done?.() }
     catch (e) { error = e instanceof Error ? e.message : String(e) }
     finally { busy = false }
   }
   async function reconcile() {
     if (busy || issue.state !== 'uncertain') return
     busy = true; error = null
-    try { await api.reconcileOperatorIssue(issue.id); done?.() }
+    try { await api.reconcileOperatorIssue(issue.id, issue.held_by ?? ''); done?.() }
     catch (e) { error = e instanceof Error ? e.message : String(e) }
     finally { busy = false }
   }
@@ -38,7 +40,7 @@
   <span class="age">{formatAge(issue.created_ms, clock.now)}</span>
   <span class="gi" aria-hidden="true">{ICON.forge}</span>
   <div class="col">
-  <div class="label"><em>Issue draft</em> · {issue.state}{#if issue.session_id}{' · '}<a href="/sessions/{issue.session_id}">session</a>{/if}</div>
+  <div class="label"><em>Issue draft</em> · {issue.state}{#if issue.held_by}{' · on '}{nodeLabel(store.nodes, issue.held_by)}{/if}{#if issue.session_id}{' · '}<a href="/sessions/{issue.session_id}">session</a>{/if}</div>
   <h3>{issue.title}</h3>
   <details><summary>Exact outgoing issue body</summary><pre>{outgoingBody}</pre></details>
   <!-- The agent's Markdown, read as prose; the section above keeps the literal text publication sends. -->
