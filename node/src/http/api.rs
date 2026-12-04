@@ -6224,6 +6224,17 @@ async fn answer_question(
             text: answer["text"].as_str().map(str::to_string),
         };
         let timeout = std::time::Duration::from_secs(s.cfg.mesh.command_timeout_secs.max(1));
+        // An owner that is away takes the answer when it returns: the
+        // question waits there for the operator, and the outbox keeps it.
+        if let Some(mesh) = s
+            .mesh
+            .as_ref()
+            .filter(|m| !m.peer_reachable(&question.node_id))
+        {
+            mesh.send_command(&question.node_id, command)
+                .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+            return Ok(json!({ "answered": true, "queued_for_owner": question.node_id }));
+        }
         match peer_command(s, &question.node_id, command, timeout).await {
             Ok(_) => {}
             // The owner no longer has it waiting: the copy here closes now

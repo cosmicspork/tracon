@@ -184,7 +184,10 @@
             </div>
             <p class="id"><Name kind="node" id={member.id} /></p>
             <dl>
-              <div><dt>Channels</dt><dd>{member.channels.filter((channel) => channel !== '@mesh').join(', ') || 'none reported'}</dd></div>
+              <div><dt>Holds</dt><dd>{member.channels.filter((channel) => channel !== '@mesh').join(', ') || 'none reported'}</dd></div>
+              {#if member.shows?.length}
+                <div><dt>Only shows</dt><dd title="Shows these channels' cards, reviews and session records, but holds none of their credentials, repositories, documents or workspaces, and runs none of their sessions">{member.shows.join(', ')}</dd></div>
+              {/if}
               {#if member.compatibility.harnesses?.length}
                 {#each member.compatibility.harnesses as h (h.id)}
                   <div><dt>{h.id}{h.default ? ' (default)' : ''}</dt><dd>{h.runtime}{h.pinned ? ` · expects ${h.pinned}` : ''}{h.found ? ` · reports ${h.found}` : ''}{h.image_state !== 'unknown' ? ` · image ${h.image_state}` : ''}</dd></div>

@@ -2493,6 +2493,11 @@ async fn a_channel_a_node_does_not_hold_is_shown_there_without_its_key() {
     );
     a.client.refresh_members().await.unwrap();
     b.client.refresh_members().await.unwrap();
+    // `work` pushes to no device; B, without its bindings, learns that too.
+    let ring = a.store.channel_get("work").unwrap().unwrap().keyring;
+    a.store
+        .channel_put("work", &ring, r#"{"notify":{"enabled":false}}"#)
+        .unwrap();
 
     // A session on `work`: on the channel, and a copy on `@mesh` for B.
     let row = support::rows::session_row("w1", &a.id.node_id(), "work");
@@ -2514,6 +2519,7 @@ async fn a_channel_a_node_does_not_hold_is_shown_there_without_its_key() {
         .expect("B shows work's session");
     assert_eq!(shown.channel, "work");
     assert_eq!(shown.node_id, a.id.node_id());
+    assert!(!tracon::notify::channel_pushes(&b.store, "work"));
     assert!(b.store.get_session("p1").unwrap().is_some());
     // B holds no key, record or credential of `work`.
     assert!(b.store.channel_get("work").unwrap().is_none());
@@ -2528,12 +2534,14 @@ async fn a_channel_a_node_does_not_hold_is_shown_there_without_its_key() {
             &a.id.node_id(),
             "personal"
         )))),
+        notify: None,
     };
     a.client.enqueue(MESH_CHANNEL, None, &forged).unwrap();
     // And one that carries what is never shown is dropped.
     let secret = Payload::Shown {
         channel: "work".into(),
         payload: Box::new(Payload::SettingRecords { records: vec![] }),
+        notify: None,
     };
     a.client.enqueue(MESH_CHANNEL, None, &secret).unwrap();
     a.client.drain_once().await.unwrap();
