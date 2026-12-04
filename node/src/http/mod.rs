@@ -618,6 +618,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/auth/device", post(device::start))
         .route("/api/auth/device/token", post(device::token))
         .route("/api/auth/device/stepup", post(device::step_up))
+        .route("/api/auth/mesh/confirm", post(mesh_auth::confirm))
         .route("/api/auth/device/approvals/{id}", get(device::view))
         .route(
             "/api/auth/device/approvals/{id}/approve",
