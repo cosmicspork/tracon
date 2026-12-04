@@ -579,14 +579,12 @@ impl Manifest {
         Ok(())
     }
 
-    /// Whether it may call the node's `method`.
     /// The tools as a session is offered them, from the manifest alone:
     /// `Some` when every tool declares its input schema, so a listing need
-    /// not start the plugin to know them.
+    /// not start the plugin to know them. A plugin that declares no tools
+    /// (a page only) offers none, known without starting it too: a start
+    /// that lists any is refused as a disagreement.
     pub fn declared_tools(&self) -> Option<Vec<crate::mcp::upstream::RemoteTool>> {
-        if self.tools.is_empty() {
-            return None;
-        }
         self.tools
             .iter()
             .map(|tool| {
@@ -600,6 +598,7 @@ impl Manifest {
             .collect()
     }
 
+    /// Whether it may call the node's `method`.
     pub fn calls_node(&self, method: &str) -> bool {
         self.node_methods.iter().any(|m| m == method)
     }
@@ -924,6 +923,10 @@ title = "SQL"
         );
         assert_eq!(tools[1].description, "");
         assert!(Manifest::parse(EXAMPLE).unwrap().declared_tools().is_none());
+        // A page-only plugin's none are known without starting it.
+        let mut toolless = Manifest::parse(EXAMPLE).unwrap();
+        toolless.tools.clear();
+        assert_eq!(toolless.declared_tools().map(|t| t.len()), Some(0));
 
         let one = EXAMPLE.replace(
             "consequential = true\n",
