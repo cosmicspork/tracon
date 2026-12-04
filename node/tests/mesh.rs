@@ -2453,3 +2453,63 @@ async fn a_nodes_own_repository_entry_is_proposed_to_the_key_and_settled_by_the_
         .unwrap();
     assert_eq!(entry.checks, Some(vec!["beta's".to_string()]));
 }
+
+/// Who is in the mesh is its node list, signed by the operator key: the
+/// node that holds the key signs the members it holds, every member keeps
+/// the list, and a node takes no frame from a member the list leaves out
+/// (it parks it, and opens it once a list names the sender again) and
+/// grants such a member no channel. A node without the key signs no list.
+#[tokio::test]
+async fn the_signed_node_list_decides_whose_frames_are_taken() {
+    use tracon::node_list;
+    use tracon::policy::bundle;
+    state::isolate();
+    let (a, b) = pair().await;
+    let (signing, _) = bundle::generate_key();
+    bundle::write_key(&signing).unwrap();
+    a.client.refresh_members().await.unwrap();
+    let (a_id, b_id) = (a.id.node_id(), b.id.node_id());
+
+    // A holds the key: the members it holds become the list.
+    a.client.repo_tick_at(now_ms());
+    let list = node_list::listed(&a.store).expect("A signs the node list");
+    assert!(list.contains(&a_id) && list.contains(&b_id), "{list:?}");
+    a.client.drain_once().await.unwrap();
+    b.client.pull_once().await.unwrap();
+    assert_eq!(node_list::listed(&b.store), Some(list));
+
+    // Removed from the list: A parks B's frames and grants it no channel.
+    node_list::remove(a.client.config(), &a.store, &a_id, &b_id)
+        .unwrap()
+        .expect("signed without B");
+    assert!(!node_list::admits(&a.store, &b_id));
+    b.client
+        .enqueue(
+            "personal",
+            None,
+            &Payload::SettingRecords { records: vec![] },
+        )
+        .unwrap();
+    b.client.drain_once().await.unwrap();
+    a.client.pull_once().await.unwrap();
+    assert_eq!(a.store.held_len().unwrap(), 1, "B's frame is parked");
+    let refusal = a.client.snapshot().last_refusal.unwrap_or_default();
+    assert!(refusal.contains("node list"), "{refusal}");
+    a.client.refresh_members().await.unwrap();
+    assert!(a.store.node_channels(&b_id).unwrap().is_empty());
+
+    // Named again: the parked frame is opened, and B holds its channels.
+    node_list::add(a.client.config(), &a.store, &a_id, &b_id)
+        .unwrap()
+        .expect("signed with B");
+    a.client.apply_held("personal");
+    assert_eq!(a.store.held_len().unwrap(), 0);
+    a.client.refresh_members().await.unwrap();
+    assert!(!a.store.node_channels(&b_id).unwrap().is_empty());
+
+    // A node without the key changes no one's membership.
+    bundle::drop_key().unwrap();
+    let refused = node_list::add(b.client.config(), &b.store, &b_id, &"c".repeat(64));
+    assert!(refused.unwrap_err().contains("operator key"));
+    bundle::write_key(&signing).unwrap();
+}

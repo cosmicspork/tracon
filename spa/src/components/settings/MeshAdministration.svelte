@@ -101,6 +101,14 @@
     })
   }
 
+  function listMember(id: string, name: string) {
+    void act(`list:${id}`, async () => {
+      await admin.listMember(id)
+      await load()
+      return `${name} is on the mesh's node list now. Every node takes its frames once the list reaches it.`
+    })
+  }
+
   function shareWithHub() {
     if (!shareConfirmed || shareChannels.length === 0) return
     void act('share', async () => {
@@ -191,7 +199,17 @@
               <div><dt>Policy bundle</dt><dd class:mismatch={member.compatibility.policy.bundle.state === 'mismatch'}>{comparison(member.compatibility.policy.bundle, 'a policy bundle hash', 'policy rollout needed')}</dd></div>
               <div><dt>Policy receipt</dt><dd class:unknown={member.compatibility.policy.receipt.state === 'unknown_or_legacy'}>{receipt(member.compatibility.policy.receipt, member.self)}</dd></div>
             </dl>
-            {#if !member.self && member.channels.includes('@mesh')}
+            {#if member.listed === false}
+              <p class="unlisted" role="status">
+                The hub lists this node, but the mesh's node list, signed by the operator key, does not: no node takes its frames or grants it a channel.
+                {#if data.capabilities.sign_node_list}
+                  <button class="lnk" onclick={() => listMember(member.id, member.name || member.id)} disabled={busy !== ''}>{busy === `list:${member.id}` ? 'Adding…' : 'Add it to the node list'}</button>
+                {:else}
+                  Add it on a node that holds the operator key.
+                {/if}
+              </p>
+            {/if}
+            {#if !member.self && (member.channels.includes('@mesh') || member.listed === false)}
               {#if removing === member.id}
                 <div class="remove-confirm">
                   <p>Remove <b>{member.name || member.id}</b> from the hub? Shared data can't be retracted.</p>
@@ -285,6 +303,7 @@
   .member-title { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 8px; }
   .member-title span { color: var(--ok); font: 12px var(--mono); }
   .member-title span.offline { color: var(--dim); }
+  .unlisted { color: var(--crit); margin: 6px 0 0; font-size: 12px; }
   dl { margin: 0; display: grid; gap: 3px; }
   dl div { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 8px; align-items: baseline; }
   article > .lnk { justify-self: start; }
