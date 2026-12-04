@@ -1477,6 +1477,14 @@ pub async fn serve(listen: SocketAddr) -> Result<()> {
         cfg.clone(),
     ));
 
+    // Writes other nodes send this one, the owner of a plugin's data, and
+    // the outcomes of those this node sent that nobody waits for.
+    tokio::spawn(crate::plugin_writes::run(
+        state.tools.clone(),
+        state.manager.clone(),
+        cfg.clone(),
+    ));
+
     // Snapshots of the replicated plugins whose data this node owns.
     tokio::spawn(crate::plugin_snapshot::run(
         state.manager.clone(),

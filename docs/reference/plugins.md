@@ -111,7 +111,7 @@ Top level:
 | `egress` | array of strings | `[]` | `host` or `host:port`: a DNS name or IPv4 address, port 1-65535, or `*.domain` (optionally with a port) for every host under a domain of at least two labels, such as `*.atlassian.net:443`. Shown on cards, never enforced. Nodes before 0.56 refuse a wildcard. |
 | `formats` | array of strings | `[]` | Document formats this plugin owns: 1-32 lowercase letters, digits or `_`, each listed once. `markdown` and `source` are the node's own. |
 | `node_methods` | array of strings | `[]` | The node methods the plugin calls back (see [Calling the node back](#calling-the-node-back)): `approval/request`, `approval/status`, `approval/withdraw`, `notify`, `tools/call`, `work/create`, `work/show`, `work/list`, `events/subscribe`, each listed once. Naming any adds `--node-socket` to the start. |
-| `replica` | `"snapshot"` | none | One node of each channel owns the plugin's data, named in Settings › Channels › Plugins; the channel's other nodes hold a read copy and send writes to the owner (see [Replicated data](#replicated-data); sending a write to the owner from another node is still being built, #1303). Every `[[tool]]` then declares its own `replica`. Unset, each node keeps its own data. Refused with any `[[credential]]`: a plugin lent credentials reaches an outside service from its node and is never replicated. Nodes released before it refuse the key as an unknown field. |
+| `replica` | `"snapshot"` | none | One node of each channel owns the plugin's data, named in Settings › Channels › Plugins; the channel's other nodes hold a read copy and send writes to the owner (see [Replicated data](#replicated-data)). Every `[[tool]]` then declares its own `replica`. Unset, each node keeps its own data. Refused with any `[[credential]]`: a plugin lent credentials reaches an outside service from its node and is never replicated. Nodes released before it refuse the key as an unknown field. |
 | `export` | array of strings | none | Required with `replica`, refused without it: the program and arguments that copy the plugin's data for the channel's other nodes, held to the rules of `exec`, and not taking `--data` or `--out`, which the node appends. See [Replicated data](#replicated-data). |
 | `data_schema` | integer | none | Required with `replica`, refused without it: the newest data schema version this build reads, as its `export` prints it. A read copy of a newer schema is not served on a node running this build; the last one it reads is, until the plugin is updated. |
 
@@ -999,7 +999,16 @@ On a node that does not own the data, the plugin is started with `--read-only` a
 `--data` naming its read copy, a directory the node keeps. It must not write there. A
 tool with `replica = "read"` is answered from it, and the node adds a line to the result
 saying how old the copy is and which node owns the data. A tool with `"queue"` or
-`"owner"` is refused there, naming the owner to make the call on. With no copy yet, or
+`"owner"` is sent to the owner, direct and sealed to it, with an operation id, the calling
+session and harness, and the time of the call. The owner applies it as an external
+harness's call under its own policy, cards and `[[plugin]]` entry, logged under
+`peer:<node>`, and its caller context carries `caller.node` and `caller.called_ms`, the
+node and time the call was made, for a plugin that records times. With the owner online,
+the caller waits up to 25 seconds for its result, refusal, or card. Otherwise a `"queue"`
+tool answers `{"state": "queued", "operation_id": …}`, the hub keeps the write for the
+owner, and the operator is notified of what became of it. An `"owner"` tool is refused
+while the owner is away, and nothing is sent. A write sent again is answered as it was,
+and not applied twice. With no copy yet, or
 none whose schema this build's `data_schema` reads, the plugin is not started and a call
 says why. When a newer copy arrives, the next call starts the plugin afresh on it. The
 plugin's page is served by the same read-only instance.

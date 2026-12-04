@@ -150,6 +150,11 @@ pub struct CallerId {
     /// The calling plugin, for kind `plugin`: written into the context only
     /// then, so the other kinds keep the shape the shared vectors sign.
     pub plugin: Option<String>,
+    /// A write another node of the channel sent this node, the owner of the
+    /// plugin's data (#1303): that node, and when the call was made there.
+    /// Written into the context as `caller.node` and `caller.called_ms`
+    /// only then.
+    pub forwarded: Option<(String, i64)>,
 }
 
 /// One call's context before it is issued and signed.
@@ -182,6 +187,10 @@ pub fn build(
     });
     if let Some(plugin) = &draft.caller.plugin {
         caller["plugin"] = json!(plugin);
+    }
+    if let Some((node, called_ms)) = &draft.caller.forwarded {
+        caller["node"] = json!(node);
+        caller["called_ms"] = json!(called_ms);
     }
     let mut context = json!({
         "v": VERSION,
@@ -262,6 +271,7 @@ mod tests {
             session: Some("s1".into()),
             harness: Some("claude".into()),
             plugin: None,
+            forwarded: None,
         };
         let credentials = BTreeMap::from([(
             "sql-read".to_string(),
@@ -325,6 +335,7 @@ mod tests {
             session: None,
             harness: None,
             plugin: Some("hoja".into()),
+            forwarded: None,
         };
         let ctx = build(
             &Draft {
@@ -350,6 +361,7 @@ mod tests {
             session: None,
             harness: None,
             plugin: None,
+            forwarded: None,
         };
         let credentials = BTreeMap::new();
         let args = json!({"key": "WRK-1"});

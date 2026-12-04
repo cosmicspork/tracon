@@ -483,9 +483,111 @@ async fn a_replicated_plugin_off_its_owner_answers_reads_from_the_copy() {
     );
     assert!(!rig.data("shared", "replica").join("read_only").exists());
 
+    // A write goes to the owner, which this node, in no mesh, cannot reach.
     let write = rig.call("shared__log", json!({ "sql": "x" })).await;
-    assert!(text(&write).contains("which node"), "{write}");
-    assert!(text(&write).contains("make the call there"), "{write}");
+    assert!(text(&write).contains("not connected to it"), "{write}");
+    rig.manager.plugins().shutdown().await;
+}
+
+/// The owner applies a write another node of the channel sent it, as an
+/// external harness's call under its own policy, carrying who called it
+/// there and when; a write sent again is answered as it was, and a read
+/// tool or a node not holding the channel is refused (#1303).
+#[tokio::test]
+async fn the_owner_applies_a_write_another_node_sent_it_once() {
+    use proto::frame::Payload;
+    use tracon::plugin_writes::apply;
+    let rig = rig(
+        "owned",
+        vec![allow("shared", &["query", "log"])],
+        Policy::shipped(),
+    );
+    support::plugin::install(&rig.store, &rig.state, SHARED);
+    rig.store
+        .setting_record_put(
+            &proto::setting_record::SettingRecord {
+                channel: "owned".into(),
+                key: tracon::plugin_owner::key("shared"),
+                issued_ms: 1,
+                value: Some(format!(r#"{{"node":"{}"}}"#, rig.node)),
+                sig_hex: String::new(),
+            },
+            "",
+            1,
+        )
+        .unwrap();
+    let data = rig.data("shared", "owned");
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(data.join("tools"), "query\nlog\n").unwrap();
+    let laptop = "c".repeat(64);
+    let write = |op: &str, tool: &str| Payload::PluginWrite {
+        op_id: op.into(),
+        plugin: "shared".into(),
+        tool: tool.into(),
+        arguments: json!({ "sql": "INSERT" }),
+        session: Some("s-laptop".into()),
+        harness: Some("claude".into()),
+        called_ms: 1_700_000_000_000,
+        queued: true,
+    };
+
+    let outsider = apply(
+        &rig.tools,
+        &rig.store,
+        &rig.node,
+        &laptop,
+        "owned",
+        &write("op-0", "log"),
+    )
+    .await;
+    assert_eq!(outsider.state, "refused");
+    assert!(outsider.reason.unwrap().contains("does not hold channel"));
+
+    rig.store.node_channel_add(&laptop, "owned").unwrap();
+    let done = apply(
+        &rig.tools,
+        &rig.store,
+        &rig.node,
+        &laptop,
+        "owned",
+        &write("op-1", "log"),
+    )
+    .await;
+    assert_eq!(done.state, "done", "{done:?}");
+    let seen = echo(done.result.as_ref().unwrap());
+    assert_eq!(seen["tool"], "log");
+    assert_eq!(seen["meta"]["caller"]["node"], laptop.as_str());
+    assert_eq!(seen["meta"]["caller"]["called_ms"], 1_700_000_000_000i64);
+    assert_eq!(seen["meta"]["caller"]["session"], "s-laptop");
+    assert_eq!(seen["meta"]["caller"]["harness"], "claude");
+    let calls = rig.lines("shared", "owned", "calls.jsonl");
+
+    let again = apply(
+        &rig.tools,
+        &rig.store,
+        &rig.node,
+        &laptop,
+        "owned",
+        &write("op-1", "log"),
+    )
+    .await;
+    assert_eq!(again, done, "answered as it was");
+    assert_eq!(
+        rig.lines("shared", "owned", "calls.jsonl"),
+        calls,
+        "and not run again"
+    );
+
+    let read = apply(
+        &rig.tools,
+        &rig.store,
+        &rig.node,
+        &laptop,
+        "owned",
+        &write("op-2", "query"),
+    )
+    .await;
+    assert_eq!(read.state, "refused");
     rig.manager.plugins().shutdown().await;
 }
 

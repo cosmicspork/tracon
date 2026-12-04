@@ -1539,6 +1539,24 @@ impl MeshClient {
                 }
             }
 
+            Payload::PluginWrite { plugin, .. } if env.is_direct() => {
+                match crate::plugin_writes::write_arrived(sender, &env.channel, payload.clone()) {
+                    Ok(()) => return Opened::Applied,
+                    Err(error) => {
+                        tracing::warn!(from = %sender, channel = %env.channel, %plugin, %error, "plugin write not taken");
+                        return Opened::Ignored;
+                    }
+                }
+            }
+            Payload::PluginWriteOutcome { .. } if env.is_direct() => {
+                match crate::plugin_writes::outcome_arrived(&self.store, sender, &payload) {
+                    Ok(()) => return Opened::Applied,
+                    Err(error) => {
+                        tracing::warn!(from = %sender, %error, "plugin write outcome dropped");
+                        return Opened::Ignored;
+                    }
+                }
+            }
             Payload::PluginSnapshot { plugin, .. } if !env.is_direct() => {
                 match crate::plugin_snapshot::receive(
                     &Config::state_dir(),

@@ -2289,6 +2289,52 @@ async fn the_owners_snapshot_becomes_the_other_nodes_read_copy() {
     );
 }
 
+/// A queueable write made off the owner while it is away is answered
+/// `queued` with an operation id, and goes to the owner in a frame sealed
+/// to it; a write that needs the owner is refused and nothing is sent
+/// (#1303).
+#[tokio::test]
+async fn a_write_off_the_owner_waits_for_it_or_is_refused() {
+    use tracon::plugin_writes::{forward, op_of, Write};
+    state::isolate();
+    let (a, b) = pair().await;
+    a.client.refresh_members().await.unwrap();
+    let owner = b.id.node_id();
+    assert!(!a.client.peer_reachable(&owner), "B has not been heard from");
+    let args = json!({ "hours": 3 });
+    let write = |queueable| Write {
+        plugin: "hours",
+        tool: "log",
+        channel: "personal",
+        arguments: &args,
+        session: Some("s1".into()),
+        harness: Some("claude".into()),
+        owner: &owner,
+        owner_name: "home",
+        queueable,
+    };
+    let refused = forward(&a.client, &a.store, write(false))
+        .await
+        .unwrap_err();
+    assert!(refused.contains("needs node home"), "{refused}");
+    assert!(refused.contains("it is away"), "{refused}");
+
+    let queued = forward(&a.client, &a.store, write(true)).await.unwrap();
+    let said: serde_json::Value =
+        serde_json::from_str(queued["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(said["state"], "queued");
+    let op = op_of(&a.store, said["operation_id"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        (op.state.as_str(), op.queued, op.owner.as_str()),
+        ("sent", true, owner.as_str())
+    );
+    assert_eq!(
+        a.client.drain_once().await.unwrap(),
+        1,
+        "one frame, to the owner"
+    );
+}
+
 /// Manifest items were each node's own, so nodes may disagree. One a
 /// node without the key held that no record says is sent to the holder
 /// and signed when nothing disagrees; one the channel's first record

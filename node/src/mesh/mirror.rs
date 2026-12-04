@@ -260,6 +260,8 @@ impl Mirror {
             Payload::PolicyPinOffer { .. } => Applied::Unhandled("policy_pin_offer"),
             Payload::CredentialRecords { .. } => Applied::Unhandled("credential_records"),
             Payload::PluginSnapshot { .. } => Applied::Unhandled("plugin_snapshot"),
+            Payload::PluginWrite { .. } => Applied::Unhandled("plugin_write"),
+            Payload::PluginWriteOutcome { .. } => Applied::Unhandled("plugin_write_outcome"),
             Payload::CredentialRevoke { .. } => Applied::Unhandled("credential_revoke"),
             Payload::CredentialRequest { .. } => Applied::Unhandled("credential_request"),
             Payload::CredentialRevokeReceipt { .. } => {

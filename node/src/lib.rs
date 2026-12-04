@@ -46,6 +46,7 @@ pub mod plugin;
 pub mod plugin_owner;
 pub mod plugin_records;
 pub mod plugin_snapshot;
+pub mod plugin_writes;
 pub mod policy;
 pub mod preparation;
 pub mod process;
