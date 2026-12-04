@@ -2454,6 +2454,93 @@ async fn a_nodes_own_repository_entry_is_proposed_to_the_key_and_settled_by_the_
     assert_eq!(entry.checks, Some(vec!["beta's".to_string()]));
 }
 
+/// A channel a node does not hold is still shown there (#1297): its owner
+/// copies the session rows and cards onto `@mesh` for the members that do
+/// not hold it, which mirror them under the channel without its key, and
+/// read nothing else of it. A channel every member holds gets no copy.
+#[tokio::test]
+async fn a_channel_a_node_does_not_hold_is_shown_there_without_its_key() {
+    state::isolate();
+    let a_id = Identity::from_seed(&[1u8; 32]);
+    let b_id = Identity::from_seed(&[2u8; 32]);
+    let hub = support::mesh::start_hub(&[
+        (&a_id, &[MESH_CHANNEL, "personal", "work"][..]),
+        (&b_id, &[MESH_CHANNEL, "personal"][..]),
+    ])
+    .await;
+    let mesh_ring = Keyring::genesis(&a_id.x25519_public(), &DataKey::generate());
+    let personal_ring = Keyring::genesis(&a_id.x25519_public(), &DataKey::generate());
+    let work_ring = Keyring::genesis(&a_id.x25519_public(), &DataKey::generate());
+    let b_mesh = mesh_ring.wrap_for(&a_id, &b_id.x25519_public()).unwrap();
+    let b_personal = personal_ring
+        .wrap_for(&a_id, &b_id.x25519_public())
+        .unwrap();
+    let a = node(
+        1,
+        "alpha",
+        &hub,
+        &[
+            (MESH_CHANNEL, mesh_ring),
+            ("personal", personal_ring),
+            ("work", work_ring),
+        ],
+    );
+    let b = node(
+        2,
+        "beta",
+        &hub,
+        &[(MESH_CHANNEL, b_mesh), ("personal", b_personal)],
+    );
+    a.client.refresh_members().await.unwrap();
+    b.client.refresh_members().await.unwrap();
+
+    // A session on `work`: on the channel, and a copy on `@mesh` for B.
+    let row = support::rows::session_row("w1", &a.id.node_id(), "work");
+    a.store.insert_session(&row).unwrap();
+    a.client.on_frame(&Frame::Session(Box::new(row)));
+    assert_eq!(a.client.snapshot().queued, 2);
+    // One on `personal`, which B holds: no copy.
+    let row = support::rows::session_row("p1", &a.id.node_id(), "personal");
+    a.store.insert_session(&row).unwrap();
+    a.client.on_frame(&Frame::Session(Box::new(row)));
+    assert_eq!(a.client.snapshot().queued, 3);
+    a.client.drain_once().await.unwrap();
+
+    b.client.pull_once().await.unwrap();
+    let shown = b
+        .store
+        .get_session("w1")
+        .unwrap()
+        .expect("B shows work's session");
+    assert_eq!(shown.channel, "work");
+    assert_eq!(shown.node_id, a.id.node_id());
+    assert!(b.store.get_session("p1").unwrap().is_some());
+    // B holds no key, record or credential of `work`.
+    assert!(b.store.channel_get("work").unwrap().is_none());
+    assert!(b.store.setting_records_in("work").unwrap().is_empty());
+    assert!(b.store.repo_records().unwrap().is_empty());
+
+    // A copy for a channel the receiver holds is ignored there.
+    let forged = Payload::Shown {
+        channel: "personal".into(),
+        payload: Box::new(Payload::Session(json!(support::rows::session_row(
+            "p2",
+            &a.id.node_id(),
+            "personal"
+        )))),
+    };
+    a.client.enqueue(MESH_CHANNEL, None, &forged).unwrap();
+    // And one that carries what is never shown is dropped.
+    let secret = Payload::Shown {
+        channel: "work".into(),
+        payload: Box::new(Payload::SettingRecords { records: vec![] }),
+    };
+    a.client.enqueue(MESH_CHANNEL, None, &secret).unwrap();
+    a.client.drain_once().await.unwrap();
+    b.client.pull_once().await.unwrap();
+    assert!(b.store.get_session("p2").unwrap().is_none());
+}
+
 /// Who is in the mesh is its node list, signed by the operator key: the
 /// node that holds the key signs the members it holds, every member keeps
 /// the list, and a node takes no frame from a member the list leaves out
