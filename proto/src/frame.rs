@@ -467,6 +467,31 @@ pub enum Payload {
     SettingProposals {
         proposals: Vec<crate::setting_record::SettingProposal>,
     },
+    /// On `@mesh`: what the sender said on `channel` of what waits on the
+    /// operator (a session row, its queue, its questions, a review's
+    /// metadata, a listing), copied for the nodes that do not hold the
+    /// channel and so cannot read it there. Never a transcript, record,
+    /// credential, document or memory. An older receiver cannot read this
+    /// kind and drops it.
+    Shown {
+        channel: String,
+        payload: Box<Payload>,
+    },
+}
+
+impl Payload {
+    /// Whether a node that does not hold a channel is shown this payload of
+    /// it (see [`Payload::Shown`]).
+    pub fn is_shown(&self) -> bool {
+        matches!(
+            self,
+            Payload::Session(_)
+                | Payload::Queue { .. }
+                | Payload::Questions { .. }
+                | Payload::Review { .. }
+                | Payload::Snapshot { .. }
+        )
+    }
 }
 
 /// A node's aggregate state for one channel, for an opted-in hub replica.

@@ -1085,7 +1085,42 @@ impl MeshClient {
         let env =
             Envelope::seal_channel(&self.identity, channel, recipient, &ring, payload, now_ms())
                 .map_err(|e| HubError::Local(e.to_string()))?;
-        self.push_envelope(&env)
+        self.push_envelope(&env)?;
+        if recipient.is_none() {
+            self.show_to_non_holders(channel, payload);
+        }
+        Ok(())
+    }
+
+    /// What waits on the operator in `channel`, copied onto `@mesh` for the
+    /// members that do not hold the channel (#1297): they show its cards
+    /// without its key. Nothing when every member holds it.
+    fn show_to_non_holders(&self, channel: &str, payload: &Payload) {
+        if channel.starts_with('@') || !payload.is_shown() {
+            return;
+        }
+        let holders = self.store.nodes_in_channel(channel).unwrap_or_default();
+        let me = self.node_id();
+        let others = self
+            .store
+            .nodes_in_channel(MESH_CHANNEL)
+            .unwrap_or_default()
+            .into_iter()
+            .any(|node| node != me && !holders.contains(&node));
+        if !others {
+            return;
+        }
+        let shown = Payload::Shown {
+            channel: channel.to_string(),
+            payload: Box::new(payload.clone()),
+        };
+        let sealed = self.keyring(MESH_CHANNEL).and_then(|ring| {
+            Envelope::seal_channel(&self.identity, MESH_CHANNEL, None, &ring, &shown, now_ms())
+                .map_err(|e| HubError::Local(e.to_string()))
+        });
+        if let Err(error) = sealed.and_then(|env| self.push_envelope(&env)) {
+            tracing::debug!(%channel, %error, "not shown to the nodes that do not hold the channel");
+        }
     }
 
     /// Seal a payload to one peer and queue it. The peer's X25519 key must be
@@ -1391,6 +1426,25 @@ impl MeshClient {
                     .unwrap()
                     .insert(sender.to_string(), x.to_string());
             }
+        }
+        // A channel this node does not hold, shown on `@mesh`: its cards and
+        // session rows land in the mirror as if read on the channel. A node
+        // that holds the channel reads them there and ignores the copy.
+        if let Payload::Shown { channel, .. } = &payload {
+            if env.is_direct() || env.channel != MESH_CHANNEL || channel.starts_with('@') {
+                return Opened::Ignored;
+            }
+            if self.store.channel_get(channel).ok().flatten().is_some() {
+                return Opened::Ignored;
+            }
+            let Payload::Shown { channel, payload } = payload else {
+                unreachable!()
+            };
+            if !payload.is_shown() {
+                tracing::warn!(%sender, %channel, "a shown frame carried what is not shown; dropped");
+                return Opened::Ignored;
+            }
+            return self.apply_mirrored(sender, &channel, *payload);
         }
         // Key and policy handoffs are direct-sealed and change what this node
         // can read and decide; they never go through the mirror.
@@ -2025,6 +2079,12 @@ impl MeshClient {
             }
             _ => {}
         }
+        self.apply_mirrored(sender, &env.channel, payload)
+    }
+
+    /// What a channel's card, session or listing frame does here: lands in
+    /// the mirror under `channel`.
+    fn apply_mirrored(&self, sender: &str, channel: &str, payload: Payload) -> Opened {
         // The reviews a listing names, read before the payload is consumed:
         // those it leaves out are asked of their owner once it is applied.
         let listed = match &payload {
@@ -2043,7 +2103,7 @@ impl MeshClient {
             } => outcome["id"].as_str().map(str::to_string),
             _ => None,
         };
-        match self.mirror.apply(sender, &env.channel, payload) {
+        match self.mirror.apply(sender, channel, payload) {
             Applied::Stored => {
                 if let Some(id) = closed {
                     if self.watches.release_held(&id) {
@@ -2052,7 +2112,7 @@ impl MeshClient {
                     }
                 }
                 if let Some(listed) = listed {
-                    self.reread_unlisted_reviews(sender, &env.channel, &listed);
+                    self.reread_unlisted_reviews(sender, channel, &listed);
                 }
                 Opened::Applied
             }

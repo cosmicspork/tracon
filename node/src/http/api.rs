@@ -4195,8 +4195,7 @@ fn requested_review(
             "the review's owner does not match this node",
         ));
     }
-    let members = s.store().nodes_in_channel(&request.channel)?;
-    if !members.iter().any(|id| id == sender) || !members.iter().any(|id| id == &s.node_id) {
+    if !shown_to(s, sender, &request.channel) {
         return Err(ApiError::new(
             StatusCode::FORBIDDEN,
             "sender and receiver must belong to the review's channel",
@@ -4362,7 +4361,17 @@ pub async fn push_watched_reviews(s: &AppState, ids: &[String]) {
                 review_id: r.id.clone(),
                 detail: push,
             };
-            match mesh.enqueue_direct(&r.channel, &node, &payload) {
+            // A watcher that does not hold the channel reads it on `@mesh`.
+            let on = if s
+                .store()
+                .nodes_in_channel(&r.channel)
+                .is_ok_and(|members| members.contains(&node))
+            {
+                r.channel.as_str()
+            } else {
+                proto::frame::MESH_CHANNEL
+            };
+            match mesh.enqueue_direct(on, &node, &payload) {
                 Ok(_) => mesh.watches().sent(id, &node, &r.head_sha, digest),
                 Err(error) => {
                     tracing::warn!(review = %id, to = %node, %error, "watched review's detail not queued")
@@ -9144,10 +9153,20 @@ fn forwarded_scope(s: &AppState, sender: &str, command: &proto::frame::Command) 
         | C::Kill { session_id }
         | C::Pause { session_id, .. }
         | C::Resume { session_id, .. } => forwarded_session(s, sender, session_id),
-        C::Answer { permission_id, .. } => {
+        C::Answer {
+            permission_id,
+            option_id,
+            arguments,
+            ..
+        } => {
             if let Some(approval) = s.store().get_approval(permission_id)? {
                 owned_here(s, &approval.node_id, "approval")?;
-                return sender_in_channel(s, sender, &approval.channel, "approval");
+                // An answer that is an admin action still needs the card's
+                // channel; any other is shown, and answered, mesh-wide.
+                if admin_answer(s, permission_id, option_id, arguments.as_ref())?.is_some() {
+                    return sender_in_channel(s, sender, &approval.channel, "approval");
+                }
+                return sender_shown(s, sender, &approval.channel, "approval");
             }
             let permission = s
                 .store()
@@ -9157,7 +9176,7 @@ fn forwarded_scope(s: &AppState, sender: &str, command: &proto::frame::Command) 
             let session_id = permission
                 .session_id
                 .ok_or(ApiError(StatusCode::NOT_FOUND, "no such permission".into()))?;
-            forwarded_session(s, sender, &session_id)
+            answered_session(s, sender, &session_id)
         }
         C::AnswerQuestion { question_id, .. } => {
             let question = s.store().operator_question(question_id)?.ok_or(ApiError(
@@ -9165,7 +9184,7 @@ fn forwarded_scope(s: &AppState, sender: &str, command: &proto::frame::Command) 
                 "no such operator question".into(),
             ))?;
             owned_here(s, &question.node_id, "question")?;
-            sender_in_channel(s, sender, &question.channel, "question")?;
+            sender_shown(s, sender, &question.channel, "question")?;
             // A question with no session is answered where it was asked, as
             // a session-less permission is; one on a session is the session's
             // owner's to release.
@@ -9173,7 +9192,7 @@ fn forwarded_scope(s: &AppState, sender: &str, command: &proto::frame::Command) 
                 StatusCode::NOT_FOUND,
                 "no such operator question".into(),
             ))?;
-            forwarded_session(s, sender, &session_id)
+            answered_session(s, sender, &session_id)
         }
         // A sign-in takes over only the channels it is made for: it replaces
         // a sign-in here serving those alone, and takes those from one that
@@ -9253,7 +9272,7 @@ fn forwarded_scope(s: &AppState, sender: &str, command: &proto::frame::Command) 
                 .get_review(review_id)?
                 .ok_or(ApiError(StatusCode::NOT_FOUND, "no such review".into()))?;
             owned_here(s, &review.node_id, "review")?;
-            sender_in_channel(s, sender, &review.channel, "review")
+            sender_shown(s, sender, &review.channel, "review")
         }
         // A thread is changed where its review is owned, for a member of the
         // review's channel; one mirrored here is its owner's to change.
@@ -9263,10 +9282,11 @@ fn forwarded_scope(s: &AppState, sender: &str, command: &proto::frame::Command) 
                 .get_review(review_id)?
                 .ok_or(ApiError(StatusCode::NOT_FOUND, "no such review".into()))?;
             owned_here(s, &review.node_id, "review")?;
-            sender_in_channel(s, sender, &review.channel, "review")
+            sender_shown(s, sender, &review.channel, "review")
         }
-        // What this node lists on a channel goes to its members only.
-        C::ListingRead { channel } => sender_in_channel(s, sender, channel, "listing"),
+        // What this node lists on a channel goes to the nodes it is shown
+        // on: its members, and the mesh's members that do not hold it.
+        C::ListingRead { channel } => sender_shown(s, sender, channel, "listing"),
         _ => Ok(()),
     }
 }
@@ -9328,6 +9348,48 @@ fn sender_in_channel(s: &AppState, sender: &str, channel: &str, what: &str) -> A
             format!("sender is not a member of this {what}'s channel"),
         ))
     }
+}
+
+/// A session's card answered from a peer: the session is this node's, and
+/// the sender is shown its channel.
+fn answered_session(s: &AppState, sender: &str, session_id: &str) -> ApiResult<()> {
+    let row = s
+        .store()
+        .get_session(session_id)?
+        .ok_or(ApiError(StatusCode::NOT_FOUND, "no such session".into()))?;
+    owned_here(s, &row.node_id, "session")?;
+    sender_shown(s, sender, &row.channel, "session")
+}
+
+fn sender_shown(s: &AppState, sender: &str, channel: &str, what: &str) -> ApiResult<()> {
+    if shown_to(s, sender, channel) {
+        Ok(())
+    } else {
+        Err(ApiError(
+            StatusCode::FORBIDDEN,
+            format!("sender is not a member of this {what}'s channel or of the mesh"),
+        ))
+    }
+}
+
+/// Whether `channel`'s cards are shown on `sender` (#1297): this node is a
+/// member of the channel, and the sender is too or is a member of the mesh
+/// (which, where the operator key signs a node list, that list names). Such
+/// a sender may answer the channel's cards, decide its reviews and read
+/// them, diffs included; it starts, prompts and stops nothing there.
+fn shown_to(s: &AppState, sender: &str, channel: &str) -> bool {
+    if shares(s, sender, channel) {
+        return true;
+    }
+    let held_here = s
+        .store()
+        .nodes_in_channel(channel)
+        .is_ok_and(|members| members.contains(&s.node_id));
+    let in_mesh = s
+        .store()
+        .nodes_in_channel(proto::frame::MESH_CHANNEL)
+        .is_ok_and(|members| members.iter().any(|m| m == sender));
+    held_here && in_mesh && crate::node_list::admits(s.store(), sender)
 }
 
 /// Whether `sender` and this node are both members of `channel`.
@@ -9725,8 +9787,7 @@ impl crate::mesh::forward::CommandExecutor for AppState {
                         .store()
                         .get_review(&review_id)?
                         .ok_or(ApiError(StatusCode::NOT_FOUND, "no such review".into()))?;
-                    let members = self.store().nodes_in_channel(&review.channel)?;
-                    if !members.contains(&sender.to_string()) || !members.contains(&self.node_id) {
+                    if !shown_to(self, sender, &review.channel) {
                         Err(ApiError::new(
                             StatusCode::FORBIDDEN,
                             "sender is not a member of this review channel",
