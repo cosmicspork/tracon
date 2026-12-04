@@ -873,7 +873,9 @@ nodes share it:
   never receives it; each node applies the newest record it holds, by when it was signed,
   never by when it arrived. A change is made on a node that holds the key (see
   [More nodes](../guides/mesh.md)). Outside a mesh, or before the key is pinned, these
-  are kept by the node like any other of its settings.
+  are kept by the node like any other of its settings. Credentials are the exception:
+  their records are sealed to the channel's nodes and written by the node each sign-in
+  came from, so a refresh never waits on the operator key.
 - **Mesh**: signed by the operator key and the same on every node.
 
 The tables of `node.toml`, each node scope:
@@ -903,7 +905,7 @@ Kept elsewhere, at channel or mesh scope:
 | the launch manifest: each skill, instruction and agent | channel (`manifest/<kind>/<name>`) | Settings → Channels, a session's setup notes |
 | authority grants and saved fetch allows for the whole channel | channel (`grant/<id>`) | Settings → Permissions & policies. A grant for one session is its node's |
 | a repository's setup, named by a forge identity | channel (`repo_record`) | Settings → Repositories, `tracon repo set` |
-| credentials and provider sign-ins | node, for now | each node holds its own, and hands them to the channel's other nodes with the channel key |
+| credentials and provider sign-ins | channel (`CredentialRecords`) | a sign-in, `tracon credential import` and `share`, Settings. Written by the node the sign-in came from, not the operator key; kept only by the nodes it lists in `nodes`, and one that lists none is its node's alone |
 | policy: the signed rules | mesh | `tracon policy`, Settings → Permissions & policies |
 | the node list | mesh | `tracon mesh invite`, `admit` and `remove`; the hub's member list |
 

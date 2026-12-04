@@ -258,7 +258,7 @@ impl Mirror {
             Payload::OperatorKeyReceipt { .. } => Applied::Unhandled("operator_key_receipt"),
             Payload::OperatorKeyRotation { .. } => Applied::Unhandled("operator_key_rotation"),
             Payload::PolicyPinOffer { .. } => Applied::Unhandled("policy_pin_offer"),
-            Payload::CredentialHandoff { .. } => Applied::Unhandled("credential_handoff"),
+            Payload::CredentialRecords { .. } => Applied::Unhandled("credential_records"),
             Payload::CredentialRevoke { .. } => Applied::Unhandled("credential_revoke"),
             Payload::CredentialRequest { .. } => Applied::Unhandled("credential_request"),
             Payload::CredentialRevokeReceipt { .. } => {

@@ -766,14 +766,16 @@ later sign-in. Each renews and is disconnected on its own. A node too old to kno
 this stores a shared `<credential>@<channel>` copy and never uses it.
 
 One sign-in serves the mesh. Signing in shares the credential, by default, with every
-member bound to one of its channels, as a direct-sealed handoff. The credential carries
-the sign-in it came from (a UUIDv7) and how many refreshes it has been through, and a
-holder only ever replaces its copy with a newer one, so a delayed or replayed handoff
-cannot undo a refresh. Because a refresh revokes every other holder's tokens, each
+member bound to one of its channels: it is a record on each of those channels
+(`CredentialRecords`), sealed to the nodes that hold the channel and sent again beside
+each snapshot, so a node that joins or was away learns it, and a node that does not
+hold the channel never receives it. The credential carries the sign-in it came from
+(a UUIDv7) and how many refreshes it has been through, and a holder only ever replaces
+its copy with a newer one, so a delayed or replayed record cannot undo a refresh. Because a refresh revokes every other holder's tokens, each
 version is renewed once: any holder may try, but only after the hub grants it the
 claim on that version (`POST /v0/claims`, keyed by a hash of the sign-in so the hub
 learns nothing about it). The winner tells the hub it renewed that version
-(`POST /v0/claims/{key}/renewed`) and hands the renewed copy to the rest. The hub keeps
+(`POST /v0/claims/{key}/renewed`) and puts the renewed copy on the channels. The hub keeps
 claims and renewals in its data directory for 30 days, so neither a restart nor a
 holder away for days lets a stale copy win a claim: a claim on a renewed version is
 answered `409` stale, naming the node that renewed it.
@@ -976,13 +978,16 @@ Broker invariants:
 
 - **No accessor returns a secret a response could carry.** The ways out are
   environment for a node-spawned subprocess, header injection inside the gateway
-  module, and sealed handoff to another member. Listings carry names, kinds,
+  module, and a record sealed to a channel's nodes. Listings carry names, kinds,
   bindings, and env key names only.
 - **A credential binds to channels and to nodes.** Empty `channels` means no channel
   — unbound is unusable, not universal. Empty `nodes` means the node holding the
   file; a list pins further, so a copied store brokers nothing elsewhere.
-- **The receiver's pin is the rule.** A handed-off credential not pinned to the
-  receiver is dropped; the sender's bindings are a claim.
+- **A record is kept only where it belongs, from whose it is.** A receiver keeps a
+  credential's record only when it came on a channel the credential is bound to, it
+  lists the receiver in `nodes`, and the sender may write it: the sign-in's origin,
+  or a holder renewing the sign-in the receiver holds from that origin. Being named
+  in the sender's own list is not enough on its own.
 - **Widening a pin is explicit.** The CLI refuses to share a credential whose
   `nodes` does not already list the target. The authenticated interface may widen
   the pin — that is the operator deciding — and an empty pin gains the sharing node
@@ -992,17 +997,17 @@ Broker invariants:
 - **A credential's sign-in has one origin.** The node that mints its `grant_id`
   (a sign-in, a share of a credential that named none, or the first renewal of one
   from before sign-ins were named) is recorded as `grant_origin`, which every
-  handoff carries, so a renewal handed back by another holder is still the
+  record carries, so a renewal put back by another holder is still the
   origin's. A credential imported here that names no origin is this node's,
   whatever `nodes` lists first; an origin the file names is kept. A copy from
   before origins were recorded reads its first node in `nodes` as its origin,
   the node that signed in or shared it, for `rm` as for `share`.
-- **Admitting a node hands it what a share would.** The credentials pinned to it
-  go along, less any copy of another node's sign-in, and each that named no
-  sign-in is given one first, minted and sealed here. The CLI's `mesh admit` and
-  `mesh invite`, with a node running, leave a credential that needs one minted
-  for `tracon credential share`, since the running node would write its own
-  store back over the sign-in.
+- **A node admitted learns what lists it from the channels.** Admission carries
+  channel keys and the policy, and no credential: each credential bound to a
+  channel the new node holds and listing it reaches it as that channel's record,
+  beside the next snapshot. A credential that named no sign-in is given one first,
+  minted and sealed where it is sent from; a copy of another node's sign-in that
+  names none is left for its origin.
 - **Importing over a shared credential keeps its holders.** When an import
   replaces a credential this node originated and shared, the nodes listed for
   the old one stay listed and the import is given a sign-in of its own, later
@@ -2032,7 +2037,7 @@ The wire contract is `spec/README.md`, pinned by `proto/` with test vectors. A f
 is sealed then signed; every receiver verifies before opening, so a tampered frame
 drops without the decrypt path running. The channel and epoch (or sender and
 recipient) are bound into the AEAD associated data, so a re-labeled frame fails to
-open. Direct sealing is how enrollment handoffs, credential handoffs, policy
+open. Direct sealing is how enrollment handoffs, credential revokes, policy
 bundles, and commands travel. Replay is closed twice (the hub remembers request
 signatures, nodes remember frame ids); rekeying is a new epoch handed to the
 still-trusted members, with old epochs kept so retained frames open.
