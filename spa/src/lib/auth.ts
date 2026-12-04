@@ -29,3 +29,12 @@ export function insecureContext(protocol: string, hostname: string): boolean {
   if (protocol === 'https:') return false
   return !['localhost', '127.0.0.1', '[::1]', '::1'].includes(hostname)
 }
+
+/** Where to carry on after signing in here at the mesh's home on the way to
+    another node: the `next` the home's mesh sign-in left, and only that
+    path, so a crafted link cannot send a signed-in browser anywhere else. */
+export function meshSignInNext(search: string): string | null {
+  const next = new URLSearchParams(search).get('next')
+  if (!next) return null
+  return /^\/auth\/mesh\/sign-in\?target=[0-9a-f]{64}$/.test(next) ? next : null
+}

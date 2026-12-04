@@ -1427,6 +1427,7 @@ impl MeshClient {
         // Learn a peer's sealing key from its hello, so direct frames to it
         // need no member-list round trip.
         if let Payload::Hello { node, .. } = &payload {
+            crate::http::mesh_auth::note_hello(&self.store, sender, node, env.sent_ms);
             if let Some(x) = node["x25519_pub"].as_str() {
                 self.peers
                     .lock()
@@ -2520,6 +2521,18 @@ impl MeshClient {
         };
         let ring = self.keyring(MESH_CHANNEL)?;
         let mut node = row.to_json();
+        // Where its interface is, and whether it is the mesh's home: where a
+        // browser with no session on a peer is sent to sign in (#1298).
+        if let Some(origin) = self.cfg.public_origin() {
+            node["public_origin"] = serde_json::Value::String(origin);
+        }
+        if self.cfg.mesh.home {
+            node["home"] = serde_json::Value::Bool(true);
+            // Its live sessions, so one that ends here ends on every node
+            // within a heartbeat: a change makes the hello due.
+            node["home_sessions"] =
+                serde_json::json!(crate::http::mesh_auth::live_home_sessions(&self.store, now));
+        }
         // A DigitalOcean template builder says which it holds for peers.
         if let Some(adverts) =
             crate::provider::digitalocean::runtime::global().and_then(|rt| rt.advertised())

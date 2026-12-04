@@ -340,6 +340,25 @@ app with its host changed (`http://localhost:7420/#approve=<id>`), or approve
 it with the code the app shows:
 `curl -s -X POST -H 'content-type: application/json' -d '{"user_code":"BCDF-GHJK"}' http://127.0.0.1:7420/api/auth/device/approvals/<id>/approve`.
 
+**Home is unreachable** (a mesh with a home: #1298). A cookie a node already gave
+keeps working, on that node, until it expires or home's next hello says its home
+session ended. A new sign-in or an admin confirmation that needs home is refused,
+saying home is unreachable (`step_up_unavailable` with `home_unreachable`). Each
+node's own machine is still the recovery root: at the node, through the
+port-forward above, nothing is asked. A node that kept passkeys of its own from
+before home confirms with them as before. To stop relying on home for a while,
+add a passkey on that node from its own sign-in (`tracon auth issue --public-url`).
+
+**A session home signed in elsewhere must go now.** Sign it out at home, or
+rotate home's token: home's next hello names only its live sessions, and every
+node ends the sessions home vouched for from one that ended (`tracon auth
+sessions` on a node shows them as `home:<id>`). To end one on a single node at
+once, rotate that node's token.
+
+**Moving home.** Passkeys belong to home's origin, so a new home needs them added
+again: pair at the new home and add one there. The old home's passkeys, and any a
+node kept of its own, keep working on their own node until you remove them.
+
 ## A node.toml that keeps the node from starting
 
 `node.toml` can be edited from elsewhere now (Settings on another device, the CLI),

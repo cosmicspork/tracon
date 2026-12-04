@@ -179,7 +179,11 @@ offers a passkey straight away ("Add a passkey for this device?"), which this
 browser may add without already having one for fifteen minutes, and only while
 the node has none → the system passkey sheet → "Passkey added". "Not now" leaves
 Settings → Access → Passkeys to do it later, within the same window. Everyday use
-asks for nothing more: the cookie is the sign-in.
+asks for nothing more: the cookie is the sign-in. In a mesh, the phone is paired and
+the passkey added at the mesh's home, once. Any other node's login screen offers
+"Sign in at home", and home sends the browser back with its word for that node,
+signed by the operator key. Settings → Passkeys says which kind each passkey is:
+at home "every node", elsewhere "this node only".
 
 **Confirm an admin action.** Save (a token, a credential, a grant, a provider key, a
 mesh admission, a passkey, any change to the node's configuration) → the node
@@ -194,7 +198,13 @@ browser reported and offers Try again on the same challenge; Cancel abandons the
 save and nothing changes. At the node itself, and in the desktop app on the node's
 machine, nothing is refused this way and the sheet never appears. A window that
 cannot make passkeys confirms in another browser instead (below); one that can is
-offered "Use another device" beside Confirm.
+offered "Use another device" beside Confirm. On a node whose mesh has a home, the
+sheet also offers "Confirm at home", and only that when the node has no passkey of
+its own. It opens home in a window of its own, which shows what the node says it
+is asking. The passkey there confirms that one request on that one node, and
+home's window hands the signed proof back to the node's window, which sends the
+save once more. With home unreachable, the sheet says so, and the node's own
+machine still needs nothing.
 
 **Administer a node.** Settings → Configuration lists every table of `node.toml`
 the bespoke screens do not own (repositories and providers keep theirs), each key
@@ -328,4 +338,8 @@ operator's information, not the model's.
     (`docs/RECOVERY.md`), never by a weaker path from afar. A window that cannot
     make one borrows a browser's (device approval) rather than getting a path
     around it: that browser asserts for the exact request, and a session it
-    signs in can never enroll the first passkey.
+    signs in can never enroll the first passkey. In a mesh the passkey lives at
+    home, and other nodes take home's word for it only when the operator key
+    they pin signed it. That word names one node, lasts two minutes, and is
+    spent once. A sign-in it carries rests on home's own session and ends when
+    that session ends, on every node, by home's next hello.

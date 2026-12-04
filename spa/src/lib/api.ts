@@ -183,14 +183,19 @@ export class ApiError extends Error {
     for exactly the refused request, and the operation it is bound to. */
 export interface StepUp {
   op_hash: string
-  challenge_id: string
-  options: RequestOptionsJSON
+  /** Absent where only home can confirm: this node has no passkey of its
+      own, and `home` says where to confirm instead. */
+  challenge_id?: string
+  options?: RequestOptionsJSON
   expires_ms: number
   /** `METHOD /path`, to say what is being confirmed. */
   action?: string
   /** What is being confirmed, in a line, in the node's own words (from the
       route or the stored approval, never from this client). */
   summary?: string
+  /** Where a passkey enrolled at the mesh's home confirms this instead
+      (`lib/homeConfirm.ts`). */
+  home?: string
 }
 
 /** Thrown by a step-up handler whose challenge can no longer be used for a
@@ -239,6 +244,11 @@ export interface PasskeyInfo {
 
 export interface PasskeyList {
   passkeys: PasskeyInfo[]
+  /** At the mesh's home a passkey confirms on every node; elsewhere, only
+      on this one. */
+  kind?: 'home' | 'node'
+  /** Whether a passkey enrolled at the mesh's home also confirms here. */
+  home_confirms?: boolean
   local: boolean
   relying_party: { id: string; origin: string } | null
   /** Why passkeys cannot be used on this node, when they cannot. */
@@ -1040,6 +1050,10 @@ export const api = {
   /** Ask to be signed in by a browser that is (device approval). */
   deviceSignIn: () => call<DeviceStart>('POST', '/api/auth/device'),
   /** Have another browser confirm the admin action whose challenge this is. */
+  /** At home: confirm an admin request on another node with a passkey
+      enrolled here, for the proof that node takes. */
+  meshConfirm: (ask: { target: string; op_hash: string; action?: string; summary?: string }) =>
+    call<{ proof: string; origin: string; op_hash: string; target: string }>('POST', '/api/auth/mesh/confirm', ask),
   deviceStepUp: (challengeId: string) =>
     call<DeviceStart>('POST', '/api/auth/device/stepup', { challenge_id: challengeId }),
   /** Poll for a device approval. A sign-in's answer sets this window's

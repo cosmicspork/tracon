@@ -275,6 +275,11 @@ fn is_public(req: &Request) -> bool {
     if req.method() == axum::http::Method::GET && path == "/api/admin/access" {
         return true;
     }
+    // Home's word for the operator (`mesh_auth`): the assertion it carries
+    // is the credential, checked there against the pinned operator key.
+    if req.method() == axum::http::Method::POST && path == "/auth/mesh/accept" {
+        return true;
+    }
     // The interface's shell and its deep links. Never an API-only path, even
     // one no route matches: a stranger is answered there as for any API
     // route, so which routes exist is not told without a credential.

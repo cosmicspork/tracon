@@ -8,6 +8,10 @@ export interface AdminAccess {
   authenticated: boolean
   token_configured: boolean
   local: boolean
+  /** Where a browser with no session here signs in instead: the mesh's home. */
+  home_sign_in?: string | null
+  /** Whether this node can reach its home now. */
+  home_reachable?: boolean
 }
 
 export interface AdminCompatibility {

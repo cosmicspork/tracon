@@ -191,6 +191,46 @@ The hub can also roll up a channel's session and queue counts for nodes it has b
 explicitly handed that channel's key for. That is opt-in per channel, and revoked the
 moment the hub loses the key.
 
+## One sign-in at home
+
+Sign in once, at the mesh's home, and home signs you in on any other node. A browser
+with no session on a node offers **Sign in at home**. If you are not signed in at home
+yet, you sign in there first. Home then shows one button that takes you back to that
+node with home's word, signed by the operator key, and the node gives your browser its
+own session. Home's word names that node alone, lasts two minutes, and works once. The
+node checks it against the operator key it pins, so it needs no token or passkey of its
+own. A node it vouched for keeps that session for up to 30 days, as for a device
+approval.
+
+For this, home needs the operator key and `[mesh] home = true`, and every node needs
+`[auth] public_origin`, which it names in its hello so home knows where to send you
+back. A node's own token and device approval still work, and on a node's own machine
+you need nothing.
+
+An admin action on a node (anything that asks for a passkey there) can be confirmed at
+home in the same way. The confirmation offers **Confirm at home**, and it is the only way
+when the node has no passkey of its own. It opens home in a window of its own. Home shows
+what the node says it is asking, you confirm with a passkey you enrolled at home, and
+home's window hands its word back to the node's window, and to no other origin. The node
+takes it only for exactly the request it asked about, once, within two minutes. What home
+confirms is the node's account of the request: confirm only what you just asked for there.
+The browser must allow that window to open.
+
+A device approval (**Sign in from another browser**) works the same way. The browser
+that approves can sign in on the node through home, and the node's passkey prompt for
+the approval is confirmed at home. The window that asked gets a session on that node.
+
+A session home gave on another node ends with the home session it came from. Home's
+hello names its live sessions, so after you sign out at home, or rotate home's token,
+every node ends the sessions it took from home's word within one heartbeat. Settings →
+Passkeys says which kind each passkey is. At home they confirm on every node. On
+another node, any passkey it kept from before is "this node only", and works there until
+you remove it.
+
+If a node cannot reach home, a session it already gave keeps working. A new sign-in at
+home, or a confirmation that only home can give, is refused with a message saying that
+home is unreachable. The node's own machine still needs nothing.
+
 ## Channels a node does not hold
 
 A node holds the channels it was handed: it stores their credentials, provider

@@ -4146,6 +4146,21 @@ impl Store {
         Ok(rows)
     }
 
+    /// Spend an operator assertion's nonce, kept until `until_ms`. Whether it
+    /// was fresh.
+    pub fn operator_assertion_spend(&self, nonce: &str, until_ms: i64, now: i64) -> Result<bool> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "DELETE FROM operator_assertion_spent WHERE until_ms < ?1",
+            [now],
+        )?;
+        let n = conn.execute(
+            "INSERT OR IGNORE INTO operator_assertion_spent (nonce, until_ms) VALUES (?1, ?2)",
+            rusqlite::params![nonce, until_ms],
+        )?;
+        Ok(n == 1)
+    }
+
     pub fn auth_sessions_purge(&self, now: i64) -> Result<()> {
         let conn = self.conn.lock().unwrap();
         conn.execute("DELETE FROM auth_session WHERE expires_ms <= ?1", [now])?;

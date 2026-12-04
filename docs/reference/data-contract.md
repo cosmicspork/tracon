@@ -149,6 +149,7 @@ table is always placed on purpose.
    and is never read.
 2. **Transport and bookkeeping are left out**: `mesh_outbox`, `mesh_held`,
    `mesh_cursor`, `mesh_seen`, `mesh_rollup_seq`, `mesh_admin_statement`,
+   `operator_assertion_spent`,
    `operator_notification_attempt`, `operator_notification_rate`, `hlc`,
    `sync_schema` (in the header instead).
 3. **Derived data is left out**: `embedding` and its vector tables, rebuilt from

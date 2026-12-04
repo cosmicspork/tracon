@@ -2251,6 +2251,15 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (node, channel, key)
     );
     "#,
+    // 115: the nonces of the operator assertions from home this node took
+    // (`http::mesh_auth`), each kept until it could no longer verify, so
+    // none is taken twice.
+    r#"
+    CREATE TABLE operator_assertion_spent (
+        nonce    TEXT PRIMARY KEY,
+        until_ms INTEGER NOT NULL
+    );
+    "#,
 ];
 
 /// Migrations that SQL alone cannot express, run right after the numbered

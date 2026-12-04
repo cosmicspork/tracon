@@ -8,6 +8,7 @@ pub mod environments;
 pub mod evidence;
 pub mod fork;
 mod mcp;
+pub mod mesh_auth;
 pub mod metrics;
 pub mod names;
 pub mod passkey;
@@ -121,6 +122,8 @@ pub fn router(state: AppState) -> Router {
             delete(api::delete_manifest_item),
         )
         .route("/api/admin/access", get(admin::access))
+        .route("/auth/mesh/sign-in", get(mesh_auth::sign_in))
+        .route("/auth/mesh/accept", post(mesh_auth::accept))
         .route("/api/admin/mesh", get(admin::mesh))
         .route(
             "/api/admin/mesh/invitations",
@@ -615,6 +618,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/auth/device", post(device::start))
         .route("/api/auth/device/token", post(device::token))
         .route("/api/auth/device/stepup", post(device::step_up))
+        .route("/api/auth/mesh/confirm", post(mesh_auth::confirm))
         .route("/api/auth/device/approvals/{id}", get(device::view))
         .route(
             "/api/auth/device/approvals/{id}/approve",

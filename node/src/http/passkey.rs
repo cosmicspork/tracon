@@ -51,6 +51,7 @@ use webauthn_rs::prelude::{
 use super::{
     api::{ApiError, AppState},
     auth::{self, COOKIE},
+    mesh_auth,
 };
 use crate::{
     config::Config,
@@ -586,7 +587,21 @@ pub(crate) fn authorize_op(
         .get(STEP_UP_HEADER)
         .and_then(|v| v.to_str().ok())
     {
-        if s.store()
+        if let Some(encoded) = proof.trim().strip_prefix(mesh_auth::HOME_PROOF) {
+            match mesh_auth::take_home_proof(s, encoded, &op) {
+                Ok(()) => {
+                    tracing::info!(
+                        action = %action,
+                        session = %&session[..12.min(session.len())],
+                        op_hash = %op,
+                        "admin action confirmed at home"
+                    );
+                    return Ok(());
+                }
+                Err(why) => message = format!("{why}; confirm this one again"),
+            }
+        } else if s
+            .store()
             .proof_spend(&auth::hash(proof.trim()), &op, &session, now_ms())?
         {
             tracing::info!(
@@ -596,13 +611,56 @@ pub(crate) fn authorize_op(
                 "admin action confirmed with a passkey"
             );
             return Ok(());
+        } else {
+            message =
+                "that confirmation was for another action, has expired, or was already used; \
+                       confirm this one with your passkey"
+                    .into();
         }
-        message = "that confirmation was for another action, has expired, or was already used; \
-                   confirm this one with your passkey"
-            .into();
     }
     limited(s, &session)?;
-    let step_up = open_assertion(s, &rp, &session, &op, Some(action), summary, delegable)?;
+    // Where the mesh has a home, a passkey enrolled there confirms this too.
+    let home = mesh_auth::home_confirm_url(s, &op, Some(action), summary);
+    let home_up = home.is_some() && mesh_auth::home_reachable(s);
+    let home = home.filter(|_| home_up);
+    let step_up = match open_assertion(s, &rp, &session, &op, Some(action), summary, delegable) {
+        Ok(mut step_up) => {
+            if let Some(home) = home {
+                step_up["home"] = json!(home);
+            }
+            step_up
+        }
+        Err(Refusal::Unavailable {
+            reason: "no_passkey",
+            ..
+        }) if home.is_some() => {
+            let mut step_up = json!({
+                "op_hash": op,
+                "expires_ms": now_ms() + proto::operator_assertion::MAX_TTL_MS,
+                "action": clean_text(action, 160),
+                "home": home,
+            });
+            if let Some(summary) = summary {
+                step_up["summary"] = json!(fit_text(summary, MAX_SUMMARY));
+            }
+            if message == "confirm this with your passkey" {
+                message = "confirm this with your passkey at home".into();
+            }
+            step_up
+        }
+        Err(Refusal::Unavailable {
+            reason: "no_passkey",
+            ..
+        }) if mesh_auth::home_sign_in_url(s).is_some() => {
+            return Err(Refusal::unavailable(
+                "home_unreachable",
+                "this node has no passkey of its own and the mesh's home is unreachable, so \
+                 nothing here can confirm this now: try again once home is back, or do it at \
+                 this node's own machine",
+            ))
+        }
+        Err(e) => return Err(e),
+    };
     Err(Refusal::Required { message, step_up })
 }
 
@@ -1139,6 +1197,11 @@ pub async fn list(State(s): State<AppState>, parts: Parts) -> Result<Json<Value>
     };
     Ok(Json(json!({
         "passkeys": rows,
+        // Which kind these are: at the mesh's home, a passkey confirms on
+        // every node (`http::mesh_auth`); anywhere else, only here.
+        "kind": if s.cfg.mesh.home { "home" } else { "node" },
+        // Whether the mesh's home confirms here too.
+        "home_confirms": mesh_auth::home_sign_in_url(&s).is_some(),
         "local": local,
         "relying_party": relying_party,
         "unavailable": unavailable,
