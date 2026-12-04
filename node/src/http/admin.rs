@@ -264,6 +264,8 @@ pub async fn access(State(s): State<AppState>, parts: Parts) -> Json<Value> {
         "authenticated": auth::administrator_authenticated(&s.auth, s.store(), &parts.headers),
         "token_configured": s.auth.token_configured(),
         "local": auth::parts_are_local(&parts),
+        // Where a browser with no session here signs in instead: home.
+        "home_sign_in": super::mesh_auth::home_sign_in_url(&s),
     }))
 }
 

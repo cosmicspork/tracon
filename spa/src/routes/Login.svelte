@@ -3,7 +3,9 @@
 
   import DeviceCode from '../components/DeviceCode.svelte'
   import QrScanner from '../components/QrScanner.svelte'
+  import { admin } from '../lib/admin'
   import { api, ApiError } from '../lib/api'
+  import { meshSignInNext } from '../lib/auth'
   import { approving as shown, openApproval } from '../lib/approving.svelte'
   import { insecureContext, takeToken } from '../lib/auth'
   import { DeviceCancelled, deviceProblem, pollForApproval, type DeviceStart } from '../lib/device'
@@ -18,11 +20,29 @@
   // succeed and the cookie silently vanish, looping back here. Say so instead.
   const insecure = insecureContext(location.protocol, location.hostname)
 
+  // The mesh's home, where one sign-in serves every node: offered first
+  // when this node knows it.
+  let homeSignIn = $state<string | null>(null)
+  $effect(() => {
+    admin
+      .access()
+      .then((a) => (homeSignIn = a.home_sign_in ?? null))
+      .catch(() => {})
+  })
+
+  // Signed in here at home on the way to signing in on another node: carry on
+  // there (`/auth/mesh/sign-in`).
+  function carryOn() {
+    const next = meshSignInNext(location.search)
+    if (next) location.assign(next)
+  }
+
   async function signIn(t: string) {
     busy = true
     error = null
     try {
       await store.signIn(t)
+      carryOn()
       token = ''
     } catch (err) {
       error =
@@ -72,6 +92,7 @@
       await pollForApproval(started, (code) => api.deviceToken(code), { signal })
       device = null
       store.signedIn()
+      carryOn()
     } catch (err) {
       device = null
       if (!(err instanceof DeviceCancelled)) deviceError = deviceProblem(err)
@@ -100,6 +121,10 @@
     <h1>tracon</h1>
     {#if approving}
       <p class="note">Sign in to see the request you were sent here to approve.</p>
+    {/if}
+    {#if homeSignIn}
+      <a class="home" href={homeSignIn}>Sign in at home</a>
+      <p class="note">One sign-in at the mesh's home works on every node. Or use this node's own:</p>
     {/if}
     <p>
       Remote access needs the operator token: <code>tracon auth issue</code> on the node.
@@ -197,6 +222,15 @@
     padding: 10px 14px;
     font: 500 14px var(--sans);
     cursor: pointer;
+  }
+  a.home {
+    background: var(--acc);
+    color: var(--acc-ink);
+    border-radius: 4px;
+    padding: 10px 14px;
+    font: 500 14px var(--sans);
+    text-align: center;
+    text-decoration: none;
   }
   button:disabled {
     opacity: 0.55;

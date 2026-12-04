@@ -197,6 +197,10 @@ pub const OMITTED_TABLES: &[(&str, &str)] = &[
         "spent admin statements: replay protection",
     ),
     (
+        "operator_assertion_spent",
+        "spent assertions from home: replay protection",
+    ),
+    (
         "mesh_outbox",
         "mesh frames waiting to be sent: sealed transport",
     ),
