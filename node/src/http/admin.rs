@@ -160,20 +160,40 @@ fn overview(s: &AppState, local: bool) -> ApiResult<Value> {
     let policy = crate::policy::bundle::current().ok();
     let nodes = s.store().list_nodes()?;
     let list = crate::node_list::listed(s.store());
+    // Every ordinary channel some member holds: a member shows the ones it
+    // does not hold (#1297).
+    let mut every: Vec<String> = Vec::new();
+    for node in &nodes {
+        for channel in s.store().node_channels(&node.id)? {
+            if ordinary_channel(&channel) && !every.contains(&channel) {
+                every.push(channel);
+            }
+        }
+    }
+    every.sort();
     let members = nodes
         .into_iter()
         .map(|node| {
             let channels = s.store().node_channels(&node.id)?;
+            let listed = list
+                .as_ref()
+                .map(|ids| ids.iter().any(|id| id.eq_ignore_ascii_case(&node.id)));
+            // A member the node list leaves out is shown nothing.
+            let shows: Vec<&String> = match listed {
+                Some(false) => Vec::new(),
+                _ => every.iter().filter(|c| !channels.contains(c)).collect(),
+            };
             Ok(json!({
                 "id": node.id,
                 "name": node.name,
                 "self": node.is_self != 0,
                 "reachable": node.reachable != 0,
                 "last_seen_ms": node.last_seen_ms,
+                "shows": shows,
                 "channels": channels,
                 // Whether the mesh's signed node list names it; null with
                 // no list.
-                "listed": list.as_ref().map(|ids| ids.iter().any(|id| id.eq_ignore_ascii_case(&node.id))),
+                "listed": listed,
                 "compatibility": compatibility(&node, policy.as_ref()),
             }))
         })

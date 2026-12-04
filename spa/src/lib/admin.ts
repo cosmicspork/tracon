@@ -60,7 +60,10 @@ export interface AdminMember {
   self: boolean
   reachable: boolean
   last_seen_ms: number | null
+  /** The channels it holds: their credentials, repositories, documents and sessions. */
   channels: string[]
+  /** Channels other members hold that it shows the cards of without holding them. */
+  shows?: string[]
   /** Whether the mesh's signed node list names it; null when the mesh has none. */
   listed?: boolean | null
   compatibility: AdminCompatibility

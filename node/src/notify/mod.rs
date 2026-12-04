@@ -301,11 +301,32 @@ pub fn channel_pushes(store: &Arc<Store>, channel: &str) -> bool {
     .pushes(channel)
 }
 
+/// Where whether a channel this node does not hold pushes is kept, as its
+/// owners last said (`Payload::Shown`).
+const SHOWN_NOTIFY: &str = "shown_notify:";
+
+/// What an owner of `channel`, which this node does not hold, says of
+/// whether the channel pushes.
+pub fn note_shown(store: &Store, channel: &str, notify: bool) {
+    let key = format!("{SHOWN_NOTIFY}{channel}");
+    let value = if notify { "true" } else { "false" };
+    if store.kv_get(&key).ok().flatten().as_deref() != Some(value) {
+        let _ = store.kv_put(&key, value);
+    }
+}
+
 impl Gate {
     fn pushes(&self, channel: &str) -> bool {
         let Ok(Some(row)) = self.store.channel_get(channel) else {
-            // No row at all: a standalone node's fabricated channel. Notify.
-            return true;
+            // A channel this node only shows: as its owners say. No row and
+            // no word from an owner: a standalone node's fabricated channel,
+            // or one shown by an older owner. Notify.
+            return self
+                .store
+                .kv_get(&format!("{SHOWN_NOTIFY}{channel}"))
+                .ok()
+                .flatten()
+                .is_none_or(|value| value != "false");
         };
         let Ok(bindings) = serde_json::from_str::<serde_json::Value>(&row.bindings_json) else {
             return true;

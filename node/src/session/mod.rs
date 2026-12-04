@@ -5401,6 +5401,8 @@ impl Manager {
     }
 
     /// Answer a peer's card `id` on `owner`, which decides it. An owner that
+    /// is away is sent the answer all the same, to take when it returns (the
+    /// card waits there for the operator; the outbox keeps it). An owner that
     /// says the card is no longer waiting there (decided, expired, unknown)
     /// also closes the copy here, so it leaves this queue now rather than at
     /// the owner's next listing; the operator is told whose it was.
@@ -5410,7 +5412,7 @@ impl Manager {
         id: &str,
         answer: OperatorAnswer,
     ) -> Result<(), SessionError> {
-        match self.forward(owner, answer.into_frame(id), false).await {
+        match self.forward(owner, answer.into_frame(id), true).await {
             Err(SessionError::Rejected(why)) if crate::mesh::forward::no_longer_waiting(&why) => {
                 if self.store.expire_mirrored_permission(id, &self.node_id)? {
                     self.publish_queue().await;

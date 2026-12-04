@@ -6223,6 +6223,17 @@ async fn answer_question(
             text: answer["text"].as_str().map(str::to_string),
         };
         let timeout = std::time::Duration::from_secs(s.cfg.mesh.command_timeout_secs.max(1));
+        // An owner that is away takes the answer when it returns: the
+        // question waits there for the operator, and the outbox keeps it.
+        if let Some(mesh) = s
+            .mesh
+            .as_ref()
+            .filter(|m| !m.peer_reachable(&question.node_id))
+        {
+            mesh.send_command(&question.node_id, command)
+                .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+            return Ok(json!({ "answered": true, "queued_for_owner": question.node_id }));
+        }
         match peer_command(s, &question.node_id, command, timeout).await {
             Ok(_) => {}
             // The owner no longer has it waiting: the copy here closes now
@@ -9285,6 +9296,10 @@ fn forwarded_scope(s: &AppState, sender: &str, command: &proto::frame::Command) 
         // What this node lists on a channel goes to the nodes it is shown
         // on: its members, and the mesh's members that do not hold it.
         C::ListingRead { channel } => sender_shown(s, sender, channel, "listing"),
+        // A template is built for a member acting on a channel this builder
+        // holds: the repository's own channel, where a channel owns its
+        // setup, and otherwise any channel the two share.
+        C::DoTemplatePrepare { repository, .. } => template_asker(s, sender, repository),
         _ => Ok(()),
     }
 }
@@ -9388,6 +9403,43 @@ fn shown_to(s: &AppState, sender: &str, channel: &str) -> bool {
         .nodes_in_channel(proto::frame::MESH_CHANNEL)
         .is_ok_and(|members| members.iter().any(|m| m == sender));
     held_here && in_mesh && crate::node_list::admits(s.store(), sender)
+}
+
+/// Whether `sender` may ask this node to build a template for
+/// `repository` (empty for the stock base): it shares the channel that owns
+/// the repository's setup, or, for a setup no channel owns, some channel
+/// with this node. The mesh's own channel is not one.
+fn template_asker(s: &AppState, sender: &str, repository: &str) -> ApiResult<()> {
+    let owner = match repository.is_empty() {
+        true => None,
+        false => s
+            .store()
+            .repo_record_get(repository)?
+            .map(|held| held.record.channel),
+    };
+    let ok = match &owner {
+        Some(channel) => shares(s, sender, channel),
+        None => s
+            .store()
+            .node_channels(&s.node_id)?
+            .iter()
+            .any(|c| c != proto::frame::MESH_CHANNEL && shares(s, sender, c)),
+    };
+    if ok {
+        return Ok(());
+    }
+    Err(ApiError(
+        StatusCode::FORBIDDEN,
+        match owner {
+            Some(channel) => format!(
+                "a template for {repository} is built only for a member of {channel}, which \
+                 owns its setup"
+            ),
+            None => {
+                "a template is built only for a node that shares a channel with this one".into()
+            }
+        },
+    ))
 }
 
 /// Whether `sender` and this node are both members of `channel`.
