@@ -1419,7 +1419,7 @@ impl MeshClient {
         // Learn a peer's sealing key from its hello, so direct frames to it
         // need no member-list round trip.
         if let Payload::Hello { node, .. } = &payload {
-            crate::http::mesh_auth::note_hello(&self.store, sender, node);
+            crate::http::mesh_auth::note_hello(&self.store, sender, node, env.sent_ms);
             if let Some(x) = node["x25519_pub"].as_str() {
                 self.peers
                     .lock()
@@ -2512,6 +2512,10 @@ impl MeshClient {
         }
         if self.cfg.mesh.home {
             node["home"] = serde_json::Value::Bool(true);
+            // Its live sessions, so one that ends here ends on every node
+            // within a heartbeat: a change makes the hello due.
+            node["home_sessions"] =
+                serde_json::json!(crate::http::mesh_auth::live_home_sessions(&self.store, now));
         }
         // A DigitalOcean template builder says which it holds for peers.
         if let Some(adverts) =

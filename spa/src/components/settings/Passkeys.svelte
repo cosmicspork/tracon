@@ -80,11 +80,16 @@
     {#if list.unavailable}
       <span class="note crit" data-testid="passkeys-unavailable">{list.unavailable}</span>
     {/if}
+    {#if list.kind === 'home'}
+      <span class="note" data-testid="passkeys-home">This is the mesh's home: its passkeys confirm on every node.</span>
+    {:else if list.home_confirms}
+      <span class="note" data-testid="passkeys-home">A passkey at the mesh's home confirms here too. Any listed below are this node's own, and keep working here until you remove them.</span>
+    {/if}
     {#if list.passkeys.length}
       <div class="keys" data-testid="passkey-list">
         {#each list.passkeys as p (p.id)}
           <div class="key">
-            <span class="name">{p.label}{#if p.backup_state}<span class="chip">synced</span>{/if}</span>
+            <span class="name">{p.label}{#if p.backup_state}<span class="chip">synced</span>{/if}<span class="kind" data-testid="passkey-kind">{list.kind === 'home' ? 'every node' : 'this node only'}</span></span>
             <span class="dim">
               added {formatAge(p.created_ms, clock.now)} ago · {#if p.last_used_ms}last used {formatAge(p.last_used_ms, clock.now)} ago{:else}not used yet{/if}{#if transports(p)}{' · '}{transports(p)}{/if}
             </span>
@@ -173,6 +178,11 @@
   .chip {
     font: 11px var(--mono);
     color: var(--ok);
+  }
+  .kind {
+    margin-left: 8px;
+    font: 11px var(--mono);
+    color: var(--dim);
   }
   .dim,
   .empty {

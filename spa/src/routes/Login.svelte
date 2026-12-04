@@ -5,9 +5,8 @@
   import QrScanner from '../components/QrScanner.svelte'
   import { admin } from '../lib/admin'
   import { api, ApiError } from '../lib/api'
-  import { meshSignInNext } from '../lib/auth'
   import { approving as shown, openApproval } from '../lib/approving.svelte'
-  import { insecureContext, takeToken } from '../lib/auth'
+  import { insecureContext, meshSignInNext, takeToken } from '../lib/auth'
   import { DeviceCancelled, deviceProblem, pollForApproval, type DeviceStart } from '../lib/device'
   import { canScan, scanEnvironment, type ScanResult } from '../lib/scan'
   import { store } from '../lib/store.svelte'
@@ -23,10 +22,14 @@
   // The mesh's home, where one sign-in serves every node: offered first
   // when this node knows it.
   let homeSignIn = $state<string | null>(null)
+  let homeDown = $state(false)
   $effect(() => {
     admin
       .access()
-      .then((a) => (homeSignIn = a.home_sign_in ?? null))
+      .then((a) => {
+        homeSignIn = a.home_sign_in ?? null
+        homeDown = a.home_reachable === false
+      })
       .catch(() => {})
   })
 
@@ -124,7 +127,11 @@
     {/if}
     {#if homeSignIn}
       <a class="home" href={homeSignIn}>Sign in at home</a>
-      <p class="note">One sign-in at the mesh's home works on every node. Or use this node's own:</p>
+      {#if homeDown}
+        <p class="err" data-testid="home-unreachable">This node cannot reach the mesh's home right now, so signing in there may not work. A session you already have keeps working. Use this node's own sign-in below.</p>
+      {:else}
+        <p class="note">One sign-in at the mesh's home works on every node. Or use this node's own:</p>
+      {/if}
     {/if}
     <p>
       Remote access needs the operator token: <code>tracon auth issue</code> on the node.

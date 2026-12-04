@@ -219,11 +219,13 @@ async fn signed_in_at_home_the_operator_is_signed_in_on_another_node() {
         &home.store,
         &node_id(),
         &json!({ "public_origin": NODE_ORIGIN }),
+        now_ms(),
     );
     mesh_auth::note_hello(
         &laptop.store,
         &home_id(),
         &json!({ "public_origin": HOME_ORIGIN, "home": true }),
+        now_ms(),
     );
 
     // A browser with no session on the laptop is offered home's sign-in.
@@ -395,11 +397,13 @@ async fn an_admin_action_on_a_node_is_confirmed_at_home() {
         &home.store,
         &node_id(),
         &json!({ "public_origin": NODE_ORIGIN }),
+        now_ms(),
     );
     mesh_auth::note_hello(
         &laptop.store,
         &home_id(),
         &json!({ "public_origin": HOME_ORIGIN, "home": true }),
+        now_ms(),
     );
     let cookie = signed_in(&laptop.store);
     let headers = [("cookie", cookie.as_str()), ("origin", NODE_ORIGIN)];
@@ -505,4 +509,193 @@ async fn an_admin_action_on_a_node_is_confirmed_at_home() {
     )
     .await;
     assert_eq!(r.status, StatusCode::CONFLICT, "{}", r.text);
+}
+
+/// Home and the laptop, each having heard the other's hello.
+fn mesh_of_two() -> (Node, Node) {
+    let home = node(&home_id(), HOME_ORIGIN, true);
+    let laptop = node(&node_id(), NODE_ORIGIN, false);
+    home.store.ensure_peer_node(&node_id()).unwrap();
+    mesh_auth::note_hello(
+        &home.store,
+        &node_id(),
+        &json!({ "public_origin": NODE_ORIGIN }),
+        now_ms(),
+    );
+    mesh_auth::note_hello(
+        &laptop.store,
+        &home_id(),
+        &json!({ "public_origin": HOME_ORIGIN, "home": true }),
+        now_ms(),
+    );
+    (home, laptop)
+}
+
+/// The laptop's session from home's sign-in, for the home session whose
+/// cookie is `home_cookie`.
+async fn signed_in_through_home(home: &Node, laptop: &Node, home_cookie: &str) -> String {
+    let path = format!("/auth/mesh/sign-in?target={}", node_id());
+    let r = send(
+        home,
+        "GET",
+        &path,
+        &[("cookie", home_cookie)],
+        None,
+        String::new(),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text);
+    let r = send(
+        laptop,
+        "POST",
+        "/auth/mesh/accept",
+        &[],
+        Some(FORM),
+        posted(&r.text),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.text);
+    r.cookies
+        .iter()
+        .find(|c| c.starts_with("tracon_session="))
+        .expect("a cookie")
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string()
+}
+
+#[tokio::test]
+async fn a_session_that_ends_at_home_ends_on_every_node() {
+    state::isolate();
+    let (signing, _) = tracon::policy::bundle::generate_key();
+    tracon::policy::bundle::write_key(&signing).unwrap();
+    let (home, laptop) = mesh_of_two();
+    let home_cookie = signed_in(&home.store);
+    let session = signed_in_through_home(&home, &laptop, &home_cookie).await;
+    let node_api = |cookie: String| {
+        let laptop = &laptop;
+        async move {
+            send(
+                laptop,
+                "GET",
+                "/api/node",
+                &[("cookie", &cookie), ("origin", NODE_ORIGIN)],
+                None,
+                String::new(),
+            )
+            .await
+            .status
+        }
+    };
+    assert_eq!(node_api(session.clone()).await, StatusCode::OK);
+
+    // Home's hello names its live sessions: this one is among them.
+    let live = mesh_auth::live_home_sessions(&home.store, now_ms());
+    assert_eq!(live.len(), 1);
+    let hello = json!({ "public_origin": HOME_ORIGIN, "home": true, "home_sessions": live });
+    mesh_auth::note_hello(&laptop.store, &home_id(), &hello, now_ms() + 1);
+    assert_eq!(node_api(session.clone()).await, StatusCode::OK);
+
+    // A hello from before the session was made ends nothing.
+    let none = json!({ "public_origin": HOME_ORIGIN, "home": true, "home_sessions": [] });
+    mesh_auth::note_hello(&laptop.store, &home_id(), &none, 0);
+    assert_eq!(node_api(session.clone()).await, StatusCode::OK);
+
+    // Signed out at home: home's next hello no longer names it, and the
+    // laptop's session ends with it.
+    let r = send(
+        &home,
+        "POST",
+        "/api/logout",
+        &[("cookie", &home_cookie), ("origin", HOME_ORIGIN)],
+        None,
+        String::new(),
+    )
+    .await;
+    assert!(
+        r.status.is_success() || r.status.is_redirection(),
+        "{} {}",
+        r.status,
+        r.text
+    );
+    let live = mesh_auth::live_home_sessions(&home.store, now_ms());
+    assert!(live.is_empty(), "{live:?}");
+    let hello = json!({ "public_origin": HOME_ORIGIN, "home": true, "home_sessions": live });
+    mesh_auth::note_hello(&laptop.store, &home_id(), &hello, now_ms() + 1);
+    assert_eq!(node_api(session).await, StatusCode::UNAUTHORIZED);
+
+    // Only home's hello says so: another member's does nothing.
+    let other_session = signed_in(&home.store);
+    let again = signed_in_through_home(&home, &laptop, &other_session).await;
+    let not_home = json!({ "public_origin": "https://x.example.org", "home_sessions": [] });
+    mesh_auth::note_hello(&laptop.store, &"c".repeat(64), &not_home, now_ms() + 1);
+    assert_eq!(node_api(again).await, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_device_approval_on_a_node_is_confirmed_at_home() {
+    state::isolate();
+    let (signing, _) = tracon::policy::bundle::generate_key();
+    tracon::policy::bundle::write_key(&signing).unwrap();
+    let (home, laptop) = mesh_of_two();
+    let home_cookie = signed_in(&home.store);
+    let session = signed_in_through_home(&home, &laptop, &home_cookie).await;
+
+    // Another window on the laptop asks to be signed in.
+    let r = send(
+        &laptop,
+        "POST",
+        "/api/auth/device",
+        &[("origin", NODE_ORIGIN)],
+        None,
+        String::new(),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text);
+    let asked: serde_json::Value = serde_json::from_str(&r.text).unwrap();
+    let id = asked["approval_id"].as_str().unwrap();
+    let path = format!("/api/auth/device/approvals/{id}/approve");
+    let body = json!({ "user_code": asked["user_code"] }).to_string();
+
+    // The browser signed in through home approves; the laptop has no
+    // passkey, so home confirms it.
+    let headers = [("cookie", session.as_str()), ("origin", NODE_ORIGIN)];
+    let json_ct = Some("application/json");
+    let r = send(&laptop, "POST", &path, &headers, json_ct, body.clone()).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.text);
+    let refused: serde_json::Value = serde_json::from_str(&r.text).unwrap();
+    assert_eq!(refused["error"]["kind"], "step_up_required", "{refused}");
+    let op = refused["step_up"]["op_hash"].as_str().unwrap();
+    let r = local(
+        &home,
+        "POST",
+        "/api/auth/mesh/confirm",
+        json!({ "target": node_id(), "op_hash": op }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text);
+    let confirmed: serde_json::Value = serde_json::from_str(&r.text).unwrap();
+    let proof = confirmed["proof"].as_str().unwrap();
+    let with_proof = [
+        ("cookie", session.as_str()),
+        ("origin", NODE_ORIGIN),
+        ("x-tracon-step-up", proof),
+    ];
+    let r = send(&laptop, "POST", &path, &with_proof, json_ct, body).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text);
+    assert!(r.text.contains("approved"), "{}", r.text);
+
+    // The asking window collects a session good on the laptop.
+    let r = send(
+        &laptop,
+        "POST",
+        "/api/auth/device/token",
+        &[("origin", NODE_ORIGIN)],
+        json_ct,
+        json!({ "device_code": asked["device_code"] }).to_string(),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text);
+    assert!(r.cookies.iter().any(|c| c.starts_with("tracon_session=")));
 }

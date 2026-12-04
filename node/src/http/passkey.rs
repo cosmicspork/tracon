@@ -621,6 +621,8 @@ pub(crate) fn authorize_op(
     limited(s, &session)?;
     // Where the mesh has a home, a passkey enrolled there confirms this too.
     let home = mesh_auth::home_confirm_url(s, &op, Some(action), summary);
+    let home_up = home.is_some() && mesh_auth::home_reachable(s);
+    let home = home.filter(|_| home_up);
     let step_up = match open_assertion(s, &rp, &session, &op, Some(action), summary, delegable) {
         Ok(mut step_up) => {
             if let Some(home) = home {
@@ -645,6 +647,17 @@ pub(crate) fn authorize_op(
                 message = "confirm this with your passkey at home".into();
             }
             step_up
+        }
+        Err(Refusal::Unavailable {
+            reason: "no_passkey",
+            ..
+        }) if mesh_auth::home_sign_in_url(s).is_some() => {
+            return Err(Refusal::unavailable(
+                "home_unreachable",
+                "this node has no passkey of its own and the mesh's home is unreachable, so \
+                 nothing here can confirm this now: try again once home is back, or do it at \
+                 this node's own machine",
+            ))
         }
         Err(e) => return Err(e),
     };
@@ -1184,6 +1197,11 @@ pub async fn list(State(s): State<AppState>, parts: Parts) -> Result<Json<Value>
     };
     Ok(Json(json!({
         "passkeys": rows,
+        // Which kind these are: at the mesh's home, a passkey confirms on
+        // every node (`http::mesh_auth`); anywhere else, only here.
+        "kind": if s.cfg.mesh.home { "home" } else { "node" },
+        // Whether the mesh's home confirms here too.
+        "home_confirms": mesh_auth::home_sign_in_url(&s).is_some(),
         "local": local,
         "relying_party": relying_party,
         "unavailable": unavailable,
