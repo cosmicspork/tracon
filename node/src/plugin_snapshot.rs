@@ -397,7 +397,13 @@ pub fn receive(
         }
         None => return Err(format!("plugin {plugin} has no owner on {channel}")),
     }
-    if let Some(held) = copy_of(store, channel, plugin) {
+    for held in [
+        copy_of(store, channel, plugin),
+        newer_of(store, channel, plugin),
+    ]
+    .into_iter()
+    .flatten()
+    {
         if held.sha256 == *snapshot_sha256 || held.taken_ms > *taken_ms {
             return Ok(Received::Held);
         }
@@ -448,17 +454,164 @@ pub fn receive(
         received_ms: now,
         from: sender.to_string(),
     };
-    let previous = copy_of(store, channel, plugin);
+    if readable_here(store, plugin, copy.schema) {
+        keep(state_dir, store, plugin, channel, &copy)?;
+    } else {
+        // Kept beside the last copy this build can read, which is still
+        // the one served, until an update of the plugin reads it.
+        let previous = newer_of(store, channel, plugin);
+        put(store, &newer_key(channel, plugin), &copy)?;
+        if let Some(previous) = previous.filter(|p| p.sha256 != copy.sha256) {
+            let _ = std::fs::remove_dir_all(copy_dir(state_dir, plugin, channel, &previous.sha256));
+        }
+    }
+    Ok(Received::Complete(copy))
+}
+
+fn put(store: &Store, key: &str, copy: &Copy) -> Result<(), String> {
     store
         .kv_put(
-            &copy_key(channel, plugin),
-            &serde_json::to_string(&copy).map_err(|e| e.to_string())?,
+            key,
+            &serde_json::to_string(copy).map_err(|e| e.to_string())?,
         )
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| e.to_string())
+}
+
+/// Make `copy` the one served, dropping the one it replaces, and a newer
+/// one waiting that it is.
+fn keep(
+    state_dir: &Path,
+    store: &Store,
+    plugin: &str,
+    channel: &str,
+    copy: &Copy,
+) -> Result<(), String> {
+    let previous = copy_of(store, channel, plugin);
+    put(store, &copy_key(channel, plugin), copy)?;
     if let Some(previous) = previous.filter(|p| p.sha256 != copy.sha256) {
         let _ = std::fs::remove_dir_all(copy_dir(state_dir, plugin, channel, &previous.sha256));
     }
-    Ok(Received::Complete(copy))
+    if let Some(newer) = newer_of(store, channel, plugin).filter(|n| n.taken_ms <= copy.taken_ms) {
+        let _ = store.kv_delete(&newer_key(channel, plugin));
+        if newer.sha256 != copy.sha256 {
+            let _ = std::fs::remove_dir_all(copy_dir(state_dir, plugin, channel, &newer.sha256));
+        }
+    }
+    Ok(())
+}
+
+fn newer_key(channel: &str, plugin: &str) -> String {
+    format!("plugin_copy_newer:{channel}\u{1f}{plugin}")
+}
+
+/// A copy this node holds of `plugin`'s data on `channel` whose schema its
+/// build cannot read yet, newer than the one it serves.
+pub fn newer_of(store: &Store, channel: &str, plugin: &str) -> Option<Copy> {
+    let text = store.kv_get(&newer_key(channel, plugin)).ok()??;
+    serde_json::from_str(&text).ok()
+}
+
+/// Whether the build of `plugin` active here reads data of `schema`: its
+/// manifest's `data_schema` is at least that. With none installed, nothing
+/// says it cannot.
+pub fn readable_here(store: &Store, plugin: &str, schema: u32) -> bool {
+    match store
+        .plugin_get(plugin)
+        .ok()
+        .flatten()
+        .and_then(|row| row.active)
+    {
+        Some(build) => build.manifest.data_schema.is_some_and(|s| s >= schema),
+        None => true,
+    }
+}
+
+/// How this node answers `plugin` on `channel`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Role {
+    /// Its own data, as every plugin that is not replicated, and a
+    /// replicated one with no owner named yet.
+    Local,
+    /// The owner: its own data, written here.
+    Owner,
+    /// Another node owns the data; this one serves its read copy, read-only.
+    Copy {
+        owner: String,
+        copy: Copy,
+        dir: PathBuf,
+    },
+    /// Another node owns the data and no copy this build reads has arrived.
+    NoCopy { owner: String },
+}
+
+/// How this node (`self_id`) answers `plugin` on `channel` now. A newer
+/// copy that waited for an update of the plugin is served once the build
+/// here reads it.
+pub fn role(state_dir: &Path, store: &Store, self_id: &str, plugin: &str, channel: &str) -> Role {
+    let replicated = store
+        .plugin_get(plugin)
+        .ok()
+        .flatten()
+        .and_then(|row| row.active)
+        .is_some_and(|build| build.manifest.replica.is_some());
+    if !replicated {
+        return Role::Local;
+    }
+    let Some(owner) = crate::plugin_owner::owner_of(store, channel, plugin) else {
+        return Role::Local;
+    };
+    if owner == self_id {
+        return Role::Owner;
+    }
+    if let Some(newer) = newer_of(store, channel, plugin) {
+        if readable_here(store, plugin, newer.schema) {
+            let _ = keep(state_dir, store, plugin, channel, &newer);
+        }
+    }
+    match copy_of(store, channel, plugin).filter(|c| readable_here(store, plugin, c.schema)) {
+        Some(copy) => Role::Copy {
+            owner,
+            dir: copy_dir(state_dir, plugin, channel, &copy.sha256),
+            copy,
+        },
+        None => Role::NoCopy { owner },
+    }
+}
+
+/// A tool's result answered from a read copy, with a line saying so: how
+/// old the copy is and which node owns the data.
+pub fn from_copy(
+    mut result: serde_json::Value,
+    copy: &Copy,
+    owner: &str,
+    now: i64,
+) -> serde_json::Value {
+    let age = age(now.saturating_sub(copy.taken_ms));
+    let line =
+        format!("Answered from this node's read copy of the data {owner} owns, taken {age} ago.");
+    match result.get_mut("content").and_then(|c| c.as_array_mut()) {
+        Some(content) => content.push(serde_json::json!({ "type": "text", "text": line })),
+        None => {
+            if let Some(map) = result.as_object_mut() {
+                map.insert(
+                    "content".into(),
+                    serde_json::json!([{ "type": "text", "text": line }]),
+                );
+            }
+        }
+    }
+    result
+}
+
+/// A span in ms as the card says it: "40s", "3m", "2h", "5d".
+fn age(ms: i64) -> String {
+    let s = (ms / 1000).max(0);
+    match s {
+        s if s < 60 => format!("{s}s"),
+        s if s < 3600 => format!("{}m", s / 60),
+        s if s < 86_400 => format!("{}h", s / 3600),
+        s => format!("{}d", s / 86_400),
+    }
 }
 
 static CHANGED: Mutex<BTreeSet<(String, String)>> = Mutex::new(BTreeSet::new());
@@ -560,6 +713,137 @@ pub async fn run(manager: crate::session::Manager, _cfg: Arc<Config>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn install(store: &Store, data_schema: u32) {
+        use crate::store::plugins::{Build, Pending};
+        let text = format!(
+            "name = \"hours\"\nversion = \"0.{data_schema}.0\"\ncontract = 1\nexec = [\"bin/hours\"]\nreplica = \"snapshot\"\nexport = [\"bin/hours\", \"export\"]\ndata_schema = {data_schema}\n"
+        );
+        let pending = Pending {
+            build: Build {
+                version: format!("0.{data_schema}.0"),
+                digest: format!("{data_schema}").repeat(64),
+                tree_digest: "t".repeat(64),
+                manifest: crate::plugin::manifest::Manifest::parse(&text).unwrap(),
+            },
+            approval_id: format!("card-{data_schema}"),
+            tag: None,
+            changelog: None,
+        };
+        store
+            .plugin_stage_pending("hours", "o/hours", &pending)
+            .unwrap();
+        store
+            .plugin_activate_pending("hours", &pending.approval_id)
+            .unwrap()
+            .unwrap();
+    }
+
+    /// Off the owner, the copy this build reads is served; a newer schema
+    /// waits beside it until an update of the plugin reads it.
+    #[test]
+    fn a_copy_of_a_newer_schema_waits_for_a_build_that_reads_it() {
+        let state = tempfile::tempdir().unwrap();
+        let store = Store::open_in_memory().unwrap();
+        let (me, owner) = ("a".repeat(64), "b".repeat(64));
+        install(&store, 1);
+        assert_eq!(
+            role(state.path(), &store, &me, "hours", "personal"),
+            Role::Local
+        );
+        store
+            .setting_record_put(
+                &proto::setting_record::SettingRecord {
+                    channel: "personal".into(),
+                    key: crate::plugin_owner::key("hours"),
+                    issued_ms: 1,
+                    value: Some(format!(r#"{{"node":"{owner}"}}"#)),
+                    sig_hex: String::new(),
+                },
+                "",
+                1,
+            )
+            .unwrap();
+        assert_eq!(
+            role(state.path(), &store, &owner, "hours", "personal"),
+            Role::Owner
+        );
+        assert_eq!(
+            role(state.path(), &store, &me, "hours", "personal"),
+            Role::NoCopy {
+                owner: owner.clone()
+            }
+        );
+
+        let snapshot = |schema: u32, taken_ms: i64, file: &[u8]| {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(dir.path().join("data"), file).unwrap();
+            let archive = pack(dir.path()).unwrap();
+            Taken {
+                sha256: hex::encode(Sha256::digest(&archive)),
+                archive,
+                version: "0.2.0".into(),
+                schema,
+                taken_ms,
+            }
+        };
+        let take_in = |taken: &Taken| {
+            for piece in taken.pieces("hours") {
+                receive(state.path(), &store, &me, &owner, "personal", &piece, 50).unwrap();
+            }
+        };
+        let first = snapshot(1, 10, b"one");
+        take_in(&first);
+        let Role::Copy { dir, copy, .. } = role(state.path(), &store, &me, "hours", "personal")
+        else {
+            panic!("the copy is served");
+        };
+        assert_eq!(copy.sha256, first.sha256);
+        assert_eq!(std::fs::read(dir.join("data")).unwrap(), b"one");
+
+        let second = snapshot(2, 20, b"two");
+        take_in(&second);
+        assert_eq!(
+            newer_of(&store, "personal", "hours").unwrap().sha256,
+            second.sha256
+        );
+        let Role::Copy { copy, .. } = role(state.path(), &store, &me, "hours", "personal") else {
+            panic!("the last readable copy is still served");
+        };
+        assert_eq!(copy.sha256, first.sha256);
+
+        install(&store, 2);
+        let Role::Copy { dir, copy, .. } = role(state.path(), &store, &me, "hours", "personal")
+        else {
+            panic!("the update reads the newer copy");
+        };
+        assert_eq!(copy.sha256, second.sha256);
+        assert_eq!(std::fs::read(dir.join("data")).unwrap(), b"two");
+        assert!(newer_of(&store, "personal", "hours").is_none());
+        assert!(!copy_dir(state.path(), "hours", "personal", &first.sha256).exists());
+    }
+
+    #[test]
+    fn an_answer_from_a_copy_says_so() {
+        let copy = Copy {
+            sha256: "a".repeat(64),
+            version: "0.1.0".into(),
+            schema: 1,
+            taken_ms: 1_000,
+            received_ms: 2_000,
+            from: "b".repeat(64),
+        };
+        let out = from_copy(
+            serde_json::json!({ "content": [{ "type": "text", "text": "3h" }] }),
+            &copy,
+            "home",
+            121_000,
+        );
+        assert_eq!(
+            out["content"][1]["text"],
+            "Answered from this node's read copy of the data home owns, taken 2m ago."
+        );
+    }
 
     #[test]
     fn the_schema_is_the_last_line_an_export_prints() {

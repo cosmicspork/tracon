@@ -46,6 +46,9 @@
 //!   `set-cookie`, an `x-extra` and a `content-disposition` header, so a test
 //!   can see which of them reach the page. `/api/fail` answers 500.
 //!
+//! Started with `--read-only` (a replicated plugin's read copy), it writes
+//! `read_only` to its data directory.
+//!
 //! Each start writes `env.json` (its whole environment), `pid`, `cwd`, and a line
 //! to `started` (when, in milliseconds, and the mode it read), and says on
 //! stdout and stderr that it started.
@@ -81,8 +84,10 @@ struct Fake {
 async fn main() {
     let mut args = std::env::args().skip(1);
     let (mut socket, mut data, mut node_socket) = (None, None, None);
+    let mut read_only = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--read-only" => read_only = true,
             "--socket" => socket = args.next().map(PathBuf::from),
             "--data" => data = args.next().map(PathBuf::from),
             "--node-socket" => node_socket = args.next().map(PathBuf::from),
@@ -97,6 +102,9 @@ async fn main() {
         .collect();
     std::fs::write(data.join("env.json"), Value::Object(env).to_string()).unwrap();
     std::fs::write(data.join("pid"), std::process::id().to_string()).unwrap();
+    if read_only {
+        std::fs::write(data.join("read_only"), b"yes").unwrap();
+    }
     match &node_socket {
         Some(path) => std::fs::write(data.join("node_socket"), path.to_string_lossy().as_bytes()),
         None => std::fs::remove_file(data.join("node_socket")).or(Ok(())),

@@ -2137,7 +2137,7 @@ async fn a_plugins_owner_is_named_once_and_reaches_every_member() {
         let text = format!(
             "name = \"hours\"\nversion = \"0.1.0\"\ncontract = 1\nexec = [\"bin/hours\"]\n{}\n[[tool]]\nname = \"log\"\nhint = \"write\"\n{}",
             if replica {
-                "replica = \"snapshot\"\nexport = [\"bin/hours\", \"export\"]\n"
+                "replica = \"snapshot\"\nexport = [\"bin/hours\", \"export\"]\ndata_schema = 1\n"
             } else {
                 ""
             },
@@ -2200,7 +2200,7 @@ async fn the_owners_snapshot_becomes_the_other_nodes_read_copy() {
     a.client.refresh_members().await.unwrap();
     let cfg = a.client.config().clone();
     let manifest = Manifest::parse(
-        "name = \"hours\"\nversion = \"0.1.0\"\ncontract = 1\nexec = [\"bin/hours\", \"serve\"]\nreplica = \"snapshot\"\nexport = [\"bin/hours\", \"export\"]\n\n[[tool]]\nname = \"log\"\nhint = \"write\"\nreplica = \"queue\"\n",
+        "name = \"hours\"\nversion = \"0.1.0\"\ncontract = 1\nexec = [\"bin/hours\", \"serve\"]\nreplica = \"snapshot\"\nexport = [\"bin/hours\", \"export\"]\ndata_schema = 2\n\n[[tool]]\nname = \"log\"\nhint = \"write\"\nreplica = \"queue\"\n",
     )
     .unwrap();
     let digest = "d".repeat(64);

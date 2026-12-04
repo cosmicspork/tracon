@@ -76,6 +76,26 @@ name = "query"
 hint = "read"
 "#;
 
+/// A plugin whose data one node of each channel owns (#1303).
+const SHARED: &str = r#"name = "shared"
+version = "1.0.0"
+contract = 1
+exec = ["bin/shared"]
+replica = "snapshot"
+export = ["bin/shared", "export"]
+data_schema = 1
+
+[[tool]]
+name = "query"
+hint = "read"
+replica = "read"
+
+[[tool]]
+name = "log"
+hint = "write"
+replica = "queue"
+"#;
+
 struct Rig {
     store: Arc<Store>,
     tools: Arc<Tools>,
@@ -387,6 +407,86 @@ fn unpreviewed(entry: PluginEntry) -> PluginEntry {
         require_preview: false,
         ..entry
     }
+}
+
+/// Off the owner of a replicated plugin's data, it runs read-only on this
+/// node's read copy: a read is answered from it, saying so, and a write is
+/// refused, naming the owner (#1303).
+#[tokio::test]
+async fn a_replicated_plugin_off_its_owner_answers_reads_from_the_copy() {
+    let rig = rig(
+        "replica",
+        vec![allow("shared", &["query", "log"])],
+        Policy::shipped(),
+    );
+    support::plugin::install(&rig.store, &rig.state, SHARED);
+    let owner = "b".repeat(64);
+    rig.store
+        .setting_record_put(
+            &proto::setting_record::SettingRecord {
+                channel: "replica".into(),
+                key: tracon::plugin_owner::key("shared"),
+                issued_ms: 1,
+                value: Some(format!(r#"{{"node":"{owner}"}}"#)),
+                sig_hex: String::new(),
+            },
+            "",
+            1,
+        )
+        .unwrap();
+
+    // No copy yet: nothing starts.
+    let none = rig.call("shared__query", json!({ "sql": "x" })).await;
+    assert!(
+        text(&none).contains("none this build reads has arrived"),
+        "{none}"
+    );
+
+    let tree = tempfile::tempdir().unwrap();
+    std::fs::write(tree.path().join("tools"), "query\nlog\n").unwrap();
+    let archive = tracon::plugin_snapshot::pack(tree.path()).unwrap();
+    let taken = tracon::plugin_snapshot::Taken {
+        sha256: {
+            use sha2::Digest as _;
+            hex::encode(sha2::Sha256::digest(&archive))
+        },
+        archive,
+        version: "1.0.0".into(),
+        schema: 1,
+        taken_ms: tracon::store::now_ms() - 60_000,
+    };
+    for piece in taken.pieces("shared") {
+        tracon::plugin_snapshot::receive(
+            &rig.state,
+            &rig.store,
+            &rig.node,
+            &owner,
+            "replica",
+            &piece,
+            tracon::store::now_ms(),
+        )
+        .unwrap();
+    }
+    let copy = tracon::plugin_snapshot::copy_dir(&rig.state, "shared", "replica", &taken.sha256);
+
+    let read = rig.call("shared__query", json!({ "sql": "x" })).await;
+    assert_eq!(echo(&read)["tool"], "query");
+    let said = read["content"][1]["text"].as_str().unwrap_or_default();
+    assert!(
+        said.starts_with("Answered from this node's read copy"),
+        "{read}"
+    );
+    assert!(said.contains("taken 1m ago"), "{read}");
+    assert_eq!(
+        std::fs::read_to_string(copy.join("read_only")).unwrap(),
+        "yes"
+    );
+    assert!(!rig.data("shared", "replica").join("read_only").exists());
+
+    let write = rig.call("shared__log", json!({ "sql": "x" })).await;
+    assert!(text(&write).contains("which node"), "{write}");
+    assert!(text(&write).contains("make the call there"), "{write}");
+    rig.manager.plugins().shutdown().await;
 }
 
 #[tokio::test]

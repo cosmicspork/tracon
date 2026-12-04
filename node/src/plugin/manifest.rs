@@ -17,7 +17,7 @@ pub const FILE: &str = "tracon-plugin.toml";
 pub const CONTRACT: u32 = 1;
 
 /// Arguments the node appends to `exec` itself.
-const NODE_ARGS: &[&str] = &["--socket", "--data", "--node-socket"];
+const NODE_ARGS: &[&str] = &["--socket", "--data", "--node-socket", "--read-only"];
 
 /// The methods a plugin may call on the node, on the socket the node serves
 /// for each of its instances (`super::host`).
@@ -129,6 +129,11 @@ pub struct Manifest {
     /// version, `{"schema": N}`, as the last line of its output.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub export: Option<Vec<String>>,
+    /// With `replica`: the newest data schema version this build reads, as
+    /// its `export` prints it. A read copy of a newer schema is not served
+    /// here; the last one this build can read is, until it is updated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data_schema: Option<u32>,
 }
 
 /// How a plugin's data is kept across a channel's nodes.
@@ -471,6 +476,21 @@ impl Manifest {
             }
             (Some(_), Some(export)) => command_ok("export", export, EXPORT_ARGS)?,
             (None, None) => {}
+        }
+        match (&self.replica, self.data_schema) {
+            (Some(_), None) => {
+                return bad(
+                    "data_schema",
+                    "a plugin with replica says the newest data schema version it reads".into(),
+                )
+            }
+            (None, Some(_)) => {
+                return bad(
+                    "data_schema",
+                    "is declared only with replica = \"snapshot\"".into(),
+                )
+            }
+            _ => {}
         }
         let mut seen = BTreeSet::new();
         for credential in &self.credentials {
@@ -1046,6 +1066,7 @@ contract = 1
 exec = ["bin/hours"]
 replica = "snapshot"
 export = ["bin/hours", "export"]
+data_schema = 1
 
 [[tool]]
 name = "list"
@@ -1088,9 +1109,14 @@ replica = "queue"
         let error = Manifest::parse(&own).unwrap_err();
         assert!(error.contains("node's own"), "{error}");
 
+        let unschemed = HOURS.replace("data_schema = 1\n", "");
+        let error = Manifest::parse(&unschemed).unwrap_err();
+        assert!(error.contains("newest data schema"), "{error}");
+
         let unopted = HOURS
             .replace("replica = \"snapshot\"\n", "")
-            .replace("export = [\"bin/hours\", \"export\"]\n", "");
+            .replace("export = [\"bin/hours\", \"export\"]\n", "")
+            .replace("data_schema = 1\n", "");
         let error = Manifest::parse(&unopted).unwrap_err();
         assert!(error.contains("only by a plugin with replica"), "{error}");
 
@@ -1111,6 +1137,7 @@ replica = "queue"
         let mut local = m.clone();
         local.replica = None;
         local.export = None;
+        local.data_schema = None;
         for tool in &mut local.tools {
             tool.replica = None;
         }
