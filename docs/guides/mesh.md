@@ -87,8 +87,9 @@ update card, or saving an egress host for its repository or a fetch pattern to a
 channel's allow list, asks for your passkey with a
 prompt naming the peer and what the answer does there (and which arguments you edited),
 and the peer takes it only from a node its `admin_peers` names. Without that, the peer
-refuses the answer and says why; refusing a card, or any other answer, needs only that
-both nodes are members of the card's channel. A peer may change any key a remote edit may, except
+refuses the answer and says why; an admin answer also needs both nodes to be members of
+the card's channel. Refusing a card, or any other answer, needs only that the answering
+node is a member of the mesh. A peer may change any key a remote edit may, except
 who may reach or administer the node and where its credentials go: all of `[auth]` and
 `[mesh]` (`admin_peers` and the hub among them), a provider's `upstream`, `credential`
 and `login`, and `[embed] base_url` and `api_key_file`. Those, like the host-only keys,
@@ -189,6 +190,22 @@ once, and a repeated import reuses the workspace it made rather than leaking ano
 The hub can also roll up a channel's session and queue counts for nodes it has been
 explicitly handed that channel's key for. That is opt-in per channel, and revoked the
 moment the hub loses the key.
+
+## Channels a node does not hold
+
+A node holds the channels it was handed: it stores their credentials, provider
+sign-ins, repository records, clones, documents, memories and session workspaces, and
+runs their sessions. Every node in the mesh still shows what waits on you in every
+channel, held or not: each session's record (its task and state), its
+approval cards and questions, and its reviews and reports. You answer a card, decide a
+review or reply on it from any node, and the answer goes to the node that owns it.
+
+So a node that does not hold a channel does store some of it: the session rows, the
+card and question text, and the content of each review you open there, its diff
+included. It stores no transcript, credential, sign-in, repository record, clone,
+document or memory of the channel, and it starts, forks, moves and schedules no session
+on it: it refuses, saying it does not hold the channel, and the composer does not offer
+it for that channel.
 
 ## Repository setups a channel owns
 
