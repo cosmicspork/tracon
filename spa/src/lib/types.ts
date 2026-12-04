@@ -2476,6 +2476,29 @@ export interface RepoNodeBuild {
 /** A channel setting (a manifest item or a channel-wide grant) its nodes
     held differently before the operator key signed it, waiting for the
     operator to pick the one the channel keeps (`GET /api/channels/waiting`). */
+/** Where one plugin's data lives on a channel (`GET /api/channels/{name}/plugins`, #1303). */
+export interface ChannelPlugin {
+  name: string
+  /** Its `[ui]` title, when it has one and runs on this node. */
+  title: string | null
+  /** Whether this node runs it. */
+  installed: boolean
+  /** Whether its manifest opts in to one owner node per channel (`replica = "snapshot"`). */
+  replica: boolean
+  /** The node the channel's record names as its owner. */
+  owner: string | null
+  owner_since_ms: number | null
+}
+
+export interface ChannelPlugins {
+  channel: string
+  plugins: ChannelPlugin[]
+  /** The nodes holding the channel, any of which may own a plugin's data. */
+  holders: string[]
+  /** Whether this node can name an owner: it holds the operator key in a mesh that pins it. */
+  can_set: boolean
+}
+
 export interface WaitingChannelSetting {
   channel: string
   /** `manifest/<kind>/<name>` or `grant/<id>`. */

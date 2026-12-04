@@ -83,6 +83,53 @@ pub struct Manifest {
     /// only these there.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub node_methods: Vec<String>,
+    /// How its data is kept across the nodes of a channel (#1303). Unset,
+    /// each node keeps its own, as it always has. `snapshot`: one node of
+    /// each channel owns the data, the others hold a read copy of it, and
+    /// each tool says how a call to it is answered off the owner
+    /// ([`Tool::replica`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replica: Option<Replica>,
+}
+
+/// How a plugin's data is kept across a channel's nodes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Replica {
+    /// The owner publishes snapshots of its data; the others read them.
+    Snapshot,
+}
+
+/// How a call to one tool of a replicated plugin is answered on a node that
+/// does not own the channel's data.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ToolReplica {
+    /// Answered from the node's read copy.
+    Read,
+    /// A write sent to the owner, and held for it while it is away.
+    Queue,
+    /// A write sent to the owner, refused while it is away.
+    Owner,
+}
+
+impl ToolReplica {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ToolReplica::Read => "read",
+            ToolReplica::Queue => "queue",
+            ToolReplica::Owner => "owner",
+        }
+    }
+
+    /// How the install card says it.
+    pub fn shown(self) -> &'static str {
+        match self {
+            ToolReplica::Read => "answered from a read copy off the owner",
+            ToolReplica::Queue => "sent to the owner, held while it is away",
+            ToolReplica::Owner => "sent to the owner, refused while it is away",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -132,6 +179,10 @@ pub struct Tool {
     /// every tool or by none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub input_schema: Option<serde_json::Value>,
+    /// How a call is answered off the owner of the channel's data: declared
+    /// by every tool of a plugin with `replica`, and by none of one without.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replica: Option<ToolReplica>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -498,6 +549,38 @@ impl Manifest {
                     "description is offered only with input_schema; declare both".into(),
                 );
             }
+            match (self.replica, tool.replica) {
+                (None, Some(_)) => {
+                    return bad(
+                        &field,
+                        "replica is declared only by a plugin with replica = \"snapshot\"".into(),
+                    )
+                }
+                (Some(_), None) => {
+                    return bad(
+                        &field,
+                        "replica must say how a call off the owner is answered: \"read\", \"queue\" or \"owner\""
+                            .into(),
+                    )
+                }
+                (Some(_), Some(ToolReplica::Read)) if tool.hint == Hint::Write => {
+                    return bad(
+                        &field,
+                        "a write tool cannot be answered from a read copy; declare replica = \"queue\" or \"owner\""
+                            .into(),
+                    )
+                }
+                _ => {}
+            }
+        }
+        // A plugin lent credentials reaches an outside service from the node
+        // that holds them: its data is not the plugin's to copy (#1303).
+        if self.replica.is_some() && !self.credentials.is_empty() {
+            return bad(
+                "replica",
+                "a plugin lent credentials calls an outside service from its node and is never replicated"
+                    .into(),
+            );
         }
         let declaring = self
             .tools
@@ -640,7 +723,7 @@ impl Manifest {
         }
         for tool in &self.tools {
             out.push_str(&format!(
-                "- `{}__{}`: {}{}\n",
+                "- `{}__{}`: {}{}{}\n",
                 self.name,
                 tool.name,
                 tool.hint.as_str(),
@@ -648,8 +731,18 @@ impl Manifest {
                     ", consequential"
                 } else {
                     ""
-                }
+                },
+                tool.replica
+                    .map(|r| format!("; {}", r.shown()))
+                    .unwrap_or_default()
             ));
+        }
+        out.push_str("\n**Data**\n\n");
+        match self.replica {
+            Some(Replica::Snapshot) => out.push_str(
+                "- one node of each channel owns it; the others hold a read copy and send writes to the owner\n",
+            ),
+            None => out.push_str("- each node keeps its own\n"),
         }
         out.push_str("\n**Credentials**\n\n");
         if self.credentials.is_empty() {
@@ -731,15 +824,29 @@ pub fn diff(old: &Manifest, new: &Manifest) -> Vec<String> {
     }
     let shown_tool = |t: &Tool| {
         format!(
-            "{}{}",
+            "{}{}{}",
             t.hint.as_str(),
             if t.consequential {
                 ", consequential"
             } else {
                 ""
-            }
+            },
+            t.replica
+                .map(|r| format!(", replica {}", r.as_str()))
+                .unwrap_or_default()
         )
     };
+    if old.replica != new.replica {
+        let shown = |r: Option<Replica>| match r {
+            Some(Replica::Snapshot) => "one owner node per channel, read copies elsewhere",
+            None => "each node keeps its own",
+        };
+        lines.push(format!(
+            "data: {} → {}",
+            shown(old.replica),
+            shown(new.replica)
+        ));
+    }
     for tool in &new.tools {
         match old.tools.iter().find(|t| t.name == tool.name) {
             None => lines.push(format!("tool `{}` added ({})", tool.name, shown_tool(tool))),
@@ -894,6 +1001,88 @@ consequential = true
 entry = "ui/index.html"
 title = "SQL"
 "#;
+
+    /// A plugin opts in to one owner per channel with `replica`, and then
+    /// says of every tool how a call off the owner is answered (#1303).
+    #[test]
+    fn a_replicated_plugin_says_how_each_tool_is_answered_off_the_owner() {
+        const HOURS: &str = r#"
+name = "hours"
+version = "0.1.0"
+contract = 1
+exec = ["bin/hours"]
+replica = "snapshot"
+
+[[tool]]
+name = "list"
+hint = "read"
+replica = "read"
+
+[[tool]]
+name = "log"
+hint = "write"
+replica = "queue"
+"#;
+        let m = Manifest::parse(HOURS).unwrap();
+        assert_eq!(m.replica, Some(Replica::Snapshot));
+        assert_eq!(m.tools[1].replica, Some(ToolReplica::Queue));
+        let summary = m.summary();
+        assert!(
+            summary.contains("`hours__log`: write; sent to the owner, held while it is away"),
+            "{summary}"
+        );
+        assert!(
+            summary.contains("one node of each channel owns it"),
+            "{summary}"
+        );
+        assert!(Manifest::parse(EXAMPLE)
+            .unwrap()
+            .summary()
+            .contains("**Data**\n\n- each node keeps its own\n"));
+
+        let missing = HOURS.replace("replica = \"queue\"\n", "");
+        let error = Manifest::parse(&missing).unwrap_err();
+        assert!(
+            error.contains("must say how a call off the owner"),
+            "{error}"
+        );
+
+        let unopted = HOURS.replace("replica = \"snapshot\"\n", "");
+        let error = Manifest::parse(&unopted).unwrap_err();
+        assert!(error.contains("only by a plugin with replica"), "{error}");
+
+        let read_write = HOURS.replace("replica = \"queue\"", "replica = \"read\"");
+        let error = Manifest::parse(&read_write).unwrap_err();
+        assert!(
+            error.contains("cannot be answered from a read copy"),
+            "{error}"
+        );
+
+        let lent = HOURS.replace(
+            "[[tool]]\nname = \"list\"",
+            "[[credential]]\nname = \"db\"\npattern = \"db-*\"\n\n[[tool]]\nname = \"list\"",
+        );
+        let error = Manifest::parse(&lent).unwrap_err();
+        assert!(error.contains("never replicated"), "{error}");
+
+        let mut local = m.clone();
+        local.replica = None;
+        for tool in &mut local.tools {
+            tool.replica = None;
+        }
+        let lines = diff(&local, &m);
+        assert!(
+            lines.iter().any(|l| l
+                == "data: each node keeps its own → one owner node per channel, read copies elsewhere"),
+            "{lines:?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|l| l == "tool `log`: write → write, replica queue"),
+            "{lines:?}"
+        );
+    }
 
     /// Tools that say what they take are offered from the manifest; one
     /// that says so while another does not, or a schema that is not an
@@ -1300,6 +1489,7 @@ title = "SQL"
             consequential: false,
             description: None,
             input_schema: None,
+            replica: None,
         });
         new.tools.retain(|t| t.name != "write");
         new.credentials[0].lend = Lend::Approved;

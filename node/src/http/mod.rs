@@ -378,6 +378,14 @@ pub fn router(state: AppState) -> Router {
         .route("/api/plugins/{name}/restart", post(plugins::restart))
         .route("/api/plugins/{name}/ui", post(plugins::ui))
         .route("/api/plugins/{name}/icon", get(plugins::icon))
+        .route(
+            "/api/channels/{name}/plugins",
+            get(plugins::channel_plugins),
+        )
+        .route(
+            "/api/channels/{name}/plugins/{plugin}/owner",
+            put(plugins::set_owner),
+        )
         .route("/api/repos/recent", get(api::recent_repos))
         .route("/api/repos/branches", get(api::repo_branches))
         .route("/api/repos/needs", get(api::repo_needs))

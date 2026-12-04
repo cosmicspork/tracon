@@ -714,6 +714,17 @@ const BASE = {
   '/api/external': EXTERNAL,
   '/api/mcp-servers': MCP_SERVERS,
   '/api/plugins': PLUGINS,
+  // Where each plugin's data lives on the shown channel (#1303).
+  '/api/channels/*/plugins': (req) => ({
+    channel: decodeURIComponent(req.path.split('/')[3]),
+    plugins: [
+      { name: 'hours', title: 'Hours', installed: true, replica: true, owner: PEER, owner_since_ms: Date.now() - 86400000 },
+      { name: 'documents', title: 'Documents', installed: true, replica: true, owner: null, owner_since_ms: null },
+      { name: 'sql-review', title: 'SQL review', installed: true, replica: false, owner: null, owner_since_ms: null },
+    ],
+    holders: [SELF, PEER],
+    can_set: true,
+  }),
   '/api/plugins/sql-review/logs': {
     lines: [
       '[tracon] started 0.3.1 pid 48211',

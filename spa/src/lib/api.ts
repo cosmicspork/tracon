@@ -52,6 +52,7 @@ import type {
   NodeConfig,
   RepoEnvironments,
   WaitingChannelSetting,
+  ChannelPlugins,
   ConfigOp,
   PeerNodeConfig,
   ConfigPatchResult,
@@ -987,6 +988,14 @@ export const api = {
       ops,
     }),
   repoEnvironments: (node = '') => call<RepoEnvironments>('GET', nodePath(node, '/api/repos/environments')),
+  channelPlugins: (channel: string) =>
+    call<ChannelPlugins>('GET', `/api/channels/${encodeURIComponent(channel)}/plugins`),
+  setPluginOwner: (channel: string, plugin: string, node: string) =>
+    call<{ channel: string; plugin: string; owner: string; issued_ms: number }>(
+      'PUT',
+      `/api/channels/${encodeURIComponent(channel)}/plugins/${encodeURIComponent(plugin)}/owner`,
+      { node },
+    ),
   channelSettingsWaiting: () => call<{ waiting: WaitingChannelSetting[] }>('GET', '/api/channels/waiting'),
   resolveChannelSetting: (body: { channel: string; key: string; from?: string | null }) =>
     call<{ channel: string; key: string; issued_ms: number | null }>('POST', '/api/channels/waiting/resolve', body),

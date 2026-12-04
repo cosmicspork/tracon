@@ -617,3 +617,115 @@ pub async fn ui(
         "expires_ms": expires_ms,
     })))
 }
+
+/// `GET /api/channels/{name}/plugins`: where each plugin's data lives on
+/// the channel (#1303). Each plugin installed here and offered on it, with
+/// whether its manifest opts in to one owner node (`replica`), and the
+/// owner the channel's record names; then each plugin the channel records
+/// an owner for that this node does not run.
+pub async fn channel_plugins(
+    State(s): State<AppState>,
+    Path(channel): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let owners = crate::plugin_owner::owners(s.store(), &channel);
+    let owner = |name: &str| owners.iter().find(|(p, _, _)| p == name);
+    let mut out = Vec::new();
+    for row in s.store().plugins_list()? {
+        let Some(build) = &row.active else { continue };
+        if unoffered(&s, &row.name, build, &channel).is_some() {
+            continue;
+        }
+        let held = owner(&row.name);
+        out.push(json!({
+            "name": row.name,
+            "title": plugins::display_name(&build.manifest),
+            "installed": true,
+            "replica": build.manifest.replica.is_some(),
+            "owner": held.map(|(_, node, _)| node),
+            "owner_since_ms": held.map(|(_, _, ms)| ms),
+        }));
+    }
+    for (name, node, ms) in &owners {
+        if out.iter().any(|p| p["name"] == name.as_str()) {
+            continue;
+        }
+        out.push(json!({
+            "name": name,
+            "title": Value::Null,
+            "installed": false,
+            "replica": true,
+            "owner": node,
+            "owner_since_ms": ms,
+        }));
+    }
+    Ok(Json(json!({
+        "channel": channel,
+        "plugins": out,
+        "holders": s.store().nodes_in_channel(&channel)?,
+        "can_set": crate::repo_records::record_mode(&s.cfg)
+            && crate::policy::bundle::holds_key(),
+    })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OwnerBody {
+    node: String,
+}
+
+/// `PUT /api/channels/{name}/plugins/{plugin}/owner`: name the node that
+/// owns a plugin's data on the channel, the first time (#1303). Signed as
+/// the channel's record and sent to its nodes. An admin action, on a node
+/// that holds the operator key.
+pub async fn set_owner(
+    State(s): State<AppState>,
+    Path((channel, plugin)): Path<(String, String)>,
+    req: super::passkey::AdminRequest,
+) -> Result<Json<Value>, super::passkey::Refusal> {
+    let body: OwnerBody = req.json()?;
+    let node = body.node.trim().to_string();
+    for text in [channel.as_str(), plugin.as_str(), node.as_str()] {
+        if let Some(c) = super::config_api::hidden_char(text, &[]) {
+            return Err(ApiError::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                format!(
+                    "{} holds U+{:04X}, a character a confirmation could not show",
+                    super::config_prompt::quote(text),
+                    c as u32
+                ),
+            )
+            .into());
+        }
+    }
+    let shown = s
+        .store()
+        .get_node(&node)
+        .ok()
+        .flatten()
+        .map(|n| n.name)
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| node.clone());
+    req.confirm(
+        &s,
+        &format!(
+            "Make {} the owner of plugin {}'s data on channel {}",
+            super::config_prompt::quote(&shown),
+            super::config_prompt::quote(&plugin),
+            super::config_prompt::quote(&channel)
+        ),
+    )
+    .await?;
+    let record = crate::plugin_owner::set(&s.cfg, s.store(), &channel, &plugin, &node)
+        .map_err(|error| ApiError::new(StatusCode::CONFLICT, error))?;
+    let issued_ms = record.issued_ms;
+    s.cfg.recorded.send_settings(vec![record]);
+    if let Some(mesh) = &s.mesh {
+        mesh.send_settings();
+    }
+    Ok(Json(json!({
+        "channel": channel,
+        "plugin": plugin,
+        "owner": node,
+        "issued_ms": issued_ms,
+    })))
+}
