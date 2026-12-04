@@ -206,6 +206,15 @@ For this, home needs the operator key and `[mesh] home = true`, and every node n
 back. A node's own token and device approval still work, and on a node's own machine
 you need nothing.
 
+An admin action on a node (anything that asks for a passkey there) can be confirmed at
+home in the same way. The confirmation offers **Confirm at home**, and it is the only way
+when the node has no passkey of its own. It opens home in a window of its own. Home shows
+what the node says it is asking, you confirm with a passkey you enrolled at home, and
+home's window hands its word back to the node's window, and to no other origin. The node
+takes it only for exactly the request it asked about, once, within two minutes. What home
+confirms is the node's account of the request: confirm only what you just asked for there.
+The browser must allow that window to open.
+
 ## Who is in the mesh
 
 The hub's member list says who the hub routes frames for, and a mesh does not take the

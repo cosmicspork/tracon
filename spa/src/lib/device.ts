@@ -185,6 +185,9 @@ export interface HandOverCalls {
     replaced here: {@link StaleChallenge} has `call` send the request again
     for a fresh refusal. */
 export async function handOver(stepUp: StepUp, calls: HandOverCalls, now = Date.now()): Promise<DeviceStart> {
+  if (!stepUp.challenge_id) {
+    throw new Error('this node has no passkey of its own: confirm at home')
+  }
   if (now > stepUp.expires_ms - EXPIRY_MARGIN_MS) throw new StaleChallenge()
   try {
     return await calls.deviceStepUp(stepUp.challenge_id)

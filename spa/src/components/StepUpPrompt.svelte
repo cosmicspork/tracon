@@ -13,8 +13,13 @@
   const pending = $derived(stepUp.pending)
   const what = $derived(pending ? confirming(pending.stepUp) : null)
 
+  /** Only a passkey enrolled at the mesh's home can confirm: this node has
+      none of its own. */
+  const homeOnly = $derived(!!pending && !pending.stepUp.challenge_id)
+  const home = $derived(pending?.stepUp.home)
+
   /** Confirming in another browser, by choice or because this one cannot. */
-  const viaDevice = $derived(stepUp.elsewhere || !!stepUp.device)
+  const viaDevice = $derived(!homeOnly && (stepUp.elsewhere || !!stepUp.device))
 
   function onkey(e: KeyboardEvent) {
     if (e.key === 'Escape' && pending && !stepUp.busy) stepUp.cancel()
@@ -26,9 +31,11 @@
 {#if pending}
   <div class="scrim">
     <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="step-up-title" data-testid="step-up">
-      <h2 id="step-up-title">{viaDevice ? 'Confirm in a browser with your passkey' : 'Confirm with your passkey'}</h2>
+      <h2 id="step-up-title">
+        {homeOnly ? 'Confirm at home with your passkey' : viaDevice ? 'Confirm in a browser with your passkey' : 'Confirm with your passkey'}
+      </h2>
       <p>
-        Confirm with your passkey.
+        {homeOnly ? "Confirm with the passkey you use at the mesh's home." : 'Confirm with your passkey.'}
       </p>
       {#if what?.headline}<p class="what" data-testid="step-up-summary">{what.headline}</p>{/if}
       {#if what?.detail}<code class="action">{what.detail}</code>{/if}
@@ -37,9 +44,23 @@
       {:else if viaDevice && !stepUp.problem}
         <p>Asking the node…</p>
       {/if}
+      {#if stepUp.atHome}<p data-testid="step-up-at-home">Confirm in home's window; this one carries on once you have.</p>{/if}
       {#if stepUp.problem}<p class="err" data-testid="step-up-problem">{stepUp.problem}</p>{/if}
       <div class="acts">
-        {#if stepUp.elsewhere}
+        {#if home}
+          <button
+            class={homeOnly ? 'btn p' : 'lnk'}
+            type="button"
+            onclick={() => stepUp.confirmAtHome()}
+            disabled={stepUp.busy}
+            data-testid="step-up-home"
+          >
+            {stepUp.atHome ? 'Open home again' : 'Confirm at home'}
+          </button>
+        {/if}
+        {#if homeOnly}
+          <!-- No passkey here: home is the only way. -->
+        {:else if stepUp.elsewhere}
           {#if stepUp.problem}
             <button class="btn p" type="button" onclick={() => void stepUp.confirmElsewhere()} data-testid="step-up-elsewhere">
               Ask again

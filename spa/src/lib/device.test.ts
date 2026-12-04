@@ -341,7 +341,7 @@ describe('a stale challenge', () => {
     }) as typeof fetch
     const given: string[] = []
     setStepUpHandler(async (s) => {
-      given.push(s.challenge_id)
+      given.push(s.challenge_id ?? '')
       if (s.challenge_id === 'old') throw new StaleChallenge()
       return 'the-proof'
     })
