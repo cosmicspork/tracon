@@ -26,10 +26,10 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use x25519_dalek::PublicKey;
 
-use crate::admin::AdminStatement;
 use crate::envelope::{seal_to, EnvelopeError, Sealed, SealedBox};
 use crate::keyring::{channel_aad, Keyring, EPOCH_ID_LEN};
 use crate::keys::{key32, Identity};
+use crate::operator_assertion::OperatorAssertion;
 use crate::{put_bytes, put_str};
 
 /// The channel every node is a member of: presence, enrollment handoffs,
@@ -586,17 +586,15 @@ pub enum Command {
         /// Additive like `arguments_hash`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         preview_hash: Option<String>,
-        /// The sender's [`AdminStatement`] for an answer the owner counts as
-        /// an admin action (allowing a setup proposal, a Dockerfile trial, a
+        /// The [`OperatorAssertion`] for an answer the owner counts as an
+        /// admin action (allowing a setup proposal, a Dockerfile trial, a
         /// plugin install or update, a host for the repository's egress, or a
-        /// fetch pattern for the channel's allow list):
-        /// its operator confirmed exactly this answer on exactly this owner.
-        /// The owner requires it, and the sender in its `[mesh]
-        /// admin_peers`, for those answers alone. Additive: an older owner
-        /// ignores it and refuses such an answer as before. Boxed, as most
-        /// answers carry none.
+        /// fetch pattern for the channel's allow list): signed by the
+        /// operator key for exactly this answer on exactly this owner
+        /// (`admin::op_hash`). The owner requires it for those answers alone.
+        /// Boxed, as most answers carry none.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        statement: Option<Box<AdminStatement>>,
+        statement: Option<Box<OperatorAssertion>>,
     },
     /// Answer an operator question the receiver holds: a choice it offered,
     /// the operator's own words, or both. The owner answers it as a local
@@ -667,10 +665,8 @@ pub enum Command {
     /// get the sign-in URL back, send the pasted code, disconnect — so it
     /// rides the command path; the login subprocess stays on the owner.
     ///
-    /// Each carries the sender's [`AdminStatement`]: the operator confirmed
-    /// this very command on the sender, which the owner requires of a peer
-    /// it lets administer it (`[mesh] admin_peers`). Additive: an older
-    /// owner ignores it, and an older sender names none and is refused.
+    /// Each carries an [`OperatorAssertion`]: the operator key signed this
+    /// very command for the owner, which the owner requires.
     ProviderConnect {
         name: String,
         #[serde(default)]
@@ -682,22 +678,22 @@ pub enum Command {
         /// Sign in again for the sign-in the owner holds under this
         /// credential, in its place: its own channels and sharing, which
         /// `channels` and `share` then only repeat. Additive: an older owner
-        /// does not know it, and refuses the statement, which covers it.
+        /// does not know it, and refuses the assertion, which covers it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         replace: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        statement: Option<AdminStatement>,
+        statement: Option<OperatorAssertion>,
     },
     ProviderCode {
         name: String,
         code: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        statement: Option<AdminStatement>,
+        statement: Option<OperatorAssertion>,
     },
     ProviderDisconnect {
         name: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        statement: Option<AdminStatement>,
+        statement: Option<OperatorAssertion>,
     },
     /// An intentional notification that the destination node delivers only to
     /// its own subscribed devices. The sender waits for this node's attempt
@@ -757,27 +753,25 @@ pub enum Command {
     },
     /// Read the owner's `node.toml` as its own `GET /api/config` shows it:
     /// no secret, no value of a key it does not know, no comment. Answered
-    /// only for a peer the owner's `[mesh] admin_peers` names. An older peer
+    /// for any member of the mesh its signed node list names. An older peer
     /// cannot read this op and answers that it runs an older build.
     ConfigRead,
     /// Edit the owner's `node.toml`: `ops` in `PATCH /api/config`'s own
-    /// shape, decided against `expected_hash`. Run only for a peer the
-    /// owner's `[mesh] admin_peers` names, with the [`AdminStatement`] its
-    /// operator confirmed for exactly this edit on exactly this owner, and
-    /// never after `not_after_ms`. Never queued for later.
+    /// shape, decided against `expected_hash`. Run only with the
+    /// [`OperatorAssertion`] signed for exactly this edit on exactly this
+    /// owner, and never after `not_after_ms`. Never queued for later.
     ConfigPatch {
         expected_hash: String,
         ops: Vec<Value>,
-        statement: AdminStatement,
+        statement: OperatorAssertion,
         not_after_ms: i64,
     },
     /// Run one of the owner's own admin routes for an admin peer, as its own
     /// operator would from its interface: `method` and `path` (no query) name
     /// the route, `body` is its JSON body. The owner runs only the routes it
-    /// lets a peer reach (`http::peer_routes`), only for a peer its `[mesh]
-    /// admin_peers` names, and, for anything but a read, only with the
-    /// [`AdminStatement`] its operator confirmed for exactly this request on
-    /// exactly this owner. Answered as `{ status, body }`, the route's own
+    /// lets a peer reach (`http::peer_routes`), and, for anything but a
+    /// read, only with the [`OperatorAssertion`] signed for exactly this
+    /// request on exactly this owner. Answered as `{ status, body }`, the route's own
     /// answer. An older peer cannot read this op and answers that it runs an
     /// older build.
     AdminRequest {
@@ -786,13 +780,12 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         body: Option<Value>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        statement: Option<Box<AdminStatement>>,
+        statement: Option<Box<OperatorAssertion>>,
     },
     /// Start a fresh reviewer on a review the owner holds, as its own
     /// operator would from the review page. It spends the owner's models and
-    /// budget, so it is an admin command: run only for a peer the owner's
-    /// `[mesh] admin_peers` names, with the [`AdminStatement`] its operator
-    /// confirmed for exactly this start. `revision_id` is the revision the
+    /// budget, so it is an admin command: run only with the
+    /// [`OperatorAssertion`] signed for exactly this start. `revision_id` is the revision the
     /// operator was looking at; the owner refuses the start once it holds a
     /// newer one. An older peer cannot read this op and answers that it runs
     /// an older build.
@@ -801,7 +794,7 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         revision_id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        statement: Option<AdminStatement>,
+        statement: Option<OperatorAssertion>,
     },
     /// Ask a node that builds DigitalOcean templates to make one for a
     /// portable template key: `repository` (a forge identity, empty for the
@@ -1615,8 +1608,17 @@ mod tests {
             serde_json::from_value::<Command>(v).unwrap(),
             Command::ConfigRead
         );
-        let (a, b, _) = ids();
-        let statement = AdminStatement::sign(&a, &b.node_id(), &"00".repeat(32), "s", "local", 1);
+        let (_, b, _) = ids();
+        let statement = OperatorAssertion {
+            purpose: crate::operator_assertion::Purpose::Admin,
+            target: b.node_id(),
+            nonce: "0".repeat(32),
+            issued_ms: 1,
+            not_after_ms: 2,
+            op_hash: Some("00".repeat(32)),
+            home_session: "local".into(),
+            sig_hex: "00".repeat(64),
+        };
         let patch = Command::ConfigPatch {
             expected_hash: "h".into(),
             ops: vec![serde_json::json!({ "op": "remove", "key": "x" })],
@@ -1625,7 +1627,7 @@ mod tests {
         };
         let v = serde_json::to_value(&patch).unwrap();
         assert_eq!(v["op"], "config_patch");
-        assert_eq!(v["statement"]["issuer"], a.node_id());
+        assert_eq!(v["statement"]["target"], b.node_id());
         assert_eq!(serde_json::from_value::<Command>(v).unwrap(), patch);
     }
 

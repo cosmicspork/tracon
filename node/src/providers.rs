@@ -101,8 +101,8 @@ struct Inflight {
     started_ms: i64,
     cancel: CancellationToken,
     state: InflightState,
-    /// For a sign-in a peer started: the admin statement its operator
-    /// confirmed the connect with (`mesh::admin`), which the pasted code
+    /// For a sign-in a peer started: the operator's word the connect
+    /// carried (`mesh::admin`), which the pasted code
     /// that finishes this sign-in rides on ([`Providers::confirmed_login`]).
     confirmed: Option<String>,
 }
@@ -1644,7 +1644,7 @@ impl Providers {
     }
 
     /// Record that the sign-in for `name` that `owner` has in progress was
-    /// started on the strength of the admin statement `confirmation`.
+    /// started on the strength of the operator's word `confirmation`.
     pub fn confirm_login(&self, name: &str, owner: &LoginOwner, confirmation: &str) {
         if let Some(slot) = self.inflight.lock().get_mut(name) {
             if &slot.owner == owner && matches!(slot.state, InflightState::Pending(_)) {

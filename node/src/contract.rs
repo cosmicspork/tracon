@@ -193,10 +193,6 @@ pub const OMITTED_TABLES: &[(&str, &str)] = &[
         "credential revocations, by peer",
     ),
     (
-        "mesh_admin_statement",
-        "spent admin statements: replay protection",
-    ),
-    (
         "operator_assertion_spent",
         "spent assertions from home: replay protection",
     ),

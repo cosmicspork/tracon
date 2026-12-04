@@ -352,10 +352,10 @@ export function answerBody(
 /**
  * Where `path` (`/api/...`) runs on `node`: this node's own route when `node`
  * is empty, or the peer's, run there over the mesh (`/api/nodes/{id}/admin/...`).
- * A peer answers only if its `[mesh] admin_peers` names this node (a refusal of
- * kind `not_admin_peer` says so), runs only the admin routes it lets a peer
- * reach, and takes no query. A write is confirmed here, with a prompt naming
- * the peer.
+ * A peer answers any mesh member's read, runs a write only with the operator's
+ * word for it (signed by the operator key, here or at the mesh's home), runs
+ * only the admin routes it lets a peer reach, and takes no query. A write is
+ * confirmed with a prompt naming the peer.
  */
 export function nodePath(node: string | undefined, path: string): string {
   if (!node) return path
@@ -966,15 +966,14 @@ export const api = {
       the hash now). Off the node's machine a passkey confirms it. */
   patchConfig: (expectedHash: string, ops: ConfigOp[]) =>
     call<ConfigPatchResult>('PATCH', '/api/config', { expected_hash: expectedHash, ops }),
-  /** A node's node.toml, this one's or a peer's over the mesh. A peer
-      answers only if its `[mesh] admin_peers` names the serving node; its
-      refusal (`kind: not_admin_peer`) says so. */
+  /** A node's node.toml, this one's or a peer's over the mesh, which any
+      mesh member reads. */
   nodeConfig: (nodeId: string) =>
     call<PeerNodeConfig>('GET', `/api/nodes/${encodeURIComponent(nodeId)}/config`),
   /** Typed edits of a node's node.toml. For a peer, confirmed here (a
       passkey off this machine, with a prompt naming the peer and the keys)
-      and run there only if that peer names this node in `[mesh]
-      admin_peers`; never queued for a peer that is away. */
+      and run there only with the operator's word for it; never queued for
+      a peer that is away. */
   patchNodeConfig: (nodeId: string, expectedHash: string, ops: ConfigOp[]) =>
     call<ConfigPatchResult>('PATCH', `/api/nodes/${encodeURIComponent(nodeId)}/config`, {
       expected_hash: expectedHash,
@@ -1052,7 +1051,7 @@ export const api = {
   /** Have another browser confirm the admin action whose challenge this is. */
   /** At home: confirm an admin request on another node with a passkey
       enrolled here, for the proof that node takes. */
-  meshConfirm: (ask: { target: string; op_hash: string; action?: string; summary?: string }) =>
+  meshConfirm: (ask: { target: string; op_hash: string; via?: string; action?: string; summary?: string }) =>
     call<{ proof: string; origin: string; op_hash: string; target: string }>('POST', '/api/auth/mesh/confirm', ask),
   deviceStepUp: (challengeId: string) =>
     call<DeviceStart>('POST', '/api/auth/device/stepup', { challenge_id: challengeId }),
@@ -1086,8 +1085,7 @@ export const api = {
   /** Register a new provider naming an already-sealed credential (seal it
       first with `importCredentials`). An admin action: a passkey off the
       node's machine. The serving node always: a peer's node.toml is edited
-      through `patchNodeConfig`, and only where that peer names this node in
-      its `[mesh] admin_peers`. */
+      through `patchNodeConfig`, with the operator's word for it. */
   createProvider: (body: { name: string; upstream: string; shape: string; credential: string; login?: string | null }) =>
     call<{ created: string; restart_required: boolean }>('POST', '/api/providers', body),
   /** Change the channels one of a provider's sign-ins serves: the one held
@@ -1109,8 +1107,8 @@ export const api = {
   catalogue: () => call<{ providers: Record<string, ProviderCatalogue> }>('GET', '/api/node/catalogue'),
   // Node-scoped provider actions: the serving node runs them itself or seals
   // the command to the owner. On a peer each one is an admin action confirmed
-  // here, which the peer runs only if it names this node in its `[mesh]
-  // admin_peers`; the pasted code that finishes a confirmed sign-in rides on
+  // here or at the mesh's home, which the peer runs only with the operator's
+  // word for it; the pasted code that finishes a confirmed sign-in rides on
   // the connect's confirmation and asks for no second passkey. Automatic callback capture is accepted
   // only when this is the serving node and the request itself arrived on
   // loopback.

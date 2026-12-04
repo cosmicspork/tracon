@@ -26,14 +26,14 @@ test('this node is picked first, then the peers by name, saying which are away',
   expect(nodeChoices([])).toEqual([{ id: '', label: 'This node' }])
 })
 
-test('a peer that does not name this node says what to change', () => {
-  const refused = new ApiError(403, 'homelab does not name bazzite', undefined, undefined, 'not_admin_peer')
+test('a change nothing here can vouch for says which peer refused it', () => {
+  const refused = new ApiError(403, 'this node does not hold the operator key', undefined, undefined, 'step_up_unavailable', 'no_operator_key')
   expect(peerFailure(nodes, 'peer-b', refused)).toBe(
-    'homelab must list this node in [mesh] admin_peers to be administered from here. homelab does not name bazzite',
+    "homelab takes a change only with the operator's word for it. this node does not hold the operator key",
   )
   // Any other refusal, or one about this node, is shown as it came.
   expect(peerFailure(nodes, 'peer-b', new ApiError(409, 'busy', undefined, undefined, 'peer_refused'))).toBe('busy')
-  expect(peerFailure(nodes, '', refused)).toBe('homelab does not name bazzite')
+  expect(peerFailure(nodes, '', refused)).toBe('this node does not hold the operator key')
   expect(peerFailure(nodes, 'peer-b', 'plain')).toBe('plain')
 })
 

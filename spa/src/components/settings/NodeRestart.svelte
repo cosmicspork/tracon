@@ -4,8 +4,8 @@
   // restarts and what a restart applies, and has the same single Restart
   // control as the banner (`RestartAction`). Not gated on being at the node:
   // off it, the passkey prompt confirms the restart, and a refusal is shown
-  // inline. A peer that names this node in its `[mesh] admin_peers` is
-  // restarted the same way from here; its status is read from it.
+  // inline. A peer is restarted the same way from here, with the operator's
+  // word for it; its status is read from it.
   import { onMount } from 'svelte'
   import Card from './Card.svelte'
   import NodePicker from './NodePicker.svelte'
@@ -43,7 +43,7 @@
   })
 </script>
 
-<Card title="Restart" note="Restart this node, or a peer that lists it in [mesh] admin_peers: running turns are waited for or ended as you choose, and this page reconnects when this node is back.">
+<Card title="Restart" note="Restart this node, or a peer, with the operator's word for it: running turns are waited for or ended as you choose, and this page reconnects when this node is back.">
   {#snippet actions()}<NodePicker value={node} onchange={(next) => void pick(next)} />{/snippet}
   {#if failure}
     <p class="blocked">{failure}</p>

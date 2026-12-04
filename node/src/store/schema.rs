@@ -2260,6 +2260,12 @@ const MIGRATIONS: &[&str] = &[
         until_ms INTEGER NOT NULL
     );
     "#,
+    // 116: a peer's admin command carries the operator's word, spent in
+    // `operator_assertion_spent` (#1299); the admin statements a peer's own
+    // key signed are gone with `[mesh] admin_peers`.
+    r#"
+    DROP TABLE IF EXISTS mesh_admin_statement;
+    "#,
 ];
 
 /// Migrations that SQL alone cannot express, run right after the numbered

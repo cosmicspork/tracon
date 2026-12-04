@@ -75,25 +75,29 @@ the new member the selected channel keys and signed policy, not the private sign
 key. Logging
 a browser into an existing node does not enroll another machine or grant it keys.
 
-**A reachable node can be configured remotely, if it lets you.** On the node to be
-administered, list the administering node's id (`tracon mesh id` on it) in `[mesh]
-admin_peers`. Then, from the administering node, **Settings → Connections** signs
-that node's providers in and out, and **Settings → Configuration → A peer's node.toml** reads
-and edits its configuration. Each change is confirmed with your passkey on the node
-you are using, with a prompt naming the peer and the start of its id, and the peer
-checks it again before it runs it. The same goes for the peer's admin cards in your
-queue: allowing its repository setup proposal, Dockerfile trial or plugin install or
-update card, or saving an egress host for its repository or a fetch pattern to a
-channel's allow list, asks for your passkey with a
-prompt naming the peer and what the answer does there (and which arguments you edited),
-and the peer takes it only from a node its `admin_peers` names. Without that, the peer
-refuses the answer and says why; an admin answer also needs both nodes to be members of
-the card's channel. Refusing a card, or any other answer, needs only that the answering
-node is a member of the mesh. A peer may change any key a remote edit may, except
-who may reach or administer the node and where its credentials go: all of `[auth]` and
-`[mesh]` (`admin_peers` and the hub among them), a provider's `upstream`, `credential`
-and `login`, and `[embed] base_url` and `api_key_file`. Those, like the host-only keys,
-are changed at the node or with its own passkey.
+**A reachable node can be configured remotely, with the operator's word.** Any member
+of the mesh reads another node's settings; a change runs only with an assertion signed
+by the operator key the node pins (`tracon operator key share` gives the key to a node;
+the mesh's home holds it). From a node that holds the key, **Settings → Connections**
+signs another node's providers in and out, and **Settings → Configuration → A peer's
+node.toml** reads and edits its configuration. Each change is confirmed with your
+passkey on the node you are using (or at its machine), with a prompt naming the peer
+and the start of its id, and the peer checks the key's signature, that it is for
+exactly that change on exactly that node, and that it was not used before. On a node
+that does not hold the key, the prompt sends you to the mesh's home to confirm there.
+The same goes for the peer's admin cards in your queue: allowing its repository setup
+proposal, Dockerfile trial or plugin install or update card, or saving an egress host
+for its repository or a fetch pattern to a channel's allow list, asks for the
+operator's word with a prompt naming the peer and what the answer does there (and
+which arguments you edited). Without it, the peer refuses the answer and says why; an
+admin answer also needs both nodes to be members of the card's channel. Refusing a
+card, or any other answer, needs only that the answering node is a member of the
+mesh. A peer may change any key a remote edit may, except who may reach the node and
+where its credentials go: all of `[auth]` and `[mesh]` (the hub among them), a
+provider's `upstream`, `credential` and `login`, and `[embed] base_url` and
+`api_key_file`. Those, like the host-only keys, are changed at the node or with its
+own passkey. The `[mesh] admin_peers` list earlier builds read is gone, and a node
+ignores it.
 
 The same node picker appears where a node's other admin actions live, so a node you
 administer is run from yours: **Settings → Plugins** (check for an update, roll back,

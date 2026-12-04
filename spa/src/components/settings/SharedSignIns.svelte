@@ -4,8 +4,8 @@
   // one set to renew (`[mesh] renew_credentials`), or else the only one on
   // an always-on runtime, goes first. When none does, every holder waits
   // for the hub's claim, and this offers to set one: the same node.toml
-  // edit Configuration makes, here or on the peer (which must name this
-  // node in `[mesh] admin_peers`).
+  // edit Configuration makes, here or on the peer (with the operator's word
+  // for it).
   import Card from './Card.svelte'
   import { nodeDisplayName } from '../../lib/names'
   import { api, ApiError } from '../../lib/api'
@@ -43,8 +43,8 @@
       failed = {
         ...failed,
         [key]:
-          cause instanceof ApiError && cause.kind === 'not_admin_peer'
-            ? `${nodeName(nodeId)} does not let this node change its settings: set [mesh] renew_credentials = true there, or add this node to its [mesh] admin_peers. ${message}`
+          cause instanceof ApiError && cause.reason === 'no_operator_key'
+            ? `Nothing here can vouch for the operator on ${nodeName(nodeId)}: set [mesh] renew_credentials = true there, or do this from a node that holds the operator key. ${message}`
             : message,
       }
     } finally {

@@ -310,7 +310,7 @@
           : 'canonical, no-space identifier',
   )
   /** The node whose local grants are shown and changed: empty for this
-      one, or a peer that names this node in its `[mesh] admin_peers`. */
+      one, or a peer, changed with the operator's word for it. */
   let grantsNode = $state('')
   let authorityError = $state('')
   const grantsNodeName = $derived(grantsNode ? nodeDisplayName(store.nodes, grantsNode) : (store.node?.name ?? 'the serving node'))

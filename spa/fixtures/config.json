@@ -1108,24 +1108,6 @@
     },
     {
       "admin": true,
-      "apply": "live",
-      "editable": true,
-      "editable_at_node": true,
-      "editable_by_peer": false,
-      "exec_path": false,
-      "fs_path": false,
-      "key": "mesh.admin_peers",
-      "path": null,
-      "secret": false,
-      "shape": {
-        "item": "string",
-        "kind": "list",
-        "optional": false
-      },
-      "why_not_by_peer": "decides who may reach or administer this node, so it is changed at the node or with its own passkey, never by a peer"
-    },
-    {
-      "admin": true,
       "apply": "restart",
       "editable": true,
       "editable_at_node": true,

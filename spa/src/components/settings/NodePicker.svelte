@@ -1,8 +1,8 @@
 <script lang="ts">
   // Which node a Settings card acts on: this one, or a peer administered
-  // from here. Shown only when there is a peer to pick. A peer runs what the
-  // card does only if its `[mesh] admin_peers` names this node, and each
-  // change is confirmed here with a prompt naming that peer.
+  // from here. Shown only when there is a peer to pick. A peer runs a change
+  // the card makes only with the operator's word for it, signed by the operator key, confirmed
+  // here or at the mesh's home with a prompt naming that peer.
   import { nodeChoices } from '../../lib/peer-admin'
   import { store } from '../../lib/store.svelte'
 
@@ -15,7 +15,7 @@
 </script>
 
 {#if choices.length > 1}
-  <label class="node" title="A peer must list this node in [mesh] admin_peers">
+  <label class="node" title="A change on a peer carries the operator's word, signed by the operator key">
     Node
     <select
       aria-label="Node to administer"

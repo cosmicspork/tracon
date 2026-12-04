@@ -1,7 +1,7 @@
 //! The admin routes a peer may run on this node over the mesh.
 //!
-//! An admin peer (named in `[mesh] admin_peers`) administers this node
-//! through `admin_request`, which runs one of this node's own routes as its
+//! Another node of the mesh administers this node, with the operator's
+//! word for each write (`mesh::admin`), through `admin_request`, which runs one of this node's own routes as its
 //! interface would. Only the routes listed here are reachable that way: the
 //! actions an operator takes on a node they administer from another (plugin
 //! updates, rollbacks and restarts, authority grants, reopening a channel to
@@ -17,7 +17,7 @@
 
 use serde_json::Value;
 
-/// What a route is: a read, which an admin peer runs with no statement, or a
+/// What a route is: a read, which a peer runs with no assertion, or a
 /// write, worded for the prompt from its path parameters and body (or
 /// refused, with why, when the body asks for more than a peer may).
 #[derive(Clone, Copy)]

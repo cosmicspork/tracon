@@ -1,7 +1,8 @@
 // Administering a peer from this node's Settings: which nodes a page can act
-// on, and what a refusal from one says. A peer runs an action from here only
-// if its `[mesh] admin_peers` names this node; everything else about the
-// action is the peer's own route's (`nodePath` in api.ts).
+// on, and what a refusal from one says. A peer runs a change from here only
+// with the operator's word for it, signed by the operator key this node or
+// the mesh's home holds; everything else about the action is the peer's own
+// route's (`nodePath` in api.ts).
 import { ApiError } from './api'
 import { nodeDisplayName } from './names'
 import type { NodeInfo } from './types'
@@ -25,12 +26,12 @@ export function nodeChoices(nodes: readonly NodeInfo[]): NodeChoice[] {
   return [{ id: '', label: self ? `${nodeDisplayName(nodes, self.id)} (this node)` : 'This node' }, ...peers]
 }
 
-/** What a page shows for a failed action on `node`: for a peer that does
-    not name this node in its `admin_peers`, what to change and where. */
+/** What a page shows for a failed action on `node`: where nothing here can
+    vouch for the operator, which peer refused and what would. */
 export function peerFailure(nodes: readonly NodeInfo[], node: string, cause: unknown): string {
   const message = cause instanceof Error ? cause.message : String(cause)
-  if (node && cause instanceof ApiError && cause.kind === 'not_admin_peer') {
-    return `${nodeDisplayName(nodes, node)} must list this node in [mesh] admin_peers to be administered from here. ${message}`
+  if (node && cause instanceof ApiError && cause.reason === 'no_operator_key') {
+    return `${nodeDisplayName(nodes, node)} takes a change only with the operator's word for it. ${message}`
   }
   return message
 }

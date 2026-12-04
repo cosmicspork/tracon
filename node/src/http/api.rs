@@ -3451,8 +3451,7 @@ pub async fn answer_permission(
             }
         }
         // A peer's card is decided by the peer, which takes this answer only
-        // from a node its `[mesh] admin_peers` names, with a statement this
-        // node's operator confirmed for exactly the answer it receives.
+        // with the operator's word for exactly the answer it receives.
         Ok(Some((owner, AdminAnswer { summary, .. }))) => {
             let op_hash = crate::mesh::admin::op_hash(&owner, &answer.clone().into_frame(&id));
             let statement =
@@ -4861,8 +4860,8 @@ pub struct StartReviewerBody {
 /// approved or rejected, which takes no reviewer's verdict. It starts a
 /// session on the operator's models and budget, so it is an admin action.
 ///
-/// A review a peer owns is started there: confirmed here for that peer, and
-/// run there only if it names this node in its `[mesh] admin_peers`. What
+/// A review a peer owns is started there, with the operator's word for that
+/// start on that peer (`peer_admin::confirm`). What
 /// the owner answers, a refusal included, is what this returns.
 pub async fn start_review_session(
     State(s): State<AppState>,
@@ -8262,7 +8261,7 @@ async fn admin_on_peer(
     parts: &axum::http::request::Parts,
     node_id: &str,
     line: &str,
-    command: impl Fn(Option<proto::admin::AdminStatement>) -> proto::frame::Command,
+    command: impl Fn(Option<proto::operator_assertion::OperatorAssertion>) -> proto::frame::Command,
     timeout: std::time::Duration,
 ) -> Result<Json<serde_json::Value>, super::config_api::Refused> {
     let op_hash = crate::mesh::admin::op_hash(node_id, &command(None));
@@ -8295,8 +8294,8 @@ fn admin_body<T: serde::de::DeserializeOwned + Default>(
 }
 
 /// `POST /api/nodes/{id}/providers/{name}/connect`. Here, an admin action
-/// as on the direct route. On a peer, confirmed here for that peer and run
-/// there only if it names this node in its `[mesh] admin_peers`.
+/// as on the direct route. On a peer, run there with the operator's word for
+/// exactly that command on that peer (`peer_admin::confirm`).
 pub async fn node_connect_provider(
     State(s): State<AppState>,
     super::auth::Local(local): super::auth::Local,
@@ -8371,7 +8370,7 @@ pub async fn node_provider_code(
             statement: None,
         };
         match peer_command(&s, &node_id, unconfirmed, timeout).await {
-            Err(ApiError(_, message)) if message.contains("carry the statement") => {}
+            Err(ApiError(_, message)) if message.contains("carry the operator's word") => {}
             other => return other.map(Json).map_err(super::peer_admin::refused),
         }
     }
@@ -9101,9 +9100,9 @@ fn valid_operator_notification(title: &str, body: &str, path: &str, device_ids: 
 /// commands not named here check their own scope as they run.
 ///
 /// An admin command (a provider sign-in, a read or edit of `node.toml`, a
-/// reviewer start) is decided first, and needs more than a channel: the sender named in this
-/// node's `[mesh] admin_peers`, with a statement its operator confirmed for
-/// exactly that command here ([`admin_peer`]). An answer that allows one of
+/// reviewer start) is decided first, and needs more than a channel: the
+/// operator's word, signed by the operator key, for exactly that command
+/// here ([`admin_peer`]). An answer that allows one of
 /// this node's admin cards needs the same once its channel is checked
 /// ([`admin_answer_peer`]). What either admits is returned, for the audit
 /// log.
@@ -9121,9 +9120,8 @@ fn authorise_forwarded(
 }
 
 /// Whether `sender` may give an answer that is an admin action here
-/// ([`admin_answer`]): what any admin command from a peer needs, the sender
-/// named in this node's `[mesh] admin_peers` and a statement its operator
-/// confirmed for exactly this answer (card, option and any edited
+/// ([`admin_answer`]): what any admin command from a peer needs, the
+/// operator's word for exactly this answer (card, option and any edited
 /// arguments), which this spends. `Ok(None)` for any other command or
 /// answer.
 fn admin_answer_peer(
@@ -9306,10 +9304,10 @@ fn forwarded_scope(s: &AppState, sender: &str, command: &proto::frame::Command) 
     }
 }
 
-/// Whether `sender` may run the admin command `command` here: named in
-/// this node's `[mesh] admin_peers`, and (for anything but a read) carrying
-/// a statement its operator confirmed for exactly this command on this node,
-/// which this spends (`mesh::admin`).
+/// Whether `sender` may run the admin command `command` here: a listed
+/// member of the mesh, and (for anything but a read) carrying the operator's
+/// word for exactly this command on this node, which this spends
+/// (`mesh::admin`).
 fn admin_peer(
     s: &AppState,
     sender: &str,

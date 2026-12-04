@@ -3,7 +3,8 @@
   // its admin actions with a passkey enrolled here (`lib/homeConfirm.ts`).
   // What it is, is that node's account of it; what is confirmed is only
   // that one request on that one node. The proof goes back to the window
-  // that opened this one, at that node's own origin, and nowhere else.
+  // that opened this one, at the origin of the node that asked (the target,
+  // or `via` for an action on a peer), and nowhere else.
   import { api, ApiError } from '../lib/api'
   import { HOME_CONFIRM_KIND, type HomeConfirmAsk } from '../lib/homeConfirm'
   import { StepUpCancelled } from '../lib/stepup.svelte'

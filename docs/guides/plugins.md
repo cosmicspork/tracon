@@ -84,8 +84,9 @@ the tools, the credentials (marking those lent only to a call from an approved c
 the UI, the egress it declares (shown, not enforced) and the formats, and pins the
 archive's sha256. Nothing is installed until you allow it. Allowing it is an admin
 action, so from off the node's machine a passkey confirms it. Another node can allow it
-too when the plugin's node names that node in its `[mesh] admin_peers`: the card shows
-on every member of its channel, and allowing it there asks for that node's passkey,
+too, with the operator's word for it: the card shows on every member of its channel,
+and allowing it there asks for the operator key's signature (that node's passkey where
+it holds the key, or a confirmation at the mesh's home),
 with a prompt naming the plugin's node and the start of its id. Before the build becomes
 the active one, the node checks it again on disk. `tracon plugin add ./dist/<archive>.tar.gz` stages an archive
 you hold, for testing the shipped shape on a scratch node. It is pinned by its own
@@ -103,9 +104,9 @@ Settings › Plugins can do the first two as well: each plugin's row has **Check
 update**, which raises the same update card on the channel picked in the card's header,
 and **Roll back to `<previous>`**, which asks in the page first. That works from the
 PWA on a node you reach through the hub, with a passkey confirming the rollback.
-Picking another node in the page's node picker does the same on a peer whose `[mesh]
-admin_peers` names yours, restarting a plugin's process on a channel included: your
-passkey confirms it, with a prompt naming that node, and the peer checks it again.
+Picking another node in the page's node picker does the same on a peer, restarting a
+plugin's process on a channel included: the operator's word confirms it, with a prompt
+naming that node, and the peer checks the operator key's signature before it runs it.
 Installing and removing stay with `tracon plugin`, at the node.
 **In a mesh.** Once the nodes pin the operator key, which plugins run from a release,
 and at which release, is the mesh's, the same on every node. On a node that holds the
