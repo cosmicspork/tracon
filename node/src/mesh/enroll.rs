@@ -344,13 +344,16 @@ pub async fn admit(
         )));
     }
     // The hub must know this node holds what it is about to grant.
-    let own_name = crate::config::Config::load().map_err(local)?.node_name;
-    sync_own_channels(store, identity, hub_url, &own_name).await?;
+    let cfg = crate::config::Config::load().map_err(local)?;
+    sync_own_channels(store, identity, hub_url, &cfg.node_name).await?;
     if node_id.eq_ignore_ascii_case(&identity.node_id()) {
         // Extending our own record is the whole job; there is no one to hand
         // keys to.
         return Ok(());
     }
+    // In a mesh whose node list the operator key signs, only a node that
+    // holds it admits: refused here before the hub is touched.
+    crate::node_list::writer(&cfg).map_err(EnrollError::Local)?;
     let grantee = key32(x25519_pub)
         .map(x25519_dalek::PublicKey::from)
         .ok_or_else(|| EnrollError::Local("the node's sealing key is malformed".into()))?;
@@ -371,6 +374,9 @@ pub async fn admit(
     .map_err(local)?;
     let (st, text) = send(identity, hub_url, "POST", "/v0/admit", Some(body)).await?;
     ok(st, text)?;
+    // The node list that names it goes to the mesh with this node's next
+    // heartbeat; a member parks its frames until then.
+    crate::node_list::add(&cfg, store, &identity.node_id(), node_id).map_err(EnrollError::Local)?;
 
     post_direct(identity, hub_url, node_id, &grantee, &keys).await?;
     if let Some((toml, sig, key)) = crate::policy::bundle::export() {

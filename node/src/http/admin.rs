@@ -159,6 +159,7 @@ fn compatibility(
 fn overview(s: &AppState, local: bool) -> ApiResult<Value> {
     let policy = crate::policy::bundle::current().ok();
     let nodes = s.store().list_nodes()?;
+    let list = crate::node_list::listed(s.store());
     let members = nodes
         .into_iter()
         .map(|node| {
@@ -170,6 +171,9 @@ fn overview(s: &AppState, local: bool) -> ApiResult<Value> {
                 "reachable": node.reachable != 0,
                 "last_seen_ms": node.last_seen_ms,
                 "channels": channels,
+                // Whether the mesh's signed node list names it; null with
+                // no list.
+                "listed": list.as_ref().map(|ids| ids.iter().any(|id| id.eq_ignore_ascii_case(&node.id))),
                 "compatibility": compatibility(&node, policy.as_ref()),
             }))
         })
@@ -196,6 +200,9 @@ fn overview(s: &AppState, local: bool) -> ApiResult<Value> {
         "capabilities": {
             "invite": s.mesh.is_some(),
             "remove_member": s.mesh.is_some(),
+            // Whether this node signs the mesh's node list: a member the hub
+            // lists but the list does not is added here.
+            "sign_node_list": crate::node_list::writer(&s.cfg).unwrap_or(false),
             "share_existing_channel_with_hub": s.mesh.is_some(),
             "edit_member_channels": {
                 "available": false,
@@ -442,6 +449,7 @@ pub async fn admit_invitation(
     )
     .await
     .map_err(enrollment_error)?;
+    mesh.send_mesh_settings();
     let mut admitted = invite;
     admitted.admitted = true;
     {
@@ -512,6 +520,13 @@ pub async fn remove_member(
         ));
     }
     let mesh = hub(&s)?;
+    // Off the signed node list first: the hub lets only the member itself or
+    // the node that admitted it remove it, and the list holds either way.
+    let listed = crate::node_list::remove(&s.cfg, s.store(), &s.node_id, id)
+        .map_err(|error| ApiError::new(StatusCode::CONFLICT, error))?;
+    if listed.is_some() {
+        mesh.send_mesh_settings();
+    }
     crate::mesh::enroll::remove_member(mesh.identity(), &mesh.hub_url(), id)
         .await
         .map_err(enrollment_error)?;
@@ -527,6 +542,45 @@ pub async fn remove_member(
         "directory_refreshed": directory_refresh_error.is_none(),
         "directory_refresh_error": directory_refresh_error,
     })))
+}
+
+/// `POST /api/admin/mesh/members/{id}/list`: name a member the hub lists in
+/// the mesh's signed node list, so the mesh takes its frames. Only where the
+/// operator key is held, for a node the hub already counts as a member.
+pub async fn list_member(
+    _admin: Administrator,
+    State(s): State<AppState>,
+    Path(id): Path<String>,
+    AdminAction(Json(body)): AdminAction<Json<Confirmation>>,
+) -> ApiResult<Json<Value>> {
+    if !body.confirm {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "confirm adding this member to the mesh's node list",
+        ));
+    }
+    let id = node_id(&id)?.to_ascii_lowercase();
+    let mesh = hub(&s)?;
+    if !crate::node_list::writer(&s.cfg)
+        .map_err(|error| ApiError::new(StatusCode::CONFLICT, error))?
+    {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "this mesh has no signed node list: it pins no operator key",
+        ));
+    }
+    // Every member of the hub's last directory has a node row here; one
+    // the list does not name holds no channel, `@mesh` among them.
+    if s.store().get_node(&id)?.is_none() {
+        return Err(ApiError::new(
+            StatusCode::NOT_FOUND,
+            "the hub does not list that node as a member; admit it with an invitation",
+        ));
+    }
+    crate::node_list::add(&s.cfg, s.store(), &s.node_id, &id)
+        .map_err(|error| ApiError::new(StatusCode::CONFLICT, error))?;
+    mesh.send_mesh_settings();
+    Ok(Json(json!({ "listed": id })))
 }
 
 #[derive(Deserialize)]
