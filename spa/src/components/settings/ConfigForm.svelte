@@ -348,7 +348,7 @@
     <Help label="About configuration"
       >Each table saves on its own.{#if nodeId} Saves are confirmed here and checked again on the peer.{:else if !local} Off this machine,
         saves are confirmed with your passkey.{/if} Repositories are under <a href="#channels">{BESPOKE.repo.split(' › ')[0]}</a>,
-      providers under <a href="#connections">{BESPOKE.providers.split(' › ')[0]}</a>.</Help
+      providers under <a href="#nodes">{BESPOKE.providers.split(' › ')[0]}</a>.</Help
     >
   </p>
 

@@ -138,7 +138,7 @@ up waits for it. A setup that fails is tried again a minute later, then twice as
 each time (at most half an hour apart), and given up after eight attempts; the check
 says when the next one is. `tracon setup` does the same by hand, and is the only way with
 `auto_reconcile = false` under `[boundary]`. With the node running it asks the node to
-run it (so the node pins the base it runs), as **Set up again** under Settings › System
+run it (so the node pins the base it runs), as **Set up again** under Settings › Nodes
 does; with none running it sets up in its own process.
 
 Each sandbox has no network of its own: its one route is a socket to the node, which
@@ -151,12 +151,14 @@ harness images it built. A `node.toml` that still turns one of the `[runtime.pod
 `[boundary]` keys only the gateway and harness images read are ignored, with a line in
 the log.
 
-Open `http://127.0.0.1:7420`. **Settings** groups configuration into General,
-Connections, Plugins, Channels & repositories, Access & devices, Permissions &
-policies, Mesh, Configuration, and System. **Mesh** also compares the nodes'
-connectivity, isolation, runtime, models, and compatibility.
-Channel-scoped skills and instructions live under **Channels & repositories**; their
-launch manifests remain owned by the serving node.
+Open `http://127.0.0.1:7420`. **Settings** has four tabs by where a setting
+applies: **Everywhere** (signed policy, the operator key, passkeys, the hub, the node
+list, which also compares the nodes' connectivity, isolation, runtime, models and
+compatibility), **Channels** (each channel's models, budget, repositories, skills and
+instructions, credentials and forge tokens, on every node that holds it), **Nodes**
+(one machine at a time, picked with its switcher: provider sign-ins, plugins, local
+grants, `node.toml`, maintenance and restart), and **This device** (appearance,
+navigation, this browser's push). Every card says what it applies to.
 
 Home offers two paths: prepare this node, or use a ready peer on a shared channel.
 A local isolation failure or missing local provider does not block that peer.

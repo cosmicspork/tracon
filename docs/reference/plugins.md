@@ -238,7 +238,7 @@ verify when it lands.
   running processes stop; the next use starts the new build.
 - `tracon plugin rollback <name>` swaps active and previous with no card, since both
   were approved. Rolling back is an admin action.
-- Settings › Plugins has the same two on each plugin's row. **Check for update** calls
+- Settings › Nodes › Plugins has the same two on each plugin's row. **Check for update** calls
   `POST /api/plugins/{name}/update` with the channel picked in the card's header (the
   node's `[session] default_channel` when none is), then says "up to date" or links to
   the update card it raised. **Roll back to `<previous>`**, shown only when the plugin
@@ -1297,7 +1297,7 @@ A plugin whose manifest has `[ui]` gets a page in the interface's **Plugins** se
   `<img>`, never as inline markup. `GET /api/plugins` says `icon: true|false` on the active
   build.
 - **In the navigation.** The operator can add a plugin's page to the rail and the phone's
-  bar (Settings › General › Navigation, or Add to navigation in Settings › Plugins). Its
+  bar (Settings › This device › Navigation, or Add to navigation in Settings › Nodes › Plugins). Its
   entry opens the page on its default channel.
 
 - **Where it is served.** The node serves the active build's `ui/` files itself, on its
@@ -1422,7 +1422,7 @@ dependency.
 
 ## Seeing how a tool is answered
 
-`tracon plugin ls` and Settings › Plugins show, for each of a plugin's tools, how a call
+`tracon plugin ls` and Settings › Nodes › Plugins show, for each of a plugin's tools, how a call
 to it would be answered: runs, asked or refused, with the rule that decided it, for
 example `tool sql-review__query: runs (rule brokered-reads); says it reads`. It is the
 same decision that gates calls, made on no particular channel: a bundle rule scoped to

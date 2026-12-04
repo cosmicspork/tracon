@@ -36,7 +36,7 @@ timeouts, default channel, claim grace, suspend-after), `[publish]`, `[github] d
 `[runtime] approved_images` and the `[docs]` export keys, from the next session, turn,
 check or push. The rest wait for a restart, and every screen of the interface says which
 until then ("node.toml changed: restart to apply ..."), with one **Restart**. The same
-control is in Settings › System › Restart on every node, whether or not a change is
+control is in Settings › Nodes › Restart on every node, whether or not a change is
 waiting (a restart into an unchanged file clears what the node holds in memory); the card
 also says how this node restarts, what the restart applies, and why it cannot where it
 cannot. With nothing running and no session live, **Restart** restarts at once. Otherwise
@@ -262,7 +262,7 @@ kind = "podman"                     # Linux; or "kubernetes", for a pod-hosted n
                                     # when the registry refuses a delete; left out, the credential's own
 # approved_images = []              # digest-pinned project images preparation may use besides the stock base
 
-# [[repo]]                          # one repository's environment (also Settings → Repositories and
+# [[repo]]                          # one repository's environment (also Settings → Channels → Repositories and
                                     # `tracon repo set`, which apply without a restart); everything but
                                     # `path` is optional and
                                     # falls back to the node-wide answer. Yours, never the repository's:
@@ -277,7 +277,7 @@ kind = "podman"                     # Linux; or "kubernetes", for a pod-hosted n
                                     # node refuses to start on a tag. Without one, the stock base,
                                     # which carries no project toolchain. Refused on every runtime,
                                     # since each runs every repository on the stock base: use `build`
-                                    # steps and `prepare` (Settings → Repositories names each refusal)
+                                    # steps and `prepare` (Settings → Channels → Repositories names each refusal)
 # dockerfile = ".devcontainer/Dockerfile"  # in place of `image`: the node builds this from the
                                     # repository's default branch, pins what it built, and rebuilds
                                     # when the file or its context changes there. Refused unless
@@ -314,7 +314,7 @@ kind = "podman"                     # Linux; or "kubernetes", for a pod-hosted n
                                     # /var/lib/tracon-services/<name> in every session's sandbox on every
                                     # runtime, and taken back when the sandbox ends, after its services
                                     # stop. A service not named starts empty in each session. Only the
-                                    # operator resets one (Settings → System → Service data,
+                                    # operator resets one (Settings → Nodes → Service data,
                                     # `tracon repo reset-volume`); a sweep removes it with the
                                     # repository's data once no entry names the repository
 # also_read = ["github.com/owner/lib"] # other repositories a session on this one reads: each is
@@ -901,15 +901,15 @@ Kept elsewhere, at channel or mesh scope:
 |---|---|---|
 | a channel's shared bindings: phase models, budgets and ceilings, exhaustion policy, review triggers, publish settings, the follow-up setting, whether it is archived | channel (`bindings`) | Settings → Channels, `tracon channel bind`. `notify`, `external_stopped` and `external_paused` stay each node's own |
 | the launch manifest: each skill, instruction and agent | channel (`manifest/<kind>/<name>`) | Settings → Channels, a session's setup notes |
-| authority grants and saved fetch allows for the whole channel | channel (`grant/<id>`) | Settings → Permissions & policies. A grant for one session is its node's |
-| a repository's setup, named by a forge identity | channel (`repo_record`) | Settings → Repositories, `tracon repo set` |
+| authority grants and saved fetch allows for the whole channel | channel (`grant/<id>`) | Settings → Everywhere › Signed policy. A grant for one session is its node's |
+| a repository's setup, named by a forge identity | channel (`repo_record`) | Settings → Channels → Repositories, `tracon repo set` |
 | credentials and provider sign-ins | channel (`CredentialRecords`) | a sign-in, `tracon credential import` and `share`, Settings. Written by the node the sign-in came from, not the operator key; kept only by the nodes it lists in `nodes`, and one that lists none is its node's alone |
-| policy: the signed rules | mesh | `tracon policy`, Settings → Permissions & policies |
+| policy: the signed rules | mesh | `tracon policy`, Settings → Everywhere › Signed policy |
 | which plugins run from a release, and at which release | mesh (`plugin/<name>` on `@mesh`) | `tracon plugin add`, `update`, `rollback` and `rm` on a node that holds the operator key, which signs the change; every other node installs or removes it to match, with no card. A plugin from a local archive stays its node's |
 | the node list | mesh | `tracon mesh invite`, `admit` and `remove`; the hub's member list |
 
 A `[[repo]]` table for a recorded repository is refused by the configuration editor
-with a message naming where it is set now, Settings → Repositories or `tracon repo
+with a message naming where it is set now, Settings → Channels → Repositories or `tracon repo
 set`. A node never reads a channel's settings out of `node.toml`.
 
 ## Policy
@@ -931,7 +931,7 @@ key share --to <node>` gives it to another member, sealed to that node, after sh
 its name and fingerprint; `tracon operator key drop` removes it from a node; `tracon
 operator key status` lists which nodes hold it; `tracon operator key rotate` replaces it
 and moves every member's pin; `tracon operator key offer --to <node>` and, on that node,
-`tracon operator key accept` pin it on a node that joined before any policy. Settings › Permissions & policies signs
+`tracon operator key accept` pin it on a node that joined before any policy. Settings › Everywhere › Signed policy signs
 and applies on a holding node from any signed-in browser, with a passkey for each step
 when the browser is not on the node's own machine.
 
@@ -1022,7 +1022,7 @@ matches = ["*.pastebin.com"]
 
 A deny matches its patterns as globs and, as every deny does, as substrings. The
 channel's own list is authority grants of the action `fetch`, whose target is a
-pattern: **Save to channel** on a fetch card adds one, and **Settings → Permissions &
+pattern: **Save to channel** on a fetch card adds one, and **Settings → Everywhere
 policies** lists, adds and revokes them like any grant. A grant denying a pattern
 refuses it on that channel even where the bundle allows it; a signed deny wins over
 every grant, and a saved allow fetches only while the signed bundle is intact. A
@@ -1034,7 +1034,7 @@ grant: opening the whole web is a signed rule. Anything else is asked.
 Merging, publishing, deploying, and calling a plugin tool its manifest marks
 `consequential` (jira-review's `transition`) are not something a policy rule's
 argument text matches unattended — they are scoped grants, made and revoked one at
-a time in **Settings → Permissions & policies**, beside the signed rules they sit
+a time in **Settings → Everywhere › Signed policy**, beside the signed rules they sit
 under. A grant names one target (a pull request, a merge request, a deployment job,
 or one plugin call, `plugin_call` on `plugin:<plugin>__<tool>:<sha256 of its
 arguments>`, which the call's card names) and, for merge, publish, and deploy, the

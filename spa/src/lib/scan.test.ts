@@ -84,7 +84,7 @@ describe('scanRefusal', () => {
     expect(scanRefusal({ kind: 'elsewhere', origin: 'https://other.example.org' })).toBe(
       'This code is for https://other.example.org. Open tracon there to approve it.',
     )
-    expect(scanRefusal({ kind: 'enroll' })).toContain('Settings > Mesh')
+    expect(scanRefusal({ kind: 'enroll' })).toContain('Settings > Everywhere')
     expect(scanRefusal({ kind: 'login', token })).toBe("That's a sign-in code. This app is already signed in.")
     expect(scanRefusal({ kind: 'login', token })).not.toContain(token)
     expect(scanRefusal({ kind: 'unknown' })).toBe("That QR code isn't a tracon code.")

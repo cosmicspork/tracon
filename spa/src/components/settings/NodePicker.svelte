@@ -14,7 +14,9 @@
   const target = $derived(settingsNode.node ? store.nodes.find((n) => n.id === settingsNode.node) : null)
   // A peer that left the mesh is no longer one to pick.
   $effect(() => {
-    if (settingsNode.node && !store.nodes.some((n) => n.id === settingsNode.node)) settingsNode.pick('')
+    // Not before the list has loaded: a link that names a peer is picked
+    // before the nodes arrive.
+    if (settingsNode.node && store.nodes.length && !store.nodes.some((n) => n.id === settingsNode.node)) settingsNode.pick('')
   })
 </script>
 

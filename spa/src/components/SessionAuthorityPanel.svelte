@@ -199,7 +199,7 @@
       Policy v{view.policy.version} · {view.policy.rules} rules · {view.grants.length} live grant{view
         .grants.length === 1
         ? ''
-        : 's'} · <a href="/settings#policies">change what is asked</a>
+        : 's'} · <a href="/settings#everywhere">change what is asked</a>
     </p>
   {/if}
 </details>

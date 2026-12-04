@@ -98,7 +98,7 @@ export function renewalLines(
   return lines
 }
 
-/** One subscription sign-in more than one node holds, as Settings › Mesh lists it. */
+/** One subscription sign-in more than one node holds, as Settings › Everywhere lists it. */
 export interface SharedSignIn {
   provider: string
   credential: string
@@ -212,7 +212,7 @@ export function signInsNeeded(nodes: NodeInfo[], own: ProviderInfo[]): SignInNee
 
 /** Where the card for a provider on `nodeId` is: the Providers section, on that node. */
 export function providerCardHref(nodeId: string): string {
-  return `/settings?node=${encodeURIComponent(nodeId)}#connections`
+  return `/settings?node=${encodeURIComponent(nodeId)}#nodes`
 }
 
 export function completionInstruction(completion: LoginCompletion | null): string {

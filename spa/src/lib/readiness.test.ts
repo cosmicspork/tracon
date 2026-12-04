@@ -43,7 +43,7 @@ test('the headline names the paths that cannot be taken', () => {
 
 test('each gap is listed once, under the first path it stops, with where it is closed', () => {
   expect(allGaps(readiness).map(({ purpose, gap }) => `${purpose}:${gap.key}`)).toEqual(['verify:checks', 'publish:credential'])
-  expect(remedy('credential')?.href).toBe('/settings#connections')
+  expect(remedy('credential')?.href).toBe('/settings#channels')
   expect(remedy('remote')).toBeNull()
 })
 

@@ -5,11 +5,11 @@ const fresh = { anyProviderConnected: false, modelOffered: false, anyChannel: fa
 
 test('a refused boundary remains the first local blocker', () => {
   const steps = setupSteps({ ...fresh, anyProviderConnected: true, modelOffered: true, anyChannel: true, memberChannel: true })
-  expect(nextStep(steps).href).toBe('/settings#system')
+  expect(nextStep(steps).href).toBe('/settings#nodes')
 })
 
 test('preparation hands off to a local provider connection', () => {
-  expect(nextStep(setupSteps({ ...fresh, boundaryReady: true })).href).toBe('/settings#connections')
+  expect(nextStep(setupSteps({ ...fresh, boundaryReady: true })).href).toBe('/settings#nodes')
 })
 
 test('a peer-only channel does not leave an empty checklist', () => {

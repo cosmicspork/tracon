@@ -826,7 +826,7 @@ fn announce(s: &AppState, title: &str, body: String) {
             &id,
             title,
             body,
-            "/settings#access".into(),
+            "/settings#everywhere".into(),
             &[],
         )
         .await;

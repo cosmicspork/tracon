@@ -4,7 +4,7 @@ import { localDate, nameLookup, redirect, screenFor, settingsSection, tasksSearc
 test('old top-level addresses lead to where the screen moved', () => {
   expect(redirect('/metrics')).toBe('/usage')
   expect(redirect('/work')).toBe('/tasks')
-  expect(redirect('/nodes')).toBe('/settings#mesh')
+  expect(redirect('/nodes')).toBe('/settings#everywhere')
   // Evidence is gone: a bookmark to it, or to one of its candidates, opens the tasks.
   expect(redirect('/evidence')).toBe('/tasks')
   expect(redirect('/evidence', '?candidate=abc%3Apersonal')).toBe('/tasks')
@@ -15,28 +15,42 @@ test('a task bookmarked under Work opens the same task', () => {
   expect(redirect('/work/wi-2', '?x=1', '#deps')).toBe('/tasks/wi-2?x=1#deps')
 })
 
-test('the query rides along; a Nodes hash gives way to the Mesh section', () => {
+test('the query rides along; a Nodes hash gives way to the Everywhere section', () => {
   expect(redirect('/metrics', '?since=7')).toBe('/usage?since=7')
-  expect(redirect('/nodes', '?node=abc', '#x')).toBe('/settings?node=abc#mesh')
+  expect(redirect('/nodes', '?node=abc', '#x')).toBe('/settings?node=abc#everywhere')
 })
 
 test('current addresses are left alone', () => {
   for (const path of ['/', '/tasks', '/tasks/wi-2', '/usage', '/sessions', '/settings', '/nodes/enroll', '/work/a/b'])
     expect(redirect(path)).toBeNull()
-  expect(redirect('/settings', '', '#mesh')).toBeNull()
-  expect(redirect('/settings', '', '#system')).toBeNull()
+  for (const section of ['everywhere', 'channels', 'nodes', 'device']) expect(redirect('/settings', '', `#${section}`)).toBeNull()
 })
 
 test('a Settings section folded into another opens the one that holds it now', () => {
-  expect(redirect('/settings', '', '#maintenance')).toBe('/settings#system')
-  expect(redirect('/settings', '', '#data')).toBe('/settings#system')
-  expect(redirect('/settings', '', '#devices')).toBe('/settings#access')
+  expect(redirect('/settings', '', '#maintenance')).toBe('/settings#nodes')
+  expect(redirect('/settings', '', '#data')).toBe('/settings#nodes')
+  expect(redirect('/settings', '', '#devices')).toBe('/settings#device')
   expect(redirect('/settings', '?node=abc', '#repositories')).toBe('/settings?node=abc#channels')
+  // The nine topic tabs, each where its main card is now (#1300).
+  const moved: Record<string, string> = {
+    general: 'device',
+    connections: 'nodes',
+    plugins: 'nodes',
+    channels: 'channels',
+    access: 'everywhere',
+    policies: 'everywhere',
+    mesh: 'everywhere',
+    config: 'nodes',
+    system: 'nodes',
+  }
+  for (const [old, now] of Object.entries(moved))
+    expect(redirect('/settings', '', `#${old}`) ?? '/settings#channels').toBe(`/settings#${now}`)
 })
 
 test('a section typed as a path opens as its anchor', () => {
-  expect(redirect('/settings/maintenance')).toBe('/settings#system')
-  expect(redirect('/settings/mesh/')).toBe('/settings#mesh')
+  expect(redirect('/settings/maintenance')).toBe('/settings#nodes')
+  expect(redirect('/settings/mesh/')).toBe('/settings#everywhere')
+  expect(redirect('/settings/nodes')).toBe('/settings#nodes')
 })
 
 test('the Usage address reads a span of days, a date range, a provider and a grouping', () => {
@@ -99,10 +113,11 @@ test('each address opens its screen, the first match winning', () => {
   expect(screenFor('/nowhere')).toEqual({ name: 'home' })
 })
 
-test('a Settings anchor opens its section, and anything else General', () => {
-  expect(settingsSection('#mesh')).toBe('mesh')
-  expect(settingsSection('')).toBe('general')
-  expect(settingsSection('#nonsense')).toBe('general')
+test('a Settings anchor opens its section, and anything else Everywhere', () => {
+  expect(settingsSection('#nodes')).toBe('nodes')
+  expect(settingsSection('#device')).toBe('device')
+  expect(settingsSection('')).toBe('everywhere')
+  expect(settingsSection('#nonsense')).toBe('everywhere')
 })
 
 test('the Tasks address carries the project tab and the search, and nothing that is the default', () => {

@@ -1,5 +1,5 @@
 // Which side of a phone's screen the navigation mark sits on: a per-device
-// choice (Settings › General › Navigation, "Mark side"), kept in localStorage
+// choice (Settings › This device › Navigation, "Mark side"), kept in localStorage
 // like the colour scheme. Right unless the operator chose left.
 
 import type { Side } from '@tracon/ui/bloom'

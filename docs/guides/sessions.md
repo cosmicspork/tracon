@@ -208,7 +208,7 @@ signing in Codex for `work` with a work account leaves `personal` on the account
 had. Each sign-in is listed with its account and channels, renews on its own, and is
 disconnected on its own; the node names the channels that lose the provider before a
 disconnect goes ahead.
-The catalogue is declared, not discovered: **Settings → Connections → Declared
+The catalogue is declared, not discovered: **Settings → Nodes → Declared
 models** edits each provider's model list (id, picker name, context and output
 limits, reasoning, attachments, and for the native harness parallel tool calls and
 reasoning effort) and writes it to `node.toml`. The change applies without a
@@ -272,7 +272,7 @@ snapshot is the workspace as Git sees it: what its ignore rules exclude (a
 `target/`, a `node_modules/`) stays in the volume and is never exported.
 Nothing is removed on its own except a check run's copy once the check is over,
 unless `[gc]` sets a schedule (below).
-`tracon gc` (or **Settings → System → Runtime storage**) lists the volumes
+`tracon gc` (or **Settings → Nodes → Runtime storage**) lists the volumes
 and state directories whose owner is over (an archived or vanished session, a
 workspace no open session uses and older than a day, a finished check run, a
 copy's `tracon-transfer-…` container a day old) and removes them with `--apply`,
@@ -525,7 +525,7 @@ sandbox's trees back first, so a save holds everything before it. Each save is a
 The saves are kept in the session's scratch volume under `saved/<index>-<before>/`, the
 package its harness state is backed up in, which no sandbox mounts: they are there
 again when the session is reopened or its harness restarted, and they go only when its
-runtime storage is reclaimed (**Settings → System**, `tracon gc`), with its harness state. Read one back from
+runtime storage is reclaimed (**Settings → Nodes**, `tracon gc`), with its harness state. Read one back from
 the session: open its `context_saved` line in the log to read the conversation, or
 **Export** it as one JSON document holding every file
 (`GET /api/sessions/{id}/saved`, `…/saved/{index}`, `…/saved/{index}/export`;
@@ -621,7 +621,7 @@ checks = ["just check"]
   not: give the node a daemon of its own, or set `[runtime.kubernetes.builder]
   no_cache = true`.
 
-Settings → Repositories offers it as *Build steps on the stock base*, and
+Settings → Channels → Repositories offers it as *Build steps on the stock base*, and
 `tracon repo set <path> --build "apt-get update" --build "…" --egress apt` sets it from a
 shell. On any other node the key is refused at load, naming the setting it needs.
 
@@ -655,7 +655,7 @@ the hosts the steps fetch from in `egress`, then drop `dockerfile` (or `image`):
 entry names one of the three, and `tracon repo set <path> --build …` drops the others
 for you.
 
-The table is edited where you would look for it: **Settings → Repositories**, or
+The table is edited where you would look for it: **Settings → Channels → Repositories**, or
 `tracon repo set <path> --check "just check" --prepare "cargo fetch --locked"
 --egress crates` (and `show`, `rm`). Either writes
 `node.toml` and takes effect for the next session and the next check without a restart —
@@ -1112,7 +1112,7 @@ into a run, so checks and preparations never read it and nothing an agent stashe
 reaches a check. It holds bytes, not knowledge: what an agent learned belongs in a
 memory. Each repository of each channel keeps up to 1 GB on the node that ran the
 session (under `stash/` in the state directory); a put past that evicts the least
-recently used entries, a hit counting as a use. **Settings → System** shows what it
+recently used entries, a hit counting as a use. **Settings → Nodes** shows what it
 takes as *Artefact stash*. Neither tool is asked: they reach nothing beyond this
 node.
 
@@ -1200,7 +1200,7 @@ merges, approves, retries a pipeline or comments.
 
 ### The Reviews page
 
-**Reviews**, in the navigation after Sessions (move or hide it in **Settings → General →
+**Reviews**, in the navigation after Sessions (move or hide it in **Settings → This device →
 Navigation**), lists every review this node holds or mirrors, newest first, in four views:
 
 - **Needs a look**: published changes where something happened since you last opened the
@@ -1256,14 +1256,14 @@ path = "github.com/owner/app"
 service_volumes = ["postgres", "redis"]
 ```
 
-(or **Settings → Repositories → Service data kept**, or `tracon repo set
+(or **Settings → Channels → Repositories → Service data kept**, or `tracon repo set
 github.com/owner/app --service-volume postgres --service-volume redis`). Each
 gets a volume of its own for that repository, on every runtime, which survives
 its sessions: the services stop cleanly when the sandbox ends and their data is
 taken back then. With two sessions on the repository at once, the one that ends
 last is what the next session finds. The agent is told which it has (the
 `data` field of `service_start`'s answer), and nothing it does removes one.
-You reset it, and only while no session holds it: **Settings → System →
+You reset it, and only while no session holds it: **Settings → Nodes →
 Service data** or `tracon repo reset-volume github.com/owner/app postgres`. The
 data pane counts the volumes as Service data, and a sweep (`tracon gc`, the
 `[gc]` schedule) removes them with the repository's builds once no entry names
@@ -1459,7 +1459,7 @@ the fence is durable state, not an in-memory flag. A harness you run yourself
 over `tracon external` has no session here: the node never held its process, so
 the only control is the channel's **Stop broker access**, which refuses every
 external agent's calls on that channel until you start it again from
-**Settings → Your own harness** or with `tracon external start <channel>`
+**Settings → Nodes › Your own harness** or with `tracon external start <channel>`
 (`tracon external stop <channel>` stops it). Your own client keeps running until
 you end it. A watchdog pauses a session on its own after repeated harness-turn
 failures, with the reason on the record, rather than restarting the same loop

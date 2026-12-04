@@ -22,7 +22,7 @@ The ConfigMap only seeds `node.toml`. An init container copies it onto the state
 volume once, and from then on the node reads and writes the copy there
 (`/state/config/tracon/node.toml`); delete that file to reseed. A change that waits
 for a restart, or a restart to clear the node's state, is done with **Restart** in the
-interface (the banner, or Settings › System › Restart), or `POST /api/admin/restart`:
+interface (the banner, or Settings › Nodes › Restart), or `POST /api/admin/restart`:
 the node drains, exits 0, and the kubelet starts the
 container again on the same volume and pod IP, so a phone with a passkey restarts it
 without `kubectl`. That needs `TRACON_RESTART_BY_EXIT=1` in the pod's environment, as

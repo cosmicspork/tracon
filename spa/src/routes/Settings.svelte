@@ -1,10 +1,11 @@
 <script lang="ts">
-  // Canonical configuration home. Connections can target one selected node;
-  // shared channels, devices, mesh, policy, and maintenance retain distinct
-  // scopes so a local host change is never mistaken for a peer or device change.
+  // Canonical configuration home, in four tabs by where a setting applies
+  // (#1300): Everywhere (the whole mesh), Channels (every node that holds
+  // a channel), Nodes (one machine, picked with the one switcher) and This
+  // device (this browser). Each card says what it applies to (`Scope`).
   import { onMount, tick, untrack } from 'svelte'
   import Name from '../components/Name.svelte'
-  import { generatedName, nodeDisplayName } from '../lib/names'
+  import { nodeDisplayName } from '../lib/names'
   import { isTauri } from '@tauri-apps/api/core'
   import LaunchManifest from '../components/LaunchManifest.svelte'
   import ChannelSettingsWaiting from '../components/settings/ChannelSettingsWaiting.svelte'
@@ -36,6 +37,8 @@
   import NodeList from '../components/settings/NodeList.svelte'
   import PeerConfig from '../components/settings/PeerConfig.svelte'
   import NodePicker from '../components/settings/NodePicker.svelte'
+  import NodeRestart from '../components/settings/NodeRestart.svelte'
+  import Scope from '../components/settings/Scope.svelte'
   import { settingsNode } from '../lib/settingsNode.svelte'
   import PeerChannels from '../components/settings/PeerChannels.svelte'
   import { peerFailure } from '../lib/peer-admin'
@@ -99,10 +102,13 @@
   // Old anchors (#maintenance, #devices, #data, #repositories) are moved to
   // the section that holds them now by the router; see lib/routes.ts.
   const sections = SETTINGS_SECTIONS
-  /** The sections whose node-scope cards follow the one node switcher: a
-      peer's plugins, channel bindings and repositories, grants, node.toml
-      and restart are read and changed there (#1299). */
-  const NODE_SCOPED: readonly string[] = ['plugins', 'channels', 'policies', 'config', 'system']
+  /** What each tab's settings apply to, said under the tabs. */
+  const SCOPE_LINE: Record<string, string> = {
+    everywhere: 'Set once for every node of the mesh: policy, who holds the operator key, passkeys, the node list.',
+    channels: 'What a channel carries, on every node that holds it: its repositories, credentials, models and budget.',
+    nodes: 'What stays on one machine: its sign-ins, plugins, grants, node.toml and maintenance. Pick the node above them.',
+    device: 'This browser and the app it runs in, on no other device.',
+  }
   const activeSection = $derived(settingsSection(router.hash))
   // A phone scrolls the tabs sideways; the open one must not be off-screen.
   let sectionNav = $state<HTMLElement>()
@@ -114,13 +120,21 @@
   // Bumped when either credential card changes what the node holds, so the
   // other re-reads it.
   let credentialsVersion = $state(0)
-  const requestedNode = $derived(params.get('node'))
+  // A link that names a node (`?node=`, a provider card's) opens the
+  // switcher on it.
+  $effect(() => {
+    const requested = params.get('node')
+    if (requested === null) return
+    untrack(() => settingsNode.pick(requested === store.node?.id ? '' : requested))
+  })
   const selectedNode = $derived(
-    store.nodes.find((node) => node.id === requestedNode) ??
+    (settingsNode.node ? store.nodes.find((node) => node.id === settingsNode.node) : null) ??
       store.node ??
       null,
   )
-  const selectedNodeId = $derived(selectedNode?.id ?? '')
+  const selfName = $derived(store.node?.name ?? 'the serving node')
+  /** Who a Nodes card applies to: the node the switcher picked. */
+  const nodeScope = $derived(selectedNode?.name ? selectedNode.name : 'this node')
   const selectedProviders = $derived(
     connectableProviders(selectedNode?.is_self ? store.providers : (selectedNode?.providers ?? [])),
   )
@@ -145,10 +159,6 @@
     })
   }
   const refused = $derived(store.node?.state === 'refused')
-
-  function selectNode(id: string) {
-    router.go(`/settings?node=${encodeURIComponent(id)}#connections`)
-  }
 
   let busy = $state('')
   let error = $state('')
@@ -719,10 +729,11 @@
     <a href="#{id}" class:on={activeSection === id} aria-current={activeSection === id ? 'page' : undefined}>{label}</a>
   {/each}
 </nav>
-{#if NODE_SCOPED.includes(activeSection)}<NodePicker />{/if}
+<p class="scope-line">{SCOPE_LINE[activeSection]}</p>
+{#if activeSection === 'nodes'}<NodePicker />{/if}
 
 {#if error}<div class="banner crit">{error}</div>{/if}
-{#if !local && activeSection !== 'general'}
+{#if !local && activeSection !== 'device'}
   <div class="banner dim">
     You reached the serving node remotely. Changes to it are confirmed with your passkey; the few that read or run files on its own machine stay at the node and say so.
   </div>
@@ -730,78 +741,105 @@
 
 {#key adminRevision}
 <div class="panel" id="settings-{activeSection}" tabindex="-1">
-{#if ['access', 'mesh', 'policies', 'system'].includes(activeSection)}
+{#if activeSection === 'everywhere' || activeSection === 'nodes'}
   <AdminAccess onunlock={() => adminRevision += 1} />
 {/if}
 
-{#if activeSection === 'general'}
-  <Card title="Appearance" note="This browser only.">
-    <Segmented
-      label="Colour scheme"
-      value={theme}
-      options={themes.map((t) => ({ value: t, label: t === 'auto' ? 'Match system' : t === 'light' ? 'Light' : 'Dark' }))}
-      onchange={chooseTheme}
-    />
-  </Card>
+<!-- Everywhere: what one operator sets once for the whole mesh. -->
+{#if activeSection === 'everywhere'}
+<Scope label="every node">
+  <PolicyManagement onapplied={loadAuthority} />
 
-  <Navigation />
-
-  {#if desktopPrefs}
-    <Card title="Desktop app" note="How the app behaves on this machine. Stored beside node.toml.">
-      <div class="toggles">
-        <Toggle checked={desktopPrefs.open_window_at_launch} title="Open the window at launch" hint="Off: menu bar only." onchange={(on) => setDesktopPref({ open_window_at_launch: on })} />
-        {#if desktopSetup?.platform !== 'linux'}
-          <Toggle checked={desktopPrefs.cmd_q_quits} title="⌘Q quits" hint="Off: closes to the menu bar." onchange={(on) => setDesktopPref({ cmd_q_quits: on })} />
-          <Toggle checked={desktopPrefs.hide_dock_when_closed} title="Hide the dock icon while closed" onchange={(on) => setDesktopPref({ hide_dock_when_closed: on })} />
-        {/if}
+  <Card title="Hub" note={`The relay ${store.node?.name ?? 'this node'} dials out to. Without one, it's reachable only locally.`}>
+    {#snippet actions()}
+      <span class="chip" class:off={hubState !== 'connected'} class:bad={hubState === 'unreachable'}>{hubState}</span>
+    {/snippet}
+    {#if paired && store.mesh}
+      {@const m = store.mesh}
+      {@const down = m.hub.state === 'unreachable'}
+      <div class="hub" class:off={down || unpaired}>
+        <span class="bar"></span>
+        <span class="nm">{hubHost}<small>{m.hub_url}</small></span>
+        <span class="st">
+          <span class="l" class:off={down}>
+            {#if down && m.hub.state === 'unreachable'}
+              unreachable for {formatAge(m.hub.since_ms, clock.now)}
+            {:else if m.last_ok_ms}
+              heard {formatAge(m.last_ok_ms, clock.now)} ago
+            {/if}
+          </span>
+          <span>{m.queued} queued · {m.delivered_since_reconnect} delivered since reconnect{m.undecryptable ? ` · ${m.undecryptable} unreadable` : ''}{m.held ? ` · ${m.held} held for a key` : ''}</span>
+          {#if m.last_error}<span class="l bad">{m.last_error}</span>{/if}
+          {#if m.last_refusal}<span class="l bad">refused: {m.last_refusal}</span>{/if}
+        </span>
+        <div class="end">
+          {#if unpaired}
+            <small>Restart the serving node to disconnect.</small>
+          {:else if unpairing}
+            <span class="note crit">Forget this hub on restart? Channels and keys stay; joining again requires a new invitation.</span>
+            <button class="lnk d" disabled={busy !== ''} onclick={unpair}>{busy === 'unpair' ? 'Unpairing…' : 'Confirm unpair'}</button>
+            <button class="lnk" disabled={busy !== ''} onclick={() => (unpairing = false)}>Keep mesh</button>
+          {:else}
+            <button class="lnk d" disabled={busy !== ''} onclick={() => (unpairing = true)}>Unpair</button>
+          {/if}
+        </div>
       </div>
-      <p class="hint">Show or hide: <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>T</kbd></p>
-      {#if desktopPrefsError}<small class="bad">{desktopPrefsError}</small>{/if}
-    </Card>
-  {/if}
-
-  {#if desktopUpdate || desktopSetup}
-    <Card title="Version &amp; updates" note="The desktop app, the node it runs, and the tracon command line on this machine.">
-      <dl class="facts">
-        {#if desktopUpdate}
-          <div>
-            <dt>App</dt>
-            <dd>
-              v{desktopUpdate.current_version} ·
-              {#if desktopUpdate.state === 'current'}
-                up to date
-              {:else if desktopUpdate.state === 'available'}
-                v{desktopUpdate.available_version} is ready to install
-              {:else if desktopUpdate.state === 'failed'}
-                <span class="bad">{desktopUpdate.message || desktopUpdateError}</span>
-              {:else if desktopUpdate.state === 'unsupported'}
-                {desktopUpdate.message}
-              {:else if desktopUpdate.state === 'checking'}
-                checking the latest release…
-              {:else if desktopUpdate.state === 'downloading'}
-                downloading and verifying the update…
-              {:else}
-                not checked yet
-              {/if}
-            </dd>
+    {/if}
+    {#if !paired}
+      <div class="pairing">
+        <label class="field">
+          <span>Join an existing hub</span>
+          <input bind:value={invitation} placeholder="full invitation URL" spellcheck="false" />
+          <small>From <code>tracon mesh invite</code>.</small>
+        </label>
+        <div class="acts">
+          <button class="btn" onclick={startEnroll} disabled={!invitation.trim() || busy !== ''}>
+            {busy === 'enroll' ? 'Joining…' : 'Join hub'}
+          </button>
+        </div>
+        {#if enroll}
+          <ul class="log">
+            {#each enroll.lines as line, i (i)}<li>{line}</li>{/each}
+            {#if enroll.error}<li class="bad">{enroll.error}</li>{/if}
+          </ul>
+          {#if enroll.done && enroll.channels.length}<small>Channels received: {enroll.channels.join(', ')}.</small>{/if}
+          {#if enroll.done && enroll.restart_required}<small class="good">Joined. Restart the node to connect.</small>{/if}
+        {/if}
+        {#if enrollPollError}<small class="bad">{enrollPollError}</small>{/if}
+        <details class="first-node">
+          <summary>Set up the first node</summary>
+          <div class="first-node-body">
+            <label class="field">
+              <span>Hub URL</span>
+              <input bind:value={hubUrl} placeholder="https://hub.example.com" spellcheck="false" />
+              <small>Creates the mesh channel and trusts this hub.</small>
+            </label>
+            <div class="acts">
+              <button class="btn" onclick={initMesh} disabled={!hubUrl.trim() || busy !== ''}>{busy === 'mesh' ? 'Preparing…' : 'Prepare first node'}</button>
+            </div>
+            {#if meshInit}
+              <div class="mesh-result">
+                <b>Serving node prepared</b>
+                <small>Hub URL: {meshInit.hub_url}</small>
+                <label class="field"><span>Hub admission value</span><input value={meshInit.admit_with} readonly /></label>
+                <div class="copy-value">
+                  <button class="lnk" onclick={copyAdmit}>{admitCopied ? 'Copied' : 'Copy'}</button>
+                  {#if admitCopyError}<small class="bad">{admitCopyError}</small>{/if}
+                </div>
+                <ol><li>Configure and start the hub with that exact value.</li><li>Restart tracon on this node so it dials the hub.</li></ol>
+              </div>
+            {/if}
           </div>
-        {/if}
-        {#if desktopSetup}
-          <div><dt>Node</dt><dd>{desktopSetup.node_version ? `v${desktopSetup.node_version} · ` : ''}{nodeOwnerSummary(desktopSetup)}</dd></div>
-          <div><dt>CLI</dt><dd>{desktopSetup.cli_version ? `v${desktopSetup.cli_version}` : 'not installed'}</dd></div>
-        {/if}
-      </dl>
-      {#if desktopSetup?.service_failing}
-        <p class="why"><b>The node keeps exiting under the service</b><i>{desktopSetup.service_error ?? 'It left no reason in its log; `tracon service status` shows what the supervisor saw.'}</i></p>
-      {/if}
-      {#if desktopSetupError}<small class="bad">{desktopSetupError}</small>{/if}
-      <div class="acts">
-        {#if desktopAction}<button class="btn p" onclick={runDesktopUpdate} disabled={desktopAction.disabled}>{desktopAction.label}</button>{/if}
-        {#if desktopSetup && offersRecoveryRestart(desktopSetup)}<button class="btn" class:p={desktopSetup.service_failing} disabled={desktopBusy} onclick={() => runDesktop(restartDesktopNode)}>{desktopBusy ? 'Working…' : 'Restart node'}</button>{/if}
-        {#if desktopSetup?.sidecar_version && desktopSetup.cli_version !== desktopSetup.sidecar_version}<button class="btn" disabled={desktopBusy} onclick={() => runDesktop(installDesktopCli)}>Install CLI v{desktopSetup.sidecar_version}</button>{/if}
+        </details>
       </div>
-    </Card>
-  {:else if !desktopUpdatesAvailable()}
+    {/if}
+  </Card>
+  <NodeList />
+  <SharedSignIns />
+  <MeshAdministration />
+  <HubRollups />
+  <Passkeys />
+  {#if !desktopUpdate && !desktopSetup && !desktopUpdatesAvailable()}
     <Card title="Version" note="This page, and the release each node runs.">
       <dl class="facts">
         <div><dt>This page</dt><dd>{versionLabel(__TRACON_VERSION__, __TRACON_BUILD__) || 'unknown build'}</dd></div>
@@ -814,95 +852,12 @@
       </dl>
     </Card>
   {/if}
+</Scope>
 {/if}
 
-{#if activeSection === 'connections'}
-  <Card
-    title="Providers"
-    note={selectedNodeIsServing
-      ? `Sign-ins and keys on ${selectedNodeName}.`
-      : `Managing ${selectedNodeName}. Its credentials stay on it.`}
-  >
-    {#snippet actions()}
-      {#if store.nodes.length > 1}
-        <label class="inline-select">
-          <span>Node</span>
-          <select value={selectedNodeId} onchange={(event) => selectNode(event.currentTarget.value)}>
-            {#each store.nodes as node (node.id)}
-              <option value={node.id}>{node.name || generatedName('node', node.id)}{node.is_self ? ' · serving node' : node.reachable ? ' · peer' : ' · peer unavailable'}</option>
-            {/each}
-          </select>
-        </label>
-      {/if}
-      {#if selectedNode?.reachable && addProvider === 'closed' && selectedProviders.length > 0}
-        <button class="lnk" onclick={openAddProvider}>Add a provider</button>
-      {/if}
-    {/snippet}
-    {#if !selectedNode}
-      <div class="empty">Waiting for a node to select…</div>
-    {:else if !selectedNodeIsServing && !selectedNode.reachable}
-      <div class="empty">{selectedNodeName} is unavailable. Its last advertised provider state is shown when it returns; no connection command is sent while it is offline.</div>
-    {:else if addProvider === 'chooser'}
-      <AddProviderChooser
-        showCustom={selectedNodeIsServing}
-        busy={busy !== ''}
-        onAnthropic={() => connectBuiltin('anthropic')}
-        onOpenAI={() => connectBuiltin('openai-codex')}
-        onCustom={() => (addProvider = 'custom')}
-        onCancel={closeAddProvider}
-      />
-    {:else if addProvider === 'custom'}
-      <AddCustomProvider onCancel={closeAddProvider} onCreated={onCustomProviderCreated} />
-    {:else if selectedProviders.length}
-      <div class="rows">
-        {#each selectedProviders as provider (provider.name)}
-          <ProviderCard
-            p={provider}
-            nodeId={selectedNode.id}
-            config={selectedNodeIsServing ? (cfg?.providers?.[provider.name] ?? null) : null}
-            editable={selectedNodeIsServing}
-            context={selectedNodeIsServing ? configContext : null}
-            save={selectedNodeIsServing ? saveProvider : undefined}
-          />
-        {/each}
-      </div>
-    {:else if !selectedNodeIsServing && selectedNode.providers === undefined}
-      <div class="empty">{selectedNodeName} has not advertised provider capability. It may be an older peer; update it or manage providers on that node directly.</div>
-    {:else if selectedNodeIsServing}
-      <div class="empty onboard">
-        <p>No providers. Sessions need one.</p>
-        <button class="btn p" onclick={openAddProvider}>Add a provider</button>
-      </div>
-    {:else}
-      <div class="empty">No providers on {selectedNodeName}.</div>
-    {/if}
-    {#if addProviderNote}<small>{addProviderNote}</small>{/if}
-    {#if probeFailure}
-      <div class="acts" role="status">
-        <small class="bad">{probeFailure}</small>
-        <button class="lnk" onclick={retryProbe} disabled={busy !== ''}>
-          {busy === 'models' ? 'Asking the harness…' : 'Retry'}
-        </button>
-      </div>
-    {:else if modelNote}
-      <div class="acts"><small>{modelNote}</small></div>
-    {/if}
-  </Card>
-
-  <Credentials version={credentialsVersion} onchange={() => (credentialsVersion += 1)} />
-
-  <Card title="Forge tokens" note={`GitHub and GitLab tokens on ${store.node?.name ?? 'the serving node'} and the channels each serves.`}>
-    <CredentialSettings version={credentialsVersion} onchange={() => (credentialsVersion += 1)} />
-  </Card>
-
-  <McpServers />
-{/if}
-
-{#if activeSection === 'plugins'}
-  <Plugins channels={externalChannels} />
-{/if}
-
+<!-- Channels: what a channel carries, on every node that holds it. -->
 {#if activeSection === 'channels'}
+<Scope label="the nodes holding each channel">
   <Card title="Channels" note="A channel is a shared key; only nodes holding it read its work. Each sets default plan, execute and review models.">
     <form class="inline-form" onsubmit={(event) => { event.preventDefault(); void addChannel() }}>
       <input bind:value={channelName} placeholder="New channel name" aria-label="New channel name" spellcheck="false" />
@@ -913,7 +868,7 @@
       <div class="empty">No channels yet.</div>
     {:else}
       {#if models.length === 0}
-        <div class="empty">No node offers a model yet. Channel lifecycle still works; <a href="#connections">connect a provider</a> before choosing model defaults.</div>
+        <div class="empty">No node offers a model yet. Channel lifecycle still works; <a href="#nodes">connect a provider</a> before choosing model defaults.</div>
       {/if}
       <div class="channel-table">
         <div class="ch head" aria-hidden="true"><span>Channel</span><span>Plan model</span><span>Execute model</span><span>Review model</span><span></span></div>
@@ -1036,167 +991,86 @@
   {/if}
 
   {#if store.channels.length}<ChannelNotifications />{/if}
-  {#if settingsNode.node}<PeerChannels />{/if}
   <ChannelMeters />
   <ChannelSettingsWaiting />
   <LaunchManifest />
   <Repositories />
-  {#if settingsNode.node}<PeerConfig only="repo" />{/if}
-{/if}
+  <Credentials version={credentialsVersion} onchange={() => (credentialsVersion += 1)} />
 
-{#if activeSection === 'access'}
-  <Card title="Operator access" note="For reaching this node from another device. Rotating it signs out every other client.">
-    <label class="field">
-      <span>Address other devices use</span>
-      <input bind:value={publicUrl} placeholder="https://node.tailnet.ts.net" spellcheck="false" />
-    </label>
-    {#if rotatingToken}
-      <div class="grant-confirmation"><b>Create or replace operator access?</b><span>Other signed-in browsers and desktop clients lose access. The replacement is shown only here; save it immediately.</span><div class="acts"><button class="btn d" onclick={confirmIssueToken} disabled={busy !== ''}>{busy === 'token' ? 'Creating…' : 'Confirm new token'}</button><button class="lnk" onclick={() => (rotatingToken = false)} disabled={busy !== ''}>Cancel</button></div></div>
-    {:else}
-      <div class="acts"><button class="btn" onclick={() => (rotatingToken = true)} disabled={busy !== ''}>Create or rotate token</button></div>
-    {/if}
-    {#if issued}
-      <div class="issued"><p>{issued.applied ? 'Token created. Save it before leaving this page.' : 'Replacement prepared; activation is not confirmed. Keep this token until access is verified.'}</p><div class="qr">{@html issued.svg}</div><code>{issued.token}</code></div>
-    {/if}
+  <Card title="Forge tokens" note={`GitHub and GitLab tokens on ${store.node?.name ?? 'the serving node'} and the channels each serves.`}>
+    <CredentialSettings version={credentialsVersion} onchange={() => (credentialsVersion += 1)} />
   </Card>
 
-  <Passkeys />
+</Scope>
+{/if}
 
-  <Notifications />
-
-  <Card title="Your own harness" note="Connect a terminal harness to this node's tools. It runs outside the isolation boundary and gets no credentials.">
-    {#if !cfg && configError}
-      <small>Unknown: <code>node.toml</code> unreadable. See System › Configuration.</small>
-    {:else if !cfg}
-      <small>Loading…</small>
-    {:else if !cfg.external.enabled}
-      <small>Off. Enable <a href="#config">Configuration</a> › <code>[external]</code>, then restart.</small>
-    {:else if externalChannels.length === 0}
-      <small>Create a shared channel first.</small>
-    {:else}
-      <div class="mcp">
-        {#each externalChannels as name (name)}
-          <div class="ext">
-            <code>claude mcp add-json --scope user tracon-{name} '{JSON.stringify({ type: 'http', url: `${origin}/mcp/external/${name}`, headersHelper: 'tracon external lane' })}'</code>
-            <div class="acts">
-              {#if externalStopped.has(name)}
-                <span class="chip bad">broker access stopped</span>
-                <button class="lnk" onclick={() => setExternalStopped(name, false)} disabled={busy !== ''}>Start broker access</button>
-              {:else if stoppingExternal === name}
-                <small>Refuse all external calls on {name}?</small>
-                <button class="btn d" onclick={() => setExternalStopped(name, true)} disabled={busy !== ''}>Stop broker access</button>
-                <button class="lnk" onclick={() => (stoppingExternal = '')} disabled={busy !== ''}>Cancel</button>
-              {:else}
-                <button class="lnk d" onclick={() => (stoppingExternal = name)} disabled={busy !== ''}>Stop broker access</button>
-              {/if}
-            </div>
-          </div>
+<!-- Nodes: what stays on one machine, behind the one switcher. -->
+{#if activeSection === 'nodes'}
+<Scope label={nodeScope}>
+  <Card
+    title="Providers"
+    note={selectedNodeIsServing
+      ? `Sign-ins and keys on ${selectedNodeName}.`
+      : `Managing ${selectedNodeName}. Its credentials stay on it.`}
+  >
+    {#snippet actions()}
+      {#if selectedNode?.reachable && addProvider === 'closed' && selectedProviders.length > 0}
+        <button class="lnk" onclick={openAddProvider}>Add a provider</button>
+      {/if}
+    {/snippet}
+    {#if !selectedNode}
+      <div class="empty">Waiting for a node to select…</div>
+    {:else if !selectedNodeIsServing && !selectedNode.reachable}
+      <div class="empty">{selectedNodeName} is unavailable. Its last advertised provider state is shown when it returns; no connection command is sent while it is offline.</div>
+    {:else if addProvider === 'chooser'}
+      <AddProviderChooser
+        showCustom={selectedNodeIsServing}
+        busy={busy !== ''}
+        onAnthropic={() => connectBuiltin('anthropic')}
+        onOpenAI={() => connectBuiltin('openai-codex')}
+        onCustom={() => (addProvider = 'custom')}
+        onCancel={closeAddProvider}
+      />
+    {:else if addProvider === 'custom'}
+      <AddCustomProvider onCancel={closeAddProvider} onCreated={onCustomProviderCreated} />
+    {:else if selectedProviders.length}
+      <div class="rows">
+        {#each selectedProviders as provider (provider.name)}
+          <ProviderCard
+            p={provider}
+            nodeId={selectedNode.id}
+            config={selectedNodeIsServing ? (cfg?.providers?.[provider.name] ?? null) : null}
+            editable={selectedNodeIsServing}
+            context={selectedNodeIsServing ? configContext : null}
+            save={selectedNodeIsServing ? saveProvider : undefined}
+          />
         {/each}
       </div>
-      <small
-        >Reporting tools <Help label="About reporting tools"
-          ><code>submit_report</code> sends a report; <code>report_status</code> reads its feedback. <code>report_issue</code> drafts an
-          issue against tracon; <code>issue_report_status</code> follows it.</Help
-        >{#if !local} · from another machine add <code>--header "Authorization: Bearer &lt;operator token&gt;"</code>{/if}</small
-      >
+    {:else if !selectedNodeIsServing && selectedNode.providers === undefined}
+      <div class="empty">{selectedNodeName} has not advertised provider capability. It may be an older peer; update it or manage providers on that node directly.</div>
+    {:else if selectedNodeIsServing}
+      <div class="empty onboard">
+        <p>No providers. Sessions need one.</p>
+        <button class="btn p" onclick={openAddProvider}>Add a provider</button>
+      </div>
+    {:else}
+      <div class="empty">No providers on {selectedNodeName}.</div>
+    {/if}
+    {#if addProviderNote}<small>{addProviderNote}</small>{/if}
+    {#if probeFailure}
+      <div class="acts" role="status">
+        <small class="bad">{probeFailure}</small>
+        <button class="lnk" onclick={retryProbe} disabled={busy !== ''}>
+          {busy === 'models' ? 'Asking the harness…' : 'Retry'}
+        </button>
+      </div>
+    {:else if modelNote}
+      <div class="acts"><small>{modelNote}</small></div>
     {/if}
   </Card>
-{/if}
 
-{#if activeSection === 'mesh'}
-  <Card title="Hub" note={`The relay ${store.node?.name ?? 'this node'} dials out to. Without one, it's reachable only locally.`}>
-    {#snippet actions()}
-      <span class="chip" class:off={hubState !== 'connected'} class:bad={hubState === 'unreachable'}>{hubState}</span>
-    {/snippet}
-    {#if paired && store.mesh}
-      {@const m = store.mesh}
-      {@const down = m.hub.state === 'unreachable'}
-      <div class="hub" class:off={down || unpaired}>
-        <span class="bar"></span>
-        <span class="nm">{hubHost}<small>{m.hub_url}</small></span>
-        <span class="st">
-          <span class="l" class:off={down}>
-            {#if down && m.hub.state === 'unreachable'}
-              unreachable for {formatAge(m.hub.since_ms, clock.now)}
-            {:else if m.last_ok_ms}
-              heard {formatAge(m.last_ok_ms, clock.now)} ago
-            {/if}
-          </span>
-          <span>{m.queued} queued · {m.delivered_since_reconnect} delivered since reconnect{m.undecryptable ? ` · ${m.undecryptable} unreadable` : ''}{m.held ? ` · ${m.held} held for a key` : ''}</span>
-          {#if m.last_error}<span class="l bad">{m.last_error}</span>{/if}
-          {#if m.last_refusal}<span class="l bad">refused: {m.last_refusal}</span>{/if}
-        </span>
-        <div class="end">
-          {#if unpaired}
-            <small>Restart the serving node to disconnect.</small>
-          {:else if unpairing}
-            <span class="note crit">Forget this hub on restart? Channels and keys stay; joining again requires a new invitation.</span>
-            <button class="lnk d" disabled={busy !== ''} onclick={unpair}>{busy === 'unpair' ? 'Unpairing…' : 'Confirm unpair'}</button>
-            <button class="lnk" disabled={busy !== ''} onclick={() => (unpairing = false)}>Keep mesh</button>
-          {:else}
-            <button class="lnk d" disabled={busy !== ''} onclick={() => (unpairing = true)}>Unpair</button>
-          {/if}
-        </div>
-      </div>
-    {/if}
-    {#if !paired}
-      <div class="pairing">
-        <label class="field">
-          <span>Join an existing hub</span>
-          <input bind:value={invitation} placeholder="full invitation URL" spellcheck="false" />
-          <small>From <code>tracon mesh invite</code>.</small>
-        </label>
-        <div class="acts">
-          <button class="btn" onclick={startEnroll} disabled={!invitation.trim() || busy !== ''}>
-            {busy === 'enroll' ? 'Joining…' : 'Join hub'}
-          </button>
-        </div>
-        {#if enroll}
-          <ul class="log">
-            {#each enroll.lines as line, i (i)}<li>{line}</li>{/each}
-            {#if enroll.error}<li class="bad">{enroll.error}</li>{/if}
-          </ul>
-          {#if enroll.done && enroll.channels.length}<small>Channels received: {enroll.channels.join(', ')}.</small>{/if}
-          {#if enroll.done && enroll.restart_required}<small class="good">Joined. Restart the node to connect.</small>{/if}
-        {/if}
-        {#if enrollPollError}<small class="bad">{enrollPollError}</small>{/if}
-        <details class="first-node">
-          <summary>Set up the first node</summary>
-          <div class="first-node-body">
-            <label class="field">
-              <span>Hub URL</span>
-              <input bind:value={hubUrl} placeholder="https://hub.example.com" spellcheck="false" />
-              <small>Creates the mesh channel and trusts this hub.</small>
-            </label>
-            <div class="acts">
-              <button class="btn" onclick={initMesh} disabled={!hubUrl.trim() || busy !== ''}>{busy === 'mesh' ? 'Preparing…' : 'Prepare first node'}</button>
-            </div>
-            {#if meshInit}
-              <div class="mesh-result">
-                <b>Serving node prepared</b>
-                <small>Hub URL: {meshInit.hub_url}</small>
-                <label class="field"><span>Hub admission value</span><input value={meshInit.admit_with} readonly /></label>
-                <div class="copy-value">
-                  <button class="lnk" onclick={copyAdmit}>{admitCopied ? 'Copied' : 'Copy'}</button>
-                  {#if admitCopyError}<small class="bad">{admitCopyError}</small>{/if}
-                </div>
-                <ol><li>Configure and start the hub with that exact value.</li><li>Restart tracon on this node so it dials the hub.</li></ol>
-              </div>
-            {/if}
-          </div>
-        </details>
-      </div>
-    {/if}
-  </Card>
-  <NodeList />
-  <SharedSignIns />
-  <MeshAdministration />
-  <HubRollups />
-{/if}
-
-{#if activeSection === 'policies'}
-  <PolicyManagement onapplied={loadAuthority} />
-
+  <Plugins channels={externalChannels} />
+  {#if settingsNode.node}<PeerChannels />{/if}
   <Card title="Local grants" note={`Exceptions on ${grantsNodeName} only. Consequential actions no grant matches still ask.`}>
     {#if authorityError}
       <div class="empty bad">{authorityError}</div>
@@ -1267,15 +1141,66 @@
         <div class="acts"><button class="btn p" onclick={reviewGrant} disabled={busy !== ''}>Review grant</button><small>Empty channel: node default.</small></div>
       {/if}
     </Card>
-  {/if}
-{/if}
+  {/if}  {#if settingsNode.node}
+    <PeerConfig />
+    <PeerConfig only="repo" />
+    <NodeRestart />
+    <Card title="Kept on {selfName}" scope={selfName} note="These read or run files on the serving node's own machine, so they are changed there and never from another node.">
+      <p class="dim">Operator access, your own harness, MCP servers, the runtime boundary, the service, data held and volumes. <button class="lnk" onclick={() => settingsNode.pick('')}>Switch to {selfName}</button></p>
+    </Card>
+  {:else}
+  <Card title="Operator access" note="For reaching this node from another device. Rotating it signs out every other client.">
+    <label class="field">
+      <span>Address other devices use</span>
+      <input bind:value={publicUrl} placeholder="https://node.tailnet.ts.net" spellcheck="false" />
+    </label>
+    {#if rotatingToken}
+      <div class="grant-confirmation"><b>Create or replace operator access?</b><span>Other signed-in browsers and desktop clients lose access. The replacement is shown only here; save it immediately.</span><div class="acts"><button class="btn d" onclick={confirmIssueToken} disabled={busy !== ''}>{busy === 'token' ? 'Creating…' : 'Confirm new token'}</button><button class="lnk" onclick={() => (rotatingToken = false)} disabled={busy !== ''}>Cancel</button></div></div>
+    {:else}
+      <div class="acts"><button class="btn" onclick={() => (rotatingToken = true)} disabled={busy !== ''}>Create or rotate token</button></div>
+    {/if}
+    {#if issued}
+      <div class="issued"><p>{issued.applied ? 'Token created. Save it before leaving this page.' : 'Replacement prepared; activation is not confirmed. Keep this token until access is verified.'}</p><div class="qr">{@html issued.svg}</div><code>{issued.token}</code></div>
+    {/if}
+  </Card>
 
-{#if activeSection === 'config'}
-  {#if settingsNode.node}<PeerConfig />{:else}<ConfigForm onsaved={loadConfig} />{/if}
-{/if}
-
-{#if activeSection === 'system'}
-  <Maintenance onchecked={checked}>
+  <Card title="Your own harness" note="Connect a terminal harness to this node's tools. It runs outside the isolation boundary and gets no credentials.">
+    {#if !cfg && configError}
+      <small>Unknown: <code>node.toml</code> unreadable. See System › Configuration.</small>
+    {:else if !cfg}
+      <small>Loading…</small>
+    {:else if !cfg.external.enabled}
+      <small>Off. Enable <a href="#nodes">Configuration</a> › <code>[external]</code>, then restart.</small>
+    {:else if externalChannels.length === 0}
+      <small>Create a shared channel first.</small>
+    {:else}
+      <div class="mcp">
+        {#each externalChannels as name (name)}
+          <div class="ext">
+            <code>claude mcp add-json --scope user tracon-{name} '{JSON.stringify({ type: 'http', url: `${origin}/mcp/external/${name}`, headersHelper: 'tracon external lane' })}'</code>
+            <div class="acts">
+              {#if externalStopped.has(name)}
+                <span class="chip bad">broker access stopped</span>
+                <button class="lnk" onclick={() => setExternalStopped(name, false)} disabled={busy !== ''}>Start broker access</button>
+              {:else if stoppingExternal === name}
+                <small>Refuse all external calls on {name}?</small>
+                <button class="btn d" onclick={() => setExternalStopped(name, true)} disabled={busy !== ''}>Stop broker access</button>
+                <button class="lnk" onclick={() => (stoppingExternal = '')} disabled={busy !== ''}>Cancel</button>
+              {:else}
+                <button class="lnk d" onclick={() => (stoppingExternal = name)} disabled={busy !== ''}>Stop broker access</button>
+              {/if}
+            </div>
+          </div>
+        {/each}
+      </div>
+      <small
+        >Reporting tools <Help label="About reporting tools"
+          ><code>submit_report</code> sends a report; <code>report_status</code> reads its feedback. <code>report_issue</code> drafts an
+          issue against tracon; <code>issue_report_status</code> follows it.</Help
+        >{#if !local} · from another machine add <code>--header "Authorization: Bearer &lt;operator token&gt;"</code>{/if}</small
+      >
+    {/if}
+  </Card>  <McpServers />  <Maintenance onchecked={checked}>
     {#snippet boundary()}
       <div class="acts">
         <span class="chip" class:bad={refused && !store.node?.reconciling}>{store.node?.reconciling ? 'setting up' : store.node?.state ?? '…'}</span>
@@ -1327,6 +1252,84 @@
 
   <DataHeld />
   <ServiceVolumes />
+    <ConfigForm onsaved={loadConfig} />
+  {/if}
+</Scope>
+{/if}
+
+<!-- This device: this browser, and the app it runs in. -->
+{#if activeSection === 'device'}
+<Scope label="this device">
+  <Card title="Appearance" note="This browser only.">
+    <Segmented
+      label="Colour scheme"
+      value={theme}
+      options={themes.map((t) => ({ value: t, label: t === 'auto' ? 'Match system' : t === 'light' ? 'Light' : 'Dark' }))}
+      onchange={chooseTheme}
+    />
+  </Card>
+
+  <Navigation />
+
+  <Notifications />
+
+  {#if desktopPrefs}
+    <Card title="Desktop app" note="How the app behaves on this machine. Stored beside node.toml.">
+      <div class="toggles">
+        <Toggle checked={desktopPrefs.open_window_at_launch} title="Open the window at launch" hint="Off: menu bar only." onchange={(on) => setDesktopPref({ open_window_at_launch: on })} />
+        {#if desktopSetup?.platform !== 'linux'}
+          <Toggle checked={desktopPrefs.cmd_q_quits} title="⌘Q quits" hint="Off: closes to the menu bar." onchange={(on) => setDesktopPref({ cmd_q_quits: on })} />
+          <Toggle checked={desktopPrefs.hide_dock_when_closed} title="Hide the dock icon while closed" onchange={(on) => setDesktopPref({ hide_dock_when_closed: on })} />
+        {/if}
+      </div>
+      <p class="hint">Show or hide: <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>T</kbd></p>
+      {#if desktopPrefsError}<small class="bad">{desktopPrefsError}</small>{/if}
+    </Card>
+  {/if}
+
+  {#if desktopUpdate || desktopSetup}
+    <Card title="Version &amp; updates" note="The desktop app, the node it runs, and the tracon command line on this machine.">
+      <dl class="facts">
+        {#if desktopUpdate}
+          <div>
+            <dt>App</dt>
+            <dd>
+              v{desktopUpdate.current_version} ·
+              {#if desktopUpdate.state === 'current'}
+                up to date
+              {:else if desktopUpdate.state === 'available'}
+                v{desktopUpdate.available_version} is ready to install
+              {:else if desktopUpdate.state === 'failed'}
+                <span class="bad">{desktopUpdate.message || desktopUpdateError}</span>
+              {:else if desktopUpdate.state === 'unsupported'}
+                {desktopUpdate.message}
+              {:else if desktopUpdate.state === 'checking'}
+                checking the latest release…
+              {:else if desktopUpdate.state === 'downloading'}
+                downloading and verifying the update…
+              {:else}
+                not checked yet
+              {/if}
+            </dd>
+          </div>
+        {/if}
+        {#if desktopSetup}
+          <div><dt>Node</dt><dd>{desktopSetup.node_version ? `v${desktopSetup.node_version} · ` : ''}{nodeOwnerSummary(desktopSetup)}</dd></div>
+          <div><dt>CLI</dt><dd>{desktopSetup.cli_version ? `v${desktopSetup.cli_version}` : 'not installed'}</dd></div>
+        {/if}
+      </dl>
+      {#if desktopSetup?.service_failing}
+        <p class="why"><b>The node keeps exiting under the service</b><i>{desktopSetup.service_error ?? 'It left no reason in its log; `tracon service status` shows what the supervisor saw.'}</i></p>
+      {/if}
+      {#if desktopSetupError}<small class="bad">{desktopSetupError}</small>{/if}
+      <div class="acts">
+        {#if desktopAction}<button class="btn p" onclick={runDesktopUpdate} disabled={desktopAction.disabled}>{desktopAction.label}</button>{/if}
+        {#if desktopSetup && offersRecoveryRestart(desktopSetup)}<button class="btn" class:p={desktopSetup.service_failing} disabled={desktopBusy} onclick={() => runDesktop(restartDesktopNode)}>{desktopBusy ? 'Working…' : 'Restart node'}</button>{/if}
+        {#if desktopSetup?.sidecar_version && desktopSetup.cli_version !== desktopSetup.sidecar_version}<button class="btn" disabled={desktopBusy} onclick={() => runDesktop(installDesktopCli)}>Install CLI v{desktopSetup.sidecar_version}</button>{/if}
+      </div>
+    </Card>
+  {/if}
+</Scope>
 {/if}
 </div>
 {/key}
@@ -1448,18 +1451,14 @@
   .inline-form input {
     flex: 0 1 280px;
   }
-  .inline-select {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-  .inline-select select {
-    min-height: 30px;
-    padding: 4px 8px;
-    font-size: 13px;
+
+  .scope-line {
+    margin: -4px 0 12px;
+    font-size: 12.5px;
+    color: var(--dim);
   }
 
-  /* General: .segmented, .toggles and .toggle are @tracon/ui's (base.css). */
+  /* This device: .segmented, .toggles and .toggle are @tracon/ui's (base.css). */
   .hint {
     margin: 0;
     font-size: 12.5px;

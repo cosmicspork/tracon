@@ -47,7 +47,7 @@
   {:else if !servers}
     <p class="dim">Listing…</p>
   {:else if servers.length === 0}
-    <p class="dim">None registered. Add an <code>mcp_server</code> entry under <a href="#config">Configuration</a>.</p>
+    <p class="dim">None registered. Add an <code>mcp_server</code> entry under <a href="#nodes">Configuration</a>.</p>
   {:else}
     <ul class="servers">
       {#each servers as server (server.name)}
@@ -59,7 +59,7 @@
           <p class="meta">
             {server.channels.length ? `Channels: ${server.channels.join(', ')}` : 'Serves no channel'}
             {#if server.credential} · credential {server.credential}{/if}
-            · <a href="#config">Edit</a>
+            · <a href="#nodes">Edit</a>
           </p>
           {#if server.error}
             <p class="crit">{server.listed ? 'Last listing failed: ' : ''}{server.error}</p>

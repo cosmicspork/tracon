@@ -61,7 +61,7 @@ export function statusLines(i: StripInput): StatusLine[] {
       icon: ICON.harness,
       what: 'Setting up the isolated runtime',
       detail: 'local tasks start once its checks pass.',
-      action: { kind: 'link', href: '/settings#system', label: 'Details' },
+      action: { kind: 'link', href: '/settings#nodes', label: 'Details' },
     })
   } else if (i.node?.state === 'refused') {
     const check = i.node.failed_check ?? ''
@@ -71,7 +71,7 @@ export function statusLines(i: StripInput): StatusLine[] {
       icon: ICON.ask,
       what: 'Local tasks unavailable',
       detail: 'this node failed its isolation check.',
-      action: { kind: 'link', href: '/settings#system', label: 'Review setup' },
+      action: { kind: 'link', href: '/settings#nodes', label: 'Review setup' },
       details: [
         ['check', check],
         ['saw', i.node.failed_detail ?? ''],
@@ -143,7 +143,7 @@ export function statusLines(i: StripInput): StatusLine[] {
       icon: ICON.ask,
       what: `This build ships working agreements v${i.policy.shipped}`,
       detail: `v${i.policy.running} is installed and still decides requests.`,
-      action: { kind: 'link', href: '/settings#policies', label: 'Review and apply' },
+      action: { kind: 'link', href: '/settings#everywhere', label: 'Review and apply' },
     })
   }
   return out

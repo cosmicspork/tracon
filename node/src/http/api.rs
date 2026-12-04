@@ -10172,7 +10172,7 @@ pub struct SetupBody {
 /// node that is running (a setup in its own process would leave this one's
 /// sandbox base unpinned). A node sets its boundary up by itself as it
 /// starts and retries a failed setup for a while; this is the operator's
-/// way to try again at once, from the CLI or Settings › System. Blocking:
+/// way to try again at once, from the CLI or Settings › Nodes. Blocking:
 /// image builds are minutes, not seconds, and there is nothing useful to
 /// show mid-flight that the verdict does not say better. One the node is
 /// already running is waited for, inside the same ten minutes.

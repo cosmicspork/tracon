@@ -194,7 +194,7 @@ the boundary and runtime, the mesh, providers' credentials and upstreams, the ha
 `[auth]`, `[ui]`) holds until a restart. The node remembers the file it started from and
 reports the restart-only keys that differ from it now (`GET /api/restart`, and a
 `restart` stream frame), which the interface shows as one banner on every screen. The
-same status is Settings › System › Restart on every node, changed file or not, with the
+same status is Settings › Nodes › Restart on every node, changed file or not, with the
 same single Restart control: a click reads the status again, restarts at once
 (`when_idle`) when nothing runs and no session is live, and otherwise names what is
 running and offers to wait for it or end it now. The frame follows running work too:
@@ -780,7 +780,7 @@ answered `409` stale, naming the node that renewed it.
 
 One holder renews first, half an hour before expiry: the one with `[mesh]
 renew_credentials`, or else the only holder on Kubernetes (each node says which it is
-on the sign-ins it publishes, and Settings › Mesh offers to set one when none is); every
+on the sign-ins it publishes, and Settings › Everywhere offers to set one when none is); every
 other holder tries a quarter of an hour before. Without a claim to be had — no hub, a hub
 older than claims, one that cannot be reached — no holder renews and each says it is
 waiting for the renewer, except the node set to renew, in the last five minutes before
@@ -1362,7 +1362,7 @@ take effect immediately, never at the next poll. A grant is scoped to one target
 (a pull request, a merge request, a deployment job, one consequential plugin call)
 and, for merge, publish, and deploy, the one revision it covers; the target
 moving to a later sha drops the grant rather than carrying it forward silently.
-Grants are made and revoked one at a time in Settings → Permissions & policies.
+Grants are made and revoked one at a time in Settings → Everywhere › Signed policy.
 
 ### Explaining authority
 
@@ -1391,7 +1391,7 @@ a working note, and saying either half alone is a lie the operator would act on.
 And it grants nothing — the route is a read of state that already exists, and
 nothing on it widens what a session may do unattended, least of all an external
 write. Reducing interruptions is the operator's decision to make, with this in
-front of them and Settings → Permissions & policies to make it in.
+front of them and Settings → Everywhere › Signed policy to make it in.
 
 ### Review
 
@@ -1545,7 +1545,7 @@ service's `run` finding it through `TRACON_SERVICE_DATA`. It is taken back only 
 sandbox ends, after the sandbox's services have been stopped, so what comes back is a
 cleanly stopped database rather than files copied mid-write; with two sessions on a
 repository at once, the one that ends last is what the next finds. No tool a session has
-resets one: the operator does (Settings › System › Service data, `tracon repo
+resets one: the operator does (Settings › Nodes › Service data, `tracon repo
 reset-volume`), refused while a session holds it, and a sweep removes it with the
 repository's builds once no entry names the repository. It is counted in the data
 inventory as Service data. The service's `service` events on
@@ -2859,7 +2859,7 @@ by hand, or on a schedule the operator sets; only runtime storage, never session
 logs or evidence. `[gc]` runs `tracon gc --apply` on a timer (off unless `every_secs`
 is set), first archiving this node's own ended sessions untouched for
 `archive_ended_after_secs`, save one whose review is open or whose publication is not
-settled, as approving or publishing reads its workspace again. Settings → System shows what the node holds per kind (rows counted from the
+settled, as approving or publishing reads its workspace again. Settings → Nodes shows what the node holds per kind (rows counted from the
 store, directories measured on disk; plugins by their builds, each one's data by
 channel, and its logs), where each kind that has a real delete is
 deleted, and what that delete does beyond the node; the Nodes screen carries the

@@ -1661,7 +1661,7 @@ export default [
   {
     id: 'home-push-devices',
     area: 'home',
-    route: '/settings#access',
+    route: '/settings#device',
     title: 'This device and registered devices',
     note: 'Push toggle, and four registered devices: this browser, a local one, a failing phone, a long user agent.',
     api: settings({
@@ -1678,7 +1678,7 @@ export default [
   {
     id: 'home-push-denied',
     area: 'home',
-    route: '/settings#access',
+    route: '/settings#device',
     title: 'Push enrollment: notifications blocked',
     since: '#403',
     note: 'Turning push on where the site is blocked: the stage message in the crit colour.',
@@ -1694,7 +1694,7 @@ export default [
   {
     id: 'home-push-service-refused',
     area: 'home',
-    route: '/settings#access',
+    route: '/settings#device',
     title: "Push enrollment: the browser's push service refused",
     since: '#403',
     note: 'Permission granted, the subscribe call rejected by the push service: the message names that stage and quotes the browser.',
@@ -1712,7 +1712,7 @@ export default [
   {
     id: 'home-push-node-refused',
     area: 'home',
-    route: '/settings#access',
+    route: '/settings#device',
     title: 'Push enrollment: the node did not record the device',
     since: '#403',
     note: 'Subscribed in the browser, then POST /api/push/subscriptions answered 500: "its storage failed: …".',
@@ -1737,7 +1737,7 @@ export default [
   {
     id: 'home-hub-rollups',
     area: 'home',
-    route: '/settings#mesh',
+    route: '/settings#everywhere',
     title: 'Hub summaries: one complete, one partial',
     note: 'HubRollups card at the bottom of Mesh: personal current and complete, work with a missing and a stale member.',
     api: settings({
@@ -1776,7 +1776,7 @@ export default [
   {
     id: 'home-hub-rollups-unavailable',
     area: 'home',
-    route: '/settings#mesh',
+    route: '/settings#everywhere',
     title: 'Hub summaries: hub refused',
     note: 'The rollup request fails for a reason other than an unshared channel: the unavailable line.',
     api: settings({

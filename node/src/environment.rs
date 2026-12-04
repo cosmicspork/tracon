@@ -683,7 +683,7 @@ pub fn save_session_host(
                 let hosts = entry.egress_hosts()?;
                 if !entry.session_egress && !hosts.is_empty() {
                     return Err(format!(
-                        "{}'s egress is open to its preparation only; opening it to sessions would                      also open {}. Allow {host} for this session, or change the entry in                      Settings → Repositories",
+                        "{}'s egress is open to its preparation only; opening it to sessions would                      also open {}. Allow {host} for this session, or change the entry in                      Settings → Channels → Repositories",
                         entry.path.display(),
                         hosts.join(", ")
                     ));

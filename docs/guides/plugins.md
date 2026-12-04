@@ -8,7 +8,7 @@ is [the plugin contract](../reference/plugins.md).
 ## Other MCP servers
 
 An MCP server outside the node (a tracker's, a design tool's) is registered as an
-`[[mcp_server]]` under **Settings → Configuration** or in `node.toml`: its
+`[[mcp_server]]` under **Settings → Nodes › Configuration** or in `node.toml`: its
 streamable HTTP address, the channels it serves, and optionally a broker credential
 whose `TOKEN` is sent with each request. Only the node speaks to the server. An
 execute session, or a harness you run yourself, sees each of its tools on the node's
@@ -100,7 +100,7 @@ the manifest and the release's notes, while the installed version stays active.
 it was installed, so no card is raised. `tracon plugin rm <name>` removes its builds and
 keeps its data under `<state dir>/plugins/data/<name>/`; `--purge` deletes that too.
 Rolling back and removing are admin actions, as is restarting a plugin's process.
-Settings › Plugins can do the first two as well: each plugin's row has **Check for
+Settings › Nodes › Plugins can do the first two as well: each plugin's row has **Check for
 update**, which raises the same update card on the channel picked in the card's header,
 and **Roll back to `<previous>`**, which asks in the page first. That works from the
 PWA on a node you reach through the hub, with a passkey confirming the rollback.
@@ -166,7 +166,7 @@ dir>/plugins/logs/<name>/<channel>.log`, rotated at 1 MiB with three kept. `trac
 plugin ls` shows each process's state, pid, uptime, restarts and last error, `tracon
 plugin logs <name> --channel <c>` its last lines, and `tracon plugin restart <name>
 --channel <c>` starts it afresh, or starts it on a channel where it has not run yet.
-Settings › Plugins shows the same. A `when_idle` node restart waits for running plugin
+Settings › Nodes › Plugins shows the same. A `when_idle` node restart waits for running plugin
 processes as it waits for turns.
 
 A plugin's tools are offered to execute sessions and external harnesses as

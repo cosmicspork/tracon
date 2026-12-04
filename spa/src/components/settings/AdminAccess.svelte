@@ -61,7 +61,7 @@
     <p>Unlock with this node's operator token.</p>
   {:else if !access?.authenticated}
     <p>No operator token yet. Create the first one on the node itself.</p>
-    {#if access?.local}<a class="lnk" href="/settings#access">Create operator access in Access &amp; devices</a>{/if}
+    {#if access?.local}<a class="lnk" href="/settings#nodes">Create operator access in Nodes</a>{/if}
   {/if}
 
   {#if access && !access.local}

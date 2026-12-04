@@ -1,4 +1,4 @@
-// Settings › Plugins in a real Chromium, against a node stubbed route by
+// Settings › Nodes › Plugins in a real Chromium, against a node stubbed route by
 // route: checking for an update (up to date, a card raised, a local
 // archive refused) and rolling back after the in-page confirmation. Skipped
 // when there is no browser to drive; set TRACON_CHROMIUM to point at one.

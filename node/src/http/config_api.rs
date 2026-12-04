@@ -905,7 +905,7 @@ fn refused_repo_tables(cfg: &Config, text: &str, ops: &[Op]) -> Vec<KeyError> {
         .map(|entry| KeyError {
             key: "repo".into(),
             message: format!(
-                "a [[repo]] table for {} is refused: a repository's setup belongs to a channel now; set it in Settings → Repositories or with `tracon repo set`",
+                "a [[repo]] table for {} is refused: a repository's setup belongs to a channel now; set it in Settings → Channels → Repositories or with `tracon repo set`",
                 entry.path.display()
             ),
         })

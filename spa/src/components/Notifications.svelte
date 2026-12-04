@@ -98,7 +98,7 @@
   {#if note}<span class="note" class:crit={failed}>{note}</span>{/if}
 </Card>
 
-<Card title="Registered devices" note={`Push subscriptions on ${servingNode}. Forgetting one stops only that device.`}>
+<Card title="Registered devices" scope={servingNode} note={`Push subscriptions on ${servingNode}. Forgetting one stops only that device.`}>
   {#if devices.length}
     <div class="devs">
       {#each devices as d (d.id)}

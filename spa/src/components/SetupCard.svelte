@@ -50,10 +50,10 @@
     {/each}
   </ol>
   <div class="alt">
-    <span>Have a node already? <a class="lnk" href="/settings#mesh">Connect {name} to its mesh</a></span>
+    <span>Have a node already? <a class="lnk" href="/settings#everywhere">Connect {name} to its mesh</a></span>
     <span
       ><span class="ic" aria-hidden="true">{ICON.more}</span> Optional:
-      <a class="lnk" href="/settings#access">get prompts as notifications in this browser</a></span
+      <a class="lnk" href="/settings#device">get prompts as notifications in this browser</a></span
     >
   </div>
 </section>

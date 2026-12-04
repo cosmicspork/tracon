@@ -178,11 +178,11 @@ opens it, the token in the fragment is spent for a cookie and stripped → the a
 offers a passkey straight away ("Add a passkey for this device?"), which this
 browser may add without already having one for fifteen minutes, and only while
 the node has none → the system passkey sheet → "Passkey added". "Not now" leaves
-Settings → Access → Passkeys to do it later, within the same window. Everyday use
+Settings → Everywhere → Passkeys to do it later, within the same window. Everyday use
 asks for nothing more: the cookie is the sign-in. In a mesh, the phone is paired and
 the passkey added at the mesh's home, once. Any other node's login screen offers
 "Sign in at home", and home sends the browser back with its word for that node,
-signed by the operator key. Settings → Passkeys says which kind each passkey is:
+signed by the operator key. Settings → Everywhere › Passkeys says which kind each passkey is:
 at home "every node", elsewhere "this node only".
 
 **Confirm an admin action.** Save (a token, a credential, a grant, a provider key, a
@@ -206,7 +206,18 @@ home's window hands the signed proof back to the node's window, which sends the
 save once more. With home unreachable, the sheet says so, and the node's own
 machine still needs nothing.
 
-**Administer a node.** Settings → Configuration lists every table of `node.toml`
+**Where a setting is.** Settings has four tabs by where a setting applies:
+Everywhere (signed policy, who holds the operator key, passkeys, the hub and the node
+list), Channels (each channel's models and budget, follow-ups, repositories, skills
+and instructions, credentials and forge tokens, on every node that holds it), Nodes
+(one machine: its provider sign-ins, plugins, held channels, local grants,
+`node.toml`, maintenance and restart) and This device (appearance, navigation, this
+browser's push). A line under the tabs says what the open one covers, and each card
+names what it applies to beside its title: "every node", the channel's nodes, a node's
+name, or "this device". The nine topic tabs it replaces open the tab that holds their
+main card, so an old link still lands.
+
+**Administer a node.** Settings → Nodes → Configuration lists every table of `node.toml`
 the bespoke screens do not own (repositories and providers keep theirs), each key
 with the control its shape asks for, the key as the file spells it, and whether a
 change is live or waits for a restart. A key only the host may change is shown
@@ -219,11 +230,13 @@ changed on both sides is named with both values for the operator to choose. A
 refusal is shown next to the key it is about. Advanced shows the file as the node
 reads it, secrets redacted, with its version.
 
-**Administer a peer.** One node switcher, under the section links of Plugins,
-Channels & repositories, Permissions & policies, Configuration and System, picks the node
-every node-scope card there reads and changes ("editing homelab from bazzite"): its
-plugins, its channel bindings and repositories, its local grants, its restart, and in
-Configuration the same form, read from that peer, secrets and comments left out. The
+**Administer a peer.** One node switcher, at the top of Nodes, picks the node every
+card there reads and changes ("editing homelab from bazzite"): its provider sign-ins,
+its plugins, its channel bindings and repositories, its local grants, its restart, and
+its `node.toml` in the same form, read from that peer, secrets and comments left out.
+What reads or runs files on the serving node's own machine (operator access, your own
+harness, MCP servers, the runtime boundary, the service, data held and volumes) stays
+with it, and a peer's page names those and offers to switch back. The
 CLI's `--node` does the same for any command that talks to the node. Every
 member of the mesh sees a peer's settings; a change carries the operator's word. Edit
 a table → Save → the same confirmation sheet, its line starting with the peer's name

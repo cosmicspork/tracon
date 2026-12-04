@@ -8,7 +8,7 @@
   const local = $derived(store.node?.loopback ?? false)
 </script>
 
-<div class="h4"><a class="lnk" href="/settings#mesh">‹ Mesh</a> Enroll a node</div>
+<div class="h4"><a class="lnk" href="/settings#everywhere">‹ Everywhere</a> Enroll a node</div>
 <p class="lede">
   Add a peer to the mesh. It keeps its own configuration, logins and sessions.
 </p>
@@ -21,15 +21,15 @@
 
 {#if !meshReady}
   <div class="banner crit">
-    No mesh hub is configured. Set up the serving node’s hub in <a href="/settings#mesh">Settings › Mesh</a> before enrolling another node.
+    No mesh hub is configured. Set up the serving node’s hub in <a href="/settings#everywhere">Settings › Everywhere</a> before enrolling another node.
   </div>
 {:else}
   <section class="enrollment">
-    <div class="h5">Enrollment is managed in Settings › Mesh</div>
+    <div class="h5">Enrollment is managed in Settings › Everywhere</div>
     <p>
       Invitations are issued from Mesh administration on the serving node.
     </p>
-    <a class="btn p" href="/settings#mesh">Open Mesh administration</a>
+    <a class="btn p" href="/settings#everywhere">Open Mesh administration</a>
     {#if !local}
       <p class="note">Remote: open Mesh administration on the node itself.</p>
     {/if}
@@ -51,7 +51,7 @@
       Compare fingerprints over a trusted path. Admit only an exact match.
     </p>
     <p class="note">
-      Once admitted, the node is a connected mesh peer with only <code>@mesh</code> and the selected channel keys. See its state in <a href="/settings#mesh">Settings › Mesh</a>.
+      Once admitted, the node is a connected mesh peer with only <code>@mesh</code> and the selected channel keys. See its state in <a href="/settings#everywhere">Settings › Everywhere</a>.
     </p>
   </section>
 {/if}

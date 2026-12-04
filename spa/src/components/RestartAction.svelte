@@ -1,5 +1,5 @@
 <script lang="ts">
-  // The one "Restart" control, shared by the banner and Settings › System ›
+  // The one "Restart" control, shared by the banner and Settings › Nodes ›
   // Restart. A click reads the node's restart status again and decides on
   // it: with nothing running and no session live it restarts at once;
   // otherwise one inline step names what is running and offers the ways on,

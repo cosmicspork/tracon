@@ -191,11 +191,11 @@ export function servingBanner(nodes: NodeInfo[]): { detail: string; href: string
   if (readiness.canRun) return null
   if (readiness.label === 'No model offered') {
     if (nodes.some((node) => !node.is_self && nodeReadiness(node).canRun)) return null
-    return { detail: 'no connected provider offers it a model.', href: '/settings#connections', action: 'Connect a provider' }
+    return { detail: 'no connected provider offers it a model.', href: '/settings#nodes', action: 'Connect a provider' }
   }
   return {
     detail: readiness.detail.replace(/^This node /, 'it ').replace(/^This /, 'the '),
-    href: '/settings#system',
+    href: '/settings#nodes',
     action: 'Review setup',
   }
 }
