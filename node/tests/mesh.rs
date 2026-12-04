@@ -2456,6 +2456,23 @@ async fn a_write_off_the_owner_waits_for_it_or_is_refused() {
         (op.state.as_str(), op.queued, op.owner.as_str()),
         ("sent", true, owner.as_str())
     );
+    assert!(said["note"]
+        .as_str()
+        .unwrap()
+        .contains("plugin_write_status"));
+
+    // The status tool reports it to callers on the channel it was sent from.
+    use tracon::mcp::{plugin_ops, CallContext};
+    let id = json!({ "operation_id": op.op_id });
+    let status =
+        plugin_ops::call(&a.store, &CallContext::session("s1", "personal", "n1"), &id).unwrap();
+    assert_eq!(
+        (status["state"].as_str(), status["tool"].as_str()),
+        (Some("sent"), Some("hours__log"))
+    );
+    let elsewhere =
+        plugin_ops::call(&a.store, &CallContext::session("s2", "work", "n1"), &id).unwrap_err();
+    assert!(elsewhere.contains("no write"), "{elsewhere}");
     assert_eq!(
         a.client.drain_once().await.unwrap(),
         1,

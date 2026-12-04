@@ -24,6 +24,7 @@ mod names;
 pub mod operator;
 pub mod parity;
 pub mod plugin_host;
+pub mod plugin_ops;
 pub mod provider_cli;
 pub mod review;
 pub mod schema;
@@ -889,6 +890,13 @@ impl Tools {
             // the operator's by the shipped policy, and an audience narrows
             // which of the four it is offered.
             out.extend(sessions::definitions());
+            // What became of a write sent to the owner of a replicated
+            // plugin's data, offered once a plugin here keeps one owner's.
+            if let Some(access) = self.session.get() {
+                if plugin_ops::offered(&access.store) {
+                    out.extend(plugin_ops::definitions());
+                }
+            }
             // Showing work reaches the operator and nothing else: it is read
             // from the node's own snapshot and never leaves tracon.
             out.extend(show::definitions());
@@ -3230,6 +3238,13 @@ impl Tools {
                     .get()
                     .ok_or("review tools are not available on this node")?;
                 review::call(&access.store, &access.manager, ctx, name, args).await
+            }
+            plugin_ops::STATUS => {
+                let access = self
+                    .session
+                    .get()
+                    .ok_or("plugin writes are not available on this node")?;
+                plugin_ops::call(&access.store, ctx, args)
             }
             check_run::CHECK_RUN | check_run::STATUS | check_run::CANCEL => {
                 let access = self

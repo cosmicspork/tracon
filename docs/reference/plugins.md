@@ -1006,7 +1006,10 @@ harness's call under its own policy, cards and `[[plugin]]` entry, logged under
 node and time the call was made, for a plugin that records times. With the owner online,
 the caller waits up to 25 seconds for its result, refusal, or card. Otherwise a `"queue"`
 tool answers `{"state": "queued", "operation_id": …}`, the hub keeps the write for the
-owner, and the operator is notified of what became of it. An `"owner"` tool is refused
+owner, and the operator is notified of what became of it. The node tool
+`plugin_write_status`, offered once a plugin on the node has `replica`, reports a write
+sent from the caller's channel by its operation id: `sent`, `done` with the result,
+`refused` with the owner's reason, or `held` with the approval id. An `"owner"` tool is refused
 while the owner is away, and nothing is sent. A write sent again is answered as it was,
 and not applied twice. With no copy yet, or
 none whose schema this build's `data_schema` reads, the plugin is not started and a call
