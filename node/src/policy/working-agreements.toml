@@ -22,7 +22,7 @@
 # refuses a different bundle under the version it already runs, and offers
 # the shipped one only when its version is higher.
 
-version = 34
+version = 35
 
 # --- 1. The harness and Git's internals stay the node's ---------------------
 # The harness's own configuration is the node's to write, not the session's.
@@ -175,6 +175,15 @@ verdict = "allow"
 reason = "Reading how a session on the channel stands, or writing to it as another agent, changes nothing it may do; starting or stopping one is still asked."
 kinds = ["tool"]
 matches = ["session_status", "session_message"]
+
+# A write to a plugin whose data another node owns may wait for that node
+# (#1303). Asking what became of it reads what this node was told.
+[[rule]]
+id = "plugin-write-status"
+verdict = "allow"
+reason = "Reading what became of a write this channel sent a plugin's owner changes nothing."
+kinds = ["tool"]
+matches = ["plugin_write_status"]
 
 # Writing to the forge or the tracker — a comment, an edited field, a new
 # issue, a pipeline run — is named nowhere here, so every one of them is asked. A comment is

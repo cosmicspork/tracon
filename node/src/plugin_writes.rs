@@ -211,11 +211,12 @@ pub async fn forward(
         "operation_id": op_id,
         "owner": write.owner_name,
         "note": format!(
-            "Sent to node {}, which owns plugin {}'s data on {}. It applies the write {}; the operator is notified of the outcome.",
+            "Sent to node {}, which owns plugin {}'s data on {}. It applies the write {}; the operator is notified of the outcome, and {} reports it.",
             write.owner_name,
             write.plugin,
             write.channel,
-            if online { "when it answers" } else { "when it is back" }
+            if online { "when it answers" } else { "when it is back" },
+            crate::mcp::plugin_ops::STATUS
         ),
     })))
 }
