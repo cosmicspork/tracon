@@ -1920,6 +1920,18 @@ enforced at the node, failing closed: a node asked to process a channel it is no
 bound to refuses rather than falling back to a default. Bindings are recorded as
 data, so "where did this content go" is a query rather than a recollection.
 
+**A node shows the cards of channels it does not hold.** Holding a channel means
+holding its key, and with it the channel's credentials, sign-ins, repository records,
+clones, documents, memories and session workspaces, and being able to run its
+sessions. What waits on the operator is shown on every node all the same: an owner
+copies each session row, approval queue, question list, review change and listing it
+says on a channel onto `@mesh` as a `Shown` payload (`MeshClient::show_to_non_holders`),
+when some member of the mesh does not hold the channel, and such a member mirrors it
+under the channel without its key. A member that holds the channel ignores the copy.
+Transcripts, records, credentials, documents and memories never travel this way,
+so a node that does not hold a channel stores its session rows and its card and
+review content, and nothing else of it.
+
 ## The hub
 
 A peer with a role, not a service tier: relay (routes ciphertext frames, keyed per
