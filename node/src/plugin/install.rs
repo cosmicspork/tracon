@@ -189,7 +189,33 @@ impl Releases {
     }
 
     pub async fn latest(&self, owner: &str, repo: &str) -> Result<Release, InstallError> {
-        let url = format!("{}/repos/{owner}/{repo}/releases/latest", self.api);
+        self.release(owner, repo, None).await
+    }
+
+    /// The release tagged `tag`.
+    pub async fn tagged(
+        &self,
+        owner: &str,
+        repo: &str,
+        tag: &str,
+    ) -> Result<Release, InstallError> {
+        self.release(owner, repo, Some(tag)).await
+    }
+
+    async fn release(
+        &self,
+        owner: &str,
+        repo: &str,
+        tag: Option<&str>,
+    ) -> Result<Release, InstallError> {
+        let url = match tag {
+            None => format!("{}/repos/{owner}/{repo}/releases/latest", self.api),
+            Some(tag) => format!(
+                "{}/repos/{owner}/{repo}/releases/tags/{}",
+                self.api,
+                percent_tag(tag)
+            ),
+        };
         let failed = |e: String| InstallError::Fetch(format!("{url}: {e}"));
         let response = self
             .client
@@ -199,7 +225,10 @@ impl Releases {
             .await
             .map_err(|e| failed(e.to_string()))?;
         if response.status() == reqwest::StatusCode::NOT_FOUND {
-            return Err(refused(format!("{owner}/{repo} has no published release")));
+            return Err(refused(match tag {
+                None => format!("{owner}/{repo} has no published release"),
+                Some(tag) => format!("{owner}/{repo} has no release {tag}"),
+            }));
         }
         let release: GithubRelease = response
             .error_for_status()
@@ -217,6 +246,36 @@ impl Releases {
                 .collect(),
         })
     }
+
+    /// The `checksums.txt` of `owner/repo`'s release `tag`, and its sha256:
+    /// what a mesh's plugin record pins, so every target's archive is
+    /// pinned at once.
+    pub async fn checksums(
+        &self,
+        owner: &str,
+        repo: &str,
+        tag: &str,
+    ) -> Result<(String, String), InstallError> {
+        let release = self.tagged(owner, repo, tag).await?;
+        let url = release
+            .assets
+            .iter()
+            .find(|(name, _)| name == CHECKSUMS)
+            .map(|(_, url)| url.clone())
+            .ok_or_else(|| refused(format!("{owner}/{repo} {tag} publishes no {CHECKSUMS}")))?;
+        let text = self
+            .client
+            .get(&url)
+            .send()
+            .await
+            .and_then(|r| r.error_for_status())
+            .map_err(|e| InstallError::Fetch(format!("{url}: {e}")))?
+            .text()
+            .await
+            .map_err(|e| InstallError::Fetch(format!("{url}: {e}")))?;
+        let sha = sha256_hex(text.as_bytes());
+        Ok((text, sha))
+    }
 }
 
 /// A checked build, kept where it will run from, and what the card shows of
@@ -231,6 +290,26 @@ pub struct Staged {
     pub changelog: Option<String>,
     /// Keeps [`prune`] off `dir` until the build is offered or dropped.
     pub hold: Option<std::sync::Arc<Hold>>,
+    /// The sha256 of the release's `checksums.txt`, for a build fetched
+    /// from a release.
+    pub checksums_sha256: Option<String>,
+}
+
+/// A release tag as one URL path segment: GitHub tags are refs, so only
+/// what a ref name may hold is kept unescaped.
+fn percent_tag(tag: &str) -> String {
+    tag.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+/// The sha256 of `bytes`, as lowercase hex.
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::Digest as _;
+    hex::encode(sha2::Sha256::digest(bytes))
 }
 
 /// Builds staged and not yet offered, by directory, with how many stagings
@@ -297,6 +376,17 @@ pub async fn fetch(
     owners: &[String],
     spec: &str,
 ) -> Result<Staged, InstallError> {
+    fetch_release(releases, state_dir, owners, spec, None).await
+}
+
+/// [`fetch`] the release tagged `tag`, or the latest without one.
+pub async fn fetch_release(
+    releases: &Releases,
+    state_dir: &Path,
+    owners: &[String],
+    spec: &str,
+    tag: Option<&str>,
+) -> Result<Staged, InstallError> {
     let (owner, repo) = parse_repo(spec)?;
     if !owners.iter().any(|o| o.eq_ignore_ascii_case(owner)) {
         return Err(refused(format!(
@@ -304,7 +394,7 @@ pub async fn fetch(
         )));
     }
     let target = host_target()?;
-    let release = releases.latest(owner, repo).await?;
+    let release = releases.release(owner, repo, tag).await?;
     let suffix = format!("-{target}.tar.gz");
     let archives: Vec<&(String, String)> = release
         .assets
@@ -348,8 +438,10 @@ pub async fn fetch(
     bundle::download(&releases.client, &sums_url, &sums).await?;
     bundle::download(&releases.client, &url, &tarball).await?;
     let state = state_dir.to_path_buf();
-    let (build, dir, hold) = tokio::task::spawn_blocking(move || {
-        let expected = bundle::digest_in_checksums(&std::fs::read_to_string(&sums)?, &asset)?;
+    let (build, dir, hold, sums_sha) = tokio::task::spawn_blocking(move || {
+        let sums_text = std::fs::read_to_string(&sums)?;
+        let sums_sha = sha256_hex(sums_text.as_bytes());
+        let expected = bundle::digest_in_checksums(&sums_text, &asset)?;
         let got = bundle::sha256_file(&tarball)?;
         if got != expected {
             return Err(InstallError::from(BundleError::Digest {
@@ -360,7 +452,7 @@ pub async fn fetch(
         }
         let staged = stage_tarball(&state, incoming.path(), &tarball, &got, &asset, target);
         drop(incoming);
-        staged
+        staged.map(|(build, dir, hold)| (build, dir, hold, sums_sha))
     })
     .await
     .map_err(|e| InstallError::Io(std::io::Error::other(e.to_string())))??;
@@ -371,6 +463,7 @@ pub async fn fetch(
         tag: Some(release.tag),
         changelog: Some(release.body).filter(|b| !b.trim().is_empty()),
         hold: Some(std::sync::Arc::new(hold)),
+        checksums_sha256: Some(sums_sha),
     })
 }
 
@@ -402,6 +495,7 @@ pub fn stage_local(
         tag: None,
         changelog: None,
         hold: Some(std::sync::Arc::new(hold)),
+        checksums_sha256: None,
     })
 }
 
@@ -686,6 +780,36 @@ pub(crate) mod tests {
                 ),
             )
             .route(
+                "/repos/{owner}/{repo}/releases/tags/{tag}",
+                axum::routing::get(
+                    |State((published, asked, base)): State<Shared>,
+                     AxPath((owner, repo, tag)): AxPath<(String, String, String)>| async move {
+                        let spec = format!("{owner}/{repo}");
+                        asked.lock().unwrap().push(format!("tag {spec} {tag}"));
+                        let published = published.lock().unwrap();
+                        let Some((held, body, assets)) =
+                            published.get(&spec).filter(|(held, _, _)| *held == tag)
+                        else {
+                            return (axum::http::StatusCode::NOT_FOUND, String::new());
+                        };
+                        let assets: Vec<serde_json::Value> = assets
+                            .iter()
+                            .map(|(name, _)| {
+                                serde_json::json!({
+                                    "name": name,
+                                    "browser_download_url": format!("{base}/download/{owner}/{repo}/{name}"),
+                                })
+                            })
+                            .collect();
+                        (
+                            axum::http::StatusCode::OK,
+                            serde_json::json!({ "tag_name": held, "body": body, "assets": assets })
+                                .to_string(),
+                        )
+                    },
+                ),
+            )
+            .route(
                 "/download/{owner}/{repo}/{name}",
                 axum::routing::get(
                     |State((published, asked, _)): State<Shared>,
@@ -718,6 +842,58 @@ pub(crate) mod tests {
 
     pub(crate) fn owners() -> Vec<String> {
         vec!["cosmicspork".into()]
+    }
+
+    /// A release fetched by its tag pins its `checksums.txt`, the same
+    /// sha256 [`Releases::checksums`] reads; a tag it does not publish is
+    /// refused, naming it.
+    #[tokio::test]
+    async fn a_release_is_fetched_by_its_tag_and_pins_its_checksums() {
+        if target().is_none() {
+            return;
+        }
+        let state = tempfile::tempdir().unwrap();
+        let archive = archive(&manifest("sql-review", "0.2.0", &[]), &[]);
+        let published = std::sync::Arc::new(std::sync::Mutex::new(Published::from([(
+            "cosmicspork/sql-review".to_string(),
+            (
+                "v0.2.0".to_string(),
+                String::new(),
+                release("sql-review", "0.2.0", archive),
+            ),
+        )])));
+        let (api, _) = serve(published).await;
+        let releases = Releases::at(&api).unwrap();
+        let staged = fetch_release(
+            &releases,
+            state.path(),
+            &owners(),
+            "cosmicspork/sql-review",
+            Some("v0.2.0"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(staged.build.version, "0.2.0");
+        assert_eq!(staged.tag.as_deref(), Some("v0.2.0"));
+        let (text, sha) = releases
+            .checksums("cosmicspork", "sql-review", "v0.2.0")
+            .await
+            .unwrap();
+        assert!(text.contains(&staged.build.digest));
+        assert_eq!(staged.checksums_sha256.as_deref(), Some(sha.as_str()));
+        let missing = fetch_release(
+            &releases,
+            state.path(),
+            &owners(),
+            "cosmicspork/sql-review",
+            Some("v9.9.9"),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            missing.to_string().contains("no release v9.9.9"),
+            "{missing}"
+        );
     }
 
     #[tokio::test]

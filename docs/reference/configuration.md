@@ -888,7 +888,7 @@ The tables of `node.toml`, each node scope:
 | `[placement]`, `[placement.channel.*]`, `[[placement.repo]]`, `[placement.repo.require]` | node | where this node's sessions may run, which another node decides for its own |
 | `[[repo]]` | node, or channel | an entry for an absolute path is always this node's. In a mesh that pins the operator key, an entry named by a forge identity becomes the channel's record (below), and the table is refused here afterwards |
 | `[[service]]`, `[[mcp_server]]`, `[[provider_cli]]` | node | |
-| `[plugins]`, `[[plugin]]` | node | which plugins this node installs, and its settings for them, `channels` (where each is offered) among them |
+| `[plugins]`, `[[plugin]]` | node | the owners this node allows, and its settings for each plugin, `channels` (where each is offered) among them. Which release plugins run, at which version, is the mesh's (below) |
 | `[providers.*]`, `[providers.*.price]`, `models` | node | an upstream may be one machine's own (`http://127.0.0.1:8080`), and the models a node discovers are its own data |
 | `[publish]`, `[publish.style]`, `[github.dispatch]` | node | the programs this node runs; a channel's publish settings are its bindings |
 | `[mesh]`, `[mesh.sandbox_relay]` | node | the home address, listeners and timers |
@@ -907,6 +907,7 @@ Kept elsewhere, at channel or mesh scope:
 | a repository's setup, named by a forge identity | channel (`repo_record`) | Settings → Repositories, `tracon repo set` |
 | credentials and provider sign-ins | channel (`CredentialRecords`) | a sign-in, `tracon credential import` and `share`, Settings. Written by the node the sign-in came from, not the operator key; kept only by the nodes it lists in `nodes`, and one that lists none is its node's alone |
 | policy: the signed rules | mesh | `tracon policy`, Settings → Permissions & policies |
+| which plugins run from a release, and at which release | mesh (`plugin/<name>` on `@mesh`) | `tracon plugin add`, `update`, `rollback` and `rm` on a node that holds the operator key, which signs the change; every other node installs or removes it to match, with no card. A plugin from a local archive stays its node's |
 | the node list | mesh | `tracon mesh invite`, `admit` and `remove`; the hub's member list |
 
 A `[[repo]]` table for a recorded repository is refused by the configuration editor

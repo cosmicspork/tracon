@@ -42,6 +42,7 @@ pub mod notify;
 pub mod oauth;
 pub mod outcome;
 pub mod plugin;
+pub mod plugin_records;
 pub mod policy;
 pub mod preparation;
 pub mod process;

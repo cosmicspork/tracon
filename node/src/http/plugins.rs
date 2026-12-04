@@ -228,9 +228,29 @@ pub struct AddBody {
     channel: Option<String>,
 }
 
+/// Refused on a node without the operator key in a mesh that pins it:
+/// which release plugins run is the mesh's record
+/// (`crate::plugin_records`). A plugin from a local archive, `name`, stays
+/// the node's own.
+fn mesh_writer(s: &AppState, name: Option<&str>) -> ApiResult<()> {
+    if let Some(name) = name {
+        let local = s
+            .store()
+            .plugin_get(name)?
+            .is_some_and(|row| row.repo.starts_with("local:"));
+        if local {
+            return Ok(());
+        }
+    }
+    crate::plugin_records::writer(&s.cfg)
+        .map(|_| ())
+        .map_err(|why| ApiError::new(StatusCode::CONFLICT, why))
+}
+
 /// `POST /api/plugins`: fetch the latest release of `repo`, check and stage
 /// it, and raise its install card.
 pub async fn add(State(s): State<AppState>, Json(body): Json<AddBody>) -> ApiResult<Json<Value>> {
+    mesh_writer(&s, None)?;
     let channel = card_channel(&s, body.channel.as_deref())?;
     let owners = s.cfg.live().plugins.owners.clone();
     let staged = install::fetch(
@@ -301,6 +321,7 @@ pub async fn update(
             ),
         ));
     }
+    mesh_writer(&s, None)?;
     let channel = card_channel(&s, body.channel.as_deref())?;
     let owners = s.cfg.live().plugins.owners.clone();
     let staged = install::fetch(
@@ -336,6 +357,7 @@ pub async fn rollback(
     Path(name): Path<String>,
     AdminAction(()): AdminAction,
 ) -> ApiResult<Json<Value>> {
+    mesh_writer(&s, Some(&name))?;
     let store = s.store().clone();
     let name_ = name.clone();
     let (now, was) = tokio::task::spawn_blocking(move || {
@@ -344,6 +366,7 @@ pub async fn rollback(
     .await
     .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))??;
     s.manager.plugins().stop_plugin(&name).await;
+    crate::plugin_records::publish_or_warn(&s.cfg, s.store(), &name).await;
     Ok(Json(
         json!({ "active": build_view(&now), "previous": build_view(&was) }),
     ))
@@ -363,6 +386,7 @@ pub async fn remove(
     Query(query): Query<RemoveQuery>,
     AdminAction(()): AdminAction,
 ) -> ApiResult<Json<Value>> {
+    mesh_writer(&s, Some(&name))?;
     let store = s.store().clone();
     let removed = name.clone();
     // Stopped before its builds (and, purged, its data) go, and again after
@@ -380,6 +404,7 @@ pub async fn remove(
             s.manager.approval_decided(&row, EXPIRED).await;
         }
     }
+    crate::plugin_records::publish_or_warn(&s.cfg, s.store(), &name).await;
     Ok(Json(json!({ "removed": name, "purged": query.purge })))
 }
 

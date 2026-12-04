@@ -2121,7 +2121,11 @@ Invariants on top of the wire:
   it, so two edits never resolve by arrival; a handoff for a channel with a
   record carries its keyring alone. The channel's launch manifest items and
   channel-wide authority grants are setting records too (`manifest/<kind>/<name>`,
-  `grant/<id>`). While enrolling, a node has no records yet, so it takes its first
+  `grant/<id>`). Which plugins run from a release is the mesh's own setting
+  record, on `@mesh` (`plugin/<name>`, `crate::plugin_records`): it pins the
+  repository, tag, version and the sha256 of the release's `checksums.txt`, and
+  every node installs what it pins with no card, refusing an owner its own
+  `[plugins] owners` does not allow. While enrolling, a node has no records yet, so it takes its first
   handoff from the inviter alone: filling the slot returns the id of the node
   that opened it, `tracon enroll` prints that node's fingerprint for the operator
   to compare with the one the inviter printed, and a direct frame from any other
