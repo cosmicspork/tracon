@@ -57,6 +57,8 @@ export interface AdminMember {
   reachable: boolean
   last_seen_ms: number | null
   channels: string[]
+  /** Whether the mesh's signed node list names it; null when the mesh has none. */
+  listed?: boolean | null
   compatibility: AdminCompatibility
 }
 
@@ -74,6 +76,8 @@ export interface MeshAdministration {
   capabilities: {
     invite: boolean
     remove_member: boolean
+    /** Whether this node signs the mesh's node list (it holds the operator key). */
+    sign_node_list?: boolean
     share_existing_channel_with_hub: boolean
     edit_member_channels: { available: false; reason: string }
   }
@@ -142,6 +146,8 @@ export const admin = {
       directory_refreshed: boolean
       directory_refresh_error: string | null
     }>('DELETE', `/api/admin/mesh/members/${encodeURIComponent(id)}`, { confirm: true }),
+  listMember: (id: string) =>
+    call<{ listed: string }>('POST', `/api/admin/mesh/members/${encodeURIComponent(id)}/list`, { confirm: true }),
   shareWithHub: (channels: string[]) =>
     call<{ shared: string[]; effect: string }>('POST', '/api/admin/mesh/hub-share', {
       channels,

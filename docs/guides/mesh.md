@@ -207,6 +207,20 @@ document or memory of the channel, and it starts, forks, moves and schedules no 
 on it: it refuses, saying it does not hold the channel, and the composer does not offer
 it for that channel.
 
+## Who is in the mesh
+
+The hub's member list says who the hub routes frames for, and a mesh does not take the
+hub's word for that. Once a node in a mesh pins the operator key, the mesh has a node
+list signed by that key: the first node that holds the key signs the members it knows,
+admitting a node there (an invitation, `tracon mesh admit`) signs a list that adds it,
+and removing one (**Settings → Mesh**, `tracon mesh remove`) signs a list without it,
+before the hub is asked. A node without the key refuses to admit or remove anyone and
+says where to do it. Every node keeps the newest list the operator key signed, and takes
+no frame from a node it does not name and hands such a node no channel: its frames are
+held until a list names it, or dropped when the hub's retention runs out. **Settings →
+Mesh** marks a member the hub lists but the node list does not, and a node that holds the
+key can add it there.
+
 ## Repository setups a channel owns
 
 A repository's `[[repo]]` entry starts as the node's own. Give it to a channel and it

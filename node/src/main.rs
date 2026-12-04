@@ -1676,6 +1676,15 @@ async fn mesh_command(cmd: MeshCommand) -> Result<()> {
                 anyhow::anyhow!("no hub configured; run tracon mesh init or tracon enroll")
             })?;
             let (id, _) = identity::load_or_generate()?;
+            // Off the signed node list first, where the operator key signs
+            // it; the serving node sends it with its next heartbeat.
+            let store = tracon::store::Store::open(&config::Config::db_path())?;
+            if tracon::node_list::remove(&cfg, &store, &id.node_id(), &node_id)
+                .map_err(|e| anyhow::anyhow!(e))?
+                .is_some()
+            {
+                println!("signed a node list without {node_id}");
+            }
             tracon::mesh::enroll::remove_member(&id, &hub, &node_id).await?;
             println!("removed {node_id}");
             Ok(())

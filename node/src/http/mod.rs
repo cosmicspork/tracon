@@ -138,6 +138,10 @@ pub fn router(state: AppState) -> Router {
             "/api/admin/mesh/members/{id}",
             axum::routing::delete(admin::remove_member),
         )
+        .route(
+            "/api/admin/mesh/members/{id}/list",
+            post(admin::list_member),
+        )
         .route("/api/admin/mesh/hub-share", post(admin::share_with_hub))
         .route("/api/admin/mesh/move-home", post(admin::move_home))
         .route("/api/admin/maintenance", get(admin::maintenance))

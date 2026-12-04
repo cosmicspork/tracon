@@ -9374,8 +9374,7 @@ fn sender_shown(s: &AppState, sender: &str, channel: &str, what: &str) -> ApiRes
 
 /// Whether `channel`'s cards are shown on `sender` (#1297): this node is a
 /// member of the channel, and the sender is too or is a member of the mesh
-/// (where the operator key signs a node list, a sender it leaves out never
-/// gets this far: its frames are parked unread). Such
+/// (which, where the operator key signs a node list, that list names). Such
 /// a sender may answer the channel's cards, decide its reviews and read
 /// them, diffs included; it starts, prompts and stops nothing there.
 fn shown_to(s: &AppState, sender: &str, channel: &str) -> bool {
@@ -9390,7 +9389,7 @@ fn shown_to(s: &AppState, sender: &str, channel: &str) -> bool {
         .store()
         .nodes_in_channel(proto::frame::MESH_CHANNEL)
         .is_ok_and(|members| members.iter().any(|m| m == sender));
-    held_here && in_mesh
+    held_here && in_mesh && crate::node_list::admits(s.store(), sender)
 }
 
 /// Whether `sender` and this node are both members of `channel`.
