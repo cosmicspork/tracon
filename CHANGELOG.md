@@ -1,5 +1,82 @@
 # Changelog
 
+## [0.69.0](https://github.com/cosmicspork/tracon/compare/v0.68.1...v0.69.0) (2026-12-04)
+
+
+### ⚠ BREAKING CHANGES
+
+* **repo:** retire recipe offers; a channel's record replicates instead ([#1349](https://github.com/cosmicspork/tracon/issues/1349))
+
+### Features
+
+* **agent:** sub-agents that persist, take messages and wind down on a budget ([#1333](https://github.com/cosmicspork/tracon/issues/1333)) ([9712541](https://github.com/cosmicspork/tracon/commit/97125413def173c7c5c60e0ce4209c44f0d0354b))
+* **approval:** show an issue_edit's card as a diff against the issue ([#1319](https://github.com/cosmicspork/tracon/issues/1319)) ([d572154](https://github.com/cosmicspork/tracon/commit/d572154874d06532f583bb23e3716586f5bee5a8))
+* **auth:** sign in once at home, and home vouches for you on every node ([#1363](https://github.com/cosmicspork/tracon/issues/1363)) ([7afc4bc](https://github.com/cosmicspork/tracon/commit/7afc4bc5ad409f29497309b1658a49eb0953bd8b))
+* **channels:** a channel's launch manifest and grants are its signed records ([#1353](https://github.com/cosmicspork/tracon/issues/1353)) ([daa5c9f](https://github.com/cosmicspork/tracon/commit/daa5c9fc1a4ab15b5d164b981d047d208fde192f))
+* **channels:** a channel's shared bindings are its operator-signed record ([#1352](https://github.com/cosmicspork/tracon/issues/1352)) ([c5b390e](https://github.com/cosmicspork/tracon/commit/c5b390ef49eb95abe0bc88fee47e5a5edf08b454))
+* **channels:** manifest items and grants nodes held differently wait for the operator ([#1358](https://github.com/cosmicspork/tracon/issues/1358)) ([6318805](https://github.com/cosmicspork/tracon/commit/63188058b62459e6b00edfe90d9d33faef5b5b50))
+* **cli:** tracon session start, a session from a plain prompt ([#1308](https://github.com/cosmicspork/tracon/issues/1308)) ([dfc2d62](https://github.com/cosmicspork/tracon/commit/dfc2d62435081dec28519179714232647eea04f4))
+* **config:** group DigitalOcean's template settings under [digitalocean.templates] ([#1317](https://github.com/cosmicspork/tracon/issues/1317)) ([ab8d74e](https://github.com/cosmicspork/tracon/commit/ab8d74e987ba3919ceb89d565a966291a88f8c96))
+* **config:** name the session limit keys the same on every runtime ([#1316](https://github.com/cosmicspork/tracon/issues/1316)) ([8400fde](https://github.com/cosmicspork/tracon/commit/8400fdefe2014d46137cbb20d0bcad1cb8ae0e2e))
+* **credentials:** a credential is a record on its channels, written by its origin ([#1356](https://github.com/cosmicspork/tracon/issues/1356)) ([0250edf](https://github.com/cosmicspork/tracon/commit/0250edf25a8bb90c92d088f6da1feb97824b42ff))
+* **follow:** hand a failed check on the published revision back to its session ([#1331](https://github.com/cosmicspork/tracon/issues/1331)) ([3fcf9db](https://github.com/cosmicspork/tracon/commit/3fcf9dbb6abd96502ee62776d4635c91cf28e64a))
+* **follow:** record the head SHA and conflict state, follow each change once, back off when rate-limited ([#1313](https://github.com/cosmicspork/tracon/issues/1313)) ([c333055](https://github.com/cosmicspork/tracon/commit/c333055e5ecd54fdc49194c1e6d8315e9226f467))
+* **mcp:** forge issue tools: read, list, create, edit, close, reopen and comment ([#1314](https://github.com/cosmicspork/tracon/issues/1314)) ([859361a](https://github.com/cosmicspork/tracon/commit/859361ad60c120a6cad9a0cf4094aaade6422dd1))
+* **mcp:** plugin_write_status reports a write sent to a plugin's owner ([#1379](https://github.com/cosmicspork/tracon/issues/1379)) ([351e452](https://github.com/cosmicspork/tracon/commit/351e452e9804924ccc06a0d4113237b95f798b74))
+* **mcp:** revise report_issue drafts and publish them through issue_create ([#1321](https://github.com/cosmicspork/tracon/issues/1321)) ([f63261a](https://github.com/cosmicspork/tracon/commit/f63261ae37815243f2209a19e26ed437a21be97c))
+* **mcp:** session tools, so an agent can start, read, message and stop sessions ([#1334](https://github.com/cosmicspork/tracon/issues/1334)) ([b49c57c](https://github.com/cosmicspork/tracon/commit/b49c57c4f094d7d69d60f81d3d2b5e016001660d))
+* **mcp:** web_search through the node's one configured provider ([#1323](https://github.com/cosmicspork/tracon/issues/1323)) ([0d03f41](https://github.com/cosmicspork/tracon/commit/0d03f41632787b8e500d006dcf3c6a421d947c41))
+* **mesh:** a mesh member answers the cards of channels it does not hold ([#1361](https://github.com/cosmicspork/tracon/issues/1361)) ([7c0d387](https://github.com/cosmicspork/tracon/commit/7c0d387cd09d4ddc624a0d2f73a2f604159b11df))
+* **mesh:** a node can be the mesh's home, serving the hub itself ([#1345](https://github.com/cosmicspork/tracon/issues/1345)) ([ba98e52](https://github.com/cosmicspork/tracon/commit/ba98e52bbac7a664f1bc64663bd6a08cc27c3224))
+* **mesh:** a node shows the cards of channels it does not hold ([#1360](https://github.com/cosmicspork/tracon/issues/1360)) ([4c2a8de](https://github.com/cosmicspork/tracon/commit/4c2a8de535e54761c7dea6d5dea68957f8e0f9bf))
+* **mesh:** move a mesh from its standalone hub to a home node ([#1346](https://github.com/cosmicspork/tracon/issues/1346)) ([bc2f393](https://github.com/cosmicspork/tracon/commit/bc2f39383a35da08b750d873bd5cab8f03ea02c7))
+* **mesh:** no list of the routes a peer may reach, nor of keys it may not change ([#1368](https://github.com/cosmicspork/tracon/issues/1368)) ([3b1bc0b](https://github.com/cosmicspork/tracon/commit/3b1bc0b2ed3d21c998fca67dafc28e53562f9941))
+* **mesh:** queued answers, shown channels' pushes, and holds/shows in Settings ([#1362](https://github.com/cosmicspork/tracon/issues/1362)) ([a51c1e2](https://github.com/cosmicspork/tracon/commit/a51c1e2260b07527855b68ac449b9c240f612b6a))
+* **mesh:** the operator key, not admin_peers, decides what a peer may change ([#1367](https://github.com/cosmicspork/tracon/issues/1367)) ([f38ebbd](https://github.com/cosmicspork/tracon/commit/f38ebbded68233a3da2df696b6af53b4ca3512a4))
+* **mesh:** who is in the mesh is its operator-signed node list ([#1359](https://github.com/cosmicspork/tracon/issues/1359)) ([dae03f2](https://github.com/cosmicspork/tracon/commit/dae03f2d473deeab8f41728db99b466c6a5e5046))
+* **placement:** show each runtime's limits before a start and refuse one short of the repository's needs ([#1341](https://github.com/cosmicspork/tracon/issues/1341)) ([7c61b32](https://github.com/cosmicspork/tracon/commit/7c61b3217be4046fe2f3170e858172f63d1c2934))
+* **plugin:** list a plugin's tools from its manifest without starting it ([#1315](https://github.com/cosmicspork/tracon/issues/1315)) ([b5e1eb3](https://github.com/cosmicspork/tracon/commit/b5e1eb31cb27f1157473caec2df542c603c8c2d3))
+* **plugins:** move a replicated plugin's data to another owner ([#1378](https://github.com/cosmicspork/tracon/issues/1378)) ([8f0a6ec](https://github.com/cosmicspork/tracon/commit/8f0a6ec01cbc0bd0b512e64c2fcd2c405eeda692))
+* **plugins:** one owner node per plugin and channel (part 1) ([#1374](https://github.com/cosmicspork/tracon/issues/1374)) ([af9251b](https://github.com/cosmicspork/tracon/commit/af9251b5babda8f3611b726f0c4ee84e71fee0fd))
+* **plugins:** reads off the owner answered from the read copy ([#1376](https://github.com/cosmicspork/tracon/issues/1376)) ([4b6505b](https://github.com/cosmicspork/tracon/commit/4b6505b44b10ff12c58e66578eb33ca07a86f01a))
+* **plugins:** serve plugin pages on the node's own origin ([#1342](https://github.com/cosmicspork/tracon/issues/1342)) ([97b5ab5](https://github.com/cosmicspork/tracon/commit/97b5ab54060b7d651479f6ae41a6cb620716c62a))
+* **plugins:** the owner's snapshots become read copies on the channel's other nodes ([#1375](https://github.com/cosmicspork/tracon/issues/1375)) ([231ddbf](https://github.com/cosmicspork/tracon/commit/231ddbfe13e40f239a0dabfe4fe8952ece0d3532))
+* **plugins:** which plugins the mesh runs is its operator-signed record ([#1357](https://github.com/cosmicspork/tracon/issues/1357)) ([cda2a47](https://github.com/cosmicspork/tracon/commit/cda2a47ea618079cc84654b0256eb7409b45c624))
+* **plugins:** writes off the owner sent to it, queued while it is away ([#1377](https://github.com/cosmicspork/tracon/issues/1377)) ([2791f27](https://github.com/cosmicspork/tracon/commit/2791f2794c50c50ab101a26dfbdad2d6d97c9473))
+* **policy:** rotate the operator key and pin it on a node with none ([#1344](https://github.com/cosmicspork/tracon/issues/1344)) ([d78709a](https://github.com/cosmicspork/tracon/commit/d78709aa2bbc316634409a280305aead7e6140bc))
+* **policy:** the policy key is the operator key, held on more than one node ([#1343](https://github.com/cosmicspork/tracon/issues/1343)) ([2e56475](https://github.com/cosmicspork/tracon/commit/2e56475cb9db5f38f6de13763489b353db753059))
+* **providers:** list each provider's models from the provider, with node.toml as overrides ([#1326](https://github.com/cosmicspork/tracon/issues/1326)) ([90dfc15](https://github.com/cosmicspork/tracon/commit/90dfc15f9ebdb44db6c3a665f56865069b6a2891))
+* **repo:** [[repo]] tables move into the channels' records ([#1348](https://github.com/cosmicspork/tracon/issues/1348)) ([0be0a8c](https://github.com/cosmicspork/tracon/commit/0be0a8c034a21ead3fb2c3a8faebe9317c1de999))
+* **repo:** a change without the operator key goes to the key for the operator to confirm ([#1351](https://github.com/cosmicspork/tracon/issues/1351)) ([f6d8105](https://github.com/cosmicspork/tracon/commit/f6d8105cb318a08d3b1a041dd35ddcf4ff6c63d0))
+* **repo:** a changed record rebuilds where it was built, with build state per node ([#1350](https://github.com/cosmicspork/tracon/issues/1350)) ([412a9fa](https://github.com/cosmicspork/tracon/commit/412a9fa33ecbb157593d2b01ac74edfdda9ddb07))
+* **repo:** a channel owns a repository's setup, signed by the operator key ([#1347](https://github.com/cosmicspork/tracon/issues/1347)) ([bb9a4d9](https://github.com/cosmicspork/tracon/commit/bb9a4d9c2c20a08b66e0a6aa3a065b0f7b152358))
+* **repo:** retire recipe offers; a channel's record replicates instead ([#1349](https://github.com/cosmicspork/tracon/issues/1349)) ([863b51a](https://github.com/cosmicspork/tracon/commit/863b51a0767b21834d939bc124014935c09783e4))
+* **reviews:** a Reviews page for every review and what its change did after publication ([#1340](https://github.com/cosmicspork/tracon/issues/1340)) ([d4583af](https://github.com/cosmicspork/tracon/commit/d4583af7906115738e75d8d3bb6d262604385db4))
+* **reviews:** reviews from one coordinator's sessions go together ([#1381](https://github.com/cosmicspork/tracon/issues/1381)) ([7439a2c](https://github.com/cosmicspork/tracon/commit/7439a2c4d6bef4c0d6619b450901bcd0638ad967))
+* **schedule:** keep a schedule on another node, and list each node's to its peers ([#1328](https://github.com/cosmicspork/tracon/issues/1328)) ([c19c1ad](https://github.com/cosmicspork/tracon/commit/c19c1ade0c80a488d979af5943f20d66d631e619))
+* **schedule:** one-off and repeating session starts, kept on the node that runs them ([#1327](https://github.com/cosmicspork/tracon/issues/1327)) ([df7232d](https://github.com/cosmicspork/tracon/commit/df7232d72cce05bd9611a705dfc115b771b0bc32))
+* **session:** a session nobody started by hand gives its sandbox back while it waits ([#1330](https://github.com/cosmicspork/tracon/issues/1330)) ([dca0e3d](https://github.com/cosmicspork/tracon/commit/dca0e3d54ab386a1421920ec56aa687c76c72cf5))
+* **session:** an out-of-memory end names the limit hit and the key that sets it ([#1325](https://github.com/cosmicspork/tracon/issues/1325)) ([51e80dd](https://github.com/cosmicspork/tracon/commit/51e80ddabad0f4e7fb43b6f73fb00b3fde085383))
+* **session:** coordinator session kind, node side ([#1335](https://github.com/cosmicspork/tracon/issues/1335)) ([b7e6684](https://github.com/cosmicspork/tracon/commit/b7e668493b9696e95ad63e6df012f1b98113416d))
+* **session:** read other repositories beside the session's own ([#1337](https://github.com/cosmicspork/tracon/issues/1337)) ([ef6c64a](https://github.com/cosmicspork/tracon/commit/ef6c64a95ca388d7fbaed9f3d0548a8beca966d8))
+* **session:** record where a session executes, and let a start choose it ([#1322](https://github.com/cosmicspork/tracon/issues/1322)) ([f7207f4](https://github.com/cosmicspork/tracon/commit/f7207f4e0ce1e4e7cb663edefee32fe743fa237d))
+* **settings:** four tabs by where a setting applies, with a channel and a node switcher ([#1373](https://github.com/cosmicspork/tracon/issues/1373)) ([6e10251](https://github.com/cosmicspork/tracon/commit/6e102517c599497fdab4495203e7ac1c0e7843a8))
+* **settings:** one node switcher for node-scope settings, and --node in the CLI ([#1370](https://github.com/cosmicspork/tracon/issues/1370)) ([63d404c](https://github.com/cosmicspork/tracon/commit/63d404c619cefc66224c65130f08ce2d4c36215c))
+* **setup:** allow a setup proposal and restart the session in the new setup ([#1338](https://github.com/cosmicspork/tracon/issues/1338)) ([9801dab](https://github.com/cosmicspork/tracon/commit/9801dab55b4f515b285a70dc9e589c316c4b2f9f))
+* **setup:** offer the repository setup tools to harnesses the operator runs ([#1339](https://github.com/cosmicspork/tracon/issues/1339)) ([3c071a8](https://github.com/cosmicspork/tracon/commit/3c071a850e4a28521a739904795e84216e9ea95a))
+* **spa:** coordinator in the composer, its sessions' lane, and Home grouping ([#1336](https://github.com/cosmicspork/tracon/issues/1336)) ([64fc6a0](https://github.com/cosmicspork/tracon/commit/64fc6a04f43c5268802f601514cf7db8559ac009))
+* **spa:** show and choose where a session executes ([#1324](https://github.com/cosmicspork/tracon/issues/1324)) ([f250096](https://github.com/cosmicspork/tracon/commit/f2500962ba77cb0f50c4794b73585a47b996d3ac))
+* **spa:** the kind chip opens what a session may and may not do ([#1311](https://github.com/cosmicspork/tracon/issues/1311)) ([b0778a1](https://github.com/cosmicspork/tracon/commit/b0778a14b4477cfd3fa091960f5641110f999650))
+
+
+### Bug Fixes
+
+* **harness:** pin Claude Code 2.1.335 ([#1320](https://github.com/cosmicspork/tracon/issues/1320)) ([30a4d6c](https://github.com/cosmicspork/tracon/commit/30a4d6c96c99f87868d3a3100681e513ce1950d5))
+* **mesh:** build a DigitalOcean template only for a node that shares a channel ([#1366](https://github.com/cosmicspork/tracon/issues/1366)) ([64fedc1](https://github.com/cosmicspork/tracon/commit/64fedc17cd13e97d3c11777e8cad8d2f990995f7))
+* **mesh:** refuse a forwarded verdict for a review this node does not own ([#1309](https://github.com/cosmicspork/tracon/issues/1309)) ([8bd5dd6](https://github.com/cosmicspork/tracon/commit/8bd5dd6fd818d128cf4b3aab3d45ffe3a3e02690))
+* **plugin:** a plugin with no tools is never started to list them ([#1371](https://github.com/cosmicspork/tracon/issues/1371)) ([d220caa](https://github.com/cosmicspork/tracon/commit/d220caa427ab5f0ec4b68aad0a2c06c1fe1a1cfd))
+* **providers:** a sign-in callback listens on IPv4 alone where the host has no IPv6 ([#1354](https://github.com/cosmicspork/tracon/issues/1354)) ([f8ee5f7](https://github.com/cosmicspork/tracon/commit/f8ee5f77af885c047716db7be71f321ae14490cd))
+
 ## [0.68.1](https://github.com/cosmicspork/tracon/compare/v0.68.0...v0.68.1) (2026-12-02)
 
 
