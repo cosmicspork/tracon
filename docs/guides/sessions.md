@@ -495,7 +495,10 @@ sessions' between them (left empty, the channel's agent limit). Its page lists t
 sessions it started above its transcript, each with its state, node, where it runs,
 repository and usage, and a card one of them waits on can be answered there. Its
 header shows both budgets, and Stop reads **Stop it and its sessions**. On Home its
-sessions are listed under it.
+sessions are listed under it. A review one of its sessions submits lists, under its
+title, the reviews its other sessions submitted on the channel as going with it, each
+with its repository, its state, and where it stands in the order `submit_review`'s
+`after` sets: publishing before this one, after this one, or after another of them.
 
 ## Before a compaction
 

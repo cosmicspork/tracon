@@ -557,6 +557,26 @@ export default [
     detail: raw(details()),
   }),
 
+  state('goes-with', 'Reviews from the same coordinator go together', {
+    note: 'A coordinator started this session and two others; their reviews are listed under the title with their publish order (#1289).',
+    since: '#1289',
+    detail: raw(
+      details({
+        dependencies: {
+          after: [],
+          before: [{ review_id: 'r-docs-0192', title: 'docs: the retry default is 5, and the queue is capped', state: 'new' }],
+          with: {
+            coordinator: { session_id: 's-coord', label: 'retry rollout' },
+            reviews: [
+              { review_id: 'r-docs-0192', title: 'docs: the retry default is 5, and the queue is capped', state: 'new', session_id: 's-docs', node_id: SELF, project: 'example-org/orbit-docs', created_ms: -720000, order: 'publishes after this one' },
+              { review_id: 'r-site-0193', title: 'site: link the new retry docs', state: 'claimed', session_id: 's-site', node_id: SELF, project: 'example-org/orbit-site', created_ms: -300000, order: 'publishes after docs: the retry default is 5, and the queue is capped' },
+            ],
+          },
+        },
+      }),
+    ),
+  }),
+
   state('loading', 'Loading', {
     note: 'The review request never answers.',
     detail: () => new Promise(() => {}),
