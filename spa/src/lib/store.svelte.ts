@@ -9,6 +9,7 @@ import { upsertNode } from './nodes'
 import { applyOperatorName, setOperatorNames } from './names'
 import { LOADING, refetchOnOpen, settledLoad, type LoadStatus } from './load'
 import { applySessionFrame } from './queue'
+import { PEER_POLL_EVERY, withPeers } from './interventions'
 import { allAnswered, kept, wantsLogin } from './snapshot'
 import { loadSeen, saveSeen, settledFrom, type AllowedOutcome } from './allowed-outcome'
 import type {
@@ -50,6 +51,13 @@ type Snapshot = 'nodes' | 'mesh' | 'channels' | 'queue' | 'sessions' | 'provider
 class Store {
   /** Every node this one knows, itself first. */
   nodes = $state<NodeInfo[]>([])
+  /** This node's own questions and issue drafts, and each peer's that this
+      node does not mirror, merged into `questions` and `issues`. */
+  private ownQuestions: OperatorQuestion[] = []
+  private ownIssues: OperatorIssue[] = []
+  private peerQuestions = new Map<string, OperatorQuestion[]>()
+  private peerIssues = new Map<string, OperatorIssue[]>()
+  private interventionPolls = 0
   /** The hub's reachability; null until the first fetch. */
   mesh = $state<MeshState | null>(null)
   /** Whether this node is holding its machine awake for a session. */
@@ -313,9 +321,35 @@ class Store {
       api.operatorQuestions(),
       api.operatorIssues(),
     ])
-    if (questions.status === 'fulfilled') this.questions = questions.value.questions
-    if (issues.status === 'fulfilled') this.issues = issues.value.issues
+    if (questions.status === 'fulfilled') this.ownQuestions = questions.value.questions
+    if (issues.status === 'fulfilled') this.ownIssues = issues.value.issues
+    if (this.interventionPolls++ % PEER_POLL_EVERY === 0) await this.refreshPeerInterventions()
+    this.questions = withPeers(this.ownQuestions, this.peerQuestions)
+    this.issues = withPeers(this.ownIssues, this.peerIssues)
     await this.refreshSchedules()
+  }
+
+  /** Each reachable peer's own questions and issue drafts (#1299). A peer
+      that cannot be read keeps what it last showed while it stays
+      reachable; one that is away shows nothing, since nothing of it could
+      be acted on. */
+  private async refreshPeerInterventions() {
+    const peers = this.nodes.filter((node) => !node.is_self && node.reachable)
+    const questions = new Map<string, OperatorQuestion[]>()
+    const issues = new Map<string, OperatorIssue[]>()
+    await Promise.all(
+      peers.map(async (peer) => {
+        const [q, i] = await Promise.allSettled([api.operatorQuestions(peer.id), api.operatorIssues(peer.id)])
+        const keptQ = this.peerQuestions.get(peer.id)
+        const keptI = this.peerIssues.get(peer.id)
+        if (q.status === 'fulfilled') questions.set(peer.id, q.value.questions)
+        else if (keptQ) questions.set(peer.id, keptQ)
+        if (i.status === 'fulfilled') issues.set(peer.id, i.value.issues)
+        else if (keptI) issues.set(peer.id, keptI)
+      }),
+    )
+    this.peerQuestions = questions
+    this.peerIssues = issues
   }
 
   /** Schedules, read again when the node says they changed and with the interventions. */
@@ -373,6 +407,10 @@ class Store {
     this.source = null
     this.questions = []
     this.issues = []
+    this.ownQuestions = []
+    this.ownIssues = []
+    this.peerQuestions = new Map()
+    this.peerIssues = new Map()
     this.schedules = []
     this.authRequired = true
   }

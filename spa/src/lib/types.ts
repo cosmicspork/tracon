@@ -636,6 +636,10 @@ export interface OperatorQuestion {
   answer_json: string | null
   created_ms: number
   answered_ms: number | null
+  /** Set here, never by a node: the peer this was read from, when it is in
+      that peer's own list and not mirrored to this node. Answered and
+      cancelled on that peer, with the operator's word. */
+  held_by?: string
 }
 
 export interface OperatorIssue {
@@ -654,6 +658,9 @@ export interface OperatorIssue {
   decided_ms?: number | null
   discard_reason?: string | null
   node_id?: string | null
+  /** Set here, never by a node: the peer this draft was read from, which
+      publishes, discards and reconciles it, with the operator's word. */
+  held_by?: string
 }
 
 export interface Review {
