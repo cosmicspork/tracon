@@ -100,6 +100,11 @@ pub fn accept(
             return Err(Refused::Setup("its bindings are not an object".into()));
         }
     }
+    if record.channel == proto::frame::MESH_CHANNEL && record.key == crate::node_list::KEY {
+        if let Some(value) = record.value.as_deref() {
+            crate::node_list::parse(value).map_err(Refused::Setup)?;
+        }
+    }
     let had = store
         .setting_record_get(&record.channel, &record.key)
         .map_err(|e| Refused::Setup(e.to_string()))?;

@@ -1373,6 +1373,14 @@ impl MeshClient {
                 return Opened::Ignored;
             }
         };
+        // A sender the mesh's signed node list does not name is not taken
+        // from: the hub routed it, but the operator key never admitted it.
+        // Parked rather than dropped, so a list that names it later (one
+        // signed as it was admitted, arriving after its first frames) still
+        // opens them.
+        if !crate::node_list::admits(&self.store, sender) {
+            return self.hold_unlisted(env, sender);
+        }
         // Learn a peer's sealing key from its hello, so direct frames to it
         // need no member-list round trip.
         if let Payload::Hello { node, .. } = &payload {
@@ -2089,6 +2097,26 @@ impl MeshClient {
         Opened::Held
     }
 
+    /// Park a frame from a sender the mesh's node list does not name.
+    fn hold_unlisted(&self, env: &Envelope, sender: &str) -> Opened {
+        let Ok(json) = serde_json::to_string(env) else {
+            return Opened::Ignored;
+        };
+        match self.store.held_put(&env.id, &env.channel, &json, now_ms()) {
+            Ok(true) => {
+                tracing::warn!(channel = %env.channel, %sender, "frame from a node the mesh's node list does not name; held");
+                self.note_refusal(format!(
+                    "frame on {} from {}: the mesh's node list, signed by the operator key, does not name that node",
+                    env.channel,
+                    sender.chars().take(16).collect::<String>()
+                ));
+                Opened::Held
+            }
+            Ok(false) => Opened::Held,
+            Err(_) => Opened::Ignored,
+        }
+    }
+
     /// What follows taking a handoff's keys for `applied`: every site on
     /// those channels is asked for the records written before this node could
     /// listen, and frames parked unreadable are opened. Returns how many
@@ -2558,6 +2586,9 @@ impl MeshClient {
         let me = self.node_id();
         if crate::policy::bundle::holds_key() {
             let mut settings = crate::channel_settings::settle(&self.store);
+            if let Some(list) = crate::node_list::settle(&self.cfg, &self.store, &me) {
+                settings.push(list);
+            }
             settings.extend(crate::channel_settings::settle_proposals(&self.store));
             if !settings.is_empty() {
                 self.cfg.recorded.send_settings(settings);
@@ -2844,6 +2875,13 @@ impl MeshClient {
             if m["role"].as_str() == Some("hub") {
                 continue;
             }
+            // A member the hub lists but the mesh's signed node list does
+            // not is granted no channel here.
+            let channels = if crate::node_list::admits(&self.store, id) {
+                channels
+            } else {
+                Vec::new()
+            };
             self.hub_presence
                 .lock()
                 .unwrap()
