@@ -278,8 +278,6 @@ pub enum ProviderError {
     NotPending(String),
     #[error("that login belongs to another node")]
     WrongOwner,
-    #[error("connected providers must be managed on their owning node")]
-    RemoteDisconnect,
     #[error("{0}")]
     Failed(String),
     /// The credential the provider names holds something an API key must
@@ -1344,10 +1342,6 @@ impl Providers {
                 return Ok(());
             }
         }
-        if matches!(owner, LoginOwner::Peer(_)) {
-            return Err(ProviderError::RemoteDisconnect);
-        }
-
         let removed = {
             let mut broker = self.broker.write().unwrap();
             let Some(credential_name) = self.sign_in_named(&broker, name, sign_in)? else {

@@ -397,7 +397,7 @@
     if (!confirming) return
     const { signIn, text } = confirming
     const now = held.find((other) => other.credential === signIn.credential) ?? signIn
-    const again = disconnectLoses(p, now, peerName)
+    const again = disconnectLoses(p, now, peerName, where)
     if (again !== null && again !== text) {
       confirming = { signIn: now, text: again }
       return
@@ -405,9 +405,13 @@
     return disconnect(now, true)
   }
 
-  // Without a sign-in, this cancels the one in progress.
+  /** The node a sign-in is removed from, as the confirmation names it. */
+  const where = $derived(isSelf ? 'this node' : nodeName)
+
+  // Without a sign-in, this cancels the one in progress. A peer's is
+  // removed there on your word, confirmed here like this node's own.
   function disconnect(signIn: ProviderSignIn | null, confirmed = false) {
-    const text = signIn && isSelf && !confirmed ? disconnectLoses(p, signIn, peerName) : null
+    const text = signIn && !confirmed ? disconnectLoses(p, signIn, peerName, where) : null
     confirming = text && signIn ? { signIn, text } : null
     if (text) return
     return act(async () => {
@@ -472,11 +476,11 @@
       {#each held as signIn (signIn.credential)}
         <span class="signin">
           <span class="l"
-            ><span class="chip" class:bad={signIn.state !== 'connected'}>{signIn.state !== 'connected' ? 'sign in again' : 'connected'}</span>{#if signIn.identity}{' · '}{signIn.identity}{/if}{' · '}{signIn.channels.length ? signIn.channels.join(', ') : 'no channel'}{#if isSelf && editable && editing === null}{' · '}<button class="lnk" onclick={() => editChannels(signIn)} disabled={busy}>edit channels</button>{/if}{#if isSelf}{' · '}<button
+            ><span class="chip" class:bad={signIn.state !== 'connected'}>{signIn.state !== 'connected' ? 'sign in again' : 'connected'}</span>{#if signIn.identity}{' · '}{signIn.identity}{/if}{' · '}{signIn.channels.length ? signIn.channels.join(', ') : 'no channel'}{#if isSelf && editable && editing === null}{' · '}<button class="lnk" onclick={() => editChannels(signIn)} disabled={busy}>edit channels</button>{/if}{' · '}<button
                 class="lnk d"
                 onclick={() => disconnect(signIn)}
-                disabled={busy}>Disconnect</button
-              >{/if}</span
+                disabled={busy}>{isSelf ? 'Disconnect' : `Disconnect on ${nodeName}`}</button
+              ></span
           >
           {#if shownState !== 'pending'}
             {@const action = signInAgain(p, signIn, isSelf, nodeName)}
@@ -519,9 +523,6 @@
           {/if}
         </span>
       {/each}
-      {#if !isSelf}
-        <span><button class="lnk d" onclick={() => disconnect(null)} disabled={busy}>Disconnect on {nodeName}</button></span>
-      {/if}
       {#if isSelf && p.can_login && shownState !== 'pending'}
         {#if adding}
           {@render signInOptions()}

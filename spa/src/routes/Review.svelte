@@ -573,7 +573,9 @@
       ? {
           required: true,
           text: opener,
-          where: remoteOwner ? nodeLabel(store.nodes, remoteOwner) : surface.phone ? 'the desktop' : null,
+          // A peer's review takes the opener written here: the verdict
+          // carries it to the owner, which composes the description.
+          where: surface.phone ? 'the desktop' : null,
         }
       : null,
   })
@@ -1459,10 +1461,10 @@
   <!-- Under generated details: your opener leads the description, the
        agent's text folds beneath it. `which` is the text it goes above. -->
   {#snippet generated(which: 'body' | 'description')}
-    {@const locked = busy || publishing || surface.phone || remoteOwner !== null}
+    {@const locked = busy || publishing || surface.phone}
     <label class="opener">
       <span class="h5"
-        >Opener {#if remoteOwner}<b>written on {nodeLabel(store.nodes, remoteOwner)}</b>{:else if surface.phone}<b
+        >Opener {#if remoteOwner}<b>sent to {nodeLabel(store.nodes, remoteOwner)} with your approval</b>{:else if surface.phone}<b
             >written on the desktop</b
           >{/if}
         <Help label="About Opener">Yours, in your own words. It leads the description, with the agent's text folded beneath it.</Help></span
