@@ -118,6 +118,9 @@ pub enum Caller {
         /// a status tool may hold longer than the default (`wait::cap`). A
         /// hint, like the lane.
         wait_budget: Option<u64>,
+        /// A write another node of the channel sent its owner (#1303): who
+        /// called it there, and when.
+        forwarded: Option<Forwarded>,
     },
     /// The operator API on the operator's behalf: a plugin's page, whose
     /// requests reach the plugin as `tracon/ui` ([`Tools::ui_for_operator`]).
@@ -139,7 +142,35 @@ pub enum Caller {
     },
 }
 
+/// Who made a write on the node that sent it to a plugin's owner, and when.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Forwarded {
+    pub node: String,
+    pub session: Option<String>,
+    pub harness: Option<String>,
+    pub called_ms: i64,
+}
+
 impl CallContext {
+    /// A write `node` sent this node, the owner of a plugin's data, logged
+    /// under `lane` and decided as an external harness's call is.
+    pub fn forwarded(
+        lane: String,
+        channel: impl Into<String>,
+        node_id: impl Into<String>,
+        forwarded: Forwarded,
+    ) -> Self {
+        Self {
+            caller: Caller::External {
+                lane: Some(lane),
+                wait_budget: None,
+                forwarded: Some(forwarded),
+            },
+            channel: channel.into(),
+            node_id: node_id.into(),
+        }
+    }
+
     pub fn session(
         session_id: impl Into<String>,
         channel: impl Into<String>,
@@ -223,6 +254,7 @@ impl CallContext {
             caller: Caller::External {
                 lane,
                 wait_budget: None,
+                forwarded: None,
             },
             channel: channel.into(),
             node_id: node_id.into(),
@@ -1205,24 +1237,37 @@ impl Tools {
                     .flatten()
                     .map(|s| s.harness_id),
                 plugin: None,
+                forwarded: None,
+            },
+            Caller::External {
+                forwarded: Some(f), ..
+            } => context::CallerId {
+                kind: "agent",
+                session: f.session.clone(),
+                harness: f.harness.clone(),
+                plugin: None,
+                forwarded: Some((f.node.clone(), f.called_ms)),
             },
             Caller::External { .. } => context::CallerId {
                 kind: "agent",
                 session: None,
                 harness: Some(crate::session::external::HARNESS_ID.to_string()),
                 plugin: None,
+                forwarded: None,
             },
             Caller::Operator { .. } => context::CallerId {
                 kind: "operator",
                 session: None,
                 harness: None,
                 plugin: None,
+                forwarded: None,
             },
             Caller::Plugin { plugin, .. } => context::CallerId {
                 kind: "plugin",
                 session: None,
                 harness: None,
                 plugin: Some(plugin.clone()),
+                forwarded: None,
             },
         };
         let timeout = std::time::Duration::from_secs(
@@ -1288,14 +1333,54 @@ impl Tools {
             | crate::plugin_snapshot::Role::NoCopy { owner }
                 if !reads =>
             {
-                return Err(format!(
-                    "nothing ran: {}__{} writes plugin {}'s data on {}, which node {} owns; make the call there",
-                    pt.plugin,
-                    pt.tool,
-                    pt.plugin,
-                    ctx.channel,
-                    owner_name(owner)
-                ));
+                let mesh = access.manager.mesh().ok_or_else(|| {
+                    format!(
+                        "nothing ran: {}__{} writes data node {} owns, and this node is not connected to it",
+                        pt.plugin,
+                        pt.tool,
+                        owner_name(owner)
+                    )
+                })?;
+                let (session, harness) = match &ctx.caller {
+                    Caller::Session(id) => (
+                        Some(id.clone()),
+                        access
+                            .store
+                            .get_session(id)
+                            .ok()
+                            .flatten()
+                            .map(|s| s.harness_id),
+                    ),
+                    Caller::External { .. } => {
+                        (None, Some(crate::session::external::HARNESS_ID.to_string()))
+                    }
+                    Caller::Operator { .. } | Caller::Plugin { .. } => (None, None),
+                };
+                let queueable = pt
+                    .manifest
+                    .tools
+                    .iter()
+                    .find(|t| t.name == pt.tool)
+                    .is_some_and(|t| {
+                        t.replica == Some(crate::plugin::manifest::ToolReplica::Queue)
+                    });
+                let name = owner_name(owner);
+                return crate::plugin_writes::forward(
+                    mesh,
+                    &access.store,
+                    crate::plugin_writes::Write {
+                        plugin: &pt.plugin,
+                        tool: &pt.tool,
+                        channel: &ctx.channel,
+                        arguments: args,
+                        session,
+                        harness,
+                        owner,
+                        owner_name: &name,
+                        queueable,
+                    },
+                )
+                .await;
             }
             _ => {}
         }
@@ -1884,6 +1969,7 @@ impl Tools {
             session: None,
             harness: None,
             plugin: None,
+            forwarded: None,
         };
         let draft = context::Draft {
             plugin,
@@ -4091,6 +4177,7 @@ impl Tools {
             (None, None) => Caller::External {
                 lane: approval.lane.clone(),
                 wait_budget: None,
+                forwarded: None,
             },
         };
         CallContext {

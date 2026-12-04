@@ -335,6 +335,41 @@ pub enum Payload {
         count: u32,
         data_b64: String,
     },
+    /// Direct only, to the node that owns a replicated plugin's data on the
+    /// envelope's channel (#1303): a write tool's call made on the sender,
+    /// which holds only a read copy. The owner applies it through its own
+    /// policy, cards and plugin gates, attributed to `caller` (`session`,
+    /// `harness`) on the sender, at `called_ms`, and answers with a
+    /// [`Payload::PluginWriteOutcome`] of the same `op_id`. Sent again, it
+    /// is answered with the outcome it had. `queued` says the caller was
+    /// told it waits for the owner. An older owner drops it.
+    PluginWrite {
+        op_id: String,
+        plugin: String,
+        tool: String,
+        arguments: Value,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        harness: Option<String>,
+        called_ms: i64,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        queued: bool,
+    },
+    /// Direct only, from a plugin's owner: what became of a
+    /// [`Payload::PluginWrite`]. `state` is `done` (with the tool's
+    /// `result`), `refused` (with `reason`), or `held` for the operator on
+    /// the owner (with `approval_id`).
+    PluginWriteOutcome {
+        op_id: String,
+        state: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        result: Option<Value>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        approval_id: Option<String>,
+    },
     /// On a channel, sealed to the nodes that hold it: credentials bound to
     /// that channel, each `{ "name": …, "credential": … }` in the broker's
     /// own row shape. Sent by a sign-in's origin when it signs in, shares or
