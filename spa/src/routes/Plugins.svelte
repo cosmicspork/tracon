@@ -2,7 +2,7 @@
   // Plugins with a UI: each opens framed on its own origin (Plugin.svelte).
   // A row opens the plugin on its default channel (lib/plugin-page.ts); a
   // button beside it for each other channel it is offered on opens it there.
-  // Installing and running them is Settings › Plugins.
+  // Installing and running them is Settings › Nodes › Plugins.
   import PluginIcon from '../components/PluginIcon.svelte'
   import { api } from '../lib/api'
   import { pluginIconUrl } from '../lib/nav'
@@ -34,7 +34,7 @@
 {:else if withUi.length === 0}
   <Empty>
     No installed plugin has a page. Plugins are installed and run from
-    <a href="/settings#plugins">Settings › Plugins</a>.
+    <a href="/settings#nodes">Settings › Nodes</a>.
   </Empty>
 {:else}
   <nav class="list" aria-label="Plugin pages">
@@ -56,14 +56,14 @@
           {#snippet lead()}<PluginIcon src={pluginIconUrl(p)} />{/snippet}
           <span class="t off"
             ><b>{title}</b><small
-              >not offered on any channel · <a href="/settings#plugins">Settings › Plugins</a></small
+              >not offered on any channel · <a href="/settings#nodes">Settings › Nodes</a></small
             ></span
           >
         </Row>
       {/if}
     {/each}
   </nav>
-  <p class="note">Installed, updated and restarted from <a href="/settings#plugins">Settings › Plugins</a>.</p>
+  <p class="note">Installed, updated and restarted from <a href="/settings#nodes">Settings › Nodes</a>.</p>
 {/if}
 
 <style>

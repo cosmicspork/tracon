@@ -105,7 +105,7 @@ const data = (total) => ({
   holdings: [
     { kind: 'sessions', label: 'Sessions', unit: 'session', count: 214, bytes: Math.round(total * 0.06), delete: null, propagation: 'Nothing deletes a session yet.' },
     { kind: 'events', label: 'Session logs', unit: 'event', count: 182_440, bytes: Math.round(total * 0.09), delete: null, propagation: 'Nothing deletes a log entry yet.' },
-    { kind: 'workspaces', label: 'Workspaces', unit: 'workspace', count: 9, bytes: Math.round(total * 0.67), delete: { path: '/settings#system', label: 'System › Runtime storage, after archiving' }, propagation: 'Local to this node.' },
+    { kind: 'workspaces', label: 'Workspaces', unit: 'workspace', count: 9, bytes: Math.round(total * 0.67), delete: { path: '/settings#nodes', label: 'Nodes › Runtime storage, after archiving' }, propagation: 'Local to this node.' },
   ],
 })
 
@@ -533,7 +533,7 @@ export default [
   {
     id: 'insight-nodes-single',
     area: 'insight',
-    route: '/settings#mesh',
+    route: '/settings#everywhere',
     title: 'Nodes: this machine only, no hub',
     since: '#402',
     note: '"holds 3.4 GB" link on the serving node; heading says no hub configured; rail foot shows a node light and no hub line.',
@@ -542,7 +542,7 @@ export default [
   {
     id: 'insight-nodes-hub-connected',
     area: 'insight',
-    route: '/settings#mesh',
+    route: '/settings#everywhere',
     title: 'Nodes: hub connected, one peer',
     since: '#402',
     note: 'Peer rows never show "holds"; running/awaiting counts per node.',
@@ -551,7 +551,7 @@ export default [
   {
     id: 'insight-nodes-hub-unreachable',
     area: 'insight',
-    route: '/settings#mesh',
+    route: '/settings#everywhere',
     title: 'Nodes: hub unreachable, peers stale',
     note: 'Dim banner, rail foot "hub down 31m", peers dimmed with last seen.',
     api: nodesApi({
@@ -566,7 +566,7 @@ export default [
   {
     id: 'insight-nodes-several',
     area: 'insight',
-    route: '/settings#mesh',
+    route: '/settings#everywhere',
     title: 'Nodes: several peers in every state',
     note: 'Ready, offline, isolation refused, runtime mismatch with a harness not installed, isolation unknown, no model offered (provider disconnected). Only ready nodes have a green bar; the serving row keeps "holds" with a decision waiting.',
     api: nodesApi({
@@ -606,7 +606,7 @@ export default [
   {
     id: 'insight-nodes-mismatch',
     area: 'insight',
-    route: '/settings#mesh',
+    route: '/settings#everywhere',
     title: 'Nodes: one harness mismatched, the other fine',
     note: 'Warn colouring when only one of two harnesses mismatches; readiness still Ready.',
     api: nodesApi({
@@ -619,7 +619,7 @@ export default [
   {
     id: 'insight-nodes-self-refused',
     area: 'insight',
-    route: '/settings#mesh',
+    route: '/settings#everywhere',
     title: 'Nodes: the serving node failed its isolation check',
     note: 'Crit banner with technical details, red serving-node row.',
     api: (() => {
@@ -640,7 +640,7 @@ export default [
   {
     id: 'insight-nodes-long',
     area: 'insight',
-    route: '/settings#mesh',
+    route: '/settings#everywhere',
     title: 'Nodes: long names, big holdings, busy',
     since: '#402',
     note: 'Name column is 150px; long hostnames, detail ellipsis, "holds 1.3 TB", many running/awaiting.',
@@ -669,7 +669,7 @@ export default [
   {
     id: 'insight-nodes-data-error',
     area: 'insight',
-    route: '/settings#mesh',
+    route: '/settings#everywhere',
     title: 'Nodes: data inventory unavailable',
     since: '#402',
     note: 'The "holds" fragment is simply absent when /api/maintenance/data fails.',
@@ -678,14 +678,14 @@ export default [
   {
     id: 'insight-nodes-waiting',
     area: 'insight',
-    route: '/settings#mesh',
+    route: '/settings#everywhere',
     title: 'Nodes: no node answered yet',
     api: nodesApi({ self: hang, nodes: hang, mesh: hang }),
   },
   {
     id: 'insight-nodes-awake-held',
     area: 'insight',
-    route: '/settings#mesh',
+    route: '/settings#everywhere',
     title: 'Rail: keeping the machine awake',
     since: '#379',
     note: 'Rail foot node light; hovering it lists "keeping awake: <reason>" in the tooltip.',
@@ -696,7 +696,7 @@ export default [
   {
     id: 'insight-nodes-awake-error-slept',
     area: 'insight',
-    route: '/settings#mesh',
+    route: '/settings#everywhere',
     title: 'Rail: cannot keep awake, and slept recently',
     since: '#379',
     note: 'Both warn lines in the rail foot together.',

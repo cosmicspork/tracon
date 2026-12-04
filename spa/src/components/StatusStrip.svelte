@@ -1,7 +1,7 @@
 <script lang="ts">
   // The node's and this page's conditions as one strip above the page (see
   // lib/statusStrip.ts for which, in what order and colour). The restart
-  // line's control is the same one Settings › System › Restart has.
+  // line's control is the same one Settings › Nodes › Restart has.
   import { Banner } from '@tracon/ui/svelte'
   import RestartAction from './RestartAction.svelte'
   import type { StatusLine } from '../lib/statusStrip'

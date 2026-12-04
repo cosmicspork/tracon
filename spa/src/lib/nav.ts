@@ -1,7 +1,7 @@
 // The navigation: the rail on a desktop, the mark's petals and More on a phone,
 // all drawn from one ordered list of entries. The operator can reorder,
-// hide and show entries and add plugin pages (Settings › General ›
-// Navigation, and Settings › Plugins). The list is per device, in
+// hide and show entries and add plugin pages (Settings › This device ›
+// Navigation, and Settings › Nodes › Plugins). The list is per device, in
 // localStorage like the other interface preferences, and per node, so one
 // browser that reaches several nodes keeps a list for each.
 //
@@ -263,7 +263,7 @@ export function petals(drawn: DrawnEntry[], active: string, waiting: number): Pe
  * entry's while it has one drawn, on any channel, and Plugins' otherwise.
  */
 export function activeKey(path: string, drawn: DrawnEntry[]): string {
-  // Enrolling a node is part of Settings › Mesh.
+  // Enrolling a node is part of Settings › Everywhere.
   if (path === '/settings' || path === '/nodes/enroll') return 'settings'
   const plugin = path.match(/^\/plugins\/([^/]+)\/?$/)
   if (plugin) {

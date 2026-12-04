@@ -1,6 +1,6 @@
 <script lang="ts">
   // Right after pairing: the one moment this browser may add the node's first
-  // passkey without already having one. Offered once; Settings > Access has
+  // passkey without already having one. Offered once; Settings > Nodes › Operator access has
   // the same control for later.
   import { api, type PasskeyList } from '../lib/api'
   import { passkeysSupported } from '../lib/passkey'

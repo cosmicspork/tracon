@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Settings › System › Restart: restart this node whenever it can be
+  // Settings › Nodes › Restart: restart this node whenever it can be
   // restarted, not only to apply a node.toml change. It says how the node
   // restarts and what a restart applies, and has the same single Restart
   // control as the banner (`RestartAction`). Not gated on being at the node:

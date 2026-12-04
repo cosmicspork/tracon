@@ -2252,7 +2252,7 @@ pub struct Repo {
     /// own for this repository (`crate::service_volume`), mounted at
     /// `/var/lib/tracon-services/<name>` in every session's sandbox, which
     /// the service's bundle keeps its data in. It survives sessions; only
-    /// the operator resets it (Settings › Data, `tracon repo reset-volume`),
+    /// the operator resets it (Settings › Nodes › Data held, `tracon repo reset-volume`),
     /// and it goes with the repository's data. A service not named here
     /// starts empty in each session.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -3094,7 +3094,7 @@ pub struct Mesh {
     /// only one among a sign-in's holders renews first anyway. The one node
     /// that renews a shared sign-in without a claim, in its last five minutes,
     /// when the hub cannot be reached. Any node of the mesh may set it with the
-    /// operator's word (Settings › Mesh offers to).
+    /// operator's word (Settings › Everywhere offers to).
     pub renew_credentials: bool,
     /// Serve the hub's sandbox relay, so a sandbox that can only dial a
     /// public address reaches this node through the hub.

@@ -85,7 +85,7 @@ async fn a_repositorys_service_data_is_counted_listed_and_reset_only_at_the_node
         .clone();
     assert_eq!(held["count"], 1);
     assert!(held["bytes"].as_i64().unwrap() >= 3, "{held}");
-    assert_eq!(held["delete"]["path"], "/settings#system");
+    assert_eq!(held["delete"]["path"], "/settings#nodes");
 
     let (st, v) = call(&h.operator, "GET", "/api/maintenance/service-volumes", None).await;
     assert_eq!(st, StatusCode::OK, "{v}");

@@ -60,8 +60,8 @@ struct Kind {
 }
 
 const RUNTIME_STORAGE: Delete = Delete {
-    path: "/settings#system",
-    label: "System › Runtime storage, after archiving",
+    path: "/settings#nodes",
+    label: "Nodes › Runtime storage, after archiving",
 };
 
 const KINDS: &[Kind] = &[
@@ -204,8 +204,8 @@ const KINDS: &[Kind] = &[
         // Builds, each plugin's data by channel, and its logs.
         dirs: &[crate::plugin::install::DIR],
         delete: Some(Delete {
-            path: "/settings#plugins",
-            label: "Plugins, with tracon plugin rm --purge",
+            path: "/settings#nodes",
+            label: "Nodes › Plugins, with tracon plugin rm --purge",
         }),
         propagation: "This node only. Removing a plugin keeps its data unless it is purged.",
     },
@@ -221,8 +221,8 @@ const SERVICE_DATA: Kind = Kind {
     tables: &["service_volume"],
     dirs: &[],
     delete: Some(Delete {
-        path: "/settings#system",
-        label: "System › Service data, reset one at a time, or tracon repo reset-volume",
+        path: "/settings#nodes",
+        label: "Nodes › Service data, reset one at a time, or tracon repo reset-volume",
     }),
     propagation: "This node only. Kept between sessions until reset; removed with its repository's data by the [gc] schedule or tracon gc once no [[repo]] entry names the repository.",
 };

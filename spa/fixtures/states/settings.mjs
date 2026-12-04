@@ -498,7 +498,7 @@ const MAINTENANCE = {
 }
 
 const holding = (kind, label, unit, count, bytes, del, propagation) => ({ kind, label, unit, count, bytes, delete: del, propagation })
-const RUNTIME = { path: '/settings#system', label: 'System › Runtime storage, after archiving' }
+const RUNTIME = { path: '/settings#nodes', label: 'Nodes › Runtime storage, after archiving' }
 const DATA = {
   database_bytes: 412_334_080,
   total_bytes: 6_948_120_576,
@@ -838,10 +838,10 @@ const S = (id, route, title, rest = {}) => {
 
 export default [
   // --- General ---------------------------------------------------------------
-  S('general', '/settings', 'General: appearance and versions', {
+  S('general', '/settings#device', 'General: appearance and versions', {
     note: 'Theme segmented control and the per-node version list, including a peer last reported on an older release.',
   }),
-  S('general-mark-side', '/settings', 'General on a phone: the mark side and the petals note', {
+  S('general-mark-side', '/settings#device', 'General on a phone: the mark side and the petals note', {
     note: 'Navigation gains "Mark side": Left / Right, shown only at phone width, kept per device. The note says the first six shown are petals.',
     since: '#1263',
     sizes: ['phone'],
@@ -849,11 +849,11 @@ export default [
       await scrollTo(page, 'Mark side')
     },
   }),
-  S('general-desktop', '/settings', 'General in the desktop app', {
+  S('general-desktop', '/settings#device', 'General in the desktop app', {
     note: 'Desktop-only cards: app preferences (macOS toggles), version and updates with an update ready and an older CLI to replace.',
     init: tauriStub({ update: { state: 'available', current_version: '0.28.0', available_version: '0.29.0' }, setup: SETUP, prefs: { open_window_at_launch: false, cmd_q_quits: true, hide_dock_when_closed: true } }),
   }),
-  S('general-desktop-failing', '/settings', 'Desktop app: service keeps exiting, update failed', {
+  S('general-desktop-failing', '/settings#device', 'Desktop app: service keeps exiting, update failed', {
     note: 'Linux hides the ⌘Q and dock toggles; the service-failing reason and a long update failure message.',
     init: tauriStub({
       platform: 'linux',
@@ -864,14 +864,14 @@ export default [
   }),
 
   // --- Connections -----------------------------------------------------------
-  S('connections', '/settings#connections', 'Connections: providers, credentials, forge tokens', {
+  S('connections', '/settings#nodes', 'Connections: providers, credentials, forge tokens', {
     note: 'One provider of each state: subscription connected (declared models open), device-code sign-in pending, API key connected (5 models, collapsed), API key failed. Node selector with an unavailable peer.',
   }),
-  S('connections-empty', '/settings#connections', 'Connections: nothing connected yet', {
+  S('connections-empty', '/settings#nodes', 'Connections: nothing connected yet', {
     note: 'Onboarding call to action, no forge tokens, and the Credentials card with its collapsed import and an empty note.',
     over: CONNECTIONS_EMPTY,
   }),
-  S('connections-empty-import', '/settings#connections', 'Connections: importing the first credential', {
+  S('connections-empty-import', '/settings#channels', 'Connections: importing the first credential', {
     note: 'Import credential expanded on a node that holds none yet.',
     over: CONNECTIONS_EMPTY,
     act: async (page) => {
@@ -879,10 +879,10 @@ export default [
       await scrollTo(page, 'Credential TOML')
     },
   }),
-  S('connections-add-chooser', '/settings#connections', 'Add a provider: chooser', {
+  S('connections-add-chooser', '/settings#nodes', 'Add a provider: chooser', {
     act: (page) => click(page, 'Add a provider'),
   }),
-  S('connections-add-custom', '/settings#connections', 'Add a provider: API key / custom form', {
+  S('connections-add-custom', '/settings#nodes', 'Add a provider: API key / custom form', {
     note: 'Custom provider form with a create error from the node.',
     over: { 'POST /api/credentials/import': fail(422, 'a credential named openrouter already exists; remove it first or choose another name') },
     act: async (page) => {
@@ -894,29 +894,32 @@ export default [
       await click(page, 'Save provider')
     },
   }),
-  S('connections-editing', '/settings#connections', 'Connections: editing channels, replacing a token, confirming a share', {
-    note: 'Provider channel editor, GitHub token editor (with the peer-copy warning), GitLab remove confirm is not reachable without a token, and a sealed-share confirmation.',
+  S('connections-editing', '/settings#channels', 'Channels: replacing a token, confirming a share', {
+    note: 'GitHub token editor (with the peer-copy warning), GitLab remove confirm is not reachable without a token, and a sealed-share confirmation.',
     act: async (page) => {
-      await click(page, 'edit channels')
       await click(page, 'Replace')
       const sel = page.locator('.share select').first()
       await sel.selectOption({ index: 1 })
       await click(page, 'Review share')
     },
   }),
-  S('connections-unkeyed-default', '/settings#connections', 'Connections: the built-in OpenAI API provider, never keyed', {
+  S('nodes-provider-channels', '/settings#nodes', 'Nodes: editing the channels a sign-in serves', {
+    note: 'A provider sign-in on this node, its channel editor open.',
+    act: (page) => click(page, 'edit channels'),
+  }),
+  S('connections-unkeyed-default', '/settings#nodes', 'Connections: the built-in OpenAI API provider, never keyed', {
     note: 'openai is seeded into every node and has no key: it is left out rather than shown as a card nothing on the page can connect.',
     over: {
       '/api/providers': [P_ANTHROPIC, { ...P_OPENAI_UNKEYED, declared: false }],
     },
   }),
-  S('connections-unkeyed-declared', '/settings#connections', 'Connections: a declared API-key provider waiting for its key', {
+  S('connections-unkeyed-declared', '/settings#nodes', 'Connections: a declared API-key provider waiting for its key', {
     note: 'The operator named openai in node.toml and has not given it a key: the card says disconnected once and takes the key in place.',
     over: {
       '/api/providers': [P_ANTHROPIC, P_OPENAI_UNKEYED],
     },
   }),
-  S('connections-unkeyed-refused', '/settings#connections', 'Connections: a provider key the node refused', {
+  S('connections-unkeyed-refused', '/settings#nodes', 'Connections: a provider key the node refused', {
     note: 'The key field keeps what was typed and shows the node\'s refusal under it.',
     over: {
       '/api/providers': [P_ANTHROPIC, P_OPENAI_UNKEYED],
@@ -927,11 +930,11 @@ export default [
       await click(page, 'Save key')
     },
   }),
-  S('connections-peer', `/settings?node=${PEER}#connections`, 'Connections: managing a peer', {
+  S('connections-peer', `/settings?node=${PEER}#nodes`, 'Connections: managing a peer', {
     note: 'Peer provider card scope note, Disconnect on <peer>.',
   }),
-  S('connections-peer-unavailable', `/settings?node=${GONE}#connections`, 'Connections: an unavailable peer selected', {}),
-  S('connections-long', '/settings#connections', 'Connections: long identities, errors and names', {
+  S('connections-peer-unavailable', `/settings?node=${GONE}#nodes`, 'Connections: an unavailable peer selected', {}),
+  S('connections-long', '/settings#nodes', 'Connections: long identities, errors and names', {
     note: 'Long account identity, long provider name, long failure message, many channels.',
     over: {
       '/api/providers': [
@@ -949,17 +952,17 @@ export default [
   }),
 
   // --- Plugins ---------------------------------------------------------------
-  S('plugins', '/settings#plugins', 'Plugins: installed, with their instances', {
+  S('plugins', '/settings#nodes', 'Plugins: installed, with their instances', {
     note: 'One plugin with a ready, an unhealthy and a backing-off instance, and one running nowhere.',
   }),
-  S('plugins-logs', '/settings#plugins', 'Plugins: an unhealthy instance\'s logs', {
+  S('plugins-logs', '/settings#nodes', 'Plugins: an unhealthy instance\'s logs', {
     note: 'The log view of an instance that crashed until it was marked unhealthy.',
     act: async (page) => {
       await page.getByRole('button', { name: 'Logs', exact: true }).nth(1).click()
       await scrollTo(page, 'unhealthy: not started again')
     },
   }),
-  S('plugins-update-current', '/settings#plugins', 'Plugins: checked for an update, up to date', {
+  S('plugins-update-current', '/settings#nodes', 'Plugins: checked for an update, up to date', {
     since: '#1077',
     note: 'The node answered that the active build is the latest release already.',
     over: { 'POST /api/plugins/tickets/update': { up_to_date: true, version: '1.2.0', digest: 'e1f2' } },
@@ -968,7 +971,7 @@ export default [
       await page.getByText('Up to date: 1.2.0').waitFor()
     },
   }),
-  S('plugins-update-card', '/settings#plugins', 'Plugins: an update card waiting', {
+  S('plugins-update-card', '/settings#nodes', 'Plugins: an update card waiting', {
     since: '#1077',
     note: 'sql-review has an update card for 0.4.0 waiting: the row links to it and both buttons are disabled until it is answered.',
     over: {
@@ -977,7 +980,7 @@ export default [
       }),
     },
   }),
-  S('plugins-update-local', '/settings#plugins', 'Plugins: a local archive refused an update', {
+  S('plugins-update-local', '/settings#nodes', 'Plugins: a local archive refused an update', {
     since: '#1077',
     note: 'A plugin installed from a local archive: the node\'s 422 is shown and there is no retry button.',
     over: {
@@ -988,7 +991,7 @@ export default [
       await scrollTo(page, 'add the new archive again')
     },
   }),
-  S('plugins-rollback-confirm', '/settings#plugins', 'Plugins: confirming a rollback', {
+  S('plugins-rollback-confirm', '/settings#nodes', 'Plugins: confirming a rollback', {
     since: '#1077',
     note: 'The in-page confirmation names both versions; no card is raised since both builds were approved.',
     act: async (page) => {
@@ -996,7 +999,7 @@ export default [
       await page.getByRole('group', { name: 'Confirm the rollback' }).waitFor()
     },
   }),
-  S('plugins-empty', '/settings#plugins', 'Plugins: none installed', {
+  S('plugins-empty', '/settings#nodes', 'Plugins: none installed', {
     over: { '/api/plugins': { plugins: [] } },
   }),
 
@@ -1009,14 +1012,16 @@ export default [
     since: '#384',
     note: 'Switching personal-less "work" to a fallback policy holds it as a draft until a fallback model is picked.',
     act: async (page) => {
-      await page.locator('.exh select:has(option[value=fallback])').nth(1).selectOption('fallback')
+      await page.getByLabel('Channel to show').selectOption('work')
+      await page.locator('.exh select:has(option[value=fallback])').first().selectOption('fallback')
     },
   }),
   S('channels-model-picker-open', '/settings#channels', 'Channels: fallback model picker open', {
     note: 'The fallback ModelPicker list for client-hdr (no fallback chosen yet).',
     since: '#384',
     act: async (page) => {
-      await page.locator('.ch').nth(3).locator('.exh input[role=combobox]').click()
+      await page.getByLabel('Channel to show').selectOption('client-hdr')
+      await page.locator('.ch').nth(1).locator('.exh input[role=combobox]').click()
     },
     sizes: ['desktop'],
   }),
@@ -1027,7 +1032,7 @@ export default [
     },
   }),
   S('channels-empty', '/settings#channels', 'Channels: none yet', {
-    note: 'Customization still renders, with an empty channel select, against a hard-coded "personal" channel.',
+    note: 'The create form and its empty state; nothing channel-scoped shows until a channel exists.',
     over: { '/api/channels': [], '/api/manifest': { ...MANIFEST, items: [], recorded: null, next: { ...MANIFEST.next, revision: 1, skills: [], instructions: [], agents: [] } } },
   }),
   S('channels-no-models', '/settings#channels', 'Channels: no node offers a model', {
@@ -1038,7 +1043,7 @@ export default [
     },
   }),
   S('channels-manifest-refused', '/settings#channels', 'Channels: manifest that will not build', {
-    note: 'Customization card: "will not build", the refusal reason, and item warnings.',
+    note: 'Skills and instructions card: "will not build", the refusal reason, and item warnings.',
     over: {
       '/api/manifest': {
         ...MANIFEST,
@@ -1051,7 +1056,7 @@ export default [
       },
       '/api/manifest/text': fail(500, 'unreachable'),
     },
-    act: (page) => scrollTo(page, 'Customization'),
+    act: (page) => scrollTo(page, 'Skills and instructions'),
   }),
   S('channels-long', '/settings#channels', 'Channels: many channels with long names', {
     over: {
@@ -1144,49 +1149,49 @@ export default [
   }),
 
   // --- Devices & notifications (in Access & devices) ----------------------------------------------
-  S('devices', '/settings#access', 'Devices: push off, three registered devices', {
+  S('devices', '/settings#device', 'Devices: push off, three registered devices', {
     note: 'One device is this browser, one fails, one has a long user agent.',
     init: pushStub(),
   }),
-  S('devices-on', '/settings#access', 'Devices: push on, test accepted', {
+  S('devices-on', '/settings#device', 'Devices: push on, test accepted', {
     init: pushStub({ subscribed: true }),
     over: { 'POST /api/push/test': { sent: [{ id: 'd-1', outcome: 'accepted', service_accepted: true }, { id: 'd-2', outcome: 'accepted', service_accepted: true }, { id: 'd-3', outcome: 'gone (410)', service_accepted: false }] } },
     act: (page) => click(page, 'Send a test'),
   }),
-  S('devices-denied', '/settings#access', 'Devices: enrolment stopped at the permission prompt', {
+  S('devices-denied', '/settings#device', 'Devices: enrolment stopped at the permission prompt', {
     since: '#403',
     note: 'The failure note is now red and names the stage: notifications blocked for this site.',
     init: pushStub({ permission: 'denied' }),
     act: (page) => page.getByRole('checkbox').first().click(),
   }),
-  S('devices-push-service', '/settings#access', 'Devices: the browser push service refused', {
+  S('devices-push-service', '/settings#device', 'Devices: the browser push service refused', {
     since: '#403',
     init: pushStub({ subscribeError: ['AbortError', 'Registration failed - push service error'] }),
     act: (page) => page.getByRole('checkbox').first().click(),
   }),
-  S('devices-node-failed', '/settings#access', 'Devices: the node did not record the device', {
+  S('devices-node-failed', '/settings#device', 'Devices: the node did not record the device', {
     since: '#403',
     note: 'A 500 from POST /api/push/subscriptions: "its storage failed: …".',
     init: pushStub(),
     over: { 'POST /api/push/subscriptions': fail(500, 'database is locked') },
     act: (page) => page.getByRole('checkbox').first().click(),
   }),
-  S('devices-unsupported', '/settings#access', 'Devices: push not available, none registered', {
+  S('devices-unsupported', '/settings#device', 'Devices: push not available, none registered', {
     init: pushStub({ noPush: true }),
     over: { '/api/push/subscriptions': { devices: [] } },
   }),
 
   // --- Mesh ------------------------------------------------------------------
-  S('mesh', '/settings#mesh', 'Mesh: paired, members, hub summaries', {
+  S('mesh', '/settings#everywhere', 'Mesh: paired, members, hub summaries', {
     note: 'Hub row, three members (one on an older release with mismatched app/wire/policy), invite and share cards, hub summaries current/partial.',
   }),
-  S('mesh-unreachable', '/settings#mesh', 'Mesh: hub unreachable with errors and backlog', {
+  S('mesh-unreachable', '/settings#everywhere', 'Mesh: hub unreachable with errors and backlog', {
     over: {
       '/api/mesh': { ...MESH, hub: { state: 'unreachable', since_ms: -1500000 }, last_ok_ms: -1500000, queued: 37, delivered_since_reconnect: 0, undecryptable: 2, held: 1, last_error: 'connect wss://hub.example.net/v1/relay: tls handshake eof after 10 s', last_refusal: 'hub refused frame: node 9f31c6a8 is not in the directory for channel work' },
     },
     full: false,
   }),
-  S('mesh-unpaired-locked', '/settings#mesh', 'Mesh: not paired, admin locked', {
+  S('mesh-unpaired-locked', '/settings#everywhere', 'Mesh: not paired, admin locked', {
     note: 'Join form, first-node setup expanded, administrator access asking for a token, mesh administration with nothing to show.',
     over: {
       '/api/mesh': MESH_OFF,
@@ -1196,7 +1201,7 @@ export default [
     },
     act: (page) => page.locator('details.first-node').evaluate((el) => (el.open = true)),
   }),
-  S('mesh-first-node-prepared', '/settings#mesh', 'Mesh: first node prepared, join log failed', {
+  S('mesh-first-node-prepared', '/settings#everywhere', 'Mesh: first node prepared, join log failed', {
     note: 'Prepared first node with the hub admission value; a failed join attempt log above.',
     over: {
       '/api/mesh': MESH_OFF,
@@ -1216,7 +1221,7 @@ export default [
       await click(page, 'Prepare first node')
     },
   }),
-  S('mesh-invitation-received', '/settings#mesh', 'Mesh: invitation answered, fingerprint check', {
+  S('mesh-invitation-received', '/settings#everywhere', 'Mesh: invitation answered, fingerprint check', {
     over: {
       'POST /api/admin/mesh/invitations': {
         code: 'inv-7q4k2m',
@@ -1237,7 +1242,7 @@ export default [
       await scrollTo(page, 'Fingerprint check required')
     },
   }),
-  S('mesh-confirms', '/settings#mesh', 'Mesh: unpair and remove-member confirmations', {
+  S('mesh-confirms', '/settings#everywhere', 'Mesh: unpair and remove-member confirmations', {
     act: async (page) => {
       await click(page, 'Unpair', { exact: true })
       await click(page, 'Remove member…')
@@ -1245,10 +1250,10 @@ export default [
   }),
 
   // --- Permissions & policies ------------------------------------------------
-  S('policies', '/settings#policies', 'Policies: signed policy, rollouts, local grants', {
+  S('policies', '/settings#everywhere', 'Policies: signed policy, rollouts, local grants', {
     note: 'Installed and running policy, rollout history with applied/offline/rejected targets, grants: active with revision and expiry, terminal, long target deny, revoked.',
   }),
-  S('policies-edit', '/settings#policies', 'Policies: editing with a signed preview', {
+  S('policies-edit', '/settings#everywhere', 'Policies: editing with a signed preview', {
     over: { 'POST /api/admin/policy/preview': (req) => ({ ...bundle(12, 'f00dfacec0ffee1234567890abcdef1234567890abcdef1234567890abcdef12'), toml: req.body.toml }) },
     act: async (page) => {
       await page.locator('details.edit-policy').evaluate((el) => (el.open = true))
@@ -1256,37 +1261,37 @@ export default [
       await page.locator('.target input').first().check()
     },
   }),
-  S('policies-key-elsewhere', '/settings#policies', 'Policies: this node does not hold the operator key', {
+  S('policies-key-elsewhere', '/settings#everywhere', 'Policies: this node does not hold the operator key', {
     note: 'Editing is off here, and the helper names the node that holds the key.',
     since: '#1293',
     over: { '/api/admin/policy': { ...POLICY, signing_key_present: false, key_holders: [{ node_id: PEER, name: 'workstation', is_self: false }] } },
     act: (page) => page.locator('details.edit-policy').evaluate((el) => (el.open = true)),
   }),
-  S('policies-uninitialized', '/settings#policies', 'Policies: nothing installed, untrusted, no grants', {
+  S('policies-uninitialized', '/settings#everywhere', 'Policies: nothing installed, untrusted, no grants', {
     over: {
       '/api/admin/policy': { ...POLICY, installed: null, running: { version: 0, rule_count: 0, trusted: false }, trust_identity: null, installation: null, rollouts: [], signing_key_present: false },
       '/api/authority/grants': { policy: { version: 0, rules: [], trusted: false }, grants: [] },
     },
     act: (page) => page.locator('details.initialize').evaluate((el) => (el.open = true)),
   }),
-  S('policies-installed-error', '/settings#policies', 'Policies: installed files fail verification, apply conflict', {
+  S('policies-installed-error', '/settings#everywhere', 'Policies: installed files fail verification, apply conflict', {
     over: {
       '/api/admin/policy': { ...POLICY, installed_error: 'signature does not verify against trust identity ed25519:7HqP4mZ0bN9xVv2Kc8sTq1yWf6eR3uLa5jDg0oIhc2Lw (policy.toml modified at 2026-10-07 22:14)' },
     },
   }),
-  S('policies-error', '/settings#policies', 'Policies: status unavailable, admin locked', {
+  S('policies-error', '/settings#everywhere', 'Policies: status unavailable, admin locked', {
     over: {
       '/api/admin/access': { authenticated: false, token_configured: true, local: false },
       '/api/admin/policy': fail(401, 'administrator access required'),
     },
   }),
-  S('policies-grant-invalid', '/settings#policies', 'Policies: new grant with nothing filled in', {
+  S('policies-grant-invalid', '/settings#nodes', 'Policies: new grant with nothing filled in', {
     note: 'Review grant with no target or reason raises the page-level error banner, far above the form.',
     act: async (page) => {
       await click(page, 'Review grant')
     },
   }),
-  S('policies-grant-confirm', '/settings#policies', 'Policies: terminal grant, then its confirmation', {
+  S('policies-grant-confirm', '/settings#nodes', 'Policies: terminal grant, then its confirmation', {
     note: 'Terminal grant target format with its help icon, advanced scope open, then the exact-grant confirmation.',
     act: async (page) => {
       const form = page.locator('.grid').last()
@@ -1299,7 +1304,7 @@ export default [
       await scrollTo(page, 'Session required')
     },
   }),
-  S('policies-grant-confirmed-step', '/settings#policies', 'Policies: confirm this exact local grant', {
+  S('policies-grant-confirmed-step', '/settings#nodes', 'Policies: confirm this exact local grant', {
     act: async (page) => {
       await page.getByPlaceholder('github:owner/repo:pr:42').fill('github:op/orbit:pr:418')
       await page.getByPlaceholder('why this exact scoped action is needed').fill('Merge after the release PR lands.')
@@ -1309,19 +1314,19 @@ export default [
   }),
 
   // --- Data (#402) -------------------------------------------------------------
-  S('data', '/settings#system', 'Data: what the node holds, kind by kind', {
+  S('data', '/settings#nodes', 'Data: what the node holds, kind by kind', {
     since: '#402',
     note: 'Totals line, per-kind counts and sizes (GB workspaces, a single memory), delete links and propagation text.',
   }),
-  S('data-empty', '/settings#system', 'Data: a fresh node', {
+  S('data-empty', '/settings#nodes', 'Data: a fresh node', {
     since: '#402',
     over: { '/api/maintenance/data': { database_bytes: 98304, total_bytes: 98304, holdings: DATA.holdings.map((h) => ({ ...h, count: 0, bytes: 0 })) } },
   }),
-  S('data-error', '/settings#system', 'Data: inventory failed', {
+  S('data-error', '/settings#nodes', 'Data: inventory failed', {
     since: '#402',
     over: { '/api/maintenance/data': fail(500, 'walking /home/op/.local/state/tracon/workspaces: permission denied (os error 13) at workspaces/s-8c1f/node_modules/.cache') },
   }),
-  S('data-loading', '/settings#system', 'Data: counting', {
+  S('data-loading', '/settings#nodes', 'Data: counting', {
     since: '#402',
     over: { '/api/maintenance/data': never },
     sizes: ['desktop'],
@@ -1329,13 +1334,13 @@ export default [
 
   // --- System and Access (Maintenance was split between them) -----------------
   // The ids keep their old `maintenance` names so the audit history lines up.
-  S('maintenance', '/settings#system', 'System: configuration, boundary, service, harnesses, storage, data', {
+  S('maintenance', '/settings#nodes', 'System: configuration, boundary, service, harnesses, storage, data', {
     note: 'Two harnesses (native image stale), service capabilities, the Restart card, runtime storage and the data inventory. The session transfer inbox is on Sessions now (docs-transfer-inbox).',
   }),
-  S('access', '/settings#access', 'Access & devices: operator token, administrator access, devices, your own harness', {
+  S('access', '/settings#nodes', 'Access & devices: operator token, administrator access, devices, your own harness', {
     note: 'What was the top and the tail of Maintenance (operator access, external harness MCP lines per channel) with Devices & notifications between.',
   }),
-  S('maintenance-refused', '/settings#system', 'System: boundary refused, harness mismatch', {
+  S('maintenance-refused', '/settings#nodes', 'System: boundary refused, harness mismatch', {
     note: 'Node refused because the Podman gateway service is stopped (#377 starts it when found stopped; this is the case it could not), a harness version mismatch, service state unknown. There is no setup button: the node sets its boundary up as it starts, and `tracon setup` is the manual trigger.',
     over: {
       '/api/nodes': [
@@ -1355,7 +1360,7 @@ export default [
       },
     },
   }),
-  S('restart-confirm', '/settings#system', 'System: Restart with a turn running and a live session', {
+  S('restart-confirm', '/settings#nodes', 'System: Restart with a turn running and a live session', {
     since: '#995',
     note: 'Settings › System › Restart with nothing changed in node.toml: the one Restart, after reading the status again, names the running turn and the live sessions and offers to wait for them, end them now, or cancel.',
     over: {
@@ -1375,7 +1380,7 @@ export default [
       await click(page, 'Restart', { exact: true })
     },
   }),
-  S('maintenance-reconciling', '/settings#system', 'System: the node setting up its boundary after an update', {
+  S('maintenance-reconciling', '/settings#nodes', 'System: the node setting up its boundary after an update', {
     note: 'Refused while the node rebuilds an out-of-date harness image itself: a quiet banner instead of the isolation failure, no remedy to follow, the image notes saying it is being rebuilt.',
     over: {
       '/api/nodes': [
@@ -1391,11 +1396,11 @@ export default [
     },
   }),
   // --- Configuration ---------------------------------------------------------
-  S('config', '/settings#config', 'Configuration: every node.toml table', {
+  S('config', '/settings#nodes', 'Configuration: every node.toml table', {
     since: 'PR 17',
     note: 'Collapsed tables in schema order; [[repo]] and providers are left to their own screens.',
   }),
-  S('config-session', '/settings#config', 'Configuration: a table open, two keys edited', {
+  S('config-session', '/settings#nodes', 'Configuration: a table open, two keys edited', {
     since: 'PR 17',
     note: 'Live and restart badges, units and magnitudes, "Was …" on an edited key, the unsaved count, Save named for the table.',
     act: async (page) => {
@@ -1405,7 +1410,7 @@ export default [
       await scrollTo(page, '[session]')
     },
   }),
-  S('config-refused', '/settings#config', 'Configuration: a save refused, key by key', {
+  S('config-refused', '/settings#nodes', 'Configuration: a save refused, key by key', {
     since: 'PR 17',
     note: 'The path guard refuses publish.gh: the reason sits under the key, and the table says why the save did not go.',
     over: {
@@ -1421,7 +1426,7 @@ export default [
       await page.getByRole('alert').first().waitFor()
     },
   }),
-  S('config-conflict', '/settings#config', 'Configuration: node.toml changed underneath', {
+  S('config-conflict', '/settings#nodes', 'Configuration: node.toml changed underneath', {
     since: 'PR 17',
     note: 'The save meets a 409; the file is read again with the edit kept, and the key changed on both sides is named with both values.',
     init: afterSave,
@@ -1437,7 +1442,7 @@ export default [
       await scrollTo(page, '[session]')
     },
   }),
-  S('mesh-runtime-limits', '/settings#mesh', 'Nodes: what each one can run', {
+  S('mesh-runtime-limits', '/settings#everywhere', 'Nodes: what each one can run', {
     since: '#1281',
     note: 'Each node lists its runtimes: what a session gets, how many at once and whether it is ready, each limit with the key that sets it. The gone node is an older build: limits unknown.',
     over: {
@@ -1453,7 +1458,7 @@ export default [
       ],
     },
   }),
-  S('config-remote', '/settings#config', 'Configuration: reached remotely', {
+  S('config-remote', '/settings#nodes', 'Configuration: reached remotely', {
     since: 'PR 17',
     note: 'Not loopback: keys only the host changes are disabled with "Edit at the node" and the reason; the rest edit, confirmed with a passkey.',
     over: { '/api/nodes': [selfNode({ loopback: false }), peerNode(), goneNode()] },
@@ -1462,18 +1467,18 @@ export default [
       await scrollTo(page, '[boundary]')
     },
   }),
-  S('config-advanced', '/settings#config', 'Configuration: Advanced, the file as the node reads it', {
+  S('config-advanced', '/settings#nodes', 'Configuration: Advanced, the file as the node reads it', {
     since: 'PR 17',
     act: async (page) => {
       await page.getByTestId('config-advanced').locator('summary').click()
       await scrollTo(page, 'node.toml as the node reads it')
     },
   }),
-  S('maintenance-config-error', '/settings#config', 'Configuration: node.toml unreadable', {
+  S('maintenance-config-error', '/settings#nodes', 'Configuration: node.toml unreadable', {
     note: 'The form says why; Your own harness (under Access) says it cannot tell whether it is on, rather than loading forever.',
     over: { '/api/config': fail(500, 'TOML parse error at line 48, column 1\n   |\n48 | path = "github.com/op/orbit"\n   | ^\nduplicate key `path` in table `repo`') },
   }),
-  S('maintenance-token-confirm', '/settings#access', 'Access: create or rotate operator access', {
+  S('maintenance-token-confirm', '/settings#nodes', 'Access: create or rotate operator access', {
     act: async (page) => {
       await page.getByPlaceholder('https://node.tailnet.ts.net').fill('https://laptop.tail0a1b2.ts.net')
       await click(page, 'Create or rotate token')
@@ -1481,7 +1486,7 @@ export default [
     },
     full: false,
   }),
-  S('maintenance-storage', '/settings#system', 'System: reclaimable storage found', {
+  S('maintenance-storage', '/settings#nodes', 'System: reclaimable storage found', {
     over: {
       'POST /api/maintenance/storage': {
         applied: false,
@@ -1502,7 +1507,7 @@ export default [
       await scrollTo(page, 'Runtime storage')
     },
   }),
-  S('maintenance-external-stopped', '/settings#access', 'Access: external broker access stopped on one channel', {
+  S('maintenance-external-stopped', '/settings#nodes', 'Access: external broker access stopped on one channel', {
     over: {
       '/api/channels': CHANNELS.map((c) => (c.name === 'work' ? { ...c, bindings: { ...c.bindings, external_stopped: true } } : c)),
     },
@@ -1514,7 +1519,7 @@ export default [
   }),
 
   // --- Cross-cutting ---------------------------------------------------------
-  S('remote', '/settings#system', 'Reached remotely: banners and disabled controls', {
+  S('remote', '/settings#nodes', 'Reached remotely: banners and disabled controls', {
     note: 'Not loopback: the remote banner (changes confirmed with a passkey), the controls that stay at the node, the remote-admin note.',
     over: {
       '/api/nodes': [selfNode({ loopback: false }), peerNode(), goneNode()],

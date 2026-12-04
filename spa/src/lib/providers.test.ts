@@ -329,5 +329,5 @@ test('the banner names each provider whose sign-in a channel still uses and cann
   ])
   expect(signInsNeeded(nodes, [p('connected', ['work'])])).toEqual([{ provider: 'anthropic', nodes: [{ id: 'h', name: 'homelab' }] }])
   expect(signInsNeeded(nodes.slice(0, 1), [p('connected', ['work'])])).toEqual([])
-  expect(providerCardHref('h')).toBe('/settings?node=h#connections')
+  expect(providerCardHref('h')).toBe('/settings?node=h#nodes')
 })

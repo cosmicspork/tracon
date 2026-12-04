@@ -115,7 +115,7 @@
         <button class="btn" onclick={setUpAgain} disabled={busy !== '' || !local}>{busy === 'setup' ? 'Setting up boundary…' : 'Set up again'}</button>
       {/if}
       {#if data.boundary && typeof data.boundary === 'object'}
-        <p class="source">This node only · <a href="/settings#mesh">compare the mesh</a></p>
+        <p class="source">This node only · <a href="/settings#everywhere">compare the mesh</a></p>
       {:else}
         <p class="dim">No boundary report.</p>
       {/if}

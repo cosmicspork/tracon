@@ -612,7 +612,7 @@ fn announce_sign_in(s: &AppState, row: &DeviceApprovalRow, delegated_from: &str)
             &id,
             "Signed in from another window".into(),
             body,
-            "/settings#access".into(),
+            "/settings#everywhere".into(),
             &[],
         )
         .await;

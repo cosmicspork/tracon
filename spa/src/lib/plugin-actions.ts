@@ -1,4 +1,4 @@
-// Settings › Plugins: what a row says after "Check for update" or a
+// Settings › Nodes › Plugins: what a row says after "Check for update" or a
 // rollback, read from the node's answer. Installing and removing stay with
 // `tracon plugin`.
 

@@ -56,7 +56,7 @@ tracon mesh init --hub https://hub.example.com
 tracon channel create personal
 ```
 
-To enroll another machine, open **Settings → Mesh** (or use `tracon mesh invite`).
+To enroll another machine, open **Settings → Everywhere** (or use `tracon mesh invite`).
 Choose the existing channels to share and create an invitation. It includes a QR,
 code, and this line for the new machine:
 
@@ -78,7 +78,7 @@ a browser into an existing node does not enroll another machine or grant it keys
 **A reachable node can be configured remotely, with the operator's word.** Any member
 of the mesh reads another node's settings; a change runs only with an assertion signed
 by the operator key the node pins (`tracon operator key share` gives the key to a node;
-the mesh's home holds it). From a node that holds the key, **Settings → Connections**
+the mesh's home holds it). From a node that holds the key, **Settings → Nodes › Providers**
 signs another node's providers in and out, and **Settings → Configuration → A peer's
 node.toml** reads and edits its configuration. Each change is confirmed with your
 passkey on the node you are using (or at its machine), with a prompt naming the peer
@@ -100,10 +100,10 @@ with the operator's word, except the browser's own sign-in and passkey routes. T
 `[mesh] admin_peers` list earlier builds read is gone, and a node ignores it.
 
 The same node picker appears where a node's other admin actions live, so a node you
-administer is run from yours: **Settings → Plugins** (check for an update, roll back,
-restart a plugin on a channel), **Settings → Permissions & policies** (make and revoke
+administer is run from yours: **Settings → Nodes › Plugins** (check for an update, roll back,
+restart a plugin on a channel), **Settings → Everywhere › Signed policy** (make and revoke
 authority grants), **Settings → Channels** (stop or reopen a peer's channel to external
-harnesses, turn its pushes on or off), and **Settings → System → Restart** (now, or when its sessions
+harnesses, turn its pushes on or off), and **Settings → Nodes → Restart** (now, or when its sessions
 finish). Each is one passkey prompt on your node naming the peer and the action, and
 the peer runs it through its own route and pushes it to you as done by your node.
 Installing or removing a plugin, the operator token and passkeys, the mesh's members,
@@ -249,7 +249,7 @@ card and question text, and the content of each review you open there, its diff
 included. It stores no transcript, credential, sign-in, repository record, clone,
 document or memory of the channel, and it starts, forks, moves and schedules no session
 on it: it refuses, saying it does not hold the channel, and the composer does not offer
-it for that channel. **Settings → Mesh** lists, for each node, the channels it holds and
+it for that channel. **Settings → Everywhere** lists, for each node, the channels it holds and
 the ones it only shows.
 
 An answer given on any node goes to the node that owns the card; one that is away takes
@@ -263,7 +263,7 @@ The hub's member list says who the hub routes frames for, and a mesh does not ta
 hub's word for that. Once a node in a mesh pins the operator key, the mesh has a node
 list signed by that key: the first node that holds the key signs the members it knows,
 admitting a node there (an invitation, `tracon mesh admit`) signs a list that adds it,
-and removing one (**Settings → Mesh**, `tracon mesh remove`) signs a list without it,
+and removing one (**Settings → Everywhere**, `tracon mesh remove`) signs a list without it,
 before the hub is asked. A node without the key refuses to admit or remove anyone and
 says where to do it. Every node keeps the newest list the operator key signed, and takes
 no frame from a node it does not name and hands such a node no channel: its frames are
@@ -300,11 +300,11 @@ silently. An entry for an absolute path names one checkout and stays the node's 
 Afterwards a `[[repo]]` table for a forge identity is refused by the configuration
 editor; set it in Settings or with `tracon repo set` instead.
 
-From then on an edit of that repository, in **Settings → Repositories**, with `tracon
+From then on an edit of that repository, in **Settings → Channels → Repositories**, with `tracon
 repo set` or `tracon repo rm`, or from an approved setup proposal, is signed as a new
 record and sent to the channel. On a node that does not hold the operator key such an
 edit is not signed there: it is sent to the nodes that hold the key, again every hour
-until a record settles it, and waits in their **Settings → Repositories** under
+until a record settles it, and waits in their **Settings → Channels → Repositories** under
 **Waiting for you**. The operator confirms it, which signs it as the channel's record, or
 declines it, which signs nothing; a newer change from that node waits again. Until then
 the node that made it keeps running the channel's current setup, and its Settings shows
@@ -320,7 +320,7 @@ from. Then it removes the images the old record built, each once no open session
 from it; one a session still uses is tried again every ten minutes. A session already
 running keeps its sandbox. A rebuild that fails is not retried on its own; rebuild it
 from Settings or with `tracon repo build`. Each node says on the channel how its build of
-the current record stands, and **Settings → Repositories** lists, under each channel's
+the current record stands, and **Settings → Channels → Repositories** lists, under each channel's
 repository, the nodes where it is built, rebuilding (with the step), failed (with the
 step and why), or pending, saying when a pending node is away. The data export carries
 these too (`repo_build`).

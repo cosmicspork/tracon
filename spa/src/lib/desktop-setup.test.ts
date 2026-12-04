@@ -124,7 +124,7 @@ test('restart is offered whenever the unit is installed, and only then', () => {
 })
 
 test('Settings offers the app restart only while the node does not answer', () => {
-  // A healthy node under its unit is restarted from Settings › System › Restart.
+  // A healthy node under its unit is restarted from Settings › Nodes › Restart.
   const healthy: SetupStatus = { ...fresh, owner: 'service', service_installed: true, service_running: true }
   expect(offersRecoveryRestart(healthy)).toBe(false)
   // No unit: nothing for the app to restart.

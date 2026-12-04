@@ -307,7 +307,7 @@ pub fn note() -> Option<String> {
 }
 
 fn failed_note(error: &str, retry: Retry, now_ms: i64) -> String {
-    let again = "run `tracon setup` or Set up again under Settings › System to try now";
+    let again = "run `tracon setup` or Set up again under Settings › Nodes to try now";
     match retry.next_ms {
         Some(at) => {
             let secs = ((at - now_ms).max(0) + 999) / 1000;
@@ -447,7 +447,7 @@ mod tests {
         let note = failed_note("no network", stopped, 1_000);
         assert!(note.contains("stopped trying after 8 attempts"), "{note}");
         assert!(
-            note.contains("Set up again under Settings › System"),
+            note.contains("Set up again under Settings › Nodes"),
             "{note}"
         );
         // Where nothing retries, it promises none.

@@ -249,7 +249,7 @@
 {:else if forges !== null && forges.length === 0}
   <p class="note">
     No forge credential is bound to {channel || 'this channel'} here, so no repositories are listed.
-    <a class="lnk" href="/settings#connections">Add a GitHub or GitLab token in Settings › Connections.</a>
+    <a class="lnk" href="/settings#channels">Add a GitHub or GitLab token in Settings › Channels.</a>
     {#if peer !== null}
       Type the repository above; {peer} clones it with its own credential, or anonymously.
     {/if}

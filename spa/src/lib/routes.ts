@@ -6,14 +6,23 @@
 import { looksLikeId } from './names'
 
 /**
- * Settings sections that were folded into others when Settings was regrouped,
- * by the anchor they had. Maintenance was a catch-all; most of it is System.
+ * Settings sections that were folded into others, by the anchor they had.
+ * Settings was nine tabs by topic; it is four by where a setting applies
+ * (#1300), and every old anchor opens the tab that holds its main card.
  */
 export const SETTINGS_ALIASES: Record<string, string> = {
+  general: 'device',
+  connections: 'nodes',
+  plugins: 'nodes',
+  access: 'everywhere',
+  policies: 'everywhere',
+  mesh: 'everywhere',
+  config: 'nodes',
+  system: 'nodes',
   repositories: 'channels',
-  devices: 'access',
-  data: 'system',
-  maintenance: 'system',
+  devices: 'device',
+  data: 'nodes',
+  maintenance: 'nodes',
 }
 
 /**
@@ -30,8 +39,8 @@ export function redirect(path: string, search = '', hash = ''): string | null {
   // Evidence repeated what a task and its review already link: its cards
   // were the task and the review again. What it captured is on the review.
   if (path === '/evidence') return `/tasks`
-  // Nodes left the rail: its facts sit in Settings › Mesh beside the members.
-  if (path === '/nodes') return `/settings${search}#mesh`
+  // Nodes left the rail: its facts sit in Settings › Everywhere beside the members.
+  if (path === '/nodes') return `/settings${search}#everywhere`
   // A section was only ever a hash, but a path is the obvious thing to type.
   const section = path.match(/^\/settings\/([a-z]+)\/?$/)
   if (section) return `/settings${search}#${SETTINGS_ALIASES[section[1]] ?? section[1]}`
@@ -42,24 +51,22 @@ export function redirect(path: string, search = '', hash = ''): string | null {
   return null
 }
 
-/** Settings' sections, by the anchor that opens each, in the order its nav lists them. */
+/**
+ * Settings' sections, by the anchor that opens each, in the order its nav
+ * lists them: where a setting applies (#1300).
+ */
 export const SETTINGS_SECTIONS = [
-  ['general', 'General'],
-  ['connections', 'Connections'],
-  ['plugins', 'Plugins'],
-  ['channels', 'Channels & repositories'],
-  ['access', 'Access & devices'],
-  ['policies', 'Permissions & policies'],
-  ['mesh', 'Mesh'],
-  ['config', 'Configuration'],
-  ['system', 'System'],
+  ['everywhere', 'Everywhere'],
+  ['channels', 'Channels'],
+  ['nodes', 'Nodes'],
+  ['device', 'This device'],
 ] as const
 
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number][0]
 
-/** The section `hash` opens: General for none, or for one Settings does not have. */
+/** The section `hash` opens: Everywhere for none, or for one Settings does not have. */
 export function settingsSection(hash: string): SettingsSection {
-  return SETTINGS_SECTIONS.find(([id]) => id === hash.slice(1))?.[0] ?? 'general'
+  return SETTINGS_SECTIONS.find(([id]) => id === hash.slice(1))?.[0] ?? 'everywhere'
 }
 
 /**

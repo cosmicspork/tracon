@@ -20,14 +20,14 @@ export function setupSteps(s: {
 }): SetupStep[] {
   return [
     {
-      href: '/settings#system',
+      href: '/settings#nodes',
       title: 'Prepare this node',
       action: 'Open setup',
       detail: 'Start the isolated runtime and verify its boundary before connecting a model.',
       done: s.boundaryReady,
     },
     {
-      href: '/settings#connections',
+      href: '/settings#nodes',
       title: 'Connect a provider',
       action: 'Connect a provider',
       detail: 'Sessions run here need a model credential on this node.',
@@ -48,7 +48,7 @@ export function setupSteps(s: {
       done: s.memberChannel,
     },
     {
-      href: '/settings#connections',
+      href: '/settings#nodes',
       title: 'Offer a model',
       action: 'Declare models',
       detail:

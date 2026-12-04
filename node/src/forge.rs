@@ -461,7 +461,7 @@ async fn get(
     let v: Value = res.json().await.unwrap_or(Value::Null);
     if status == reqwest::StatusCode::UNAUTHORIZED {
         return Err(
-            "forge answered 401 Unauthorized: the token was rejected; replace it under Settings → Credentials"
+            "forge answered 401 Unauthorized: the token was rejected; replace it under Settings → Channels → Credentials"
                 .into(),
         );
     }

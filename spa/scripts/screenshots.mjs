@@ -21,8 +21,8 @@ const shots = [
   { path: '/', name: 'home' },
   { path: '/sessions/s-run', name: 'session' },
   { path: '/tasks', name: 'work' },
-  { path: '/settings#mesh', name: 'nodes' },
-  { path: '/settings', name: 'settings' },
+  { path: '/settings#everywhere', name: 'nodes' },
+  { path: '/settings#channels', name: 'settings' },
 ]
 const sizes = [
   { name: 'desktop', width: 1280, height: 800 },

@@ -1,4 +1,4 @@
-// Settings › Repository environments in a real Chromium, against a node
+// Settings › Channels › Repository environments in a real Chromium, against a node
 // stubbed route by route: a removal is staged (struck through, with Undo)
 // until saved, a save bar holds the unsaved count, leaving with unsaved
 // changes asks, and a save that meets a changed node.toml keeps the removal

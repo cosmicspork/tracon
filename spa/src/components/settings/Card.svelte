@@ -1,25 +1,32 @@
 <script lang="ts">
-  import type { Snippet } from 'svelte'
+  import { getContext, type Snippet } from 'svelte'
   import Help from '../Help.svelte'
+  import { SCOPE_KEY } from './Scope.svelte'
 
   let {
     title,
     note,
     tone,
+    scope,
     actions,
     children,
   }: {
     title: string
     note?: string
+    /** What the card applies to, when not its tab's (`Scope`). */
+    scope?: string
     tone?: 'acc' | 'crit'
     actions?: Snippet
     children?: Snippet
   } = $props()
+  const tabScope = getContext<(() => string) | undefined>(SCOPE_KEY)
+  /** What this card applies to: every node, a channel's nodes, a node, this device. */
+  const applies = $derived(scope ?? tabScope?.() ?? null)
 </script>
 
 <section class="card" class:acc={tone === 'acc'} class:crit={tone === 'crit'}>
   <header>
-    <h3>{title}{#if note}{' '}<Help label="About {title}">{note}</Help>{/if}</h3>
+    <h3>{title}{#if note}{' '}<Help label="About {title}">{note}</Help>{/if}{#if applies}<small class="applies">{applies}</small>{/if}</h3>
     {#if actions}<div class="actions">{@render actions()}</div>{/if}
   </header>
   {@render children?.()}
@@ -51,6 +58,11 @@
     margin: 0;
     font: 600 14.5px/1.3 var(--sans);
     color: var(--ink);
+  }
+  .applies {
+    margin-left: 8px;
+    font: 400 11.5px var(--mono);
+    color: var(--dim);
   }
   .actions {
     justify-self: end;

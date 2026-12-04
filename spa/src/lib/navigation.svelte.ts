@@ -1,5 +1,5 @@
 // The navigation list as one reactive value, shared by the rail, the phone
-// bar, More, Settings › General › Navigation and Settings › Plugins, so every
+// bar, More, Settings › This device › Navigation and Settings › Nodes › Plugins, so every
 // place that edits it stays in step. Also the installed plugins, which plugin
 // entries are drawn from; read once the node is known and again whenever a
 // screen that changes them asks.

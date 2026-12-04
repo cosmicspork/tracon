@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Settings › General › Navigation: the order of the rail and the phone
+  // Settings › This device › Navigation: the order of the rail and the phone
   // mark's petals, which side of a phone the mark sits on, what is shown, and which plugin pages are in it (lib/nav.ts). Every
   // change applies at once and is kept on this device for this node.
   // Reordering is by buttons, so it works by keyboard and on a phone.

@@ -79,7 +79,7 @@ same machine the app needs none of this. Behind an ingress, list its addresses i
 than the ingress's.
 
 Add the page to the Home Screen — iOS only delivers push to an
-installed web app — then open **Settings → Access & devices** and switch on **Push
+installed web app — then open **Settings → This device** and switch on **Push
 from <node> to this device**. The
 node pushes straight to the phone's push service, sealed to the phone's own key.
 

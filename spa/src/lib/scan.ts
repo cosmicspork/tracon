@@ -57,7 +57,7 @@ export function scanRefusal(result: ScanResult): string {
     case 'elsewhere':
       return `This code is for ${result.origin}. Open tracon there to approve it.`
     case 'enroll':
-      return 'This is a mesh invitation. Join it from Settings > Mesh on the node that should join.'
+      return 'This is a mesh invitation. Join it from Settings > Everywhere on the node that should join.'
     case 'login':
       return "That's a sign-in code. This app is already signed in."
     case 'approve':

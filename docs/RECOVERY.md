@@ -48,7 +48,7 @@ if it may be needed. With `[gc]` set in `node.toml`, the node runs the same swee
 on its own timer, and with `archive_ended_after_secs` it first archives this node's
 ended sessions untouched that long (never one whose review is open or whose
 publication is not settled): export a session's workspace before then, or leave
-`[gc]` unset. `tracon gc` and **Settings → System → Runtime storage** say when
+`[gc]` unset. `tracon gc` and **Settings → Nodes → Runtime storage** say when
 the last automatic sweep ran, what it did, and when the next one is due. Session
 rows, their logs and evidence are never removed by it.
 
@@ -396,7 +396,7 @@ cp node.toml node.toml.restored
 mv node.toml.failed-<ms> node.toml
 ```
 
-then restart the node (Settings › System › Restart, `tracon service restart`, or let the pod restart).
+then restart the node (Settings › Nodes › Restart, `tracon service restart`, or let the pod restart).
 If it fails three more times it is restored again, with a new `node.toml.failed-<ms>`.
 
 **To stop it from restoring at all**, delete `node.toml.last-good`; with no last-good
@@ -437,7 +437,7 @@ or `/tmp/tracon-<uid>/tracon/p/`), not the state directory, and are made afresh 
 each start: there is nothing there to back up. A credential lent to a plugin lives
 only in the call that carried it; nothing about a plugin holds one to restore.
 
-A plugin whose `tracon plugin ls` (or Settings › Plugins) says *its tools disagree with
+A plugin whose `tracon plugin ls` (or Settings › Nodes › Plugins) says *its tools disagree with
 its manifest* lists tools its release does not declare, or misses one it does. It
 offers nothing and is not started again for that build. `tracon plugin update` or
 `rollback` to a build that agrees, or `tracon plugin restart <name> --channel <c>` to
@@ -528,7 +528,7 @@ state, evidence and provenance, one signed JSONL file with credentials and keys
 left out (transcripts are kept, and can carry anything a session saw):
 
 ```sh
-tracon data export -o node.jsonl              # from the running node (or Settings → System)
+tracon data export -o node.jsonl              # from the running node (or Settings → Nodes)
 tracon data show node.jsonl                   # counts per kind, and whether it verifies
 tracon data show node.jsonl --jsonl           # every record
 tracon data show node.jsonl --documents docs/ # the documents, as document export writes them
