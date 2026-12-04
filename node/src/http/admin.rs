@@ -266,6 +266,7 @@ pub async fn access(State(s): State<AppState>, parts: Parts) -> Json<Value> {
         "local": auth::parts_are_local(&parts),
         // Where a browser with no session here signs in instead: home.
         "home_sign_in": super::mesh_auth::home_sign_in_url(&s),
+        "home_reachable": super::mesh_auth::home_reachable(&s),
     }))
 }
 

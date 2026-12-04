@@ -244,6 +244,11 @@ export interface PasskeyInfo {
 
 export interface PasskeyList {
   passkeys: PasskeyInfo[]
+  /** At the mesh's home a passkey confirms on every node; elsewhere, only
+      on this one. */
+  kind?: 'home' | 'node'
+  /** Whether a passkey enrolled at the mesh's home also confirms here. */
+  home_confirms?: boolean
   local: boolean
   relying_party: { id: string; origin: string } | null
   /** Why passkeys cannot be used on this node, when they cannot. */

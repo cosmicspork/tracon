@@ -53,9 +53,58 @@ pub const FROM_HOME: &str = "home:";
 /// [`OperatorAssertion`] follows.
 pub const HOME_PROOF: &str = "home.";
 
+/// The live sessions at home, by the short id a session it vouched for
+/// elsewhere records (`home:<id>`): what home's hello names, so a session
+/// that ended at home ends on every node.
+pub fn live_home_sessions(store: &Store, now: i64) -> Vec<String> {
+    let mut live: Vec<String> = store
+        .auth_sessions()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|r| r.expires_ms > now)
+        .map(|r| r.token_hash.chars().take(16).collect())
+        .collect();
+    live.sort();
+    live.dedup();
+    live
+}
+
+/// End the sessions home vouched for whose home session has ended: those
+/// made before home said, at `said_ms`, which of its sessions are live.
+/// A session home vouched for from its own machine (`home:local`) ends
+/// only on its own clock.
+pub fn end_ended_home_sessions(store: &Store, live: &[String], said_ms: i64) -> usize {
+    let mut ended = 0;
+    for row in store.auth_sessions().unwrap_or_default() {
+        let Some(from) = row
+            .delegated_from
+            .as_deref()
+            .and_then(|d| d.strip_prefix(FROM_HOME))
+        else {
+            continue;
+        };
+        if from == "local" || row.created_ms >= said_ms || live.iter().any(|l| l == from) {
+            continue;
+        }
+        if store.auth_session_delete(&row.token_hash).is_ok() {
+            ended += 1;
+        }
+    }
+    if ended > 0 {
+        tracing::info!(
+            ended,
+            "sessions home vouched for ended with their home session"
+        );
+    }
+    ended
+}
+
 /// What a peer's hello says of where its interface is and whether it is the
-/// mesh's home: kept to send a browser there.
-pub fn note_hello(store: &Store, node_id: &str, node: &serde_json::Value) {
+/// mesh's home: kept to send a browser there. Home's hello also names its
+/// live sessions; a session here it vouched for whose home session is not
+/// among them ends ([`end_ended_home_sessions`]). `sent_ms` is when the
+/// hello was sent.
+pub fn note_hello(store: &Store, node_id: &str, node: &serde_json::Value, sent_ms: i64) {
     let key = format!("{ORIGIN_PREFIX}{node_id}");
     match node["public_origin"].as_str().filter(|o| origin_ok(o)) {
         Some(origin) => {
@@ -71,6 +120,13 @@ pub fn note_hello(store: &Store, node_id: &str, node: &serde_json::Value) {
     if node["home"].as_bool() == Some(true) {
         if held.as_deref() != Some(node_id) {
             let _ = store.kv_put(HOME_KEY, node_id);
+        }
+        if let Some(live) = node["home_sessions"].as_array() {
+            let live: Vec<String> = live
+                .iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect();
+            end_ended_home_sessions(store, &live, sent_ms);
         }
     } else if held.as_deref() == Some(node_id) {
         let _ = store.kv_delete(HOME_KEY);
@@ -118,6 +174,15 @@ fn home_origin(s: &AppState) -> Option<String> {
         return None;
     }
     origin_of(s.store(), &home)
+}
+
+/// Whether this node can reach its home now: the hub is up and home is
+/// there. Without a mesh client nothing says otherwise.
+pub fn home_reachable(s: &AppState) -> bool {
+    let Some(home) = s.store().kv_get(HOME_KEY).ok().flatten() else {
+        return false;
+    };
+    s.mesh.as_ref().is_none_or(|m| m.peer_reachable(&home))
 }
 
 /// Where the operator confirms the admin request `op_hash` on this node
