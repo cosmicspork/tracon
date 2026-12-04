@@ -692,6 +692,14 @@ pub enum Command {
     },
     ProviderDisconnect {
         name: String,
+        /// The sign-in to remove, by its credential: the only one, or one
+        /// in progress, when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sign_in: Option<String>,
+        /// Go ahead although channels on the owner lose the provider, as
+        /// the asking interface showed before it sent this.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        confirm: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         statement: Option<OperatorAssertion>,
     },
@@ -1592,6 +1600,8 @@ mod tests {
         assert!(v.get("statement").is_none(), "{v}");
         let v = serde_json::to_value(Command::ProviderDisconnect {
             name: "anthropic".into(),
+            sign_in: None,
+            confirm: false,
             statement: None,
         })
         .unwrap();

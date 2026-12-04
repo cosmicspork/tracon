@@ -98,13 +98,26 @@
   let view = $state<'changes' | 'result' | 'source'>('changes')
   /** When the page last read the preview it shows. */
   let readMs = $state<number | null>(null)
+  /** The peer that holds this approval, when it is not this node's: its
+      page and its plugin's preview are read from there, its arguments are
+      not edited here (an edit's preview would be another request to it),
+      and the answer is relayed as the card's is (#1299). */
+  let ownerNode = $state('')
   /** Allow, then next: the approval to open once this one's run has ended. */
   let thenNext: string | null = null
 
+  /** The peer whose card this is, by the queue this node mirrors. */
+  function peerOwner(): string {
+    const card = store.queue.waiting.find((p) => p.id === id)
+    return card && card.node_id !== store.node?.id ? card.node_id : ''
+  }
+
   function load() {
+    ownerNode = peerOwner()
     return api
-      .approval(id)
+      .approval(id, ownerNode)
       .then((d) => {
+        if (ownerNode) d = { ...d, locked_fields: Object.keys(asArguments(d.arguments)) }
         const args = asArguments(d.arguments)
         details = d
         fields = approvalFields(schemaFor(d.input_schema, args), args, d.prose_fields, d.locked_fields)
@@ -153,7 +166,7 @@
     return () => {
       // A page left mid-follow stops following; the toast takes over.
       following = null
-      if (!decided) void api.releaseApproval(id).catch(() => {})
+      if (!decided && !ownerNode) void api.releaseApproval(id).catch(() => {})
     }
   })
 
@@ -372,7 +385,7 @@
   // Preview the operator's edit through the plugin once they pause, so
   // what Allow is bound to is the edit's effect, not the call as asked.
   $effect(() => {
-    if ((!outdated && !lentOutdated) || blocked) return
+    if ((!outdated && !lentOutdated) || blocked || ownerNode) return
     const args = edited
     // An answer that arrives after a later edit is not that edit's preview.
     const current = () => diffArguments(args, edited).length === 0

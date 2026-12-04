@@ -5,7 +5,7 @@
   import { ICON } from '../lib/icons'
   import { renderMessage } from '../lib/markdown'
   import { store } from '../lib/store.svelte'
-  import { nodeLabel } from '../lib/nodes'
+  import { cannotReach, nodeLabel } from '../lib/nodes'
   import type { OperatorQuestion } from '../lib/types'
 
   let { question, done }: { question: OperatorQuestion; done?: () => void } = $props()
@@ -21,6 +21,10 @@
   // asked; both with the operator's word when that is a peer (#1299).
   const own = $derived(question.node_id === store.node?.id)
   const askedOn = $derived(own ? '' : question.node_id)
+  // An answer to a mirrored question is kept here until its node returns;
+  // one held by a peer, and any withdrawal elsewhere, needs that node now.
+  const answerHeld = $derived(cannotReach(store.nodes, store.mesh, question.held_by))
+  const cancelHeld = $derived(cannotReach(store.nodes, store.mesh, askedOn))
   // The note goes with a picked choice, or alone as the answer: a choice
   // such as "Other" is worth little without the words that explain it.
   async function submit(choice?: string) {
@@ -54,16 +58,17 @@
       bind:value={answer}
       placeholder={choices.length ? 'Optional note, sent with a choice or on its own' : 'Free-text answer'}
       aria-label={choices.length ? 'Note' : 'Answer'}
-      disabled={busy}
+      disabled={busy || answerHeld !== null}
     />
     {#each choices as choice}
-      <button type="button" class="btn" onclick={() => submit(choice)} disabled={busy}>{choice}</button>
+      <button type="button" class="btn" onclick={() => submit(choice)} disabled={busy || answerHeld !== null}>{choice}</button>
     {/each}
-    <button class="btn" class:p={!choices.length} type="submit" disabled={busy || !answer.trim()}>
+    <button class="btn" class:p={!choices.length} type="submit" disabled={busy || answerHeld !== null || !answer.trim()}>
       {choices.length ? 'Send note only' : 'Answer'}
     </button>
-    <button type="button" class="lnk d" onclick={cancel} disabled={busy}>Cancel question</button>
+    <button type="button" class="lnk d" onclick={cancel} disabled={busy || cancelHeld !== null} title={cancelHeld ?? undefined}>Cancel question</button>
   </form>
+  {#if answerHeld ?? cancelHeld}<div class="why">{answerHeld ?? cancelHeld}</div>{/if}
   {#if error}<div class="error">{error}</div>{/if}
   </div>
 </article>
@@ -111,4 +116,6 @@
     padding: 6px 9px;
   }
   .error { color: var(--crit); margin-top: .4rem; font-size: 12.5px; }
+  /* Why a control is off: its node cannot be reached. */
+  .why { color: var(--dim); margin-top: .4rem; font: 11.5px var(--mono); }
 </style>

@@ -361,8 +361,15 @@ fn confirmed(_from: &Identity, target: &str, command: Command) -> Command {
             code,
             statement: Some(statement),
         },
-        Command::ProviderDisconnect { name, .. } => Command::ProviderDisconnect {
+        Command::ProviderDisconnect {
             name,
+            sign_in,
+            confirm,
+            ..
+        } => Command::ProviderDisconnect {
+            name,
+            sign_in,
+            confirm,
             statement: Some(statement),
         },
         other => other,
@@ -2752,6 +2759,8 @@ async fn a_peers_provider_sign_in_needs_the_operators_word() {
         connect(),
         Command::ProviderDisconnect {
             name: "anthropic".into(),
+            sign_in: None,
+            confirm: false,
             statement: None,
         },
     ] {
@@ -2873,6 +2882,56 @@ async fn a_peers_provider_sign_in_needs_the_operators_word() {
             .is_some_and(|k| k.starts_with("step_up")),
         "{v}"
     );
+}
+
+/// A sign-in a node holds is removed from another node on the operator's
+/// word, as its own operator would remove it: the confirmation names what
+/// the channels lose, and the removal names the sign-in.
+#[tokio::test]
+async fn a_peers_stored_sign_in_is_disconnected_on_the_operators_word() {
+    state::isolate();
+    let (a, b) = pair().await;
+    let bi = b.id.node_id();
+    let t = Duration::from_secs(5);
+    b.broker.write().unwrap().put("anthropic", {
+        let mut c = tracon::broker::Credential {
+            kind: tracon::broker::KIND_API_KEY.into(),
+            provider: Some("anthropic".into()),
+            channels: vec!["personal".into()],
+            ..Default::default()
+        };
+        c.env
+            .insert("ANTHROPIC_API_KEY".into(), "fake-key-for-tests".into());
+        c
+    });
+    let disconnect = |confirm: bool| Command::ProviderDisconnect {
+        name: "anthropic".into(),
+        sign_in: Some("anthropic".into()),
+        confirm,
+        statement: None,
+    };
+
+    // Unconfirmed by the operator: refused, and the sign-in stays.
+    let result = a.client.command(&bi, disconnect(true), t).await;
+    assert!(refused_with(&result, "operator's word"), "{result:?}");
+    // Confirmed, but without saying the channel may lose it: B names what
+    // it would lose, as it does for its own operator.
+    let result = a
+        .client
+        .command(&bi, confirmed(&a.id, &bi, disconnect(false)), t)
+        .await;
+    assert!(
+        refused_with(&result, "takes anthropic from personal"),
+        "{result:?}"
+    );
+    assert!(b.broker.read().unwrap().get("anthropic").is_some());
+    // Confirmed for exactly this removal: it runs on B.
+    let result = a
+        .client
+        .command(&bi, confirmed(&a.id, &bi, disconnect(true)), t)
+        .await;
+    assert!(result.as_ref().is_ok_and(|v| v["ok"] == true), "{result:?}");
+    assert!(b.broker.read().unwrap().get("anthropic").is_none());
 }
 
 /// A peer's review threads are held by the node that owns the review: A's

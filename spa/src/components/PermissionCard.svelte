@@ -5,7 +5,7 @@
   import { clock } from '../lib/clock.svelte'
   import { formatAge, formatExpiry } from '../lib/format'
   import { chipLabel, nodeById, nodeLabel, unreachableReason } from '../lib/nodes'
-  import { argumentsHash, cardRequest, editableFields, editedArguments, isApproval, isEgress, isWarmUpEgress, peerAdminCard, withheldOptions } from '../lib/permission'
+  import { argumentsHash, cardRequest, editableFields, editedArguments, isApproval, isEgress, isWarmUpEgress, peerAdminCard, peerPreviewFirst, withheldOptions } from '../lib/permission'
   import { permissionOptions, type Permission } from '../lib/types'
   import { store } from '../lib/store.svelte'
   import { ICON } from '../lib/icons'
@@ -27,6 +27,8 @@
   const peer = $derived(!owner?.is_self)
   const withheld = $derived(withheldOptions(store.nodes, permission))
   const adminOnPeer = $derived(peerAdminCard(store.nodes, permission))
+  // A peer's held plugin call is allowed on its page, once the preview is read.
+  const previewFirst = $derived(peerPreviewFirst(store.nodes, permission))
   const options = $derived(permissionOptions(permission).filter((o) => !withheld.includes(o.option_id)))
   // Allowing it is the owner's to confirm; turning it down is still yours.
   const allowElsewhere = $derived(withheld.includes('allow_once'))
@@ -129,8 +131,9 @@
     {/if}
   </span>
   <span class="act">
-    {#if approval && !peer}
-      <a class="lnk" href="/approvals/{permission.id}" title="Read, edit, and decide it on its own page">Open</a>
+    {#if approval && owner}
+      <!-- A peer's is read from it there, its plugin's preview with it. -->
+      <a class="lnk" href="/approvals/{permission.id}" title={peer ? `Read it, with its preview, from ${nodeLabel(store.nodes, permission.node_id)}, and decide it` : 'Read, edit, and decide it on its own page'}>Open</a>
     {/if}
     {#if held !== null}
       <span class="why">{held} · cannot be decided until it returns</span>
@@ -171,11 +174,14 @@
           >{o.name}</button
         >
       {/each}
-      {#each options.filter((o) => o.kind === 'allow_once') as o (o.option_id)}
+      {#each options.filter((o) => o.kind === 'allow_once' && !previewFirst) as o (o.option_id)}
         <button class="btn p" disabled={busy} title={restartable ? 'Writes the entry; the running session keeps its old sandbox' : undefined} onclick={() => answer(o.option_id)}
           >{label(o.kind, o.name)}</button
         >
       {/each}
+      {#if previewFirst}
+        <span class="why" data-testid="preview-first">open it to allow: its preview is read from {nodeLabel(store.nodes, permission.node_id)}</span>
+      {/if}
       {#if adminOnPeer}
         <span
           class="why"
