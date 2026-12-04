@@ -2300,7 +2300,10 @@ async fn a_write_off_the_owner_waits_for_it_or_is_refused() {
     let (a, b) = pair().await;
     a.client.refresh_members().await.unwrap();
     let owner = b.id.node_id();
-    assert!(!a.client.peer_reachable(&owner), "B has not been heard from");
+    assert!(
+        !a.client.peer_reachable(&owner),
+        "B has not been heard from"
+    );
     let args = json!({ "hours": 3 });
     let write = |queueable| Write {
         plugin: "hours",
