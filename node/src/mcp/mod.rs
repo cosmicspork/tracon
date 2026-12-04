@@ -4096,6 +4096,13 @@ impl Tools {
             // starts this one.
             if let Ok(name) = crate::plugin::card_plugin(&approval) {
                 access.manager.plugins().stop_plugin(&name).await;
+                // Where the operator key is, what it runs now is the mesh's.
+                crate::plugin_records::publish_or_warn(
+                    access.manager.cfg(),
+                    access.store.as_ref(),
+                    &name,
+                )
+                .await;
             }
         }
         let (state, result, reason) = match outcome {

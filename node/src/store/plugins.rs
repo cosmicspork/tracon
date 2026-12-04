@@ -1,6 +1,7 @@
 //! Plugins this node installed (`crate::plugin`): the build that is active,
 //! the one before it for rollback, and one waiting on its install card.
-//! Per node, never replicated: what a node runs is its own.
+//! The rows are this node's; in a mesh that pins the operator key, which
+//! release each runs follows the mesh's record (`crate::plugin_records`).
 
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};

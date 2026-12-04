@@ -107,6 +107,22 @@ Picking another node in the page's node picker does the same on a peer whose `[m
 admin_peers` names yours, restarting a plugin's process on a channel included: your
 passkey confirms it, with a prompt naming that node, and the peer checks it again.
 Installing and removing stay with `tracon plugin`, at the node.
+**In a mesh.** Once the nodes pin the operator key, which plugins run from a release,
+and at which release, is the mesh's, the same on every node. On a node that holds the
+key, allowing an install or update card, a rollback, and `tracon plugin rm` each sign
+the plugin's record: its repository, release tag and version, and the sha256 of the
+release's `checksums.txt`, which pins every target's archive at once. The first time
+such a node runs a release plugin with no record, it signs one for it. Every other
+node follows the record within a few minutes, with no card, since the operator
+already allowed it: it fetches that release for its own target, refuses it unless its
+`checksums.txt` is the one pinned and the archive matches it, and installs it,
+superseding a card waiting there; a record that says removed removes the plugin there,
+keeping its data. A node whose `[plugins] owners` does not allow the repository
+refuses it and says so, and one that fails tries again an hour on. On a node without
+the key, `tracon plugin add`, `update`, `rollback` and `rm` of a release plugin are
+refused, naming where to make the change. A plugin installed from a local archive
+stays its node's own, and wins over the mesh's release of the same name there.
+
 `tracon plugin ls` lists what is installed, the version before it, any build waiting
 on a card, and the channels it is offered on now (with its `[[plugin]] channels`, when
 set). It also lists each tool of the active build and how a call to it is answered

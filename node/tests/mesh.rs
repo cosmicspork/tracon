@@ -2053,6 +2053,48 @@ async fn a_channels_bindings_are_its_signed_record_and_a_handoff_no_longer_chang
 /// fetch allow list among them) are its signed records too: made, changed,
 /// removed or revoked where the key is, the same on every node of the
 /// channel. A grant for one session stays the node's.
+/// Which plugins the mesh runs is its own record, on `@mesh`: signed where
+/// the key is, kept by every member, and sent again beside the heartbeat
+/// for a node that was away.
+#[tokio::test]
+async fn the_mesh_plugin_record_reaches_every_member() {
+    use tracon::plugin_records::{held, key, Pin};
+    use tracon::policy::bundle;
+    state::isolate();
+    let (a, b) = pair().await;
+    let (signing, _) = bundle::generate_key();
+    bundle::write_key(&signing).unwrap();
+    let pin = Pin {
+        repo: "cosmicspork/hours".into(),
+        tag: "v0.4.0".into(),
+        version: "0.4.0".into(),
+        checksums_sha256: "ab".repeat(32),
+    };
+    let record = tracon::channel_settings::sign(
+        &a.store,
+        MESH_CHANNEL,
+        &key("hours"),
+        Some(serde_json::to_string(&pin).unwrap()),
+    )
+    .unwrap();
+    a.client.config().recorded.send_settings(vec![record]);
+    a.client.send_settings();
+    a.client.drain_once().await.unwrap();
+    b.client.pull_once().await.unwrap();
+    let (_, kept) = held(&b.store, "hours").expect("B keeps the mesh's record");
+    assert_eq!(kept, Some(pin.clone()));
+
+    // Removed where the key is: B's record says so too, and a node that
+    // missed it learns it from the next resend.
+    let removal =
+        tracon::channel_settings::sign(&a.store, MESH_CHANNEL, &key("hours"), None).unwrap();
+    assert!(removal.issued_ms > 0);
+    a.client.send_mesh_settings();
+    a.client.drain_once().await.unwrap();
+    b.client.pull_once().await.unwrap();
+    assert_eq!(held(&b.store, "hours").unwrap().1, None);
+}
+
 #[tokio::test]
 async fn a_channels_manifest_and_grants_follow_the_key_to_every_node() {
     use tracon::policy::bundle;

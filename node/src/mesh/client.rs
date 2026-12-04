@@ -2588,6 +2588,19 @@ impl MeshClient {
         sent
     }
 
+    /// The mesh's own settings (which plugins it runs), signed by the
+    /// operator key, on `@mesh`: a node that joined, or was away past the
+    /// hub's retention, learns them. Any member passes them along.
+    pub fn send_mesh_settings(&self) {
+        let records = self
+            .store
+            .setting_records_in(MESH_CHANNEL)
+            .unwrap_or_default();
+        if !records.is_empty() {
+            let _ = self.enqueue(MESH_CHANNEL, None, &Payload::SettingRecords { records });
+        }
+    }
+
     /// Queue the channel settings this node signed and has not yet sent,
     /// each on its own channel. One not queued is not lost: the channel's
     /// settings go beside its next snapshot.
@@ -2942,6 +2955,7 @@ impl MeshClient {
                 self.send_snapshots();
                 self.send_rollups();
                 self.repo_tick_at(now_ms());
+                self.send_mesh_settings();
                 // Also what picks up a rollout `tracon policy push` wrote to
                 // the shared database.
                 self.reconcile_deliveries(None);

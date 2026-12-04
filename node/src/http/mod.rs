@@ -1451,6 +1451,12 @@ pub async fn serve(listen: SocketAddr) -> Result<()> {
     // A channel's changed repository record, rebuilt where the repository was.
     tokio::spawn(crate::repo_rebuild::run(state.manager.clone(), cfg.clone()));
 
+    // The plugins the mesh's record names, installed or removed here.
+    tokio::spawn(crate::plugin_records::run(
+        state.manager.clone(),
+        cfg.clone(),
+    ));
+
     tracing::info!(%listen, "serving");
     // Started: a restore of last-good is recorded and told; serving a short
     // while means this start did not fail; and once the node has run a
