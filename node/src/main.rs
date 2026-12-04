@@ -13,7 +13,8 @@ struct Cli {
     /// Run the command on another node of the mesh, by name or id, through
     /// the node this CLI talks to: a read as any member may, a change with
     /// the operator's word for it. Only for commands that talk to
-    /// `tracon serve`.
+    /// `tracon serve`. `session start`, `work start` and `schedule add`
+    /// read it as the node the session runs on, which places it from here.
     #[arg(long, global = true, value_name = "NODE")]
     node: Option<String>,
     #[command(subcommand)]
@@ -1126,7 +1127,18 @@ async fn main() -> Result<()> {
         ) {
             anyhow::bail!("--node is for commands that talk to tracon serve; this one runs on this machine itself");
         }
-        let _ = PEER.set(node.trim().to_string());
+        // `session start`, `work start` and `schedule add` name the node a
+        // session runs on with `--node` of their own, which places it from
+        // this node as before; the flag is theirs, not a peer to send them to.
+        let own = matches!(
+            command,
+            Command::Session(SessionCommand::Start { .. })
+                | Command::Work(WorkCommand::Start { .. })
+                | Command::Schedule(cli_schedule::ScheduleCommand::Add { .. })
+        );
+        if !own {
+            let _ = PEER.set(node.trim().to_string());
+        }
     }
     // A listing piped into `head` is cut off on purpose: end quietly, as
     // other tools do, rather than panic in `println!`. Not for the node,

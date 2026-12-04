@@ -59,4 +59,6 @@ sql-review`, or `tracon --node homelab plugin ls`. A read runs as any member of 
 mesh may; a change carries the operator's word, which the serving node gives at its own
 machine when it holds the operator key (otherwise the refusal names the mesh's home,
 where it is confirmed). A command that sends a query or uploads a file is refused with
-`--node`, and so are the ones that act on this machine itself.
+`--node`, and so are the ones that act on this machine itself. `session start`, `work
+start` and `schedule add` read `--node` as the node the session runs on, placed from the
+node this CLI talks to, as they always have.
