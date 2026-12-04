@@ -7840,11 +7840,12 @@ pub struct ShareBody {
     to: String,
 }
 
-/// Hand one credential to another member, direct-sealed over the hub. The
-/// operator sharing from the interface is the explicit widening of the node
-/// pin the CLI refuses to do implicitly: the target is added to `nodes` (and
-/// this node too, where the list was empty and meant "here only"), sealed to
-/// the store, and the handoff queued through the outbox.
+/// Send one credential to another member that holds a channel it is bound
+/// to. The operator sharing from the interface is the explicit widening of
+/// the node pin the CLI refuses to do implicitly: the target is added to
+/// `nodes` (and this node too, where the list was empty and meant "here
+/// only"), sealed to the store, and the credential's record queued on each
+/// of its channels, sealed to the nodes that hold it.
 pub async fn share_credential(
     State(s): State<AppState>,
     Path(name): Path<String>,
@@ -7891,6 +7892,21 @@ pub async fn share_credential(
                 ),
             ));
         }
+        let holds = |channel: &String| {
+            s.store()
+                .nodes_in_channel(channel)
+                .unwrap_or_default()
+                .contains(&to)
+        };
+        if !cred.channels.iter().any(holds) {
+            return Err(ApiError(
+                StatusCode::CONFLICT,
+                format!(
+                    "{} holds none of the channels {name} is bound to; a credential reaches only the nodes that hold its channels",
+                    node.name
+                ),
+            ));
+        }
         // A share names its sign-in, and this node as its origin, so a
         // revoke and a tombstone can tell it from a later one.
         let minted = cred.ensure_grant(&s.node_id);
@@ -7908,9 +7924,9 @@ pub async fn share_credential(
                 .save(&identity.credential_store_key())
                 .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
         }
-        crate::broker::Broker::handoff_rows(&[(name.clone(), cred)])
+        cred
     };
-    mesh.send_credential_handoff(&to, rows)
+    mesh.publish_credential(&name, &rows)
         .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e))?;
     Ok(Json(json!({ "shared": name, "to": to })))
 }

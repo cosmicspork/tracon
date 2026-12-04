@@ -127,6 +127,9 @@ pub fn accept(
             None => {}
         }
         apply_record(store, record).map_err(Refused::Setup)?;
+        if record.key.starts_with(crate::plugin_records::PREFIX) {
+            crate::plugin_records::wake();
+        }
     }
     Ok(kept)
 }

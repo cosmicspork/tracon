@@ -331,7 +331,6 @@ pub async fn admit(
     binding_sig: &str,
     name: &str,
     channels: &[String],
-    credentials: &[(String, crate::broker::Credential)],
 ) -> Result<(), EnrollError> {
     // No channel key is wrapped to a sealing key its owner has not signed for:
     // the fingerprint the operator compared covers the node id alone, so this
@@ -384,14 +383,8 @@ pub async fn admit(
         };
         post_direct(identity, hub_url, node_id, &grantee, &p).await?;
     }
-    // Credentials pinned to the new node travel with its keys, sealed the
-    // same way; the hub relays ciphertext it cannot open.
-    if !credentials.is_empty() {
-        let p = Payload::CredentialHandoff {
-            credentials: crate::broker::Broker::handoff_rows(credentials),
-        };
-        post_direct(identity, hub_url, node_id, &grantee, &p).await?;
-    }
+    // Credentials bound to its channels and listing it reach it as those
+    // channels' records, sent beside the next snapshot of each.
     // Record the new member locally too, so the interface lists it before
     // its first hello arrives.
     let _ = store.ensure_peer_node(node_id);
@@ -1013,30 +1006,6 @@ pub async fn accept(
                                     .collect::<Vec<_>>()
                                     .join(", ")
                             ));
-                        }
-                        Ok(Payload::CredentialHandoff { credentials }) => {
-                            let key = identity.credential_store_key();
-                            match crate::broker::Broker::load(&key) {
-                                Ok(mut b) => {
-                                    let n = b
-                                        .apply_handoff(&identity.node_id(), &sender, &credentials)
-                                        .len();
-                                    if n > 0 {
-                                        if let Err(e) = b.save(&key) {
-                                            progress
-                                                .say(&format!("credential store not written: {e}"));
-                                        } else {
-                                            progress.say(&format!(
-                                                "{n} credential{} received",
-                                                if n == 1 { "" } else { "s" }
-                                            ));
-                                        }
-                                    }
-                                }
-                                Err(e) => {
-                                    progress.say(&format!("credential store not opened: {e}"))
-                                }
-                            }
                         }
                         Ok(Payload::PolicyBundle {
                             toml,

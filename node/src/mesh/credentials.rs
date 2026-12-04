@@ -1,11 +1,11 @@
 //! The mesh as provider credentials use it: claims on the hub, channel
-//! membership from the member list, and direct-sealed handoffs.
+//! membership from the member list, and records sealed to a channel.
 
 use proto::frame::{Payload, MESH_CHANNEL};
 use serde_json::{json, Value};
 
 use super::client::{HubError, MeshClient};
-use crate::broker::{Broker, Credential};
+use crate::broker::Credential;
 use crate::providers::mesh::{ClaimResult, CredentialMesh, RenewRole};
 
 /// How long a claimed refresh may take before another holder may try. A
@@ -69,11 +69,8 @@ impl CredentialMesh for MeshClient {
     }
 
     fn hand_off(&self, name: &str, credential: &Credential, to: &[String]) {
-        let rows = Broker::handoff_rows(&[(name.to_string(), credential.clone())]);
-        for node in to {
-            if let Err(error) = self.send_credential_handoff(node, rows.clone()) {
-                tracing::warn!(credential = %name, to = %node, %error, "could not hand off a credential");
-            }
+        if let Err(error) = self.publish_credential(name, credential) {
+            tracing::warn!(credential = %name, ?to, %error, "could not send a credential's record");
         }
     }
 

@@ -338,6 +338,7 @@ pub fn offer(
             superseded = Some(older.approval_id.clone());
         }
     }
+    remember_tag(store, &staged);
     store.insert_approval(&card)?;
     store.plugin_stage_pending(
         &name,
@@ -355,6 +356,115 @@ pub fn offer(
         new: true,
         superseded,
     })
+}
+
+/// Where the release tag a build came from is kept, by the build's
+/// archive digest: what the operator key's record of the plugin names.
+pub const TAG_PREFIX: &str = "plugin_tag:";
+
+fn remember_tag(store: &Store, staged: &Staged) {
+    if let Some(tag) = &staged.tag {
+        let _ = store.kv_put(&format!("{TAG_PREFIX}{}", staged.build.digest), tag);
+    }
+}
+
+/// The release tag the build at `digest` came from, when this node staged
+/// it from a release.
+pub fn tag_of(store: &Store, digest: &str) -> Option<String> {
+    store
+        .kv_get(&format!("{TAG_PREFIX}{digest}"))
+        .ok()
+        .flatten()
+}
+
+/// What installing a build the mesh's record names came to.
+#[derive(Debug)]
+pub enum Followed {
+    Installed(Build),
+    UpToDate(Build),
+}
+
+/// Install a staged build the operator key's record of the mesh's plugins
+/// names: no card, since that record is the operator's approval. Held to
+/// every refusal a card's build meets (an `[[mcp_server]]`'s name, another
+/// source, another plugin's format, the tree changed on disk). A build
+/// waiting on a card before it is superseded, its card expired (whose id
+/// is returned beside the build).
+pub fn install_signed(
+    store: &Store,
+    state_dir: &std::path::Path,
+    mcp_servers: &[String],
+    mut staged: Staged,
+) -> Result<(Followed, Option<String>), InstallError> {
+    let _offering = offering();
+    drop(staged.hold.take());
+    let name = staged.build.manifest.name.clone();
+    let row = store.plugin_get(&name)?;
+    let prune = || -> Result<(), InstallError> {
+        let row = store.plugin_get(&name)?;
+        let mut keep: Vec<&Build> = Vec::new();
+        if let Some(row) = &row {
+            keep.extend(row.active.iter().chain(row.previous.iter()));
+            keep.extend(row.pending.iter().map(|p| &p.build));
+        }
+        Ok(install::prune(state_dir, &name, &keep)?)
+    };
+    let refuse = |why: String| -> Result<(Followed, Option<String>), InstallError> {
+        prune()?;
+        Err(InstallError::Refused(why))
+    };
+    if mcp_servers.contains(&name) {
+        return refuse(format!(
+            "plugin {name} has the name of an [[mcp_server]]; their tools would share the {name}__ prefix"
+        ));
+    }
+    if let Some(row) = &row {
+        if let Err(error) = same_source(row, &staged.source) {
+            return refuse(error.to_string());
+        }
+        if let Some(active) = row
+            .active
+            .as_ref()
+            .filter(|a| a.digest == staged.build.digest)
+        {
+            return Ok((Followed::UpToDate(active.clone()), None));
+        }
+    }
+    if let Some(conflict) = format_conflict(store, &staged.build.manifest)? {
+        return refuse(conflict);
+    }
+    if let Err(why) = install::verify(state_dir, &name, &staged.build) {
+        return refuse(why);
+    }
+    let mut superseded = None;
+    if let Some(older) = row.as_ref().and_then(|r| r.pending.as_ref()) {
+        if store.expire_approval(
+            &older.approval_id,
+            &format!("superseded by {name} {}, the mesh's", staged.build.version),
+        )? {
+            superseded = Some(older.approval_id.clone());
+        }
+    }
+    remember_tag(store, &staged);
+    let marker = format!("mesh:{}", uuid::Uuid::now_v7());
+    store.plugin_stage_pending(
+        &name,
+        &staged.source,
+        &Pending {
+            build: staged.build.clone(),
+            approval_id: marker.clone(),
+            tag: staged.tag.clone(),
+            changelog: staged.changelog.clone(),
+        },
+    )?;
+    let installed = store
+        .plugin_activate_pending(&name, &marker)?
+        .ok_or_else(|| {
+            InstallError::Refused(format!("{name}'s build moved while it was installed"))
+        })?;
+    prune()?;
+    tracing::info!(plugin = %name, version = %installed.version, digest = %installed.digest, "installed the mesh's plugin");
+    Ok((Followed::Installed(installed), superseded))
 }
 
 /// The plugin an install card names.
@@ -507,6 +617,64 @@ mod tests {
     fn local(state: &std::path::Path, name: &str, version: &str, formats: &[&str]) -> Staged {
         let bytes = archive(&manifest(name, version, formats), &[]);
         install::stage_local(state, &bytes, &asset(name, version)).unwrap()
+    }
+
+    /// The mesh's record is the operator's approval: its build is installed
+    /// with no card, takes over from a build waiting on one, and meets the
+    /// refusals a card's build does.
+    #[test]
+    fn a_build_the_mesh_names_is_installed_without_a_card() {
+        let state = tempfile::tempdir().unwrap();
+        let store = Store::open_in_memory().unwrap();
+        let servers = vec!["linear".to_string()];
+        let (followed, superseded) = install_signed(
+            &store,
+            state.path(),
+            &servers,
+            local(state.path(), "sql-review", "0.1.0", &[]),
+        )
+        .unwrap();
+        assert!(matches!(followed, Followed::Installed(ref b) if b.version == "0.1.0"));
+        assert!(superseded.is_none());
+        let row = store.plugin_get("sql-review").unwrap().unwrap();
+        assert!(row.pending.is_none(), "no card waits");
+
+        // A card waits for 0.2.0; the mesh names 0.3.0.
+        let card = asked(
+            offer(
+                &store,
+                state.path(),
+                &ask(),
+                local(state.path(), "sql-review", "0.2.0", &[]),
+            )
+            .unwrap(),
+        );
+        let newer = local(state.path(), "sql-review", "0.3.0", &[]);
+        let digest = newer.build.digest.clone();
+        let (followed, superseded) = install_signed(&store, state.path(), &servers, newer).unwrap();
+        assert!(matches!(followed, Followed::Installed(ref b) if b.version == "0.3.0"));
+        assert_eq!(superseded.as_deref(), Some(card.id.as_str()));
+        assert_eq!(
+            store.get_approval(&card.id).unwrap().unwrap().state,
+            EXPIRED
+        );
+        let row = store.plugin_get("sql-review").unwrap().unwrap();
+        assert_eq!(row.active.unwrap().digest, digest);
+        assert_eq!(row.previous.unwrap().version, "0.1.0");
+        assert!(row.pending.is_none());
+
+        // The same build again changes nothing.
+        let again = local(state.path(), "sql-review", "0.3.0", &[]);
+        assert!(matches!(
+            install_signed(&store, state.path(), &servers, again)
+                .unwrap()
+                .0,
+            Followed::UpToDate(_)
+        ));
+        // An [[mcp_server]]'s name is refused, as a card's build is.
+        let named = local(state.path(), "linear", "1.0.0", &[]);
+        assert!(install_signed(&store, state.path(), &servers, named).is_err());
+        assert!(store.plugin_get("linear").unwrap().is_none());
     }
 
     fn asked(offered: Offered) -> ApprovalRow {

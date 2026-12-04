@@ -847,33 +847,30 @@ impl Broker {
             .collect()
     }
 
-    /// What admitting `to` hands it, by the rules a share follows: the
-    /// credentials pinned to it, less any copy of another node's sign-in,
-    /// which only that origin may pass on, and each named as a sign-in
-    /// minted at `self_id` where it named none, so `to`'s own `rm` of one
-    /// leaves a tombstone of that sign-in rather than one refusing every
-    /// later copy. Returns the rows and the names given a sign-in here, for
-    /// the caller to save before anything is sent.
-    pub fn admission_handoff(
+    /// The channel records this node sends on `channel`: every shared
+    /// credential (one that lists its nodes) bound to the channel, each named
+    /// as a sign-in minted at `self_id` where it is this node's and named
+    /// none, so a holder's own `rm` of one leaves a tombstone of that
+    /// sign-in rather than one refusing every later copy. A copy of another
+    /// node's sign-in that names none is left for its origin to send.
+    /// Returns the rows and the names given a sign-in here, for the caller
+    /// to save before anything is sent.
+    pub fn records_in(
         &mut self,
         self_id: &str,
-        to: &str,
+        channel: &str,
     ) -> (Vec<(String, Credential)>, Vec<String>) {
         let mut rows = Vec::new();
         let mut minted = Vec::new();
         for (name, cred) in self.credentials.iter_mut() {
-            if !cred.nodes.iter().any(|n| n == to) {
+            if cred.nodes.is_empty() || !cred.allows(channel) {
                 continue;
             }
-            if let Some(origin) = cred.shared_from(self_id) {
-                tracing::info!(
-                    credential = %name,
-                    origin,
-                    "not handed over at admission: a copy of another node's sign-in"
-                );
-                continue;
-            }
-            if cred.ensure_grant(self_id) {
+            if cred.grant_id.is_none() {
+                if cred.shared_from(self_id).is_some() {
+                    continue;
+                }
+                cred.ensure_grant(self_id);
                 minted.push(name.clone());
             }
             rows.push((name.clone(), cred.clone()));
@@ -881,10 +878,75 @@ impl Broker {
         (rows, minted)
     }
 
-    /// Apply a handoff from `from`, the envelope's verified sender. Each row
-    /// is `{ "name", "credential" }`; a row not pinned to this node is
-    /// dropped — the sender's bindings are a claim, the receiver's are the
-    /// rule. A tracked sign-in replaces what is here only when it supersedes
+    /// Apply the credential records `from`, the envelope's verified sender,
+    /// put on `channel`, which this node holds or it could not have opened
+    /// them. A record is kept only when the credential is bound to that
+    /// channel, lists this node among those it is for (one that lists none
+    /// is its origin's alone), and is the sender's to write: the sender is
+    /// the sign-in's origin, or it renewed the same sign-in this node holds
+    /// from that origin. Then it passes what every copy passes
+    /// ([`Broker::apply_handoff`]). Returns the names stored.
+    pub fn apply_records(
+        &mut self,
+        self_id: &str,
+        from: &str,
+        channel: &str,
+        rows: &[Value],
+    ) -> Vec<String> {
+        let mut taken = Vec::new();
+        for row in rows {
+            let Some(name) = row["name"].as_str() else {
+                continue;
+            };
+            let Ok(cred) = serde_json::from_value::<Credential>(row["credential"].clone()) else {
+                tracing::warn!(name, "credential record is malformed; dropped");
+                continue;
+            };
+            if !cred.allows(channel) {
+                tracing::warn!(
+                    name,
+                    from,
+                    channel,
+                    "credential record is not bound to the channel it came on; dropped"
+                );
+                continue;
+            }
+            if cred.nodes.is_empty() || !cred.allows_node(self_id) {
+                continue;
+            }
+            let Some(origin) = cred
+                .grant_origin
+                .as_deref()
+                .filter(|_| cred.grant_id.is_some())
+            else {
+                tracing::warn!(
+                    name,
+                    from,
+                    "credential record names no sign-in or origin; dropped"
+                );
+                continue;
+            };
+            let renewal = self.credentials.get(name).is_some_and(|held| {
+                held.grant_id == cred.grant_id && held.origin() == Some(origin)
+            });
+            if origin != from && !renewal {
+                tracing::warn!(
+                    name,
+                    from,
+                    origin,
+                    "credential record is of another node's sign-in, not a renewal of the copy held; dropped"
+                );
+                continue;
+            }
+            taken.push(row.clone());
+        }
+        self.apply_handoff(self_id, from, &taken)
+    }
+
+    /// The checks every copy from `from`, the envelope's verified sender,
+    /// passes before it is kept ([`Broker::apply_records`] first decides it
+    /// is the sender's to write). Each row is `{ "name", "credential" }`; a
+    /// row not pinned to this node is dropped. A tracked sign-in replaces what is here only when it supersedes
     /// it, so a delayed or replayed copy never undoes a refresh. A name with
     /// a tombstone takes only a later sign-in than the one removed, so a
     /// refresh handed back does not undo a removal and a re-share does.
@@ -897,15 +959,15 @@ impl Broker {
             };
             let Ok(mut cred) = serde_json::from_value::<Credential>(row["credential"].clone())
             else {
-                tracing::warn!(name, "credential handoff row is malformed; dropped");
+                tracing::warn!(name, "credential record is malformed; dropped");
                 continue;
             };
             if cred.nodes.is_empty() || !cred.allows_node(self_id) {
-                tracing::warn!(name, "credential handoff not pinned to this node; dropped");
+                tracing::warn!(name, "credential record does not list this node; dropped");
                 continue;
             }
             if let Err(error) = cred.check_repos() {
-                tracing::warn!(name, %error, "credential handoff names repositories wrongly; dropped");
+                tracing::warn!(name, %error, "credential record names repositories wrongly; dropped");
                 continue;
             }
             if cred.grant_id.is_some()
@@ -916,7 +978,7 @@ impl Broker {
             {
                 tracing::info!(
                     name,
-                    "credential handoff is not newer than the copy held; dropped"
+                    "credential record is not newer than the copy held; dropped"
                 );
                 continue;
             }
@@ -934,7 +996,7 @@ impl Broker {
                     name,
                     from,
                     origin = ?tombstone.origin,
-                    "credential handoff is of a sign-in removed here; refused (put the credential here again to take it back)"
+                    "credential record is of a sign-in removed here; refused (put the credential here again to take it back)"
                 );
                 continue;
             }
@@ -945,7 +1007,7 @@ impl Broker {
         stored
     }
 
-    /// Rows for [`Broker::apply_handoff`] on the other side.
+    /// Rows for [`Broker::apply_records`] on the other side.
     pub fn handoff_rows(creds: &[(String, Credential)]) -> Vec<Value> {
         creds
             .iter()
@@ -2250,24 +2312,28 @@ mod tests {
         assert!(glab.grant_id.is_none());
     }
 
-    /// Third review of #608, nit 5: admitting D hands it what a share
-    /// would: this node's credentials pinned to D, each named as a sign-in
-    /// minted here, and never a copy of another node's.
+    /// What a node sends on a channel: its shared credentials bound there,
+    /// each named as a sign-in, minted here for its own, and never an
+    /// unnamed copy of another node's.
     #[test]
-    fn admission_hands_over_only_this_nodes_sign_ins_and_names_them() {
+    fn a_channels_records_are_its_shared_credentials_named_as_sign_ins() {
         let pinned = |nodes: &[&str]| Credential {
+            channels: vec!["work".into()],
             nodes: nodes.iter().map(|n| n.to_string()).collect(),
             ..Default::default()
         };
         let mut a = Broker::default();
         a.put("own", pinned(&["node-a", "node-d"]));
         a.put("copy", pinned(&["node-b", "node-a", "node-d"]));
-        a.put("elsewhere", pinned(&["node-a", "node-c"]));
+        a.put("local", pinned(&[]));
+        let mut elsewhere = pinned(&["node-a", "node-c"]);
+        elsewhere.channels = vec!["personal".into()];
+        a.put("elsewhere", elsewhere);
         let mut named = pinned(&["node-a", "node-d"]);
         named.ensure_grant("node-a");
         a.put("named", named.clone());
 
-        let (rows, minted) = a.admission_handoff("node-a", "node-d");
+        let (rows, minted) = a.records_in("node-a", "work");
         let names: Vec<&str> = rows.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(names, ["named", "own"]);
         assert_eq!(minted, ["own"]);
@@ -2277,6 +2343,87 @@ mod tests {
         assert_eq!(rows[1].1.grant_id, own.grant_id);
         assert_eq!(a.get("named").unwrap().grant_id, named.grant_id);
         assert!(a.get("copy").unwrap().grant_id.is_none());
+    }
+
+    /// A record is kept only on a channel it is bound to, by a node it
+    /// lists, from its origin, or from a holder renewing the sign-in held
+    /// here; never a sender's claim to another node's sign-in.
+    #[test]
+    fn a_credential_record_is_kept_only_from_its_origin_or_a_renewing_holder() {
+        let copy = |grant: &str, version: u64, origin: &str| Credential {
+            channels: vec!["work".into()],
+            nodes: vec!["node-a".into(), "node-b".into(), "node-c".into()],
+            grant_id: Some(grant.into()),
+            grant_version: version,
+            grant_origin: Some(origin.into()),
+            ..Default::default()
+        };
+        let rows = |cred: Credential| Broker::handoff_rows(&[("glab".into(), cred)]);
+        let mut b = Broker::default();
+        // On a channel it is not bound to.
+        assert!(b
+            .apply_records(
+                "node-b",
+                "node-a",
+                "personal",
+                &rows(copy("0190-a", 0, "node-a"))
+            )
+            .is_empty());
+        // Another node's sign-in, from a node that is not its origin.
+        assert!(b
+            .apply_records(
+                "node-b",
+                "node-c",
+                "work",
+                &rows(copy("0190-a", 0, "node-a"))
+            )
+            .is_empty());
+        // From its origin.
+        assert_eq!(
+            b.apply_records(
+                "node-b",
+                "node-a",
+                "work",
+                &rows(copy("0190-a", 0, "node-a"))
+            ),
+            ["glab"]
+        );
+        // A holder's renewal of that sign-in.
+        assert_eq!(
+            b.apply_records(
+                "node-b",
+                "node-c",
+                "work",
+                &rows(copy("0190-a", 3, "node-a"))
+            ),
+            ["glab"]
+        );
+        // A holder claiming a sign-in of its own over it is its origin, and
+        // a later sign-in.
+        assert_eq!(
+            b.apply_records(
+                "node-b",
+                "node-c",
+                "work",
+                &rows(copy("0191-c", 0, "node-c"))
+            ),
+            ["glab"]
+        );
+        // But not one naming another origin, nor one for nodes leaving this out.
+        assert!(b
+            .apply_records(
+                "node-b",
+                "node-c",
+                "work",
+                &rows(copy("0192-a", 0, "node-a"))
+            )
+            .is_empty());
+        let mut not_here = copy("0193-a", 0, "node-a");
+        not_here.nodes = vec!["node-a".into(), "node-c".into()];
+        assert!(b
+            .apply_records("node-b", "node-a", "work", &rows(not_here))
+            .is_empty());
+        assert_eq!(b.get("glab").unwrap().grant_id.as_deref(), Some("0191-c"));
     }
 
     /// Redelivery, a re-share since, and a copy that came by way of another

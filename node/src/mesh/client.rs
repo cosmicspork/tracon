@@ -364,6 +364,64 @@ impl MeshClient {
     }
 
     /// Give handoffs somewhere to land.
+    /// Put one credential on each channel it is bound to that this node
+    /// holds, sealed to the nodes that hold it: what a sign-in, a share or a
+    /// renewal sends. One it lists no nodes for is this node's alone.
+    pub fn publish_credential(
+        &self,
+        name: &str,
+        credential: &crate::broker::Credential,
+    ) -> Result<(), String> {
+        if credential.nodes.is_empty() {
+            return Ok(());
+        }
+        let rows = crate::broker::Broker::handoff_rows(&[(name.to_string(), credential.clone())]);
+        let mut sent = false;
+        let mut failed = None;
+        for channel in &credential.channels {
+            if channel.starts_with('@') || self.keyring(channel).is_err() {
+                continue;
+            }
+            match self.enqueue(
+                channel,
+                None,
+                &Payload::CredentialRecords {
+                    credentials: rows.clone(),
+                },
+            ) {
+                Ok(()) => sent = true,
+                Err(error) => failed = Some(error.to_string()),
+            }
+        }
+        match (sent, failed) {
+            (_, Some(error)) => Err(error),
+            (false, None) => Err(format!(
+                "{name} is bound to no channel this node holds, so it reaches no other node"
+            )),
+            (true, None) => Ok(()),
+        }
+    }
+
+    /// The credential records this node sends on `channel` beside its
+    /// snapshot ([`crate::broker::Broker::records_in`]), with any sign-in
+    /// minted for them sealed to disk first. None when that cannot be done.
+    fn credential_records_in(&self, channel: &str) -> Vec<serde_json::Value> {
+        let Some((broker, path)) = self.broker.get() else {
+            return Vec::new();
+        };
+        let mut held = broker.write().unwrap();
+        let mut staged = held.clone();
+        let (rows, minted) = staged.records_in(&self.node_id(), channel);
+        if !minted.is_empty() {
+            if let Err(error) = staged.save_at(path, &self.identity.credential_store_key()) {
+                tracing::error!(%error, "credential store could not be written; credentials not sent");
+                return Vec::new();
+            }
+            *held = staged;
+        }
+        crate::broker::Broker::handoff_rows(&rows)
+    }
+
     pub fn set_broker(&self, broker: crate::broker::SharedBroker, path: std::path::PathBuf) {
         let _ = self.broker.set((broker, path));
     }
@@ -401,8 +459,7 @@ impl MeshClient {
             tracing::info!(from = %sender, credential = %name, version, "credential request: this copy cannot be renewed either; not handed over");
             return;
         }
-        let rows = crate::broker::Broker::handoff_rows(&[(name.to_string(), copy.clone())]);
-        match self.send_credential_handoff(sender, rows) {
+        match self.publish_credential(name, &copy) {
             Ok(()) => tracing::info!(
                 to = %sender,
                 credential = %name,
@@ -1403,14 +1460,15 @@ impl MeshClient {
                 }
             }
 
-            Payload::CredentialHandoff { credentials } if env.is_direct() => {
+            Payload::CredentialRecords { credentials } if !env.is_direct() => {
                 let Some((broker, path)) = self.broker.get() else {
-                    tracing::warn!(from = %sender, "credential handoff before the broker exists; dropped");
+                    tracing::warn!(from = %sender, "credential records before the broker exists; dropped");
                     return Opened::Ignored;
                 };
                 let stored = {
                     let mut b = broker.write().unwrap();
-                    let stored = b.apply_handoff(&self.node_id(), sender, credentials);
+                    let stored =
+                        b.apply_records(&self.node_id(), sender, &env.channel, credentials);
                     if !stored.is_empty() {
                         if let Err(e) = b.save_at(path, &self.identity.credential_store_key()) {
                             tracing::error!(error = %e, "credential store could not be written");
@@ -1418,8 +1476,8 @@ impl MeshClient {
                     }
                     stored
                 };
-                tracing::info!(from = %sender, credentials = stored.len(), "credential handoff received");
                 if !stored.is_empty() {
+                    tracing::info!(from = %sender, channel = %env.channel, credentials = stored.len(), "credential records taken from the channel");
                     if let Some(callback) = self.on_handoff.get() {
                         callback(&stored);
                     }
@@ -2465,6 +2523,11 @@ impl MeshClient {
             if !records.is_empty() {
                 let _ = self.enqueue(channel, None, &Payload::RepoRecords { records });
             }
+            // And the credentials bound to it, sealed to its nodes.
+            let credentials = self.credential_records_in(channel);
+            if !credentials.is_empty() {
+                let _ = self.enqueue(channel, None, &Payload::CredentialRecords { credentials });
+            }
             // And its settings, signed by the operator key.
             let settings = self.store.setting_records_in(channel).unwrap_or_default();
             if !settings.is_empty() {
@@ -2645,6 +2708,19 @@ impl MeshClient {
             *self.edits_sent.lock().unwrap() = Some((hash, now));
         }
         sent
+    }
+
+    /// The mesh's own settings (which plugins it runs), signed by the
+    /// operator key, on `@mesh`: a node that joined, or was away past the
+    /// hub's retention, learns them. Any member passes them along.
+    pub fn send_mesh_settings(&self) {
+        let records = self
+            .store
+            .setting_records_in(MESH_CHANNEL)
+            .unwrap_or_default();
+        if !records.is_empty() {
+            let _ = self.enqueue(MESH_CHANNEL, None, &Payload::SettingRecords { records });
+        }
     }
 
     /// Queue the channel settings this node signed and has not yet sent,
@@ -3001,6 +3077,7 @@ impl MeshClient {
                 self.send_snapshots();
                 self.send_rollups();
                 self.repo_tick_at(now_ms());
+                self.send_mesh_settings();
                 // Also what picks up a rollout `tracon policy push` wrote to
                 // the shared database.
                 self.reconcile_deliveries(None);

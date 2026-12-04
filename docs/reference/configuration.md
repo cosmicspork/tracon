@@ -873,7 +873,9 @@ nodes share it:
   never receives it; each node applies the newest record it holds, by when it was signed,
   never by when it arrived. A change is made on a node that holds the key (see
   [More nodes](../guides/mesh.md)). Outside a mesh, or before the key is pinned, these
-  are kept by the node like any other of its settings.
+  are kept by the node like any other of its settings. Credentials are the exception:
+  their records are sealed to the channel's nodes and written by the node each sign-in
+  came from, so a refresh never waits on the operator key.
 - **Mesh**: signed by the operator key and the same on every node.
 
 The tables of `node.toml`, each node scope:
@@ -886,7 +888,7 @@ The tables of `node.toml`, each node scope:
 | `[placement]`, `[placement.channel.*]`, `[[placement.repo]]`, `[placement.repo.require]` | node | where this node's sessions may run, which another node decides for its own |
 | `[[repo]]` | node, or channel | an entry for an absolute path is always this node's. In a mesh that pins the operator key, an entry named by a forge identity becomes the channel's record (below), and the table is refused here afterwards |
 | `[[service]]`, `[[mcp_server]]`, `[[provider_cli]]` | node | |
-| `[plugins]`, `[[plugin]]` | node | which plugins this node installs, and its settings for them, `channels` (where each is offered) among them |
+| `[plugins]`, `[[plugin]]` | node | the owners this node allows, and its settings for each plugin, `channels` (where each is offered) among them. Which release plugins run, at which version, is the mesh's (below) |
 | `[providers.*]`, `[providers.*.price]`, `models` | node | an upstream may be one machine's own (`http://127.0.0.1:8080`), and the models a node discovers are its own data |
 | `[publish]`, `[publish.style]`, `[github.dispatch]` | node | the programs this node runs; a channel's publish settings are its bindings |
 | `[mesh]`, `[mesh.sandbox_relay]` | node | the home address, listeners and timers |
@@ -903,8 +905,9 @@ Kept elsewhere, at channel or mesh scope:
 | the launch manifest: each skill, instruction and agent | channel (`manifest/<kind>/<name>`) | Settings → Channels, a session's setup notes |
 | authority grants and saved fetch allows for the whole channel | channel (`grant/<id>`) | Settings → Permissions & policies. A grant for one session is its node's |
 | a repository's setup, named by a forge identity | channel (`repo_record`) | Settings → Repositories, `tracon repo set` |
-| credentials and provider sign-ins | node, for now | each node holds its own, and hands them to the channel's other nodes with the channel key |
+| credentials and provider sign-ins | channel (`CredentialRecords`) | a sign-in, `tracon credential import` and `share`, Settings. Written by the node the sign-in came from, not the operator key; kept only by the nodes it lists in `nodes`, and one that lists none is its node's alone |
 | policy: the signed rules | mesh | `tracon policy`, Settings → Permissions & policies |
+| which plugins run from a release, and at which release | mesh (`plugin/<name>` on `@mesh`) | `tracon plugin add`, `update`, `rollback` and `rm` on a node that holds the operator key, which signs the change; every other node installs or removes it to match, with no card. A plugin from a local archive stays its node's |
 | the node list | mesh | `tracon mesh invite`, `admit` and `remove`; the hub's member list |
 
 A `[[repo]]` table for a recorded repository is refused by the configuration editor

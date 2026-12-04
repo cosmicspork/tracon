@@ -111,7 +111,6 @@ async fn a_fresh_node_is_invited_admitted_and_handed_keys() {
         &req.binding_sig,
         &req.name,
         &inv.channels,
-        &[],
     )
     .await
     .unwrap();
@@ -163,7 +162,6 @@ async fn admit_refuses_channels_this_node_cannot_hand_off() {
         &proto::enroll::sign_binding(&b),
         "b",
         &["work".into()],
-        &[],
     )
     .await
     .unwrap_err();
@@ -384,7 +382,6 @@ async fn a_long_mesh_backlog_does_not_delay_the_handoff() {
         &req.binding_sig,
         &req.name,
         &inv.channels,
-        &[],
     )
     .await
     .unwrap();
@@ -496,7 +493,6 @@ async fn while_enrolling_keys_are_taken_from_the_inviter_alone() {
         &req.binding_sig,
         &req.name,
         &inv.channels,
-        &[],
     )
     .await
     .unwrap();
@@ -650,7 +646,6 @@ async fn admit_refuses_a_sealing_key_its_node_id_never_signed() {
             &sig,
             "laptop",
             &["personal".into()],
-            &[],
         )
         .await
         .unwrap_err();
@@ -676,7 +671,6 @@ async fn admit_refuses_a_sealing_key_its_node_id_never_signed() {
         &sign_binding(&b),
         "laptop",
         &["personal".into()],
-        &[],
     )
     .await
     .unwrap();
