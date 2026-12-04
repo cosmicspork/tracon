@@ -2087,8 +2087,11 @@ Invariants on top of the wire:
   sign-in still needs the sender in every channel it would bind, which are the only
   channels it can take over (a provider credential bound to no channel is the owner's
   alone, and a peer may not start a sign-in that would replace it); a pasted code or a cancel is held to
-  the channels of the sign-in the sender started. Create, verdict, notification, evidence
-  and review-detail commands check their own channel as they run. A refusal is acked
+  the channels of the sign-in the sender started. A sign-out of a sign-in the owner
+  holds runs on the operator's word as the owner's own would, naming the sign-in
+  and the channels it would leave. Create, verdict, notification, evidence
+  and review-detail commands check their own channel as they run, and a verdict
+  is decided only by the node that owns the review. A refusal is acked
   to the sender with its reason, logged, and shown as the mesh's last refusal.
 - **A peer administers a node only with the operator's confirmation, made where
   the operator is.** An admin command from a peer (a provider sign-in, a read or
@@ -2119,6 +2122,16 @@ Invariants on top of the wire:
   command's time, so a streamed route is never read over the mesh. The owner logs
   what ran and pushes it to its operator, naming the peer and the operator session
   that confirmed it.
+- **Every card is answered from any node alike (#1299).** A card held by a peer
+  is answered on that peer by the same command its own interface sends, under
+  one of the two rules above: channel membership, or the operator's word for an
+  answer that changes the node. Nothing a card needs stays behind on the owner:
+  a peer's held plugin call is allowed from its page only once the owner's
+  plugin has rendered its preview there, read from the owner; the opener a
+  review's generated details need is written on the deciding node and carried
+  with the verdict, which the owner composes into the description. A control
+  that would act on a node that cannot be reached is shown disabled with that
+  reason, on every card type, rather than queued or left to time out.
 - **A key handoff is taken only from a member.** A peer's `key_handoff` lands only
   for a channel the sender is a member of by the receiver's record (asked of the
   hub once more if the record lacks it, at most once a minute per sender), since a

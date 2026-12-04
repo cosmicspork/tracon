@@ -829,7 +829,11 @@ export const api = {
   /** Every call the session made to the node's tools and who decided each. */
   sessionAudit: (id: string) => call<SessionAudit>('GET', `/api/sessions/${id}/audit`),
   /** Reading an approval claims it, as opening a review does. */
-  approval: (id: string) => call<ApprovalDetails>('GET', `/api/approvals/${id}`),
+  /** An approval's page, read from this node, or (`node`) from the peer that
+      holds it: reading it there is what asks its plugin's preview, which
+      the peer's Allow is then held to (#1299). */
+  approval: (id: string, node = '') =>
+    call<ApprovalDetails>('GET', nodePath(node, `/api/approvals/${encodeURIComponent(id)}`)),
   releaseApproval: (id: string) => call<void>('POST', `/api/approvals/${id}/release`),
   /** `text` in the approval's plugin format, rendered as Markdown by the plugin that owns it. */
   renderApproval: (id: string, text: string) =>

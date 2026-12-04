@@ -7664,7 +7664,6 @@ fn provider_err(e: crate::providers::ProviderError) -> ApiError {
         | NotPending(_)
         | Busy(_)
         | WrongOwner
-        | RemoteDisconnect
         // The node did what it could; the credential simply cannot be renewed
         // without the operator signing in again.
         | Conflict(_)
@@ -8183,7 +8182,7 @@ fn confirm_displaced(
         .collect();
     let mut message = if displaced.channels.is_empty() {
         format!(
-            "Disconnecting the {name} sign-in {} leaves no channel here without {name}",
+            "Disconnecting the {name} sign-in {} leaves no channel on this node without {name}",
             displaced.sign_in
         )
     } else {
@@ -8208,10 +8207,21 @@ async fn disconnect_local(
     name: &str,
     body: DisconnectBody,
 ) -> ApiResult<serde_json::Value> {
+    disconnect_as(s, name, body, &crate::providers::LoginOwner::Local).await
+}
+
+/// Remove a sign-in of `name` here for `owner`: this node's operator, or a
+/// peer carrying the operator's word for exactly this removal.
+async fn disconnect_as(
+    s: &AppState,
+    name: &str,
+    body: DisconnectBody,
+    owner: &crate::providers::LoginOwner,
+) -> ApiResult<serde_json::Value> {
     let sign_in = body.sign_in.as_deref();
     confirm_displaced(s, name, sign_in, body.confirm)?;
     providers_of(s)?
-        .disconnect(name, sign_in, &crate::providers::LoginOwner::Local)
+        .disconnect(name, sign_in, owner)
         .await
         .map_err(provider_err)?;
     // The provider's models leave the pickers with it.
@@ -8405,14 +8415,24 @@ pub async fn node_disconnect_provider(
             .map(Json)
             .map_err(super::peer_admin::refused);
     }
+    let body: DisconnectBody = admin_body(&parts, &bytes)?;
+    let what = match &body.sign_in {
+        Some(sign_in) => format!(
+            "Sign out of {name} ({})",
+            super::passkey::clean_text(sign_in, 60)
+        ),
+        None => format!("Sign out of {name}"),
+    };
     let timeout = std::time::Duration::from_secs(s.cfg.mesh.command_timeout_secs.max(1));
     admin_on_peer(
         &s,
         &parts,
         &node_id,
-        &format!("Sign out of {name}"),
+        &what,
         |statement| proto::frame::Command::ProviderDisconnect {
             name: name.clone(),
+            sign_in: body.sign_in.clone(),
+            confirm: body.confirm,
             statement,
         },
         timeout,
@@ -9249,10 +9269,10 @@ fn forwarded_scope(s: &AppState, sender: &str, command: &proto::frame::Command) 
             Ok(())
         }
         C::ProviderCode { name, .. } | C::ProviderDisconnect { name, .. } => {
-            // Only a sign-in the sender started is reachable from a peer (the
-            // provider refuses another owner's, and a stored credential is
-            // never disconnected remotely); this holds it to the channels it
-            // binds, in case the sender has left them since.
+            // A sign-in in flight is reachable only by the node that started
+            // it (the provider refuses another owner's), held to the channels
+            // it binds in case the sender has left them since. A stored one
+            // is removed on the operator's word alone, as here.
             match providers_of(s)?.login_channels(name) {
                 Some(binds) if !binds.iter().any(|c| shares(s, sender, c)) => Err(ApiError(
                     StatusCode::FORBIDDEN,
@@ -9940,21 +9960,22 @@ impl crate::mesh::forward::CommandExecutor for AppState {
                     .map_err(provider_err),
                 Err(error) => Err(error),
             },
-            C::ProviderDisconnect { name, .. } => match providers_of(self) {
-                Ok(providers) => providers
-                    .disconnect(
-                        &name,
-                        None,
-                        &crate::providers::LoginOwner::Peer(sender.to_string()),
-                    )
-                    .await
-                    .map(|_| {
-                        reprobe_models(self);
-                        json!({ "ok": true })
-                    })
-                    .map_err(provider_err),
-                Err(error) => Err(error),
-            },
+            // On the operator's word for exactly this removal (`admit`), as
+            // this node's own operator would make it.
+            C::ProviderDisconnect {
+                name,
+                sign_in,
+                confirm,
+                ..
+            } => {
+                disconnect_as(
+                    self,
+                    &name,
+                    DisconnectBody { confirm, sign_in },
+                    &crate::providers::LoginOwner::Peer(sender.to_string()),
+                )
+                .await
+            }
             // As the owner's own operator would start one from the review
             // page, on the statement `authorise_forwarded` spent; a refusal
             // goes back to the sender in this node's words.

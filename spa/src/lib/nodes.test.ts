@@ -12,6 +12,7 @@ import {
   nodeReadiness,
   servingBanner,
   unreachableReason,
+  cannotReach,
   upsertNode,
 } from './nodes'
 import type { MeshState, NodeInfo } from './types'
@@ -69,6 +70,15 @@ test('reasons follow hub and peer state', () => {
   expect(nodeLabel(nodes, 'abcdefghij')).toBe(generatedName('node', 'abcdefghij'))
 })
 
+
+test("a card's control names why its node cannot act, and this node's own never waits", () => {
+  const nodes = [node({ id: 'me', is_self: true }), node({ id: 'p', name: 'peer' }), node({ id: 'q', name: 'gone', reachable: false })]
+  expect(cannotReach(nodes, connected, '')).toBeNull()
+  expect(cannotReach(nodes, connected, undefined)).toBeNull()
+  expect(cannotReach(nodes, connected, 'me')).toBeNull()
+  expect(cannotReach(nodes, connected, 'p')).toBeNull()
+  expect(cannotReach(nodes, connected, 'q')).toBe('node unreachable · cannot be done until it returns')
+})
 
 test('channel models require a connected provider bound to that channel', () => {
   const providers = [

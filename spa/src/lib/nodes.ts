@@ -56,6 +56,17 @@ export function unreachableReason(nodes: NodeInfo[], mesh: MeshState | null, nod
 }
 
 /**
+ * Why a control that acts on `nodeId` cannot act now, or null when it can:
+ * none when the action is this node's own (`nodeId` empty or this node's),
+ * else the owner's reachability. Every card asks this alike (#1299).
+ */
+export function cannotReach(nodes: NodeInfo[], mesh: MeshState | null, nodeId: string | null | undefined): string | null {
+  if (!nodeId) return null
+  const reason = unreachableReason(nodes, mesh, nodeId)
+  return reason && `${reason} · cannot be done until it returns`
+}
+
+/**
  * The readiness an operator can rely on before sending a new task to a node.
  * This intentionally says nothing about channel membership: that is a
  * separate scope check made by `eligibleNodes`.

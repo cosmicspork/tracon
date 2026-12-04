@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { cardRequest, editableFields, editedArguments, isEgress, isWarmUpEgress, peerAdminCard, stepUpOptions, withheldOptions } from './permission'
+import { cardRequest, editableFields, editedArguments, isEgress, isWarmUpEgress, peerAdminCard, peerPreviewFirst, stepUpOptions, withheldOptions } from './permission'
 
 const card = (args: unknown, kind: string | null = 'tool') => ({
   kind,
@@ -88,4 +88,18 @@ test('a card is only this node’s own when its owner is known to be this node',
   expect(withheldOptions([], setup('self'))).toEqual(['allow_once', 'allow_restart'])
   expect(withheldOptions(nodes, setup('gone'))).toEqual(['allow_once', 'allow_restart'])
   expect(peerAdminCard(nodes, setup('gone'))).toBe(false)
+})
+
+test("a peer's held plugin call is allowed from its page, after its preview", () => {
+  const nodes = [
+    { id: 'self', name: 'a', is_self: true, reachable: true },
+    { id: 'peer', name: 'b', is_self: false, reachable: true },
+  ] as Parameters<typeof peerPreviewFirst>[0]
+  const held = (tool: string) => JSON.stringify({ approval_id: 'ap1', tool, arguments: {} })
+  expect(peerPreviewFirst(nodes, { node_id: 'peer', raw_input: held('sql-review__run') })).toBe(true)
+  // Its own, a built-in tool's, an unknown node's, or no held call at all.
+  expect(peerPreviewFirst(nodes, { node_id: 'self', raw_input: held('sql-review__run') })).toBe(false)
+  expect(peerPreviewFirst(nodes, { node_id: 'peer', raw_input: held('issue_edit') })).toBe(false)
+  expect(peerPreviewFirst(nodes, { node_id: 'gone', raw_input: held('sql-review__run') })).toBe(false)
+  expect(peerPreviewFirst(nodes, { node_id: 'peer', raw_input: null })).toBe(false)
 })

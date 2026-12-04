@@ -279,6 +279,8 @@ mod tests {
     fn disconnect(statement: Option<OperatorAssertion>) -> Command {
         Command::ProviderDisconnect {
             name: "anthropic".into(),
+            sign_in: None,
+            confirm: false,
             statement,
         }
     }
@@ -369,6 +371,8 @@ mod tests {
         // refused.
         let other_op = Command::ProviderDisconnect {
             name: "openai".into(),
+            sign_in: None,
+            confirm: false,
             statement: None,
         };
         let cases: Vec<(&str, OperatorAssertion)> = vec![
