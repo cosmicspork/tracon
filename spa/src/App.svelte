@@ -21,6 +21,9 @@
   import Enroll from './routes/Enroll.svelte'
   import Login from './routes/Login.svelte'
   import DeviceApproval from './routes/DeviceApproval.svelte'
+  import HomeConfirm from './routes/HomeConfirm.svelte'
+  import { homeConfirmFromHash } from './lib/homeConfirm'
+  import { closeHomeConfirm, homeConfirming, openHomeConfirm } from './lib/homeConfirming.svelte'
   import PasskeyOffer from './components/PasskeyOffer.svelte'
   import StepUpPrompt from './components/StepUpPrompt.svelte'
   import StatusStrip from './components/StatusStrip.svelte'
@@ -65,6 +68,16 @@
     const a = approvalFromHash(location.hash)
     if (a) {
       openApproval(a)
+      history.replaceState(null, '', location.pathname + location.search)
+    }
+  }
+  // Another node asking home to confirm one of its admin actions
+  // (`lib/homeConfirm.ts`): held through a sign-in here, then shown in place
+  // of the interface.
+  {
+    const ask = homeConfirmFromHash(location.hash)
+    if (ask) {
+      openHomeConfirm(ask)
       history.replaceState(null, '', location.pathname + location.search)
     }
   }
@@ -181,6 +194,8 @@
   <Login />
 {:else if approving.id}
   <DeviceApproval id={approving.id} ondone={closeApproval} />
+{:else if homeConfirming.ask}
+  <HomeConfirm ask={homeConfirming.ask} ondone={closeHomeConfirm} />
 {:else if screen.name === 'doc-preview'}
   <DocPreview channel={screen.channel} slug={screen.slug} />
 {:else}

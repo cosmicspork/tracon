@@ -107,10 +107,39 @@ async fn send(
     content_type: Option<&str>,
     body: String,
 ) -> Reply {
+    send_from(n, REMOTE, n.host, method, uri, headers, content_type, body).await
+}
+
+/// At the node's own machine.
+async fn local(n: &Node, method: &str, uri: &str, body: serde_json::Value) -> Reply {
+    send_from(
+        n,
+        "127.0.0.1:5000",
+        "127.0.0.1:7420",
+        method,
+        uri,
+        &[],
+        Some("application/json"),
+        body.to_string(),
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn send_from(
+    n: &Node,
+    peer: &str,
+    host: &str,
+    method: &str,
+    uri: &str,
+    headers: &[(&str, &str)],
+    content_type: Option<&str>,
+    body: String,
+) -> Reply {
     let mut b = Request::builder()
         .method(method)
         .uri(uri)
-        .header("host", n.host);
+        .header("host", host);
     for (k, v) in headers {
         b = b.header(*k, *v);
     }
@@ -119,7 +148,7 @@ async fn send(
     }
     let mut req = b.body(Body::from(body)).unwrap();
     req.extensions_mut()
-        .insert(ConnectInfo(REMOTE.parse::<SocketAddr>().unwrap()));
+        .insert(ConnectInfo(peer.parse::<SocketAddr>().unwrap()));
     let res = n.app.clone().oneshot(req).await.unwrap();
     let status = res.status();
     let location = res
@@ -342,4 +371,138 @@ async fn only_home_signs_the_operator_in_elsewhere() {
     let access = send(&home, "GET", "/api/admin/access", &[], None, String::new()).await;
     let access: serde_json::Value = serde_json::from_str(&access.text).unwrap();
     assert!(access["home_sign_in"].is_null());
+}
+
+fn grant() -> serde_json::Value {
+    json!({
+        "action": "deploy",
+        "verdict": "deny",
+        "target": "PROJ-1",
+        "channel": "personal",
+        "reason": "test",
+    })
+}
+
+#[tokio::test]
+async fn an_admin_action_on_a_node_is_confirmed_at_home() {
+    state::isolate();
+    let (signing, _) = tracon::policy::bundle::generate_key();
+    tracon::policy::bundle::write_key(&signing).unwrap();
+    let home = node(&home_id(), HOME_ORIGIN, true);
+    let laptop = node(&node_id(), NODE_ORIGIN, false);
+    home.store.ensure_peer_node(&node_id()).unwrap();
+    mesh_auth::note_hello(
+        &home.store,
+        &node_id(),
+        &json!({ "public_origin": NODE_ORIGIN }),
+    );
+    mesh_auth::note_hello(
+        &laptop.store,
+        &home_id(),
+        &json!({ "public_origin": HOME_ORIGIN, "home": true }),
+    );
+    let cookie = signed_in(&laptop.store);
+    let headers = [("cookie", cookie.as_str()), ("origin", NODE_ORIGIN)];
+    let json_ct = Some("application/json");
+
+    // The laptop has no passkey of its own: it says to confirm at home.
+    let r = send(
+        &laptop,
+        "POST",
+        "/api/authority/grants",
+        &headers,
+        json_ct,
+        grant().to_string(),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.text);
+    let refused: serde_json::Value = serde_json::from_str(&r.text).unwrap();
+    assert_eq!(refused["error"]["kind"], "step_up_required", "{refused}");
+    let step_up = &refused["step_up"];
+    assert!(step_up["challenge_id"].is_null(), "{step_up}");
+    let op = step_up["op_hash"].as_str().unwrap().to_string();
+    let link = step_up["home"].as_str().unwrap();
+    assert!(
+        link.starts_with(&format!(
+            "{HOME_ORIGIN}/#home-confirm=1&target={}&op={op}",
+            node_id()
+        )),
+        "{link}"
+    );
+
+    // Home, off its machine with no passkey of its own, cannot confirm.
+    let home_cookie = signed_in(&home.store);
+    let ask = json!({ "target": node_id(), "op_hash": op, "summary": "Create an authority grant" });
+    let r = send(
+        &home,
+        "POST",
+        "/api/auth/mesh/confirm",
+        &[("cookie", &home_cookie), ("origin", HOME_ORIGIN)],
+        json_ct,
+        ask.to_string(),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.text);
+    assert!(r.text.contains("no_passkey"), "{}", r.text);
+
+    // Confirmed at home: its word, for that node and that request.
+    let r = local(&home, "POST", "/api/auth/mesh/confirm", ask.clone()).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text);
+    let confirmed: serde_json::Value = serde_json::from_str(&r.text).unwrap();
+    assert_eq!(confirmed["origin"], NODE_ORIGIN);
+    let proof = confirmed["proof"].as_str().unwrap().to_string();
+    assert!(proof.starts_with(mesh_auth::HOME_PROOF));
+
+    // Not for another request on the laptop.
+    let mut other = grant();
+    other["target"] = json!("PROJ-2");
+    let with_proof = [
+        ("cookie", cookie.as_str()),
+        ("origin", NODE_ORIGIN),
+        ("x-tracon-step-up", proof.as_str()),
+    ];
+    let r = send(
+        &laptop,
+        "POST",
+        "/api/authority/grants",
+        &with_proof,
+        json_ct,
+        other.to_string(),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.text);
+    assert!(r.text.contains("another request"), "{}", r.text);
+
+    // For this one, once.
+    let r = send(
+        &laptop,
+        "POST",
+        "/api/authority/grants",
+        &with_proof,
+        json_ct,
+        grant().to_string(),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text);
+    let r = send(
+        &laptop,
+        "POST",
+        "/api/authority/grants",
+        &with_proof,
+        json_ct,
+        grant().to_string(),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.text);
+    assert!(r.text.contains("already used"), "{}", r.text);
+
+    // A node that is not home confirms nothing for another.
+    let r = local(
+        &laptop,
+        "POST",
+        "/api/auth/mesh/confirm",
+        json!({ "target": home_id(), "op_hash": op }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::CONFLICT, "{}", r.text);
 }

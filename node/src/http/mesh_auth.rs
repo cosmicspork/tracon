@@ -11,6 +11,16 @@
 //! here holds a passkey, and the node never takes home's word without the
 //! operator key's signature.
 //!
+//! An admin action on a node is confirmed the same way (`Purpose::Admin`):
+//! where the node knows its home, the step-up refusal also names
+//! [`home_confirm_url`]. The browser opens it in a window of its own, the
+//! operator confirms there with a passkey enrolled at home
+//! (`POST /api/auth/mesh/confirm`), and home's window hands the assertion
+//! back to the node's (`postMessage`, to the node's origin only). The node's
+//! window sends the request once more with it as its step-up proof
+//! ([`HOME_PROOF`]), and the node takes it only for exactly the request it
+//! names (`op_hash`).
+//!
 //! Home is the node whose hello says so and whose public origin it names;
 //! where the operator key signs a node list, only a listed node's hello is
 //! read at all.
@@ -38,6 +48,10 @@ const HOME_KEY: &str = "mesh_home";
 const ASSERTION_TTL_MS: i64 = MAX_TTL_MS;
 /// What `delegated_from` starts with for a session home vouched for.
 pub const FROM_HOME: &str = "home:";
+
+/// What a step-up proof made at home starts with; base64url JSON of the
+/// [`OperatorAssertion`] follows.
+pub const HOME_PROOF: &str = "home.";
 
 /// What a peer's hello says of where its interface is and whether it is the
 /// mesh's home: kept to send a browser there.
@@ -90,6 +104,12 @@ pub fn origin_of(store: &Store, node_id: &str) -> Option<String> {
 /// for this node. `None` on home itself, outside a mesh whose operator key
 /// is pinned, or while no home has said where it is.
 pub fn home_sign_in_url(s: &AppState) -> Option<String> {
+    let origin = home_origin(s)?;
+    Some(format!("{origin}/auth/mesh/sign-in?target={}", s.node_id))
+}
+
+/// Home's origin, where this node knows its home and pins the operator key.
+fn home_origin(s: &AppState) -> Option<String> {
     if s.cfg.mesh.home || crate::repo_records::pinned().is_none() {
         return None;
     }
@@ -97,8 +117,55 @@ pub fn home_sign_in_url(s: &AppState) -> Option<String> {
     if home == s.node_id || !crate::node_list::admits(s.store(), &home) {
         return None;
     }
-    let origin = origin_of(s.store(), &home)?;
-    Some(format!("{origin}/auth/mesh/sign-in?target={}", s.node_id))
+    origin_of(s.store(), &home)
+}
+
+/// Where the operator confirms the admin request `op_hash` on this node
+/// with a passkey enrolled at home: home's interface, told what to show.
+/// `None` where [`home_sign_in_url`] would be.
+pub fn home_confirm_url(
+    s: &AppState,
+    op_hash: &str,
+    action: Option<&str>,
+    summary: Option<&str>,
+) -> Option<String> {
+    let origin = home_origin(s)?;
+    let mut q = url::form_urlencoded::Serializer::new(String::new());
+    q.append_pair("home-confirm", "1")
+        .append_pair("target", &s.node_id)
+        .append_pair("op", op_hash);
+    if let Some(action) = action {
+        q.append_pair("action", action);
+    }
+    if let Some(summary) = summary {
+        q.append_pair("summary", summary);
+    }
+    Some(format!("{origin}/#{}", q.finish()))
+}
+
+/// A step-up proof as home's window hands it back: [`HOME_PROOF`] and the
+/// assertion.
+pub fn home_proof(assertion: &OperatorAssertion) -> String {
+    use base64::Engine;
+    let json = serde_json::to_vec(assertion).unwrap_or_default();
+    format!(
+        "{HOME_PROOF}{}",
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(json)
+    )
+}
+
+/// Take a step-up proof made at home for the admin request `op_hash` here.
+pub fn take_home_proof(s: &AppState, encoded: &str, op_hash: &str) -> Result<(), String> {
+    use base64::Engine;
+    if encoded.len() > 4096 {
+        return Err("home's confirmation is too large".into());
+    }
+    let assertion = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(encoded.trim())
+        .ok()
+        .and_then(|b| serde_json::from_slice::<OperatorAssertion>(&b).ok())
+        .ok_or("home's confirmation is not readable")?;
+    take(s, &assertion, Purpose::Admin, Some(op_hash))
 }
 
 /// The live home session a request carries, as its short id; `local` at
@@ -353,4 +420,122 @@ pub async fn accept(
         auth::DELEGATED_SESSION_TTL_MS / 1000,
     );
     response
+}
+
+#[derive(Deserialize)]
+pub struct ConfirmBody {
+    target: String,
+    op_hash: String,
+    #[serde(default)]
+    action: Option<String>,
+    #[serde(default)]
+    summary: Option<String>,
+}
+
+/// What home's passkey confirms when it confirms `op_hash` on `target`.
+fn confirm_op_hash(target: &str, op_hash: &str) -> String {
+    use sha2::{Digest, Sha256};
+    hex::encode(Sha256::digest(
+        format!("tracon-home-confirm/v1\n{target}\n{op_hash}\n").as_bytes(),
+    ))
+}
+
+/// `POST /api/auth/mesh/confirm`, at home: confirm the admin request
+/// `op_hash` on `target` with a passkey enrolled here, and get home's word
+/// for it, signed by the operator key, as the step-up proof the node takes
+/// ([`home_proof`]) and the origin to hand it to. What the request is (the
+/// action and summary) is the node's account of it, shown as the node's;
+/// what is confirmed is only ever that one `op_hash` on that one node.
+pub async fn confirm(
+    State(s): State<AppState>,
+    parts: axum::http::request::Parts,
+    body: axum::body::Bytes,
+) -> Result<axum::Json<serde_json::Value>, super::passkey::Refusal> {
+    use super::api::ApiError;
+    use super::passkey::{self, clean_text, fit_text, Caller, Refusal, MAX_SUMMARY};
+    passkey::json_or_empty(&parts.headers, &body)?;
+    let unreadable = |what: &str| {
+        Refusal::Api(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            what.to_string(),
+        ))
+    };
+    let b: ConfirmBody = serde_json::from_slice(&body)
+        .map_err(|e| unreadable(&format!("the request body does not read: {e}")))?;
+    let target = b.target.trim().to_ascii_lowercase();
+    if !node_id_ok(&target) {
+        return Err(unreadable("target must be a node id"));
+    }
+    let op = b.op_hash.trim().to_ascii_lowercase();
+    if op.len() != 64 || !op.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return Err(unreadable("op_hash must be a hex SHA-256"));
+    }
+    if !s.cfg.mesh.home {
+        return Err(Refusal::Api(ApiError::new(
+            StatusCode::CONFLICT,
+            "this node is not the mesh's home; confirm at home",
+        )));
+    }
+    let known = s.store().get_node(&target)?;
+    let Some(node) = known.filter(|_| crate::node_list::admits(s.store(), &target)) else {
+        return Err(Refusal::Api(ApiError::new(
+            StatusCode::NOT_FOUND,
+            "home knows no member of the mesh by that id",
+        )));
+    };
+    let Some(origin) = origin_of(s.store(), &target) else {
+        return Err(Refusal::Api(ApiError::new(
+            StatusCode::CONFLICT,
+            "home does not know where that node is: it has not said its public origin",
+        )));
+    };
+    let name = if node.name.is_empty() {
+        target[..16].to_string()
+    } else {
+        clean_text(&node.name, 60)
+    };
+    let action = format!(
+        "On {name}: {}",
+        b.action
+            .as_deref()
+            .map(|a| clean_text(a, 120))
+            .unwrap_or_else(|| "an admin action".into())
+    );
+    let summary = b.summary.as_deref().map(|t| fit_text(t, MAX_SUMMARY - 80));
+    let summary = format!(
+        "{name} asks home to confirm: {}",
+        summary.as_deref().unwrap_or(&action)
+    );
+    passkey::authorize_op(
+        &s,
+        &parts,
+        || confirm_op_hash(&target, &op),
+        &action,
+        Some(&summary),
+        true,
+    )?;
+    let session = match passkey::caller(&s, &parts) {
+        Caller::Local => "local".to_string(),
+        Caller::Session(h) => h.chars().take(16).collect(),
+        Caller::Other | Caller::Peer(_) => {
+            return Err(Refusal::unavailable(
+                "no_session",
+                "confirming for another node needs a signed-in browser at home",
+            ))
+        }
+    };
+    let assertion = mint(&s, Purpose::Admin, &target, Some(&op), &session)
+        .map_err(|e| Refusal::Api(ApiError::new(StatusCode::CONFLICT, e)))?;
+    tracing::info!(
+        target = %&target[..16],
+        op_hash = %op,
+        session = %session,
+        "home confirmed an admin action on another node"
+    );
+    Ok(axum::Json(serde_json::json!({
+        "proof": home_proof(&assertion),
+        "origin": origin,
+        "op_hash": op,
+        "target": target,
+    })))
 }

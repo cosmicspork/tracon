@@ -11,6 +11,7 @@
 import { isTauri } from '@tauri-apps/api/core'
 
 import { api, setStepUpHandler, StaleChallenge, type StepUp } from './api'
+import { homeOrigin, proofFromMessage } from './homeConfirm'
 import {
   confirmsElsewhere,
   DeviceCancelled,
@@ -74,6 +75,9 @@ class StepUpPrompt {
     tauri: typeof window !== 'undefined' && isTauri(),
     passkeys: this.supported,
   })
+  /** Waiting on home's window (`homeConfirm.ts`). */
+  atHome = $state(false)
+  private homeWindow: { close: () => void; stop: () => void } | null = null
   /** The device approval this prompt is waiting on, once asked for. */
   device = $state<DeviceStart | null>(null)
   private abort: AbortController | null = null
@@ -88,8 +92,9 @@ class StepUpPrompt {
           this.device = null
           this.pending = { stepUp, message, resolve, reject }
           // Nothing to tap for here: ask straight away, so the button that
-          // opens the browser is a plain link the tap follows.
-          if (this.elsewhere) void this.confirmElsewhere()
+          // opens the browser is a plain link the tap follows. Where only
+          // home can confirm, there is no challenge to hand over.
+          if (this.elsewhere && stepUp.challenge_id) void this.confirmElsewhere()
         }),
     )
     this.queue = turn.catch(() => undefined)
@@ -134,6 +139,54 @@ class StepUpPrompt {
     }
   }
 
+  /** Confirm the pending action with a passkey enrolled at the mesh's
+      home: open home's window, and take the proof it posts back. Called
+      from a button, so the window opens inside a user gesture. */
+  confirmAtHome(): void {
+    const pending = this.pending
+    const home = pending?.stepUp.home
+    if (!pending || !home || this.busy) return
+    const origin = homeOrigin(home)
+    if (!origin) {
+      this.problem = 'home is not at an https address this window can trust'
+      return
+    }
+    this.problem = ''
+    this.homeWindow?.stop()
+    const opened = window.open(home, 'tracon-home-confirm', 'popup,width=480,height=640')
+    if (!opened) {
+      this.problem = 'the browser blocked the window for home; allow pop-ups here and try again'
+      return
+    }
+    const onmessage = (e: MessageEvent) => {
+      if (e.source !== opened) return
+      const proof = proofFromMessage(e, origin, pending.stepUp.op_hash)
+      if (!proof || this.pending !== pending) return
+      stop()
+      this.pending = null
+      pending.resolve(proof)
+    }
+    const stop = () => {
+      window.removeEventListener('message', onmessage)
+      if (this.homeWindow === handle) this.homeWindow = null
+      this.atHome = false
+    }
+    const handle = {
+      stop,
+      close: () => {
+        stop()
+        try {
+          opened.close()
+        } catch {
+          /* already gone */
+        }
+      },
+    }
+    this.homeWindow = handle
+    this.atHome = true
+    window.addEventListener('message', onmessage)
+  }
+
   /** Run the assertion for the pending action. Called from the prompt's
       button, so the ceremony starts inside a user gesture. */
   async confirm(): Promise<void> {
@@ -143,14 +196,15 @@ class StepUpPrompt {
     this.problem = ''
     try {
       let stepUp = pending.stepUp
+      if (!stepUp.challenge_id) throw new Error('this node has no passkey of its own: confirm at home')
       if (Date.now() > stepUp.expires_ms - EXPIRY_MARGIN_MS) {
         stepUp = { ...stepUp, ...(await api.passkeyAssertOptions(stepUp.op_hash)) }
         pending.stepUp = stepUp
       }
-      const credential = await get(requestOptions(stepUp.options))
+      const credential = await get(requestOptions(stepUp.options!))
       let finished
       try {
-        finished = await api.passkeyAssertFinish(stepUp.challenge_id, assertionJSON(credential))
+        finished = await api.passkeyAssertFinish(stepUp.challenge_id!, assertionJSON(credential))
       } catch (err) {
         // The node spends a challenge whether or not it verifies; the next
         // try needs a fresh one.
@@ -174,6 +228,7 @@ class StepUpPrompt {
     // A device approval still waiting is refused, so the other browser does
     // not go on offering it.
     const device = this.device
+    this.homeWindow?.close()
     this.abort?.abort()
     this.abort = null
     if (device) void api.deviceDeny(device.approval_id).catch(() => undefined)
