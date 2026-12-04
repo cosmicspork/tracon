@@ -54,6 +54,38 @@ pub const NODE_METHODS: &[(&str, &str)] = &[
     ),
 ];
 
+/// Arguments the node appends to `export` itself.
+const EXPORT_ARGS: &[&str] = &["--data", "--out"];
+
+/// A command a plugin ships: a plain path under `bin/`, then arguments that
+/// are neither empty nor the node's own (`own`) to pass.
+fn command_ok(field: &str, command: &[String], own: &[&str]) -> Result<(), String> {
+    let bad = |why: String| Err(format!("{FILE}: {field}: {why}"));
+    let Some(program) = command.first() else {
+        return bad("is empty; name the program under bin/".into());
+    };
+    if Path::new(program).is_absolute() {
+        return bad(format!(
+            "{program:?} is absolute; a plugin runs a program it ships, under bin/"
+        ));
+    }
+    if !under(program, "bin") {
+        return bad(format!("{program:?} must be a plain path under bin/"));
+    }
+    for arg in command {
+        if arg.is_empty() || arg.contains('\0') {
+            return bad("has an empty argument or one with a NUL byte".into());
+        }
+        if own
+            .iter()
+            .any(|own| arg == own || arg.starts_with(&format!("{own}=")))
+        {
+            return bad(format!("{arg:?} is the node's own to pass; leave it out"));
+        }
+    }
+    Ok(())
+}
+
 /// Formats the node renders itself, which no plugin may own.
 const RESERVED_FORMATS: &[&str] = &["markdown", "source"];
 
@@ -90,6 +122,13 @@ pub struct Manifest {
     /// ([`Tool::replica`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replica: Option<Replica>,
+    /// With `replica`: the program and arguments that copy the plugin's data
+    /// for the channel's other nodes, relative to the install directory. The
+    /// node appends `--data <dir> --out <dir>`; the plugin writes a
+    /// consistent copy of its data under `--out` and prints its data schema
+    /// version, `{"schema": N}`, as the last line of its output.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub export: Option<Vec<String>>,
 }
 
 /// How a plugin's data is kept across a channel's nodes.
@@ -417,37 +456,21 @@ impl Manifest {
                 format!("contract {}; this node speaks {CONTRACT}", self.contract),
             );
         }
-        let Some(program) = self.exec.first() else {
-            return bad("exec", "is empty; name the program under bin/".into());
-        };
-        if Path::new(program).is_absolute() {
-            return bad(
-                "exec",
-                format!("{program:?} is absolute; a plugin runs a program it ships, under bin/"),
-            );
-        }
-        if !under(program, "bin") {
-            return bad(
-                "exec",
-                format!("{program:?} must be a plain path under bin/"),
-            );
-        }
-        for arg in &self.exec {
-            if arg.is_empty() || arg.contains('\0') {
+        command_ok("exec", &self.exec, NODE_ARGS)?;
+        match (&self.replica, &self.export) {
+            (Some(_), None) => return bad(
+                "export",
+                "a plugin with replica names the command that copies its data for the other nodes"
+                    .into(),
+            ),
+            (None, Some(_)) => {
                 return bad(
-                    "exec",
-                    "has an empty argument or one with a NUL byte".into(),
-                );
+                    "export",
+                    "is declared only with replica = \"snapshot\"".into(),
+                )
             }
-            if NODE_ARGS
-                .iter()
-                .any(|own| arg == own || arg.starts_with(&format!("{own}=")))
-            {
-                return bad(
-                    "exec",
-                    format!("{arg:?} is the node's own to pass; leave it out"),
-                );
-            }
+            (Some(_), Some(export)) => command_ok("export", export, EXPORT_ARGS)?,
+            (None, None) => {}
         }
         let mut seen = BTreeSet::new();
         for credential in &self.credentials {
@@ -697,6 +720,16 @@ impl Manifest {
                 return Err(format!("exec: {program} is not executable"));
             }
             _ => return Err(format!("exec: {program} is not a file in the archive")),
+        }
+        if let Some(program) = self.export.as_ref().and_then(|e| e.first()) {
+            match std::fs::symlink_metadata(root.join(program)) {
+                Ok(meta) if meta.is_file() && meta.permissions().mode() & 0o111 != 0 => {}
+                _ => {
+                    return Err(format!(
+                        "export: {program} is not an executable file in the archive"
+                    ))
+                }
+            }
         }
         if let Some(ui) = &self.ui {
             if !std::fs::symlink_metadata(root.join(&ui.entry)).is_ok_and(|m| m.is_file()) {
@@ -1012,6 +1045,7 @@ version = "0.1.0"
 contract = 1
 exec = ["bin/hours"]
 replica = "snapshot"
+export = ["bin/hours", "export"]
 
 [[tool]]
 name = "list"
@@ -1047,7 +1081,16 @@ replica = "queue"
             "{error}"
         );
 
-        let unopted = HOURS.replace("replica = \"snapshot\"\n", "");
+        let unexported = HOURS.replace("export = [\"bin/hours\", \"export\"]\n", "");
+        let error = Manifest::parse(&unexported).unwrap_err();
+        assert!(error.contains("copies its data"), "{error}");
+        let own = HOURS.replace("\"export\"]", "\"export\", \"--out\"]");
+        let error = Manifest::parse(&own).unwrap_err();
+        assert!(error.contains("node's own"), "{error}");
+
+        let unopted = HOURS
+            .replace("replica = \"snapshot\"\n", "")
+            .replace("export = [\"bin/hours\", \"export\"]\n", "");
         let error = Manifest::parse(&unopted).unwrap_err();
         assert!(error.contains("only by a plugin with replica"), "{error}");
 
@@ -1067,6 +1110,7 @@ replica = "queue"
 
         let mut local = m.clone();
         local.replica = None;
+        local.export = None;
         for tool in &mut local.tools {
             tool.replica = None;
         }

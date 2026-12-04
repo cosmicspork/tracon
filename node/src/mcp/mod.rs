@@ -1277,7 +1277,8 @@ impl Tools {
             preview_token: preview_token.as_deref(),
             credentials: &parts.credentials,
         };
-        self.upstream
+        let result = self
+            .upstream
             .call_plugin(
                 endpoint,
                 &pt.plugin,
@@ -1287,7 +1288,20 @@ impl Tools {
                 || context::build(&draft, crate::store::now_ms(), |b| supervisor.sign(b)),
                 parts.timeout,
             )
-            .await
+            .await;
+        // A write to a replicated plugin: its owner sends the channel's
+        // other nodes a snapshot once writes settle (#1303).
+        let writes = endpoint.manifest.replica.is_some()
+            && endpoint
+                .manifest
+                .tools
+                .iter()
+                .find(|t| t.name == pt.tool)
+                .is_some_and(|t| t.replica != Some(crate::plugin::manifest::ToolReplica::Read));
+        if writes && result.is_ok() {
+            crate::plugin_snapshot::changed(&pt.plugin, &ctx.channel);
+        }
+        result
     }
 
     /// What a call to a build with `manifest` is lent, by binding: what

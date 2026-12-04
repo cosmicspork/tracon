@@ -904,6 +904,7 @@ Kept elsewhere, at channel or mesh scope:
 | authority grants and saved fetch allows for the whole channel | channel (`grant/<id>`) | Settings → Everywhere › Signed policy. A grant for one session is its node's |
 | a repository's setup, named by a forge identity | channel (`repo_record`) | Settings → Channels → Repositories, `tracon repo set` |
 | credentials and provider sign-ins | channel (`CredentialRecords`) | a sign-in, `tracon credential import` and `share`, Settings. Written by the node the sign-in came from, not the operator key; kept only by the nodes it lists in `nodes`, and one that lists none is its node's alone |
+| which node owns a replicated plugin's data | channel (`plugin_owner/<plugin>`) | Settings → Channels → Plugins on a node that holds the operator key, named once. The data itself is the owner's; the others keep a read copy (`PluginSnapshot`) |
 | policy: the signed rules | mesh | `tracon policy`, Settings → Everywhere › Signed policy |
 | which plugins run from a release, and at which release | mesh (`plugin/<name>` on `@mesh`) | `tracon plugin add`, `update`, `rollback` and `rm` on a node that holds the operator key, which signs the change; every other node installs or removes it to match, with no card. A plugin from a local archive stays its node's |
 | the node list | mesh | `tracon mesh invite`, `admit` and `remove`; the hub's member list |
