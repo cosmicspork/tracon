@@ -39,6 +39,8 @@
   import NodePicker from '../components/settings/NodePicker.svelte'
   import NodeRestart from '../components/settings/NodeRestart.svelte'
   import Scope from '../components/settings/Scope.svelte'
+  import ChannelPicker from '../components/settings/ChannelPicker.svelte'
+  import { settingsChannel, shownChannel } from '../lib/settingsChannel.svelte'
   import { settingsNode } from '../lib/settingsNode.svelte'
   import PeerChannels from '../components/settings/PeerChannels.svelte'
   import { peerFailure } from '../lib/peer-admin'
@@ -296,6 +298,7 @@
       channelNote = res.created ? `created ${res.name}` : `${res.name} was already here`
       if (res.note) channelNote += ` · ${res.note}`
       await store.refetch()
+      settingsChannel.pick(res.name)
       channelName = ''
     })
   }
@@ -400,6 +403,8 @@
   let savedChannel = $state('')
   const open_channels = $derived(store.channels.filter((c) => !c.archived))
   const archived_channels = $derived(store.channels.filter((c) => c.archived))
+  /** The channel the Channels tab shows, picked with its one switcher. */
+  const shownCh = $derived(shownChannel(store.channels, settingsChannel.channel))
   function archiveChannel(name: string, away: boolean) {
     return act('channel-archive', async () => {
       await (away ? api.archiveChannel(name) : api.unarchiveChannel(name))
@@ -731,6 +736,7 @@
 </nav>
 <p class="scope-line">{SCOPE_LINE[activeSection]}</p>
 {#if activeSection === 'nodes'}<NodePicker />{/if}
+{#if activeSection === 'channels'}<ChannelPicker />{/if}
 
 {#if error}<div class="banner crit">{error}</div>{/if}
 {#if !local && activeSection !== 'device'}
@@ -857,7 +863,7 @@
 
 <!-- Channels: what a channel carries, on every node that holds it. -->
 {#if activeSection === 'channels'}
-<Scope label="the nodes holding each channel">
+<Scope label={shownCh ? `nodes holding ${shownCh}` : 'the nodes holding each channel'}>
   <Card title="Channels" note="A channel is a shared key; only nodes holding it read its work. Each sets default plan, execute and review models.">
     <form class="inline-form" onsubmit={(event) => { event.preventDefault(); void addChannel() }}>
       <input bind:value={channelName} placeholder="New channel name" aria-label="New channel name" spellcheck="false" />
@@ -872,7 +878,7 @@
       {/if}
       <div class="channel-table">
         <div class="ch head" aria-hidden="true"><span>Channel</span><span>Plan model</span><span>Execute model</span><span>Review model</span><span></span></div>
-        {#each open_channels as c (c.name)}
+        {#each open_channels.filter((c) => c.name === shownCh) as c (c.name)}
           {@const plan = phaseDefaults(c.bindings, 'plan')}
           {@const execute = phaseDefaults(c.bindings, 'execute')}
           {@const review = phaseDefaults(c.bindings, 'review')}
@@ -964,7 +970,7 @@
   </Card>
 
   {#if archived_channels.length}
-    <Card title="Archived channels" note="Kept in history. No new sessions.">
+    <Card title="Archived channels" scope="every node" note="Kept in history. No new sessions.">
       <div class="channel-table">
         {#each archived_channels as c (c.name)}
           <div class="ch off">
@@ -990,14 +996,14 @@
     </Card>
   {/if}
 
-  {#if store.channels.length}<ChannelNotifications />{/if}
-  <ChannelMeters />
-  <ChannelSettingsWaiting />
-  <LaunchManifest />
-  <Repositories />
-  <Credentials version={credentialsVersion} onchange={() => (credentialsVersion += 1)} />
+  {#if shownCh}<ChannelNotifications channel={shownCh} />{/if}
+  {#if shownCh}<ChannelMeters channel={shownCh} />{/if}
+  <ChannelSettingsWaiting channel={shownCh} />
+  {#if shownCh}<LaunchManifest channel={shownCh} />{/if}
+  <Repositories channel={shownCh} />
+  <Credentials scope={selfName} version={credentialsVersion} onchange={() => (credentialsVersion += 1)} />
 
-  <Card title="Forge tokens" note={`GitHub and GitLab tokens on ${store.node?.name ?? 'the serving node'} and the channels each serves.`}>
+  <Card title="Forge tokens" scope={selfName} note={`GitHub and GitLab tokens on ${store.node?.name ?? 'the serving node'} and the channels each serves.`}>
     <CredentialSettings version={credentialsVersion} onchange={() => (credentialsVersion += 1)} />
   </Card>
 
@@ -1071,6 +1077,8 @@
 
   <Plugins channels={externalChannels} />
   {#if settingsNode.node}<PeerChannels />{/if}
+  <!-- None, under a trusted policy: nothing to show; New local grant is below. -->
+  {#if authorityError || !authority || authority.grants.length || !authority.policy.trusted}
   <Card title="Local grants" note={`Exceptions on ${grantsNodeName} only. Consequential actions no grant matches still ask.`}>
     {#if authorityError}
       <div class="empty bad">{authorityError}</div>
@@ -1097,11 +1105,10 @@
             </div>
           {/each}
         </div>
-      {:else}
-        <div class="empty">No local grants.</div>
       {/if}
     {/if}
   </Card>
+  {/if}
 
   {#if authority}
     <Card title="New local grant" note={authority.policy.trusted ? `Signed policy v${authority.policy.version} is trusted. A local grant can't change signing keys, trust roots or a signed denial.` : undefined}>
@@ -1166,7 +1173,7 @@
 
   <Card title="Your own harness" note="Connect a terminal harness to this node's tools. It runs outside the isolation boundary and gets no credentials.">
     {#if !cfg && configError}
-      <small>Unknown: <code>node.toml</code> unreadable. See System › Configuration.</small>
+      <small>Unknown: <code>node.toml</code> unreadable. See Nodes › Configuration.</small>
     {:else if !cfg}
       <small>Loading…</small>
     {:else if !cfg.external.enabled}

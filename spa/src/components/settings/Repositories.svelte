@@ -24,6 +24,10 @@
   import { saveOps } from '../../lib/config-form'
   import type { RepoEntry, RepoEnvironments, RepoImageBuild, RepoNodeBuild } from '../../lib/types'
 
+  /** Settings' channel switcher: another channel's setups are left out
+      of view (kept, and saved, as they were); this node's own entries, and
+      one being added, stay. */
+  let { channel: only = '' }: { channel?: string } = $props()
   let loaded = $state<RepoEnvironments | null>(null)
   let forms = $state<RepoForm[]>([])
   /** Entries removed here and not yet saved, each shown struck through
@@ -113,6 +117,12 @@
       default:
         return built.away ? 'pending: the node is away' : 'pending'
     }
+  }
+
+  /** Whether the switcher's channel shows this entry: its own, this node's, or a new one. */
+  function shownHere(form: RepoForm): boolean {
+    const owner = channelOf(form.path)
+    return !only || !form.path || !owner || owner.name === only
   }
 
   function channelOf(path: string) {
@@ -398,6 +408,8 @@
   {#if loaded}
     {#if forms.length === 0 && removing.length === 0}
       <p class="dim">None. Every repository uses the harness image and runs no required checks.</p>
+    {:else if only && forms.length && forms.every((form) => !shownHere(form))}
+      <p class="dim">None on {only}. Its repositories use the harness image and run no required checks.</p>
     {/if}
     {#each forms as form, index (index)}
       {@const built = builds(form.path)}
@@ -406,6 +418,7 @@
       {@const owner = channelOf(form.path)}
       {@const uploads = acceptsUploads(words(form.egress), presets)}
       {#each removedAt(index) as item (item)}{@render removedRow(item)}{/each}
+      {#if shownHere(form)}
       <details class="entry" open={!form.path || forms.length <= 2}>
         <summary>
           <code>{form.path || 'new repository'}</code>
@@ -511,7 +524,7 @@
           <label class="wide">
             <span>Service data kept</span>
             <input bind:value={form.serviceVolumes} spellcheck="false" placeholder="postgres redis" />
-            <small>Catalogue services whose data this repository keeps between sessions, each in a volume of its own. Reset it under System › Service data. <Help label="About service data">A service not named here starts empty in every session. A kept volume survives sessions, and only you reset it; it goes with the repository's data once no entry names the repository.</Help></small>
+            <small>Catalogue services whose data this repository keeps between sessions, each in a volume of its own. Reset it under Nodes › Service data. <Help label="About service data">A service not named here starts empty in every session. A kept volume survives sessions, and only you reset it; it goes with the repository's data once no entry names the repository.</Help></small>
           </label>
 
           <div class="wide sessions">
@@ -571,6 +584,7 @@
           <button class="lnk d" type="button" onclick={() => remove(index)} disabled={busy !== ''}>Remove this entry</button>
         </div>
       </details>
+      {/if}
     {/each}
 
     {#each removedAt(forms.length) as item (item)}{@render removedRow(item)}{/each}

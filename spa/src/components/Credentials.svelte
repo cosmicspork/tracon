@@ -26,7 +26,7 @@
   // `version` moves when the Forge tokens card saves or removes one;
   // `onchange` tells it this card imported or shared one. A share changes
   // the peer copies its rows warn about.
-  let { version = 0, onchange }: { version?: number; onchange?: () => void } = $props()
+  let { version = 0, onchange, scope }: { version?: number; onchange?: () => void; scope?: string } = $props()
 
   let local = $state(0)
   $effect(() => {
@@ -88,7 +88,7 @@
   }
 </script>
 
-<Card title="Credentials" note="Credentials on the serving node, by name. Sharing seals a copy to one peer.">
+<Card title="Credentials" {scope} note="Credentials on the serving node, by name. Sharing seals a copy to one peer.">
   {#snippet actions()}<span class="count">{creds.length} held</span>{/snippet}
   <details class="import">
     <summary>Import credential</summary>

@@ -1012,14 +1012,16 @@ export default [
     since: '#384',
     note: 'Switching personal-less "work" to a fallback policy holds it as a draft until a fallback model is picked.',
     act: async (page) => {
-      await page.locator('.exh select:has(option[value=fallback])').nth(1).selectOption('fallback')
+      await page.getByLabel('Channel to show').selectOption('work')
+      await page.locator('.exh select:has(option[value=fallback])').first().selectOption('fallback')
     },
   }),
   S('channels-model-picker-open', '/settings#channels', 'Channels: fallback model picker open', {
     note: 'The fallback ModelPicker list for client-hdr (no fallback chosen yet).',
     since: '#384',
     act: async (page) => {
-      await page.locator('.ch').nth(3).locator('.exh input[role=combobox]').click()
+      await page.getByLabel('Channel to show').selectOption('client-hdr')
+      await page.locator('.ch').nth(1).locator('.exh input[role=combobox]').click()
     },
     sizes: ['desktop'],
   }),
@@ -1030,7 +1032,7 @@ export default [
     },
   }),
   S('channels-empty', '/settings#channels', 'Channels: none yet', {
-    note: 'Customization still renders, with an empty channel select, against a hard-coded "personal" channel.',
+    note: 'The create form and its empty state; nothing channel-scoped shows until a channel exists.',
     over: { '/api/channels': [], '/api/manifest': { ...MANIFEST, items: [], recorded: null, next: { ...MANIFEST.next, revision: 1, skills: [], instructions: [], agents: [] } } },
   }),
   S('channels-no-models', '/settings#channels', 'Channels: no node offers a model', {
@@ -1041,7 +1043,7 @@ export default [
     },
   }),
   S('channels-manifest-refused', '/settings#channels', 'Channels: manifest that will not build', {
-    note: 'Customization card: "will not build", the refusal reason, and item warnings.',
+    note: 'Skills and instructions card: "will not build", the refusal reason, and item warnings.',
     over: {
       '/api/manifest': {
         ...MANIFEST,
@@ -1054,7 +1056,7 @@ export default [
       },
       '/api/manifest/text': fail(500, 'unreachable'),
     },
-    act: (page) => scrollTo(page, 'Customization'),
+    act: (page) => scrollTo(page, 'Skills and instructions'),
   }),
   S('channels-long', '/settings#channels', 'Channels: many channels with long names', {
     over: {

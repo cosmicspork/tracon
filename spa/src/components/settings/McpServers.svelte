@@ -35,6 +35,9 @@
   onMount(() => void load())
 </script>
 
+<!-- Nothing configured and nothing to set up: not shown (#1300). An entry
+     is added in Configuration, which lists [[mcp_server]] with the rest. -->
+{#if error || !servers || servers.length}
 <Card
   title="MCP servers"
   note="Other MCP servers whose tools sessions reach through this node, as <server>__<tool>. Only the node speaks to them. Each tool runs, is asked or is refused by the allow, ask and deny lists of its entry, under a signed policy denial."
@@ -46,8 +49,6 @@
     <p class="crit">{error}</p>
   {:else if !servers}
     <p class="dim">Listing…</p>
-  {:else if servers.length === 0}
-    <p class="dim">None registered. Add an <code>mcp_server</code> entry under <a href="#nodes">Configuration</a>.</p>
   {:else}
     <ul class="servers">
       {#each servers as server (server.name)}
@@ -80,6 +81,7 @@
     </ul>
   {/if}
 </Card>
+{/if}
 
 <style>
   ul {

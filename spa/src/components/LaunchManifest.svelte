@@ -23,6 +23,8 @@
 
   const INSTRUCTION = 'instruction'
 
+  /** The channel Settings' switcher picked; without one, this card picks its own. */
+  let { channel: given = '' }: { channel?: string } = $props()
   let channel = $state('')
   let view = $state<ManifestView | null>(null)
   let source = $state('')
@@ -35,7 +37,7 @@
 
   const local = $derived(store.node?.loopback ?? false)
   const channels = $derived(store.channels.filter((c) => !c.archived))
-  const current = $derived(channel || channels[0]?.name || 'personal')
+  const current = $derived(given || channel || channels[0]?.name || 'personal')
 
   async function load(name: string) {
     try {
@@ -101,14 +103,16 @@
   }
 </script>
 
-<Card title="Customization" note="Operator notes, skills and agents a channel's sessions launch with. Changes apply at the next launch.">
+<Card title="Skills and instructions" note="Operator notes, skills and agents a channel's sessions launch with. Changes apply at the next launch.">
 
-  <label class="pick">
-    <span>Channel</span>
-    <select value={current} onchange={(event) => (channel = event.currentTarget.value)}>
-      {#each channels as c (c.name)}<option value={c.name}>{c.name}</option>{/each}
-    </select>
-  </label>
+  {#if !given}
+    <label class="pick">
+      <span>Channel</span>
+      <select value={current} onchange={(event) => (channel = event.currentTarget.value)}>
+        {#each channels as c (c.name)}<option value={c.name}>{c.name}</option>{/each}
+      </select>
+    </label>
+  {/if}
 
   {#if view}
     <div class="rev">

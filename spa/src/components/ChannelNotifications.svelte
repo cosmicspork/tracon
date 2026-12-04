@@ -8,12 +8,14 @@
 
   type Delivery = Awaited<ReturnType<typeof api.putChannelBindings>>['delivery']
 
+  /** Only this channel's, when given (Settings' channel switcher). */
+  let { channel: only = '' }: { channel?: string } = $props()
   let pending = $state<{ name: string; enabled: boolean } | null>(null)
   let busy = $state(false)
   let failure = $state('')
   let result = $state<Record<string, Delivery>>({})
 
-  const channels = $derived(store.channels.filter((channel) => !channel.archived))
+  const channels = $derived(store.channels.filter((channel) => !channel.archived && (!only || channel.name === only)))
 
   const enabled = notifyEnabled
 

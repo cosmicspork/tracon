@@ -43,6 +43,9 @@
   onMount(() => void load())
 </script>
 
+<!-- None kept: not shown (#1300). A repository names the services it
+     keeps under Repositories › Service data kept. -->
+{#if error || note || !volumes || volumes.length}
 <Card
   title="Service data"
   note="Each repository's kept data for a catalogue service, such as a Postgres cluster. It survives sessions; only you reset it."
@@ -51,8 +54,6 @@
   {#if note}<p class="ok">{note}</p>{/if}
   {#if !volumes}
     {#if !error}<p class="dim">Loading…</p>{/if}
-  {:else if volumes.length === 0}
-    <p class="dim">No repository keeps a service's data. Name the services under Repositories › Service data kept.</p>
   {:else}
     <ul>
       {#each volumes as v (v.volume)}
@@ -76,6 +77,7 @@
     </ul>
   {/if}
 </Card>
+{/if}
 
 <style>
   ul {

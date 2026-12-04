@@ -12,7 +12,10 @@
   import type { WaitingChannelSetting } from '../../lib/types'
   import { settingLine, settingName } from '../../lib/channelSettings'
 
-  let waiting = $state<WaitingChannelSetting[]>([])
+  /** Only this channel's, when given (Settings' channel switcher). */
+  let { channel: only = '' }: { channel?: string } = $props()
+  let all = $state<WaitingChannelSetting[]>([])
+  const waiting = $derived(only ? all.filter((item) => item.channel === only) : all)
   let busy = $state('')
   let error = $state('')
   let note = $state('')
@@ -21,7 +24,7 @@
 
   async function load() {
     try {
-      waiting = (await api.channelSettingsWaiting()).waiting
+      all = (await api.channelSettingsWaiting()).waiting
     } catch (cause) {
       error = cause instanceof Error ? cause.message : String(cause)
     }

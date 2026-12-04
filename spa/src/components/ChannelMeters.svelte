@@ -7,6 +7,8 @@
 
   // What a subscription plan said about its windows today, read once when
   // the card opens: the plan reports on each answer, not on a clock.
+  /** Only this channel's, when given (Settings' channel switcher). */
+  let { channel: only = '' }: { channel?: string } = $props()
   let limits = $state<CodexLimits[]>([])
   $effect(() => {
     const today = new Date()
@@ -19,7 +21,9 @@
 
   // An archived channel with nothing spent today is history, not a meter.
   const channels = $derived(
-    store.channels.filter((c) => !c.name.startsWith('@') && (!c.archived || c.ceiling.usage_today > 0)),
+    store.channels.filter(
+      (c) => !c.name.startsWith('@') && (!c.archived || c.ceiling.usage_today > 0) && (!only || c.name === only),
+    ),
   )
   function width(c: (typeof channels)[number]): number {
     if (!c.ceiling.ceiling) return 0
