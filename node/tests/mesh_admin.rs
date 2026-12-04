@@ -18,11 +18,11 @@ use std::time::Duration;
 use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::http::{Request, StatusCode};
-use proto::admin::{AdminStatement, STATEMENT_TTL_MS};
 use proto::envelope::DataKey;
 use proto::frame::{Command, MESH_CHANNEL};
 use proto::keyring::Keyring;
 use proto::keys::Identity;
+use proto::operator_assertion::{OperatorAssertion, Purpose, MAX_TTL_MS as STATEMENT_TTL_MS};
 use serde_json::{json, Value};
 use support::fake::FakeAdapter;
 use support::mesh::{identity, wait_for};
@@ -83,7 +83,19 @@ fn node(
     cfg.mesh.poll_secs = 1;
     cfg.mesh.heartbeat_secs = 5;
     cfg.mesh.command_timeout_secs = 3;
-    cfg.mesh.admin_peers = admins.to_vec();
+    // Naming any admin, the mesh pins the operator key and this process
+    // (A, which signs the operator's word) holds it.
+    if !admins.is_empty() && !tracon::policy::bundle::holds_key() {
+        let (signing, _) = tracon::policy::bundle::generate_key();
+        tracon::policy::bundle::write_key(&signing).unwrap();
+    }
+    // A mesh that pins the operator key takes frames only from the nodes
+    // its signed node list names: name every node these tests run.
+    if !admins.is_empty() {
+        for seed in 1..=4 {
+            tracon::node_list::add(&cfg, &store, &id.node_id(), &identity(seed).node_id()).unwrap();
+        }
+    }
     cfg.auth.public_origin = Some(ORIGIN.into());
     let cfg = Arc::new(cfg);
     let tools = Arc::new(tracon::mcp::Tools {
@@ -142,8 +154,9 @@ fn node(
     }
 }
 
-/// A and B on one hub, both in `@mesh` and `personal`; B names `b_admins`
-/// in its `[mesh] admin_peers`, and B's file says the same.
+/// A and B on one hub, both in `@mesh` and `personal`. With any
+/// `b_admins`, the mesh pins the operator key and A holds it; with none,
+/// nothing vouches for the operator.
 async fn pair(b_admins: &[String]) -> (Node, Node) {
     pair_with(b_admins, None).await
 }
@@ -177,7 +190,7 @@ async fn pair_with(
         "alpha",
         &hub,
         &[(MESH_CHANNEL, mesh), ("personal", personal)],
-        &[],
+        b_admins,
         None,
     );
     let b = node(2, "beta", &hub, &b_rings, b_admins, b_executor);
@@ -212,7 +225,7 @@ node_name = "beta"   # what the mesh calls it
 max_files = 40       # small on purpose
 
 [mesh]
-admin_peers = [{}]
+renew_credentials = false   # {}
 
 # A section this node no longer reads, holding a credential.
 [qa]
@@ -394,13 +407,35 @@ fn signed_patch(
     at: i64,
 ) -> Command {
     let op_hash = tracon::mesh::admin::config_patch_op_hash(target, expected, &ops);
-    let statement = AdminStatement::sign(from, target, &op_hash, "On beta: test", "local", at);
+    let statement = word(from, target, &op_hash, at);
     Command::ConfigPatch {
         expected_hash: expected.into(),
         ops,
         not_after_ms: statement.not_after_ms,
         statement,
     }
+}
+
+/// The operator's word for `op_hash` on `target` at `at`, as `from` signs it
+/// holding the operator key (or, where this test holds none, a key no node
+/// pins).
+fn word(from: &Identity, target: &str, op_hash: &str, at: i64) -> OperatorAssertion {
+    let mut a = OperatorAssertion {
+        purpose: Purpose::Admin,
+        target: target.into(),
+        nonce: format!("{:032x}", rand::random::<u128>()),
+        issued_ms: at,
+        not_after_ms: at + STATEMENT_TTL_MS,
+        op_hash: Some(op_hash.into()),
+        home_session: format!("{}-local", &from.node_id()[..16]),
+        sig_hex: String::new(),
+    };
+    a.sig_hex = tracon::policy::bundle::sign_as_operator(&a.message()).unwrap_or_else(|_| {
+        use ed25519_dalek::Signer;
+        let stray = ed25519_dalek::SigningKey::from_bytes(&[9u8; 32]);
+        hex::encode(stray.sign(a.message().as_bytes()).to_bytes())
+    });
+    a
 }
 
 fn refused_with(result: &Result<Value, CommandError>, words: &str) -> bool {
@@ -434,7 +469,7 @@ fn subscribe(store: &Store) {
 /// keys. B writes it in place, audits it as A's for that operator session,
 /// pushes it, and applies the live key at once.
 #[tokio::test]
-async fn an_admin_peer_reads_the_redacted_file_and_edits_it_with_a_passkey() {
+async fn a_key_holder_reads_the_redacted_file_and_edits_it_with_a_passkey() {
     let _lock = state::config_lock().await;
     state::isolate_dirs();
     let (a, b) = pair(&[identity(1).node_id()]).await;
@@ -452,14 +487,14 @@ async fn an_admin_peer_reads_the_redacted_file_and_edits_it_with_a_passkey() {
     let text = r.body.to_string();
     assert!(!text.contains("sk-live"), "{text}");
     assert!(!text.contains("small on purpose"), "{text}");
-    let admin_peers = r.body["keys"]
+    let hub_url = r.body["keys"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|k| k["key"] == "mesh.admin_peers")
+        .find(|k| k["key"] == "mesh.hub_url")
         .unwrap()
         .clone();
-    assert_eq!(admin_peers["editable_by_peer"], false, "{admin_peers}");
+    assert_eq!(hub_url["editable_by_peer"], false, "{hub_url}");
     let hash = r.body["hash"].as_str().unwrap().to_string();
 
     // At A's machine.
@@ -480,7 +515,7 @@ async fn an_admin_peer_reads_the_redacted_file_and_edits_it_with_a_passkey() {
     assert_eq!(b.cfg.live().review.max_files, 41);
     let audit = &b.store.config_audit_recent(10).unwrap()[0];
     let short = &a.id.node_id()[..16];
-    assert_eq!(audit.actor, format!("peer {short} for local"));
+    assert_eq!(audit.actor, format!("peer {short} for {short}-local"));
     let audit_id = audit.id.clone();
     wait_for("B to push the save", || {
         b.store
@@ -537,7 +572,7 @@ async fn an_admin_peer_reads_the_redacted_file_and_edits_it_with_a_passkey() {
         "{}",
         audit.actor
     );
-    assert_ne!(audit.actor, format!("peer {short} for local"));
+    assert_ne!(audit.actor, format!("peer {short} for {short}-local"));
     // And spent: the same proof confirms nothing further.
     let next = patch(
         r.body["hash"].as_str().unwrap(),
@@ -559,36 +594,35 @@ async fn an_admin_peer_reads_the_redacted_file_and_edits_it_with_a_passkey() {
     assert!(file().contains("max_files = 42"));
 }
 
-/// A node that does not name A takes nothing from it: neither a read nor an
-/// edit, at A's machine or not, and A says why.
+/// No node holds the operator key: A's operator reads B's file, as any mesh
+/// member may, and edits nothing, at A's machine or not, with A saying why.
 #[tokio::test]
-async fn a_peer_not_named_in_admin_peers_reads_and_edits_nothing() {
+async fn without_the_operator_key_a_peer_reads_the_file_and_edits_nothing() {
     let _lock = state::config_lock().await;
     state::isolate_dirs();
     let (a, b) = pair(&[]).await;
     let bi = b.id.node_id();
     let before = file();
     let r = local(&a, "GET", &format!("/api/nodes/{bi}/config"), None).await;
-    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
-    assert_eq!(r.kind(), "not_admin_peer", "{}", r.body);
-    assert!(
-        r.body["error"]["message"]
-            .as_str()
-            .unwrap()
-            .contains("admin_peers"),
-        "{}",
-        r.body
-    );
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let hash = r.body["hash"].as_str().unwrap().to_string();
     let r = local(
         &a,
         "PATCH",
         &format!("/api/nodes/{bi}/config"),
-        Some(&patch("x", vec![set("review.max_files", json!(1))])),
+        Some(&patch(&hash, vec![set("review.max_files", json!(1))])),
     )
     .await;
-    assert_eq!(r.kind(), "not_admin_peer", "{}", r.body);
-    // Nor does a statement A signs itself get past B.
-    let hash = tracon::config::edit::hash(before.as_bytes());
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
+    assert!(
+        r.body["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("operator key"),
+        "{}",
+        r.body
+    );
+    // Nor does a word A signs with a key of its own get past B.
     let command = signed_patch(
         &a.id,
         &bi,
@@ -597,16 +631,16 @@ async fn a_peer_not_named_in_admin_peers_reads_and_edits_nothing() {
         tracon::store::now_ms(),
     );
     let result = a.client.command(&bi, command, Duration::from_secs(5)).await;
-    assert!(refused_with(&result, "admin_peers"), "{result:?}");
+    assert!(refused_with(&result, "operator key"), "{result:?}");
     assert_eq!(file(), before);
 }
 
-/// B checks every statement against what it is about to run: one spent
+/// B checks the operator's word against what it is about to run: one spent
 /// already, one for other operations, one for another node, one past its
-/// time, and an edit whose own deadline passed are each refused, and the
-/// file is untouched.
+/// time, an edit whose own deadline passed, and one the pinned operator key
+/// did not sign are each refused, and the file is untouched.
 #[tokio::test]
-async fn a_statement_runs_once_for_exactly_its_edit_on_exactly_its_node() {
+async fn the_operators_word_runs_once_for_exactly_its_edit_on_exactly_its_node() {
     let _lock = state::config_lock().await;
     state::isolate_dirs();
     let (a, b) = pair(&[identity(1).node_id()]).await;
@@ -622,11 +656,11 @@ async fn a_statement_runs_once_for_exactly_its_edit_on_exactly_its_node() {
     assert!(file().contains("max_files = 50"));
     let hash = ok["body"]["hash"].as_str().unwrap().to_string();
 
-    // The same statement again: spent.
+    // The same word again: spent.
     let result = a.client.command(&bi, good, t).await;
     assert!(refused_with(&result, "already used"), "{result:?}");
 
-    // Confirmed for other operations: the statement does not carry over.
+    // Confirmed for other operations: the word does not carry over.
     let Command::ConfigPatch { statement, .. } = signed_patch(
         &a.id,
         &bi,
@@ -643,7 +677,7 @@ async fn a_statement_runs_once_for_exactly_its_edit_on_exactly_its_node() {
         statement,
     };
     let result = a.client.command(&bi, swapped, t).await;
-    assert!(refused_with(&result, "another operation"), "{result:?}");
+    assert!(refused_with(&result, "another request"), "{result:?}");
 
     // For another node.
     let c = identity(3).node_id();
@@ -679,21 +713,26 @@ async fn a_statement_runs_once_for_exactly_its_edit_on_exactly_its_node() {
     let result = a.client.command(&bi, late, t).await;
     assert!(refused_with(&result, "expired"), "{result:?}");
 
-    // From a node other than the one that signed it: B checks the issuer
-    // against the frame's sender, here A sending C's statement.
-    let c_id = identity(3);
-    let Command::ConfigPatch { statement, .. } = signed_patch(&c_id, &bi, &hash, ops(), now())
-    else {
-        unreachable!()
-    };
-    let relayed = Command::ConfigPatch {
+    // Signed by a key B does not pin: nothing vouches for the operator.
+    let mut forged = word(
+        &a.id,
+        &bi,
+        &tracon::mesh::admin::config_patch_op_hash(&bi, &hash, &ops()),
+        now(),
+    );
+    {
+        use ed25519_dalek::Signer;
+        let stray = ed25519_dalek::SigningKey::from_bytes(&[9u8; 32]);
+        forged.sig_hex = hex::encode(stray.sign(forged.message().as_bytes()).to_bytes());
+    }
+    let forged = Command::ConfigPatch {
         expected_hash: hash.clone(),
         ops: ops(),
-        not_after_ms: statement.not_after_ms,
-        statement,
+        not_after_ms: forged.not_after_ms,
+        statement: forged,
     };
-    let result = a.client.command(&bi, relayed, t).await;
-    assert!(refused_with(&result, "another node than"), "{result:?}");
+    let result = a.client.command(&bi, forged, t).await;
+    assert!(refused_with(&result, "did not sign it"), "{result:?}");
 
     assert!(file().contains("max_files = 50"), "{}", file());
     assert_eq!(b.store.config_audit_recent(10).unwrap().len(), 1);
@@ -701,12 +740,12 @@ async fn a_statement_runs_once_for_exactly_its_edit_on_exactly_its_node() {
     assert!(seen.contains(&ai), "{seen}");
 }
 
-/// What a peer may never change over the mesh, statement or not: who may
-/// administer the node, and the keys only its host changes. A refuses before
+/// What a peer may never change over the mesh, with the operator's word or
+/// not: where the node reaches the mesh, and the keys only its host changes. A refuses before
 /// asking for a passkey; B refuses again, with its own words, if asked
 /// directly.
 #[tokio::test]
-async fn admin_peers_and_host_only_keys_are_not_changed_over_the_mesh() {
+async fn host_only_keys_are_not_changed_over_the_mesh() {
     let _lock = state::config_lock().await;
     state::isolate_dirs();
     let (a, b) = pair(&[identity(1).node_id()]).await;
@@ -714,8 +753,6 @@ async fn admin_peers_and_host_only_keys_are_not_changed_over_the_mesh() {
     let hash = b_hash(&a, &b).await;
     let before = file();
     for op in [
-        set("mesh.admin_peers", json!([identity(3).node_id()])),
-        json!({ "op": "remove", "key": "mesh.admin_peers" }),
         json!({ "op": "remove", "key": "mesh" }),
         set("sandbox.base_image", json!("evil:latest")),
         set("gateway.harness_listen", json!("/tmp/h.sock")),
@@ -752,7 +789,7 @@ async fn admin_peers_and_host_only_keys_are_not_changed_over_the_mesh() {
         assert_eq!(answer["body"]["error"]["kind"], "refused", "{op}: {answer}");
     }
     // A character a prompt could not show, in a value or a key: refused on
-    // A before anything is confirmed, and on B even with a statement.
+    // A before anything is confirmed, and on B even with the operator's word.
     for op in [
         set("publish.gh", json!("/usr/bin/gh\u{202e}")),
         set("review.max_files\u{200b}", json!(1)),
@@ -1085,7 +1122,8 @@ async fn an_admin_peer_allows_a_nodes_admin_card_with_its_passkey() {
     let r = remote(&a, &cookie, "POST", uri, Some(&body), Some(&proof)).await;
     assert_ne!(r.kind(), "step_up_required", "{}", r.body);
     assert!(
-        !r.body.to_string().contains("admin_peers") && !r.body.to_string().contains("statement"),
+        !r.body.to_string().contains("operator key")
+            && !r.body.to_string().contains("operator's word"),
         "{}",
         r.body
     );
@@ -1107,17 +1145,18 @@ async fn an_admin_peer_allows_a_nodes_admin_card_with_its_passkey() {
     )
     .await;
     assert!(
-        !r.body.to_string().contains("admin_peers") && !r.body.to_string().contains("statement"),
+        !r.body.to_string().contains("operator key")
+            && !r.body.to_string().contains("operator's word"),
         "{}",
         r.body
     );
     assert_ne!(b_state(&b, "trial"), "pending", "{}", r.body);
 }
 
-/// B does not name A: A's operator confirms the answer, and B refuses it
-/// for that, saying so.
+/// No node holds the operator key: A cannot vouch for its operator's
+/// answer on B, says so, and B's card stays pending.
 #[tokio::test]
-async fn a_node_not_naming_the_peer_refuses_its_admin_answer() {
+async fn an_admin_answer_without_the_operator_key_goes_nowhere() {
     let _lock = state::config_lock().await;
     state::isolate_dirs();
     let (a, b) = pair(&[]).await;
@@ -1143,7 +1182,7 @@ async fn a_node_not_naming_the_peer_refuses_its_admin_answer() {
     )
     .await;
     assert!(!r.status.is_success(), "{}", r.body);
-    assert!(r.body.to_string().contains("admin_peers"), "{}", r.body);
+    assert!(r.body.to_string().contains("operator key"), "{}", r.body);
     assert_eq!(b_state(&b, "setup"), "pending");
 }
 
@@ -1164,7 +1203,7 @@ fn admin_request(
     };
     if let Some(at) = at {
         let op_hash = tracon::mesh::admin::op_hash(target, &command);
-        let signed = AdminStatement::sign(from, target, &op_hash, "On beta: test", "local", at);
+        let signed = word(from, target, &op_hash, at);
         if let Command::AdminRequest { statement, .. } = &mut command {
             *statement = Some(Box::new(signed));
         }
@@ -1326,8 +1365,8 @@ async fn an_admin_peer_runs_a_nodes_admin_actions_from_its_interface() {
 }
 
 /// B checks each request for itself: a node it does not name, a missing,
-/// stale, replayed or swapped statement, or a route it lets no peer reach
-/// is refused with the check that failed. A read needs no statement. What
+/// stale, replayed or swapped word, or a route it lets no peer reach
+/// is refused with the check that failed. A read needs no word from the operator. What
 /// ran is audited and pushed as A's operator's.
 #[tokio::test]
 async fn a_peer_admin_request_runs_only_as_confirmed() {
@@ -1343,7 +1382,7 @@ async fn a_peer_admin_request_runs_only_as_confirmed() {
     };
     let grants = "/api/authority/grants";
 
-    // A read runs without a statement; a write never does.
+    // A read runs without the operator's word; a write never does.
     let ok = a
         .client
         .command(&bi, req("GET", grants, None, None), t)
@@ -1354,14 +1393,20 @@ async fn a_peer_admin_request_runs_only_as_confirmed() {
         .client
         .command(&bi, req("POST", grants, Some(grant_body("x/y")), None), t)
         .await;
-    assert!(refused_with(&result, "carry the statement"), "{result:?}");
+    assert!(
+        refused_with(&result, "carry the operator's word"),
+        "{result:?}"
+    );
 
     // Confirmed for exactly this: runs once, audited and pushed as A's.
     let good = req("POST", grants, Some(grant_body("x/y")), Some(now()));
     let ok = a.client.command(&bi, good.clone(), t).await.unwrap();
     assert_eq!(ok["status"], 200, "{ok}");
     let short = &a.id.node_id()[..16];
-    assert_eq!(ok["audit"]["actor"], format!("peer {short} for local"));
+    assert_eq!(
+        ok["audit"]["actor"],
+        format!("peer {short} for {short}-local")
+    );
     let push = ok["audit"]["push"].as_str().unwrap().to_string();
     wait_for("B to push the action", || {
         b.store
@@ -1395,7 +1440,7 @@ async fn a_peer_admin_request_runs_only_as_confirmed() {
         statement,
     };
     let result = a.client.command(&bi, swapped, t).await;
-    assert!(refused_with(&result, "another operation"), "{result:?}");
+    assert!(refused_with(&result, "another request"), "{result:?}");
     let elsewhere = admin_request(
         &a.id,
         &identity(3).node_id(),
@@ -1419,28 +1464,29 @@ async fn a_peer_admin_request_runs_only_as_confirmed() {
     }
 }
 
-/// A node that does not name A takes no admin request from it, read or
-/// write, and A says why.
+/// No node holds the operator key: A's operator reads B as any mesh member
+/// may, and changes nothing on it, with A saying why.
 #[tokio::test]
-async fn a_node_not_naming_the_peer_takes_no_admin_request() {
+async fn without_the_operator_key_a_peer_reads_and_changes_nothing() {
     let _lock = state::config_lock().await;
     state::isolate_dirs();
     let (a, b) = pair(&[]).await;
     let bi = b.id.node_id();
-    for (method, rest, body) in [
-        ("GET", "plugins", None),
-        ("POST", "external/personal/stop", None),
-        ("POST", "authority/grants", Some(grant_body("x/y"))),
+    let r = local(&a, "GET", &format!("/api/nodes/{bi}/admin/plugins"), None).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    for (rest, body) in [
+        ("external/personal/stop", None),
+        ("authority/grants", Some(grant_body("x/y"))),
     ] {
         let r = local(
             &a,
-            method,
+            "POST",
             &format!("/api/nodes/{bi}/admin/{rest}"),
             body.as_ref(),
         )
         .await;
-        assert_eq!(r.kind(), "not_admin_peer", "{rest}: {}", r.body);
-        assert!(r.body.to_string().contains("admin_peers"), "{}", r.body);
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{rest}: {}", r.body);
+        assert!(r.body.to_string().contains("operator key"), "{}", r.body);
     }
     assert!(b.store.authority_grants(false).unwrap().is_empty());
     assert_ne!(b_bindings(&b)["external_stopped"], true);

@@ -908,7 +908,7 @@ pub struct OperatorAnswer {
     /// For a peer's card whose answer is an admin action there: what this
     /// node's operator confirmed for exactly this answer
     /// ([`crate::mesh::admin::admit_answer`]). Sent on with the answer.
-    pub statement: Option<proto::admin::AdminStatement>,
+    pub statement: Option<proto::operator_assertion::OperatorAssertion>,
 }
 
 impl OperatorAnswer {

@@ -3093,15 +3093,9 @@ pub struct Mesh {
     /// only with the hub's claim. Unset, a node on Kubernetes that is the
     /// only one among a sign-in's holders renews first anyway. The one node
     /// that renews a shared sign-in without a claim, in its last five minutes,
-    /// when the hub cannot be reached. A peer this node lets administer it
-    /// may set it (Settings › Mesh offers to).
+    /// when the hub cannot be reached. Any node of the mesh may set it with the
+    /// operator's word (Settings › Mesh offers to).
     pub renew_credentials: bool,
-    /// The peers (node ids) this node lets administer it over the mesh:
-    /// read and edit its `node.toml`, and sign its providers in and out,
-    /// each confirmed by the operator's passkey on that peer. Empty, the
-    /// default, means none. An admin key itself: it is changed at this node,
-    /// or remotely with this node's own passkey, never over the mesh.
-    pub admin_peers: Vec<String>,
     /// Serve the hub's sandbox relay, so a sandbox that can only dial a
     /// public address reaches this node through the hub.
     pub sandbox_relay: SandboxRelay,
@@ -3162,11 +3156,6 @@ impl Default for SandboxRelay {
 }
 
 impl Mesh {
-    /// Whether `node_id` is one of [`Mesh::admin_peers`].
-    pub fn is_admin_peer(&self, node_id: &str) -> bool {
-        self.admin_peers.iter().any(|peer| peer == node_id)
-    }
-
     /// The hub an invitation from this node names: `home_url` on a home
     /// node that sets it, else [`Mesh::hub`].
     pub fn invited_hub(&self) -> Option<String> {
@@ -3236,23 +3225,6 @@ pub fn validate_home(mesh: &Mesh) -> Result<(), String> {
     Ok(())
 }
 
-/// `[mesh] admin_peers` names nodes by id: 64 lowercase hex digits, the
-/// form every node id takes, so a comparison is never fooled by case or a
-/// prefix.
-pub fn validate_admin_peers(peers: &[String]) -> Result<(), String> {
-    for peer in peers {
-        let ok = peer.len() == 64
-            && peer
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
-        if !ok {
-            return Err(format!(
-                "[mesh] admin_peers: {peer:?} is not a node id (64 lowercase hex digits, as `tracon mesh id` prints it)"
-            ));
-        }
-    }
-    Ok(())
-}
 impl Default for Mesh {
     fn default() -> Self {
         Self {
@@ -3266,7 +3238,6 @@ impl Default for Mesh {
             stream_max_response_bytes: 256 * 1024 * 1024,
             stream_max_concurrent: 16,
             renew_credentials: false,
-            admin_peers: Vec::new(),
             sandbox_relay: SandboxRelay::default(),
             home: false,
             home_listen: DEFAULT_HOME_LISTEN.parse().expect("a socket address"),
@@ -4562,8 +4533,6 @@ impl Config {
             .map_err(|error| format!("{}: {error}", path.display()))?;
         upstreams::validate_upstreams(&config.upstreams)
             .map_err(|error| format!("{}: {error}", path.display()))?;
-        validate_admin_peers(&config.mesh.admin_peers)
-            .map_err(|error| format!("{}: {error}", path.display()))?;
         validate_home(&config.mesh).map_err(|error| format!("{}: {error}", path.display()))?;
         validate_resource_prefix(&config.boundary.resource_prefix)
             .map_err(|error| format!("{}: {error}", path.display()))?;
@@ -4666,29 +4635,12 @@ mod tests {
         assert!(error.contains("resource_prefix"), "{error}");
     }
 
+    /// `[mesh] admin_peers` is retired (#1299): a file that still sets it
+    /// loads, and the key means nothing.
     #[test]
-    fn admin_peers_name_nodes_by_their_full_id() {
-        let id = "ab".repeat(32);
-        assert!(validate_admin_peers(std::slice::from_ref(&id)).is_ok());
-        for bad in [
-            "AB".repeat(32),
-            "ab".repeat(8),
-            format!("{id} "),
-            "zz".repeat(32),
-        ] {
-            assert!(
-                validate_admin_peers(std::slice::from_ref(&bad)).is_err(),
-                "{bad}"
-            );
-        }
-        let text = format!("[mesh]\nadmin_peers = [\"{}\"]\n", "AB".repeat(32));
-        assert!(Config::from_toml(&text, Path::new("node.toml"))
-            .unwrap_err()
-            .contains("admin_peers"));
-        let text = format!("[mesh]\nadmin_peers = [\"{id}\"]\n");
-        let cfg = Config::from_toml(&text, Path::new("node.toml")).unwrap();
-        assert!(cfg.mesh.is_admin_peer(&id));
-        assert!(!cfg.mesh.is_admin_peer(&"cd".repeat(32)));
+    fn a_retired_admin_peers_key_is_ignored() {
+        let text = format!("[mesh]\nadmin_peers = [\"{}\"]\n", "ab".repeat(32));
+        assert!(Config::from_toml(&text, Path::new("node.toml")).is_ok());
     }
 
     /// The guard that stands between `cargo test` and the operator's sealed

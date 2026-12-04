@@ -317,14 +317,13 @@ pub fn router(state: AppState) -> Router {
             post(api::disconnect_provider),
         )
         .route("/api/nodes", get(api::list_nodes))
-        // A node's node.toml, this one's or an admin peer's over the mesh: a
-        // peer answers only if its `[mesh] admin_peers` names this node, and
-        // an edit is confirmed here and signed for it (`peer_admin`).
+        // A node's node.toml, this one's or a peer's over the mesh: an edit
+        // carries the operator's word for it (`peer_admin`).
         .route(
             "/api/nodes/{id}/config",
             get(config_api::get_node_config).patch(config_api::patch_node_config),
         )
-        // One of an admin peer's own admin routes, run there for an operator
+        // One of a peer's own admin routes, run there for an operator
         // administering it from here (`peer_admin::relay`, `peer_routes`).
         .route(
             "/api/nodes/{id}/admin/{*rest}",

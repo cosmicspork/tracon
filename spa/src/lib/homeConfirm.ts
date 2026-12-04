@@ -10,6 +10,9 @@
 export interface HomeConfirmAsk {
   target: string
   op_hash: string
+  /** The node whose window asked, where that is not `target`: an action on
+      a peer, asked from another node's Settings. */
+  via?: string
   action?: string
   summary?: string
 }
@@ -27,6 +30,11 @@ export function homeConfirmFromHash(hash: string): HomeConfirmAsk | null {
   const op = (q.get('op') ?? '').toLowerCase()
   if (!HEX64.test(target) || !HEX64.test(op)) return null
   const ask: HomeConfirmAsk = { target, op_hash: op }
+  const via = (q.get('via') ?? '').toLowerCase()
+  if (via) {
+    if (!HEX64.test(via)) return null
+    if (via !== target) ask.via = via
+  }
   const action = q.get('action')
   const summary = q.get('summary')
   if (action) ask.action = action.slice(0, 200)
@@ -77,7 +85,8 @@ export function stashedHomeConfirm(): HomeConfirmAsk | null {
     const raw = sessionStorage.getItem(STASH)
     if (!raw) return null
     const a = JSON.parse(raw) as HomeConfirmAsk
-    return HEX64.test(a.target) && HEX64.test(a.op_hash) ? a : null
+    const viaOk = a.via === undefined || HEX64.test(a.via)
+    return HEX64.test(a.target) && HEX64.test(a.op_hash) && viaOk ? a : null
   } catch {
     return null
   }

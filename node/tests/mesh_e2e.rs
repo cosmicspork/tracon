@@ -113,7 +113,22 @@ async fn node_built(
     cfg.mesh.command_timeout_secs = build.command_timeout_secs.unwrap_or(10);
     cfg.session.permission_timeout_secs = 30;
     cfg.node_name = name.to_string();
-    cfg.mesh.admin_peers = admins.to_vec();
+    // What `[mesh] admin_peers` once said, these tests now say with the
+    // operator key (#1299): naming any admin, the mesh pins it and this
+    // process (every node of the test) holds it, so the operator's word for
+    // a peer is signed here; naming none, no key is written, and nothing
+    // vouches for the operator.
+    if !admins.is_empty() && !tracon::policy::bundle::holds_key() {
+        let (signing, _) = tracon::policy::bundle::generate_key();
+        tracon::policy::bundle::write_key(&signing).unwrap();
+    }
+    // A mesh that pins the operator key takes frames only from the nodes
+    // its signed node list names: name every node these tests run.
+    if !admins.is_empty() {
+        for seed in 1..=4 {
+            tracon::node_list::add(&cfg, &store, &id.node_id(), &identity(seed).node_id()).unwrap();
+        }
+    }
     let cfg = Arc::new(cfg);
     // One broker for tools, providers, and the mesh client, as `serve` wires
     // it — a lifted or handed-off credential is visible everywhere.
@@ -219,7 +234,7 @@ async fn pair_with(b_only: &[&str], silent: Option<&Identity>) -> (Node, Node) {
     pair_opts(b_only, silent, &[identity(1).node_id()]).await
 }
 
-/// As `pair_with`, with the peers B's `[mesh] admin_peers` names.
+/// As `pair_with`; naming any `b_admins`, the mesh pins the operator key and every node holds it.
 async fn pair_opts(
     b_only: &[&str],
     silent: Option<&Identity>,
@@ -262,7 +277,7 @@ async fn pair_built(
         "alpha",
         &hub,
         &[(MESH_CHANNEL, mesh), ("personal", personal)],
-        &[identity(1).node_id()],
+        b_admins,
         a_build,
     )
     .await;
@@ -312,17 +327,21 @@ fn permission(id: &str, node: &str, session_id: &str) -> tracon::store::Permissi
     }
 }
 
-/// `command` with the statement A's operator confirmed for it on `target`,
-/// as A signs one for a peer that lets it administer it.
-fn confirmed(from: &Identity, target: &str, command: Command) -> Command {
-    let statement = proto::admin::AdminStatement::sign(
-        from,
-        target,
-        &tracon::mesh::admin::op_hash(target, &command),
-        "On beta: test",
-        "local",
-        tracon::store::now_ms(),
-    );
+/// `command` with the operator's word for it on `target`, as a node that
+/// holds the operator key signs it (`peer_admin::confirm`).
+fn confirmed(_from: &Identity, target: &str, command: Command) -> Command {
+    let issued_ms = tracon::store::now_ms();
+    let mut statement = proto::operator_assertion::OperatorAssertion {
+        purpose: proto::operator_assertion::Purpose::Admin,
+        target: target.into(),
+        nonce: format!("{:032x}", rand::random::<u128>()),
+        issued_ms,
+        not_after_ms: issued_ms + proto::operator_assertion::MAX_TTL_MS,
+        op_hash: Some(tracon::mesh::admin::op_hash(target, &command)),
+        home_session: "test-local".into(),
+        sig_hex: String::new(),
+    };
+    statement.sig_hex = tracon::policy::bundle::sign_as_operator(&statement.message()).unwrap();
     match command {
         Command::ProviderConnect {
             name,
@@ -1653,15 +1672,16 @@ async fn a_reviewer_on_a_peers_review_is_started_by_the_node_that_holds_it() {
         (id, review)
     };
 
-    // B names no admin peer: A's start is refused there, in B's words.
+    // No node holds the operator key: nothing vouches for the operator on
+    // B, and A says so.
     let (a, b) = pair_opts(&[], None, &[]).await;
     let (id, review) = open_review(&b.id.node_id());
     a.store.insert_review(&review).unwrap();
     b.store.insert_review(&review).unwrap();
     let start = format!("/api/reviews/{id}/review-session");
     let (st, v) = call_local(&a.app, "POST", &start, None).await;
-    assert_eq!(st, StatusCode::CONFLICT, "{v}");
-    assert!(message(&v).contains("admin_peers"), "{v}");
+    assert_eq!(st, StatusCode::FORBIDDEN, "{v}");
+    assert!(message(&v).contains("operator key"), "{v}");
     drop((a, b));
 
     state::isolate();
@@ -2611,7 +2631,9 @@ async fn a_command_to_an_older_build_says_so() {
 #[tokio::test]
 async fn a_key_handoff_is_taken_from_a_member_and_never_changes_local_bindings() {
     state::isolate();
-    let (a, b) = pair_with(&["private"], None).await;
+    // A mesh that pins no operator key: there, a handoff carries the
+    // shared bindings (with one, they are operator-signed records).
+    let (a, b) = pair_opts(&["private"], None, &[]).await;
     let (ai, bi) = (a.id.node_id(), b.id.node_id());
     // B stops external harnesses on `personal`, which only B decides.
     let row = b.store.channel_get("personal").unwrap().unwrap();
@@ -2693,11 +2715,10 @@ async fn a_key_handoff_is_taken_from_a_member_and_never_changes_local_bindings()
 }
 
 /// A peer's provider sign-in replaces what this node signs in with, so it is
-/// an admin command: B takes it only from a node its `[mesh] admin_peers`
-/// names, and only with the statement A's operator confirmed for exactly that
-/// command on B, once. Channel membership alone is not enough.
+/// an admin command: B takes it only with the operator's word for exactly
+/// that command on B, once. Channel membership alone is not enough.
 #[tokio::test]
-async fn a_peers_provider_sign_in_needs_an_admin_peer_and_a_confirmation() {
+async fn a_peers_provider_sign_in_needs_the_operators_word() {
     state::isolate();
     let t = Duration::from_secs(5);
     let connect = || Command::ProviderConnect {
@@ -2708,8 +2729,8 @@ async fn a_peers_provider_sign_in_needs_an_admin_peer_and_a_confirmation() {
         statement: None,
     };
 
-    // B names no admin peer: A, a co-member of `personal`, is refused
-    // whether or not its operator confirmed it.
+    // No node holds the operator key: A, a co-member of `personal`, cannot
+    // vouch for the operator, and B refuses what it is sent.
     let (a, b) = pair_opts(&[], None, &[]).await;
     let bi = b.id.node_id();
     let (st, v) = call_local(
@@ -2719,50 +2740,36 @@ async fn a_peers_provider_sign_in_needs_an_admin_peer_and_a_confirmation() {
         Some(json!({ "channels": ["personal"] })),
     )
     .await;
-    assert_eq!(st, StatusCode::CONFLICT, "{v}");
+    assert_eq!(st, StatusCode::FORBIDDEN, "{v}");
     assert!(
         v["error"]["message"]
             .as_str()
             .unwrap()
-            .contains("admin_peers"),
+            .contains("operator key"),
         "{v}"
     );
     for command in [
         connect(),
-        confirmed(&a.id, &bi, connect()),
-        confirmed(
-            &a.id,
-            &bi,
-            Command::ProviderDisconnect {
-                name: "anthropic".into(),
-                statement: None,
-            },
-        ),
-        confirmed(
-            &a.id,
-            &bi,
-            Command::ProviderCode {
-                name: "anthropic".into(),
-                code: "c".into(),
-                statement: None,
-            },
-        ),
+        Command::ProviderDisconnect {
+            name: "anthropic".into(),
+            statement: None,
+        },
     ] {
         let result = a.client.command(&bi, command.clone(), t).await;
         assert!(
-            refused_with(&result, "admin_peers"),
+            refused_with(&result, "operator's word"),
             "{command:?}: {result:?}"
         );
     }
     drop((a, b));
 
-    // B names A. Unconfirmed, or confirmed for something else, or replayed:
-    // refused. Confirmed for exactly this: it runs.
+    // A holds the operator key. Unconfirmed, or confirmed for something
+    // else, or replayed: refused. Confirmed for exactly this: it runs.
     state::isolate();
     let (a, b) = pair().await;
     let bi = b.id.node_id();
     let result = a.client.command(&bi, connect(), t).await;
-    assert!(refused_with(&result, "carry the statement"), "{result:?}");
+    assert!(refused_with(&result, "operator's word"), "{result:?}");
     let for_openai = confirmed(
         &a.id,
         &bi,
@@ -2785,7 +2792,7 @@ async fn a_peers_provider_sign_in_needs_an_admin_peer_and_a_confirmation() {
         statement,
     };
     let result = a.client.command(&bi, swapped, t).await;
-    assert!(refused_with(&result, "another operation"), "{result:?}");
+    assert!(refused_with(&result, "another request"), "{result:?}");
     let ok = confirmed(&a.id, &bi, connect());
     let started = a.client.command(&bi, ok.clone(), t).await;
     assert!(
@@ -2836,7 +2843,7 @@ async fn a_peers_provider_sign_in_needs_an_admin_peer_and_a_confirmation() {
     // A code for any other sign-in (none was confirmed for openai) still
     // needs a statement of its own, and off the machine, a passkey.
     let result = a.client.command(&bi, code("openai-codex"), t).await;
-    assert!(refused_with(&result, "carry the statement"), "{result:?}");
+    assert!(refused_with(&result, "operator's word"), "{result:?}");
     let (st, v) = call(
         &a.app,
         "POST",

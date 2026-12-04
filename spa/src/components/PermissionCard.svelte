@@ -180,7 +180,7 @@
         <span
           class="why"
           data-testid="admin-on-peer"
-          title={`Allowing it asks for your passkey. ${nodeLabel(store.nodes, permission.node_id)} takes it only if its [mesh] admin_peers lists this node.`}
+          title={`Allowing it asks for your passkey. ${nodeLabel(store.nodes, permission.node_id)} takes it only with the operator's word, signed by the operator key here or at the mesh's home.`}
           >admin action on {nodeLabel(store.nodes, permission.node_id)}</span
         >
       {/if}

@@ -9,6 +9,11 @@ describe('confirming at home', () => {
   test('home reads only a well formed ask from its address', () => {
     const ask = homeConfirmFromHash(`#home-confirm=1&target=${T}&op=${OP}&action=POST+%2Fapi%2Fx&summary=Do+it`)
     expect(ask).toEqual({ target: T, op_hash: OP, action: 'POST /api/x', summary: 'Do it' })
+    // Asked from another node's window: home hands the proof back there.
+    const V = 'd'.repeat(64)
+    expect(homeConfirmFromHash(`#home-confirm=1&target=${T}&op=${OP}&via=${V}`)).toEqual({ target: T, op_hash: OP, via: V })
+    expect(homeConfirmFromHash(`#home-confirm=1&target=${T}&op=${OP}&via=${T}`)).toEqual({ target: T, op_hash: OP })
+    expect(homeConfirmFromHash(`#home-confirm=1&target=${T}&op=${OP}&via=nope`)).toBeNull()
     for (const hash of ['', `#target=${T}&op=${OP}`, `#home-confirm=1&target=short&op=${OP}`, `#home-confirm=1&target=${T}`]) {
       expect(homeConfirmFromHash(hash)).toBeNull()
     }

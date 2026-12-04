@@ -150,31 +150,32 @@ node that asked it, which runs it only for a co-member of the question's channel
 releases the session waiting on it. All three are additive and the contract version is
 unmoved: an older node cannot read a `questions` payload and drops it, ignores the
 snapshot field, and answers the command that it runs an older build.
-A peer administers another node only through `[mesh] admin_peers` on the owner and
-an admin statement (below). `provider_connect`, `provider_code` and
-`provider_disconnect` gain an optional `statement`; an owner on this build refuses one
-without it from a peer, and an older owner ignores the field. `config_read` (no fields)
-reads the owner's `node.toml` as its own `GET /api/config` shows it, for an admin peer
-only. `config_patch { expected_hash, ops, statement, not_after_ms }` edits it, `ops`
-in `PATCH /api/config`'s shape; the owner runs it only for an admin peer, with a
-statement for exactly this command on itself, and never past `not_after_ms`. Both ops
-are additive and the contract version is unmoved: a node that predates them answers
-that it runs an older build.
+A peer administers another node only with the operator's word for each change: an
+operator assertion (below) signed by the operator key the owner pins. `provider_connect`,
+`provider_code` and `provider_disconnect` gain an optional `statement`; an owner on this
+build refuses one without it from a peer, and an older owner ignores the field.
+`config_read` (no fields) reads the owner's `node.toml` as its own `GET /api/config`
+shows it, for any member of the mesh the owner's signed node list names.
+`config_patch { expected_hash, ops, statement, not_after_ms }` edits it, `ops` in
+`PATCH /api/config`'s shape; the owner runs it only with a statement for exactly this
+command on itself, and never past `not_after_ms`. Both ops are additive and the
+contract version is unmoved: a node that predates them answers that it runs an older
+build.
 A `start_reviewer` command `{ review_id, revision_id?, statement? }` starts a fresh
 reviewer on a review the owner holds, as its own operator would. It spends the owner's
-models, so it is an admin command like `config_patch`: run only for an admin peer, with
-a statement for exactly this command on itself. The owner refuses it when `revision_id`
+models, so it is an admin command like `config_patch`: run only with a statement for
+exactly this command on itself. The owner refuses it when `revision_id`
 is no longer the review's latest revision, and returns any refusal of the start itself
 verbatim. The op is additive and the contract version is unmoved: a node that predates
 it answers that it runs an older build.
 An `admin_request` command `{ method, path, body?, statement? }` runs one of the
-owner's own admin routes for an admin peer, as its interface would: `path` is the
+owner's own admin routes for a mesh member, as its interface would: `path` is the
 route's path with no query, `body` its JSON body. The owner runs only the routes it
 lets a peer reach (plugin update, rollback and restart; authority grants; stopping
 and reopening a channel to external harnesses and its `notify` binding; offering a
 repository recipe and accepting one; restarting the node; and reads of the lists they
-act on), only for an admin peer, and every one but a read only with a statement for
-exactly this command on itself. It answers `{ status, body }`, the route's own
+act on), and every one but a read only with a statement for exactly this command on
+itself. It answers `{ status, body }`, the route's own
 answer. The op is additive and the contract version is unmoved: a node that predates
 it answers that it runs an older build.
 Version 4 lets a review row and a queued card name no session: a harness the operator
@@ -232,9 +233,9 @@ A peer mirrors a session-less card by the channel it was listed on and sends an
 `answer` for it to the card's node, which decides and runs it for a co-member of the
 channel. An `answer` that is an admin action on the card's node (allowing a repository
 setup proposal, a Dockerfile trial or a plugin install or update, or saving an egress
-host for the repository or a fetch pattern to the channel's allow list) also needs the sender named in that node's `[mesh]
-admin_peers` and an optional `statement` field the sender's operator confirmed for
-exactly this answer (below); without both it is refused. The field is additive and the
+host for the repository or a fetch pattern to the channel's allow list) also needs an
+optional `statement` field, the operator's word for exactly this answer (below);
+without it the answer is refused. The field is additive and the
 contract version is unmoved: an older owner ignores it and refuses such an answer as
 before. A
 `snapshot`'s `waiting` lists every card the sender's `queue` would, approvals and
@@ -245,31 +246,39 @@ so when the hub's member list no longer has it on that channel the receiver expi
 cards it mirrored from it there, session-less or not, and refuses a late answer to one
 rather than relaying it.
 
-## Admin statements (`admin.rs`)
+## Operator assertions (`operator_assertion.rs`, `admin.rs`)
 
 ```json
-{ "issuer": "<node id>", "target": "<node id>", "op_hash": "<hex sha256>",
-  "summary": "On beta: ...", "asserted_at_ms": 0, "not_after_ms": 0,
-  "session": "<hex12>" | "local", "nonce": "<hex16 bytes>", "sig": "<hex ed25519>" }
+{ "purpose": "sign_in" | "admin", "target": "<node id>", "nonce": "<32 hex>",
+  "issued_ms": 0, "not_after_ms": 0, "op_hash": "<hex sha256>",
+  "home_session": "<id>", "sig_hex": "<hex ed25519>" }
 ```
 
-What one node's operator confirmed (with that node's passkey, or at its machine) for
-an admin command on another node, signed by the confirming node's key.
+What the operator said, through a node that holds the operator key (the mesh's home,
+or any key holder at its machine or with its passkey), for one node: a sign-in there
+(`sign_in`, no `op_hash`) or one exact admin action (`admin`). Every admin command's
+`statement` field is one, purpose `admin`.
 
-- `op_hash = SHA256("tracon/v0/admin-op" ‖ len+target ‖ len+canonical(command))`,
-  where `command` is the command as it serializes (`op` included) without its
-  top-level `statement` and `not_after_ms`, and `canonical` is JSON with every
-  object's keys in byte order and no whitespace.
-- `sig = Ed25519(issuer, "tracon/v0/admin-statement" ‖ len+issuer ‖ len+target ‖
-  len+op_hash ‖ len+summary ‖ i64_be(asserted_at_ms) ‖ i64_be(not_after_ms) ‖
-  len+session ‖ len+nonce)`.
-- `not_after_ms - asserted_at_ms` is at most two minutes; `summary` at most 1024
-  characters.
+- `sig_hex = Ed25519(operator key, "tracon-operator-assertion/v1\n" purpose "\n"
+  target "\n" nonce "\n" issued_ms "\n" not_after_ms "\n" (op_hash | "-") "\n"
+  home_session "\n")`, the numbers in decimal.
+- For a mesh command, `op_hash = SHA256("tracon/v0/admin-op" ‖ len+target ‖
+  len+canonical(command))`, where `command` is the command as it serializes (`op`
+  included) without its top-level `statement` and `not_after_ms`, and `canonical` is
+  JSON with every object's keys in byte order and no whitespace.
+- `not_after_ms - issued_ms` is at most two minutes; `home_session` is 1 to 128
+  letters, digits, `-` or `_`.
 
-The receiver checks that the issuer is the frame's sender and is named in its `[mesh]
-admin_peers`, that the signature verifies, that `target` is itself and `op_hash` the
-command it is about to run, that the statement is fresh (30 seconds' leeway for clock
-skew), and spends `nonce` once.
+The receiver checks that the sender is a member of `@mesh` named by the signed node
+list, that it pins an operator key and the signature verifies under it, that `target`
+is itself, the purpose `admin` and `op_hash` the command it is about to run, that the
+assertion is fresh (30 seconds' leeway for clock skew), and spends `nonce` once. Any
+key holder may send it: the receiver trusts the key, not the sender.
+
+An older sender's `statement` (an admin statement signed by its own node key, checked
+against the owner's `[mesh] admin_peers`) does not parse as one, so the owner refuses
+the command as one it cannot read. The contract version is unmoved: only admin commands
+between nodes of different builds are affected, and updating both ends them.
 
 ## Hub requests (`auth.rs`)
 
@@ -354,5 +363,5 @@ listed by name and id, never a guess.
 | `auth.json` | descriptor bytes and signatures |
 | `keyring.json` | container bytes for genesis + one rotation, and a handoff |
 | `frame.json` | canonical bytes and ids for channel and direct headers |
-| `admin-statement.json` | op hash, signed bytes and signature of a fixed statement |
+| `admin-op.json` | op hash of a fixed admin command on a fixed target |
 | `names.json` | list lengths, hashes and generated names for fixed ids, two of them UUIDv7s from one millisecond |

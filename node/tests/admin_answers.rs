@@ -22,9 +22,9 @@ use axum::http::{Request, StatusCode};
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
-use proto::admin::AdminStatement;
 use proto::frame::{Command, MESH_CHANNEL};
 use proto::keys::Identity;
+use proto::operator_assertion::{OperatorAssertion, Purpose, MAX_TTL_MS};
 use tracon::{
     config::Config,
     http::{api::AppState, auth, passkey::STEP_UP_HEADER},
@@ -409,13 +409,18 @@ fn me() -> Identity {
 async fn mesh_rig(peer: &Identity, admins: &[String]) -> (Harness, AppState) {
     let mut cfg = Config::default();
     cfg.auth.public_origin = Some(ORIGIN.into());
-    cfg.mesh.admin_peers = admins.to_vec();
     let h = harness_as(
         cfg,
         Arc::new(tracon::runner::local::LocalBackend),
         &me().node_id(),
     )
     .await;
+    // What `[mesh] admin_peers` once said is now the operator key (#1299):
+    // naming any admin, this node pins it and the test holds it.
+    if !admins.is_empty() && !tracon::policy::bundle::holds_key() {
+        let (signing, _) = tracon::policy::bundle::generate_key();
+        tracon::policy::bundle::write_key(&signing).unwrap();
+    }
     let state = h.state.clone();
     for node in [peer.node_id(), me().node_id()] {
         h.store
@@ -439,20 +444,29 @@ fn answer(id: &str, option: &str, arguments: Option<Value>) -> Command {
     }
 }
 
-/// What `from`'s operator confirmed for exactly `command` on `target`, at
-/// `at`, as `from` sends it.
-fn confirmed_for(from: &Identity, target: &str, command: &Command, at: i64) -> AdminStatement {
-    AdminStatement::sign(
-        from,
-        target,
-        &tracon::mesh::admin::op_hash(target, command),
-        "On n1: allow it",
-        "local",
-        at,
-    )
+/// The operator's word for exactly `command` on `target`, issued at `at`,
+/// as `from` carries it: signed by the operator key where this test holds
+/// it, and by a key no node pins where it does not.
+fn confirmed_for(from: &Identity, target: &str, command: &Command, at: i64) -> OperatorAssertion {
+    let mut a = OperatorAssertion {
+        purpose: Purpose::Admin,
+        target: target.into(),
+        nonce: format!("{:032x}", rand::random::<u128>()),
+        issued_ms: at,
+        not_after_ms: at + MAX_TTL_MS,
+        op_hash: Some(tracon::mesh::admin::op_hash(target, command)),
+        home_session: format!("{}-local", &from.node_id()[..16]),
+        sig_hex: String::new(),
+    };
+    a.sig_hex = tracon::policy::bundle::sign_as_operator(&a.message()).unwrap_or_else(|_| {
+        use ed25519_dalek::Signer;
+        let stray = ed25519_dalek::SigningKey::from_bytes(&[9u8; 32]);
+        hex::encode(stray.sign(a.message().as_bytes()).to_bytes())
+    });
+    a
 }
 
-fn with(command: &Command, statement: AdminStatement) -> Command {
+fn with(command: &Command, statement: OperatorAssertion) -> Command {
     let mut command = command.clone();
     if let Command::Answer { statement: s, .. } = &mut command {
         *s = Some(Box::new(statement));
@@ -464,11 +478,10 @@ async fn execute(state: &AppState, sender: &Identity, command: Command) -> Resul
     state.execute(&sender.node_id(), command).await
 }
 
-/// An admin peer's answer to an admin card, with a statement its operator
-/// confirmed for exactly that answer here, is decided, once: the same
-/// statement again is refused.
+/// A peer's answer to an admin card, with the operator's word for exactly
+/// that answer here, is decided, once: the same word again is refused.
 #[tokio::test]
-async fn an_admin_peer_answers_an_admin_card_with_a_statement_for_exactly_that_answer() {
+async fn a_peer_answers_an_admin_card_with_the_operators_word_for_exactly_that_answer() {
     let peer = Identity::from_seed(&[41u8; 32]);
     let (h, state) = mesh_rig(&peer, &[peer.node_id()]).await;
     for (id, option) in admin_options() {
@@ -482,7 +495,7 @@ async fn an_admin_peer_answers_an_admin_card_with_a_statement_for_exactly_that_a
         // is not refused as an admin answer.
         if let Err(e) = &result {
             assert!(
-                !e.contains("admin") && !e.contains("statement"),
+                !e.contains("admin") && !e.contains("operator's word"),
                 "{id}: {e}"
             );
         }
@@ -493,10 +506,10 @@ async fn an_admin_peer_answers_an_admin_card_with_a_statement_for_exactly_that_a
     assert_ne!(state_of(&h, "trial"), "pending");
 }
 
-/// Without `[mesh] admin_peers` naming the sender, a statement changes
-/// nothing, and the refusal says which check failed.
+/// Where this node pins no operator key, nothing vouches for the operator:
+/// a word signed by any other key changes nothing, and the refusal says why.
 #[tokio::test]
-async fn an_admin_answer_from_a_peer_not_in_admin_peers_is_refused() {
+async fn an_admin_answer_without_the_pinned_operator_key_is_refused() {
     let peer = Identity::from_seed(&[42u8; 32]);
     let (h, state) = mesh_rig(&peer, &[]).await;
     for (id, option) in admin_options() {
@@ -506,19 +519,18 @@ async fn an_admin_answer_from_a_peer_not_in_admin_peers_is_refused() {
             confirmed_for(&peer, &me().node_id(), &bare, now_ms()),
         );
         let refusal = execute(&state, &peer, signed).await.expect_err(id);
-        assert!(refusal.contains("admin_peers"), "{id}: {refusal}");
+        assert!(refusal.contains("operator key"), "{id}: {refusal}");
         assert_eq!(state_of(&h, id), "pending", "{id}");
     }
 }
 
-/// A statement that is missing, stale, for another card, option, edit or
-/// node, or from another issuer is refused, naming what failed, and the
-/// card stays pending.
+/// A word that is missing, stale, or for another card, option, edit or node
+/// is refused, naming what failed, and the card stays pending. Which member
+/// carries it does not matter.
 #[tokio::test]
-async fn an_admin_answer_needs_a_fresh_statement_for_exactly_it() {
+async fn an_admin_answer_needs_a_fresh_word_for_exactly_it() {
     let peer = Identity::from_seed(&[43u8; 32]);
-    let other = Identity::from_seed(&[44u8; 32]);
-    let (h, state) = mesh_rig(&peer, &[peer.node_id(), other.node_id()]).await;
+    let (h, state) = mesh_rig(&peer, &[peer.node_id()]).await;
     let now = now_ms();
     let propose = answer("propose", "allow_once", None);
     let trial = answer("trial", "allow_once", None);
@@ -530,7 +542,7 @@ async fn an_admin_answer_needs_a_fresh_statement_for_exactly_it() {
     let egress_once = answer("egress", "allow_once", None);
     let egress_repo = answer("egress", "allow_repo", None);
     let cases: Vec<(&str, Command)> = vec![
-        ("carry the statement", propose.clone()),
+        ("operator's word", propose.clone()),
         (
             "expired",
             with(
@@ -539,18 +551,18 @@ async fn an_admin_answer_needs_a_fresh_statement_for_exactly_it() {
             ),
         ),
         (
-            "another operation",
+            "another request",
             with(&propose, confirmed_for(&peer, &me().node_id(), &trial, now)),
         ),
         (
-            "another operation",
+            "another request",
             with(
                 &edited,
                 confirmed_for(&peer, &me().node_id(), &propose, now),
             ),
         ),
         (
-            "another operation",
+            "another request",
             with(
                 &egress_repo,
                 confirmed_for(&peer, &me().node_id(), &egress_once, now),
@@ -566,13 +578,6 @@ async fn an_admin_answer_needs_a_fresh_statement_for_exactly_it() {
                     &propose,
                     now,
                 ),
-            ),
-        ),
-        (
-            "another node than",
-            with(
-                &propose,
-                confirmed_for(&other, &me().node_id(), &propose, now),
             ),
         ),
     ];
@@ -615,7 +620,7 @@ async fn an_admin_answer_still_needs_the_cards_channel() {
         .node_channels_set(&peer.node_id(), &[MESH_CHANNEL.into(), "personal".into()])
         .unwrap();
     if let Err(e) = execute(&state, &peer, signed).await {
-        assert!(!e.contains("statement"), "{e}");
+        assert!(!e.contains("operator's word"), "{e}");
     }
     assert_ne!(state_of(&h, "propose"), "pending");
 }
@@ -629,7 +634,10 @@ async fn a_peers_ordinary_answer_needs_only_the_channel() {
     approval(&h, "plain", "jira_comment", &me().node_id(), json!({}));
     let result = execute(&state, &peer, answer("plain", "allow_once", None)).await;
     if let Err(e) = &result {
-        assert!(!e.contains("admin") && !e.contains("statement"), "{e}");
+        assert!(
+            !e.contains("admin") && !e.contains("operator's word"),
+            "{e}"
+        );
     }
     // Refusing an admin card is no admin action either.
     execute(&state, &peer, answer("propose", "reject_once", None))

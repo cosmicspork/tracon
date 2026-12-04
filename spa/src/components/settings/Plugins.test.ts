@@ -365,18 +365,29 @@ test.skipIf(!browser)("a peer's plugins are administered through the mesh, and i
   await page.close()
 })
 
-test.skipIf(!browser)('a peer that does not name this node says what to change', async () => {
+test.skipIf(!browser)('a change on a peer nothing here can vouch for says which peer refused it', async () => {
   const { page } = await open(
     {
       'GET /api/plugins': { body: { plugins: [LOCAL] } },
-      'GET /api/nodes/peer-b/admin/plugins': {
+      'GET /api/nodes/peer-b/admin/plugins': { body: { plugins: [RELEASED] } },
+      'POST /api/nodes/peer-b/admin/plugins/sql-review/rollback': {
         status: 403,
-        body: { error: { code: 403, kind: 'not_admin_peer', message: 'homelab does not name this node in its [mesh] admin_peers' } },
+        body: {
+          error: {
+            code: 403,
+            kind: 'step_up_unavailable',
+            reason: 'no_operator_key',
+            message: 'this node does not hold the operator key, so it cannot vouch for the operator on another node',
+          },
+        },
       },
     },
     '#peers',
   )
   await page.getByLabel('Node to administer').selectOption('peer-b')
-  await page.getByText('homelab must list this node in [mesh] admin_peers to be administered from here.', { exact: false }).waitFor()
+  const r = row(page, 'sql-review')
+  await r.getByRole('button', { name: 'Roll back to 0.3.0' }).click()
+  await r.getByRole('group', { name: 'Confirm the rollback' }).getByRole('button', { name: 'Roll back to 0.3.0' }).click()
+  await r.getByText("homelab takes a change only with the operator's word for it.", { exact: false }).waitFor()
   await page.close()
 })

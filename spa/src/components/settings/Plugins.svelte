@@ -3,9 +3,9 @@
   // and the processes the node runs of it, one per channel that used it,
   // with their state and the last lines each wrote. Checking for an update
   // (which raises an update card) and rolling back are here; installing and
-  // removing stay with `tracon plugin`. A peer that names this node in its
-  // `[mesh] admin_peers` is administered the same way from here (`node`);
-  // its processes' logs stay on it.
+  // removing stay with `tracon plugin`. A peer is administered the same way
+  // from here (`node`), each change with the operator's word for it; its
+  // processes' logs stay on it.
   import { onMount } from 'svelte'
   import Card from './Card.svelte'
   import NodePicker from './NodePicker.svelte'
@@ -164,7 +164,7 @@
 
 <Card
   title="Plugins"
-  note="Plugins installed on the node, the channels each is offered on (its [[plugin]] channels and the credentials it declares decide), how each tool is answered by the signed policy and its [[plugin]] entry, and a process for each channel whose sessions used one. A process stops after its idle timeout, and an unhealthy one stays down until it is used again or restarted. Check for an update (it raises an update card, and nothing is installed until the card is allowed) and roll back to the previous version here, on this node or on a peer that lists this node in [mesh] admin_peers. Install and remove with tracon plugin on the node itself."
+  note="Plugins installed on the node, the channels each is offered on (its [[plugin]] channels and the credentials it declares decide), how each tool is answered by the signed policy and its [[plugin]] entry, and a process for each channel whose sessions used one. A process stops after its idle timeout, and an unhealthy one stays down until it is used again or restarted. Check for an update (it raises an update card, and nothing is installed until the card is allowed) and roll back to the previous version here, on this node or on a peer, with the operator's word for a peer. Install and remove with tracon plugin on the node itself."
 >
   {#snippet actions()}
     <NodePicker value={node} onchange={pick} />

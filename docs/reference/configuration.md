@@ -627,8 +627,6 @@ command_timeout_secs = 15
 # stream_max_response_bytes = 268435456  # the largest response it carries back, an event stream included (256 MiB)
 # stream_max_concurrent = 16        # owner streams this node may have open at once
 # renew_credentials = true          # on an always-on node: renew shared subscription sign-ins first
-# admin_peers = ["<node id>"]       # peers that may read and edit this node.toml and sign its providers in,
-                                    # each action confirmed with a passkey there; changed here, never by a peer
 # home = true                       # be the mesh's home: serve the hub's routes from this node, so the
                                     # mesh needs no separate hub; members point hub_url at home_listen,
                                     # and this node dials it itself when hub_url is unset

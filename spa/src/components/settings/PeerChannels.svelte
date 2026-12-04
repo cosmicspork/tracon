@@ -3,8 +3,8 @@
   // harnesses may use its broker on each channel, and whether it pushes each
   // channel's events to its devices. These bindings are each node's own (a
   // key handoff never carries them), so a member's are changed on that
-  // member. The peer runs a change only if its `[mesh] admin_peers` names
-  // this node, and each is confirmed here with a prompt naming the peer.
+  // member. The peer runs a change only with the operator's word for it, signed by the operator key,
+  // confirmed here or at the mesh's home with a prompt naming the peer.
   import Card from './Card.svelte'
   import { api } from '../../lib/api'
   import { nodeDisplayName } from '../../lib/names'
@@ -57,7 +57,7 @@
 
 <Card
   title="A peer’s channels"
-  note="Stop or reopen a peer's broker to external harnesses, and turn its pushes on or off, channel by channel. The peer must list this node in [mesh] admin_peers."
+  note="Stop or reopen a peer's broker to external harnesses, and turn its pushes on or off, channel by channel. Each change carries the operator's word, signed by the operator key here or at the mesh's home."
 >
   {#if peers.length === 0}
     <div class="empty">No peers.</div>

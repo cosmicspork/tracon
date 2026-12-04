@@ -325,26 +325,27 @@ live table with the file, as the repository editor does.
 
 **A peer's `node.toml`.** `GET` and `PATCH /api/nodes/{id}/config` are the same two
 routes for another node, over the mesh (`ConfigRead`, `ConfigPatch`). The peer answers
-only if its own `[mesh] admin_peers` names the asking node: a peer's settings are
-visible and editable only from nodes it names there. Otherwise the refusal says so
-(`not_admin_peer`) and the interface shows why, and nothing of the file. A read returns exactly what the peer's own `GET /api/config`
-would. An edit is decided first on the asking node against the file as the peer shows
+a read from any member of `@mesh` its signed node list names, and runs an edit only
+with the operator's word for it (an operator assertion, below). A read returns exactly
+what the peer's own `GET /api/config` would. An edit is decided first on the asking node against the file as the peer shows
 it: the version it names, the characters it holds (none a prompt could not show), keys
 a peer may change, and the prompt, worked out from that file by the same code and
 prefixed `On <peer name> (<first 8 of its id>…): ` within the same 600 characters (the
 name is the peer's own word; the id is not). A peer may change everything a remote edit
-with the node's own passkey may, except who may reach or administer the node and where
-it sends its credentials (`config_schema::NOT_BY_PEER`): all of `[auth]` and `[mesh]`
-(`admin_peers` and the hub among them), a provider's `upstream`, `credential` and
+with the node's own passkey may, except who may reach the node and where it sends its
+credentials (`config_schema::NOT_BY_PEER`): all of `[auth]` and `[mesh]` (the hub
+among them), a provider's `upstream`, `credential` and
 `login`, and the embedding `base_url` and `api_key_file`. Those, and the host-only
 keys, are changed at the node, or remotely with its own passkey; a peer that could
 change them could strand the node's own operator, keep its grant past its removal, or
-send a credential to a host of its choosing. Then it is confirmed there (a passkey off that node's machine),
-and the asking node signs an admin statement for exactly that edit on exactly that
-peer (see [Mesh frames](#mesh-frames)). The peer checks the statement, then runs the
+send a credential to a host of its choosing. Then it is confirmed: where the asking
+node holds the operator key, there (a passkey off that node's machine), and that node
+signs an operator assertion for exactly that edit on exactly that peer with the key;
+where it does not, at the mesh's home, which signs it and hands it back to the asking
+window (see [Mesh frames](#mesh-frames)). The peer checks the assertion, then runs the
 edit as its own `PATCH` would, as an editor held to the same exceptions: the
 version, the operations, the keys, the path guard against its own host, the audit row
-(actor `peer <id> for <operator session>`, or `for local`), the push, and the live keys
+(actor `peer <id> for <operator session>`), the push, and the live keys
 applied at once. An edit is never queued: a peer that is away is refused at once, and
 one that arrives after its two minutes is refused there. A peer's refusal is relayed
 as the peer's, never as the asking node's own answer: `peer_refused`, the peer's message
@@ -1712,9 +1713,10 @@ relays, and bound responses. Peer UI detail never turns a remote ID into a local
 action. A peer's settings (its `node.toml`, its provider sign-ins, and the admin
 actions it lets a peer take: plugin updates, rollbacks and restarts, authority
 grants, reopening a channel to external harnesses and its notifications, repository
-recipes, a restart) are visible and changeable only from nodes it names in its
-`[mesh] admin_peers`; each change is confirmed on your node and checked again on the
-peer, which runs it through its own route.
+recipes, a restart) are visible to every member of the mesh and changeable only with
+the operator's word, signed by the operator key the peer pins; each change is
+confirmed on your node (or at the mesh's home) and checked again on the peer, which
+runs it through its own route.
 
 **What is reviewed is the tree; the commits and the branch are prose.** The
 candidate is a tree hash recorded at capture, and every check, verdict and grant
@@ -2074,9 +2076,9 @@ Invariants on top of the wire:
   permission's or approval's session or channel) is its own and that the sender and
   the owner are both members of that channel, by the owner's own record. It never
   relays a command on to a third node under its own identity. A provider sign-in,
-  a pasted code and a sign-out are admin commands: the owner runs one only for a
-  peer its own `[mesh] admin_peers` names, carrying an admin statement its
-  operator confirmed for exactly that command on the owner (below). So is an
+  a pasted code and a sign-out are admin commands: the owner runs one only from a
+  member of the mesh, carrying the operator's word for exactly that command on
+  the owner (below). So is an
   answer that is an admin action on the owner (allowing a repository setup
   proposal, a Dockerfile trial or a plugin install or update, or saving an egress
   host for the repository or a fetch pattern to the channel's allow list), decided by the owner's own record of the approval and
@@ -2094,29 +2096,29 @@ Invariants on top of the wire:
 - **A peer administers a node only with the operator's confirmation, made where
   the operator is.** An admin command from a peer (a provider sign-in, a read or
   edit of `node.toml`, a reviewer start, an answer that allows one of the owner's
-  admin cards, an `admin_request`) runs only if the owner's `[mesh] admin_peers` names the
-  sender. Every one but a read also carries an admin statement
-  (`spec/README.md`): the sending node's operator confirmed exactly that command on
-  exactly that owner with the sender's passkey (at the sender's own machine, by
-  being there), and the sender signed what was confirmed, the line its prompt
-  showed included, with its node key. The owner checks the signature against the
-  sender's node id, that the statement names it and the command it is about to run,
-  that it is no older than two minutes, and spends it once. The owner never sees the
-  passkey and never trusts the sender's description of the command: the statement
-  binds the command's own bytes (for an answer, the card, the option and any edited
+  admin cards, an `admin_request`) runs only from a member of `@mesh` the owner's
+  signed node list names. Every one but a read also carries an operator assertion
+  (`spec/README.md`): the operator confirmed exactly that command on exactly that
+  owner, with a passkey (or by being at the machine) on a node that holds the
+  operator key, or at the mesh's home, and that node signed it with the operator
+  key. The owner checks the signature against the key it pins (never the sender's
+  own key, so any key holder may carry it), that the assertion names it and the
+  command it is about to run, that it is no older than two minutes, and spends it
+  once. The owner never sees the passkey and never trusts the sender's description
+  of the command: the assertion binds the command's own bytes (for an answer, the card, the option and any edited
   arguments). An `admin_request` runs one of the owner's own
   admin routes as its interface would, and only a route the owner's fixed list
   (`http::peer_routes`) lets a peer reach: a plugin's update check, rollback and
   restart; making and revoking authority grants; stopping and reopening a channel
   to external harnesses, and its `notify` binding (no other binding: the rest are
   the channel's own, handed out with its key); restarting the node and withdrawing a restart; and
-  reads of the lists those act on, which need no statement, as a `node.toml` read
+  reads of the lists those act on, which need no assertion, as a `node.toml` read
   needs none. The same list words the sender's prompt and decides what the owner
   runs. The route sees the peer as its caller, standing for the operator only with a
-  spent statement, so it keeps its own checks; the owner logs what ran and pushes it
+  spent assertion, so it keeps its own checks; the owner logs what ran and pushes it
   to its operator, naming the peer and the operator session that confirmed it. No
   peer changes who may reach or administer a node or where it sends its credentials
-  (`[auth]`, `[mesh]` with `admin_peers`, a provider's upstream, credential and
+  (`[auth]`, `[mesh]`, a provider's upstream, credential and
   sign-in, the embedding endpoint and key, the operator token and passkeys, the
   mesh's members and hub sharing, credentials and forge tokens), and none signs
   policy, sets up the boundary, installs or removes a plugin, or installs the
@@ -2669,8 +2671,8 @@ Three surfaces, three answers, and the differences are the point.
   allowing an egress host for the repository, saving a fetch pattern to the
   channel's allow list, and allowing a plugin's install or update card. Most peer commands are authorised by channel membership; the
   admin ones (a peer's provider sign-ins, its `node.toml`, answers that
-  allow its admin cards, and the admin routes it lets a peer reach) need the peer to name the sender in its `[mesh] admin_peers`
-  and a statement the sender's operator confirmed with the sender's passkey
+  allow its admin cards, and the admin routes it lets a peer reach) need the
+  operator's word, an assertion signed by the operator key the peer pins
   (see [Mesh frames](#mesh-frames)). Each handler takes an `AdminAction` extractor, which
   reads the body once and hashes the request it is about to run:
   `op_hash = sha256("tracon-admin-op/1" | method | path and query | If-Match |

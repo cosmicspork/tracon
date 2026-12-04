@@ -1,25 +1,18 @@
-//! Administering a node from a peer.
+//! Administering a node from a peer (#1299).
 //!
 //! A node takes admin commands (reading and editing its `node.toml`, signing
 //! its providers in and out, starting a reviewer on its models, allowing one
-//! of its admin cards, running one of the admin routes it lets a peer reach)
-//! only from
-//! the peers its own `[mesh]
-//! admin_peers` names. Membership of a channel, or of the mesh, is not
-//! enough: it says which node asked, not that this node's operator lets that
-//! node run it.
-//!
-//! Every admin command but a read also carries a
-//! [`proto::admin::AdminStatement`]: the sending node's operator confirmed
-//! exactly this command, for exactly this node, with the sender's passkey
-//! (or at the sender's own machine), and the sender signed that with its node
-//! key. This node checks the statement against the command it is about to
-//! run and spends it, so it runs once, within two minutes of the
-//! confirmation, and never for another operation or another node
-//! ([`admit`]).
+//! of its admin cards, running one of its admin routes) from any member of
+//! the mesh its signed node list names, by one rule: every admin command but
+//! a read carries an [`OperatorAssertion`] signed by the operator key, with
+//! purpose `admin`, naming this node and exactly the command it is about to
+//! run ([`op_hash`]). This node checks it against the operator key it pins
+//! and spends its nonce, so it runs once, within two minutes, and never for
+//! another operation or another node ([`admit`]). Which node sent it says
+//! nothing more: no node's own key vouches for the operator.
 
-use proto::admin::{AdminStatement, STATEMENT_TTL_MS};
 use proto::frame::{Command, MESH_CHANNEL};
+use proto::operator_assertion::{OperatorAssertion, Purpose, SKEW_MS};
 use serde_json::{json, Value};
 
 use super::forward::DEADLINE_SKEW_MS;
@@ -44,7 +37,7 @@ pub fn config_patch_op_hash(target: &str, expected_hash: &str, ops: &[Value]) ->
     )
 }
 
-/// Whether only an admin peer may send `command`.
+/// Whether `command` is an admin command, which needs the operator's word.
 pub fn is_admin_command(command: &Command) -> bool {
     matches!(
         command,
@@ -58,7 +51,7 @@ pub fn is_admin_command(command: &Command) -> bool {
     )
 }
 
-fn statement_of(command: &Command) -> Option<&AdminStatement> {
+fn statement_of(command: &Command) -> Option<&OperatorAssertion> {
     match command {
         Command::ProviderConnect { statement, .. }
         | Command::ProviderCode { statement, .. }
@@ -79,9 +72,10 @@ pub fn short(node_id: &str) -> &str {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Admitted {
     pub issuer: String,
-    /// The issuing node's operator session that confirmed it, or `local`.
+    /// Which operator session confirmed it: the node it was confirmed on
+    /// and that node's session (`<node>-<session>`), or home's.
     pub session: String,
-    /// What that operator was shown.
+    /// What it is: the command's op.
     pub summary: String,
 }
 
@@ -93,8 +87,8 @@ impl Admitted {
 }
 
 /// Whether `sender` may run the admin command `command` here now. A read
-/// needs only that this node's `[mesh] admin_peers` names the sender;
-/// everything else also needs the statement it carries to hold for exactly
+/// needs only that the sender is a listed member of the mesh; everything
+/// else also needs the operator's assertion it carries to hold for exactly
 /// this command on this node, which is then spent. The one exception is the
 /// code that finishes a sign-in: one the sender started with a confirmed
 /// connect, still waiting and young enough (`login_confirmed(name)`, from
@@ -146,13 +140,12 @@ pub fn admit(
     check(store, self_id, sender, command, statement, now).map(Some)
 }
 
-const NO_STATEMENT: &str = "an admin command from a peer must carry the statement its operator \
-     confirmed with a passkey there; the sender sent none (it may run an older build)";
+const NO_STATEMENT: &str = "an admin command from a peer must carry the operator's word for it, \
+     signed by the operator key; the sender sent none (it may run an older build)";
 
 /// Whether `sender` may give the answer `command` here, which this node
-/// counts as an admin action (`http::api::admin_answer`): named in its
-/// `[mesh] admin_peers`, and carrying a statement its operator confirmed
-/// for exactly this answer (card, option and any edited arguments) on this
+/// counts as an admin action (`http::api::admin_answer`): a listed member of
+/// the mesh, carrying the operator's assertion for exactly this answer (card, option and any edited arguments) on this
 /// node, which is then spent. Channel membership is the caller's check, as
 /// for any answer.
 pub fn admit_answer(
@@ -174,25 +167,13 @@ pub fn admit_answer(
     check(store, self_id, sender, command, statement, now)
 }
 
-/// Whether this node's `[mesh] admin_peers` names `sender`, and the sender is
-/// still a member of the mesh by this node's own record.
-fn admin_member(store: &Store, cfg: &Config, self_id: &str, sender: &str) -> Result<(), String> {
-    let live = cfg.live();
-    if !live.mesh.is_admin_peer(sender) {
-        return Err(format!(
-            "{} does not name {} in its [mesh] admin_peers, so it takes no admin command from \
-             that node: add that node's id there, at {} itself or in its Settings with its passkey",
-            node_name(cfg, self_id),
-            short(sender),
-            node_name(cfg, self_id),
-        ));
-    }
-    // By this node's own record of the hub: a member the hub has since
-    // removed is no longer one, whatever its node id still says.
+/// Whether `sender` is a member of the mesh by this node's own record of
+/// the hub, and named by the node list the operator key signed.
+fn admin_member(store: &Store, _cfg: &Config, _self_id: &str, sender: &str) -> Result<(), String> {
     let member = store
         .nodes_in_channel(MESH_CHANNEL)
         .is_ok_and(|members| members.iter().any(|m| m == sender));
-    if !member {
+    if !member || !crate::node_list::admits(store, sender) {
         return Err(format!(
             "{} is not a member of the mesh by this node's record",
             short(sender)
@@ -206,65 +187,43 @@ fn check(
     self_id: &str,
     sender: &str,
     command: &Command,
-    statement: &AdminStatement,
+    statement: &OperatorAssertion,
     now: i64,
 ) -> Result<Admitted, String> {
-    let refused = |why: &str| Err(format!("the admin statement is refused: {why}"));
-    if statement.issuer != sender {
-        return refused("it was issued by another node than the one that sent it");
-    }
-    if let Err(error) = statement.verify() {
-        return refused(&error.to_string());
-    }
-    if statement.target != self_id {
-        return refused("it is for another node");
-    }
-    if statement.op_hash != op_hash(self_id, command) {
-        return refused("it was confirmed for another operation");
-    }
-    if statement
-        .not_after_ms
-        .saturating_sub(statement.asserted_at_ms)
-        > STATEMENT_TTL_MS
-        || statement.not_after_ms < statement.asserted_at_ms
-    {
-        return refused("it claims to live longer than a confirmation does");
-    }
-    if statement.asserted_at_ms > now.saturating_add(DEADLINE_SKEW_MS) {
-        return refused("it was confirmed in the future by this node's clock");
-    }
-    if now > statement.not_after_ms.saturating_add(DEADLINE_SKEW_MS) {
-        return refused("it has expired; confirm the action again");
+    let refused = |why: &str| Err(format!("the operator's word for this is refused: {why}"));
+    let Some(key) = crate::repo_records::pinned() else {
+        return refused("this node pins no operator key, so nothing can vouch for the operator");
+    };
+    if let Err(why) = statement.check(
+        &key,
+        self_id,
+        Purpose::Admin,
+        Some(&op_hash(self_id, command)),
+        now,
+    ) {
+        return refused(&why.to_string());
     }
     let fresh = store
-        .admin_statement_spend(
+        .operator_assertion_spend(
             &statement.nonce,
-            &statement.issuer,
-            &statement.op_hash,
+            statement.not_after_ms.saturating_add(SKEW_MS),
             now,
-            statement.not_after_ms.saturating_add(DEADLINE_SKEW_MS),
         )
         .map_err(|e| e.to_string())?;
     if !fresh {
         return refused("it was already used; confirm the action again");
     }
     Ok(Admitted {
-        issuer: statement.issuer.clone(),
-        session: without_hidden(&statement.session)
+        issuer: sender.to_string(),
+        session: without_hidden(&statement.home_session)
             .chars()
-            .take(16)
+            .take(40)
             .collect(),
-        summary: without_hidden(&statement.summary),
+        summary: serde_json::to_value(command)
+            .ok()
+            .and_then(|v| v["op"].as_str().map(str::to_string))
+            .unwrap_or_default(),
     })
-}
-
-fn node_name(cfg: &Config, self_id: &str) -> String {
-    let name = without_hidden(cfg.node_name.trim());
-    if name.is_empty() {
-        short(self_id).to_string()
-    } else {
-        name
-    }
 }
 
 /// `text` without control, format or separator characters: how a name a
@@ -278,7 +237,9 @@ pub(crate) fn without_hidden(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::policy::bundle;
     use proto::keys::Identity;
+    use serde_json::json;
 
     fn ids() -> (Identity, Identity, Identity) {
         (
@@ -288,7 +249,14 @@ mod tests {
         )
     }
 
-    fn setup(admins: &[&Identity]) -> (Store, Config) {
+    /// A node `b` whose mesh is `a`, `b` and `c`, pinning an operator key
+    /// this test holds (key files live in the state directory; nextest runs
+    /// each test in a process of its own).
+    fn setup() -> (Store, Config, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        std::env::set_var("TRACON_STATE_DIR", dir.path());
+        let (signing, _) = bundle::generate_key();
+        bundle::write_key(&signing).unwrap();
         let store = Store::open_in_memory().unwrap();
         let (a, b, c) = ids();
         for id in [&a, &b, &c] {
@@ -296,36 +264,44 @@ mod tests {
                 .node_channels_set(&id.node_id(), &[MESH_CHANNEL.into()])
                 .unwrap();
         }
-        let mut cfg = Config {
+        let cfg = Config {
             node_name: "beta".into(),
             ..Default::default()
         };
-        cfg.mesh.admin_peers = admins.iter().map(|id| id.node_id()).collect();
-        (store, cfg)
+        (store, cfg, dir)
     }
 
-    fn disconnect(statement: Option<AdminStatement>) -> Command {
+    fn disconnect(statement: Option<OperatorAssertion>) -> Command {
         Command::ProviderDisconnect {
             name: "anthropic".into(),
             statement,
         }
     }
 
-    fn signed(from: &Identity, target: &str, command: &Command, at: i64) -> AdminStatement {
-        AdminStatement::sign(
-            from,
-            target,
-            &op_hash(target, command),
-            "On beta: x",
-            "local",
-            at,
-        )
+    /// The operator's word for `command` on `target`, issued at `at`.
+    fn signed(target: &str, command: &Command, at: i64) -> OperatorAssertion {
+        signed_for(target, &op_hash(target, command), at)
+    }
+
+    fn signed_for(target: &str, op: &str, at: i64) -> OperatorAssertion {
+        let mut a = OperatorAssertion {
+            purpose: Purpose::Admin,
+            target: target.into(),
+            nonce: format!("{:032x}", rand::random::<u128>()),
+            issued_ms: at,
+            not_after_ms: at + proto::operator_assertion::MAX_TTL_MS,
+            op_hash: Some(op.into()),
+            home_session: "alpha-local".into(),
+            sig_hex: String::new(),
+        };
+        a.sig_hex = bundle::sign_as_operator(&a.message()).unwrap();
+        a
     }
 
     #[test]
-    fn only_an_admin_peer_with_a_statement_for_this_very_command_is_admitted() {
+    fn a_member_with_the_operators_word_for_this_very_command_is_admitted() {
         let (a, b, c) = ids();
-        let (store, cfg) = setup(&[&a]);
+        let (store, cfg, _dir) = setup();
         let bi = b.node_id();
         let now = 1_000_000;
         let bare = disconnect(None);
@@ -339,37 +315,14 @@ mod tests {
             admit(&store, &cfg, &bi, &c.node_id(), &kill, now, &none),
             Ok(None)
         );
-        // C is not an admin peer, statement or not.
-        let s = signed(&c, &bi, &bare, now);
-        let e = admit(
-            &store,
-            &cfg,
-            &bi,
-            &c.node_id(),
-            &disconnect(Some(s)),
-            now,
-            &none,
-        )
-        .unwrap_err();
-        assert!(e.contains("admin_peers"), "{e}");
-        let e = admit(
-            &store,
-            &cfg,
-            &bi,
-            &c.node_id(),
-            &Command::ConfigRead,
-            now,
-            &none,
-        )
-        .unwrap_err();
-        assert!(e.contains("admin_peers"), "{e}");
-        // A may read with no statement, and must carry one for anything else.
+        // Any member may read with no assertion, and must carry one for
+        // anything else.
         assert_eq!(
             admit(
                 &store,
                 &cfg,
                 &bi,
-                &a.node_id(),
+                &c.node_id(),
                 &Command::ConfigRead,
                 now,
                 &none
@@ -377,28 +330,24 @@ mod tests {
             Ok(None)
         );
         let e = admit(&store, &cfg, &bi, &a.node_id(), &bare, now, &none).unwrap_err();
-        assert!(e.contains("carry the statement"), "{e}");
+        assert!(e.contains("operator's word"), "{e}");
 
-        // A statement for exactly this: admitted once, audited as A.
-        let s = signed(&a, &bi, &bare, now);
+        // The operator's word for exactly this: admitted once, from
+        // whichever member sends it.
+        let s = signed(&bi, &bare, now);
         let admitted = admit(
             &store,
             &cfg,
             &bi,
-            &a.node_id(),
+            &c.node_id(),
             &disconnect(Some(s.clone())),
             now,
             &none,
         )
         .unwrap()
         .unwrap();
-        assert_eq!(admitted.issuer, a.node_id());
-        assert!(
-            admitted.actor().starts_with("peer "),
-            "{}",
-            admitted.actor()
-        );
-        // Replayed: refused.
+        assert_eq!(admitted.issuer, c.node_id());
+        assert_eq!(admitted.session, "alpha-local");
         let e = admit(
             &store,
             &cfg,
@@ -411,26 +360,27 @@ mod tests {
         .unwrap_err();
         assert!(e.contains("already used"), "{e}");
 
-        // For another operation, another node, from another issuer, stale,
-        // from the future, or stretched past its lifetime: refused.
+        // For another operation, another node, stale, or from the future:
+        // refused.
         let other_op = Command::ProviderDisconnect {
             name: "openai".into(),
             statement: None,
         };
-        let cases: Vec<(&str, AdminStatement)> = vec![
-            ("another operation", signed(&a, &bi, &other_op, now)),
-            ("another node", signed(&a, &c.node_id(), &bare, now)),
-            ("another node than", signed(&c, &bi, &bare, now)),
+        let cases: Vec<(&str, OperatorAssertion)> = vec![
+            (
+                "another request",
+                signed_for(&bi, &op_hash(&bi, &other_op), now),
+            ),
+            ("another node", signed(&c.node_id(), &bare, now)),
             (
                 "expired",
                 signed(
-                    &a,
                     &bi,
                     &bare,
-                    now - STATEMENT_TTL_MS - DEADLINE_SKEW_MS - 1,
+                    now - proto::operator_assertion::MAX_TTL_MS - SKEW_MS - 1,
                 ),
             ),
-            ("future", signed(&a, &bi, &bare, now + DEADLINE_SKEW_MS + 1)),
+            ("future", signed(&bi, &bare, now + SKEW_MS + 1)),
         ];
         for (words, s) in cases {
             let e = admit(
@@ -445,7 +395,8 @@ mod tests {
             .unwrap_err();
             assert!(e.contains(words), "{words}: {e}");
         }
-        let mut long = signed(&a, &bi, &bare, now);
+        // Changed after it was signed, or signed by another key: refused.
+        let mut long = signed(&bi, &bare, now);
         long.not_after_ms += 1;
         let e = admit(
             &store,
@@ -457,11 +408,11 @@ mod tests {
             &none,
         )
         .unwrap_err();
-        assert!(e.contains("signature"), "{e}");
+        assert!(e.contains("did not sign"), "{e}");
 
-        // A removed member is not admitted, even while still listed.
+        // A removed member is not admitted, even with the operator's word.
         store.node_channels_set(&a.node_id(), &[]).unwrap();
-        let s = signed(&a, &bi, &bare, now);
+        let s = signed(&bi, &bare, now);
         let e = admit(
             &store,
             &cfg,
@@ -473,15 +424,26 @@ mod tests {
         )
         .unwrap_err();
         assert!(e.contains("not a member of the mesh"), "{e}");
+        let e = admit(
+            &store,
+            &cfg,
+            &bi,
+            &a.node_id(),
+            &Command::ConfigRead,
+            now,
+            &none,
+        )
+        .unwrap_err();
+        assert!(e.contains("not a member of the mesh"), "{e}");
     }
 
     /// The code that finishes a sign-in the sender started with a confirmed
-    /// connect needs no statement of its own; a code for any other sign-in
-    /// does, and a peer not named is refused either way.
+    /// connect needs no assertion of its own; a code for any other sign-in
+    /// does.
     #[test]
     fn a_code_rides_only_on_its_own_confirmed_sign_in() {
-        let (a, b, c) = ids();
-        let (store, cfg) = setup(&[&a]);
+        let (a, b, _) = ids();
+        let (store, cfg, _dir) = setup();
         let bi = b.node_id();
         let code = |name: &str| Command::ProviderCode {
             name: name.into(),
@@ -511,42 +473,30 @@ mod tests {
             &confirmed,
         )
         .unwrap_err();
-        assert!(e.contains("carry the statement"), "{e}");
-        let e = admit(
-            &store,
-            &cfg,
-            &bi,
-            &c.node_id(),
-            &code("anthropic"),
-            1,
-            &confirmed,
-        )
-        .unwrap_err();
-        assert!(e.contains("admin_peers"), "{e}");
+        assert!(e.contains("operator's word"), "{e}");
     }
 
     #[test]
-    fn a_config_patch_is_confirmed_before_it_carries_its_statement() {
-        let (a, b, _) = ids();
+    fn a_config_patch_is_confirmed_before_it_carries_its_assertion() {
+        let (_, b, _) = ids();
+        let _dir = setup().2;
         let ops = vec![json!({ "op": "set", "key": "review.max_files", "value": 4 })];
         let before = config_patch_op_hash(&b.node_id(), "h", &ops);
-        let statement = AdminStatement::sign(&a, &b.node_id(), &before, "s", "local", 1);
         let command = Command::ConfigPatch {
             expected_hash: "h".into(),
             ops,
-            statement,
+            statement: signed_for(&b.node_id(), &before, 1),
             not_after_ms: 99,
         };
         assert_eq!(op_hash(&b.node_id(), &command), before);
     }
 
     /// Starting a reviewer spends the owner's models, so it is an admin
-    /// command: refused from a peer not named, and from a named one without
-    /// a statement for exactly that start.
+    /// command: refused without the operator's word for exactly that start.
     #[test]
-    fn a_reviewer_start_is_an_admin_command_that_needs_a_statement() {
-        let (a, b, c) = ids();
-        let (store, cfg) = setup(&[&a]);
+    fn a_reviewer_start_is_an_admin_command_that_needs_the_operators_word() {
+        let (a, b, _) = ids();
+        let (store, cfg, _dir) = setup();
         let bi = b.node_id();
         let none = |_: &str| false;
         let start = |statement| Command::StartReviewer {
@@ -555,13 +505,9 @@ mod tests {
             statement,
         };
         assert!(is_admin_command(&start(None)));
-
-        let e = admit(&store, &cfg, &bi, &c.node_id(), &start(None), 1, &none).unwrap_err();
-        assert!(e.contains("admin_peers"), "{e}");
         let e = admit(&store, &cfg, &bi, &a.node_id(), &start(None), 1, &none).unwrap_err();
-        assert!(e.contains("carry the statement"), "{e}");
-
-        let s = signed(&a, &bi, &start(None), 1);
+        assert!(e.contains("operator's word"), "{e}");
+        let s = signed(&bi, &start(None), 1);
         let admitted = admit(&store, &cfg, &bi, &a.node_id(), &start(Some(s)), 1, &none)
             .unwrap()
             .unwrap();

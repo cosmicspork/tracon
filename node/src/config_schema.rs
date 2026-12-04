@@ -207,7 +207,6 @@ pub const KEYS: &[KeySpec] = &[
     restart("mesh.stream_max_response_bytes"),
     restart("mesh.stream_max_concurrent"),
     restart("mesh.renew_credentials"),
-    live("mesh.admin_peers"),
     // [mesh.sandbox_relay]
     restart("mesh.sandbox_relay.enabled"),
     restart("mesh.sandbox_relay.target"),
@@ -581,10 +580,9 @@ pub fn host_only_reason(key: &str) -> &'static str {
     }
 }
 
-/// Keys no peer changes, even one this node lets administer it, each a key
-/// or a table (`*` a map entry) covering everything under it, and why:
-/// who may reach or administer this node (`[auth]`, `[mesh]`, `admin_peers`
-/// and the hub among it), and where it sends its credentials (a provider's
+/// Keys no peer changes, even with the operator's word, each a key or a
+/// table (`*` a map entry) covering everything under it, and why: who may
+/// reach this node (`[auth]`, `[mesh]` and the hub among it), and where it sends its credentials (a provider's
 /// upstream, credential and sign-in, the embedding endpoint and key, an MCP
 /// server's address, credential and header). A peer
 /// that could change these could strand this node's own operator, keep its
@@ -1196,8 +1194,7 @@ mod tests {
     #[test]
     fn who_may_reach_a_node_and_where_its_credentials_go_are_not_a_peers_to_change() {
         for key in [
-            &["mesh", "admin_peers"][..],
-            &["mesh", "hub_url"],
+            &["mesh", "hub_url"][..],
             &["mesh"],
             &["auth"],
             &["auth", "public_origin"],
@@ -1227,7 +1224,6 @@ mod tests {
         assert!(peer_refusal(&["embed", "base_url"])
             .unwrap()
             .contains("credential"));
-        assert_eq!(lookup(&["mesh", "admin_peers"]).apply, Apply::Live);
     }
 
     #[test]

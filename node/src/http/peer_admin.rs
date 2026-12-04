@@ -2,21 +2,22 @@
 //!
 //! The operator administers a peer from this node's interface: signs its
 //! providers in and out, reads and edits its `node.toml`. The peer takes such
-//! a command only from a node its `[mesh] admin_peers` names, and only with a
-//! statement that this node's operator confirmed exactly that command on
-//! exactly that peer (`mesh::admin`). This is where the statement is made:
-//! the node works out the operation and the line the prompt shows from the
-//! request it is about to send, confirms it as it would an admin action of
-//! its own (a passkey off this machine, nothing at it), and signs what was
-//! confirmed with its node key.
+//! a command only with the operator's word for exactly that command on
+//! exactly that peer, signed by the operator key (`mesh::admin`). This is
+//! where it is made: the node works out the operation and the line the
+//! prompt shows from the request it is about to send, and has the operator
+//! confirm it ([`confirm`]): here, when this node holds the operator key, or
+//! at the mesh's home, which does.
 
 use axum::{
     http::{request::Parts, StatusCode},
     response::IntoResponse,
 };
-use proto::admin::AdminStatement;
+use proto::operator_assertion::{OperatorAssertion, Purpose, MAX_TTL_MS};
+use rand::RngCore;
 
 use super::api::{ApiError, AppState};
+use super::mesh_auth;
 use super::passkey::{self, clean_text, Caller, Refusal, MAX_SUMMARY};
 use crate::store::now_ms;
 
@@ -76,21 +77,77 @@ pub(crate) fn summary_for(s: &AppState, node_id: &str, line: &str) -> Result<Str
 }
 
 /// Confirm the operation `op_hash` on peer `node_id` for this caller, the
-/// prompt showing `summary` (from [`summary_for`]), and sign the statement
-/// the peer requires. Local passes without a prompt, and is still signed:
-/// the peer requires a statement whoever confirmed it.
+/// prompt showing `summary` (from [`summary_for`]), and make the operator's
+/// word the peer requires: an [`OperatorAssertion`] signed by the operator
+/// key for exactly that operation on exactly that peer.
+///
+/// - Confirmed at home for that peer (the retry carries home's proof): home
+///   signed it; it is checked here and carried as it is, and the peer spends
+///   it.
+/// - On a node that holds the operator key: confirmed as an admin action of
+///   its own (a passkey off this machine, or at home for this node; nothing
+///   at it), then signed here.
+/// - Anywhere else, only home can vouch for the operator: the refusal sends
+///   the operator there.
 pub(crate) fn confirm(
     s: &AppState,
     parts: &Parts,
     node_id: &str,
     op_hash: &str,
     summary: &str,
-) -> Result<AdminStatement, Refusal> {
-    let mesh = s.mesh.as_ref().ok_or(Refusal::Api(ApiError::new(
-        StatusCode::CONFLICT,
-        "no hub configured; this node cannot reach peers",
-    )))?;
+) -> Result<OperatorAssertion, Refusal> {
+    if s.mesh.is_none() {
+        return Err(Refusal::Api(ApiError::new(
+            StatusCode::CONFLICT,
+            "no hub configured; this node cannot reach peers",
+        )));
+    }
     let action = format!("{} {}", parts.method, parts.uri.path());
+    let session = match passkey::caller(s, parts) {
+        Caller::Local => "local".to_string(),
+        Caller::Session(hash) => hash.chars().take(12).collect::<String>(),
+        // A peer's request never administers a third node through this one.
+        Caller::Other | Caller::Peer(_) => {
+            return Err(Refusal::unavailable(
+                "no_session",
+                "an admin action on a peer needs a signed-in browser or the node itself",
+            ))
+        }
+    };
+    let home_proof = parts
+        .headers
+        .get(passkey::STEP_UP_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.trim().strip_prefix(mesh_auth::HOME_PROOF));
+    let holds = crate::policy::bundle::holds_key();
+    if let Some(encoded) = home_proof {
+        match mesh_auth::home_proof_for_peer(encoded, node_id, op_hash) {
+            Ok(assertion) => return Ok(assertion),
+            // A proof home made for this node (an admin action here) is
+            // `authorize_op`'s to take.
+            Err(_) if holds => {}
+            Err(why) => {
+                return Err(mesh_auth::home_step_up_for_peer(
+                    s,
+                    node_id,
+                    op_hash,
+                    &action,
+                    Some(summary),
+                    Some(format!("{why}; confirm it again")),
+                ))
+            }
+        }
+    }
+    if !holds {
+        return Err(mesh_auth::home_step_up_for_peer(
+            s,
+            node_id,
+            op_hash,
+            &action,
+            Some(summary),
+            None,
+        ));
+    }
     passkey::authorize_op(
         s,
         parts,
@@ -99,26 +156,22 @@ pub(crate) fn confirm(
         Some(summary),
         true,
     )?;
-    let session = match passkey::caller(s, parts) {
-        Caller::Local => "local".to_string(),
-        Caller::Session(hash) => hash.chars().take(12).collect(),
-        // `authorize_op` refuses any other caller before this, and a peer's
-        // request never administers a third node through this one.
-        Caller::Other | Caller::Peer(_) => {
-            return Err(Refusal::unavailable(
-                "no_session",
-                "an admin action on a peer needs a signed-in browser or the node itself",
-            ))
-        }
+    let mut raw = [0u8; 16];
+    rand::rng().fill_bytes(&mut raw);
+    let issued_ms = now_ms();
+    let mut assertion = OperatorAssertion {
+        purpose: Purpose::Admin,
+        target: node_id.to_ascii_lowercase(),
+        nonce: hex::encode(raw),
+        issued_ms,
+        not_after_ms: issued_ms + MAX_TTL_MS,
+        op_hash: Some(op_hash.to_string()),
+        home_session: format!("{}-{session}", crate::mesh::admin::short(&s.node_id)),
+        sig_hex: String::new(),
     };
-    Ok(AdminStatement::sign(
-        mesh.identity(),
-        node_id,
-        op_hash,
-        summary,
-        &session,
-        now_ms(),
-    ))
+    assertion.sig_hex =
+        crate::policy::bundle::sign_as_operator(&assertion.message()).map_err(passkey::internal)?;
+    Ok(assertion)
 }
 
 /// The most a peer admin request's body may be.

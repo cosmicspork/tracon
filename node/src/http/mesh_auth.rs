@@ -194,11 +194,27 @@ pub fn home_confirm_url(
     action: Option<&str>,
     summary: Option<&str>,
 ) -> Option<String> {
+    home_confirm_url_for(s, &s.node_id, op_hash, action, summary)
+}
+
+/// [`home_confirm_url`] for the admin request `op_hash` on `target`, asked
+/// from this node's window: on a peer, home hands its word back here, to be
+/// carried there (`via`).
+pub fn home_confirm_url_for(
+    s: &AppState,
+    target: &str,
+    op_hash: &str,
+    action: Option<&str>,
+    summary: Option<&str>,
+) -> Option<String> {
     let origin = home_origin(s)?;
     let mut q = url::form_urlencoded::Serializer::new(String::new());
     q.append_pair("home-confirm", "1")
-        .append_pair("target", &s.node_id)
+        .append_pair("target", target)
         .append_pair("op", op_hash);
+    if target != s.node_id {
+        q.append_pair("via", &s.node_id);
+    }
     if let Some(action) = action {
         q.append_pair("action", action);
     }
@@ -219,18 +235,82 @@ pub fn home_proof(assertion: &OperatorAssertion) -> String {
     )
 }
 
-/// Take a step-up proof made at home for the admin request `op_hash` here.
-pub fn take_home_proof(s: &AppState, encoded: &str, op_hash: &str) -> Result<(), String> {
+/// The assertion in a step-up proof made at home ([`home_proof`], without
+/// its prefix).
+pub fn read_home_proof(encoded: &str) -> Result<OperatorAssertion, String> {
     use base64::Engine;
     if encoded.len() > 4096 {
         return Err("home's confirmation is too large".into());
     }
-    let assertion = base64::engine::general_purpose::URL_SAFE_NO_PAD
+    base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(encoded.trim())
         .ok()
         .and_then(|b| serde_json::from_slice::<OperatorAssertion>(&b).ok())
-        .ok_or("home's confirmation is not readable")?;
-    take(s, &assertion, Purpose::Admin, Some(op_hash))
+        .ok_or_else(|| "home's confirmation is not readable".into())
+}
+
+/// Take a step-up proof made at home for the admin request `op_hash` here.
+pub fn take_home_proof(s: &AppState, encoded: &str, op_hash: &str) -> Result<(), String> {
+    take(s, &read_home_proof(encoded)?, Purpose::Admin, Some(op_hash))
+}
+
+/// A proof made at home for the admin request `op_hash` on peer `target`,
+/// checked here against the operator key this node pins but not spent:
+/// the peer spends it.
+pub fn home_proof_for_peer(
+    encoded: &str,
+    target: &str,
+    op_hash: &str,
+) -> Result<OperatorAssertion, String> {
+    let assertion = read_home_proof(encoded)?;
+    let key = crate::repo_records::pinned()
+        .ok_or("this node pins no operator key, so it takes no word from home")?;
+    assertion
+        .check(&key, target, Purpose::Admin, Some(op_hash), now_ms())
+        .map_err(|why| format!("home's assertion is refused: {why}"))?;
+    Ok(assertion)
+}
+
+/// The refusal that sends the operator home to confirm the admin request
+/// `op_hash` on peer `target`, for a node that cannot sign the operator's
+/// word itself: it does not hold the operator key.
+pub fn home_step_up_for_peer(
+    s: &AppState,
+    target: &str,
+    op_hash: &str,
+    action: &str,
+    summary: Option<&str>,
+    message: Option<String>,
+) -> super::passkey::Refusal {
+    use super::passkey::{clean_text, fit_text, Refusal, MAX_SUMMARY};
+    let home = home_confirm_url_for(s, target, op_hash, Some(action), summary);
+    let Some(home) = home.filter(|_| home_reachable(s)) else {
+        return Refusal::unavailable(
+            "no_operator_key",
+            if home_sign_in_url(s).is_some() {
+                "this node does not hold the operator key, and the mesh's home is unreachable, \
+                 so nothing here can vouch for the operator on another node now: do it from a \
+                 node that holds the key, or once home is back"
+            } else {
+                "this node does not hold the operator key, so it cannot vouch for the operator \
+                 on another node: do it from a node that holds the key (tracon operator key \
+                 share), or from the mesh's home"
+            },
+        );
+    };
+    let mut step_up = serde_json::json!({
+        "op_hash": op_hash,
+        "expires_ms": now_ms() + MAX_TTL_MS,
+        "action": clean_text(action, 160),
+        "home": home,
+    });
+    if let Some(summary) = summary {
+        step_up["summary"] = serde_json::json!(fit_text(summary, MAX_SUMMARY));
+    }
+    Refusal::Required {
+        message: message.unwrap_or_else(|| "confirm this at home with your passkey".into()),
+        step_up,
+    }
 }
 
 /// The live home session a request carries, as its short id; `local` at
@@ -491,6 +571,10 @@ pub async fn accept(
 pub struct ConfirmBody {
     target: String,
     op_hash: String,
+    /// The node whose window asked, when that is not `target`: home's word
+    /// goes back there, to be carried to `target`.
+    #[serde(default)]
+    via: Option<String>,
     #[serde(default)]
     action: Option<String>,
     #[serde(default)]
@@ -548,7 +632,30 @@ pub async fn confirm(
             "home knows no member of the mesh by that id",
         )));
     };
-    let Some(origin) = origin_of(s.store(), &target) else {
+    // Where home's word goes back to: the window that asked, on `via` when
+    // that is another member, else on `target`.
+    let via = match b.via.as_deref().map(|v| v.trim().to_ascii_lowercase()) {
+        Some(v) if v != target => {
+            if !node_id_ok(&v)
+                || s.store().get_node(&v)?.is_none()
+                || !crate::node_list::admits(s.store(), &v)
+            {
+                return Err(Refusal::Api(ApiError::new(
+                    StatusCode::NOT_FOUND,
+                    "home knows no member of the mesh by the id that asked",
+                )));
+            }
+            Some(v)
+        }
+        _ => None,
+    };
+    let back_to = via.as_deref().unwrap_or(&target);
+    let origin = if back_to == s.node_id {
+        s.cfg.public_origin()
+    } else {
+        origin_of(s.store(), back_to)
+    };
+    let Some(origin) = origin else {
         return Err(Refusal::Api(ApiError::new(
             StatusCode::CONFLICT,
             "home does not know where that node is: it has not said its public origin",

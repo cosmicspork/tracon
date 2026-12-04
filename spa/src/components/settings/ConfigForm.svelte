@@ -42,7 +42,7 @@
 
   // `nodeId` names a peer to edit instead of the serving node: read and
   // saved over the mesh, confirmed here, and only the keys that peer lets an
-  // admin peer change are offered (`editable_by_peer`).
+  // peer change are offered (`editable_by_peer`).
   let { onsaved, nodeId = '' }: { onsaved?: () => void; nodeId?: string } = $props()
 
   const local = $derived(nodeId ? false : (store.node?.loopback ?? false))
@@ -87,7 +87,7 @@
   }
 
   // A peer's keys as this form decides them: editable only where the peer
-  // lets an admin peer change them, with the peer's reason where not.
+  // lets a peer change them, with the peer's reason where not.
   function asPeer(c: NodeConfig): NodeConfig {
     return {
       ...c,

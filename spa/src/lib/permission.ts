@@ -124,8 +124,8 @@ export function editedArguments(
  * restart, which allows it too), saving an egress host to the
  * repository, and saving a fetch pattern to the channel's allow list. That
  * node confirms them with its own passkey; a peer showing the card confirms
- * them with the peer's, and the holder takes that only from a node its
- * `[mesh] admin_peers` names.
+ * them with the peer's, and the holder takes that only with the operator's
+ * word, signed by the operator key.
  */
 export function stepUpOptions(p: Pick<Permission, 'raw_input'>): string[] {
   if (!p.raw_input) return []
@@ -147,8 +147,8 @@ export function stepUpOptions(p: Pick<Permission, 'raw_input'>): string[] {
  * answers, while that node is not one this node knows (the node list has not
  * loaded, or the owner has left), since nothing here could confirm them for
  * it. A known peer's are offered: allowing one asks for this node's passkey,
- * and the peer refuses it, saying why, unless its `[mesh] admin_peers` names
- * this node. The Home lane and the card both ask this, so the two never
+ * and the peer refuses it, saying why, unless it carries the operator's word
+ * signed by the operator key. The Home lane and the card both ask this, so the two never
  * disagree.
  */
 export function withheldOptions(nodes: NodeInfo[], p: Pick<Permission, 'node_id' | 'raw_input'>): string[] {

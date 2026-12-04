@@ -973,9 +973,8 @@ pub(crate) fn reprobe_after(s: &AppState, outcome: &edit::EditOutcome) {
 //
 // The admin peer (A) reads and edits another node's (B's) file over the
 // mesh. B answers a read with exactly `view`, and runs an edit exactly as
-// `patch_config` does, as an editor that may not change `[mesh]
-// admin_peers`, once `mesh::admin` has admitted the statement A's operator
-// confirmed for it. Both answer `{status, body}`: the status and body the
+// `patch_config` does, as an editor that may not change who reaches it, once
+// `mesh::admin` has admitted the operator's word for it. Both answer `{status, body}`: the status and body the
 // same request made at B would have had, which A relays as its own answer.
 // ---------------------------------------------------------------------------
 
@@ -1118,9 +1117,6 @@ pub(crate) async fn on_peer_status(
             CommandError::Timeout => {
                 peer_refusal(StatusCode::GATEWAY_TIMEOUT, "timeout", e.to_string())
             }
-            CommandError::Refused(m) if m.contains("admin_peers") => {
-                peer_refusal(StatusCode::FORBIDDEN, "not_admin_peer", m)
-            }
             CommandError::Refused(m) if m.contains("older build") => {
                 peer_refusal(StatusCode::CONFLICT, "older_build", m)
             }
@@ -1215,9 +1211,7 @@ fn with_node(mut v: Value, s: &AppState, node_id: &str) -> Value {
 }
 
 /// `GET /api/nodes/{id}/config`: that node's `node.toml`, as its own `GET
-/// /api/config` shows it, read over the mesh. A peer answers only if its
-/// `[mesh] admin_peers` names this node; otherwise the refusal says so
-/// (`not_admin_peer`).
+/// /api/config` shows it, read over the mesh, for any member of the mesh.
 pub async fn get_node_config(
     State(s): State<AppState>,
     Path(node_id): Path<String>,
@@ -1244,13 +1238,12 @@ fn peer_rules(read: &Value) -> crate::config::HostRules {
 ///
 /// For a peer, decided here first, against the file as the peer shows it
 /// (`ConfigRead`): the request must read, the file must still be the version
-/// it names, and it must change only keys a peer may (not `[mesh]
-/// admin_peers`, nor a host-only key). The prompt lists what it changes there,
-/// worked out here from that file, as `On <peer>: ...` within one prompt's
-/// length. Then it is confirmed here (a passkey off this machine), this node
-/// signs what was confirmed, and the peer runs it only if it names this node
-/// in its `[mesh] admin_peers` and the statement holds for exactly this edit
-/// on it (`mesh::admin`). The peer checks everything again, against its own
+/// it names, and it must change only keys a peer may (not who reaches it,
+/// nor a host-only key). The prompt lists what it changes there, worked out
+/// here from that file, as `On <peer>: ...` within one prompt's length. Then
+/// the operator confirms it (`peer_admin::confirm`), and the peer runs it
+/// only with the operator's word for exactly this edit on it
+/// (`mesh::admin`). The peer checks everything again, against its own
 /// file and its own host.
 pub async fn patch_node_config(
     State(s): State<AppState>,
@@ -1553,13 +1546,12 @@ mod tests {
         );
     }
 
-    /// A peer this node lets administer it may change what a remote edit
-    /// may, but never who may administer this node: not the key, not a
-    /// table holding it, not by removing it.
+    /// A peer may change what a remote edit may, but never who may reach
+    /// this node: not the key, not a table holding it, not by removing it.
     #[test]
-    fn a_peer_never_changes_who_may_administer_the_node() {
-        let peers = toml::Value::Array(vec![toml::Value::String("ab".repeat(32))]);
-        let set = op_set("mesh.admin_peers", peers.clone());
+    fn a_peer_never_changes_who_may_reach_the_node() {
+        let hub = toml::Value::String("https://hub.example".into());
+        let set = op_set("mesh.hub_url", hub.clone());
         assert!(check_named(std::slice::from_ref(&set), Editor::Remote).is_empty());
         assert!(check_named(std::slice::from_ref(&set), Editor::Local).is_empty());
         let errors = check_named(std::slice::from_ref(&set), Editor::Peer);
@@ -1568,11 +1560,11 @@ mod tests {
             "{}",
             errors[0].message
         );
-        let removed = Op::remove(KeyPath::parse("mesh.admin_peers").unwrap());
+        let removed = Op::remove(KeyPath::parse("mesh.hub_url").unwrap());
         assert_eq!(check_named(&[removed], Editor::Peer).len(), 1);
         // A table set or removed whole that holds it, before or after.
         let mut table = toml::Table::new();
-        table.insert("admin_peers".into(), peers.clone());
+        table.insert("hub_url".into(), hub.clone());
         let errors = check_changes(
             &[change(
                 "mesh",
