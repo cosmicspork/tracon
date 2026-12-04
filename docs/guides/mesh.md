@@ -205,7 +205,13 @@ card and question text, and the content of each review you open there, its diff
 included. It stores no transcript, credential, sign-in, repository record, clone,
 document or memory of the channel, and it starts, forks, moves and schedules no session
 on it: it refuses, saying it does not hold the channel, and the composer does not offer
-it for that channel.
+it for that channel. **Settings → Mesh** lists, for each node, the channels it holds and
+the ones it only shows.
+
+An answer given on any node goes to the node that owns the card; one that is away takes
+it when it returns, and the card stays waiting there until then. A node pushes to the
+devices paired with it for every channel it shows, held or not, and a channel whose
+pushes are turned off is silent on every node: its owners say so beside its cards.
 
 ## Who is in the mesh
 

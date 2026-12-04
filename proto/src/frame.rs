@@ -476,6 +476,11 @@ pub enum Payload {
     Shown {
         channel: String,
         payload: Box<Payload>,
+        /// Whether the channel pushes to the operator's devices, which a
+        /// node without its bindings cannot read for itself. Absent from an
+        /// older sender: pushes, as for a channel with no bindings.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        notify: Option<bool>,
     },
 }
 

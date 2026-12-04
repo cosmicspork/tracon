@@ -1110,9 +1110,17 @@ impl MeshClient {
         if !others {
             return;
         }
+        let notify = self
+            .store
+            .channel_get(channel)
+            .ok()
+            .flatten()
+            .and_then(|row| serde_json::from_str::<Value>(&row.bindings_json).ok())
+            .map(|bindings| crate::notify::enabled(&bindings));
         let shown = Payload::Shown {
             channel: channel.to_string(),
             payload: Box::new(payload.clone()),
+            notify,
         };
         let sealed = self.keyring(MESH_CHANNEL).and_then(|ring| {
             Envelope::seal_channel(&self.identity, MESH_CHANNEL, None, &ring, &shown, now_ms())
@@ -1436,9 +1444,17 @@ impl MeshClient {
             if self.store.channel_get(channel).ok().flatten().is_some() {
                 return Opened::Ignored;
             }
-            let Payload::Shown { channel, payload } = payload else {
+            let Payload::Shown {
+                channel,
+                payload,
+                notify,
+            } = payload
+            else {
                 unreachable!()
             };
+            if let Some(notify) = notify {
+                crate::notify::note_shown(&self.store, &channel, notify);
+            }
             if !payload.is_shown() {
                 tracing::warn!(%sender, %channel, "a shown frame carried what is not shown; dropped");
                 return Opened::Ignored;
