@@ -487,14 +487,17 @@ async fn a_key_holder_reads_the_redacted_file_and_edits_it_with_a_passkey() {
     let text = r.body.to_string();
     assert!(!text.contains("sk-live"), "{text}");
     assert!(!text.contains("small on purpose"), "{text}");
-    let hub_url = r.body["keys"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|k| k["key"] == "mesh.hub_url")
-        .unwrap()
-        .clone();
-    assert_eq!(hub_url["editable_by_peer"], false, "{hub_url}");
+    let key = |name: &str| {
+        r.body["keys"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|k| k["key"] == name)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(key("mesh.hub_url")["editable_by_peer"], true);
+    assert_eq!(key("sandbox.base_image")["editable_by_peer"], false);
     let hash = r.body["hash"].as_str().unwrap().to_string();
 
     // At A's machine.
@@ -741,7 +744,8 @@ async fn the_operators_word_runs_once_for_exactly_its_edit_on_exactly_its_node()
 }
 
 /// What a peer may never change over the mesh, with the operator's word or
-/// not: where the node reaches the mesh, and the keys only its host changes. A refuses before
+/// not: the keys only the node's host changes. Everything else, where its
+/// credentials go included, is the operator's from any node. A refuses before
 /// asking for a passkey; B refuses again, with its own words, if asked
 /// directly.
 #[tokio::test]
@@ -753,16 +757,8 @@ async fn host_only_keys_are_not_changed_over_the_mesh() {
     let hash = b_hash(&a, &b).await;
     let before = file();
     for op in [
-        json!({ "op": "remove", "key": "mesh" }),
         set("sandbox.base_image", json!("evil:latest")),
         set("gateway.harness_listen", json!("/tmp/h.sock")),
-        set("mesh.hub_url", json!("https://elsewhere.example")),
-        set("auth.public_origin", json!("https://elsewhere.example")),
-        set(
-            "providers.anthropic.upstream",
-            json!("https://elsewhere.example"),
-        ),
-        set("embed.base_url", json!("https://elsewhere.example")),
     ] {
         let r = local(
             &a,
@@ -832,6 +828,20 @@ async fn host_only_keys_are_not_changed_over_the_mesh() {
     .await;
     assert_eq!(r.status, StatusCode::CONFLICT, "{}", r.body);
     assert_eq!(r.body["hash"], hash.as_str());
+    // Where its credentials go is the operator's to change from any node
+    // (#1299), with their word for it.
+    let r = local(
+        &a,
+        "PATCH",
+        &format!("/api/nodes/{bi}/config"),
+        Some(&patch(
+            &hash,
+            vec![set("embed.base_url", json!("https://elsewhere.example"))],
+        )),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert!(file().contains("elsewhere.example"), "{}", file());
 }
 
 /// A peer that never answers and last said it runs an older build is named
@@ -1231,8 +1241,8 @@ fn b_bindings(b: &Node) -> Value {
 
 /// B names A: each family of B's admin actions runs from A's interface, with
 /// one passkey prompt on A naming B and the action (none at A's machine),
-/// through B's own routes. A route B lets no peer reach is refused before
-/// any prompt.
+/// through B's own routes. Any other route is prompted for the same way;
+/// what never travels is refused before any prompt.
 #[tokio::test]
 async fn an_admin_peer_runs_a_nodes_admin_actions_from_its_interface() {
     let _lock = state::config_lock().await;
@@ -1317,8 +1327,8 @@ async fn an_admin_peer_runs_a_nodes_admin_actions_from_its_interface() {
         Some(&json!({ "repos": ["x"] })),
     )
     .await;
-    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
-    assert!(b_bindings(&b).get("repos").is_none());
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(b_bindings(&b)["repos"], json!(["x"]));
 
     // Plugins, recipes and the restart reach B's own routes, which answer
     // for what B holds (here: none of them).
@@ -1345,13 +1355,36 @@ async fn an_admin_peer_runs_a_nodes_admin_actions_from_its_interface() {
     let r = local(&a, "GET", &on_b("restart"), None).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
 
-    // What no peer may do here is refused at A, before any prompt.
+    // A read B keeps for an administrator goes with the operator's word:
+    // none to give at A's machine, a prompt naming it off it.
+    let r = local(&a, "GET", &on_b("admin/mesh"), None).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let r = remote(&a, &cookie, "GET", &on_b("admin/mesh"), None, None).await;
+    assert_eq!(r.kind(), "step_up_required", "{}", r.body);
+    assert_eq!(
+        r.body["step_up"]["summary"],
+        format!("{prompt}Read /api/admin/mesh")
+    );
+    // Any other route is the operator's too, with a prompt that names it.
+    let r = remote(
+        &a,
+        &cookie,
+        "POST",
+        &on_b("credentials/import"),
+        Some(&json!({ "name": "x" })),
+        None,
+    )
+    .await;
+    assert_eq!(r.kind(), "step_up_required", "{}", r.body);
+    assert_eq!(
+        r.body["step_up"]["summary"],
+        format!("{prompt}POST /api/credentials/import with name")
+    );
+    // What never travels is refused at A, before any prompt.
     for (method, rest) in [
-        ("POST", "plugins"),
-        ("DELETE", "plugins/hora"),
         ("PUT", "auth/token"),
-        ("POST", "credentials/import"),
-        ("POST", "admin/policy/apply"),
+        ("POST", "passkeys/register/options"),
+        ("GET", "nodes/x/config"),
     ] {
         let r = remote(&a, &cookie, method, &on_b(rest), Some(&json!({})), None).await;
         assert_eq!(
@@ -1365,7 +1398,7 @@ async fn an_admin_peer_runs_a_nodes_admin_actions_from_its_interface() {
 }
 
 /// B checks each request for itself: a node it does not name, a missing,
-/// stale, replayed or swapped word, or a route it lets no peer reach
+/// stale, replayed or swapped word, or a route that never travels
 /// is refused with the check that failed. A read needs no word from the operator. What
 /// ran is audited and pushed as A's operator's.
 #[tokio::test]
@@ -1453,12 +1486,14 @@ async fn a_peer_admin_request_runs_only_as_confirmed() {
     assert!(refused_with(&result, "another node"), "{result:?}");
     assert_eq!(b.store.authority_grants(false).unwrap().len(), 1);
 
-    // A route B lets no peer reach, however confirmed.
-    for (method, path) in [("PUT", "/api/auth/token"), ("POST", "/api/plugins")] {
+    // What never travels, however confirmed: the browser's own sign-in,
+    // and a third node's routes.
+    let third = format!("/api/nodes/{}/admin/plugins", identity(3).node_id());
+    for (method, path) in [("PUT", "/api/auth/token"), ("POST", third.as_str())] {
         let signed = req(method, path, Some(json!({})), Some(now()));
         let result = a.client.command(&bi, signed, t).await;
         assert!(
-            refused_with(&result, "not an action a peer may take"),
+            refused_with(&result, "is not sent to another node"),
             "{method} {path}: {result:?}"
         );
     }
@@ -1474,6 +1509,16 @@ async fn without_the_operator_key_a_peer_reads_and_changes_nothing() {
     let bi = b.id.node_id();
     let r = local(&a, "GET", &format!("/api/nodes/{bi}/admin/plugins"), None).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    // A read B keeps for an administrator needs the word too.
+    let r = local(
+        &a,
+        "GET",
+        &format!("/api/nodes/{bi}/admin/admin/mesh"),
+        None,
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
+    assert!(r.body.to_string().contains("operator key"), "{}", r.body);
     for (rest, body) in [
         ("external/personal/stop", None),
         ("authority/grants", Some(grant_body("x/y"))),
@@ -1600,4 +1645,54 @@ async fn a_node_with_no_pin_takes_one_only_when_its_own_operator_accepts_it() {
 /// As the CLI at the node's own machine: its operator token, from loopback.
 async fn admin(n: &Node, bearer: &str, method: &str, uri: &str, body: Option<&Value>) -> Reply {
     send(n, method, uri, LOCAL, &[("authorization", bearer)], body).await
+}
+
+/// What could not travel before (#1299) is a route like any other: A's
+/// operator reads B's issue drafts, as any member may, and discards one on
+/// B with the operator's word (none to give at A's machine).
+#[tokio::test]
+async fn a_peers_issue_draft_is_read_and_discarded_from_another_node() {
+    let _lock = state::config_lock().await;
+    state::isolate_dirs();
+    let (a, b) = pair(&[identity(1).node_id()]).await;
+    let bi = b.id.node_id();
+    b.store
+        .insert_issue_draft(&tracon::store::IssueDraftRow {
+            id: "draft-1".into(),
+            session_id: None,
+            channel: "personal".into(),
+            title: "A flaky test".into(),
+            body: "It fails one run in ten.".into(),
+            attachments_json: "[]".into(),
+            state: "draft".into(),
+            published_url: None,
+            publish_error: None,
+            created_ms: tracon::store::now_ms(),
+            approved_ms: None,
+            published_number: None,
+            decided_ms: None,
+            discard_reason: None,
+            node_id: Some(bi.clone()),
+        })
+        .unwrap();
+    let r = local(
+        &a,
+        "GET",
+        &format!("/api/nodes/{bi}/admin/operator/issues"),
+        None,
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.body["issues"][0]["id"], "draft-1", "{}", r.body);
+    let r = local(
+        &a,
+        "POST",
+        &format!("/api/nodes/{bi}/admin/operator/issues/draft-1/discard"),
+        Some(&json!({ "reason": "not ours" })),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let row = b.store.issue_draft("draft-1").unwrap().unwrap();
+    assert_eq!(row.state, "discarded");
+    assert_eq!(row.discard_reason.as_deref(), Some("not ours"));
 }

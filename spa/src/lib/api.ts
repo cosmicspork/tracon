@@ -354,7 +354,7 @@ export function answerBody(
  * is empty, or the peer's, run there over the mesh (`/api/nodes/{id}/admin/...`).
  * A peer answers any mesh member's read, runs a write only with the operator's
  * word for it (signed by the operator key, here or at the mesh's home), runs
- * only the admin routes it lets a peer reach, and takes no query. A write is
+ * no other node's route or browser sign-in route, and takes no query. A write is
  * confirmed with a prompt naming the peer.
  */
 export function nodePath(node: string | undefined, path: string): string {
@@ -416,11 +416,13 @@ export const api = {
     call<ForkResult>('POST', `/api/sessions/${encodeURIComponent(id)}/fork`, body),
   stageTransfer: (transfer: CandidateTransfer) =>
     call<TransferStage>('POST', '/api/transfers/stage', { transfer }),
-  transfers: () => call<{ transfers: TransferInboxItem[] }>('GET', '/api/transfers'),
+  /** Staged transfers on this node, or (`node`) on a peer. */
+  transfers: (node = '') => call<{ transfers: TransferInboxItem[] }>('GET', nodePath(node, '/api/transfers')),
   importTransfer: (
     id: string,
     body: { confirm: true; model?: string; budget_tokens?: number; branch?: string },
-  ) => call<TransferImport>('POST', `/api/transfers/${encodeURIComponent(id)}/import`, body),
+    node = '',
+  ) => call<TransferImport>('POST', nodePath(node, `/api/transfers/${encodeURIComponent(id)}/import`), body),
   pushKey: () => call<{ key: string }>('GET', '/api/push/key'),
   /** `not_sending` is why the node sends no pushes at all, when it sends none. */
   pushDevices: () => call<{ devices: PushDevice[]; not_sending: string | null }>('GET', '/api/push/subscriptions'),
@@ -778,8 +780,8 @@ export const api = {
   /** Record that a publication stopped after its push was finished by hand
    * at `change` (its web address or number). The node asks the forge and
    * refuses a change that is not exactly this publication's. An admin action. */
-  reconcilePublication: (id: string, publicationId: string, change: string) =>
-    call<{ state: string; published?: string }>('POST', `/api/reviews/${id}/publication/reconcile`, {
+  reconcilePublication: (id: string, publicationId: string, change: string, node = '') =>
+    call<{ state: string; published?: string }>('POST', nodePath(node, `/api/reviews/${encodeURIComponent(id)}/publication/reconcile`), {
       publication_id: publicationId,
       change,
     }),
@@ -787,9 +789,10 @@ export const api = {
   /** Keep watching a peer's review while its page is open; false once no watch is held. */
   watchReview: (id: string) => call<{ watching: boolean }>('POST', `/api/reviews/${id}/watch`),
   stopFollowUp: (id: string, stop: boolean) => call<FollowUp>('POST', `/api/reviews/${id}/follow-up`, { stop }),
-  /** Mark the change a review updates ready for review, or turn it back into a draft. */
-  markReviewReady: (id: string, ready: boolean) =>
-    call<{ change_draft: ChangeDraft | null }>('POST', `/api/reviews/${id}/ready`, { ready }),
+  /** Mark the change a review updates ready for review, or turn it back
+      into a draft: on this node, or (`node`) on the peer that owns it. */
+  markReviewReady: (id: string, ready: boolean, node = '') =>
+    call<{ change_draft: ChangeDraft | null }>('POST', nodePath(node, `/api/reviews/${encodeURIComponent(id)}/ready`), { ready }),
   /** Start a fresh review session on a review: an admin action. On a peer's
    * review, the node that owns it starts one, refused once it holds a newer
    * revision than `revisionId`, the one the operator was reading. */
@@ -1130,24 +1133,27 @@ export const api = {
     }),
   nodeProviderCode: (nodeId: string, name: string, code: string) =>
     call<{ ok: boolean }>('POST', `/api/nodes/${nodeId}/providers/${name}/code`, { code }),
-  operatorQuestions: () => call<{ questions: OperatorQuestion[] }>('GET', '/api/operator/questions'),
+  // Questions and issue drafts on this node, or (`node`) on a peer, read
+  // and acted on there (`nodePath`).
+  operatorQuestions: (node = '') =>
+    call<{ questions: OperatorQuestion[] }>('GET', nodePath(node, '/api/operator/questions')),
   /** An answer picks one of the question's choices, says something in the
       operator's own words, or both. */
-  answerOperatorQuestion: (id: string, answer: { choice?: string; text?: string }) =>
-    call<{ answered: boolean }>('POST', `/api/operator/questions/${id}/answer`, answer),
-  cancelOperatorQuestion: (id: string) =>
-    call<{ cancelled: boolean }>('POST', `/api/operator/questions/${id}/cancel`),
-  operatorIssues: () => call<{ issues: OperatorIssue[] }>('GET', '/api/operator/issues'),
-  publishOperatorIssue: (id: string) =>
-    call<{ published: boolean; url: string }>('POST', `/api/operator/issues/${id}/publish`),
-  discardOperatorIssue: (id: string, reason?: string) =>
+  answerOperatorQuestion: (id: string, answer: { choice?: string; text?: string }, node = '') =>
+    call<{ answered: boolean }>('POST', nodePath(node, `/api/operator/questions/${encodeURIComponent(id)}/answer`), answer),
+  cancelOperatorQuestion: (id: string, node = '') =>
+    call<{ cancelled: boolean }>('POST', nodePath(node, `/api/operator/questions/${encodeURIComponent(id)}/cancel`)),
+  operatorIssues: (node = '') => call<{ issues: OperatorIssue[] }>('GET', nodePath(node, '/api/operator/issues')),
+  publishOperatorIssue: (id: string, node = '') =>
+    call<{ published: boolean; url: string }>('POST', nodePath(node, `/api/operator/issues/${encodeURIComponent(id)}/publish`)),
+  discardOperatorIssue: (id: string, reason?: string, node = '') =>
     call<{ discarded: boolean; state: string; reason: string | null }>(
       'POST',
-      `/api/operator/issues/${id}/discard`,
+      nodePath(node, `/api/operator/issues/${encodeURIComponent(id)}/discard`),
       { reason: reason?.trim() || null },
     ),
-  reconcileOperatorIssue: (id: string) =>
-    call<{ reconciled: boolean; state: string }>('POST', `/api/operator/issues/${id}/reconcile`, {
+  reconcileOperatorIssue: (id: string, node = '') =>
+    call<{ reconciled: boolean; state: string }>('POST', nodePath(node, `/api/operator/issues/${encodeURIComponent(id)}/reconcile`), {
       confirmed_absent: true,
     }),
   operatorNotifications: () =>

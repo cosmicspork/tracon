@@ -988,7 +988,7 @@
     busy = true
     error = null
     try {
-      changeDraft = (await api.markReviewReady(id, ready)).change_draft
+      changeDraft = (await api.markReviewReady(id, ready, remoteOwner ?? '')).change_draft
     } catch (e) {
       error = e instanceof Error ? e.message : String(e)
     } finally {
@@ -1051,7 +1051,7 @@
     error = null
     try {
       decided = true
-      const res = await api.reconcilePublication(id, latest.id, change)
+      const res = await api.reconcilePublication(id, latest.id, change, remoteOwner ?? '')
       reconcileChange = null
       await store.refetch()
       leaveAfterVerdict(router, {
@@ -1321,11 +1321,10 @@
       {#if drafting}
         <span class="drafting">
           {#if drafting.note}<span class="chip" class:warn={changeDraft?.draft}>{drafting.note}</span>{/if}
-          {#if !remoteOwner}
-            {#each drafting.actions as action (action.label)}
-              <button class="lnk" disabled={busy} onclick={() => markReady(action.ready)}>{action.label}</button>
-            {/each}
-          {/if}
+          <!-- On a peer's review, the owner marks it, with the operator's word. -->
+          {#each drafting.actions as action (action.label)}
+            <button class="lnk" disabled={busy} onclick={() => markReady(action.ready)}>{action.label}</button>
+          {/each}
         </span>
       {/if}
     </dd>
@@ -1429,15 +1428,13 @@
       {:else if settled.refusal}
         <span class="note">{settled.refusal}</span>
       {/if}
-      {#if !remoteOwner}
-        {@render publishedAt()}
-      {/if}
+      {@render publishedAt()}
     </div>
   {:else if publishing && !publishingNow}
     <div class="banner crit">
       publication outcome requires reconciliation <b>· this review may have reached the forge; do not approve, revise, or reject it again</b>
     </div>
-    {#if publication?.latest && !remoteOwner}
+    {#if publication?.latest}
       <div class="recover">{@render publishedAt()}</div>
     {/if}
   {/if}

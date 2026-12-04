@@ -4,9 +4,12 @@
   import { nameOf, nodeDisplayName } from '../lib/names'
   import Name from './Name.svelte'
   import { api } from '../lib/api'
+  import { withPeers } from '../lib/interventions'
   import type { CandidateTransfer, TransferInboxItem } from '../lib/types'
 
-  let transfers = $state<TransferInboxItem[]>([])
+  // This node's staged packages, then each reachable peer's, started where
+  // each is staged (with the operator's word on a peer, #1299).
+  let transfers = $state<(TransferInboxItem & { held_by?: string })[]>([])
   let loading = $state(true)
   // Whether the list was ever read: an unreadable inbox is not an empty one.
   let listed = $state(false)
@@ -18,7 +21,14 @@
   async function refresh() {
     loading = true
     try {
-      transfers = (await api.transfers()).transfers
+      const own = (await api.transfers()).transfers
+      const peers = store.nodes.filter((node) => !node.is_self && node.reachable)
+      const theirs = await Promise.allSettled(peers.map((peer) => api.transfers(peer.id)))
+      const held = new Map<string, TransferInboxItem[]>()
+      theirs.forEach((r, i) => {
+        if (r.status === 'fulfilled') held.set(peers[i].id, r.value.transfers)
+      })
+      transfers = withPeers(own, held)
       listed = true
       error = null
     } catch (caught) {
@@ -50,14 +60,14 @@
     }
   }
 
-  async function importTransfer(transfer: TransferInboxItem) {
+  async function importTransfer(transfer: TransferInboxItem & { held_by?: string }) {
     if (busy) return
     busy = transfer.id
     notice = null
     error = null
     try {
       const body = model ? { confirm: true as const, model } : { confirm: true as const }
-      const imported = await api.importTransfer(transfer.id, body)
+      const imported = await api.importTransfer(transfer.id, body, transfer.held_by ?? '')
       notice = `Started isolated continuation ${nameOf('session', imported.session.id)} from immutable candidate ${nameOf('transfer', transfer.candidate_id)}.`
       await refresh()
     } catch (caught) {
@@ -98,7 +108,7 @@
           <div class="transfer-meta">
             <strong><Name kind="transfer" id={transfer.candidate_id} /></strong>
             <span>
-              {transfer.channel} · source node <Name id={transfer.origin_node} label={nodeDisplayName(store.nodes, transfer.origin_node)} /> ·
+              {#if transfer.held_by}staged on {nodeDisplayName(store.nodes, transfer.held_by)} · {/if}{transfer.channel} · source node <Name id={transfer.origin_node} label={nodeDisplayName(store.nodes, transfer.origin_node)} /> ·
               {new Date(transfer.created_ms).toLocaleString()} · {transfer.files} file{transfer.files === 1 ? '' : 's'} ·
               {transfer.documents} doc{transfer.documents === 1 ? '' : 's'} · {transfer.memories} memor{transfer.memories === 1 ? 'y' : 'ies'}
               {#if transfer.note}{' · '}note: {transfer.note}{/if}

@@ -94,7 +94,7 @@
       keys: c.keys.map((k) => ({
         ...k,
         editable: k.editable_by_peer === true,
-        why_not: k.why_not_by_peer ?? k.why_not,
+        why_not: k.why_not,
       })),
     }
   }
