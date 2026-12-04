@@ -2155,7 +2155,8 @@ async fn a_peers_session_outcome_reads_its_checks_from_the_node_that_runs_it() {
 
 /// Being on the mesh is not being in a channel. A sealed command proves which
 /// node sent it; the owner still holds the sender to the channel of what it
-/// would drive, records the refusal, and lets a member through.
+/// would drive, records the refusal, and lets a member through. Answering a
+/// card is not driving it: any member of the mesh may.
 #[tokio::test]
 async fn a_peer_outside_a_channel_cannot_drive_what_is_in_it() {
     state::isolate();
@@ -2193,16 +2194,6 @@ async fn a_peer_outside_a_channel_cannot_drive_what_is_in_it() {
             session_id: "private-1".into(),
             reason: "x".into(),
         },
-        Command::Answer {
-            permission_id: "perm-1".into(),
-            option_id: "allow".into(),
-            arguments: None,
-            reason: None,
-            notes: None,
-            arguments_hash: None,
-            preview_hash: None,
-            statement: None,
-        },
         // An admin peer, confirmed: still held to the channels it binds.
         confirmed(
             &a.id,
@@ -2234,6 +2225,20 @@ async fn a_peer_outside_a_channel_cannot_drive_what_is_in_it() {
         seen.contains(&ai) && seen.contains("not a member"),
         "{seen}"
     );
+    // A card is the exception (#1297): every member of the mesh is shown
+    // the channel's cards, and answers them.
+    let answer = Command::Answer {
+        permission_id: "perm-1".into(),
+        option_id: "allow".into(),
+        arguments: None,
+        reason: None,
+        notes: None,
+        arguments_hash: None,
+        preview_hash: None,
+        statement: None,
+    };
+    let answered = a.client.command(&bi, answer, t).await;
+    assert!(!refused_with(&answered, "not a member"), "{answered:?}");
 
     // A member may sign in for a channel it shares although the credential
     // here also serves one it is not in: the sign-in takes over only its own

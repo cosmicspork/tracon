@@ -800,7 +800,7 @@ pub enum SessionError {
     VersionMismatch { found: String, pinned: String },
     #[error("session not found")]
     NotFound,
-    #[error("channel {0} is not one this node holds keys for; create or enroll it first")]
+    #[error("this node does not hold channel {0}: it may show the channel's cards, but it holds none of its credentials, repositories or workspaces, so it runs none of its sessions; start it on a node that holds the channel, or create or enroll the channel here first")]
     UnknownChannel(String),
     #[error("channel {0} is archived: bring it back to start work on it again")]
     ChannelArchived(String),

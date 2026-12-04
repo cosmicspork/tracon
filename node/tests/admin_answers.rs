@@ -670,3 +670,26 @@ async fn an_admin_approval_held_by_a_peer_is_answered_there() {
     );
     assert_eq!(state_of(&h, "theirs"), "pending");
 }
+
+/// A card on a channel the peer does not hold is still answered from it
+/// when the peer is a member of the mesh (#1297): it is shown there. A node
+/// outside the mesh is still refused.
+#[tokio::test]
+async fn a_mesh_member_that_does_not_hold_the_channel_answers_its_cards() {
+    let peer = Identity::from_seed(&[48u8; 32]);
+    let (h, state) = mesh_rig(&peer, &[]).await;
+    h.store
+        .node_channels_set(&peer.node_id(), &[MESH_CHANNEL.into()])
+        .unwrap();
+    approval(&h, "shown", "jira_comment", &me().node_id(), json!({}));
+    execute(&state, &peer, answer("shown", "reject_once", None))
+        .await
+        .unwrap();
+    assert_eq!(state_of(&h, "shown"), "rejected");
+    let stranger = Identity::from_seed(&[49u8; 32]);
+    approval(&h, "hidden", "jira_comment", &me().node_id(), json!({}));
+    let refusal = execute(&state, &stranger, answer("hidden", "reject_once", None))
+        .await
+        .expect_err("not in the mesh");
+    assert!(refusal.contains("channel"), "{refusal}");
+}
