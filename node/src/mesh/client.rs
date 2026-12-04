@@ -193,6 +193,8 @@ pub struct MeshClient {
     /// The last repository proposals sent to the key's holders: their hash,
     /// and when.
     proposals_sent: Mutex<Option<([u8; 32], i64)>>,
+    /// What this node last proposed of the channels' settings, and when.
+    setting_proposals_sent: Mutex<Option<([u8; 32], i64)>>,
     /// The pending repository edits this node last sent, and when.
     edits_sent: Mutex<Option<([u8; 32], i64)>>,
     /// Peers watching this node's reviews, and this node watching peers'.
@@ -309,6 +311,7 @@ impl MeshClient {
             relisting: Mutex::new(HashMap::new()),
             snapshots_sent: Mutex::new(HashMap::new()),
             proposals_sent: Mutex::new(None),
+            setting_proposals_sent: Mutex::new(None),
             edits_sent: Mutex::new(None),
             watches: Arc::new(super::review_events::Watches::default()),
             review_sent: Mutex::new(review_sent),
@@ -1874,6 +1877,22 @@ impl MeshClient {
                 let n = self.apply_events_batch(sender, session_id, events);
                 return Opened::from(n > 0);
             }
+            Payload::SettingProposals { proposals } if env.is_direct() => {
+                if !crate::policy::bundle::holds_key() {
+                    return Opened::Ignored;
+                }
+                let signed = crate::channel_settings::receive_proposals(
+                    &self.store,
+                    sender,
+                    proposals,
+                    now_ms(),
+                );
+                if !signed.is_empty() {
+                    self.cfg.recorded.send_settings(signed);
+                    self.send_settings();
+                }
+                return Opened::Applied;
+            }
             Payload::RepoProposals { proposals } if env.is_direct() => {
                 if !crate::policy::bundle::holds_key() {
                     return Opened::Ignored;
@@ -2538,7 +2557,8 @@ impl MeshClient {
         }
         let me = self.node_id();
         if crate::policy::bundle::holds_key() {
-            let settings = crate::channel_settings::settle(&self.store);
+            let mut settings = crate::channel_settings::settle(&self.store);
+            settings.extend(crate::channel_settings::settle_proposals(&self.store));
             if !settings.is_empty() {
                 self.cfg.recorded.send_settings(settings);
                 self.send_settings();
@@ -2550,6 +2570,7 @@ impl MeshClient {
             return signed.len();
         }
         self.send_edits_at(now, false);
+        self.send_setting_proposals_at(now);
         let proposals = crate::repo_migration::proposals(&self.cfg, &self.store, now);
         let Ok(bytes) = serde_json::to_vec(&proposals) else {
             return 0;
@@ -2598,6 +2619,44 @@ impl MeshClient {
             self.send_builds();
             self.send_edits_at(now_ms(), true);
         }
+    }
+
+    /// Send the channel settings this node holds that no record says, or
+    /// that a first record overwrote, to the nodes that hold the operator
+    /// key: when they changed, or an hour on. How many nodes they were
+    /// queued for.
+    pub fn send_setting_proposals_at(&self, now: i64) -> usize {
+        if !crate::repo_records::record_mode(&self.cfg) || crate::policy::bundle::holds_key() {
+            return 0;
+        }
+        let proposals = crate::channel_settings::own_proposals(&self.store);
+        let Ok(bytes) = serde_json::to_vec(&proposals) else {
+            return 0;
+        };
+        let hash: [u8; 32] = Sha256::digest(&bytes).into();
+        let due = match *self.setting_proposals_sent.lock().unwrap() {
+            None => !proposals.is_empty(),
+            Some((last, at)) => last != hash || now - at >= 3600 * 1000,
+        };
+        if !due {
+            return 0;
+        }
+        let mut sent = 0;
+        for holder in self.key_holders() {
+            let payload = Payload::SettingProposals {
+                proposals: proposals.clone(),
+            };
+            match self.enqueue_direct(MESH_CHANNEL, &holder, &payload) {
+                Ok(()) => sent += 1,
+                Err(error) => {
+                    tracing::debug!(%holder, %error, "channel setting proposals not queued")
+                }
+            }
+        }
+        if sent > 0 {
+            *self.setting_proposals_sent.lock().unwrap() = Some((hash, now));
+        }
+        sent
     }
 
     /// The nodes this one knows hold the operator key, itself aside.

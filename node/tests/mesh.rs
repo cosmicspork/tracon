@@ -2076,10 +2076,6 @@ async fn a_channels_bindings_are_its_signed_record_and_a_handoff_no_longer_chang
     assert!(refusal.contains("did not sign it"), "{refusal}");
 }
 
-/// A channel's launch manifest items and its channel-wide grants (the
-/// fetch allow list among them) are its signed records too: made, changed,
-/// removed or revoked where the key is, the same on every node of the
-/// channel. A grant for one session stays the node's.
 /// Which plugins the mesh runs is its own record, on `@mesh`: signed where
 /// the key is, kept by every member, and sent again beside the heartbeat
 /// for a node that was away.
@@ -2122,6 +2118,102 @@ async fn the_mesh_plugin_record_reaches_every_member() {
     assert_eq!(held(&b.store, "hours").unwrap().1, None);
 }
 
+/// Manifest items were each node's own, so nodes may disagree. One a
+/// node without the key held that no record says is sent to the holder
+/// and signed when nothing disagrees; one the channel's first record
+/// overwrote there waits for the operator, who picks which the channel
+/// keeps. Both nodes read the one state directory, so "B does not hold the
+/// key" is the private half removed while B acts.
+#[tokio::test]
+async fn manifest_items_that_differ_between_nodes_wait_for_the_operator() {
+    use tracon::policy::bundle;
+    state::isolate();
+    let (a, b) = pair().await;
+    let (signing, _) = bundle::generate_key();
+    bundle::write_key(&signing).unwrap();
+    a.client.refresh_members().await.unwrap();
+    b.client.refresh_members().await.unwrap();
+    b.store
+        .set_node_holds_operator_key(&a.id.node_id(), true)
+        .unwrap();
+    let cfg = a.client.config().clone();
+    let body = |node: &Node, name: &str| {
+        node.store
+            .manifest_items("personal")
+            .unwrap()
+            .into_iter()
+            .find(|item| item.name == name)
+            .map(|item| item.body)
+    };
+
+    // A signs its style; B held another, and one A does not have.
+    a.store
+        .manifest_put_text("personal", "instruction", "style", "be brief")
+        .unwrap();
+    tracon::channel_settings::publish_manifest(&cfg, &a.store, "personal", "instruction", "style")
+        .unwrap();
+    b.store
+        .manifest_put_text("personal", "instruction", "style", "be terse")
+        .unwrap();
+    b.store
+        .manifest_put_text("personal", "instruction", "tests", "run them")
+        .unwrap();
+    a.client.send_settings();
+    a.client.drain_once().await.unwrap();
+    assert!(bundle::drop_key().unwrap());
+    b.client.pull_once().await.unwrap();
+    assert_eq!(body(&b, "style").as_deref(), Some("be brief"));
+
+    // B proposes both to A: its own item, and the style the record took.
+    assert_eq!(b.client.send_setting_proposals_at(now_ms()), 1);
+    assert_eq!(
+        b.client.send_setting_proposals_at(now_ms()),
+        0,
+        "not again unchanged"
+    );
+    b.client.drain_once().await.unwrap();
+    bundle::write_key(&signing).unwrap();
+    a.client.pull_once().await.unwrap();
+    assert_eq!(
+        body(&a, "tests").as_deref(),
+        Some("run them"),
+        "nothing disagreed, so it is the channel's"
+    );
+    let waiting = tracon::channel_settings::waiting(&a.store);
+    assert_eq!(waiting.len(), 1, "{waiting:?}");
+    assert_eq!(waiting[0]["key"], "manifest/instruction/style");
+    assert_eq!(waiting[0]["why"], "differs from what the channel holds");
+    assert_eq!(waiting[0]["proposals"][0]["node"], b.id.node_id());
+    assert_eq!(waiting[0]["proposals"][0]["value"]["body"], "be terse");
+
+    // The operator keeps B's: signed, the same on both, and nothing waits.
+    let record = tracon::channel_settings::resolve(
+        &a.store,
+        "personal",
+        "manifest/instruction/style",
+        Some(&b.id.node_id()),
+    )
+    .unwrap()
+    .unwrap();
+    assert!(tracon::channel_settings::waiting(&a.store).is_empty());
+    assert_eq!(body(&a, "style").as_deref(), Some("be terse"));
+    cfg.recorded.send_settings(vec![record]);
+    a.client.send_settings();
+    a.client.drain_once().await.unwrap();
+    assert!(bundle::drop_key().unwrap());
+    b.client.pull_once().await.unwrap();
+    assert_eq!(body(&b, "style").as_deref(), Some("be terse"));
+    assert!(
+        tracon::channel_settings::own_proposals(&b.store).is_empty(),
+        "B's proposals are settled"
+    );
+    bundle::write_key(&signing).unwrap();
+}
+
+/// A channel's launch manifest items and its channel-wide grants (the
+/// fetch allow list among them) are its signed records too: made, changed,
+/// removed or revoked where the key is, the same on every node of the
+/// channel. A grant for one session stays the node's.
 #[tokio::test]
 async fn a_channels_manifest_and_grants_follow_the_key_to_every_node() {
     use tracon::policy::bundle;

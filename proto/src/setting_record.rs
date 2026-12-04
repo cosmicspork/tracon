@@ -16,6 +16,19 @@ pub const MAX_VALUE_BYTES: usize = 256 * 1024;
 /// object without the ones each node keeps for itself.
 pub const BINDINGS: &str = "bindings";
 
+/// A channel setting as a node without the operator key held it before the
+/// channel had a record of it, or as it held it when the first record came
+/// and differed: sent to the nodes that hold the key, where the operator
+/// picks which value the channel keeps. Never signed; a holder only reads
+/// it to show it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SettingProposal {
+    pub channel: String,
+    pub key: String,
+    /// The value as compact JSON.
+    pub value: String,
+}
+
 /// One setting of a channel, or its removal.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SettingRecord {

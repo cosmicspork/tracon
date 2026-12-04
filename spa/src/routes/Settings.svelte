@@ -7,6 +7,7 @@
   import { generatedName, nodeDisplayName } from '../lib/names'
   import { isTauri } from '@tauri-apps/api/core'
   import LaunchManifest from '../components/LaunchManifest.svelte'
+  import ChannelSettingsWaiting from '../components/settings/ChannelSettingsWaiting.svelte'
   import Navigation from '../components/settings/Navigation.svelte'
   import QrScanner from '../components/QrScanner.svelte'
   import { api } from '../lib/api'
@@ -1028,6 +1029,7 @@
   {#if store.channels.length}<ChannelNotifications />{/if}
   {#if store.nodes.some((node) => !node.is_self)}<PeerChannels />{/if}
   <ChannelMeters />
+  <ChannelSettingsWaiting />
   <LaunchManifest />
   <Repositories />
   {#if store.nodes.some((node) => !node.is_self)}<PeerConfig only="repo" />{/if}

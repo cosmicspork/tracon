@@ -150,6 +150,15 @@ without the key. An address allowed from an approval card there is saved for tha
 session alone. A grant for one session is always its node's. The data export carries
 the records (`setting_record`).
 
+Those items and grants were each node's own before, so nodes may hold them differently.
+A node without the key sends the nodes that hold it each item or grant it has that no
+record says, and each that the channel's first record replaced there with something
+else. One that nothing disagrees with is signed as the channel's. The rest wait in
+**Settings → Channels**, under **Channel settings waiting for you**, on a node that
+holds the key, beside what the channel holds now: **Keep** on one signs it as the
+channel's, the same on every node, and the others stop waiting. Two nodes' items never
+replace each other silently.
+
 **Moving or forking a session.** A session screen's **Move or fork** panel sends work
 to another node of the channel, or forks it here.
 

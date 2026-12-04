@@ -2237,6 +2237,20 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (channel, key)
     );
     "#,
+    // 114: channel settings other nodes held before the channel had a
+    // record of them, or that its first record overwrote, kept where the
+    // operator key is until the operator picks one
+    // (`crate::channel_settings::waiting`).
+    r#"
+    CREATE TABLE setting_proposal (
+        node        TEXT NOT NULL,
+        channel     TEXT NOT NULL,
+        key         TEXT NOT NULL,
+        value_json  TEXT NOT NULL,
+        received_ms INTEGER NOT NULL,
+        PRIMARY KEY (node, channel, key)
+    );
+    "#,
 ];
 
 /// Migrations that SQL alone cannot express, run right after the numbered

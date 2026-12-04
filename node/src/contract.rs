@@ -86,6 +86,7 @@ pub const KINDS: &[(&str, &[&str])] = &[
             "authority_action",
             "repo_proposal",
             "repo_edit",
+            "setting_proposal",
             "session_mute",
         ],
     ),
