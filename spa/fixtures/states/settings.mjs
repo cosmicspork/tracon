@@ -720,6 +720,7 @@ const BASE = {
     plugins: [
       { name: 'hours', title: 'Hours', installed: true, replica: true, owner: PEER, owner_since_ms: Date.now() - 86400000, copy: { sha256: 'ab'.repeat(32), version: '0.4.0', schema: 2, taken_ms: Date.now() - 20000, received_ms: Date.now() - 18000, from: PEER } },
       { name: 'documents', title: 'Documents', installed: true, replica: true, owner: null, owner_since_ms: null },
+      { name: 'notes', title: 'Notes', installed: true, replica: true, owner: SELF, owner_since_ms: Date.now() - 3 * 86400000, sent: { sha256: 'cd'.repeat(32), taken_ms: Date.now() - 60000, pieces: 1 }, moving: { from: SELF, to: PEER, started_ms: Date.now() - 30000 } },
       { name: 'sql-review', title: 'SQL review', installed: true, replica: false, owner: null, owner_since_ms: null },
     ],
     holders: [SELF, PEER],

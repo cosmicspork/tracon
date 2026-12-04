@@ -10,10 +10,11 @@
 //!
 //! The record's value is `{"node": "<id>"}`, a node that holds the channel.
 //! Where the key is held, the operator names the first owner of each
-//! plugin ([`set`]). Moving the data to another owner is its own step,
-//! which exports on the old owner and imports on the new one before the
-//! record changes, so a record that already names an owner is not
-//! replaced here.
+//! plugin ([`set`]). Moving the data to another owner is its own step
+//! ([`crate::plugin_move`]): the old owner stops taking writes and sends a
+//! last snapshot, and only then does the record change, to
+//! `{"node": "<new>", "from": {"node": "<old>", "snapshot": "<sha256>"}}`,
+//! so the new owner starts from that snapshot.
 
 use serde::{Deserialize, Serialize};
 
@@ -32,25 +33,54 @@ pub fn key(plugin: &str) -> String {
 #[serde(deny_unknown_fields)]
 pub struct Owner {
     pub node: String,
+    /// Where the data came from when it moved here: the node that owned it,
+    /// and the snapshot it sent last.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<From>,
+}
+
+/// The owner a plugin's data moved from, and its last snapshot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct From {
+    pub node: String,
+    pub snapshot: String,
+}
+
+fn hex64(text: &str) -> bool {
+    text.len() == 64 && text.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 /// Read a record's value, refusing one that names no node.
 pub fn parse(value: &str) -> Result<Owner, String> {
     let owner: Owner = serde_json::from_str(value)
         .map_err(|_| "a plugin owner record does not name a node".to_string())?;
-    if owner.node.len() != 64 || !owner.node.bytes().all(|b| b.is_ascii_hexdigit()) {
+    if !hex64(&owner.node) {
         return Err("a plugin owner record names a node by its 64-character id".into());
+    }
+    if let Some(from) = &owner.from {
+        if !hex64(&from.node) || !hex64(&from.snapshot) || from.node == owner.node {
+            return Err(
+                "a plugin owner record names the node its data moved from and that node's last snapshot"
+                    .into(),
+            );
+        }
     }
     Ok(owner)
 }
 
-/// The node that owns `plugin`'s data on `channel`, when one is recorded.
-pub fn owner_of(store: &Store, channel: &str, plugin: &str) -> Option<String> {
+/// The record naming `plugin`'s owner on `channel`, when there is one.
+pub fn record_of(store: &Store, channel: &str, plugin: &str) -> Option<Owner> {
     let record = store
         .setting_record_get(channel, &key(plugin))
         .ok()
         .flatten()?;
-    Some(parse(record.value.as_deref()?).ok()?.node)
+    parse(record.value.as_deref()?).ok()
+}
+
+/// The node that owns `plugin`'s data on `channel`, when one is recorded.
+pub fn owner_of(store: &Store, channel: &str, plugin: &str) -> Option<String> {
+    record_of(store, channel, plugin).map(|owner| owner.node)
 }
 
 /// Every plugin owner recorded on `channel`: plugin, node, and when the
@@ -79,6 +109,23 @@ pub fn set(
     plugin: &str,
     node: &str,
 ) -> Result<proto::setting_record::SettingRecord, String> {
+    if let Some(held) = check(cfg, store, channel, plugin, node)? {
+        return Err(format!(
+            "plugin {plugin} already has an owner on {channel}, node {held}; move its data instead"
+        ));
+    }
+    sign(store, channel, plugin, node, None)
+}
+
+/// Whether `node` may be named the owner of `plugin`'s data on `channel`
+/// here: the checks [`set`] makes, and the owner held now, if any.
+pub fn check(
+    cfg: &Config,
+    store: &Store,
+    channel: &str,
+    plugin: &str,
+    node: &str,
+) -> Result<Option<String>, String> {
     if channel.starts_with('@') {
         return Err(format!("{channel} is not a channel a plugin keeps data on"));
     }
@@ -111,20 +158,25 @@ pub fn set(
         return Err(format!("node {node} does not hold channel {channel}"));
     }
     match owner_of(store, channel, plugin) {
-        Some(held) if held == node => {
-            return Err(format!(
-                "node {node} already owns plugin {plugin}'s data on {channel}"
-            ))
-        }
-        Some(_) => {
-            return Err(format!(
-                "plugin {plugin} already has an owner on {channel}; moving its data to another node is not supported yet"
-            ))
-        }
-        None => {}
+        Some(held) if held == node => Err(format!(
+            "node {node} already owns plugin {plugin}'s data on {channel}"
+        )),
+        held => Ok(held),
     }
+}
+
+/// Sign the record naming `node` the owner of `plugin`'s data on `channel`,
+/// moved `from` another node when it is given.
+pub fn sign(
+    store: &Store,
+    channel: &str,
+    plugin: &str,
+    node: &str,
+    from: Option<From>,
+) -> Result<proto::setting_record::SettingRecord, String> {
     let value = serde_json::to_string(&Owner {
         node: node.to_string(),
+        from,
     })
     .map_err(|e| e.to_string())?;
     crate::channel_settings::sign(store, channel, &key(plugin), Some(value))
@@ -141,6 +193,18 @@ mod tests {
         assert!(parse(r#"{"node":"laptop"}"#).is_err());
         assert!(parse(r#"{"node":"x","also":1}"#).is_err());
         assert!(parse("[]").is_err());
+        let old = "c".repeat(64);
+        let moved = parse(&format!(
+            r#"{{"node":"{id}","from":{{"node":"{old}","snapshot":"{}"}}}}"#,
+            "d".repeat(64)
+        ))
+        .unwrap();
+        assert_eq!(moved.from.unwrap().node, old);
+        assert!(parse(&format!(
+            r#"{{"node":"{id}","from":{{"node":"{id}","snapshot":"{}"}}}}"#,
+            "d".repeat(64)
+        ))
+        .is_err());
     }
 
     #[test]

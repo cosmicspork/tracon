@@ -43,6 +43,7 @@ pub mod notify;
 pub mod oauth;
 pub mod outcome;
 pub mod plugin;
+pub mod plugin_move;
 pub mod plugin_owner;
 pub mod plugin_records;
 pub mod plugin_snapshot;

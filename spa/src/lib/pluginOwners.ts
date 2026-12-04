@@ -9,8 +9,13 @@ export interface PluginDataRow {
   owner: string | null
   ownerText: string
   elsewhere: string
-  /** Whether the operator can name an owner for it from here. */
+  /** Whether the operator can name an owner for it from here, or move
+      its data to another node. */
   settable: boolean
+  /** What the button does: name the first owner, or move the data. */
+  action: 'Set owner' | 'Move data'
+  /** The nodes the operator can pick. */
+  choices: string[]
 }
 
 export function pluginDataRow(
@@ -23,7 +28,15 @@ export function pluginDataRow(
 ): PluginDataRow {
   const name = plugin.title ?? plugin.name
   if (!plugin.replica) {
-    return { name, owner: null, ownerText: 'Each node', elsewhere: 'Every node keeps its own data.', settable: false }
+    return {
+      name,
+      owner: null,
+      ownerText: 'Each node',
+      elsewhere: 'Every node keeps its own data.',
+      settable: false,
+      action: 'Set owner',
+      choices: [],
+    }
   }
   if (!plugin.owner) {
     return {
@@ -34,6 +47,8 @@ export function pluginDataRow(
         ? 'Each node keeps its own data until you name an owner.'
         : 'Each node keeps its own data until an owner is named on a node that holds the operator key.',
       settable: canSet && holders.length > 0,
+      action: 'Set owner',
+      choices: holders,
     }
   }
   const others = holders.filter((id) => id !== plugin.owner)
@@ -51,11 +66,16 @@ export function pluginDataRow(
   } else {
     elsewhere = `Read copies on ${others.map(nodeName).join(', ')}`
   }
+  const moving = plugin.moving && plugin.moving.from === plugin.owner ? plugin.moving : null
   return {
     name,
     owner: nodeName(plugin.owner),
-    ownerText: 'its data is kept here',
+    ownerText: moving
+      ? `its data is moving to ${nodeName(moving.to)}, started ${formatAge(moving.started_ms, now)} ago`
+      : 'its data is kept here',
     elsewhere,
-    settable: false,
+    settable: canSet && others.length > 0 && !moving,
+    action: 'Move data',
+    choices: others,
   }
 }

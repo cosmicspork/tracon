@@ -1013,6 +1013,23 @@ none whose schema this build's `data_schema` reads, the plugin is not started an
 says why. When a newer copy arrives, the next call starts the plugin afresh on it. The
 plugin's page is served by the same read-only instance.
 
+### Moving the data to another node
+
+On a node that holds the operator key, Settings › Channels › Plugins can move a plugin's
+data to another node that holds the channel. The owner must be online. It stops taking
+writes, waits up to a minute for writes already running, sends a last snapshot, and
+answers with its digest. Only then does the channel's record change, naming the new owner,
+the node the data came from, and that snapshot. The new owner takes that snapshot even when
+it arrives after the record, and it becomes the node's own data: the plugin restarts on it
+with writes allowed, and the new owner sends snapshots from then on.
+
+While the data moves, the old owner answers reads from its own data and refuses writes,
+including those other nodes send it, and the operator is notified of each queued write
+refused this way. Until the last snapshot reaches the new owner, the new owner answers
+neither. A move the owner does not finish within fifteen minutes is dropped, and the owner
+takes writes again. If the owner cannot make the snapshot, the data stays where it was and
+the operator is notified why.
+
 ## Calling the node back
 
 A plugin can call the node to raise an approval card, wait on it and withdraw it, push a notification to the operator, call another plugin's tool, or create, read and follow work items on its channel's ledger. It always does this as itself.

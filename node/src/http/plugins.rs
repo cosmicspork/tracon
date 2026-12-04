@@ -646,6 +646,7 @@ pub async fn channel_plugins(
             "copy": crate::plugin_snapshot::copy_of(s.store(), &channel, &row.name),
             "newer": crate::plugin_snapshot::newer_of(s.store(), &channel, &row.name),
             "sent": crate::plugin_snapshot::sent_of(s.store(), &channel, &row.name),
+            "moving": crate::plugin_move::pending_of(s.store(), &channel, &row.name),
         }));
     }
     for (name, node, ms) in &owners {
@@ -680,9 +681,11 @@ pub struct OwnerBody {
 }
 
 /// `PUT /api/channels/{name}/plugins/{plugin}/owner`: name the node that
-/// owns a plugin's data on the channel, the first time (#1303). Signed as
-/// the channel's record and sent to its nodes. An admin action, on a node
-/// that holds the operator key.
+/// owns a plugin's data on the channel (#1303). The first time, the record
+/// is signed and sent to the channel's nodes; after that, the owner is asked
+/// to move the data, and the record changes once it has
+/// ([`crate::plugin_move`]). An admin action, on a node that holds the
+/// operator key.
 pub async fn set_owner(
     State(s): State<AppState>,
     Path((channel, plugin)): Path<(String, String)>,
@@ -711,16 +714,49 @@ pub async fn set_owner(
         .map(|n| n.name)
         .filter(|n| !n.is_empty())
         .unwrap_or_else(|| node.clone());
-    req.confirm(
-        &s,
-        &format!(
+    let name_of = |id: &str| {
+        s.store()
+            .get_node(id)
+            .ok()
+            .flatten()
+            .map(|n| n.name)
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| id.to_string())
+    };
+    let held = crate::plugin_owner::owner_of(s.store(), &channel, &plugin);
+    let prompt = match &held {
+        Some(from) if *from != node => format!(
+            "Move plugin {}'s data on channel {} from {} to {}",
+            super::config_prompt::quote(&plugin),
+            super::config_prompt::quote(&channel),
+            super::config_prompt::quote(&name_of(from)),
+            super::config_prompt::quote(&shown)
+        ),
+        _ => format!(
             "Make {} the owner of plugin {}'s data on channel {}",
             super::config_prompt::quote(&shown),
             super::config_prompt::quote(&plugin),
             super::config_prompt::quote(&channel)
         ),
-    )
-    .await?;
+    };
+    req.confirm(&s, &prompt).await?;
+    if held.as_ref().is_some_and(|from| *from != node) {
+        let from = crate::plugin_move::start(
+            &s.cfg,
+            s.store(),
+            s.mesh.as_deref(),
+            &channel,
+            &plugin,
+            &node,
+        )
+        .map_err(|error| ApiError::new(StatusCode::CONFLICT, error))?;
+        return Ok(Json(json!({
+            "channel": channel,
+            "plugin": plugin,
+            "owner": from,
+            "moving_to": node,
+        })));
+    }
     let record = crate::plugin_owner::set(&s.cfg, s.store(), &channel, &plugin, &node)
         .map_err(|error| ApiError::new(StatusCode::CONFLICT, error))?;
     let issued_ms = record.issued_ms;

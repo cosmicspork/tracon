@@ -370,6 +370,25 @@ pub enum Payload {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         approval_id: Option<String>,
     },
+    /// Direct, from a node that holds the operator key to the node that owns
+    /// `plugin`'s data on the envelope's channel: move that data to `to`.
+    /// The owner stops taking writes, sends a last snapshot, and answers
+    /// with [`Payload::PluginMoved`]; the key holder then names `to` the
+    /// owner, and `to` starts from that snapshot.
+    PluginMove {
+        plugin: String,
+        to: String,
+    },
+    /// Direct, the owner's answer to [`Payload::PluginMove`]: the last
+    /// snapshot it sent (`snapshot_sha256`), or why it could not (`error`).
+    PluginMoved {
+        plugin: String,
+        to: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        snapshot_sha256: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
     /// On a channel, sealed to the nodes that hold it: credentials bound to
     /// that channel, each `{ "name": …, "credential": … }` in the broker's
     /// own row shape. Sent by a sign-in's origin when it signs in, shares or
