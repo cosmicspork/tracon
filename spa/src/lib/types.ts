@@ -717,6 +717,24 @@ export interface ReviewDependencies {
   after: ReviewDependency[]
   /** The reviews that publish after this one. */
   before: { review_id: string; title: string | null; state: string | null }[]
+  /** Reviews from the other sessions the same coordinator started (#1289). */
+  with?: ReviewGoesWith | null
+}
+
+export interface ReviewGoesWith {
+  coordinator: { session_id: string; label: string | null }
+  reviews: {
+    review_id: string
+    title: string
+    state: string
+    session_id: string | null
+    node_id: string
+    /** The repository its change is opened on. */
+    project: string | null
+    created_ms: number
+    /** `publishes before this one`, `publishes after this one`, `publishes after <title>`, or null. */
+    order: string | null
+  }[]
 }
 
 export interface ReviewContext {

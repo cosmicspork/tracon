@@ -1,7 +1,8 @@
 <script lang="ts">
   // What a review publishes after, each linked with where it stands, and what
   // publishes after it (`submit_review`'s `after`). Nothing when it is in no
-  // such order.
+  // such order. Then the reviews from the other sessions the same
+  // coordinator started, which go with this one (#1289).
   import Name from './Name.svelte'
   import type { ReviewDependencies } from '../lib/types'
 
@@ -9,6 +10,8 @@
 
   const after = $derived(dependencies?.after ?? [])
   const before = $derived(dependencies?.before ?? [])
+  const goesWith = $derived(dependencies?.with ?? null)
+  const together = $derived(goesWith?.reviews ?? [])
 </script>
 
 {#if after.length > 0 || before.length > 0}
@@ -23,6 +26,28 @@
     {/each}
   </div>
 {/if}
+{#if goesWith && together.length > 0}
+  <div class="with m" aria-label="Goes with">
+    <span class="h"
+      >goes with · started by <Name
+        kind="session"
+        id={goesWith.coordinator.session_id}
+        href="/sessions/{goesWith.coordinator.session_id}"
+        hint={goesWith.coordinator.label ?? undefined}
+      /></span
+    >
+    <ul>
+      {#each together as r (r.review_id)}
+        <li>
+          <Name kind="review" id={r.review_id} href="/reviews/{r.review_id}" hint={r.title} />
+          {#if r.project}<span>{r.project}</span>{/if}
+          <span class="state">{r.state}</span>
+          {#if r.order}<span class="order">{r.order}</span>{/if}
+        </li>
+      {/each}
+    </ul>
+  </div>
+{/if}
 
 <style>
   .deps {
@@ -32,6 +57,30 @@
     font: 12px var(--mono);
     color: var(--dim);
     margin: 6px 0 0;
+  }
+  .with {
+    font: 12px var(--mono);
+    color: var(--dim);
+    margin: 6px 0 0;
+  }
+  .with .h {
+    color: var(--ink2);
+  }
+  .with ul {
+    list-style: none;
+    margin: 2px 0 0;
+    padding: 0;
+  }
+  .with li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 14px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .order {
+    color: var(--wait);
   }
   .ok {
     color: var(--ok);

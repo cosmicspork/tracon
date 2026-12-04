@@ -1683,7 +1683,7 @@ pub(crate) fn tail_of(text: &str, bytes: usize) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::config::RuntimeKind;
 
@@ -1750,7 +1750,7 @@ mod tests {
         assert_eq!(missing_tool("just check", ""), "just");
     }
 
-    fn session_row(id: &str, repo: &str) -> crate::store::SessionRow {
+    pub(crate) fn session_row(id: &str, repo: &str) -> crate::store::SessionRow {
         crate::store::SessionRow {
             id: id.into(),
             node_id: "n".into(),
@@ -1830,7 +1830,7 @@ mod tests {
     }
 
     /// A store with the one node every test session belongs to.
-    fn store_with_node() -> Store {
+    pub(crate) fn store_with_node() -> Store {
         let store = Store::open_in_memory().unwrap();
         store
             .put_node(

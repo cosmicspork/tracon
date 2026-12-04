@@ -168,7 +168,74 @@ pub fn view(store: &Store, review: &ReviewRow, after: &[Dependency]) -> Result<V
             }))
         })
         .collect::<Result<_, StoreError>>()?;
-    Ok(json!({ "after": after, "before": before }))
+    Ok(json!({
+        "after": after,
+        "before": before,
+        "with": goes_with(store, review)?,
+    }))
+}
+
+/// The reviews from the other sessions the session that submitted
+/// `review` was started with (a coordinator's, #1289), each with where it
+/// stands in the order `after` sets: `publishes before this one`,
+/// `publishes after this one`, `publishes after <title>` within the group,
+/// or none. Null when no session started its session.
+pub fn goes_with(store: &Store, review: &ReviewRow) -> Result<Value, StoreError> {
+    let Some(session) = review.session_id.as_deref() else {
+        return Ok(Value::Null);
+    };
+    let Some(starter) = store.starter_of(session)? else {
+        return Ok(Value::Null);
+    };
+    let Some(coordinator) = starter.caller.strip_prefix("session:") else {
+        return Ok(Value::Null);
+    };
+    let siblings: Vec<String> = store
+        .started_by_caller(&starter.channel, &starter.caller)?
+        .into_iter()
+        .map(|s| s.session_id)
+        .filter(|id| id != session)
+        .collect();
+    let group: Vec<ReviewRow> = store
+        .reviews_of_sessions(&siblings)?
+        .into_iter()
+        .filter(|r| r.kind != "report" && r.channel == review.channel)
+        .collect();
+    let mine = store.review_dependencies(&review.id)?;
+    let mut reviews = Vec::with_capacity(group.len());
+    for other in &group {
+        let theirs = store.review_dependencies(&other.id)?;
+        let order = if mine.contains(&other.id) {
+            Some("publishes before this one".to_string())
+        } else if theirs.contains(&review.id) {
+            Some("publishes after this one".to_string())
+        } else {
+            theirs
+                .iter()
+                .find_map(|id| group.iter().find(|g| &g.id == id))
+                .map(|first| format!("publishes after {}", first.approved_title()))
+        };
+        let project = serde_json::from_str::<crate::review::publish::Target>(&other.target)
+            .ok()
+            .map(|t| t.project);
+        reviews.push(json!({
+            "review_id": other.id,
+            "title": other.approved_title(),
+            "state": other.state,
+            "session_id": other.session_id,
+            "node_id": other.node_id,
+            "project": project,
+            "created_ms": other.created_ms,
+            "order": order,
+        }));
+    }
+    Ok(json!({
+        "coordinator": {
+            "session_id": coordinator,
+            "label": starter.label,
+        },
+        "reviews": reviews,
+    }))
 }
 
 /// `after` as `submit_review` was given it: `None` when left out, which
@@ -257,6 +324,95 @@ mod tests {
             "created_mono_ms": 0, "resolved_mono_ms": null, "updated_ms": 1,
         }))
         .unwrap()
+    }
+
+    /// Reviews from sessions one coordinator started are listed on each
+    /// other's page, with the order `after` sets (#1289).
+    #[test]
+    fn reviews_from_one_coordinators_sessions_go_together() {
+        let store = crate::review::checks::tests::store_with_node();
+        let review = |id: &str, session: &str, title: &str, project: &str| {
+            let mut r = row(
+                "new",
+                json!({ "provider": "github", "project": project, "base": "main", "branch": "x" }),
+                None,
+            );
+            r.id = id.into();
+            store
+                .insert_session(&crate::review::checks::tests::session_row(
+                    session, "/src/app",
+                ))
+                .unwrap();
+            r.session_id = Some(session.into());
+            r.title = title.into();
+            store.insert_review(&r).unwrap();
+            r
+        };
+        let api = review("r-api", "s-api", "feat: cap the queue", "acme/orbit");
+        let docs = review("r-docs", "s-docs", "docs: the cap", "acme/orbit-docs");
+        let site = review("r-site", "s-site", "site: the cap", "acme/site");
+        let alone = review("r-alone", "s-alone", "fix: other", "acme/orbit");
+        for s in ["s-api", "s-docs", "s-site"] {
+            store
+                .record_starter(s, "work", "session:s-coord", Some("coordinator"))
+                .unwrap();
+        }
+        store
+            .record_starter("s-alone", "work", "external", None)
+            .unwrap();
+        store
+            .set_review_dependencies("r-docs", &["r-api".into()])
+            .unwrap();
+        store
+            .set_review_dependencies("r-site", &["r-docs".into()])
+            .unwrap();
+
+        let with = goes_with(&store, &api).unwrap();
+        assert_eq!(with["coordinator"]["session_id"], "s-coord");
+        let orders: Vec<_> = with["reviews"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| {
+                (
+                    r["review_id"].clone(),
+                    r["order"].clone(),
+                    r["project"].clone(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            orders,
+            vec![
+                (
+                    json!("r-docs"),
+                    json!("publishes after this one"),
+                    json!("acme/orbit-docs")
+                ),
+                (
+                    json!("r-site"),
+                    json!("publishes after docs: the cap"),
+                    json!("acme/site")
+                ),
+            ]
+        );
+        let from_docs = goes_with(&store, &docs).unwrap();
+        assert_eq!(
+            from_docs["reviews"][0]["order"],
+            "publishes before this one"
+        );
+        assert_eq!(from_docs["reviews"][1]["order"], "publishes after this one");
+        assert_eq!(
+            goes_with(&store, &site).unwrap()["reviews"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        assert!(
+            goes_with(&store, &alone).unwrap().is_null(),
+            "an external start groups nothing"
+        );
     }
 
     #[test]
