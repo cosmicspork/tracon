@@ -111,7 +111,8 @@ Top level:
 | `egress` | array of strings | `[]` | `host` or `host:port`: a DNS name or IPv4 address, port 1-65535, or `*.domain` (optionally with a port) for every host under a domain of at least two labels, such as `*.atlassian.net:443`. Shown on cards, never enforced. Nodes before 0.56 refuse a wildcard. |
 | `formats` | array of strings | `[]` | Document formats this plugin owns: 1-32 lowercase letters, digits or `_`, each listed once. `markdown` and `source` are the node's own. |
 | `node_methods` | array of strings | `[]` | The node methods the plugin calls back (see [Calling the node back](#calling-the-node-back)): `approval/request`, `approval/status`, `approval/withdraw`, `notify`, `tools/call`, `work/create`, `work/show`, `work/list`, `events/subscribe`, each listed once. Naming any adds `--node-socket` to the start. |
-| `replica` | `"snapshot"` | none | One node of each channel owns the plugin's data, named in Settings › Channels › Plugins; the channel's other nodes hold a read copy and send writes to the owner (the owner record is in place; read copies and forwarded writes are still being built, #1303). Every `[[tool]]` then declares its own `replica`. Unset, each node keeps its own data. Refused with any `[[credential]]`: a plugin lent credentials reaches an outside service from its node and is never replicated. Nodes released before it refuse the key as an unknown field. |
+| `replica` | `"snapshot"` | none | One node of each channel owns the plugin's data, named in Settings › Channels › Plugins; the channel's other nodes hold a read copy and send writes to the owner (see [Replicated data](#replicated-data); serving from the copy and forwarded writes are still being built, #1303). Every `[[tool]]` then declares its own `replica`. Unset, each node keeps its own data. Refused with any `[[credential]]`: a plugin lent credentials reaches an outside service from its node and is never replicated. Nodes released before it refuse the key as an unknown field. |
+| `export` | array of strings | none | Required with `replica`, refused without it: the program and arguments that copy the plugin's data for the channel's other nodes, held to the rules of `exec`, and not taking `--data` or `--out`, which the node appends. See [Replicated data](#replicated-data). |
 
 `[[credential]]`, one per broker credential the plugin may be lent (see
 [Credentials](#credentials-lent-per-call)):
@@ -968,6 +969,30 @@ call by call, such as moving a Jira issue. The node:
   arguments returns the recorded outcome instead of running again.
 
 jira-review's `transition` is the first consequential plugin tool.
+
+## Replicated data
+
+A plugin with `replica = "snapshot"` has one owner node for each channel, named in
+Settings › Channels › Plugins on a node that holds the operator key. The owner runs the
+plugin's `export` command a few seconds after a write tool's call settles, and every ten
+minutes in case its data changed another way:
+
+```
+<export...> --data <the channel's data directory> --out <an empty directory>
+```
+
+The command writes a consistent copy of the plugin's data under `--out` (for SQLite,
+`VACUUM INTO` or the backup API, so it may run while `serve` does), only files and
+directories, and prints `{"schema": N}`, its data schema version, as the last line of its
+standard output. It runs with an empty environment but for `TRACON_CONTRACT`, in the data
+directory, for at most two minutes, and must exit 0.
+
+The node packs what it wrote into a gzipped tar with fixed times and owners, at most 64 MiB,
+and sends it on the channel, sealed to the nodes that hold it, in pieces of 1 MiB. An
+export identical to the last one sent is not sent again. Each other node keeps the latest
+whole snapshot from the node the channel's record names, and drops pieces from any other
+node. Settings › Channels › Plugins shows the owner when it last sent one, and each other
+node how old its read copy is.
 
 ## Calling the node back
 

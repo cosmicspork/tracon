@@ -2136,7 +2136,11 @@ async fn a_plugins_owner_is_named_once_and_reaches_every_member() {
     let install = |replica: bool| {
         let text = format!(
             "name = \"hours\"\nversion = \"0.1.0\"\ncontract = 1\nexec = [\"bin/hours\"]\n{}\n[[tool]]\nname = \"log\"\nhint = \"write\"\n{}",
-            if replica { "replica = \"snapshot\"\n" } else { "" },
+            if replica {
+                "replica = \"snapshot\"\nexport = [\"bin/hours\", \"export\"]\n"
+            } else {
+                ""
+            },
             if replica { "replica = \"queue\"\n" } else { "" },
         );
         let pending = Pending {
@@ -2176,6 +2180,113 @@ async fn a_plugins_owner_is_named_once_and_reaches_every_member() {
     a.client.drain_once().await.unwrap();
     b.client.pull_once().await.unwrap();
     assert_eq!(owner_of(&b.store, "personal", "hours"), Some(owner));
+}
+
+/// A replicated plugin's owner exports its data and sends it in pieces on
+/// the channel; the other node keeps it whole as its read copy, and takes
+/// none from a node the record does not name (#1303).
+#[tokio::test]
+async fn the_owners_snapshot_becomes_the_other_nodes_read_copy() {
+    use std::os::unix::fs::PermissionsExt as _;
+    use tracon::config::Config;
+    use tracon::plugin::manifest::Manifest;
+    use tracon::plugin_snapshot::{copy_dir, copy_of, receive, take, Received};
+    use tracon::policy::bundle;
+    use tracon::store::plugins::{Build, Pending};
+    state::isolate();
+    let (a, b) = pair().await;
+    let (signing, _) = bundle::generate_key();
+    bundle::write_key(&signing).unwrap();
+    a.client.refresh_members().await.unwrap();
+    let cfg = a.client.config().clone();
+    let manifest = Manifest::parse(
+        "name = \"hours\"\nversion = \"0.1.0\"\ncontract = 1\nexec = [\"bin/hours\", \"serve\"]\nreplica = \"snapshot\"\nexport = [\"bin/hours\", \"export\"]\n\n[[tool]]\nname = \"log\"\nhint = \"write\"\nreplica = \"queue\"\n",
+    )
+    .unwrap();
+    let digest = "d".repeat(64);
+    let pending = Pending {
+        build: Build {
+            version: "0.1.0".into(),
+            digest: digest.clone(),
+            tree_digest: "t".repeat(64),
+            manifest,
+        },
+        approval_id: "card".into(),
+        tag: None,
+        changelog: None,
+    };
+    a.store
+        .plugin_stage_pending("hours", "cosmicspork/hours", &pending)
+        .unwrap();
+    a.store
+        .plugin_activate_pending("hours", "card")
+        .unwrap()
+        .unwrap();
+    let state_dir = Config::state_dir();
+    let build = tracon::plugin::install::build_dir(&state_dir, "hours", "0.1.0", &digest);
+    std::fs::create_dir_all(build.join("bin")).unwrap();
+    let program = build.join("bin/hours");
+    std::fs::write(
+        &program,
+        "#!/bin/sh\n[ \"$1\" = export ] || exit 2\nshift\nwhile [ $# -gt 0 ]; do case \"$1\" in --data) data=$2; shift 2;; --out) out=$2; shift 2;; *) exit 3;; esac; done\ncp -R \"$data/.\" \"$out/\"\necho exported >&2\necho '{\"schema\": 2}'\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let data = tracon::plugin::supervisor::data_dir(&state_dir, "hours", "personal").unwrap();
+    std::fs::write(data.join("hours.json"), b"[{\"h\": 3}]").unwrap();
+
+    let record =
+        tracon::plugin_owner::set(&cfg, &a.store, "personal", "hours", &a.id.node_id()).unwrap();
+    cfg.recorded.send_settings(vec![record]);
+    a.client.send_settings();
+    a.client.drain_once().await.unwrap();
+    b.client.pull_once().await.unwrap();
+
+    let taken = take(&state_dir, &a.store, "hours", "personal")
+        .await
+        .unwrap();
+    assert_eq!(taken.schema, 2);
+    for piece in taken.pieces("hours") {
+        a.client.enqueue("personal", None, &piece).unwrap();
+    }
+    a.client.drain_once().await.unwrap();
+    b.client.pull_once().await.unwrap();
+    let copy = copy_of(&b.store, "personal", "hours").expect("B keeps the owner's snapshot");
+    assert_eq!(copy.sha256, taken.sha256);
+    assert_eq!(copy.schema, 2);
+    assert_eq!(copy.from, a.id.node_id());
+    let held = copy_dir(&state_dir, "hours", "personal", &copy.sha256);
+    assert_eq!(
+        std::fs::read(held.join("hours.json")).unwrap(),
+        b"[{\"h\": 3}]"
+    );
+
+    // A node the record does not name sends nothing B keeps.
+    let error = receive(
+        &state_dir,
+        &b.store,
+        &b.id.node_id(),
+        &"e".repeat(64),
+        "personal",
+        &taken.pieces("hours")[0],
+        now_ms(),
+    )
+    .unwrap_err();
+    assert!(error.contains("does not own"), "{error}");
+    assert_eq!(
+        receive(
+            &state_dir,
+            &b.store,
+            &b.id.node_id(),
+            &a.id.node_id(),
+            "personal",
+            &taken.pieces("hours")[0],
+            now_ms(),
+        )
+        .unwrap(),
+        Received::Held,
+        "the same snapshot again changes nothing"
+    );
 }
 
 /// Manifest items were each node's own, so nodes may disagree. One a

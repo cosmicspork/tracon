@@ -643,6 +643,8 @@ pub async fn channel_plugins(
             "replica": build.manifest.replica.is_some(),
             "owner": held.map(|(_, node, _)| node),
             "owner_since_ms": held.map(|(_, _, ms)| ms),
+            "copy": crate::plugin_snapshot::copy_of(s.store(), &channel, &row.name),
+            "sent": crate::plugin_snapshot::sent_of(s.store(), &channel, &row.name),
         }));
     }
     for (name, node, ms) in &owners {
@@ -656,12 +658,15 @@ pub async fn channel_plugins(
             "replica": true,
             "owner": node,
             "owner_since_ms": ms,
+            "copy": crate::plugin_snapshot::copy_of(s.store(), &channel, name),
+            "sent": Value::Null,
         }));
     }
     Ok(Json(json!({
         "channel": channel,
         "plugins": out,
         "holders": s.store().nodes_in_channel(&channel)?,
+        "self": s.node_id,
         "can_set": crate::repo_records::record_mode(&s.cfg)
             && crate::policy::bundle::holds_key(),
     })))

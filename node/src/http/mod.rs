@@ -1477,6 +1477,12 @@ pub async fn serve(listen: SocketAddr) -> Result<()> {
         cfg.clone(),
     ));
 
+    // Snapshots of the replicated plugins whose data this node owns.
+    tokio::spawn(crate::plugin_snapshot::run(
+        state.manager.clone(),
+        cfg.clone(),
+    ));
+
     tracing::info!(%listen, "serving");
     // Started: a restore of last-good is recorded and told; serving a short
     // while means this start did not fail; and once the node has run a

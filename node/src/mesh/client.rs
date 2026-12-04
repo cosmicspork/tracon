@@ -1539,6 +1539,27 @@ impl MeshClient {
                 }
             }
 
+            Payload::PluginSnapshot { plugin, .. } if !env.is_direct() => {
+                match crate::plugin_snapshot::receive(
+                    &Config::state_dir(),
+                    &self.store,
+                    &self.node_id(),
+                    sender,
+                    &env.channel,
+                    &payload,
+                    now_ms(),
+                ) {
+                    Ok(crate::plugin_snapshot::Received::Complete(copy)) => {
+                        tracing::info!(from = %sender, channel = %env.channel, %plugin, snapshot = %copy.sha256, "plugin read copy taken");
+                        return Opened::Applied;
+                    }
+                    Ok(_) => return Opened::Applied,
+                    Err(error) => {
+                        tracing::warn!(from = %sender, channel = %env.channel, %plugin, %error, "plugin snapshot piece refused");
+                        return Opened::Ignored;
+                    }
+                }
+            }
             Payload::CredentialRecords { credentials } if !env.is_direct() => {
                 let Some((broker, path)) = self.broker.get() else {
                     tracing::warn!(from = %sender, "credential records before the broker exists; dropped");

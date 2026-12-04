@@ -32,7 +32,25 @@ describe('pluginDataRow', () => {
     const row = pluginDataRow(plugin({ owner: 'a', title: 'Hours' }), ['a', 'b', 'c'], true, nodeName)
     expect(row.name).toBe('Hours')
     expect(row.owner).toBe('home')
-    expect(row.elsewhere).toBe('Also on laptop, work-mac')
+    expect(row.elsewhere).toBe('Read copies on laptop, work-mac')
     expect(row.settable).toBe(false)
+  })
+
+  test('the owner says when it last sent a snapshot', () => {
+    const now = 1_000_000
+    const sent = { sha256: 'x', taken_ms: now - 20_000, pieces: 1 }
+    const row = pluginDataRow(plugin({ owner: 'a', sent }), ['a', 'b'], true, nodeName, 'a', now)
+    expect(row.elsewhere).toBe('laptop: read copies · snapshot sent 20s ago')
+    const none = pluginDataRow(plugin({ owner: 'a' }), ['a', 'b'], true, nodeName, 'a', now)
+    expect(none.elsewhere).toBe('laptop: read copies · no snapshot sent yet')
+  })
+
+  test('another node says how old its read copy is', () => {
+    const now = 1_000_000
+    const copy = { sha256: 'x', version: '0.1.0', schema: 1, taken_ms: now - 120_000, received_ms: now, from: 'a' }
+    const row = pluginDataRow(plugin({ owner: 'a', copy }), ['a', 'b', 'c'], false, nodeName, 'b', now)
+    expect(row.elsewhere).toBe('laptop: read copy, 2m old · also work-mac')
+    const none = pluginDataRow(plugin({ owner: 'a' }), ['a', 'b'], false, nodeName, 'b', now)
+    expect(none.elsewhere).toBe('laptop: no read copy yet')
   })
 })

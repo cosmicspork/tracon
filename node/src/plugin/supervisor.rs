@@ -1183,7 +1183,8 @@ fn pump<R: AsyncRead + Unpin + Send + 'static>(stream: R, log: Log) -> JoinHandl
 
 /// `<state>/plugins/data/<plugin>/<channel>/`, made 0700 with the two
 /// directories above it.
-fn data_dir(state_dir: &Path, plugin: &str, channel: &str) -> std::io::Result<PathBuf> {
+/// The data directory of `plugin` on `channel`, made private to the node.
+pub fn data_dir(state_dir: &Path, plugin: &str, channel: &str) -> std::io::Result<PathBuf> {
     let plugin_dir = install::data_dir(state_dir, plugin);
     let dir = plugin_dir.join(channel);
     std::fs::create_dir_all(&dir)?;

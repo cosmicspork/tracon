@@ -1,3 +1,4 @@
+import { formatAge } from './format'
 import type { ChannelPlugin } from './types'
 
 /** What the Plugins card says of one plugin on a channel (#1303): who owns
@@ -17,6 +18,8 @@ export function pluginDataRow(
   holders: string[],
   canSet: boolean,
   nodeName: (id: string) => string,
+  selfId = '',
+  now = Date.now(),
 ): PluginDataRow {
   const name = plugin.title ?? plugin.name
   if (!plugin.replica) {
@@ -33,12 +36,25 @@ export function pluginDataRow(
       settable: canSet && holders.length > 0,
     }
   }
-  const others = holders.filter((id) => id !== plugin.owner).map(nodeName)
+  const others = holders.filter((id) => id !== plugin.owner)
+  let elsewhere: string
+  if (!others.length) {
+    elsewhere = 'No other node holds the channel.'
+  } else if (selfId && selfId === plugin.owner) {
+    const sent = plugin.sent ? `snapshot sent ${formatAge(plugin.sent.taken_ms, now)} ago` : 'no snapshot sent yet'
+    elsewhere = `${others.map(nodeName).join(', ')}: read copies · ${sent}`
+  } else if (selfId && others.includes(selfId)) {
+    const copy = plugin.copy ? `read copy, ${formatAge(plugin.copy.taken_ms, now)} old` : 'no read copy yet'
+    const rest = others.filter((id) => id !== selfId).map(nodeName)
+    elsewhere = `${nodeName(selfId)}: ${copy}${rest.length ? ` · also ${rest.join(', ')}` : ''}`
+  } else {
+    elsewhere = `Read copies on ${others.map(nodeName).join(', ')}`
+  }
   return {
     name,
     owner: nodeName(plugin.owner),
     ownerText: 'its data is kept here',
-    elsewhere: others.length ? `Also on ${others.join(', ')}` : 'No other node holds the channel.',
+    elsewhere,
     settable: false,
   }
 }

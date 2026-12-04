@@ -315,6 +315,26 @@ pub enum Payload {
         sha256: String,
         data_b64: String,
     },
+    /// On a channel, sealed to the nodes that hold it: one piece of a
+    /// snapshot of a replicated plugin's data (#1303), sent by the node the
+    /// channel's `plugin_owner/<plugin>` record names. `snapshot_sha256` is
+    /// the sha256 of the whole archive (a gzipped tar of what the plugin's
+    /// `export` wrote), which the reassembled pieces must hash to; each
+    /// piece is bytes `index` of `count`. `version` is the plugin build that
+    /// took it and `schema` the data schema version its export printed. A
+    /// receiver keeps the latest whole snapshot from the owner and drops
+    /// one from any other sender. An older node cannot read this payload
+    /// and drops it.
+    PluginSnapshot {
+        plugin: String,
+        version: String,
+        schema: u32,
+        taken_ms: i64,
+        snapshot_sha256: String,
+        index: u32,
+        count: u32,
+        data_b64: String,
+    },
     /// On a channel, sealed to the nodes that hold it: credentials bound to
     /// that channel, each `{ "name": …, "credential": … }` in the broker's
     /// own row shape. Sent by a sign-in's origin when it signs in, shares or

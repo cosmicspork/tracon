@@ -2488,6 +2488,10 @@ export interface ChannelPlugin {
   /** The node the channel's record names as its owner. */
   owner: string | null
   owner_since_ms: number | null
+  /** The read copy this node holds, when another node owns the data and has sent one. */
+  copy?: { sha256: string; version: string; schema: number; taken_ms: number; received_ms: number; from: string } | null
+  /** What this node, as the owner, last sent the channel's other nodes. */
+  sent?: { sha256: string; taken_ms: number; pieces: number } | null
 }
 
 export interface ChannelPlugins {
@@ -2495,6 +2499,8 @@ export interface ChannelPlugins {
   plugins: ChannelPlugin[]
   /** The nodes holding the channel, any of which may own a plugin's data. */
   holders: string[]
+  /** This node's id. */
+  self?: string
   /** Whether this node can name an owner: it holds the operator key in a mesh that pins it. */
   can_set: boolean
 }

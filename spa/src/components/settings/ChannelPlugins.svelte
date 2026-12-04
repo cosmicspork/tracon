@@ -39,7 +39,7 @@
   const rows = $derived(
     (listing?.plugins ?? []).map((p) => ({
       plugin: p,
-      row: pluginDataRow(p, listing?.holders ?? [], listing?.can_set ?? false, nodeName),
+      row: pluginDataRow(p, listing?.holders ?? [], listing?.can_set ?? false, nodeName, listing?.self ?? ''),
     })),
   )
 
@@ -62,7 +62,7 @@
 {#if error || rows.length}
   <Card
     title="Plugins"
-    note="Where each plugin's data lives on this channel. A plugin that opts in has one owner node, named once by the operator key; any other keeps its own data on every node."
+    note="Where each plugin's data lives on this channel. A plugin that opts in has one owner node, named once by the operator key, which sends the channel's other nodes a read copy after each change; any other keeps its own data on every node."
   >
     {#if error}<p class="crit" role="alert">{error}</p>{/if}
     <ul class="plugins">
