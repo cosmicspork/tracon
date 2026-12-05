@@ -2891,6 +2891,35 @@ struct NodeRefusal {
     message: String,
 }
 
+/// What a CLI user does about an administrator route's 401 (#1392): the
+/// node's message is written for the interface ("sign in"), and most
+/// commands work over loopback with no token, so it does not say that these
+/// never do, nor where the CLI takes the token from. `token_sent`: whether
+/// `TRACON_TOKEN` was set.
+fn admin_refusal_hint(
+    status: reqwest::StatusCode,
+    message: &str,
+    token_sent: bool,
+) -> Option<String> {
+    if status != reqwest::StatusCode::UNAUTHORIZED || !message.contains("administrator") {
+        return None;
+    }
+    if message.contains("needs an operator token configured") {
+        return Some(
+            "this node has no operator token yet: `tracon auth issue` on its machine makes one"
+                .into(),
+        );
+    }
+    Some(match token_sent {
+        true => "the node refused the token in TRACON_TOKEN: set it to this node's current operator \
+                 token (`tracon auth issue` makes a new one, signing out every client)"
+            .into(),
+        false => "this command needs the operator token even on the node's own machine: set \
+                  TRACON_TOKEN to it (`tracon auth issue` makes a new one, signing out every client)"
+            .into(),
+    })
+}
+
 impl NodeRefusal {
     /// The edit named a version of `node.toml` that is no longer current:
     /// a 412 to an If-Match, or the 409 conflict an `expected_hash` gets.
@@ -3162,10 +3191,15 @@ async fn node_send(
     let text = res.text().await.unwrap_or_default();
     let v: serde_json::Value = serde_json::from_str(&text).unwrap_or(serde_json::Value::Null);
     if !status.is_success() {
+        let mut message = v["error"]["message"].as_str().unwrap_or(&text).to_string();
+        let token_sent = std::env::var("TRACON_TOKEN").is_ok_and(|t| !t.is_empty());
+        if let Some(hint) = admin_refusal_hint(status, &message, token_sent) {
+            message = format!("{message}\n{hint}");
+        }
         return Err(NodeRefusal {
             status,
             kind: v["error"]["kind"].as_str().map(str::to_string),
-            message: v["error"]["message"].as_str().unwrap_or(&text).to_string(),
+            message,
         }
         .into());
     }
