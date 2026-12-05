@@ -7601,12 +7601,12 @@ async fn a_review_updates_the_change_it_opened() {
     }
 }
 
-/// A new revision of a review whose change is open drafts that change at
-/// once, whatever the agent did, so a merge on the forge cannot land the
-/// revision before it while it checks. The approval of the new revision
-/// marks it ready again.
+/// A new revision of a review whose change is open leaves the change alone
+/// (#1382): the forge only holds approved revisions, and the review page says
+/// a newer one is waiting. Nothing is drafted on resubmit, and the approval
+/// that follows makes no draft/ready call either.
 #[tokio::test]
-async fn resubmitting_a_published_review_drafts_its_change_until_approval() {
+async fn resubmitting_a_published_review_leaves_its_change_ready() {
     state::isolate();
     let f = fixture(test_name!(), WITH_GH).await;
     gh_forge(&f, pull_seven(&f.base_sha()));
@@ -7633,30 +7633,23 @@ async fn resubmitting_a_published_review_drafts_its_change_until_approval() {
     let resubmitted = f.tool("s1", "submit_review", args).await;
     assert_eq!(review_id(&resubmitted), id, "{resubmitted}");
     let gh = f.gh_log();
-    assert!(
-        gh.contains("ARGS: pr ready 1 --undo --repo owner/name"),
-        "{gh}"
-    );
-    let said = f
+    assert!(!gh.contains("pr ready"), "{gh}");
+    assert!(f
         .store
         .last_event_payload("s1", "change_ready")
         .unwrap()
-        .unwrap();
-    assert_eq!(said["by"], "node");
-    assert_eq!(said["ready"], false);
-    assert_eq!(said["reason"], "revision 2 is on its way");
-    // The revision is on the review now, waiting on the operator, and the
-    // page says so; its approval marks the change ready again.
+        .is_none());
+    assert_eq!(f.store.change_mark(&id).unwrap(), None);
     let (_, detail) = f.call("GET", &format!("/api/reviews/{id}"), None).await;
-    assert_eq!(detail["change_draft"]["draft"], true, "{detail}");
-    assert_eq!(
-        detail["change_draft"]["why"], "revision 2 is waiting for approval",
-        "{detail}"
-    );
+    assert_ne!(detail["change_draft"]["draft"], true, "{detail}");
+
+    f.forget_logs();
     let (status, body) = f.approve(&id).await;
     assert_eq!(status, StatusCode::OK, "{body}");
+    let gh = f.gh_log();
+    assert!(!gh.contains("pr ready"), "{gh}");
     let (_, detail) = f.call("GET", &format!("/api/reviews/{id}"), None).await;
-    assert_eq!(detail["change_draft"]["draft"], false, "{detail}");
+    assert_ne!(detail["change_draft"]["draft"], true, "{detail}");
 }
 
 /// The operator drafts a review's change and marks it ready from the review
@@ -7779,11 +7772,10 @@ async fn a_later_look_that_agrees_with_the_mark_keeps_its_reason() {
     assert!(detail["change_draft"]["by"].is_null(), "{detail}");
 }
 
-/// A review an external harness submitted has no session to log on, and
-/// its change is drafted by a new revision all the same: the mark is kept by
-/// review, so the review page can say why it is a draft.
+/// A review an external harness submitted is resubmitted like any other:
+/// its open change is not drafted, and no mark is kept for it (#1382).
 #[tokio::test]
-async fn an_external_reviews_change_drafted_for_a_new_revision_is_recorded() {
+async fn an_external_reviews_resubmission_leaves_its_change_alone() {
     state::isolate();
     let f = fixture_with(test_name!(), WITH_GH, |c| {
         c.external.repo_roots = vec![Config::state_dir()];
@@ -7802,11 +7794,6 @@ async fn an_external_reviews_change_drafted_for_a_new_revision_is_recorded() {
     assert_eq!(f.store.get_review(&id).unwrap().unwrap().session_id, None);
     let (status, body) = f.approve(&id).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(
-        f.store.change_mark(&id).unwrap(),
-        None,
-        "nothing drafted yet"
-    );
 
     let wt = std::path::Path::new(&f.worktree);
     let origin = f.dir.join("origin.git");
@@ -7824,44 +7811,13 @@ async fn an_external_reviews_change_drafted_for_a_new_revision_is_recorded() {
             .unwrap();
     assert_eq!(review_id(&resubmitted), id, "{resubmitted}");
     let gh = f.gh_log();
-    assert!(
-        gh.contains("ARGS: pr ready 1 --undo --repo owner/name"),
-        "{gh}"
-    );
-    let mark = f
-        .store
-        .change_mark(&id)
-        .unwrap()
-        .expect("the mark, by review");
-    assert_eq!(mark["review_id"], json!(id));
-    assert_eq!(mark["number"], 1);
-    assert_eq!(mark["ready"], false);
-    assert_eq!(mark["by"], "node");
-    assert_eq!(mark["reason"], "revision 2 is on its way");
-    assert!(mark["at_ms"].as_i64().is_some(), "{mark}");
-    // The page says it is a draft and why, with no session to read it from.
-    let (_, detail) = f.call("GET", &format!("/api/reviews/{id}"), None).await;
-    assert_eq!(detail["change_draft"]["draft"], true, "{detail}");
-    assert_eq!(
-        detail["change_draft"]["why"], "revision 2 is waiting for approval",
-        "{detail}"
-    );
-    // The operator marks it ready from the page, and it says so.
-    let (status, body) = f
-        .call(
-            "POST",
-            &format!("/api/reviews/{id}/ready"),
-            Some(json!({ "ready": true })),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["change_draft"]["draft"], false, "{body}");
-    assert_eq!(body["change_draft"]["by"], "operator", "{body}");
+    assert!(!gh.contains("pr ready"), "{gh}");
+    assert_eq!(f.store.change_mark(&id).unwrap(), None);
 }
 
 /// An approval of revision N while revision N+1's checks run is still
 /// accepted (N+1 is not on the review until they pass), but it does not mark
-/// the change ready: N+1 is on its way, and nothing would draft it again.
+/// a draft ready: whoever drafted it did so for a revision that is checking.
 #[tokio::test]
 async fn approving_a_revision_while_a_newer_one_checks_leaves_the_draft_a_draft() {
     state::isolate();

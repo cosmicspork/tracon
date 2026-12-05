@@ -8552,7 +8552,8 @@ pub async fn refresh_catalogues(s: &AppState) {
         let fetched = crate::catalogue::fetch(&provider.shape, |rest| {
             let s = s.clone();
             let name = name.clone();
-            async move { through_gateway(&s, &name, &rest).await }
+            let shape = provider.shape.clone();
+            async move { through_gateway(&s, &name, &shape, &rest).await }
         })
         .await;
         if let Err(error) = &fetched {
@@ -8572,10 +8573,12 @@ pub async fn refresh_catalogues(s: &AppState) {
 
 /// One `GET` of `rest` (a path under the provider, with its query) through
 /// the node's model gateway as the probe caller, answered as its status and
-/// body: the same route, credential and refusals a harness's call meets.
+/// body: the same route, credential and refusals a harness's call meets,
+/// with the headers the provider's `shape` requires of a list request.
 async fn through_gateway(
     s: &AppState,
     provider: &str,
+    shape: &str,
     rest: &str,
 ) -> Result<(u16, Vec<u8>), String> {
     let uri: axum::http::Uri = format!("/model/{provider}/{rest}")
@@ -8590,6 +8593,9 @@ async fn through_gateway(
             .parse()
             .map_err(|_| "the probe token is not a header value".to_string())?,
     );
+    for (name, value) in crate::catalogue::list_headers(shape) {
+        headers.insert(*name, axum::http::HeaderValue::from_static(value));
+    }
     let response = crate::gateway::model::handle(
         State(s.clone()),
         axum::extract::Path((provider.to_string(), path)),

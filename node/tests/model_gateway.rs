@@ -467,6 +467,17 @@ async fn the_node_lists_each_providers_models_through_its_gateway() {
         let seen = h.seen.requests.lock().unwrap();
         let asked: Vec<_> = seen.iter().map(|r| r.1.as_str()).collect();
         assert!(asked.contains(&"/v1/models?limit=1000"), "{asked:?}");
+        // Anthropic refuses a list without `anthropic-version` (#1383).
+        let anthropic = seen.iter().find(|r| r.1.starts_with("/v1/models")).unwrap();
+        assert_eq!(
+            header(&anthropic.2, "anthropic-version"),
+            Some("2023-06-01")
+        );
+        let codex = seen
+            .iter()
+            .find(|r| r.1.starts_with("/codex/models"))
+            .unwrap();
+        assert_eq!(header(&codex.2, "anthropic-version"), None);
         assert!(
             asked
                 .iter()
