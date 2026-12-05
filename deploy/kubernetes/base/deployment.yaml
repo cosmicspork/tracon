@@ -63,6 +63,11 @@ spec:
               value: /state/home
             - name: RUST_LOG
               value: tracon=info
+            # Plugin sockets go here, on a memory emptyDir, rather than on
+            # the state volume, whose fsGroup pass reopens every directory
+            # to the group at each mount.
+            - name: XDG_RUNTIME_DIR
+              value: /run/tracon
             # A Deployment's pod is started again whenever its process exits,
             # so a restart asked for through the API is a clean exit.
             - name: TRACON_RESTART_BY_EXIT
@@ -100,6 +105,8 @@ spec:
           volumeMounts:
             - name: state
               mountPath: /state
+            - name: runtime
+              mountPath: /run/tracon
           resources:
             requests:
               cpu: 100m
@@ -108,6 +115,10 @@ spec:
         - name: state
           persistentVolumeClaim:
             claimName: tracon-state
+        - name: runtime
+          emptyDir:
+            medium: Memory
+            sizeLimit: 16Mi
         - name: seed
           configMap:
             name: tracon-node

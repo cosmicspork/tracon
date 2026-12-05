@@ -643,8 +643,9 @@ pub struct DeclineBody {
 }
 
 /// `POST /api/repos/waiting/decline`: the operator declines a change a node
-/// without the operator key made to a channel's setup. Nothing is signed;
-/// the change stops waiting until that node sends a newer one. An admin
+/// without the operator key made to a channel's setup, or an entry it
+/// proposes from its `[[repo]]` table. Nothing is signed; it stops waiting
+/// until that node sends a newer change or a different entry. An admin
 /// action.
 pub async fn decline(
     State(s): State<AppState>,

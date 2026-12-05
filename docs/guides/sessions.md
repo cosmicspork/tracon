@@ -1354,8 +1354,10 @@ with `pr_ready` or `mr_ready` (`ready: false`) without being asked, once a
 publication of the review has pushed to it or opened it. An external harness may
 do the same, unasked, for a review submitted through it on its channel.
 Marking it ready, and anything on another change, is still yours to allow.
-Submitting a new revision of a review whose change is open drafts it at once,
-and approving a revision marks it ready again. A change an authority grant
+Submitting a new revision of a review whose change is open leaves the change
+as it is: the forge only ever has a revision you approved, and the review page
+says when a newer one is waiting for you. Approving a revision marks a draft
+ready. A change an authority grant
 publishes without you opens as a draft, and `pr_merge` and `mr_merge` refuse a
 draft until it is marked ready. A `pr_merge` whose `head_sha` is not the pull
 request's current head is refused before you are asked, and its card names the

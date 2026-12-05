@@ -33,6 +33,14 @@ operator key) while it still dials the old hub:
 tracon mesh move-home --to https://mesh.example.org
 ```
 
+It runs only there: the route takes the node's own machine and the operator token, and
+`--node` is refused, since the move hands the hub to the node that runs it. For a node in a
+container or pod, run the CLI inside it (`kubectl exec -it <pod> -- tracon mesh move-home
+--to https://mesh.example.org`, or `podman exec`), with `TRACON_TOKEN` set to that node's
+operator token. Without a CLI in reach, port-forward to its operator port (`kubectl
+port-forward <pod> 7420`) and `POST /api/admin/mesh/move-home` with `{"to": "<url>"}` and
+`Authorization: Bearer <that node's operator token>`.
+
 The operator key signs a notice naming the new address. The old hub records it and from
 then on takes no writes: it still answers reads, and every answer carries the notice. Its
 members and every channel's frames are copied to home at the sequence numbers they had,
@@ -295,8 +303,9 @@ other node's entry or record disagrees with, for the channel its latest session 
 was on, or the only ordinary channel it holds. A node without the key sends its entries
 to the nodes that hold it and drops each once a record settles it. A repository whose
 nodes' entries disagree, or whose channel could not be told, waits in **Settings →
-Repositories** for you to pick which setup the channel keeps; two tables are never merged
-silently. An entry for an absolute path names one checkout and stays the node's own.
+Repositories** for you to pick which setup the channel keeps, or to decline a node's
+entry, which leaves it out until that node proposes a different one; two tables are never
+merged silently. An entry for an absolute path names one checkout and stays the node's own.
 Afterwards a `[[repo]]` table for a forge identity is refused by the configuration
 editor; set it in Settings or with `tracon repo set` instead.
 

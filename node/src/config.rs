@@ -3165,6 +3165,18 @@ impl Mesh {
         }
     }
 
+    /// The hub as a machine elsewhere reaches it, such as a sandbox on
+    /// another provider: `hub_url`, or, on a home node without one, the
+    /// address members reach home at (`home_url`), never the loopback
+    /// listener [`Mesh::hub`] gives (#1387).
+    pub fn public_hub(&self) -> Option<&str> {
+        match (&self.hub_url, self.home) {
+            (Some(url), _) => Some(url.as_str()),
+            (None, true) => self.home_url.as_deref(),
+            (None, false) => None,
+        }
+    }
+
     /// The hub this node dials: `hub_url`, or, on a home node without one,
     /// its own home listener.
     pub fn hub(&self) -> Option<String> {
@@ -4139,12 +4151,10 @@ impl Default for Publish {
 
 #[cfg(unix)]
 fn uid() -> u32 {
-    // No libc dependency: the runtime dir fallback only needs a stable per-user
-    // suffix, and the environment carries it on every session manager.
-    std::env::var("UID")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(0)
+    // The effective user, not `$UID`: a container has no `$UID`, and the
+    // fallback was then `tracon-0` for a node running as 65532 (#1391).
+    // SAFETY: geteuid cannot fail.
+    unsafe { libc::geteuid() }
 }
 
 #[cfg(not(unix))]

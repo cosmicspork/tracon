@@ -35,6 +35,14 @@ default for one shared 4 vCPU / 8 GB node), so a namespace's LimitRange never
 substitutes its defaults. Each pod also gets a memory-backed `/dev/shm` for browsers
 and an emptyDir at `/tmp` that `TMPDIR` names.
 
+The node's own runtime directory, where plugin processes' sockets live, is
+`XDG_RUNTIME_DIR` on a memory emptyDir (`/run/tracon` in the base manifest). Set it in
+your own manifests too. Without it the node falls back to `$TMPDIR/tracon-<uid>`, and
+when that is on a volume mounted with `fsGroup`, kubelet makes every directory
+group-writable again at each mount; the node closes a directory it owns back to 0700
+before it uses it, so plugins still start, but a memory emptyDir keeps the sockets off
+the volume altogether.
+
 - **Bundle.** The node's own: `[sandbox] bundle`, else its release's, which it fetches
   and checks into `<state>/bundles` as a Podman node does (at the
   boundary check, so at start). It serves it as one tar on the sandbox port. Each pod's

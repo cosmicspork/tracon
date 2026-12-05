@@ -316,6 +316,20 @@ enum RepoCommand {
         /// one empty value clears it (the data stays until it is reset).
         #[arg(long = "service-volume")]
         service_volumes: Vec<String>,
+        /// Another repository a session on this one reads, by forge
+        /// identity (`github.com/owner/name`), cloned read-only into
+        /// `/repos/<name>`; repeat for several. Replaces the list; one empty
+        /// value clears it.
+        #[arg(long = "also-read")]
+        also_read: Vec<String>,
+        /// The memory a session on this repository needs (`6G`): a runtime
+        /// that gives less is refused for it. An empty value clears it.
+        #[arg(long)]
+        needs_memory: Option<String>,
+        /// The CPUs a session on this repository needs (`2`, `0.5`). An
+        /// empty value clears it.
+        #[arg(long)]
+        needs_cpu: Option<String>,
     },
     /// Give a repository's entry to a channel: signed by the operator key,
     /// it becomes the setup every node that holds the channel runs the
@@ -1636,6 +1650,14 @@ async fn mesh_command(cmd: MeshCommand) -> Result<()> {
             Ok(())
         }
         MeshCommand::MoveHome { to, yes } => {
+            // The move hands the hub to the node that runs it, so its route
+            // takes only the node's own machine: no peer can be asked to,
+            // and this node's node.toml says nothing about the peer (#1388).
+            if let Some(named) = PEER.get() {
+                anyhow::bail!(
+                    "move-home runs at the home node itself, not through --node: run                      `tracon mesh move-home --to {to}` on {named}'s own machine (in a container                      or pod, exec it there, e.g. `kubectl exec -it <pod> -- tracon mesh move-home                      --to {to}`)"
+                );
+            }
             let cfg = config::Config::try_load().map_err(|e| anyhow::anyhow!(e))?;
             let from = cfg.mesh.hub_url.clone().ok_or_else(|| {
                 anyhow::anyhow!("this node dials no separate hub; there is nothing to move")
@@ -2366,7 +2388,24 @@ async fn repo_command(command: RepoCommand) -> Result<()> {
             session_egress,
             timeout_secs,
             service_volumes,
+            also_read,
+            needs_memory,
+            needs_cpu,
         } => {
+            // What the loader cannot be asked before the save: each name a
+            // session reads is a forge identity, and a CPU count a number.
+            // The save itself refuses a size or count the loader would.
+            for repo in also_read.iter().filter(|r| !r.is_empty()) {
+                tracon::forge::valid_identity(repo)
+                    .map_err(|e| anyhow::anyhow!("--also-read: {e}"))?;
+            }
+            let needs_cpu = match needs_cpu.as_deref().map(str::trim) {
+                None => None,
+                Some("") => Some(None),
+                Some(cpu) => Some(Some(cpu.parse::<f64>().map_err(|_| {
+                    anyhow::anyhow!("--needs-cpu {cpu:?} is not a number of CPUs (2, 0.5)")
+                })?)),
+            };
             let (mut entries, hash) = repo_entries().await?;
             let at = entries
                 .iter()
@@ -2424,6 +2463,27 @@ async fn repo_command(command: RepoCommand) -> Result<()> {
             }
             if !service_volumes.is_empty() {
                 fields.insert("service_volumes".into(), flag_list(service_volumes));
+            }
+            if !also_read.is_empty() {
+                fields.insert("also_read".into(), flag_list(also_read));
+            }
+            match needs_memory.as_deref().map(str::trim) {
+                Some("") => {
+                    fields.remove("needs_memory");
+                }
+                Some(size) => {
+                    fields.insert("needs_memory".into(), size.into());
+                }
+                None => {}
+            }
+            match needs_cpu {
+                Some(None) => {
+                    fields.remove("needs_cpu");
+                }
+                Some(Some(cpu)) => {
+                    fields.insert("needs_cpu".into(), cpu.into());
+                }
+                None => {}
             }
             match at {
                 Some(at) => entries[at] = entry,
@@ -2831,6 +2891,35 @@ struct NodeRefusal {
     message: String,
 }
 
+/// What a CLI user does about an administrator route's 401 (#1392): the
+/// node's message is written for the interface ("sign in"), and most
+/// commands work over loopback with no token, so it does not say that these
+/// never do, nor where the CLI takes the token from. `token_sent`: whether
+/// `TRACON_TOKEN` was set.
+fn admin_refusal_hint(
+    status: reqwest::StatusCode,
+    message: &str,
+    token_sent: bool,
+) -> Option<String> {
+    if status != reqwest::StatusCode::UNAUTHORIZED || !message.contains("administrator") {
+        return None;
+    }
+    if message.contains("needs an operator token configured") {
+        return Some(
+            "this node has no operator token yet: `tracon auth issue` on its machine makes one"
+                .into(),
+        );
+    }
+    Some(match token_sent {
+        true => "the node refused the token in TRACON_TOKEN: set it to this node's current operator \
+                 token (`tracon auth issue` makes a new one, signing out every client)"
+            .into(),
+        false => "this command needs the operator token even on the node's own machine: set \
+                  TRACON_TOKEN to it (`tracon auth issue` makes a new one, signing out every client)"
+            .into(),
+    })
+}
+
 impl NodeRefusal {
     /// The edit named a version of `node.toml` that is no longer current:
     /// a 412 to an If-Match, or the 409 conflict an `expected_hash` gets.
@@ -3102,10 +3191,15 @@ async fn node_send(
     let text = res.text().await.unwrap_or_default();
     let v: serde_json::Value = serde_json::from_str(&text).unwrap_or(serde_json::Value::Null);
     if !status.is_success() {
+        let mut message = v["error"]["message"].as_str().unwrap_or(&text).to_string();
+        let token_sent = std::env::var("TRACON_TOKEN").is_ok_and(|t| !t.is_empty());
+        if let Some(hint) = admin_refusal_hint(status, &message, token_sent) {
+            message = format!("{message}\n{hint}");
+        }
         return Err(NodeRefusal {
             status,
             kind: v["error"]["kind"].as_str().map(str::to_string),
-            message: v["error"]["message"].as_str().unwrap_or(&text).to_string(),
+            message,
         }
         .into());
     }

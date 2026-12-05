@@ -65,6 +65,80 @@ pub const PREFIX: &str = "/plugin-ui";
 /// frame it.
 pub const PLUGIN_UI_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; media-src 'self' data: blob:; worker-src 'self' blob:; frame-src blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'; sandbox allow-scripts allow-forms allow-downloads allow-modals";
 
+/// The directives [`csp_for`] adds the page's own origin to, beside
+/// `'self'`. In a sandboxed document WebKit matches `'self'` against the
+/// document's opaque origin, so there it matches nothing and every `api/...`
+/// fetch is refused (#1386); Chromium matches it against the response's URL.
+/// Naming the origin works in both.
+const ORIGIN_DIRECTIVES: &[&str] = &[
+    "default-src",
+    "script-src",
+    "connect-src",
+    "img-src",
+    "font-src",
+    "media-src",
+    "worker-src",
+];
+
+/// The page's CSP for a response reached at `origin` (scheme, host and
+/// port, as the browser reached the node): [`PLUGIN_UI_CSP`] with `origin`
+/// beside `'self'` in each fetch directive. `None`, or an origin that is not
+/// a plain `http(s)://host[:port]`, gives the constant as it is.
+pub fn csp_for(origin: Option<&str>) -> String {
+    let Some(origin) = origin.filter(|o| plain_origin(o)) else {
+        return PLUGIN_UI_CSP.to_string();
+    };
+    PLUGIN_UI_CSP
+        .split("; ")
+        .map(|directive| match directive.split_once(' ') {
+            Some((name, _)) if ORIGIN_DIRECTIVES.contains(&name) => {
+                format!("{directive} {origin}")
+            }
+            _ => directive.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// Whether `origin` is `http://` or `https://` and a host (with a port, or
+/// a bracketed IPv6 address) and nothing else, so it cannot add a source or
+/// a directive to the policy.
+fn plain_origin(origin: &str) -> bool {
+    let Some(host) = origin
+        .strip_prefix("https://")
+        .or_else(|| origin.strip_prefix("http://"))
+    else {
+        return false;
+    };
+    !host.is_empty()
+        && host.len() <= 255
+        && host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':' | '[' | ']'))
+}
+
+/// The origin the browser reached the node at: the request's `Host`, over
+/// `https` when a TLS proxy in front says so (`X-Forwarded-Proto`, or
+/// `Forwarded: proto=https`), else `http`. A forged `Host` only loosens the
+/// policy of the answer sent to whoever forged it.
+pub fn request_origin(headers: &axum::http::HeaderMap) -> Option<String> {
+    let host = headers.get(header::HOST)?.to_str().ok()?;
+    let https = headers
+        .get("x-forwarded-proto")
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.trim().eq_ignore_ascii_case("https"))
+        || headers
+            .get("forwarded")
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|value| {
+                value
+                    .split([';', ','])
+                    .any(|part| part.trim().eq_ignore_ascii_case("proto=https"))
+            });
+    let scheme = if https { "https" } else { "http" };
+    Some(format!("{scheme}://{host}"))
+}
+
 /// The origin a plugin's page has: opaque, which a browser names `null`.
 const PAGE_ORIGIN: &str = "null";
 
@@ -413,6 +487,7 @@ async fn relayed(
 }
 
 async fn ui_headers(request: Request, next: Next) -> Response {
+    let csp = csp_for(request_origin(request.headers()).as_deref());
     let mut response = next.run(request).await;
     let headers = response.headers_mut();
     headers.remove(header::SET_COOKIE);
@@ -454,7 +529,7 @@ async fn ui_headers(request: Request, next: Next) -> Response {
     headers.insert(header::VARY, HeaderValue::from_static("origin"));
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static(PLUGIN_UI_CSP),
+        HeaderValue::from_str(&csp).unwrap_or(HeaderValue::from_static(PLUGIN_UI_CSP)),
     );
     response
 }
@@ -532,6 +607,61 @@ mod tests {
         assert!(!directives["sandbox"].contains("allow-top-navigation"));
         assert!(!directives["sandbox"].contains("allow-popups"));
         assert_eq!(directives["frame-ancestors"], "'self'");
+    }
+
+    fn directives(csp: &str) -> HashMap<String, String> {
+        csp.split(';')
+            .filter_map(|d| d.trim().split_once(' '))
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
+
+    /// Each fetch directive names the page's origin beside `'self'`, for
+    /// loopback http and for an https host a proxy forwarded (#1386); the
+    /// sandbox and who may frame the page stay as they were.
+    #[test]
+    fn the_csp_names_the_origin_the_page_was_reached_at() {
+        let mut loopback = axum::http::HeaderMap::new();
+        loopback.insert(header::HOST, HeaderValue::from_static("127.0.0.1:7420"));
+        let origin = request_origin(&loopback).unwrap();
+        assert_eq!(origin, "http://127.0.0.1:7420");
+        let csp = directives(&csp_for(Some(&origin)));
+        assert_eq!(csp["connect-src"], "'self' http://127.0.0.1:7420");
+        assert_eq!(csp["script-src"], "'self' http://127.0.0.1:7420");
+        assert_eq!(csp["img-src"], "'self' data: blob: http://127.0.0.1:7420");
+        assert_eq!(csp["worker-src"], "'self' blob: http://127.0.0.1:7420");
+        assert_eq!(csp["frame-ancestors"], "'self'");
+        assert_eq!(csp["style-src"], "'self' 'unsafe-inline'");
+        assert!(csp["sandbox"].starts_with("allow-scripts"));
+        assert!(!csp["sandbox"].contains("allow-same-origin"));
+
+        let mut forwarded = axum::http::HeaderMap::new();
+        forwarded.insert(header::HOST, HeaderValue::from_static("tracon.example"));
+        forwarded.insert("x-forwarded-proto", HeaderValue::from_static("https"));
+        let origin = request_origin(&forwarded).unwrap();
+        assert_eq!(origin, "https://tracon.example");
+        let csp = directives(&csp_for(Some(&origin)));
+        assert_eq!(csp["connect-src"], "'self' https://tracon.example");
+        assert_eq!(csp["default-src"], "'self' https://tracon.example");
+
+        let mut rfc = axum::http::HeaderMap::new();
+        rfc.insert(header::HOST, HeaderValue::from_static("[::1]:7420"));
+        rfc.insert(
+            "forwarded",
+            HeaderValue::from_static("for=1.2.3.4;proto=https"),
+        );
+        assert_eq!(request_origin(&rfc).unwrap(), "https://[::1]:7420");
+    }
+
+    /// A `Host` that would add a source or a directive is not named.
+    #[test]
+    fn an_odd_host_leaves_the_constant_policy() {
+        for host in ["a b", "a;script-src *", "*", "a/b", "'unsafe-eval'"] {
+            let origin = format!("http://{host}");
+            assert_eq!(csp_for(Some(&origin)), PLUGIN_UI_CSP, "{host}");
+        }
+        assert_eq!(csp_for(None), PLUGIN_UI_CSP);
+        assert_eq!(csp_for(Some("ftp://a")), PLUGIN_UI_CSP);
     }
 
     #[test]

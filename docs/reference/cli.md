@@ -11,7 +11,7 @@ Every `tracon` command. `--help` on any of them says more.
 | `tracon external show\|lane [--wait-budget]\|stop <channel>\|start <channel>` | a harness you run yourself, using this node's tools: how to attach it, the headers that label its calls (for Claude Code's `headersHelper`), and refusing or allowing external harnesses on a channel (`clear` is an alias of `start`) |
 | `tracon push ls\|rm <id>\|test` | the phones this node pushes to |
 | `tracon mesh id\|init [--hub\|--home]\|invite\|members\|remove\|admit`, `enroll` | the mesh; `init --home` makes the first node the mesh's home, serving the hub itself |
-| `tracon mesh move-home --to <url> [--yes]` | move a mesh from its standalone hub to this node, which is home: the operator key signs where it went, the old hub stops taking writes and tells members, and its members and frames are copied here |
+| `tracon mesh move-home --to <url> [--yes]` | move a mesh from its standalone hub to this node, which is home: the operator key signs where it went, the old hub stops taking writes and tells members, and its members and frames are copied here. Run at the home node itself; `--node` is refused |
 | `tracon channel create\|list\|bind\|share\|leave` | channels and their bindings |
 | `tracon credential import\|ls\|rm\|share\|revokes` | what the broker holds (import is also on Settings); `revokes` lists which peers dropped a removed credential's copy and which are still owed a revoke |
 | `tracon doc import\|ls\|get\|put [--format html]\|rm\|archive\|unarchive\|export\|reindex` | documents (import and export are Markdown; `put` writes either format, converting a document in place; `archive` and `unarchive` change only the flag), and rebuilding the vector index from them; import, preview, replace, download, archive, and delete HTML bundles in Documents |
@@ -29,6 +29,7 @@ Every `tracon` command. `--help` on any of them says more.
 | `tracon work start <id> [--phase] [--node] [--runs-on] [--branch] [--base] [--model] [--harness] [--budget] [--repo] [--json]` | start a plan or execute session on an item, here or on a peer, as the Composer does (see [Starting work](../guides/sessions.md#starting-work)); `--runs-on` names the runtime it executes on (see [Where a session executes](../guides/sessions.md#where-a-session-executes)) |
 | `tracon plugin add <owner/repo\|archive> [--channel]\|ls\|update [name]\|rollback <name>\|rm <name> [--purge]\|logs <name> --channel [-n]\|restart <name> --channel` | plugins: fetched and staged, then installed once you allow the install card; `logs` shows an instance's last lines and `restart` brings an unhealthy one back |
 | `tracon repo ls\|show\|set\|rm\|build [repo]` | the `[[repo]]` entries (also **Settings → Channels → Repositories**), and building a repository's image from its default-branch Dockerfile |
+| `tracon repo set <path> [--image\|--dockerfile\|--build ...] [--also-read <repo>]... [--needs-memory <size>] [--needs-cpu <n>]` | add or change an entry; every `[[repo]]` key has a flag (`tracon repo set --help`). A list flag replaces the list and one empty value clears it; `--needs-memory ""` and `--needs-cpu ""` clear those. A channel's entry is signed on a node with the operator key and forwarded from any other |
 | `tracon repo volumes\|reset-volume <repo> <service>` | each repository's kept data for a catalogue service (`service_volumes`, also **Settings → Nodes → Service data**), and resetting one so its next session starts the service empty; refused while a session holds it |
 | `tracon repo share <github.com/owner/name> --channel <c>` | give a repository's entry to a channel: signed by the operator key, it becomes the setup on every node that holds the channel and leaves `node.toml` (see the [mesh guide](../guides/mesh.md#repository-setups-a-channel-owns)) |
 | `tracon policy keygen\|init\|sign\|push\|show` | the policy bundle |
@@ -52,6 +53,13 @@ itself ignore both: `setup`, `check-boundary` (which asks this machine's node on
 that node holds the Kubernetes sandbox port), `service`, `enroll`, `mesh id`,
 `credential import|ls|rm`, `policy keygen|init|sign|show`, and `session show` and
 `data show`, which read a file and need no node at all. `--help` on any of them says more.
+
+Most commands work on the node's own machine with no token, because the node takes a
+loopback caller as the operator. The administrator routes never do: they take the
+operator token even there, which the CLI reads from `TRACON_TOKEN` (`tracon auth issue`
+makes a new one, signing every client out). Of the CLI's commands those are `tracon
+operator key status|share|drop|rotate|offer|accept` and `tracon mesh move-home`. A
+401 from one of them says so.
 
 `--node <name or id>` runs a command that talks to the node on another node of the mesh
 instead, through the node this CLI talks to: `tracon --node homelab plugin rollback

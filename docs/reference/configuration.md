@@ -453,6 +453,7 @@ kind = "podman"                     # Linux; or "kubernetes", for a pod-hosted n
 # relay = false                     # reached through the hub relay ([mesh.sandbox_relay], whose
                                     # target is listen); its name for this node is the SNI. With no
                                     # node_addr, sandboxes open wss://<[mesh] hub_url host>/v0/relay/connect
+                                    # (a home node with no hub_url: its [mesh] home_url host)
                                     # through the runtime's proxy, and egress admits that host alone.
                                     # That host also reaches the hub's own public routes (/v0/info,
                                     # /v0/enroll/{code}) and, behind a shared front (a CDN), any other

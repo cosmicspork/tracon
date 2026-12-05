@@ -2195,6 +2195,102 @@ async fn the_repo_commands_save_against_the_version_they_read() {
     server.abort();
 }
 
+/// `tracon repo set` sets, clears and refuses `also_read`, `needs_memory`
+/// and `needs_cpu` like any other key (#1389).
+#[tokio::test]
+async fn repo_set_takes_also_read_and_what_a_session_needs() {
+    let _guard = state::config_lock().await;
+    let n = this_node();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let app = n.app.clone();
+    let server = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    });
+    let tracon = |args: &[&str]| {
+        tokio::process::Command::new(env!("CARGO_BIN_EXE_tracon"))
+            .args(args)
+            .env("TRACON_URL", &url)
+            .env_remove("TRACON_TOKEN")
+            .output()
+    };
+    let ok = |out: &std::process::Output| {
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        )
+    };
+
+    let out = tracon(&[
+        "repo",
+        "set",
+        "/src/app",
+        "--also-read",
+        "github.com/acme/lib",
+        "--also-read",
+        "github.com/acme/docs",
+        "--needs-memory",
+        "6G",
+        "--needs-cpu",
+        "1.5",
+    ])
+    .await
+    .unwrap();
+    ok(&out);
+    let file = Config::try_load().unwrap();
+    assert_eq!(
+        file.repo[0].also_read,
+        ["github.com/acme/lib", "github.com/acme/docs"]
+    );
+    assert_eq!(file.repo[0].needs_memory, "6G");
+    assert_eq!(file.repo[0].needs_cpu, Some(1.5));
+
+    // Invalid values are refused, and nothing changes.
+    for (flag, value, says) in [
+        ("--needs-memory", "lots", "needs_memory"),
+        ("--needs-cpu", "two", "--needs-cpu"),
+        ("--needs-cpu", "0", "needs_cpu"),
+        ("--also-read", "lib", "forge identity"),
+    ] {
+        let out = tracon(&["repo", "set", "/src/app", flag, value])
+            .await
+            .unwrap();
+        assert!(!out.status.success(), "{flag} {value}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains(says), "{flag} {value}: {err}");
+    }
+    assert_eq!(Config::try_load().unwrap().repo[0].needs_memory, "6G");
+
+    // An empty value clears each.
+    let out = tracon(&[
+        "repo",
+        "set",
+        "/src/app",
+        "--also-read",
+        "",
+        "--needs-memory",
+        "",
+        "--needs-cpu",
+        "",
+    ])
+    .await
+    .unwrap();
+    ok(&out);
+    let file = Config::try_load().unwrap();
+    assert!(file.repo[0].also_read.is_empty());
+    assert!(file.repo[0].needs_memory.is_empty());
+    assert_eq!(file.repo[0].needs_cpu, None);
+    let out = tracon(&["repo", "rm", "/src/app"]).await.unwrap();
+    ok(&out);
+    server.abort();
+}
+
 /// `tracon repo set --build` with a realistic recipe (three steps, about
 /// 900 characters) moves an entry off its Dockerfile in one save: the
 /// confirmation's line shows a list that long cut short rather than
@@ -2249,6 +2345,53 @@ async fn a_realistic_build_list_is_saved_in_one_repo_set() {
     assert_eq!(file.repo.len(), 1);
     assert_eq!(file.repo[0].build, steps);
     assert_eq!(file.repo[0].dockerfile, None);
+    server.abort();
+}
+
+/// A 401 from an administrator route tells the CLI user to set
+/// `TRACON_TOKEN`, and that the node's own machine is not enough; with a
+/// token set, that it was refused (#1392).
+#[tokio::test]
+async fn an_admin_401_says_to_set_tracon_token() {
+    let app = axum::Router::new().route(
+        "/api/admin/operator-key",
+        axum::routing::get(|| async {
+            (
+                StatusCode::UNAUTHORIZED,
+                axum::Json(json!({
+                    "error": {
+                        "code": 401,
+                        "kind": "unauthorized",
+                        "message": "administrator authentication required; sign in with the operator token",
+                    },
+                })),
+            )
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let run = |token: Option<&str>| {
+        let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_tracon"));
+        cmd.args(["operator", "key", "status"])
+            .env("TRACON_URL", &url)
+            .env_remove("TRACON_TOKEN");
+        if let Some(token) = token {
+            cmd.env("TRACON_TOKEN", token);
+        }
+        cmd.output()
+    };
+    let out = run(None).await.unwrap();
+    assert!(!out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("set TRACON_TOKEN"), "{err}");
+    assert!(err.contains("even on the node's own machine"), "{err}");
+    assert!(err.contains("tracon auth issue"), "{err}");
+
+    let out = run(Some("wrong")).await.unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("refused the token in TRACON_TOKEN"), "{err}");
+    assert!(!err.contains("even on the node's own machine"), "{err}");
     server.abort();
 }
 
