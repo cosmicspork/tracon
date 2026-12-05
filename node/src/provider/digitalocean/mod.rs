@@ -399,7 +399,7 @@ pub fn validate(
                     .into(),
             );
         }
-        if mesh.hub_url.is_none() {
+        if mesh.hub().is_none() {
             return Err(
                 "digitalocean.templates.source = \"peer\" asks a peer over the mesh, and [mesh] \
                  hub_url is not set"
@@ -1615,7 +1615,7 @@ mod tests {
             node_addr: String::new(),
             ..settings()
         };
-        let mut home = mesh(false, None);
+        let mut home = mesh(true, None);
         home.home = true;
         home.home_url = Some("https://mesh.example".into());
         assert!(validate(&relayed, &home, &none).is_ok());
@@ -1629,8 +1629,20 @@ mod tests {
         // hub_url, when set, still wins.
         home.hub_url = Some("https://hub.example".into());
         assert_eq!(home.public_hub(), Some("https://hub.example"));
+        // Peer templates are asked over the home node's own mesh.
+        home.hub_url = None;
+        let peer = Settings {
+            image: String::new(),
+            templates: TemplateSettings {
+                source: TemplateSource::Peer,
+                builder: "amd64-box".into(),
+                ..Default::default()
+            },
+            ..relayed.clone()
+        };
+        assert!(validate(&peer, &home, &none).is_ok());
         // Neither hub_url nor home: refused as before.
-        let why = validate(&relayed, &mesh(false, None), &none).unwrap_err();
+        let why = validate(&relayed, &mesh(true, None), &none).unwrap_err();
         assert_eq!(
             why,
             "digitalocean.relay with no node_addr dials the hub's own URL, and [mesh] hub_url is not set"

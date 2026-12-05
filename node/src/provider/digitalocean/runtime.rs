@@ -308,9 +308,10 @@ impl DoRuntime {
         runtime.set_node(backend, store);
         let _ = RUNTIME.set(runtime.clone());
         tokio::spawn(runtime.clone().upkeep());
-        if let (super::Reach::HubUrl { .. }, Some(hub_url)) =
-            (&runtime.provider.options().reach, cfg.mesh.public_hub().map(str::to_string))
-        {
+        if let (super::Reach::HubUrl { .. }, Some(hub_url)) = (
+            &runtime.provider.options().reach,
+            cfg.mesh.public_hub().map(str::to_string),
+        ) {
             tokio::spawn(runtime.clone().check_hub(hub_url));
         }
         tracing::info!(
