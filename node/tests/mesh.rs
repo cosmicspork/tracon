@@ -2372,6 +2372,8 @@ async fn a_moved_plugins_data_starts_from_the_old_owners_last_snapshot() {
         }),
     )
     .unwrap();
+    // A signed it, which A looks at again for itself; what B does is next.
+    tracon::plugin_owner::take_reconsidered();
     cfg.recorded.send_settings(vec![record]);
     a.client.send_settings();
     a.client.drain_once().await.unwrap();
@@ -2384,11 +2386,19 @@ async fn a_moved_plugins_data_starts_from_the_old_owners_last_snapshot() {
         Role::Arriving { from: old.clone() }
     );
 
+    // The record told B to look at its role again (#1393).
+    assert!(tracon::plugin_owner::take_reconsidered()
+        .contains(&("hours".to_string(), "personal".to_string())));
+
     for piece in taken.pieces("hours") {
         a.client.enqueue("personal", None, &piece).unwrap();
     }
     a.client.drain_once().await.unwrap();
     b.client.pull_once().await.unwrap();
+    // So did the snapshot arriving after it: what follows the role looks
+    // again, takes the data in, and a read-copy instance restarts on it.
+    assert!(tracon::plugin_owner::take_reconsidered()
+        .contains(&("hours".to_string(), "personal".to_string())));
     assert_eq!(
         role(&state_dir, &b.store, &new, "hours", "personal"),
         Role::Owner

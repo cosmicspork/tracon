@@ -179,7 +179,49 @@ pub fn sign(
         from,
     })
     .map_err(|e| e.to_string())?;
-    crate::channel_settings::sign(store, channel, &key(plugin), Some(value))
+    let record = crate::channel_settings::sign(store, channel, &key(plugin), Some(value))?;
+    reconsider(plugin, channel);
+    Ok(record)
+}
+
+// ---- a running instance follows its role (#1393) ----
+
+static RECONSIDER: std::sync::Mutex<std::collections::BTreeSet<(String, String)>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
+static WAKE: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+/// How this node answers `plugin` on `channel` may have changed: its owner
+/// record changed, or a snapshot it waited for arrived. [`run`] looks again
+/// and restarts a running instance whose data is no longer what it serves.
+/// A role is otherwise looked at only when an instance starts, so a read
+/// copy running when its node became the owner stayed one until it was
+/// restarted by hand.
+pub fn reconsider(plugin: &str, channel: &str) {
+    RECONSIDER
+        .lock()
+        .unwrap()
+        .insert((plugin.to_string(), channel.to_string()));
+    WAKE.notify_one();
+}
+
+/// Each `(plugin, channel)` [`reconsider`] was given since the last take.
+pub fn take_reconsidered() -> Vec<(String, String)> {
+    std::mem::take(&mut *RECONSIDER.lock().unwrap())
+        .into_iter()
+        .collect()
+}
+
+/// Look at each plugin's role again, for as long as the node runs: the new
+/// owner takes the data that moved to it (whether or not an instance runs),
+/// and a running instance on the wrong data stops, so its next start serves
+/// what this node's role is now.
+pub async fn run(manager: crate::session::Manager) {
+    loop {
+        WAKE.notified().await;
+        for (plugin, channel) in take_reconsidered() {
+            manager.plugins().follow_role(&plugin, &channel).await;
+        }
+    }
 }
 
 #[cfg(test)]

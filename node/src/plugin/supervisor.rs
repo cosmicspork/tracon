@@ -673,6 +673,40 @@ impl Supervisor {
         }
     }
 
+    /// `plugin` on `channel` as this node's role for it says now (#1393):
+    /// the role is looked at, which takes in data that moved here, and a
+    /// running instance started on other data, or that should not run here
+    /// at all yet, is stopped; its next use starts it on what is right. One
+    /// already on the right data is left alone.
+    pub async fn follow_role(&self, plugin: &str, channel: &str) {
+        let installed = self
+            .shared
+            .store
+            .plugin_get(plugin)
+            .ok()
+            .flatten()
+            .is_some_and(|row| row.state != REMOVED && row.active.is_some());
+        if !installed {
+            return;
+        }
+        let wanted = self.shared.data_for(plugin, channel);
+        let Some(instance) = self.get(plugin, channel) else {
+            return;
+        };
+        if !instance.state.borrow().live() {
+            return;
+        }
+        let started_on = instance.inner().serving.clone();
+        let why = match &wanted {
+            Ok(wanted) if started_on.as_ref() == Some(wanted) => return,
+            Ok((_, true)) => "its data is served here from a read copy now",
+            Ok((_, false)) => "its data is this node's own now",
+            Err(_) => "its data is not served here now",
+        };
+        tracing::info!(%plugin, %channel, why, "plugin instance restarts on its new role");
+        Self::stop(&instance, why).await;
+    }
+
     /// Stop the instance of `plugin` on `channel` and start it afresh, its
     /// backoff cleared. Only an instance the node has had can be restarted.
     pub async fn restart(&self, plugin: &str, channel: &str) -> Result<Endpoint, String> {
