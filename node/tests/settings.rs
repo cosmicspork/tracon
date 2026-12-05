@@ -2252,6 +2252,53 @@ async fn a_realistic_build_list_is_saved_in_one_repo_set() {
     server.abort();
 }
 
+/// A 401 from an administrator route tells the CLI user to set
+/// `TRACON_TOKEN`, and that the node's own machine is not enough; with a
+/// token set, that it was refused (#1392).
+#[tokio::test]
+async fn an_admin_401_says_to_set_tracon_token() {
+    let app = axum::Router::new().route(
+        "/api/admin/operator-key",
+        axum::routing::get(|| async {
+            (
+                StatusCode::UNAUTHORIZED,
+                axum::Json(json!({
+                    "error": {
+                        "code": 401,
+                        "kind": "unauthorized",
+                        "message": "administrator authentication required; sign in with the operator token",
+                    },
+                })),
+            )
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let run = |token: Option<&str>| {
+        let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_tracon"));
+        cmd.args(["operator", "key", "status"])
+            .env("TRACON_URL", &url)
+            .env_remove("TRACON_TOKEN");
+        if let Some(token) = token {
+            cmd.env("TRACON_TOKEN", token);
+        }
+        cmd.output()
+    };
+    let out = run(None).await.unwrap();
+    assert!(!out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("set TRACON_TOKEN"), "{err}");
+    assert!(err.contains("even on the node's own machine"), "{err}");
+    assert!(err.contains("tracon auth issue"), "{err}");
+
+    let out = run(Some("wrong")).await.unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("refused the token in TRACON_TOKEN"), "{err}");
+    assert!(!err.contains("even on the node's own machine"), "{err}");
+    server.abort();
+}
+
 /// A save refused because `node.toml` changed after the command read it is
 /// reported as that, once: the change was decided against the file as it
 /// was, so the command does not quietly read again and overwrite.

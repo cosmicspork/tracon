@@ -53,6 +53,13 @@ that node holds the Kubernetes sandbox port), `service`, `enroll`, `mesh id`,
 `credential import|ls|rm`, `policy keygen|init|sign|show`, and `session show` and
 `data show`, which read a file and need no node at all. `--help` on any of them says more.
 
+Most commands work on the node's own machine with no token, because the node takes a
+loopback caller as the operator. The administrator routes never do: they take the
+operator token even there, which the CLI reads from `TRACON_TOKEN` (`tracon auth issue`
+makes a new one, signing every client out). Of the CLI's commands those are `tracon
+operator key status|share|drop|rotate|offer|accept` and `tracon mesh move-home`. A
+401 from one of them says so.
+
 `--node <name or id>` runs a command that talks to the node on another node of the mesh
 instead, through the node this CLI talks to: `tracon --node homelab plugin rollback
 sql-review`, or `tracon --node homelab plugin ls`. A read runs as any member of the
