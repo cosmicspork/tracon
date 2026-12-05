@@ -114,6 +114,8 @@
         return built.step ? `rebuilding (${built.step})` : 'rebuilding'
       case 'failed':
         return built.step ? `failed at ${built.step}` : 'failed'
+      case 'no_builder':
+        return 'does not build here: its runtime cannot build images'
       default:
         return built.away ? 'pending: the node is away' : 'pending'
     }
@@ -654,7 +656,7 @@
   .node-builds { list-style: none; margin: 4px 0 8px; padding: 0; font-size: 12.5px; }
   .node-builds li { margin: 2px 0; }
   .node-builds li.failed { color: var(--crit); }
-  .node-builds li.pending, .node-builds li.rebuilding { color: var(--dim); }
+  .node-builds li.pending, .node-builds li.rebuilding, .node-builds li.no_builder { color: var(--dim); }
   .node-builds pre { margin: 2px 0 0 12px; white-space: pre-wrap; font-size: 11.5px; max-height: 8em; overflow: auto; }
   .waiting .channel { display: flex; gap: 6px; align-items: center; margin: 4px 0 0 12px; font-size: 12.5px; }
   .note { color: var(--ok); }

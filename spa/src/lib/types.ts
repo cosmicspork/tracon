@@ -2482,7 +2482,7 @@ export interface RepoNodeBuild {
   node: string
   name: string
   /** `pending`: the node has not yet built the current record. */
-  state: 'built' | 'rebuilding' | 'failed' | 'pending'
+  state: 'built' | 'rebuilding' | 'failed' | 'no_builder' | 'pending'
   /** What it is doing, or failed at: `image`, `snapshot` or `cleanup`. */
   step?: string | null
   error?: string | null
