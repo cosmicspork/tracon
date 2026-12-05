@@ -152,16 +152,56 @@ pub fn receive_edits(store: &Store, node: &str, edits: &[RepoEdit], now: i64) ->
         .count()
 }
 
-/// The operator's refusal of `node`'s edit for `repo`: it stops waiting
-/// here, and stays declined until that node sends a newer one.
+/// The operator's refusal of `node`'s edit for `repo`, or of what it
+/// proposes for it from its `[[repo]]` table: it stops waiting here, and
+/// stays declined until that node sends a newer edit or a different
+/// proposal (#1390).
 pub fn decline(store: &Store, repo: &str, node: &str) -> Result<(), String> {
-    match store
+    if store
         .repo_edit_decline(repo, node, crate::store::now_ms())
         .map_err(|e| e.to_string())?
     {
-        true => Ok(()),
-        false => Err(format!("{node} sent no change to {repo}")),
+        return Ok(());
     }
+    let proposed = store
+        .repo_proposals()
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .find(|row| row.repo == repo && row.node == node);
+    match proposed {
+        Some(row) => store
+            .kv_put(&declined_key(node, repo), &hash(&row.setup))
+            .map_err(|e| e.to_string()),
+        None => Err(format!("{node} sent no change to {repo}")),
+    }
+}
+
+/// Where the setup the operator declined from `node` for `repo` is kept, by
+/// its hash: the proposal is resent whole on every heartbeat, so the mark
+/// is kept beside it, not on its row.
+const DECLINED_PREFIX: &str = "repo_proposal_declined:";
+
+fn declined_key(node: &str, repo: &str) -> String {
+    format!("{DECLINED_PREFIX}{node}:{repo}")
+}
+
+/// Whether the operator declined this very proposal.
+fn declined(store: &Store, row: &crate::store::repo_records::ProposalRow) -> bool {
+    store
+        .kv_get(&declined_key(&row.node, &row.repo))
+        .ok()
+        .flatten()
+        .is_some_and(|noted| noted == hash(&row.setup))
+}
+
+/// Every proposal still waiting: those the operator declined left out.
+fn live_proposals(store: &Store) -> Vec<crate::store::repo_records::ProposalRow> {
+    store
+        .repo_proposals()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|row| !declined(store, row))
+        .collect()
 }
 
 /// On a node that holds the operator key: take this node's own entries in
@@ -176,7 +216,7 @@ pub fn settle(cfg: &Config, store: &Arc<Store>, me: &str, now: i64) -> Vec<RepoR
     receive(store, me, &own, now);
     let mut by_repo: BTreeMap<String, Vec<crate::store::repo_records::ProposalRow>> =
         BTreeMap::new();
-    for row in store.repo_proposals().unwrap_or_default() {
+    for row in live_proposals(store) {
         by_repo.entry(row.repo.clone()).or_default().push(row);
     }
     let mut signed = Vec::new();
@@ -304,7 +344,7 @@ fn tidy_file(
 pub fn waiting(store: &Store) -> Vec<serde_json::Value> {
     let mut by_repo: BTreeMap<String, Vec<crate::store::repo_records::ProposalRow>> =
         BTreeMap::new();
-    for row in store.repo_proposals().unwrap_or_default() {
+    for row in live_proposals(store) {
         by_repo.entry(row.repo.clone()).or_default().push(row);
     }
     let mut edits: BTreeMap<String, Vec<crate::store::repo_records::EditRow>> = BTreeMap::new();
@@ -531,6 +571,37 @@ mod tests {
         );
         assert!(waiting(&store).is_empty());
         assert!(settle(&cfg, &store, "me", 4).is_empty());
+    }
+
+    /// A proposal no channel could take is declined like an edit: it
+    /// leaves `waiting`, the same proposal resent stays declined, and a
+    /// changed one waits again (#1390).
+    #[test]
+    fn a_migration_proposal_can_be_declined_until_it_changes() {
+        let store = Store::open_in_memory().unwrap();
+        let peer = |checks: &[&str]| RepoProposal {
+            repo: ORBIT.into(),
+            channel: None,
+            setup: setup_json(&entry(ORBIT, checks)),
+        };
+        receive(&store, "mac", &[peer(&["make"])], 1);
+        let held = waiting(&store);
+        assert_eq!(held.len(), 1, "{held:?}");
+        assert_eq!(held[0]["why"], "no channel could be told");
+        assert!(decline(&store, ORBIT, "elsewhere").is_err());
+
+        decline(&store, ORBIT, "mac").unwrap();
+        assert!(waiting(&store).is_empty());
+        receive(&store, "mac", &[peer(&["make"])], 2);
+        assert!(
+            waiting(&store).is_empty(),
+            "the same proposal stays declined"
+        );
+
+        receive(&store, "mac", &[peer(&["make", "test"])], 3);
+        let held = waiting(&store);
+        assert_eq!(held.len(), 1, "a changed proposal waits again");
+        assert_eq!(held[0]["proposals"][0]["node"], "mac");
     }
 
     #[test]

@@ -379,6 +379,7 @@
                 <span>From {nodeName(proposal.node)}: {setupLine(proposal.entry)}</span>
                 {#if loaded.holds_operator_key}
                   <button class="btn" type="button" disabled={busy !== ''} onclick={() => void keep(item.repo, proposal.node, fallback)}>Keep</button>
+                  <button class="btn" type="button" disabled={busy !== ''} onclick={() => void decline(item.repo, proposal.node)}>Decline</button>
                 {/if}
               {/if}
             </div>

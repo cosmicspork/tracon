@@ -303,8 +303,9 @@ other node's entry or record disagrees with, for the channel its latest session 
 was on, or the only ordinary channel it holds. A node without the key sends its entries
 to the nodes that hold it and drops each once a record settles it. A repository whose
 nodes' entries disagree, or whose channel could not be told, waits in **Settings →
-Repositories** for you to pick which setup the channel keeps; two tables are never merged
-silently. An entry for an absolute path names one checkout and stays the node's own.
+Repositories** for you to pick which setup the channel keeps, or to decline a node's
+entry, which leaves it out until that node proposes a different one; two tables are never
+merged silently. An entry for an absolute path names one checkout and stays the node's own.
 Afterwards a `[[repo]]` table for a forge identity is refused by the configuration
 editor; set it in Settings or with `tracon repo set` instead.
 
