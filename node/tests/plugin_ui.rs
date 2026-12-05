@@ -24,7 +24,7 @@ use tracon::{
     config::{Config, PluginEntry},
     http::{
         auth,
-        plugin_ui::{self, UiBinding, PLUGIN_UI_CSP},
+        plugin_ui::{self, UiBinding},
     },
     plugin::install,
 };
@@ -189,6 +189,11 @@ fn token_of(url: &str) -> String {
         .to_string()
 }
 
+/// The page's CSP as the node answers a request sent to `page`'s host.
+fn page_csp() -> String {
+    plugin_ui::csp_for(Some("http://node.example:7420"))
+}
+
 fn sha256_hex(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
@@ -224,7 +229,7 @@ async fn a_query_on_the_entry_still_serves_it() {
             INDEX
         };
         assert_eq!(String::from_utf8_lossy(&a.body), want, "{path}");
-        assert_eq!(a.headers["content-security-policy"], PLUGIN_UI_CSP);
+        assert_eq!(a.headers["content-security-policy"], page_csp().as_str());
     }
 }
 
@@ -285,9 +290,9 @@ async fn a_token_opens_its_plugins_page_on_the_nodes_origin_sandboxed() {
             .get_all("content-security-policy")
             .iter()
             .collect();
-        assert_eq!(csp, [PLUGIN_UI_CSP], "{path}");
-        assert!(PLUGIN_UI_CSP.contains("sandbox allow-scripts"));
-        assert!(!PLUGIN_UI_CSP.contains("allow-same-origin"));
+        assert_eq!(csp, [page_csp().as_str()], "{path}");
+        assert!(page_csp().contains("sandbox allow-scripts"));
+        assert!(!page_csp().contains("allow-same-origin"));
         assert_eq!(a.headers["access-control-allow-origin"], "null");
         assert_eq!(a.headers["cross-origin-resource-policy"], "cross-origin");
         assert_eq!(a.headers["cache-control"], "private, no-store");
@@ -486,7 +491,7 @@ async fn api_requests_reach_the_plugin_as_the_operators_signed_and_logged() {
         a.headers["content-disposition"],
         "inline; filename=\"echo.json\""
     );
-    assert_eq!(a.headers["content-security-policy"], PLUGIN_UI_CSP);
+    assert_eq!(a.headers["content-security-policy"], page_csp().as_str());
 
     // The caller context: the operator, on the token's channel, bound to
     // the method, the path as sent and the body, and signed by the node.
