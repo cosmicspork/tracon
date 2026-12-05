@@ -1497,7 +1497,9 @@ fn private_dir(dir: &Path, base: &Path) -> std::io::Result<PathBuf> {
     if ancestors.is_empty() {
         ancestors.push(dir);
     }
-    for path in ancestors {
+    // Outermost first, so each directory is closed to others before what
+    // is inside it is looked at.
+    for path in ancestors.into_iter().rev() {
         let meta = std::fs::symlink_metadata(path)?;
         if !meta.file_type().is_dir() {
             return Err(refuse(path, "not a directory"));
@@ -1505,10 +1507,12 @@ fn private_dir(dir: &Path, base: &Path) -> std::io::Result<PathBuf> {
         if meta.uid() != uid {
             return Err(refuse(path, "owned by another user"));
         }
-        if path == dir {
+        // One this user owns can only have been opened by this user or by
+        // root (kubelet's fsGroup pass makes every directory on a volume
+        // group-writable at each mount, #1391), so closing it again is
+        // safe: what is under it is checked after.
+        if path == dir || meta.mode() & 0o022 != 0 {
             std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))?;
-        } else if meta.mode() & 0o022 != 0 {
-            return Err(refuse(path, "writable by other users"));
         }
     }
     Ok(dir.to_path_buf())
@@ -1706,15 +1710,18 @@ mod tests {
         let refused = private_dir(&link.join("p"), base.path()).unwrap_err();
         assert!(refused.to_string().contains("not a directory"), "{refused}");
 
-        // A parent anyone may write to could have `p` swapped under it.
-        let open = base.path().join("open");
-        std::fs::create_dir(&open).unwrap();
-        std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o777)).unwrap();
-        let refused = private_dir(&open.join("p"), base.path()).unwrap_err();
-        assert!(
-            refused.to_string().contains("writable by other"),
-            "{refused}"
-        );
+        // A parent of ours others may write to, as a volume's fsGroup leaves
+        // it (`drwxrwsr-x`), is closed again rather than refused (#1391).
+        for mode in [0o2775, 0o777] {
+            let open = base.path().join(format!("open-{mode:o}"));
+            std::fs::create_dir(&open).unwrap();
+            std::fs::set_permissions(&open, std::fs::Permissions::from_mode(mode)).unwrap();
+            private_dir(&open.join("tracon/p"), base.path()).unwrap();
+            for closed in [open.clone(), open.join("tracon"), open.join("tracon/p")] {
+                let mode = std::fs::metadata(&closed).unwrap().permissions().mode() & 0o7777;
+                assert_eq!(mode & 0o022, 0, "{}: {mode:o}", closed.display());
+            }
+        }
     }
 
     #[test]
