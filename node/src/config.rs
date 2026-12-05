@@ -3165,6 +3165,18 @@ impl Mesh {
         }
     }
 
+    /// The hub as a machine elsewhere reaches it, such as a sandbox on
+    /// another provider: `hub_url`, or, on a home node without one, the
+    /// address members reach home at (`home_url`), never the loopback
+    /// listener [`Mesh::hub`] gives (#1387).
+    pub fn public_hub(&self) -> Option<&str> {
+        match (&self.hub_url, self.home) {
+            (Some(url), _) => Some(url.as_str()),
+            (None, true) => self.home_url.as_deref(),
+            (None, false) => None,
+        }
+    }
+
     /// The hub this node dials: `hub_url`, or, on a home node without one,
     /// its own home listener.
     pub fn hub(&self) -> Option<String> {

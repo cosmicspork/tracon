@@ -301,7 +301,8 @@ impl Settings {
     }
 
     /// How sandboxes reach the node: `node_addr` when it is set, else the
-    /// hub's own URL with `relay`. `hub_url` is `[mesh] hub_url`.
+    /// hub's own URL with `relay`. `hub_url` is the mesh's public hub
+    /// (`Mesh::public_hub`): `[mesh] hub_url`, or a home node's `home_url`.
     pub fn reach(&self, hub_url: Option<&str>) -> Result<Reach, String> {
         if !self.node_addr.is_empty() {
             return self.node_addr.parse().map(Reach::Addr).map_err(|_| {
@@ -388,7 +389,7 @@ pub fn validate(
     if !settings.is_configured() {
         return Ok(());
     }
-    settings.reach(mesh.hub_url.as_deref())?;
+    settings.reach(mesh.public_hub())?;
     settings.listen_addr()?;
     if settings.templates.source == TemplateSource::Peer {
         if !settings.image.is_empty() || !settings.registry.is_empty() {
@@ -398,7 +399,7 @@ pub fn validate(
                     .into(),
             );
         }
-        if mesh.hub_url.is_none() {
+        if mesh.hub().is_none() {
             return Err(
                 "digitalocean.templates.source = \"peer\" asks a peer over the mesh, and [mesh] \
                  hub_url is not set"
@@ -1602,6 +1603,50 @@ mod tests {
             &podman
         )
         .is_err());
+    }
+
+    /// A home node relays over the address members reach home at, with no
+    /// `hub_url`: as configured, and as move-home leaves node.toml (#1387).
+    #[test]
+    fn a_home_node_relays_over_its_home_url() {
+        let none = SourceBuilder::None("no".into());
+        let relayed = Settings {
+            relay: true,
+            node_addr: String::new(),
+            ..settings()
+        };
+        let mut home = mesh(true, None);
+        home.home = true;
+        home.home_url = Some("https://mesh.example".into());
+        assert!(validate(&relayed, &home, &none).is_ok());
+        assert_eq!(
+            relayed.reach(home.public_hub()).unwrap(),
+            Reach::HubUrl {
+                url: "wss://mesh.example/v0/relay/connect".into(),
+                host: "mesh.example".into(),
+            }
+        );
+        // hub_url, when set, still wins.
+        home.hub_url = Some("https://hub.example".into());
+        assert_eq!(home.public_hub(), Some("https://hub.example"));
+        // Peer templates are asked over the home node's own mesh.
+        home.hub_url = None;
+        let peer = Settings {
+            image: String::new(),
+            templates: TemplateSettings {
+                source: TemplateSource::Peer,
+                builder: "amd64-box".into(),
+                ..Default::default()
+            },
+            ..relayed.clone()
+        };
+        assert!(validate(&peer, &home, &none).is_ok());
+        // Neither hub_url nor home: refused as before.
+        let why = validate(&relayed, &mesh(true, None), &none).unwrap_err();
+        assert_eq!(
+            why,
+            "digitalocean.relay with no node_addr dials the hub's own URL, and [mesh] hub_url is not set"
+        );
     }
 
     /// A Kubernetes node builds templates on its BuildKit, over the sandbox

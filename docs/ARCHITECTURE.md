@@ -2000,7 +2000,8 @@ The sandbox reaches the hub by one of two carriers, which differ only outside th
 TLS:
 
 - **The hub's own URL**, which a DigitalOcean node uses when `[digitalocean] relay`
-  is on and `node_addr` is empty. The sandbox opens a WebSocket to
+  is on and `node_addr` is empty (`[mesh] hub_url`, or on a home node with none, the
+  `home_url` members reach it at). The sandbox opens a WebSocket to
   `wss://<hub>/v0/relay/connect`, unauthenticated as a sandbox holds no member key,
   and sends its TLS as binary messages; an empty message is a half-close. This works
   wherever the hub's HTTPS does, including behind a proxy that terminates TLS and

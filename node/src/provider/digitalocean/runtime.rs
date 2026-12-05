@@ -264,7 +264,7 @@ impl DoRuntime {
         let client = client_source(settings.clone(), broker, node_id.to_string());
         let relay = HubRelay {
             host: Arc::new(crate::mesh::sandbox_relay::current_host),
-            hub_url: cfg.mesh.hub_url.clone(),
+            hub_url: cfg.mesh.public_hub().map(str::to_string),
         };
         let source = match (settings.templates.source, settings.image.is_empty()) {
             (super::TemplateSource::Peer, _) => Source::Peer {
@@ -308,9 +308,10 @@ impl DoRuntime {
         runtime.set_node(backend, store);
         let _ = RUNTIME.set(runtime.clone());
         tokio::spawn(runtime.clone().upkeep());
-        if let (super::Reach::HubUrl { .. }, Some(hub_url)) =
-            (&runtime.provider.options().reach, cfg.mesh.hub_url.clone())
-        {
+        if let (super::Reach::HubUrl { .. }, Some(hub_url)) = (
+            &runtime.provider.options().reach,
+            cfg.mesh.public_hub().map(str::to_string),
+        ) {
             tokio::spawn(runtime.clone().check_hub(hub_url));
         }
         tracing::info!(
