@@ -1047,3 +1047,34 @@ async fn session_start_prints_the_nodes_refusal_and_fails() {
     assert!(stderr.contains(&refusal), "{stderr}");
     assert!(!stdout.contains("started"), "{stdout}");
 }
+
+/// `move-home` runs only at the home node: `--node` is refused before any
+/// config is read, here a node.toml that would not even parse (#1388).
+#[tokio::test]
+async fn move_home_through_another_node_is_refused_up_front() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("node.toml"), "this is not toml [").unwrap();
+    let out = tracon(
+        dir.path(),
+        &[
+            "--node",
+            "homelab",
+            "mesh",
+            "move-home",
+            "--to",
+            "https://mesh.example.org",
+            "--yes",
+        ],
+    )
+    .output()
+    .await
+    .unwrap();
+    assert!(!out.status.success());
+    let (_, err) = text(&out);
+    assert!(
+        err.contains("move-home runs at the home node itself"),
+        "{err}"
+    );
+    assert!(err.contains("homelab"), "{err}");
+    assert!(!err.contains("node.toml"), "{err}");
+}
