@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.70.0](https://github.com/cosmicspork/tracon/compare/v0.69.0...v0.70.0) (2026-12-05)
+
+
+### Features
+
+* **cli:** tracon repo set takes --also-read, --needs-memory and --needs-cpu ([#1402](https://github.com/cosmicspork/tracon/issues/1402)) ([180def4](https://github.com/cosmicspork/tracon/commit/180def40923e0c699db51c0ae280b62b48cf9f92))
+* **plugins:** a read-copy node relays its plugin page's API to the owner ([#1407](https://github.com/cosmicspork/tracon/issues/1407)) ([47e7782](https://github.com/cosmicspork/tracon/commit/47e77822821297d3e2c35f56b5802bf2ac3ff47a))
+
+
+### Bug Fixes
+
+* **catalogue:** send anthropic-version when listing an anthropic-shaped provider's models ([#1395](https://github.com/cosmicspork/tracon/issues/1395)) ([74d23f7](https://github.com/cosmicspork/tracon/commit/74d23f79ea7b2384ada933c52c8c1dcec5f48360))
+* **cli:** an administrator route's 401 says to set TRACON_TOKEN ([#1405](https://github.com/cosmicspork/tracon/issues/1405)) ([c646d40](https://github.com/cosmicspork/tracon/commit/c646d40a1d38f0e17734c8b5d39def05a783fe7b))
+* **cli:** refuse mesh move-home --node up front and say how to run it in a pod ([#1401](https://github.com/cosmicspork/tracon/issues/1401)) ([141451c](https://github.com/cosmicspork/tracon/commit/141451c91037fe9b22c89ba13da107181277e95e))
+* **digitalocean:** a home node relays over its home_url with no hub_url ([#1400](https://github.com/cosmicspork/tracon/issues/1400)) ([d28eeb4](https://github.com/cosmicspork/tracon/commit/d28eeb43e347da4c2d83b291194d23d39f2ac91c))
+* **plugins:** name the page's origin in the plugin-ui CSP so WebKit loads its data ([#1399](https://github.com/cosmicspork/tracon/issues/1399)) ([adf7be8](https://github.com/cosmicspork/tracon/commit/adf7be8b98f30faa7b886f7d3cc9531425e11e56))
+* **plugins:** start plugins on a Kubernetes node whose state volume uses fsGroup ([#1404](https://github.com/cosmicspork/tracon/issues/1404)) ([8fc1fbc](https://github.com/cosmicspork/tracon/commit/8fc1fbcb22a065eb61bf45f81a7b52b6bf562d2a))
+* **plugins:** the new owner of moved plugin data takes it without a manual restart ([#1406](https://github.com/cosmicspork/tracon/issues/1406)) ([30bfbc9](https://github.com/cosmicspork/tracon/commit/30bfbc954f9fb6fae1611f0922fdf9b6bd75790e))
+* **repos:** a node that cannot build images says so instead of failing rebuilds ([#1398](https://github.com/cosmicspork/tracon/issues/1398)) ([ca8263d](https://github.com/cosmicspork/tracon/commit/ca8263dfa0acb21b41b931c4afc16c4d8be4b0f1))
+* **repos:** hold a steps rebuild until the stock base is pinned ([#1397](https://github.com/cosmicspork/tracon/issues/1397)) ([bcfb68b](https://github.com/cosmicspork/tracon/commit/bcfb68b9f678288ca653901a45f5bcce9e8b2dd7))
+* **repos:** waiting repository proposals from a migration can be declined ([#1403](https://github.com/cosmicspork/tracon/issues/1403)) ([6b36ade](https://github.com/cosmicspork/tracon/commit/6b36adee58eec51eb3213c95c7951319059c1a8a))
+* **review:** stop drafting an open change when a review is resubmitted ([#1396](https://github.com/cosmicspork/tracon/issues/1396)) ([1709c6d](https://github.com/cosmicspork/tracon/commit/1709c6ddb832e2baae60b1677b4bacd41873328a))
+
 ## [0.69.0](https://github.com/cosmicspork/tracon/compare/v0.68.1...v0.69.0) (2026-12-04)
 
 
