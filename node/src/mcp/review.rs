@@ -909,22 +909,6 @@ async fn submit(
             broken.join("; ")
         ));
     }
-    // The backstop: a new revision on its way to a change that is open
-    // drafts it at once, whatever the agent said, so the forge cannot merge
-    // the revision before this one in the meantime. It stays a draft until
-    // the operator approves a revision or marks it ready. Best effort: a
-    // forge that cannot be reached does not cost the agent its submission.
-    if let (Some(existing), Some(_)) = (&resubmission, &target.change) {
-        let revision = store
-            .review_revisions(&existing.id)
-            .map(|revisions| revisions.len() + 1)
-            .unwrap_or_default();
-        let why = format!("revision {revision} is on its way");
-        if let Err(error) = mark_change(manager, existing, &target, false, "node", Some(&why)).await
-        {
-            tracing::warn!(%error, review = %existing.id, "change not drafted for a new revision");
-        }
-    }
     let mut ships = what_ships(&intent);
     if let Some(destination) = target.destination() {
         ships["publishes_to"] = json!(destination);
@@ -2993,8 +2977,10 @@ fn draft_state<'a>(
 
 /// Why a change is a draft, in the review page's words: a revision checking
 /// on its way, then who marked it and why, then a revision waiting on the
-/// operator. The node's own mark says only what it drafted for, which the
-/// revision it drafted for says better once it is on the review.
+/// operator. The node's own mark (`by: "node"`, written by releases before
+/// #1382 when a resubmission drafted the change) says only what it drafted
+/// for, which the revision it drafted for says better once it is on the
+/// review; no new ones are written.
 fn draft_why(
     checking: Option<usize>,
     mark: Option<&Value>,
