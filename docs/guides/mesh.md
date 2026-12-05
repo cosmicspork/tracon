@@ -322,8 +322,9 @@ running keeps its sandbox. A rebuild that fails is not retried on its own; rebui
 from Settings or with `tracon repo build`. Each node says on the channel how its build of
 the current record stands, and **Settings → Channels → Repositories** lists, under each channel's
 repository, the nodes where it is built, rebuilding (with the step), failed (with the
-step and why), or pending, saying when a pending node is away. The data export carries
-these too (`repo_build`).
+step and why), or pending, saying when a pending node is away. A node whose runtime
+cannot build images does not rebuild at all, and is listed as not building there.
+The data export carries these too (`repo_build`).
 
 ## Home on the internet: three hostnames
 

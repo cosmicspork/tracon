@@ -24,6 +24,11 @@
 //! has pinned the stock base the steps stand on. A pass before that holds
 //! it back without saying anything (#1384), and the pass the pin wakes
 //! builds it.
+//!
+//! A node whose runtime cannot build images (a Kubernetes node with no
+//! builder, say, that built on the cluster before) does not try: it says
+//! `no_builder` for the current record, once, so no node lists it as failed
+//! or pending there (#1385).
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -84,10 +89,23 @@ pub async fn reconcile(backend: &dyn Backend, cfg: &Config, store: &Store, me: &
             continue;
         }
         let own = store.repo_build_get(&record.repo, me).ok().flatten();
+        // `no_builder` stands only while there is still no builder: one
+        // added since builds the current record.
+        let can_build = backend.image_builder().is_some();
         let settled = own.is_some_and(|row| {
-            row.build.issued_ms == record.issued_ms && row.build.state != "rebuilding"
+            row.build.issued_ms == record.issued_ms
+                && row.build.state != "rebuilding"
+                && !(row.build.state == "no_builder" && can_build)
         });
         if settled {
+            continue;
+        }
+        if !can_build
+            && clones
+                .iter()
+                .any(|clone| crate::repo_image::building_entry(cfg, clone).is_some())
+        {
+            say(cfg, store, me, &record, "no_builder", None, None);
             continue;
         }
         if waits_for_pinned_base(cfg, &clones) {

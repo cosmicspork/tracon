@@ -1913,6 +1913,9 @@ mod tests {
         down: StdMutex<Option<String>>,
         /// Whether the store can be asked about images.
         unknown: StdMutex<bool>,
+        /// Stand for a runtime with no builder at all: `image_builder` is
+        /// None for the backend that holds it.
+        absent: StdMutex<bool>,
         /// Keep a previous generation, as a registry does.
         retains: bool,
         /// Give the same build the same digest every time, as a cache does.
@@ -2756,7 +2759,10 @@ mod tests {
             Arc::new(ProbeRunner::saying("1 (Claude Code)", 0))
         }
         fn image_builder(&self) -> Option<&dyn ImageBuilder> {
-            Some(&self.builder)
+            match *self.builder.absent.lock().unwrap() {
+                true => None,
+                false => Some(&self.builder),
+            }
         }
         async fn import_volume(
             &self,
@@ -3326,6 +3332,72 @@ WORKDIR /work
         );
         assert!(failed.error.is_some());
         assert_eq!(reconcile(&pulling, &cfg, &store, "me").await, 0);
+    }
+
+    /// A node whose runtime lost its builder does not rebuild a changed
+    /// record of a repository it built before: it says once that it does
+    /// not build there, and nothing fails (#1385).
+    #[tokio::test]
+    async fn a_node_with_no_builder_says_so_instead_of_failing_a_rebuild() {
+        use crate::repo_rebuild::reconcile;
+        let root = tempfile::tempdir().unwrap();
+        let repo = root.path().join("github.com/acme/orbit");
+        std::fs::create_dir_all(&repo).unwrap();
+        sh(
+            &repo,
+            "git init -q -b main . && git config user.email t@e && git config user.name t \
+             && mkdir .devcontainer && printf 'FROM ${TRACON_SANDBOX_BASE}\\nRUN true\\n' > .devcontainer/Dockerfile \
+             && git add -A && git commit -qm one \
+             && git update-ref refs/remotes/origin/main HEAD \
+             && git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main",
+        );
+        let cfg = Config::pod_hosted();
+        let store = Store::open_in_memory().unwrap();
+        let pulling = Pulling {
+            builder: FakeBuilder::default(),
+        };
+        let identity = "github.com/acme/orbit";
+        let record = |issued_ms: i64| {
+            let setup = crate::repo_records::setup_json(&Repo {
+                path: identity.into(),
+                dockerfile: Some(".devcontainer/Dockerfile".into()),
+                ..Default::default()
+            });
+            let record = proto::repo_record::RepoRecord {
+                channel: "personal".into(),
+                repo: identity.into(),
+                issued_ms,
+                setup: Some(setup),
+                sig_hex: "00".into(),
+            };
+            assert!(store.repo_record_put(&record, "op", issued_ms).unwrap());
+            crate::repo_records::load(&cfg, &store);
+        };
+        record(1);
+        let Ensured::Rebuilt(_) = ensure_base(&pulling, &cfg, &store, &repo, false).await else {
+            panic!("it builds while it has a builder");
+        };
+        // The builder goes, then the record changes.
+        *pulling.builder.absent.lock().unwrap() = true;
+        let built = pulling.builder.builds.lock().unwrap().len();
+        record(2);
+        assert_eq!(reconcile(&pulling, &cfg, &store, "me").await, 0);
+        let own = store.repo_build_get(identity, "me").unwrap().unwrap().build;
+        assert_eq!((own.issued_ms, own.state.as_str()), (2, "no_builder"));
+        assert_eq!((own.step, own.error), (None, None));
+        assert_eq!(pulling.builder.builds.lock().unwrap().len(), built);
+        // Said once: a later pass leaves it be.
+        let at = own.at_ms;
+        assert_eq!(reconcile(&pulling, &cfg, &store, "me").await, 0);
+        assert_eq!(
+            store
+                .repo_build_get(identity, "me")
+                .unwrap()
+                .unwrap()
+                .build
+                .at_ms,
+            at
+        );
     }
 
     /// A record of a repository built from steps that changes before the

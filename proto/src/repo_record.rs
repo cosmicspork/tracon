@@ -135,8 +135,9 @@ pub struct RepoBuild {
     pub at_ms: i64,
 }
 
-/// The states a [`RepoBuild`] can say.
-pub const BUILD_STATES: &[&str] = &["built", "rebuilding", "failed"];
+/// The states a [`RepoBuild`] can say. `no_builder`: the node's runtime
+/// cannot build images, so it does not build this repository at all (#1385).
+pub const BUILD_STATES: &[&str] = &["built", "rebuilding", "failed", "no_builder"];
 
 /// The longest `error` a [`RepoBuild`] carries; a longer one is cut.
 pub const MAX_BUILD_ERROR: usize = 2000;
