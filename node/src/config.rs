@@ -4139,12 +4139,10 @@ impl Default for Publish {
 
 #[cfg(unix)]
 fn uid() -> u32 {
-    // No libc dependency: the runtime dir fallback only needs a stable per-user
-    // suffix, and the environment carries it on every session manager.
-    std::env::var("UID")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(0)
+    // The effective user, not `$UID`: a container has no `$UID`, and the
+    // fallback was then `tracon-0` for a node running as 65532 (#1391).
+    // SAFETY: geteuid cannot fail.
+    unsafe { libc::geteuid() }
 }
 
 #[cfg(not(unix))]
