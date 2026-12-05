@@ -3327,4 +3327,71 @@ WORKDIR /work
         assert!(failed.error.is_some());
         assert_eq!(reconcile(&pulling, &cfg, &store, "me").await, 0);
     }
+
+    /// A record of a repository built from steps that changes before the
+    /// boundary pins the stock base is held back, not failed, and built by
+    /// the first pass after the pin (#1384).
+    #[tokio::test]
+    async fn a_steps_rebuild_waits_for_the_pinned_base() {
+        use crate::repo_rebuild::reconcile;
+        let root = tempfile::tempdir().unwrap();
+        let repo = root.path().join("github.com/acme/steps");
+        std::fs::create_dir_all(&repo).unwrap();
+        sh(
+            &repo,
+            "git init -q -b main . && git config user.email t@e && git config user.name t \
+             && git commit -q --allow-empty -m one \
+             && git update-ref refs/remotes/origin/main HEAD \
+             && git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main",
+        );
+        let cfg = Config::pod_hosted();
+        let store = Store::open_in_memory().unwrap();
+        let pulling = Pulling {
+            builder: FakeBuilder::default(),
+        };
+        let identity = "github.com/acme/steps";
+        let record = |issued_ms: i64, step: &str| {
+            let setup = crate::repo_records::setup_json(&Repo {
+                path: identity.into(),
+                build: vec![step.into()],
+                ..Default::default()
+            });
+            let record = proto::repo_record::RepoRecord {
+                channel: "personal".into(),
+                repo: identity.into(),
+                issued_ms,
+                setup: Some(setup),
+                sig_hex: "00".into(),
+            };
+            assert!(store.repo_record_put(&record, "op", issued_ms).unwrap());
+            crate::repo_records::load(&cfg, &store);
+        };
+        let own = || {
+            store
+                .repo_build_get(identity, "me")
+                .unwrap()
+                .map(|row| row.build)
+        };
+
+        crate::sandbox_images::pin("base", "localhost/base@sha256:aa");
+        record(1, "true");
+        let Ensured::Rebuilt(_) = ensure_base(&pulling, &cfg, &store, &repo, false).await else {
+            panic!("it builds");
+        };
+        assert_eq!(reconcile(&pulling, &cfg, &store, "me").await, 1);
+        assert_eq!(own().unwrap().issued_ms, 1);
+
+        // A restart: the record changes before the boundary has converged.
+        crate::sandbox_images::unpin_for_test();
+        record(2, "echo two");
+        assert_eq!(reconcile(&pulling, &cfg, &store, "me").await, 0);
+        let held = own().unwrap();
+        assert_eq!((held.issued_ms, held.state.as_str()), (1, "built"));
+
+        // The pin comes; the next pass builds the current record.
+        crate::sandbox_images::pin("base", "localhost/base@sha256:aa");
+        assert_eq!(reconcile(&pulling, &cfg, &store, "me").await, 1);
+        let built = own().unwrap();
+        assert_eq!((built.issued_ms, built.state.as_str()), (2, "built"));
+    }
 }

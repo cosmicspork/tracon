@@ -19,6 +19,11 @@
 //! stop cut short, and one on a node that already built the current record
 //! does nothing. A failed rebuild is not retried on its own, as
 //! `ensure_base` does not retry a failed recipe: the operator rebuilds it.
+//!
+//! A repository built from `build` steps has no recipe until the boundary
+//! has pinned the stock base the steps stand on. A pass before that holds
+//! it back without saying anything (#1384), and the pass the pin wakes
+//! builds it.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -57,6 +62,7 @@ pub async fn run(manager: crate::session::Manager, cfg: Arc<Config>) {
         .await;
         tokio::select! {
             _ = cfg.recorded.loaded() => {}
+            _ = crate::sandbox_images::pinned() => {}
             _ = tokio::time::sleep(PASS) => {}
         }
     }
@@ -84,10 +90,25 @@ pub async fn reconcile(backend: &dyn Backend, cfg: &Config, store: &Store, me: &
         if settled {
             continue;
         }
+        if waits_for_pinned_base(cfg, &clones) {
+            tracing::debug!(repo = %record.repo, "rebuild held until the boundary pins the stock base");
+            continue;
+        }
         rebuild(backend, cfg, store, me, &record, &clones).await;
         rebuilt += 1;
     }
     rebuilt
+}
+
+/// Whether a clone of the repository is built from `build` steps while the
+/// stock base they stand on is not pinned yet: not a failure of the recipe,
+/// only a boundary still converging.
+fn waits_for_pinned_base(cfg: &Config, clones: &[PathBuf]) -> bool {
+    crate::sandbox_images::active_base().is_none()
+        && clones.iter().any(|clone| {
+            crate::repo_image::building_entry(cfg, clone)
+                .is_some_and(|entry| !entry.build.is_empty())
+        })
 }
 
 /// The clones of `repo` this node built for that run with its record: each
