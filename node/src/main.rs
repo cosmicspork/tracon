@@ -1636,6 +1636,14 @@ async fn mesh_command(cmd: MeshCommand) -> Result<()> {
             Ok(())
         }
         MeshCommand::MoveHome { to, yes } => {
+            // The move hands the hub to the node that runs it, so its route
+            // takes only the node's own machine: no peer can be asked to,
+            // and this node's node.toml says nothing about the peer (#1388).
+            if let Some(named) = PEER.get() {
+                anyhow::bail!(
+                    "move-home runs at the home node itself, not through --node: run                      `tracon mesh move-home --to {to}` on {named}'s own machine (in a container                      or pod, exec it there, e.g. `kubectl exec -it <pod> -- tracon mesh move-home                      --to {to}`)"
+                );
+            }
             let cfg = config::Config::try_load().map_err(|e| anyhow::anyhow!(e))?;
             let from = cfg.mesh.hub_url.clone().ok_or_else(|| {
                 anyhow::anyhow!("this node dials no separate hub; there is nothing to move")

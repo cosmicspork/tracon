@@ -33,6 +33,14 @@ operator key) while it still dials the old hub:
 tracon mesh move-home --to https://mesh.example.org
 ```
 
+It runs only there: the route takes the node's own machine and the operator token, and
+`--node` is refused, since the move hands the hub to the node that runs it. For a node in a
+container or pod, run the CLI inside it (`kubectl exec -it <pod> -- tracon mesh move-home
+--to https://mesh.example.org`, or `podman exec`), with `TRACON_TOKEN` set to that node's
+operator token. Without a CLI in reach, port-forward to its operator port (`kubectl
+port-forward <pod> 7420`) and `POST /api/admin/mesh/move-home` with `{"to": "<url>"}` and
+`Authorization: Bearer <that node's operator token>`.
+
 The operator key signs a notice naming the new address. The old hub records it and from
 then on takes no writes: it still answers reads, and every answer carries the notice. Its
 members and every channel's frames are copied to home at the sequence numbers they had,
