@@ -2195,6 +2195,102 @@ async fn the_repo_commands_save_against_the_version_they_read() {
     server.abort();
 }
 
+/// `tracon repo set` sets, clears and refuses `also_read`, `needs_memory`
+/// and `needs_cpu` like any other key (#1389).
+#[tokio::test]
+async fn repo_set_takes_also_read_and_what_a_session_needs() {
+    let _guard = state::config_lock().await;
+    let n = this_node();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let app = n.app.clone();
+    let server = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    });
+    let tracon = |args: &[&str]| {
+        tokio::process::Command::new(env!("CARGO_BIN_EXE_tracon"))
+            .args(args)
+            .env("TRACON_URL", &url)
+            .env_remove("TRACON_TOKEN")
+            .output()
+    };
+    let ok = |out: &std::process::Output| {
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        )
+    };
+
+    let out = tracon(&[
+        "repo",
+        "set",
+        "/src/app",
+        "--also-read",
+        "github.com/acme/lib",
+        "--also-read",
+        "github.com/acme/docs",
+        "--needs-memory",
+        "6G",
+        "--needs-cpu",
+        "1.5",
+    ])
+    .await
+    .unwrap();
+    ok(&out);
+    let file = Config::try_load().unwrap();
+    assert_eq!(
+        file.repo[0].also_read,
+        ["github.com/acme/lib", "github.com/acme/docs"]
+    );
+    assert_eq!(file.repo[0].needs_memory, "6G");
+    assert_eq!(file.repo[0].needs_cpu, Some(1.5));
+
+    // Invalid values are refused, and nothing changes.
+    for (flag, value, says) in [
+        ("--needs-memory", "lots", "needs_memory"),
+        ("--needs-cpu", "two", "--needs-cpu"),
+        ("--needs-cpu", "0", "needs_cpu"),
+        ("--also-read", "lib", "forge identity"),
+    ] {
+        let out = tracon(&["repo", "set", "/src/app", flag, value])
+            .await
+            .unwrap();
+        assert!(!out.status.success(), "{flag} {value}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains(says), "{flag} {value}: {err}");
+    }
+    assert_eq!(Config::try_load().unwrap().repo[0].needs_memory, "6G");
+
+    // An empty value clears each.
+    let out = tracon(&[
+        "repo",
+        "set",
+        "/src/app",
+        "--also-read",
+        "",
+        "--needs-memory",
+        "",
+        "--needs-cpu",
+        "",
+    ])
+    .await
+    .unwrap();
+    ok(&out);
+    let file = Config::try_load().unwrap();
+    assert!(file.repo[0].also_read.is_empty());
+    assert!(file.repo[0].needs_memory.is_empty());
+    assert_eq!(file.repo[0].needs_cpu, None);
+    let out = tracon(&["repo", "rm", "/src/app"]).await.unwrap();
+    ok(&out);
+    server.abort();
+}
+
 /// `tracon repo set --build` with a realistic recipe (three steps, about
 /// 900 characters) moves an entry off its Dockerfile in one save: the
 /// confirmation's line shows a list that long cut short rather than

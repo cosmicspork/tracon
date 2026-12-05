@@ -316,6 +316,20 @@ enum RepoCommand {
         /// one empty value clears it (the data stays until it is reset).
         #[arg(long = "service-volume")]
         service_volumes: Vec<String>,
+        /// Another repository a session on this one reads, by forge
+        /// identity (`github.com/owner/name`), cloned read-only into
+        /// `/repos/<name>`; repeat for several. Replaces the list; one empty
+        /// value clears it.
+        #[arg(long = "also-read")]
+        also_read: Vec<String>,
+        /// The memory a session on this repository needs (`6G`): a runtime
+        /// that gives less is refused for it. An empty value clears it.
+        #[arg(long)]
+        needs_memory: Option<String>,
+        /// The CPUs a session on this repository needs (`2`, `0.5`). An
+        /// empty value clears it.
+        #[arg(long)]
+        needs_cpu: Option<String>,
     },
     /// Give a repository's entry to a channel: signed by the operator key,
     /// it becomes the setup every node that holds the channel runs the
@@ -2374,7 +2388,24 @@ async fn repo_command(command: RepoCommand) -> Result<()> {
             session_egress,
             timeout_secs,
             service_volumes,
+            also_read,
+            needs_memory,
+            needs_cpu,
         } => {
+            // What the loader cannot be asked before the save: each name a
+            // session reads is a forge identity, and a CPU count a number.
+            // The save itself refuses a size or count the loader would.
+            for repo in also_read.iter().filter(|r| !r.is_empty()) {
+                tracon::forge::valid_identity(repo)
+                    .map_err(|e| anyhow::anyhow!("--also-read: {e}"))?;
+            }
+            let needs_cpu = match needs_cpu.as_deref().map(str::trim) {
+                None => None,
+                Some("") => Some(None),
+                Some(cpu) => Some(Some(cpu.parse::<f64>().map_err(|_| {
+                    anyhow::anyhow!("--needs-cpu {cpu:?} is not a number of CPUs (2, 0.5)")
+                })?)),
+            };
             let (mut entries, hash) = repo_entries().await?;
             let at = entries
                 .iter()
@@ -2432,6 +2463,27 @@ async fn repo_command(command: RepoCommand) -> Result<()> {
             }
             if !service_volumes.is_empty() {
                 fields.insert("service_volumes".into(), flag_list(service_volumes));
+            }
+            if !also_read.is_empty() {
+                fields.insert("also_read".into(), flag_list(also_read));
+            }
+            match needs_memory.as_deref().map(str::trim) {
+                Some("") => {
+                    fields.remove("needs_memory");
+                }
+                Some(size) => {
+                    fields.insert("needs_memory".into(), size.into());
+                }
+                None => {}
+            }
+            match needs_cpu {
+                Some(None) => {
+                    fields.remove("needs_cpu");
+                }
+                Some(Some(cpu)) => {
+                    fields.insert("needs_cpu".into(), cpu.into());
+                }
+                None => {}
             }
             match at {
                 Some(at) => entries[at] = entry,
