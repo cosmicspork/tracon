@@ -195,10 +195,26 @@ pub fn active_base() -> Option<String> {
 }
 
 /// Record the base as pinned: what the boundary's converge does, and a
-/// test standing in for it.
+/// test standing in for it. Wakes whatever waits on [`pinned`].
 #[doc(hidden)]
 pub fn pin(configured: &str, pinned: &str) {
     *PINNED.write().unwrap() = Some((configured.to_string(), pinned.to_string()));
+    PIN_CHANGED.notify_one();
+}
+
+/// Forget the pin, as a process that has not converged yet: a test's.
+#[cfg(test)]
+pub fn unpin_for_test() {
+    *PINNED.write().unwrap() = None;
+}
+
+static PIN_CHANGED: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+/// Resolves once the base is pinned (again) after this is called, or at once
+/// when a pin came since the last wait: the repository rebuild loop waits on
+/// it to build what it held back for want of a pinned base (#1384).
+pub async fn pinned() {
+    PIN_CHANGED.notified().await
 }
 
 /// What a Podman boundary's converge brings in: the bundle for this
