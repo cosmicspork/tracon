@@ -595,26 +595,112 @@ pub async fn ui(
     if let Some(why) = unoffered(&s, &name, &build, &channel) {
         return Err(ApiError::new(StatusCode::FORBIDDEN, why));
     }
-    s.manager
-        .plugins()
-        .ensure(&name, &channel)
-        .await
-        .map_err(|e| {
-            ApiError::new(
-                StatusCode::SERVICE_UNAVAILABLE,
-                format!("plugin {name} did not start on channel {channel}: {e}"),
-            )
-        })?;
+    // Off the owner of a replicated plugin's data, the page's API is the
+    // owner's while it can be reached; else the read copy's, said so
+    // (#1394).
+    let source = page_source(&s, &name, &channel);
+    let relay = match &source {
+        Some(PageSource::Relayed { owner }) => Some(owner.clone()),
+        _ => None,
+    };
+    if relay.is_none() {
+        s.manager
+            .plugins()
+            .ensure(&name, &channel)
+            .await
+            .map_err(|e| {
+                ApiError::new(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    format!("plugin {name} did not start on channel {channel}: {e}"),
+                )
+            })?;
+    }
     let (token, expires_ms) = s.manager.plugin_uis().mint(UiBinding {
         plugin: name.clone(),
         channel: channel.clone(),
+        relay,
     });
     let entry = ui.entry.trim_start_matches("ui/");
+    let node_name = |id: &str| {
+        s.store()
+            .get_node(id)
+            .ok()
+            .flatten()
+            .map(|n| n.name)
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| id.chars().take(12).collect())
+    };
+    let source = source.map(|source| match source {
+        PageSource::Relayed { owner } => json!({
+            "mode": "relayed",
+            "owner": owner,
+            "owner_name": node_name(&owner),
+        }),
+        PageSource::ReadCopy { owner, taken_ms } => json!({
+            "mode": "read_copy",
+            "owner": owner,
+            "owner_name": node_name(&owner),
+            "taken_ms": taken_ms,
+        }),
+    });
     Ok(Json(json!({
         "url": format!("{}/t/{token}/{entry}", plugin_ui::PREFIX),
         "title": ui.title,
         "channel": channel,
         "expires_ms": expires_ms,
+        "token": token,
+        "source": source,
+    })))
+}
+
+/// Where a page's API is answered from, on a node that does not own the
+/// plugin's data. None: this node's own instance answers as ever.
+enum PageSource {
+    Relayed { owner: String },
+    ReadCopy { owner: String, taken_ms: i64 },
+}
+
+fn page_source(s: &AppState, plugin: &str, channel: &str) -> Option<PageSource> {
+    use crate::plugin_snapshot::{role, Role};
+    let role = role(
+        &crate::config::Config::state_dir(),
+        s.store(),
+        &s.node_id,
+        plugin,
+        channel,
+    );
+    let (owner, copy) = match role {
+        Role::Copy { owner, copy, .. } => (owner, Some(copy)),
+        Role::NoCopy { owner } => (owner, None),
+        _ => return None,
+    };
+    if s.manager.mesh().is_some_and(|m| m.peer_reachable(&owner)) {
+        return Some(PageSource::Relayed { owner });
+    }
+    // No copy and no owner: the instance does not start, and opening says
+    // why, as before.
+    copy.map(|copy| PageSource::ReadCopy {
+        owner,
+        taken_ms: copy.taken_ms,
+    })
+}
+
+/// `GET /api/plugins/{name}/ui/{token}`: how a page opened with `token`
+/// stands: `{relay, dropped}`, `dropped` once a request it relayed found
+/// the owner unreachable (#1394). 404 once the token lapsed.
+pub async fn ui_standing(
+    State(s): State<AppState>,
+    Path((name, token)): Path<(String, String)>,
+) -> ApiResult<Json<Value>> {
+    let (binding, dropped) = s
+        .manager
+        .plugin_uis()
+        .standing(&token)
+        .filter(|(binding, _)| binding.plugin == name)
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "no such page is open"))?;
+    Ok(Json(json!({
+        "relay": binding.relay,
+        "dropped": dropped,
     })))
 }
 

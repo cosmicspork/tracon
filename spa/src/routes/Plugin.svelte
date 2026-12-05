@@ -25,6 +25,10 @@
   import type { PluginUiOpen } from '../lib/types'
 
   let { name }: { name: string } = $props()
+  /** Bumped to open the page again: after the owner it relayed to dropped. */
+  let reopen = $state(0)
+  /** A relayed page whose owner stopped answering (#1394). */
+  let dropped = $state(false)
 
   let opened = $state<PluginUiOpen | null>(null)
   let error = $state<string | null>(null)
@@ -58,10 +62,12 @@
   $effect(() => {
     const plugin = name
     const on = channel
+    void reopen
     opened = null
     error = null
     loaded = false
     full = false
+    dropped = false
     if (!on) return
     api
       .pluginUi(plugin, on)
@@ -100,6 +106,30 @@
     return bridgeFrameChrome(frame, (answered) => (full = answered), env)
   })
 
+  // A relayed page is watched for its owner dropping: its own requests
+  // then fail inside the frame, where this page cannot see them.
+  $effect(() => {
+    const o = opened
+    if (!o?.token || o.source?.mode !== 'relayed') return
+    const timer = setInterval(() => {
+      api
+        .pluginUiStanding(name, o.token!)
+        .then((standing) => {
+          if (opened === o && standing.dropped) dropped = true
+        })
+        .catch(() => {})
+    }, 10_000)
+    return () => clearInterval(timer)
+  })
+
+  function age(ms: number): string {
+    const s = Math.max(0, Math.round((Date.now() - ms) / 1000))
+    if (s < 90) return `${s}s`
+    if (s < 90 * 60) return `${Math.round(s / 60)}m`
+    if (s < 36 * 3600) return `${Math.round(s / 3600)}h`
+    return `${Math.round(s / 86400)}d`
+  }
+
   const problem = $derived(choice && 'error' in choice ? choice.error : error)
   /** Whether the plugin is running on the channel, so opening it is quick;
       otherwise the node starts it first. */
@@ -113,6 +143,17 @@
       <a class="lnk" href="/plugins">All plugins</a>
     </div>
   {:else if opened}
+    {#if opened.source?.mode === 'read_copy'}
+      <div class="source banner dim" role="status">
+        Read copy of {opened.source.owner_name}'s data, taken {age(opened.source.taken_ms)} ago; edits are
+        unavailable until {opened.source.owner_name} is back.
+      </div>
+    {:else if dropped && opened.source}
+      <div class="source banner crit" role="alert">
+        {opened.source.owner_name}, which owns this data, stopped answering; edits are unavailable.
+        <button class="btn" type="button" onclick={() => reopen++}>Reopen from the read copy</button>
+      </div>
+    {/if}
     <!-- Never allow-same-origin: the page is on this interface's own origin. -->
     <iframe
       bind:this={frame}
@@ -136,8 +177,20 @@
      keeps that corner clear itself and has the whole height. */
   .plugin {
     display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
     height: 100dvh;
     min-height: 0;
+  }
+  .plugin > :only-child {
+    grid-row: 1 / -1;
+  }
+  .source {
+    margin: 0;
+    border-radius: 0;
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    flex-wrap: wrap;
   }
   @media (max-width: 700px) {
     .plugin {

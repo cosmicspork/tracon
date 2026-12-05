@@ -377,6 +377,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/plugins/{name}/logs", get(plugins::logs))
         .route("/api/plugins/{name}/restart", post(plugins::restart))
         .route("/api/plugins/{name}/ui", post(plugins::ui))
+        .route("/api/plugins/{name}/ui/{token}", get(plugins::ui_standing))
         .route("/api/plugins/{name}/icon", get(plugins::icon))
         .route(
             "/api/channels/{name}/plugins",
@@ -1490,6 +1491,12 @@ pub async fn serve(listen: SocketAddr) -> Result<()> {
 
     // A running plugin instance follows its node's role for it.
     tokio::spawn(crate::plugin_owner::run(state.manager.clone()));
+
+    // Plugin page requests other nodes relay to this one, the owner.
+    tokio::spawn(crate::plugin_pages::run(
+        state.tools.clone(),
+        state.manager.clone(),
+    ));
 
     // Snapshots of the replicated plugins whose data this node owns.
     tokio::spawn(crate::plugin_snapshot::run(

@@ -76,17 +76,40 @@ pub const BODY_MAX: usize = 16 * 1024 * 1024;
 /// `Origin` or a `Referer`: the caller context says who is asking.
 const PASSED_HEADERS: &[&str] = &["content-type", "accept", "if-match", "if-none-match"];
 
+/// Whether a page's request passes `name` on to the plugin.
+pub fn passed_header(name: &str) -> bool {
+    PASSED_HEADERS.contains(&name.to_ascii_lowercase().as_str())
+}
+
+/// What a page is told when its plugin could not be asked.
+pub fn refusal_status(error: &OperatorCallError) -> u16 {
+    use OperatorCallError as E;
+    match error {
+        E::NotInstalled { .. } => 404,
+        E::Request(_) => 422,
+        E::NotOffered(_) | E::Denied(_) | E::Asked(_) => 403,
+        E::Unavailable | E::Unreachable(_) => 503,
+        E::Tool(_) => 502,
+    }
+}
+
 /// What a token opens: one plugin's UI, for one channel's instance.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct UiBinding {
     pub plugin: String,
     pub channel: String,
+    /// The node that owns the plugin's data on the channel, when this node
+    /// holds only a read copy and the page's `api/...` requests are made
+    /// there (`crate::plugin_pages`, #1394). None: this node's instance.
+    pub relay: Option<String>,
 }
 
 #[derive(Debug)]
 struct TokenEntry {
     binding: UiBinding,
     last_used: Instant,
+    /// A relayed request found the owner unreachable since the page opened.
+    dropped: bool,
 }
 
 /// The node's plugin UI tokens.
@@ -109,6 +132,7 @@ impl PluginUis {
             TokenEntry {
                 binding,
                 last_used: now,
+                dropped: false,
             },
         );
         (token, now_ms() + IDLE_TTL.as_millis() as i64)
@@ -125,6 +149,21 @@ impl PluginUis {
         }
         entry.last_used = now;
         Some(entry.binding.clone())
+    }
+
+    /// A relayed request under `token` could not reach the owner.
+    pub fn mark_dropped(&self, token: &str) {
+        if let Some(entry) = self.tokens.lock().get_mut(token) {
+            entry.dropped = true;
+        }
+    }
+
+    /// How the page `token` opened stands: its binding, and whether the
+    /// owner it relays to dropped. None once it lapsed. Not a use.
+    pub fn standing(&self, token: &str) -> Option<(UiBinding, bool)> {
+        let entries = self.tokens.lock();
+        let entry = entries.get(token)?;
+        (entry.last_used.elapsed() < IDLE_TTL).then(|| (entry.binding.clone(), entry.dropped))
     }
 
     /// Forget `plugin`'s tokens: it was removed.
@@ -285,17 +324,20 @@ async fn proxy(
             Some((name.to_string(), value.to_string()))
         })
         .collect();
-    let ctx = CallContext::operator(
-        format!("/plugins/{}/ui", binding.plugin),
-        &binding.channel,
-        &state.node_id,
-    );
     let request = UiRequest {
         method,
         path,
         headers: passed,
         body,
     };
+    if let Some(owner) = &binding.relay {
+        return relayed(state, binding, token, owner, request).await;
+    }
+    let ctx = CallContext::operator(
+        format!("/plugins/{}/ui", binding.plugin),
+        &binding.channel,
+        &state.node_id,
+    );
     match state
         .tools
         .ui_for_operator(&ctx, &binding.plugin, request)
@@ -312,15 +354,60 @@ async fn proxy(
                 .unwrap_or_else(|_| StatusCode::BAD_GATEWAY.into_response())
         }
         Err(error) => {
-            use OperatorCallError as E;
-            let status = match &error {
-                E::NotInstalled { .. } => StatusCode::NOT_FOUND,
-                E::Request(_) => StatusCode::UNPROCESSABLE_ENTITY,
-                E::NotOffered(_) | E::Denied(_) | E::Asked(_) => StatusCode::FORBIDDEN,
-                E::Unavailable | E::Unreachable(_) => StatusCode::SERVICE_UNAVAILABLE,
-                E::Tool(_) => StatusCode::BAD_GATEWAY,
-            };
+            let status =
+                StatusCode::from_u16(refusal_status(&error)).unwrap_or(StatusCode::BAD_GATEWAY);
             ApiError::new(status, error.to_string()).into_response()
+        }
+    }
+}
+
+/// A page's API request made on the owner of the plugin's data (#1394).
+/// An owner that cannot be reached is answered 503 with the kind the
+/// interface recognises, and the token remembers it.
+async fn relayed(
+    state: &AppState,
+    binding: &UiBinding,
+    token: &str,
+    owner: &str,
+    request: UiRequest,
+) -> Response {
+    let unreachable = |why: String| {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            axum::Json(serde_json::json!({
+                "error": {
+                    "code": 503,
+                    "kind": crate::plugin_pages::OWNER_UNREACHABLE,
+                    "message": why,
+                },
+            })),
+        )
+            .into_response()
+    };
+    let Some(mesh) = state.manager.mesh() else {
+        state.manager.plugin_uis().mark_dropped(token);
+        return unreachable("this node is not connected to the mesh".into());
+    };
+    match crate::plugin_pages::relay(mesh, &binding.plugin, &binding.channel, owner, request).await
+    {
+        Ok(answer) => {
+            let mut response = Response::builder()
+                .status(StatusCode::from_u16(answer.status).unwrap_or(StatusCode::BAD_GATEWAY));
+            for (name, value) in &answer.headers {
+                response = response.header(name.as_str(), value.as_str());
+            }
+            response
+                .body(axum::body::Body::from(answer.body))
+                .unwrap_or_else(|_| StatusCode::BAD_GATEWAY.into_response())
+        }
+        Err(crate::plugin_pages::NotRelayed::TooLarge(bytes)) => ApiError::new(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            crate::plugin_pages::NotRelayed::TooLarge(bytes).to_string(),
+        )
+        .into_response(),
+        Err(why) => {
+            state.manager.plugin_uis().mark_dropped(token);
+            unreachable(why.to_string())
         }
     }
 }
@@ -380,7 +467,23 @@ mod tests {
         UiBinding {
             plugin: plugin.into(),
             channel: "personal".into(),
+            relay: None,
         }
+    }
+
+    #[test]
+    fn a_relayed_pages_token_remembers_its_owner_dropping() {
+        let uis = PluginUis::default();
+        let (token, _) = uis.mint(UiBinding {
+            relay: Some("b".repeat(64)),
+            ..binding("hora")
+        });
+        let (held, dropped) = uis.standing(&token).unwrap();
+        assert_eq!(held.relay, Some("b".repeat(64)));
+        assert!(!dropped);
+        uis.mark_dropped(&token);
+        assert!(uis.standing(&token).unwrap().1);
+        assert!(uis.standing("nope").is_none());
     }
 
     #[test]
