@@ -264,6 +264,8 @@ impl Mirror {
             Payload::PluginWriteOutcome { .. } => Applied::Unhandled("plugin_write_outcome"),
             Payload::PluginMove { .. } => Applied::Unhandled("plugin_move"),
             Payload::PluginMoved { .. } => Applied::Unhandled("plugin_moved"),
+            Payload::PluginPageRequest { .. } => Applied::Unhandled("plugin_page_request"),
+            Payload::PluginPageResponse { .. } => Applied::Unhandled("plugin_page_response"),
             Payload::CredentialRevoke { .. } => Applied::Unhandled("credential_revoke"),
             Payload::CredentialRequest { .. } => Applied::Unhandled("credential_request"),
             Payload::CredentialRevokeReceipt { .. } => {

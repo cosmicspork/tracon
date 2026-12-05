@@ -2777,7 +2777,17 @@ export interface PluginUiOpen {
   title: string
   channel: string
   expires_ms: number
+  /** The capability token in `url`, to ask how the page stands. */
+  token?: string
+  /** Where the page's API is answered when this node holds only a read
+      copy of the plugin's data: the owner, relayed; or the read copy, the
+      owner being away. Absent on the owner, or for a plugin with no owner. */
+  source?: PluginPageSource | null
 }
+
+export type PluginPageSource =
+  | { mode: 'relayed'; owner: string; owner_name: string }
+  | { mode: 'read_copy'; owner: string; owner_name: string; taken_ms: number }
 
 /** One `[[mcp_server]]` as the node sees it now. */
 export interface McpServerStatus {

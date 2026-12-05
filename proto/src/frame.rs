@@ -389,6 +389,39 @@ pub enum Payload {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
     },
+    /// Direct only, to the node that owns a replicated plugin's data on the
+    /// envelope's channel (#1394): one `api/...` request a plugin page made
+    /// on the sender, which holds only a read copy. `path` is the request's
+    /// path under the page (`/api/...` with its query), `headers` only the
+    /// ones a page's request passes on, `body_b64` its body. The owner
+    /// hands it to its own instance's page API, under its policy and the
+    /// plugin's gates, attributed to the sender at `called_ms`, and answers
+    /// with a [`Payload::PluginPageResponse`] of the same `req_id`. An older
+    /// owner drops it, and the sender's page falls back to its read copy.
+    PluginPageRequest {
+        req_id: String,
+        plugin: String,
+        method: String,
+        path: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        headers: Vec<(String, String)>,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        body_b64: String,
+        called_ms: i64,
+    },
+    /// Direct only, the owner's answer to a [`Payload::PluginPageRequest`]:
+    /// the page API's `status`, the headers a page may see, and its body;
+    /// or `error`, why it was not asked (the status then says how).
+    PluginPageResponse {
+        req_id: String,
+        status: u16,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        headers: Vec<(String, String)>,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        body_b64: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
     /// On a channel, sealed to the nodes that hold it: credentials bound to
     /// that channel, each `{ "name": …, "credential": … }` in the broker's
     /// own row shape. Sent by a sign-in's origin when it signs in, shares or

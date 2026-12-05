@@ -599,6 +599,12 @@ export const api = {
   /** Open a plugin's UI for `channel` (the node's default when empty): a fresh capability URL to frame. */
   pluginUi: (name: string, channel: string) =>
     call<PluginUiOpen>('POST', `/api/plugins/${encodeURIComponent(name)}/ui`, channel ? { channel } : {}),
+  /** How a page opened with `token` stands: whether the owner it relays to dropped. */
+  pluginUiStanding: (name: string, token: string) =>
+    call<{ relay: string | null; dropped: boolean }>(
+      'GET',
+      `/api/plugins/${encodeURIComponent(name)}/ui/${encodeURIComponent(token)}`,
+    ),
   /** Start a plugin's instance afresh, its backoff cleared; answered once ready or failed. */
   pluginRestart: (name: string, channel: string, node = '') =>
     call<{ instance: PluginInstance; error?: string }>(

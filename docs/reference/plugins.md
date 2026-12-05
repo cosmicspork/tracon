@@ -1013,8 +1013,22 @@ sent from the caller's channel by its operation id: `sent`, `done` with the resu
 while the owner is away, and nothing is sent. A write sent again is answered as it was,
 and not applied twice. With no copy yet, or
 none whose schema this build's `data_schema` reads, the plugin is not started and a call
-says why. When a newer copy arrives, the next call starts the plugin afresh on it. The
-plugin's page is served by the same read-only instance.
+says why. When a newer copy arrives, the next call starts the plugin afresh on it.
+
+The plugin's page, opened on such a node, shows the owner's data and edits it there while
+the owner can be reached. The page's files are served by the node itself, since a
+plugin's version is the same on every node, and each `api/...` request the page makes is
+sent to the owner, direct and sealed to it, and handed to the owner's own instance as a
+page request from `peer:<node>`, under the owner's policy, `[[plugin]]` entry and the
+plugin's own gates, with `caller.node` and `caller.called_ms` in the caller context. A
+card the plugin raises shows on the owner's queue, which every node shows. A request or
+answer whose body is over about 2.9 MiB is refused rather than cut. When the owner is away
+as the page opens, the page is served by the local read-only instance, under a banner
+saying whose data it is a copy of and how old it is; its edits are refused. When the
+owner stops answering while the page is open, a request waits up to 20 seconds and is
+answered 503 with the kind `owner_unreachable`, and the interface offers to reopen the page
+from the read copy. A page on the owner, or of a plugin without `replica`, is served as
+always.
 
 ### Moving the data to another node
 

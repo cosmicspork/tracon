@@ -382,6 +382,7 @@ async fn a_token_opens_its_plugins_page_on_the_nodes_origin_sandboxed() {
     let (other, _) = n.h.manager.plugin_uis().mint(UiBinding {
         plugin: "someone-else".into(),
         channel: "pages".into(),
+        relay: None,
     });
     let a = n
         .page(
