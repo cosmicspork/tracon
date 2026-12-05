@@ -28,6 +28,21 @@ use crate::config::{ModelDecl, Provider, REASONING_EFFORTS};
 /// Codex starts withholding models.
 pub const CODEX_CLIENT_VERSION: &str = "0.155.0";
 
+/// The `anthropic-version` an Anthropic-shaped provider's model list is
+/// asked with. Anthropic refuses a request without the header (400
+/// "anthropic-version: header is required"), and a harness's own calls
+/// carry it, so only the node's listing has to add it.
+pub const ANTHROPIC_VERSION: &str = "2023-06-01";
+
+/// The headers a model list for `shape` is asked with, besides the
+/// credential the gateway injects.
+pub fn list_headers(shape: &str) -> &'static [(&'static str, &'static str)] {
+    match shape {
+        crate::config::SHAPE_ANTHROPIC => &[("anthropic-version", ANTHROPIC_VERSION)],
+        _ => &[],
+    }
+}
+
 /// How often every provider's list is fetched again, besides the node's
 /// start and a provider's sign-in or save.
 pub const REFRESH_EVERY: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
