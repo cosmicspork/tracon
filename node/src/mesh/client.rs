@@ -1588,6 +1588,8 @@ impl MeshClient {
                 ) {
                     Ok(crate::plugin_snapshot::Received::Complete(copy)) => {
                         tracing::info!(from = %sender, channel = %env.channel, %plugin, snapshot = %copy.sha256, "plugin read copy taken");
+                        // The snapshot a move waited for, or a newer copy.
+                        crate::plugin_owner::reconsider(plugin, &env.channel);
                         return Opened::Applied;
                     }
                     Ok(_) => return Opened::Applied,
@@ -2099,6 +2101,11 @@ impl MeshClient {
                         Ok(true) => {
                             kept += 1;
                             tracing::info!(from = %sender, channel = %record.channel, key = %record.key, "a channel setting taken from the channel");
+                            if let Some(plugin) =
+                                record.key.strip_prefix(crate::plugin_owner::PREFIX)
+                            {
+                                crate::plugin_owner::reconsider(plugin, &record.channel);
+                            }
                         }
                         Ok(false) => {}
                         Err(crate::repo_records::Refused::NoPin) => {

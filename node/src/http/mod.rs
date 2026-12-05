@@ -1488,6 +1488,9 @@ pub async fn serve(listen: SocketAddr) -> Result<()> {
     // Moves of a replicated plugin's data from one owner to another.
     tokio::spawn(crate::plugin_move::run(state.manager.clone(), cfg.clone()));
 
+    // A running plugin instance follows its node's role for it.
+    tokio::spawn(crate::plugin_owner::run(state.manager.clone()));
+
     // Snapshots of the replicated plugins whose data this node owns.
     tokio::spawn(crate::plugin_snapshot::run(
         state.manager.clone(),

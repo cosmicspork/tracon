@@ -1024,7 +1024,10 @@ writes, waits up to a minute for writes already running, sends a last snapshot, 
 answers with its digest. Only then does the channel's record change, naming the new owner,
 the node the data came from, and that snapshot. The new owner takes that snapshot even when
 it arrives after the record, and it becomes the node's own data: the plugin restarts on it
-with writes allowed, and the new owner sends snapshots from then on.
+with writes allowed, and the new owner sends snapshots from then on. Nothing has to be
+restarted by hand: when the record or the snapshot arrives, a node looks at its role again,
+takes the data in, and stops an instance running on the wrong data (a read copy on the new
+owner, the node's own data on the old one), so its next use starts it on what is right.
 
 While the data moves, the old owner answers reads from its own data and refuses writes,
 including those other nodes send it, and the operator is notified of each queued write
