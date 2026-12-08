@@ -98,9 +98,12 @@ export function composeGeneratedDetails(opener: string, body: string): string | 
 /**
  * A review's checks record in a word: the node is still running them (an
  * external candidate's, which gate nothing), they all passed, or not.
+ * A repository with no checks records one `none` row, which is no checks
+ * at all rather than a failure, as `reviewStatus` reads it.
  */
 export function checksState(checks: { ok: boolean; outcome?: string }[]): 'running' | 'passed' | 'failed' | null {
   if (!checks.length) return null
+  if (checks.length === 1 && checks[0].outcome === 'none') return null
   if (checks.some((c) => c.outcome === 'running')) return 'running'
   return checks.every((c) => c.ok) ? 'passed' : 'failed'
 }
