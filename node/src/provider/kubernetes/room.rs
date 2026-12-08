@@ -25,24 +25,10 @@ use k8s_openapi::api::core::v1::{Node, Pod};
 use k8s_openapi::apimachinery::pkg::api::resource::Quantity;
 use kube::api::ListParams;
 use kube::Api;
-use serde::Serialize;
 
 use crate::config::{kube_quantity, KubePool, KubeResources, KubeToleration};
 
-/// What a session and its checks need, against what the roomiest
-/// schedulable node has free. CPU in millicores, memory in bytes.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
-pub struct Fit {
-    pub free_cpu: u64,
-    pub free_memory: u64,
-    pub needs_cpu: u64,
-    pub needs_memory: u64,
-    pub fits: bool,
-    /// The pool has no node now: one is added when a pod asks, so it fits
-    /// without anything free yet.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub awaits_node: bool,
-}
+pub use crate::provider::room::{cpu_words, memory_words, Fit};
 
 /// The taints a node carries while it is still joining the cluster, which
 /// lift once it is ready: a pool's new node counts for the room it will
@@ -170,7 +156,7 @@ pub fn fit_tolerating(
         needs_cpu,
         needs_memory,
         fits,
-        awaits_node: false,
+        ..Fit::default()
     }
 }
 
@@ -274,65 +260,6 @@ pub async fn read_pool(
         .await
         .map_err(|e| denied("list the pods on the sandbox pool's nodes", e))?;
     Ok(pool_fit(&found.items, &bound.items, needs, pool))
-}
-
-/// Memory as an operator reads it: `630 Mi`, `1.5 Gi`.
-pub fn memory_words(bytes: u64) -> String {
-    const MI: f64 = 1024.0 * 1024.0;
-    const GI: f64 = MI * 1024.0;
-    let bytes = bytes as f64;
-    if bytes >= GI {
-        let gi = format!("{:.1}", bytes / GI);
-        format!("{} Gi", gi.strip_suffix(".0").unwrap_or(&gi))
-    } else {
-        format!("{} Mi", (bytes / MI).floor())
-    }
-}
-
-/// CPU in cores: `2`, `0.75`.
-pub fn cpu_words(millis: u64) -> String {
-    let cores = format!("{:.2}", millis as f64 / 1000.0);
-    cores
-        .trim_end_matches('0')
-        .trim_end_matches('.')
-        .to_string()
-}
-
-impl std::fmt::Display for Fit {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if self.awaits_node {
-            write!(
-                f,
-                "the sandbox pool has no node now, and the cluster's autoscaler adds one when a \
-                 pod asks; a session and its checks need {} and {} CPU",
-                memory_words(self.needs_memory),
-                cpu_words(self.needs_cpu)
-            )
-        } else if self.fits {
-            write!(
-                f,
-                "the cluster has {} and {} CPU free; a session and its checks need {} and {} CPU",
-                memory_words(self.free_memory),
-                cpu_words(self.free_cpu),
-                memory_words(self.needs_memory),
-                cpu_words(self.needs_cpu)
-            )
-        } else if self.free_memory < self.needs_memory {
-            write!(
-                f,
-                "the cluster has {} free, a session and its checks need {}",
-                memory_words(self.free_memory),
-                memory_words(self.needs_memory)
-            )
-        } else {
-            write!(
-                f,
-                "the cluster has {} CPU free, a session and its checks need {} CPU",
-                cpu_words(self.free_cpu),
-                cpu_words(self.needs_cpu)
-            )
-        }
-    }
 }
 
 #[cfg(test)]
@@ -507,7 +434,7 @@ mod tests {
                 needs_cpu: 750,
                 needs_memory: 3 * GI,
                 fits: false,
-                awaits_node: false,
+                ..Fit::default()
             }
         );
     }

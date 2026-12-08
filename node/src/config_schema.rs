@@ -227,6 +227,7 @@ pub const KEYS: &[KeySpec] = &[
     restart("runtime.podman.cpu"),
     restart("runtime.podman.disk"),
     live("runtime.podman.max_sessions"),
+    live("runtime.podman.reserve_memory"),
     // [runtime.apple]
     restart("runtime.apple.container").exec(),
     restart("runtime.apple.max_sessions"),
@@ -234,6 +235,7 @@ pub const KEYS: &[KeySpec] = &[
     restart("runtime.apple.memory"),
     restart("runtime.apple.disk"),
     restart("runtime.apple.build_timeout_secs"),
+    live("runtime.apple.reserve_memory"),
     restart("runtime.kubernetes.namespace"),
     restart("runtime.kubernetes.state_mount")
         .path(PathKind::Mount)

@@ -79,7 +79,7 @@ impl std::fmt::Display for Room {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Room::Read(fit) => fit.fmt(f),
-            Room::Unread { unread } => write!(f, "the cluster's room was not read: {unread}"),
+            Room::Unread { unread } => write!(f, "its room was not read: {unread}"),
             Room::Unschedulable { unschedulable, .. } => write!(f, "its pod {unschedulable}"),
             Room::Short { short, .. } => write!(f, "{short}"),
         }
@@ -744,7 +744,7 @@ mod tests {
                 needs_cpu: 750,
                 needs_memory: 3 * GI,
                 fits: room >= 3 * GI,
-                awaits_node: false,
+                ..Fit::default()
             })),
             ..free(Kubernetes)
         }

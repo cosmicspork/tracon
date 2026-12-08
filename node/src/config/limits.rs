@@ -110,6 +110,7 @@ fn memory(key: &str, value: &str) -> Result<Option<u64>, String> {
 pub fn apply(config: &mut Config) -> Result<(), String> {
     let podman = &config.runtime.podman;
     memory("runtime.podman.memory", &podman.memory)?;
+    memory("runtime.podman.reserve_memory", &podman.reserve_memory)?;
     if let Some(cpu) = podman.cpu {
         millis("runtime.podman.cpu", cpu)?;
     }
@@ -123,6 +124,7 @@ pub fn apply(config: &mut Config) -> Result<(), String> {
 
     let apple = &config.runtime.apple;
     memory("runtime.apple.memory", &apple.memory)?;
+    memory("runtime.apple.reserve_memory", &apple.reserve_memory)?;
     if let Some(cpu) = apple.cpu {
         if cpu < 1.0 || cpu.fract() != 0.0 {
             return Err(format!(

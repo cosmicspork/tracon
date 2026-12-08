@@ -40,6 +40,7 @@ pub mod placement;
 pub mod podman;
 pub mod probe;
 pub mod requirements;
+pub mod room;
 
 use std::time::Duration;
 

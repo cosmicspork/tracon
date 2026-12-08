@@ -184,7 +184,7 @@ describe("a cluster's room", () => {
   })
 
   test('says why it was not read, and a pod the scheduler refused', () => {
-    expect(roomWords({ unread: 'the node may not read node n1' })).toBe("the cluster's room was not read: the node may not read node n1")
+    expect(roomWords({ unread: 'the node may not read node n1' })).toBe("its room was not read: the node may not read node n1")
     expect(roomWords({ fits: false, unschedulable: 'could not be scheduled: 0/1 nodes are available' })).toBe(
       'its pod could not be scheduled: 0/1 nodes are available',
     )
@@ -199,5 +199,17 @@ describe("a cluster's room", () => {
     })
     expect(roomLine({ unread: 'forbidden' })?.tone).toBe('off')
     expect(roomLine(undefined)).toBeNull()
+  })
+})
+
+describe("this node's machine", () => {
+  test('says what it has free against a session, its check and the reserve', () => {
+    const GI = 1024 ** 3
+    expect(roomWords({ place: 'machine', free_cpu: 0, free_memory: 7 * GI, needs_cpu: 0, needs_memory: 6 * GI, reserve_memory: 2 * GI, fits: false })).toBe(
+      "this node's machine is short of memory: a session and its checks need 6 Gi and 2 Gi kept for the host; 7 Gi is free",
+    )
+    expect(roomWords({ place: 'machine', free_cpu: 0, free_memory: 9 * GI, needs_cpu: 0, needs_memory: 0, reserve_memory: 512 * 1024 ** 2, fits: true })).toBe(
+      "this node's machine has 9 Gi free; a session and its checks need no memory limit and 512 Mi kept for the host",
+    )
   })
 })
