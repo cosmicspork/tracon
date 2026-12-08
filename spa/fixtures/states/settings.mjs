@@ -477,6 +477,37 @@ const POLICY = {
     { node_id: SELF, name: 'laptop', is_self: true },
     { node_id: PEER, name: 'workstation', is_self: false },
   ],
+  nodes: [
+    { node_id: SELF, name: 'laptop', is_self: true, reachable: true, app_version: '0.70.0', bundle_sha256: 'a1f9c04e77b2d3e8c5b6f0a9d2e1c4b7a8f3d6e9c0b5a2f1e4d7c8b9a6f3e0d1', version: 12, standing: 'installed' },
+    { node_id: PEER, name: 'workstation', is_self: false, reachable: true, app_version: '0.70.0', bundle_sha256: 'a1f9c04e77b2d3e8c5b6f0a9d2e1c4b7a8f3d6e9c0b5a2f1e4d7c8b9a6f3e0d1', version: 12, standing: 'applied' },
+  ],
+}
+/** v13 as a newer build ships it: one rule added, two tools added to
+ *  brokered-reads, the shell rule unchanged. */
+const SHIPPED_13 = bundle(12, '').toml
+  .replace('version = 12', 'version = 13')
+  .replace('kinds = ["read", "glob", "grep"]', 'kinds = ["read", "glob", "grep"]\n\n[[rule]]\nid = "brokered-reads"\nverdict = "allow"\nkinds = ["tool"]\nmatches = ["pr_status", "run_wait", "issue_list"]\nreason = "A read changes nothing."')
+  .concat('\n[[rule]]\nid = "web-search"\nverdict = "allow"\nkinds = ["tool"]\nmatches = ["web_search"]\nreason = "A search reads; it counts toward the spend limit."\n')
+const POLICY_12_WITH_READS = {
+  ...POLICY,
+  installed: {
+    ...POLICY.installed,
+    toml: bundle(12, '').toml.replace('kinds = ["read", "glob", "grep"]', 'kinds = ["read", "glob", "grep"]\n\n[[rule]]\nid = "brokered-reads"\nverdict = "allow"\nkinds = ["tool"]\nmatches = ["pr_status"]\nreason = "A read changes nothing."'),
+  },
+  shipped: { version: 13, toml: SHIPPED_13 },
+}
+const SHA_13 = 'b7c2e91f04d8a3c6e5f1b0d9a8c7e6f5d4c3b2a1f0e9d8c7b6a5f4e3d2c1b0a9'
+/** v13 installed here a minute ago; the workstation still runs v12. */
+const POLICY_13_BEHIND = {
+  ...POLICY,
+  installed: { ...bundle(13, SHA_13), toml: SHIPPED_13 },
+  running: { version: 13, rule_count: 4, trusted: true },
+  installation: { bundle_sha256: SHA_13, source_node: SELF, rollout_id: null, applied_ms: -60000 },
+  shipped: { version: 13, toml: SHIPPED_13 },
+  nodes: [
+    { ...POLICY.nodes[0], bundle_sha256: SHA_13, version: 13 },
+    { ...POLICY.nodes[1], standing: 'behind' },
+  ],
 }
 
 const cap = (available, reason, recovery) => ({ available, reason, recovery })
@@ -1267,25 +1298,88 @@ export default [
     note: 'Installed and running policy, rollout history (newest shown, the settled v11 folded behind Show 1 older rollout), grants: active with revision and expiry, terminal, long target deny, revoked.',
   }),
   S('policies-rollouts-older', '/settings#everywhere', 'Policies: older rollouts shown', {
-    note: 'Show 1 older rollout clicked: the settled v11 rollout with its rejected target, then Hide older rollouts.',
+    note: 'Rollout history opened, Show 1 older rollout clicked: the settled v11 rollout with its rejected target, then Hide older rollouts.',
     act: async (page) => {
+      await page.locator('details.hist').evaluate((el) => (el.open = true))
       await click(page, 'Show 1 older rollout')
       await scrollTo(page, 'Hide older rollouts')
     },
   }),
-  S('policies-edit', '/settings#everywhere', 'Policies: editing with a signed preview', {
-    over: { 'POST /api/admin/policy/preview': (req) => ({ ...bundle(12, 'f00dfacec0ffee1234567890abcdef1234567890abcdef1234567890abcdef12'), toml: req.body.toml }) },
+  S('policies-shipped', '/settings#everywhere', 'Policies: a newer policy ships with this build', {
+    note: 'One status line (v12 · trusted · from laptop · key holders), and the banner "v13 ships with this build" with its rule changes and one Preview. Nothing is signed.',
+    since: '#1417',
+    over: { '/api/admin/policy': POLICY_12_WITH_READS },
+  }),
+  S('policies-edit', '/settings#everywhere', 'Policies: the shipped policy previewed as a diff', {
+    note: 'Preview opens a unified diff of installed v12 against v13, unchanged runs folded, with chips for the added and changed rules, Diff/Edit tabs and one Sign & install v13.',
+    since: '#1417',
+    over: { '/api/admin/policy': POLICY_12_WITH_READS },
     act: async (page) => {
-      await page.locator('details.edit-policy').evaluate((el) => (el.open = true))
-      await click(page, 'Preview & sign')
-      await page.locator('.target input').first().check()
+      await click(page, 'Preview', { exact: true })
+      await page.locator('.cm-editor').first().waitFor()
     },
   }),
+  S('policies-edit-file', '/settings#everywhere', 'Policies: the previewed policy edited as a file', {
+    note: 'Edit shows the whole file in the same editor; an edit marks the title (edited) and offers Reset to shipped.',
+    since: '#1417',
+    over: { '/api/admin/policy': POLICY_12_WITH_READS },
+    act: async (page) => {
+      await click(page, 'Preview', { exact: true })
+      await page.getByRole('tab', { name: 'Edit' }).click()
+      const content = page.locator('.cm-content').first()
+      await content.click()
+      await page.keyboard.press('Control+End')
+      await page.keyboard.type('\n# reviewed on the laptop\n')
+    },
+  }),
+  S('policies-behind', '/settings#everywhere', 'Policies: signed here, the mesh behind', {
+    note: 'v13 installed on this node; the banner says 1 node runs v12 with one Push v13 to 1 node, and each node has a row with its version pill.',
+    since: '#1417',
+    over: { '/api/admin/policy': POLICY_13_BEHIND },
+  }),
+  S('policies-behind-diff', '/settings#everywhere', "Policies: a node's policy against this node's", {
+    note: "Diff on the workstation's row reads its bundle through it and shows v12 there against v13 here.",
+    since: '#1417',
+    over: {
+      '/api/admin/policy': POLICY_13_BEHIND,
+      '/api/nodes/*/admin/admin/policy': POLICY_12_WITH_READS,
+    },
+    act: async (page) => {
+      await click(page, 'Diff', { exact: true })
+      await page.locator('.nodes .cm-editor').first().waitFor()
+    },
+  }),
+  S('policies-pushed', '/settings#everywhere', 'Policies: pushed, the node not yet confirmed', {
+    note: 'After Push: the workstation shows sending…, the banner says Applied shows once each node confirms, and the new rollout is in the history fold.',
+    since: '#1417',
+    over: {
+      '/api/admin/policy': {
+        ...POLICY_13_BEHIND,
+        nodes: [POLICY_13_BEHIND.nodes[0], { ...POLICY_13_BEHIND.nodes[1], standing: 'sending' }],
+        rollouts: [
+          {
+            id: 'ro-13',
+            bundle_sha256: SHA_13,
+            policy_version: 13,
+            source_node: SELF,
+            created_ms: -20000,
+            updated_ms: -18000,
+            targets: [{ node_id: PEER, status: 'sent', confirmation: 'unconfirmed', compatibility: 'unknown_or_legacy', detail: null, attempts: 1, last_sent_ms: -18000, acknowledged_ms: null }],
+          },
+          ...POLICY.rollouts,
+        ],
+      },
+    },
+    act: (page) => page.locator('details.hist').evaluate((el) => (el.open = true)),
+  }),
   S('policies-key-elsewhere', '/settings#everywhere', 'Policies: this node does not hold the operator key', {
-    note: 'Editing is off here, and the helper names the node that holds the key.',
+    note: 'The preview still opens, and in place of Sign the panel names the node that holds the key.',
     since: '#1293',
-    over: { '/api/admin/policy': { ...POLICY, signing_key_present: false, key_holders: [{ node_id: PEER, name: 'workstation', is_self: false }] } },
-    act: (page) => page.locator('details.edit-policy').evaluate((el) => (el.open = true)),
+    over: { '/api/admin/policy': { ...POLICY_12_WITH_READS, signing_key_present: false, key_holders: [{ node_id: PEER, name: 'workstation', is_self: false }] } },
+    act: async (page) => {
+      await click(page, 'Preview', { exact: true })
+      await page.locator('.cm-editor').first().waitFor()
+    },
   }),
   S('policies-uninitialized', '/settings#everywhere', 'Policies: nothing installed, untrusted, no grants', {
     over: {

@@ -934,8 +934,9 @@ its name and fingerprint; `tracon operator key drop` removes it from a node; `tr
 operator key status` lists which nodes hold it; `tracon operator key rotate` replaces it
 and moves every member's pin; `tracon operator key offer --to <node>` and, on that node,
 `tracon operator key accept` pin it on a node that joined before any policy. Settings › Everywhere › Signed policy signs
-and applies on a holding node from any signed-in browser, with a passkey for each step
-when the browser is not on the node's own machine.
+and installs on a holding node from any signed-in browser in one step, with one passkey
+when the browser is not on the node's own machine, and pushes the installed bundle to
+every node that runs another (no passkey: each receiver verifies the signature).
 
 A rule allows, denies, or is left to ask. Deny wins over allow whatever the order,
 and anything no rule names is asked. A deny matches its patterns anywhere in the

@@ -129,13 +129,21 @@ restart that applies a `node.toml` change (see [Configuration](../reference/conf
 active sessions instead of refusing them.
 
 **Permissions & policies** separates verified installed files from the running
-process policy. On a managing node, initialize a missing policy, or preview and
-sign an edit with its existing key. Apply installs only those exact signed bytes
-against the preview's original baseline. It never rotates trust keys or overwrites
-a partial/custom installation during initialization. Selected peers remain
-unconfirmed until each returns a matching authenticated installation receipt;
-retry resends the stored bundle rather than silently resigning it. Legacy or
-missing compatibility metadata is unknown, not success.
+process policy. On a managing node, initialize a missing policy. When the build ships
+a newer policy than the one installed, the card says so with its rule changes, and
+**Preview** shows it as a diff against the installed bundle (the **Edit** tab is the
+whole file, and an edit there updates the diff). Nothing is signed until **Sign &
+install**, which signs exactly the text shown and installs it on that node in one
+request: one passkey from a remote browser, none at the node. It is refused if the
+installed bundle changed since the preview opened. It never rotates trust keys or
+overwrites a partial/custom installation during initialization. The card then lists
+every node with the policy it last said it runs; **Diff** on a node behind reads its
+bundle through it, and **Push** sends the installed bundle to every node behind. Push
+asks for no passkey, since the bundle is already signed and each receiver verifies
+the signature before installing. A node stays unconfirmed until it returns a matching
+authenticated installation receipt; retry resends the stored bundle rather than
+silently resigning it. Legacy or missing compatibility metadata is unknown, not
+success.
 
 **Channels** are the isolation: a channel is a key, a node that was not handed the
 key cannot read that channel's work, and a meshed node refuses to start a session on
