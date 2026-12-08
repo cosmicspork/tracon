@@ -90,6 +90,16 @@ export function retryable(rollout: PolicyRollout): boolean {
   return rollout.targets.some((target) => ['pending', 'sent', 'offline'].includes(target.status))
 }
 
+/** Rollout history folded: the newest rollout, plus any older one still
+ *  waiting on a target (so a stuck node stays in view), are `shown`; every
+ *  other older rollout is `older`. Both keep the node's order, newest first. */
+export function foldRollouts(rollouts: PolicyRollout[]): { shown: PolicyRollout[]; older: PolicyRollout[] } {
+  const shown: PolicyRollout[] = []
+  const older: PolicyRollout[] = []
+  rollouts.forEach((rollout, i) => (i === 0 || retryable(rollout) ? shown : older).push(rollout))
+  return { shown, older }
+}
+
 export const policyAdmin = {
   status: () => call<PolicyStatus>('GET', '/api/admin/policy'),
   initialize: () => call<SignedPolicyBundle>('POST', '/api/admin/policy/initialize', { confirm: true }),
