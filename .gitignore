@@ -42,8 +42,5 @@ __pycache__/
 .DS_Store
 Thumbs.db
 
-# Harness files: the project promises never to carry these
 .claude/
 .opencode/
-AGENTS.md
-CLAUDE.md
