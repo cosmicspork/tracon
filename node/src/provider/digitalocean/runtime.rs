@@ -58,6 +58,9 @@ pub struct DoRuntime {
     peer_base: OnceLock<PeerBase>,
     /// The stock base's portable image, or why it is not known yet.
     peer_default: Mutex<Result<String, String>>,
+    /// What that image's key is made from, sent with each ask so a builder
+    /// whose key differs can say which part.
+    peer_default_parts: Mutex<Option<proto::frame::TemplateParts>>,
     /// The images whose templates are being looked at until ready.
     preparing: Mutex<HashSet<String>>,
     /// The keys being prepared here for peers.
@@ -394,6 +397,7 @@ impl DoRuntime {
             peer_default: Mutex::new(Err(
                 "the stock base's release digest is not known yet".into()
             )),
+            peer_default_parts: Mutex::new(None),
             preparing: Mutex::new(HashSet::new()),
             peer_jobs: Mutex::new(HashSet::new()),
             expected: Mutex::new(HashMap::new()),
@@ -500,9 +504,9 @@ impl DoRuntime {
             origin.filter(|_| !environment.prepare.is_empty() || environment.names_image())
         {
             match self.peer_repo_image(cfg, origin).await {
-                Ok((image, identity, commit)) => {
+                Ok((image, identity, commit, parts)) => {
                     let ready = self.provider.templates().ready(&image);
-                    self.ask_peer(&image, &identity, &commit);
+                    self.ask_peer(&image, &identity, &commit, Some(parts));
                     match ready {
                         Ok(_) => return Some(DoImage { image, note: None }),
                         Err(not) => why = Some(not),
@@ -515,32 +519,42 @@ impl DoRuntime {
             }
         }
         let image = self.default_image()?;
-        self.ask_peer(&image, "", "");
+        self.ask_peer(&image, "", "", self.peer_default_parts());
         Some(DoImage {
             image,
             note: why.map(|why| missing(environment.repo.as_deref(), &why)),
         })
     }
 
-    /// `origin`'s portable image, its forge identity and the commit its
-    /// key was read at.
+    /// `origin`'s portable image, its forge identity, the commit its key
+    /// was read at, and what the key is made from.
     async fn peer_repo_image(
         &self,
         cfg: &Config,
         origin: &Path,
-    ) -> Result<(String, String, String), String> {
+    ) -> Result<(String, String, String, proto::frame::TemplateParts), String> {
         let identity = super::portable::forge_identity(cfg, origin)
             .await
             .ok_or("its forge identity is not known")?;
         let (inputs, commit) = super::portable::repo_inputs(cfg, origin, &identity).await?;
-        Ok((inputs.image(), identity, commit))
+        Ok((inputs.image(), identity, commit, inputs.parts()))
+    }
+
+    fn peer_default_parts(&self) -> Option<proto::frame::TemplateParts> {
+        self.peer_default_parts.lock().unwrap().clone()
     }
 
     /// Ask a peer to make `image`'s template, or tell it the template is
     /// still in use, when it is time to ([`super::peers::should_ask`]).
     /// `repository` is empty for the stock base. The answer is waited for in
     /// the background.
-    pub fn ask_peer(self: &Arc<Self>, image: &str, repository: &str, commit: &str) {
+    pub fn ask_peer(
+        self: &Arc<Self>,
+        image: &str,
+        repository: &str,
+        commit: &str,
+        parts: Option<proto::frame::TemplateParts>,
+    ) {
         let Source::Peer { builder, .. } = self.provider.templates().source() else {
             return;
         };
@@ -564,6 +578,7 @@ impl DoRuntime {
             repository: repository.to_string(),
             commit: commit.to_string(),
             key: key.to_string(),
+            parts,
         };
         let key = key.to_string();
         tokio::spawn(async move {
@@ -586,21 +601,19 @@ impl DoRuntime {
         let Some(base) = self.peer_base.get() else {
             return;
         };
-        let known = super::portable::base_release(&base.base_ref)
+        let inputs = super::portable::base_release(&base.base_ref)
             .await
-            .map(|release| {
-                super::portable::PortableInputs {
-                    base: release,
-                    harness: base.harness.clone(),
-                    services: base.services.clone(),
-                    repo: None,
-                }
-                .image()
+            .map(|release| super::portable::PortableInputs {
+                base: release,
+                harness: base.harness.clone(),
+                services: base.services.clone(),
+                repo: None,
             });
-        if let Err(why) = &known {
+        if let Err(why) = &inputs {
             tracing::warn!(%why, "the stock base's DigitalOcean template key is not known");
         }
-        *self.peer_default.lock().unwrap() = known;
+        *self.peer_default_parts.lock().unwrap() = inputs.as_ref().ok().map(|i| i.parts());
+        *self.peer_default.lock().unwrap() = inputs.map(|i| i.image());
     }
 
     /// Whether `key` is being prepared here for a peer.
@@ -621,6 +634,7 @@ impl DoRuntime {
         repository: String,
         commit: String,
         key: String,
+        parts: Option<proto::frame::TemplateParts>,
     ) {
         if !self.peer_jobs.lock().unwrap().insert(key.clone()) {
             return;
@@ -632,6 +646,7 @@ impl DoRuntime {
             repository,
             commit,
             key,
+            parts,
         ));
     }
 
@@ -798,7 +813,7 @@ impl DoRuntime {
             }
             let ready = match self.default_image() {
                 Some(image) if self.takes_from_peer() => {
-                    self.ask_peer(&image, "", "");
+                    self.ask_peer(&image, "", "", self.peer_default_parts());
                     self.provider.templates().ready(&image).is_ok()
                 }
                 Some(image) => matches!(

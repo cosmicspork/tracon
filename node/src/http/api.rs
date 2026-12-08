@@ -9660,6 +9660,7 @@ impl crate::mesh::forward::CommandExecutor for AppState {
                 repository,
                 commit,
                 key,
+                parts,
             } => crate::provider::digitalocean::shared::prepare_for_peer(
                 crate::provider::digitalocean::shared::Builder {
                     backend: self.manager.backend().clone(),
@@ -9672,7 +9673,9 @@ impl crate::mesh::forward::CommandExecutor for AppState {
                 repository,
                 commit,
                 key,
+                parts,
             )
+            .await
             .map_err(|refusal| ApiError(StatusCode::CONFLICT, refusal)),
             C::Create { spec, work_item } => {
                 async {

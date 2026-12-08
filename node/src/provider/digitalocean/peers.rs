@@ -391,6 +391,17 @@ mod tests {
         asked(KEY, "other", now);
         answered(KEY, "other", Some("no recipe".into()));
         assert!(matches!(state(KEY, None), TemplateState::Failed { .. }));
+        // A builder's refusal naming the part that differs is what the
+        // asking node's runtime line says.
+        let why = "this node's template key for the stock base differs from the asking node's: \
+                   services: this node has browser (release:157), the asking node has none";
+        answered(KEY, "other", Some(why.into()));
+        match state(KEY, None) {
+            TemplateState::Failed { reason } => {
+                assert_eq!(reason, format!("other refused it: {why}"))
+            }
+            other => panic!("{other:?}"),
+        }
         clear();
     }
 

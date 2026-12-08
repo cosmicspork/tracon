@@ -144,6 +144,26 @@ impl PortableInputs {
         hex::encode(hash.finalize())
     }
 
+    /// What the key is made from, part by part, for a builder whose key
+    /// differs to name the part. The repository's part goes as its digest:
+    /// the key of these inputs with only that part.
+    pub fn parts(&self) -> proto::frame::TemplateParts {
+        proto::frame::TemplateParts {
+            base: self.base.clone(),
+            harness: self.harness.clone(),
+            services: self.services.clone(),
+            repo: self.repo.as_ref().map(|repo| {
+                PortableInputs {
+                    base: String::new(),
+                    harness: String::new(),
+                    services: Vec::new(),
+                    repo: Some(repo.clone()),
+                }
+                .key()
+            }),
+        }
+    }
+
     /// The key as an image reference: what a session placed on a peer's
     /// template runs in, as far as this node's runners are concerned.
     pub fn image(&self) -> String {
@@ -166,6 +186,63 @@ fn label_of(identity: &str) -> String {
         true => "repo".into(),
         false => label.chars().take(60).collect(),
     }
+}
+
+/// Each part where `mine` (this node's) and `theirs` (the asking node's)
+/// differ, both sides named. A repository's part is named by its digest and
+/// the commit each side read (`commits`: this node's, then theirs), when
+/// known. Empty when they agree.
+pub fn differing(
+    mine: &proto::frame::TemplateParts,
+    theirs: &proto::frame::TemplateParts,
+    commits: (&str, &str),
+) -> Vec<String> {
+    let mut out = Vec::new();
+    if mine.base != theirs.base {
+        out.push(format!(
+            "sandbox base: {} here, {} on the asking node",
+            mine.base, theirs.base
+        ));
+    }
+    if mine.harness != theirs.harness {
+        out.push(format!(
+            "harness release {} here vs {} on the asking node",
+            mine.harness, theirs.harness
+        ));
+    }
+    if mine.services != theirs.services {
+        let said = |services: &[(String, String)]| match services.is_empty() {
+            true => "none".to_string(),
+            false => services
+                .iter()
+                .map(|(name, version)| format!("{name} ({version})"))
+                .collect::<Vec<_>>()
+                .join(", "),
+        };
+        out.push(format!(
+            "services: this node has {}, the asking node has {}",
+            said(&mine.services),
+            said(&theirs.services)
+        ));
+    }
+    if mine.repo != theirs.repo {
+        let short = |digest: &Option<String>| match digest {
+            Some(digest) => digest.chars().take(12).collect(),
+            None => "none".to_string(),
+        };
+        let at = |commit: &str| match commit.is_empty() {
+            true => String::new(),
+            false => format!(" at {}", &commit[..commit.len().min(12)]),
+        };
+        out.push(format!(
+            "repository recipe or commit: part {}{} here, {}{} on the asking node",
+            short(&mine.repo),
+            at(commits.0),
+            short(&theirs.repo),
+            at(commits.1)
+        ));
+    }
+    out
 }
 
 /// `<IMAGE_REPOSITORY>/<label>@sha256:<key>`.
@@ -361,6 +438,86 @@ pub async fn forge_identity(cfg: &Config, repo: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn parts(services: &[(&str, &str)], harness: &str) -> proto::frame::TemplateParts {
+        proto::frame::TemplateParts {
+            base: "ghcr.io/cosmicspork/tracon-sandbox-base@sha256:aa".into(),
+            harness: harness.into(),
+            services: services
+                .iter()
+                .map(|(n, v)| (n.to_string(), v.to_string()))
+                .collect(),
+            repo: None,
+        }
+    }
+
+    #[test]
+    fn a_divergence_names_the_part_that_differs_with_both_sides() {
+        let mine = parts(&[("browser", "release:157")], "0.70.0");
+        assert!(differing(&mine, &mine, ("", "")).is_empty());
+        // Services only.
+        let said = differing(&mine, &parts(&[], "0.70.0"), ("", ""));
+        assert_eq!(
+            said,
+            ["services: this node has browser (release:157), the asking node has none"]
+        );
+        // The harness only.
+        let said = differing(
+            &mine,
+            &parts(&[("browser", "release:157")], "0.69.0"),
+            ("", ""),
+        );
+        assert_eq!(
+            said,
+            ["harness release 0.70.0 here vs 0.69.0 on the asking node"]
+        );
+        // A repository's recipe or commit, by digest and commit.
+        let mut theirs = mine.clone();
+        theirs.repo = Some("b".repeat(64));
+        let mut here = mine.clone();
+        here.repo = Some("a".repeat(64));
+        let said = differing(&here, &theirs, ("0123456789abcdef", "fedcba9876543210"));
+        assert_eq!(
+            said,
+            [
+                "repository recipe or commit: part aaaaaaaaaaaa at 0123456789ab here, \
+              bbbbbbbbbbbb at fedcba987654 on the asking node"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_parts_name_a_repository_only_by_its_digest() {
+        let base = PortableInputs {
+            base: "b".into(),
+            harness: "h".into(),
+            services: vec![("browser".into(), "release:1".into())],
+            repo: None,
+        };
+        let p = base.parts();
+        assert_eq!(
+            (p.base.as_str(), p.harness.as_str(), p.repo),
+            ("b", "h", None)
+        );
+        let with_repo = PortableInputs {
+            repo: Some(RepoPart {
+                identity: "github.com/o/r".into(),
+                recipe: Recipe::Base,
+                lockfiles: Vec::new(),
+                prepare: vec!["npm ci".into()],
+                egress: Vec::new(),
+            }),
+            ..base.clone()
+        };
+        let digest = with_repo.parts().repo.unwrap();
+        assert_eq!(digest.len(), 64);
+        // The same repository part on another base has the same digest.
+        let elsewhere = PortableInputs {
+            harness: "other".into(),
+            ..with_repo.clone()
+        };
+        assert_eq!(elsewhere.parts().repo.unwrap(), digest);
+    }
 
     fn base() -> PortableInputs {
         PortableInputs {

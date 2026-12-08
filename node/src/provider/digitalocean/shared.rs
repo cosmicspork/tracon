@@ -277,13 +277,17 @@ pub struct Builder {
 
 /// A peer's `do_template_prepare`: answered at once with where the
 /// template stands, the preparation running on after. Refused when this
-/// node builds no templates, or holds no recipe for the repository.
-pub fn prepare_for_peer(
+/// node builds no templates, or holds no recipe for the repository, or when
+/// the asker's `parts` show its base, harness or services differ from this
+/// node's (the repository's part is compared once it is read, in
+/// [`peer_job`], and reported in the hello).
+pub async fn prepare_for_peer(
     builder: Builder,
     sender: &str,
     repository: String,
     commit: String,
     key: String,
+    parts: Option<proto::frame::TemplateParts>,
 ) -> Result<serde_json::Value, String> {
     let runtime = super::runtime::global()
         .filter(|_| super::runtime::enabled(&builder.cfg))
@@ -314,6 +318,33 @@ pub fn prepare_for_peer(
             Some(path)
         }
     };
+    if let Some(theirs) = &parts {
+        let what = match repository.is_empty() {
+            true => "the stock base",
+            false => repository.as_str(),
+        };
+        match portable::base_inputs(&builder.cfg).await {
+            Ok(mine) => {
+                let mine = proto::frame::TemplateParts {
+                    repo: None,
+                    ..mine.parts()
+                };
+                let theirs = proto::frame::TemplateParts {
+                    repo: None,
+                    ..theirs.clone()
+                };
+                let differs = portable::differing(&mine, &theirs, ("", ""));
+                if !differs.is_empty() {
+                    let why = refusal(what, &differs);
+                    tracing::warn!(from = %sender, %repository, %key, reason = %why, "no DigitalOcean template made for a peer");
+                    return Err(why);
+                }
+            }
+            Err(error) => {
+                tracing::info!(%error, "the stock base's parts are not known here yet; compared once prepared")
+            }
+        }
+    }
     let known = templates.shared().get(&key);
     templates.shared().ask(
         templates.team_stem(),
@@ -331,7 +362,7 @@ pub fn prepare_for_peer(
         // New, failed (tried again), or left half made by an earlier process.
         _ => {
             templates.shared().retry(&key);
-            runtime.start_peer_job(builder, repo, repository, commit, key.clone());
+            runtime.start_peer_job(builder, repo, repository, commit, key.clone(), parts);
         }
     }
     let advert = templates
@@ -352,6 +383,7 @@ pub(super) async fn peer_job(
     repository: String,
     commit: String,
     key: String,
+    parts: Option<proto::frame::TemplateParts>,
 ) {
     let templates = runtime.provider().templates().clone();
     let made = async {
@@ -359,8 +391,8 @@ pub(super) async fn peer_job(
             None => {
                 let image = crate::sandbox_images::active_base()
                     .ok_or("this node has not pinned its sandbox base yet")?;
-                let mine = portable::base_inputs(&builder.cfg).await?.key();
-                diverged(&mine, &key, "the stock base", &commit, "")?;
+                let mine = portable::base_inputs(&builder.cfg).await?;
+                diverged(&mine, &key, "the stock base", (&commit, ""), parts.as_ref())?;
                 complete(&builder.cfg)?;
                 image
             }
@@ -379,7 +411,13 @@ pub(super) async fn peer_job(
                 }
                 let (inputs, mine_commit) =
                     portable::repo_inputs(&builder.cfg, path, &repository).await?;
-                diverged(&inputs.key(), &key, &repository, &commit, &mine_commit)?;
+                diverged(
+                    &inputs,
+                    &key,
+                    &repository,
+                    (&commit, &mine_commit),
+                    parts.as_ref(),
+                )?;
                 complete(&builder.cfg)?;
                 prepare_repo(&runtime, &builder, path, &repository, &key).await?
             }
@@ -455,10 +493,25 @@ fn unprepared(
     }
 }
 
-/// Refuse a key this node does not compute for the same thing.
-fn diverged(mine: &str, asked: &str, what: &str, commit: &str, at: &str) -> Result<(), String> {
-    if mine == asked {
+/// Refuse a key this node does not compute for the same thing, naming each
+/// part that differs when the asker said what its key is made from
+/// (`theirs`). `commits` is the default branch's commit as the asker read
+/// it, then as this node did.
+fn diverged(
+    mine: &portable::PortableInputs,
+    asked: &str,
+    what: &str,
+    (commit, at): (&str, &str),
+    theirs: Option<&proto::frame::TemplateParts>,
+) -> Result<(), String> {
+    if mine.key() == asked {
         return Ok(());
+    }
+    if let Some(theirs) = theirs {
+        let differs = portable::differing(&mine.parts(), theirs, (at, commit));
+        if !differs.is_empty() {
+            return Err(refusal(what, &differs));
+        }
     }
     let commits = match (commit.is_empty(), at.is_empty()) {
         (false, false) if commit != at => format!(
@@ -472,6 +525,14 @@ fn diverged(mine: &str, asked: &str, what: &str, commit: &str, at: &str) -> Resu
         "this node's template key for {what} differs from the asking node's: their recipes, \
          sandbox base, release or service bundles have diverged{commits}"
     ))
+}
+
+/// A refusal naming each part of `what`'s key that differs.
+fn refusal(what: &str, differs: &[String]) -> String {
+    format!(
+        "this node's template key for {what} differs from the asking node's: {}",
+        differs.join("; ")
+    )
 }
 
 /// Refuse while a catalogue service's bundle the key names is not here: the
@@ -575,18 +636,43 @@ mod tests {
 
     #[test]
     fn a_diverged_key_says_so() {
-        assert!(diverged("a", "a", "x", "", "").is_ok());
+        let mine = portable::PortableInputs {
+            base: "base@sha256:aa".into(),
+            harness: "0.70.0".into(),
+            services: vec![("browser".into(), "release:157".into())],
+            repo: None,
+        };
+        assert!(diverged(&mine, &mine.key(), "x", ("", ""), None).is_ok());
+        // An older asker says nothing of its parts: the general refusal.
         let why = diverged(
-            "a",
-            "b",
+            &mine,
+            &"b".repeat(64),
             "github.com/acme/app",
-            "1111111111111",
-            "2222222222222",
+            ("1111111111111", "2222222222222"),
+            None,
         )
         .unwrap_err();
         assert!(
             why.contains("diverged") && why.contains("111111111111"),
             "{why}"
+        );
+        // One that does is told which part differs.
+        let theirs = portable::PortableInputs {
+            services: Vec::new(),
+            ..mine.clone()
+        };
+        let why = diverged(
+            &mine,
+            &theirs.key(),
+            "the stock base",
+            ("", ""),
+            Some(&theirs.parts()),
+        )
+        .unwrap_err();
+        assert_eq!(
+            why,
+            "this node's template key for the stock base differs from the asking node's: \
+             services: this node has browser (release:157), the asking node has none"
         );
     }
 }

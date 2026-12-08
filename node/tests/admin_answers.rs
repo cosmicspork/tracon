@@ -713,6 +713,7 @@ async fn a_template_is_built_only_for_a_node_sharing_a_channel() {
         repository: String::new(),
         commit: String::new(),
         key: "a".repeat(64),
+        parts: None,
     };
     // Sharing `personal`: past the sender check, to what this node builds.
     let refusal = execute(&state, &peer, ask())
