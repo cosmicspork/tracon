@@ -1512,3 +1512,62 @@ async fn a_failed_probe_is_said_until_a_retry_answers() {
     );
     assert_eq!(listed(&n), ["acme/a-1", "bolt/b-1"]);
 }
+
+/// An item written under older naming rules (run notes were once kept as
+/// `Running <repo>`) can still be replaced and removed by its name, through
+/// the same confirmation; a new name in that shape is still refused.
+#[tokio::test]
+async fn an_item_named_under_older_rules_can_be_replaced_and_removed() {
+    let (n, cookie, _key) = paired().await;
+    n.store
+        .manifest_put_text(
+            "personal",
+            "instruction",
+            "Running hounddogreading",
+            "old notes",
+        )
+        .unwrap();
+    let r = remote(
+        &n,
+        &cookie,
+        "PUT",
+        "/api/manifest/text",
+        Some(&json!({ "kind": "instruction", "name": "Running hounddogreading", "body": "new notes" })),
+        None,
+    )
+    .await;
+    assert_eq!(r.kind(), "step_up_required", "{}", r.body);
+    let r = remote(
+        &n,
+        &cookie,
+        "DELETE",
+        "/api/manifest/instruction/Running%20hounddogreading",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(r.kind(), "step_up_required", "{}", r.body);
+    assert!(
+        r.body["step_up"]["summary"]
+            .as_str()
+            .unwrap()
+            .contains("Remove the instruction \"Running hounddogreading\" from \"personal\""),
+        "{}",
+        r.body
+    );
+    let r = remote(
+        &n,
+        &cookie,
+        "PUT",
+        "/api/manifest/text",
+        Some(&json!({ "kind": "instruction", "name": "Running elsewhere", "body": "x" })),
+        None,
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", r.body);
+    assert!(
+        r.body.to_string().contains("a name is 1 to 64 letters"),
+        "{}",
+        r.body
+    );
+}

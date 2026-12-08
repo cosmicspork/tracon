@@ -1071,6 +1071,22 @@ export default [
     },
     act: (page) => scrollTo(page, 'Skills and instructions'),
   }),
+  S('channels-manifest-remove-refused', '/settings#channels', 'Channels: removing an operator note is refused', {
+    note: 'Remove on an operator note answered 422: the reason shows under that note, with the manifest still loaded (#1414).',
+    over: {
+      '/api/manifest': {
+        ...MANIFEST,
+        items: [...MANIFEST.items, { channel: 'personal', kind: 'instruction', name: 'run-hounddogreading', source: 'operator', digest: '', body: 'Run `just check`; the dev server is `bun run dev` on port 5173.', warnings: [], imported_ms: -7200000 }],
+      },
+      'DELETE /api/manifest/*/*': fail(422, 'a name is 1 to 64 letters, digits, `.`, `-` and `_`, starting with a letter or digit'),
+    },
+    act: async (page) => {
+      const row = page.locator('.note-row', { hasText: 'run-hounddogreading' })
+      await row.getByRole('button', { name: 'Remove' }).click()
+      await row.getByRole('alert').waitFor()
+      await row.scrollIntoViewIfNeeded()
+    },
+  }),
   S('channels-long', '/settings#channels', 'Channels: many channels with long names', {
     over: {
       '/api/channels': [

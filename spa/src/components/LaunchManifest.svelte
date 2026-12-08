@@ -32,6 +32,9 @@
   let noteBody = $state('')
   let busy = $state('')
   let error = $state('')
+  // A refused action, shown beside the control that asked: `on` is
+  // 'import', 'note', or the removed item's kind and name.
+  let failed = $state<{ on: string; message: string } | null>(null)
   let note = $state('')
   let warnings = $state<string[]>([])
 
@@ -54,14 +57,14 @@
     void load(current)
   })
 
-  async function act(what: string, f: () => Promise<unknown>) {
+  async function act(what: string, f: () => Promise<unknown>, on = what) {
     busy = what
-    error = ''
+    failed = null
     note = ''
     try {
       await f()
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e)
+      failed = { on, message: e instanceof Error ? e.message : String(e) }
     } finally {
       busy = ''
       await load(current)
@@ -81,7 +84,7 @@
       await api.removeManifestItem(current, kind, name)
       warnings = []
       note = `${name} removed. Running sessions keep the manifest they launched with.`
-    })
+    }, `${kind}:${name}`)
 
   const notes = $derived(view?.items.filter((i) => i.kind === INSTRUCTION) ?? [])
   const installed = $derived(view?.items.filter((i) => i.kind !== INSTRUCTION) ?? [])
@@ -145,6 +148,7 @@
               onclick={() => remove(item.kind, item.name)}>Remove</button
             >
             {#each item.warnings as w (w)}<small class="warn">{w}</small>{/each}
+            {#if failed?.on === `${item.kind}:${item.name}`}<small class="bad" role="alert">{failed.message}</small>{/if}
           </div>
         {/each}
       </div>
@@ -167,6 +171,7 @@
             >Remove</button
           >
           <p class="body">{n.body}</p>
+          {#if failed?.on === `${n.kind}:${n.name}`}<small class="bad" role="alert">{failed.message}</small>{/if}
         </div>
       {/each}
       <label>
@@ -189,6 +194,7 @@
           disabled={busy !== '' || noteName.trim() === '' || noteBody.trim() === ''}
           onclick={saveNote}>{busy === 'note' ? 'Saving…' : 'Save note'}</button
         >
+        {#if failed?.on === 'note'}<small class="bad" role="alert">{failed.message}</small>{/if}
       </div>
     </div>
 
@@ -209,6 +215,7 @@
         onclick={importSkill}>{busy === 'import' ? 'Importing…' : 'Import'}</button
       >
       {#if note}<small>{note}</small>{/if}
+      {#if failed?.on === 'import'}<small class="bad" role="alert">{failed.message}</small>{/if}
     </div>
     {#each warnings as w (w)}<small class="warn">{w}</small>{/each}
 
@@ -308,6 +315,10 @@
   .warn {
     flex-basis: 100%;
     color: var(--wait);
+  }
+  .bad {
+    flex-basis: 100%;
+    color: var(--crit);
   }
   .dim {
     color: var(--dim);
