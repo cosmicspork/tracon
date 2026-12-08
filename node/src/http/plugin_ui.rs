@@ -69,10 +69,12 @@ pub const PLUGIN_UI_CSP: &str = "default-src 'self'; script-src 'self'; style-sr
 /// `'self'`. In a sandboxed document WebKit matches `'self'` against the
 /// document's opaque origin, so there it matches nothing and every `api/...`
 /// fetch is refused (#1386); Chromium matches it against the response's URL.
-/// Naming the origin works in both.
+/// Naming the origin works in both. `style-src` is among them: framed by the
+/// interface, WebKitGTK refuses the page's own stylesheet under `'self'`.
 const ORIGIN_DIRECTIVES: &[&str] = &[
     "default-src",
     "script-src",
+    "style-src",
     "connect-src",
     "img-src",
     "font-src",
@@ -631,7 +633,10 @@ mod tests {
         assert_eq!(csp["img-src"], "'self' data: blob: http://127.0.0.1:7420");
         assert_eq!(csp["worker-src"], "'self' blob: http://127.0.0.1:7420");
         assert_eq!(csp["frame-ancestors"], "'self'");
-        assert_eq!(csp["style-src"], "'self' 'unsafe-inline'");
+        assert_eq!(
+            csp["style-src"],
+            "'self' 'unsafe-inline' http://127.0.0.1:7420"
+        );
         assert!(csp["sandbox"].starts_with("allow-scripts"));
         assert!(!csp["sandbox"].contains("allow-same-origin"));
 

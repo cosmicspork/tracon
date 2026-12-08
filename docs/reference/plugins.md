@@ -1394,9 +1394,11 @@ A plugin whose manifest has `[ui]` gets a page in the interface's **Plugins** se
   sign-in, and what it then loads and asks needs only the token.
 - **What the page may do.** Its CSP sandboxes it into an opaque origin (`sandbox
   allow-scripts allow-forms allow-downloads allow-modals`, never `allow-same-origin`), lets
-  only the node's interface frame it (`frame-ancestors 'self'`), and allows scripts and
-  connections to the node's origin only (`default-src`, `script-src`, `connect-src
-  'self'`; `frame-src blob:`; `object-src 'none'`; `form-action 'self'`); the node
+  only the node's interface frame it (`frame-ancestors 'self'`), and allows scripts,
+  stylesheets and connections to the node's origin only (`default-src`, `script-src`,
+  `style-src`, `connect-src` are `'self'` plus the origin the node was reached at, since
+  WebKit matches `'self'` to nothing in a sandboxed page; inline styles are allowed;
+  `frame-src blob:`; `object-src 'none'`; `form-action 'self'`); the node
   refuses an opaque origin on every route but the page's own. The interface frames it
   with the same sandbox and `allow="clipboard-write *"`: no popups, no top-level
   navigation. It may write the clipboard on a user gesture
