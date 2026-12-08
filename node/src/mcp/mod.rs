@@ -6151,6 +6151,9 @@ fn prose_title(name: &str, args: &Value) -> Option<String> {
             first_line("blocked_on"),
         ),
         setup::PROPOSE => with(format!("{name} {}", id("repo")), first_line("why")),
+        setup::TRY if args.get("dockerfile").is_none_or(Value::is_null) => {
+            format!("{name} {}: build {}", id("repo"), id("build_source"))
+        }
         setup::TRY => format!(
             "{name} {}: build {} from {}",
             id("repo"),

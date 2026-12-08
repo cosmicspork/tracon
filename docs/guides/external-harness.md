@@ -122,7 +122,12 @@ forge identity in `repository` (`github.com/owner/name`), and only one the chann
 holds a forge credential to clone. The node drafts from and tries its own clone of
 the default branch, never your checkout, making the clone first if it has none. A
 trial's preparation reaches only the hosts the draft's own `egress` names, since your
-harness has no session grant to borrow from. The proposal is put to you on a card
+harness has no session grant to borrow from. A repository that needs a toolchain the
+stock base lacks names it in `build` (root steps on the base, each one `RUN` of `sh -ec`,
+installing under `/usr/local`, reaching only `egress`); a trial of steps this node has not
+built is held for you to allow the build first, and the trial's `image_source` says
+`repository build steps`. An argument that is not an entry field or one of the tool's own
+is refused by name. The proposal is put to you on a card
 as a session's is, and allowing it writes the entry and the run notes to the
 channel. There is no session to restart, so the card has no **Allow and restart
 session**.

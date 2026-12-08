@@ -19,12 +19,12 @@
 //! Hosts the operator opened to the session that way are suggested in the
 //! draft's `egress`.
 //!
-//! A draft that names a Dockerfile is tried in the image built from it, never
-//! in the harness image in its place: a toolchain that is missing there says
-//! nothing about the draft. An image this node already built from the same
-//! Dockerfile and context is reused. Building one runs the Dockerfile with the
-//! network, outside the boundary, so it is the operator's to allow, as it is
-//! when they write the entry themselves.
+//! A draft that names a Dockerfile or `build` steps is tried in the image
+//! built from them, never on the stock base in its place: a toolchain that is
+//! missing there says nothing about the draft. An image this node already
+//! built from the same recipe is reused. Building one runs with the network,
+//! outside the boundary, so it is the operator's to allow, as it is when they
+//! write the entry themselves.
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -140,6 +140,7 @@ pub fn draft_from_tree(
     let mut notes = Vec::new();
 
     draft_image(root, &mut entry, &mut sources, &mut notes);
+    keep_toolchain(current, &mut entry, &mut sources);
 
     let mut presets = BTreeSet::new();
     for dir in lockfile_dirs(root) {
@@ -201,6 +202,48 @@ pub fn draft_from_tree(
         ));
     }
     (entry, sources, notes)
+}
+
+/// The toolchain the node's entry builds now, in place of what the tree
+/// suggests: its `build` steps (with the egress they reach), or its
+/// Dockerfile and context. A proposal made from the draft then keeps the
+/// recipe the repository runs on, unless the agent changes it.
+fn keep_toolchain(current: Option<&Repo>, entry: &mut Repo, sources: &mut Vec<Source>) {
+    let Some(current) = current else {
+        return;
+    };
+    if !current.build.is_empty() {
+        entry.image = None;
+        entry.dockerfile = None;
+        entry.context = None;
+        entry.build = current.build.clone();
+        for host in &current.egress {
+            if !entry.egress.contains(host) {
+                entry.egress.push(host.clone());
+            }
+        }
+        sources.retain(|source| {
+            !source.gave.starts_with("dockerfile ") && !source.gave.starts_with("image ")
+        });
+        sources.push(Source {
+            from: "the node's entry".into(),
+            gave: format!(
+                "build ({} steps) and the egress they reach, as the entry has them now",
+                current.build.len()
+            ),
+        });
+    } else if let Some(dockerfile) = &current.dockerfile {
+        entry.image = None;
+        entry.dockerfile = Some(dockerfile.clone());
+        entry.context = current.context.clone();
+        sources.retain(|source| {
+            !source.gave.starts_with("dockerfile ") && !source.gave.starts_with("image ")
+        });
+        sources.push(Source {
+            from: "the node's entry".into(),
+            gave: format!("dockerfile `{dockerfile}`, as the entry has it now"),
+        });
+    }
 }
 
 /// The image: a devcontainer's pinned `image` or its Dockerfile, or a
@@ -310,8 +353,8 @@ fn draft_image(root: &Path, entry: &mut Repo, sources: &mut Vec<Source>, notes: 
         return;
     }
     notes.push(
-        "no devcontainer was found: the checks run in the node's harness image unless the \
-         entry names a pinned `image` or a `dockerfile`"
+        "no devcontainer was found: the checks run on the node's stock sandbox base unless \
+         the entry names `build` steps (or a `dockerfile` on that base) to add a toolchain"
             .into(),
     );
 }
@@ -545,9 +588,10 @@ pub async fn draft(
 
 /// Write `entry` as the table's entry for `repo`, in place of the one that
 /// matches it now or after the rest. Only an approved proposal calls this.
-/// What the entry says about its sessions' egress, and which credentials it
-/// lends its default branch's preparation, is kept as it was: neither is an
-/// agent's to propose.
+/// Only the fields a proposal carries change; what the entry says about its
+/// sessions' egress, which credentials it lends its default branch's
+/// preparation, and every other field are kept as they were (see
+/// [`proposed_onto`]).
 pub fn save(
     cfg: &Config,
     store: &std::sync::Arc<crate::store::Store>,
@@ -558,12 +602,7 @@ pub fn save(
     let (path, _) = crate::config::edit::update_repos(cfg, store, actor, |entries| {
         let path = match entries.iter_mut().find(|current| current.matches(repo)) {
             Some(current) => {
-                *current = Repo {
-                    path: current.path.clone(),
-                    session_egress: current.session_egress,
-                    prepare_credentials: current.prepare_credentials.clone(),
-                    ..entry
-                };
+                *current = proposed_onto(current, entry);
                 current.path.display().to_string()
             }
             None => {
@@ -582,6 +621,25 @@ pub fn save(
         Ok::<_, String>(path)
     })?;
     Ok(path)
+}
+
+/// `current` with the fields a proposal carries (`ENTRY_FIELDS` in the
+/// setup tools) taken from `proposed`, and every other field kept: its path,
+/// its sessions' egress, the credentials it lends, what else its sessions
+/// read, what they need to run, and the rest. A proposal cannot name those,
+/// so allowing one never erases them.
+pub fn proposed_onto(current: &Repo, proposed: Repo) -> Repo {
+    Repo {
+        image: proposed.image,
+        dockerfile: proposed.dockerfile,
+        context: proposed.context,
+        build: proposed.build,
+        checks: proposed.checks,
+        prepare: proposed.prepare,
+        egress: proposed.egress,
+        timeout_secs: proposed.timeout_secs,
+        ..current.clone()
+    }
 }
 
 /// One step of a trial.
@@ -738,7 +796,7 @@ pub async fn build_needed(
     repo: &Path,
     entry: &Repo,
 ) -> Option<crate::repo_image::Recipe> {
-    if entry.image.is_some() || entry.dockerfile.is_none() {
+    if !builds_image(entry) {
         return None;
     }
     let builder = backend.image_builder()?;
@@ -754,8 +812,24 @@ pub async fn build_needed(
     }
 }
 
-/// The recipe of the Dockerfile the operator's entry for `repo` names, if it
-/// names one: what the node builds for it without asking.
+/// Whether a trial of `entry` runs in an image built for it: one its
+/// Dockerfile or its `build` steps make, rather than the stock base as it is.
+fn builds_image(entry: &Repo) -> bool {
+    entry.image.is_none() && (entry.dockerfile.is_some() || !entry.build.is_empty())
+}
+
+/// What a trial's image is built from, in words: the Dockerfile, or the steps.
+fn built_from(recipe: &crate::repo_image::Recipe) -> String {
+    match recipe.steps.len() {
+        0 => recipe.dockerfile.clone(),
+        1 => "its 1 build step".into(),
+        steps => format!("its {steps} build steps"),
+    }
+}
+
+/// The recipe of the Dockerfile or build steps the operator's entry for
+/// `repo` names, if it names either: what the node builds for it without
+/// asking.
 async fn held_recipe(cfg: &Config, repo: &Path) -> Option<String> {
     let held = crate::repo_image::building_entry(cfg, repo)?;
     crate::repo_image::recipe(repo, &held, &crate::repo_image::RunAs::sandbox())
@@ -876,7 +950,7 @@ async fn run(
     let mut environment = crate::environment::environment_with(cfg, store, Some(repo), Some(entry));
     environment.egress = egress;
     update(id, |trial| trial.commit = Some(commit.clone()));
-    if entry.image.is_none() && entry.dockerfile.is_some() {
+    if builds_image(entry) {
         // What `environment_with` found is the image of the entry the node
         // holds, if any; the draft's own recipe is what is tried.
         let Some(image) = dockerfile_image(backend, cfg, store, id, repo, entry, build).await?
@@ -888,7 +962,7 @@ async fn run(
         }
         environment.cache_volume = crate::environment::base_cache_volume(Some(repo), &image);
         environment.image = image;
-        environment.image_source = crate::environment::REPOSITORY_DOCKERFILE;
+        environment.image_source = image_source(entry);
     }
     update(id, |trial| {
         trial.image = Some(environment.image.clone());
@@ -1064,11 +1138,19 @@ async fn run(
     outcome
 }
 
-/// The image a trial of `entry`, which names a Dockerfile, runs in: one this
-/// node already built from the same recipe, or the one built now, when the
-/// operator allowed this trial to build `build` or their own entry names the
-/// same recipe. `None` when that build failed, which is the trial's `build`
-/// step rather than an error.
+/// What a trial of `entry` says its image is.
+fn image_source(entry: &Repo) -> &'static str {
+    match entry.build.is_empty() {
+        true => crate::environment::REPOSITORY_DOCKERFILE,
+        false => crate::environment::REPOSITORY_BUILD,
+    }
+}
+
+/// The image a trial of `entry`, which names a Dockerfile or build steps,
+/// runs in: one this node already built from the same recipe, or the one
+/// built now, when the operator allowed this trial to build `build` or their
+/// own entry names the same recipe. `None` when that build failed, which is
+/// the trial's `build` step rather than an error.
 async fn dockerfile_image(
     backend: &dyn Backend,
     cfg: &Config,
@@ -1080,9 +1162,13 @@ async fn dockerfile_image(
 ) -> Result<Option<String>, String> {
     let builder = backend.image_builder().ok_or_else(|| {
         format!(
-            "the {} runtime cannot build images, so a `dockerfile` cannot be tried on this \
-             node; name a digest-pinned `image` instead",
-            backend.kind()
+            "the {} runtime cannot build images, so a `{}` cannot be tried on this node",
+            backend.kind(),
+            if entry.build.is_empty() {
+                "dockerfile"
+            } else {
+                "build"
+            }
         )
     })?;
     let recipe =
@@ -1098,23 +1184,25 @@ async fn dockerfile_image(
             return Err(format!(
                 "no image is built from {} on this node yet; call repo_setup_try again to ask \
                  the operator to build it",
-                recipe.dockerfile
+                built_from(&recipe)
             ))
         }
         Some(allowed) if allowed != recipe.hash => {
-            return Err(format!(
-                "{} or its build context changed on {} since the operator allowed the build; \
-                 call repo_setup_try again to ask for this one",
-                recipe.dockerfile, recipe.source_ref
-            ))
+            return Err(match recipe.steps.is_empty() {
+                true => format!(
+                    "{} or its build context changed on {} since the operator allowed the \
+                     build; call repo_setup_try again to ask for this one",
+                    recipe.dockerfile, recipe.source_ref
+                ),
+                false => "the build steps, their egress or the stock base are not the ones the \
+                     operator allowed to build; call repo_setup_try again to ask for these"
+                    .into(),
+            })
         }
         Some(_) => {}
     }
     update(id, |trial| {
-        trial.image_source = Some(format!(
-            "{} (building)",
-            crate::environment::REPOSITORY_DOCKERFILE
-        ))
+        trial.image_source = Some(format!("{} (building)", image_source(entry)))
     });
     let started = std::time::Instant::now();
     let built = match held {
@@ -1139,7 +1227,7 @@ async fn dockerfile_image(
         phase: "build",
         command: format!(
             "build {} from {} ({})",
-            recipe.dockerfile,
+            built_from(&recipe),
             recipe.source_ref,
             recipe
                 .source_commit
@@ -1156,10 +1244,7 @@ async fn dockerfile_image(
     };
     update(id, |trial| {
         if !step.ok {
-            trial.image_source = Some(format!(
-                "{} (build failed)",
-                crate::environment::REPOSITORY_DOCKERFILE
-            ));
+            trial.image_source = Some(format!("{} (build failed)", image_source(entry)));
         }
         trial.steps.push(step)
     });
@@ -1257,6 +1342,89 @@ mod tests {
             notes.iter().any(|n| n.contains("postCreateCommand")),
             "{notes:?}"
         );
+    }
+
+    #[test]
+    fn a_draft_keeps_the_toolchain_the_entry_builds_now() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write(
+            root,
+            ".devcontainer/devcontainer.json",
+            r#"{"build":{"dockerfile":"Dockerfile"}}"#,
+        );
+        write(root, ".devcontainer/Dockerfile", "FROM debian\n");
+        write(root, "bun.lock", "");
+        let current = Repo {
+            path: "github.com/o/app".into(),
+            build: vec!["curl -fsSL https://bun.sh/install | sh".into()],
+            egress: vec!["bun.sh".into()],
+            also_read: vec!["github.com/o/lib".into()],
+            ..Default::default()
+        };
+        let (entry, sources, _) = draft_from_tree(Path::new("/src/app"), root, Some(&current), &[]);
+        assert_eq!(entry.build, current.build);
+        assert_eq!(entry.dockerfile, None);
+        assert_eq!(entry.context, None);
+        assert_eq!(entry.egress, ["bun.sh", "npm"]);
+        assert!(
+            sources.iter().any(|s| s.from == "the node's entry"),
+            "{sources:?}"
+        );
+        assert!(
+            !sources.iter().any(|s| s.gave.starts_with("dockerfile ")),
+            "{sources:?}"
+        );
+
+        let current = Repo {
+            path: "github.com/o/app".into(),
+            dockerfile: Some("tools/Dockerfile".into()),
+            context: Some(".".into()),
+            ..Default::default()
+        };
+        let (entry, _, _) = draft_from_tree(Path::new("/src/app"), root, Some(&current), &[]);
+        assert_eq!(entry.dockerfile.as_deref(), Some("tools/Dockerfile"));
+        assert_eq!(entry.context.as_deref(), Some("."));
+        assert!(entry.build.is_empty());
+    }
+
+    #[test]
+    fn an_allowed_proposal_changes_only_what_it_names() {
+        let current = Repo {
+            path: "github.com/o/app".into(),
+            build: vec!["apt-get install -y php8.5-cli".into()],
+            checks: Some(vec!["just check".into()]),
+            egress: vec!["apt".into()],
+            session_egress: true,
+            prepare_credentials: vec!["registry".into()],
+            prepare: vec!["composer install".into()],
+            also_read: vec!["github.com/o/lib".into()],
+            needs_memory: "6G".into(),
+            needs_cpu: Some(2.0),
+            service_volumes: vec!["db".into()],
+            timeout_secs: Some(900),
+            ..Default::default()
+        };
+        let proposed = Repo {
+            path: "elsewhere".into(),
+            build: vec!["apt-get install -y php8.5-cli php8.5-intl".into()],
+            checks: Some(vec!["composer test".into()]),
+            egress: vec!["apt".into(), "packagist".into()],
+            ..Default::default()
+        };
+        let written = proposed_onto(&current, proposed.clone());
+        assert_eq!(written.path, current.path);
+        assert_eq!(written.build, proposed.build);
+        assert_eq!(written.checks, proposed.checks);
+        assert_eq!(written.egress, proposed.egress);
+        assert!(written.prepare.is_empty());
+        assert_eq!(written.timeout_secs, None);
+        assert!(written.session_egress);
+        assert_eq!(written.prepare_credentials, current.prepare_credentials);
+        assert_eq!(written.also_read, current.also_read);
+        assert_eq!(written.needs_memory, "6G");
+        assert_eq!(written.needs_cpu, Some(2.0));
+        assert_eq!(written.service_volumes, current.service_volumes);
     }
 
     #[test]

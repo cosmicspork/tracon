@@ -537,6 +537,148 @@ async fn a_dockerfile_the_entry_already_names_is_built_without_a_card() {
     assert_eq!(backend.builds().len(), 2);
 }
 
+/// `build` steps are a field a session drafts: a trial of them is held for
+/// the operator, then tried in the image the steps build on the stock base,
+/// which the same steps reuse after without asking.
+#[tokio::test]
+async fn build_steps_are_built_for_a_trial_once_the_operator_allows_it() {
+    tracon::sandbox_images::pin(
+        "ghcr.io/cosmicspork/tracon-sandbox-base:latest",
+        "ghcr.io/cosmicspork/tracon-sandbox-base@sha256:0000000000000000000000000000000000000000000000000000000000000001",
+    );
+    let backend = Arc::new(Building::default());
+    let h = harness_on(Config::default(), backend.clone()).await;
+    let _dir = repository_for(&h, "s-steps");
+    let args = json!({
+        "build": ["curl -fsSL https://bun.sh/install | BUN_INSTALL=/usr/local sh"],
+        "egress": ["bun.sh"],
+        "checks": ["test -f justfile"],
+        "wait_secs": 30,
+    });
+    let held = tool_as(&h, "s-steps", "repo_setup_try", args.clone())
+        .await
+        .unwrap();
+    assert_eq!(held["state"], "awaiting_operator", "{held}");
+    assert!(backend.builds().is_empty(), "built before it was allowed");
+    let id = held["approval_id"].as_str().unwrap().to_string();
+    let card = h.store.get_approval(&id).unwrap().unwrap();
+    assert!(
+        card.title
+            .contains(": build 1 build step on the stock base (origin/main at "),
+        "{}",
+        card.title
+    );
+    let asked: Value = serde_json::from_str(&card.arguments).unwrap();
+    assert_eq!(asked["build"], args["build"]);
+
+    let (status, body) = answer(&h, &id, json!({ "option_id": "allow_once" })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let settled = settled(&h, &id).await;
+    assert_eq!(settled.state, "succeeded", "{:?}", settled.reason);
+    let started: Value = serde_json::from_str(settled.result.as_deref().unwrap()).unwrap();
+    let trial = tool_as(
+        &h,
+        "s-steps",
+        "repo_setup_try",
+        json!({ "trial_id": started["id"], "wait_secs": 30 }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(trial["state"], "passed", "{trial}");
+    assert_eq!(trial["image_source"], "repository build steps", "{trial}");
+    assert_eq!(trial["steps"][0]["phase"], "build", "{trial}");
+    assert_eq!(backend.builds().len(), 1, "{:?}", backend.builds());
+
+    let reused = tool_as(&h, "s-steps", "repo_setup_try", args)
+        .await
+        .unwrap();
+    assert_eq!(reused["state"], "passed", "{reused}");
+    assert_eq!(reused["image"], trial["image"]);
+    assert_eq!(reused["image_source"], "repository build steps");
+    assert_eq!(reused["steps"][0]["phase"], "check", "{reused}");
+    assert_eq!(backend.builds().len(), 1);
+}
+
+/// An allowed proposal writes the `build` steps it carries, and keeps every
+/// field of the entry a proposal cannot name.
+#[tokio::test]
+async fn an_allowed_proposal_writes_its_build_and_keeps_the_rest() {
+    let h = harness().await;
+    let dir = repository_for(&h, "s-keep");
+    h.manager.cfg().live_repo.set(vec![tracon::config::Repo {
+        path: dir.path().to_path_buf(),
+        build: vec!["apt-get install -y libssl-dev".into()],
+        checks: Some(vec!["just check".into()]),
+        egress: vec!["apt".into()],
+        session_egress: true,
+        also_read: vec!["github.com/o/lib".into()],
+        needs_memory: "6G".into(),
+        needs_cpu: Some(2.0),
+        ..Default::default()
+    }]);
+    let build = json!(["apt-get install -y libssl-dev pkg-config"]);
+    let asked = tool_as(
+        &h,
+        "s-keep",
+        "repo_setup_propose",
+        json!({
+            "build": build,
+            "checks": ["just check"],
+            "egress": ["apt", "crates"],
+            "why": "pkg-config was missing",
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(asked["state"], "awaiting_operator", "{asked}");
+    let id = asked["approval_id"].as_str().unwrap().to_string();
+    let card = h.store.get_approval(&id).unwrap().unwrap();
+    let arguments: Value = serde_json::from_str(&card.arguments).unwrap();
+    assert_eq!(arguments["build"], build);
+    let (status, body) = answer(&h, &id, json!({ "option_id": "allow_once" })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let settled = settled(&h, &id).await;
+    assert_eq!(settled.state, "succeeded", "{:?}", settled.reason);
+    let repos = h.manager.cfg().repos();
+    let entry = repos
+        .iter()
+        .find(|e| e.matches(dir.path()))
+        .expect("written");
+    assert_eq!(entry.build, ["apt-get install -y libssl-dev pkg-config"]);
+    assert_eq!(entry.egress, ["apt", "crates"]);
+    assert!(entry.session_egress);
+    assert_eq!(entry.also_read, ["github.com/o/lib"]);
+    assert_eq!(entry.needs_memory, "6G");
+    assert_eq!(entry.needs_cpu, Some(2.0));
+}
+
+/// A field the node does not know is refused by name, never dropped: the
+/// agent believes it set it.
+#[tokio::test]
+async fn an_unknown_field_is_refused_by_name() {
+    let h = harness().await;
+    let _dir = repository_for(&h, "s-unknown");
+    for tool in ["repo_setup_try", "repo_setup_propose"] {
+        let refused = tool_as(
+            &h,
+            "s-unknown",
+            tool,
+            json!({ "checks": ["true"], "builds": ["apt-get install -y x"], "wait_secs": 0 }),
+        )
+        .await
+        .unwrap_err();
+        assert!(refused.contains("`builds`"), "{tool}: {refused}");
+    }
+    assert!(h.store.open_permission_views().unwrap().is_empty());
+    let schema = h
+        .tools
+        .list("personal", "n1")
+        .into_iter()
+        .find(|tool| tool["name"] == "repo_setup_try")
+        .unwrap();
+    assert!(schema["inputSchema"]["properties"].get("build").is_some());
+}
+
 /// The local backend, issuing egress grants served by a real per-client
 /// proxy on loopback, as Podman's are by the node.
 struct Granting {

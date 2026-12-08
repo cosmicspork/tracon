@@ -669,9 +669,10 @@ session already running keeps the image and the egress it started with. A hand e
 Or let a session draft it. `repo_setup_draft` reads the default branch (its devcontainer,
 lockfiles, a `just check` recipe or `package.json` scripts) and drafts the entry with where
 each field came from. `repo_setup_try` runs a draft the way required checks run, in a fresh
-container. A draft that names a Dockerfile is tried in the image built from it, never on the
-stock base instead. An image this node already built from the same Dockerfile and context
-is reused; building a new one is yours to allow on a card, because the build runs with the
+container. A draft that names `build` steps or a Dockerfile is tried in the image built
+from them, never on the stock base instead. An image this node already built from the same
+recipe (the steps, their egress and the pinned base; or the Dockerfile and its context) is
+reused; building a new one is yours to allow on a card, because the build runs with the
 network outside the boundary, and the entry you later allow uses that image rather than
 building it again. A trial prepares under an egress grant of its own, so a host its
 preparation is refused is listed in the trial's `refused` while it runs, and named in its
@@ -697,8 +698,22 @@ answer beside **Allow** and **Reject**:
 
 Only you restart a session this way: the session cannot answer its own card. From
 another node's page, the restart is an admin answer, as **Allow** is. Hosts you opened to the session while it tried are suggested in
-`egress`. A draft never has `build` steps. Turn a drafted `dockerfile` into steps
-yourself, as above: unless it begins `FROM ${TRACON_SANDBOX_BASE}`, it is refused.
+`egress`.
+
+`build` is one of the fields a session drafts, tries and proposes, beside `dockerfile`,
+`context`, `checks`, `prepare`, `egress` and `timeout_secs`: root steps on the stock base,
+each one `RUN` of `sh -ec`, installing under `/usr/local` and reaching only the hosts
+`egress` names. It is how a session sets up a repository that needs a toolchain the base
+lacks (Bun, Rust). `repo_setup_draft` does not invent steps from the tree, but when the node
+already holds an entry it starts from that entry's `build` (with the egress it reaches) or
+its `dockerfile` and `context`, so a proposal made from the draft keeps the recipe. A drafted
+`dockerfile` that does not begin `FROM ${TRACON_SANDBOX_BASE}` is refused: turn it into
+steps, as above. Any argument that is not one of these fields, or one of the tool's own, is
+refused with its name rather than dropped.
+
+Allowing a proposal changes only the fields a proposal carries. Everything else in the
+entry stays as it was: `session_egress`, `prepare_credentials`, `also_read`,
+`needs_memory`, `needs_cpu`, `service_volumes` and the rest.
 
 A session runs in that image too, with Claude Code or `tracon-agent`. Sandboxes run on
 the stock base on every runtime, so the harness comes from the bundle mounted at
