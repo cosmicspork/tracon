@@ -56,3 +56,18 @@ request's description.
 
 `just check` runs everything CI runs. The tests read `README.md`, `docs/guides/`,
 `docs/reference/` and `spec/vectors/`, so a documentation change can fail them.
+
+## Interface changes and the screen audit
+
+`spa/scripts/ui-audit.mjs` screenshots every screen in every state from fixtures, with no
+node: `spa/fixtures/api.json` answers the API, and `spa/fixtures/states/<area>.mjs` holds
+the states. They only help while they match the interface, so keep them in step in the
+same pull request:
+
+- A screen that reads a new `/api` route, or a changed response, gets that route in
+  `spa/fixtures/api.json`.
+- A new screen, state or Settings section gets a state, and a state whose `act` clicks
+  something you renamed or moved is fixed.
+- Run `cd spa && bun scripts/ui-audit.mjs --state <id>` for the states you touched. The
+  run should print nothing after the file name: no `missing` (a route without a fixture)
+  and no `errors`.
