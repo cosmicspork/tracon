@@ -702,7 +702,44 @@ impl Policy {
             rule_id: decision.rule_id,
             reason: decision.reason,
             scoped,
+            shipped_allows: self.shipped_would(req),
         }
+    }
+
+    /// When this policy asks `req` only because it names no rule for it,
+    /// and the newer bundle this build ships would allow it: that bundle's
+    /// version and the rule. Nothing changes the verdict; the running signed
+    /// policy still decides, and this only lets the caller and the operator
+    /// say why a documented call was asked. `None` for anything else: an
+    /// allow or deny here, an Ask a rule names, a running policy at or past
+    /// the shipped version, or a shipped verdict other than allow.
+    pub fn shipped_would(&self, req: &Request) -> Option<ShippedAllows> {
+        self.shipped_would_under(Self::shipped_cached(), req)
+    }
+
+    fn shipped_would_under(&self, shipped: &Policy, req: &Request) -> Option<ShippedAllows> {
+        if self.version >= shipped.version {
+            return None;
+        }
+        let running = self.decide(req);
+        if running.verdict != Verdict::Ask || running.rule_id.is_some() {
+            return None;
+        }
+        // An ask a rule here names is the policy's choice, not a gap.
+        if self
+            .rules
+            .iter()
+            .any(|rule| rule.verdict == Verdict::Ask && rule.applies(req))
+        {
+            return None;
+        }
+        let there = shipped.decide(req);
+        (there.verdict == Verdict::Allow).then(|| ShippedAllows {
+            running: self.version,
+            shipped: shipped.version,
+            rule_id: there.rule_id.unwrap_or_default(),
+            reason: there.reason.unwrap_or_default(),
+        })
     }
 
     /// Every allow rule that auto-approves a command outright, as the patterns
@@ -733,6 +770,33 @@ pub struct Standing {
     /// Allow rules that name this action but are scoped by their arguments: it
     /// is asked, unless the arguments match one of these.
     pub scoped: Vec<ScopedAllow>,
+    /// It is asked only because the running policy predates a rule the
+    /// shipped one has ([`Policy::shipped_would`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shipped_allows: Option<ShippedAllows>,
+}
+
+/// The shipped bundle would allow a call the older running one asks about.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ShippedAllows {
+    /// The running policy's version.
+    pub running: u32,
+    /// The version this build ships.
+    pub shipped: u32,
+    /// The shipped rule that would allow it.
+    pub rule_id: String,
+    pub reason: String,
+}
+
+impl ShippedAllows {
+    /// One line for the card and the caller.
+    pub fn note(&self, tool: &str) -> String {
+        format!(
+            "Asked because the running policy v{} names no rule for {tool}; the shipped v{} \
+             allows it ({}). Apply the newer bundle in Settings › Policy.",
+            self.running, self.shipped, self.rule_id
+        )
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -773,6 +837,12 @@ impl Policy {
     pub fn shipped_version() -> u32 {
         static VERSION: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
         *VERSION.get_or_init(|| Self::shipped().version)
+    }
+
+    /// [`Policy::shipped`], parsed once.
+    pub fn shipped_cached() -> &'static Self {
+        static SHIPPED: std::sync::OnceLock<Policy> = std::sync::OnceLock::new();
+        SHIPPED.get_or_init(Self::shipped)
     }
 
     pub fn shipped_shared() -> std::sync::Arc<parking_lot::RwLock<Self>> {
@@ -845,6 +915,85 @@ mod tests {
             arguments: Some(args),
             doc_kinds: Some(default_kinds()),
         }
+    }
+
+    /// The shipped bundle as an older release shipped it: an earlier
+    /// version, without `issue_list` in brokered-reads.
+    fn before_issue_list() -> Policy {
+        let mut older = Policy::shipped();
+        older.version = 31;
+        for rule in &mut older.rules {
+            rule.matches
+                .retain(|m| m != "issue_list" && m != "issue_read");
+        }
+        older
+    }
+
+    #[test]
+    fn a_call_asked_only_because_the_running_policy_predates_its_rule_says_so() {
+        let args = serde_json::json!({ "provider": "github", "project": "cosmicspork/tracon" });
+        let req = tool("issue_list", &args, "");
+        let older = before_issue_list();
+        assert_eq!(older.decide(&req).verdict, Verdict::Ask);
+        let found = older
+            .shipped_would(&req)
+            .expect("the shipped bundle allows it");
+        assert_eq!(found.running, 31);
+        assert_eq!(found.shipped, Policy::shipped_version());
+        assert_eq!(found.rule_id, "brokered-reads");
+        let note = found.note("issue_list");
+        assert!(
+            note.contains("v31") && note.contains("brokered-reads"),
+            "{note}"
+        );
+        assert!(older.explain(&req).shipped_allows.is_some());
+        // The verdict is the running policy's still.
+        assert_eq!(older.explain(&req).verdict, Verdict::Ask);
+        // Under the shipped policy itself there is nothing to say.
+        assert_eq!(Policy::shipped().shipped_would(&req), None);
+        assert_eq!(Policy::shipped().explain(&req).shipped_allows, None);
+        // Nor when the running one is at or past the shipped version.
+        let mut current = before_issue_list();
+        current.version = Policy::shipped_version();
+        assert_eq!(current.shipped_would(&req), None);
+    }
+
+    #[test]
+    fn a_shipped_ask_or_deny_says_nothing() {
+        let args = serde_json::json!({});
+        let shipped: Policy = toml::from_str(
+            r#"
+            version = 99
+            [[rule]]
+            id = "no"
+            verdict = "deny"
+            reason = "no"
+            kinds = ["tool"]
+            matches = ["denied_tool"]
+            "#,
+        )
+        .unwrap();
+        let older = before_issue_list();
+        for name in ["denied_tool", "a_tool_nobody_names"] {
+            let req = tool(name, &args, "");
+            assert_eq!(older.decide(&req).verdict, Verdict::Ask, "{name}");
+            assert_eq!(older.shipped_would_under(&shipped, &req), None, "{name}");
+        }
+        // An Ask a rule names is not one the shipped bundle explains.
+        let named: Policy = toml::from_str(
+            r#"
+            version = 1
+            [[rule]]
+            id = "ask-it"
+            verdict = "ask"
+            reason = "asked on purpose"
+            kinds = ["tool"]
+            matches = ["issue_list"]
+            "#,
+        )
+        .unwrap();
+        let req = tool("issue_list", &args, "");
+        assert_eq!(named.shipped_would(&req), None);
     }
 
     fn default_kinds() -> &'static [crate::config::DocKind] {

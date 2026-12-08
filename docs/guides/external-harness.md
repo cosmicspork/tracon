@@ -164,6 +164,14 @@ opened, edited, closed, reopened and commented on with `issue_create`,
 take `provider` and `project`, on any project the channel's forge credential
 reaches (see the sessions guide).
 
+What runs unattended is what the node's installed signed policy allows, not what
+this build ships. A node still running an older bundle asks for tools the newer
+one allows, such as `issue_list` before policy v35. Such a call's result carries
+a `policy_note`, and its card says the same: which version runs, which version
+ships, and the shipped rule that would allow the call. The verdict stays the
+running policy's. Apply the newer bundle in Settings › Policy on a node that
+holds the operator key.
+
 A defect in tracon itself goes to **`report_issue`** instead (passing a draft's
 `issue_id` back revises it until the operator decides), and
 **`issue_report_status`** says whether the operator published it, as which

@@ -5,7 +5,7 @@
   import { clock } from '../lib/clock.svelte'
   import { formatAge, formatExpiry } from '../lib/format'
   import { chipLabel, nodeById, nodeLabel, unreachableReason } from '../lib/nodes'
-  import { argumentsHash, cardRequest, editableFields, editedArguments, isApproval, isEgress, isWarmUpEgress, peerAdminCard, peerPreviewFirst, withheldOptions } from '../lib/permission'
+  import { argumentsHash, cardRequest, editableFields, editedArguments, isApproval, isEgress, isWarmUpEgress, peerAdminCard, peerPreviewFirst, policyNote, policyNoteLine, withheldOptions } from '../lib/permission'
   import { permissionOptions, type Permission } from '../lib/types'
   import { store } from '../lib/store.svelte'
   import { ICON } from '../lib/icons'
@@ -52,6 +52,15 @@
   const restartable = $derived(options.some((o) => o.kind === 'allow_restart'))
   // A held call is read and edited on its own page; its card names it.
   const request = $derived(cardRequest(permission, peer))
+  // Asked only because the running policy is older than the build's.
+  const note = $derived(policyNote(permission))
+  const noteTool = $derived.by(() => {
+    try {
+      return String(JSON.parse(permission.raw_input ?? 'null')?.tool ?? permission.title)
+    } catch {
+      return permission.title
+    }
+  })
   const command = $derived.by(() => {
     try {
       const input = JSON.parse(permission.raw_input ?? 'null')
@@ -120,6 +129,12 @@
         : ''}</small
     >
     {#if error}<small class="err" role="alert">{error}</small>{/if}
+    {#if note}
+      <small class="policy-note"
+        >{policyNoteLine(note, noteTool)} · {#if note.signs_here}<a href="/settings#everywhere">apply it in Settings › Policy</a
+          >{:else if note.key_holders.length}sign it on {note.key_holders.join(' or ')}{:else}sign it where the operator key is{/if}</small
+      >
+    {/if}
     {#if permission.session_id}
       <small class="intent"
         >{intent} · <a href="/sessions/{permission.session_id}">open the session</a
@@ -375,6 +390,13 @@
     font-size: 11.5px;
   }
   .t small.intent a {
+    color: var(--acc);
+  }
+  .t small.policy-note {
+    font-size: 11.5px;
+    white-space: normal;
+  }
+  .t small.policy-note a {
     color: var(--acc);
   }
   .t small.err {

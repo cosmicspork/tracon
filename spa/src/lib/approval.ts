@@ -43,6 +43,8 @@ export interface ApprovalRow {
 
 export interface ApprovalDetails {
   approval: ApprovalRow
+  /** Asked only because the running policy predates the shipped one's rule. */
+  policy_note?: unknown
   arguments: unknown
   /** What an answer names to say it was given for these arguments. */
   arguments_hash?: string

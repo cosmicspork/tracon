@@ -3575,6 +3575,20 @@ pub async fn get_approval(
         // an approved run is lent: facts about the build, not a live read.
         "plugin": s.tools.plugin_approval_context(&a, None),
     });
+    // Asked only because the running policy predates a rule the shipped one
+    // has: said while it waits, read against the policy running now.
+    if pending {
+        let ctx = crate::mcp::CallContext {
+            caller: crate::mcp::Caller::Operator {
+                lane: "approval".into(),
+            },
+            channel: a.channel.clone(),
+            node_id: s.node_id.clone(),
+        };
+        if let Some(note) = s.tools.policy_note(&ctx, &a.tool, args) {
+            details["policy_note"] = note;
+        }
+    }
     // Once decided, the plugin preview its card last showed of the call as
     // decided (the operator's edit, if the answer carried one): what the
     // operator decided on, read-only.
