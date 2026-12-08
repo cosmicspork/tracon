@@ -3,6 +3,11 @@
   "version": "0.71.1",
   "description": "Tracon's design tokens, base styles, theme bridge and Svelte components, for the interface and plugin pages.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/cosmicspork/tracon.git",
+    "directory": "packages/ui"
+  },
   "type": "module",
   "sideEffects": [
     "*.css"

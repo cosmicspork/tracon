@@ -546,15 +546,17 @@ jobs:
             $(find wrapper/target/release/bundle -type f \( -name '*.AppImage' -o -name '*.dmg' -o -name '*.app.tar.gz' \)) --clobber
 
   # @tracon/ui (packages/ui), the tokens, base styles and theme bridge plugin
-  # pages build in, as tracon-ui-<version>.tgz. Its version is the release's:
-  # release-please bumps packages/ui/package.json with the rest.
+  # pages build in, as tracon-ui-<version>.tgz and on npm. Its version is the
+  # release's: release-please bumps packages/ui/package.json with the rest.
   ui-package:
     needs: release-please
     if: ${{ needs.release-please.outputs.release_created == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    # id-token lets npm's trusted publishing mint the OIDC token below.
     permissions:
       contents: write
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -580,6 +582,80 @@ jobs:
         run: |
           gh release upload "${{ needs.release-please.outputs.tag }}" \
             packages/ui/tracon-ui-${{ needs.release-please.outputs.version }}.tgz --clobber
+      # The same build goes to npm as @cosmicspork/tracon-ui, because the
+      # @tracon scope belongs to an unrelated project. A page keeps importing
+      # `@tracon/ui` by installing it under that name as an alias.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      # Trusted publishing needs npm 11.5.1 or later; the runner's may lag.
+      - name: Update npm
+        run: npm install -g npm@latest
+      # No token: npm takes this workflow's OIDC identity as the trusted
+      # publisher set in the package's npmjs.com settings, and adds provenance
+      # itself. A version already there is skipped, so a re-run is safe.
+      - name: Publish to npm
+        working-directory: packages/ui
+        run: |
+          version=$(jq -r .version package.json)
+          if npm view "@cosmicspork/tracon-ui@$version" version >/dev/null 2>&1; then
+            echo "@cosmicspork/tracon-ui@$version is already on npm; skipping"; exit 0
+          fi
+          jq '.name = "@cosmicspork/tracon-ui"' package.json > package.json.tmp
+          mv package.json.tmp package.json
+          npm publish --access public
+
+  # The workspace's crates, to crates.io at the release's version. A crate with
+  # `publish = false` stays off (the node, for now, and the wrapper, which is
+  # its own workspace). The order is the dependency order; cargo waits for each
+  # crate to reach the index before returning. A version already uploaded is
+  # skipped, so a run that stops part way (crates.io rate-limits new crates in
+  # bursts) can be re-run with workflow_dispatch and carries on.
+  crates:
+    needs: release-please
+    if: ${{ needs.release-please.outputs.release_created == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      ORDER: tracon-proto tracon-sync tracon-acp tracon-attest tracon-sandbox tracon-agent tracon-hub tracon
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.release-please.outputs.tag }}
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+        with:
+          toolchain: 1.98.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: true
+      - name: Publish
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          publishable=$(cargo metadata --format-version 1 --no-deps \
+            | jq -r '.packages[] | select(.publish != []) | .name')
+          for crate in $publishable; do
+            case " $ORDER " in
+              *" $crate "*) ;;
+              *) echo "::error::$crate is publishable but missing from ORDER"; exit 1 ;;
+            esac
+          done
+          for crate in $ORDER; do
+            if ! grep -qx "$crate" <<<"$publishable"; then
+              echo "$crate: publish = false; skipping"; continue
+            fi
+            echo "publishing $crate"
+            if ! output=$(cargo publish --locked -p "$crate" 2>&1); then
+              if grep -qE "already (uploaded|exists)" <<<"$output"; then
+                echo "$crate: this version is already on crates.io; skipping"
+              else
+                echo "$output"; exit 1
+              fi
+            fi
+          done
 
   # One checksums.txt for install.sh, after every binary is attached. The
   # harness bundles' checksums are left out: `bundle` runs alongside this job,

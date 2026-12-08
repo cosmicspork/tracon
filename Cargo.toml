@@ -13,9 +13,13 @@ license = "AGPL-3.0-only"
 repository = "https://github.com/cosmicspork/tracon"
 
 [workspace.dependencies]
-tracon-proto = { path = "proto" }
-tracon-sync = { path = "sync" }
-tracon-acp = { path = "acp" }
+# Published to crates.io with the release, so each carries the release's version
+# beside its path; release-please moves these with `workspace.package.version`.
+tracon-proto = { path = "proto", version = "0.71.1" }
+tracon-sync = { path = "sync", version = "0.71.1" }
+tracon-acp = { path = "acp", version = "0.71.1" }
+tracon-hub = { path = "hub", version = "0.71.1" }
+tracon-sandbox = { path = "sandbox", version = "0.71.1" }
 base64 = "0.22"
 hex = "0.4"
 sha1 = "0.10"

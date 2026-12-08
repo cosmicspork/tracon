@@ -9,7 +9,16 @@ the query, what it may call) is in [the plugin reference](../reference/plugins.m
 
 ## Setup
 
-Each Tracon release attaches `tracon-ui-<version>.tgz`, at Tracon's version:
+Each Tracon release publishes the package to npm as `@cosmicspork/tracon-ui`, at
+Tracon's version (the `@tracon` scope on npm belongs to another project). Install it
+under its own name, so imports read `@tracon/ui`:
+
+```sh
+bun add @tracon/ui@npm:@cosmicspork/tracon-ui
+```
+
+The release also attaches the same build as `tracon-ui-<version>.tgz`, for a page that
+installs from the release instead:
 
 ```sh
 bun add https://github.com/cosmicspork/tracon/releases/download/v<version>/tracon-ui-<version>.tgz

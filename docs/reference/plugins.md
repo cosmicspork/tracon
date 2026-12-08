@@ -1435,11 +1435,12 @@ A plugin whose manifest has `[ui]` gets a page in the interface's **Plugins** se
 
 A plugin page can look and theme like the rest of the interface by building on
 `@tracon/ui`, the tokens, base styles and theme bridge the interface itself uses
-(packages/ui in this repository). Each Tracon release attaches it as
-`tracon-ui-<version>.tgz`, at Tracon's version:
+(packages/ui in this repository). Each Tracon release publishes it to npm as
+`@cosmicspork/tracon-ui` and attaches it as `tracon-ui-<version>.tgz`, both at Tracon's
+version. Install it under its own name:
 
 ```sh
-bun add https://github.com/cosmicspork/tracon/releases/download/v<version>/tracon-ui-<version>.tgz
+bun add @tracon/ui@npm:@cosmicspork/tracon-ui
 ```
 
 ```ts
