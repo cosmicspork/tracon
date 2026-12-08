@@ -186,14 +186,6 @@ export function repoOps(seeded: RepoEntry[], forms: RepoForm[]): ConfigOp[] {
   return repoEdit(seeded, forms).ops
 }
 
-/// `[[repo]]` as node.toml writes it (`GET /api/config` `document`), in the
-/// shape the form reads: the lists an entry may leave out, empty.
-export function writtenRepos(document: Record<string, unknown>): RepoEntry[] {
-  const table = document.repo
-  if (!Array.isArray(table)) return []
-  return table.map((entry) => ({ prepare: [], egress: [], ...(entry as Partial<RepoEntry>) }) as RepoEntry)
-}
-
 /// What the form says, one field at a time.
 const FORM_FIELDS = ['path', 'source', 'image', 'dockerfile', 'context', 'build', 'ownChecks', 'checks', 'timeout', 'prepare', 'egress', 'sessionEgress', 'kept'] as const
 

@@ -2537,6 +2537,16 @@ export interface WaitingChannelSetting {
   proposals: { node: string; value: unknown; received_ms: number }[]
 }
 
+/** What `PUT /api/repos/environments` answers. */
+export interface RepoEnvironmentsSaved {
+  changed: boolean
+  /** Repositories whose change waits for a node holding the operator key. */
+  forwarded?: string[]
+  restart_required: boolean
+  /** node.toml's version after the save. */
+  hash: string
+}
+
 export interface RepoEnvironments {
   can_build: boolean
   /** node.toml's version: a save names the one its table was read from. */
