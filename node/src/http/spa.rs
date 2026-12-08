@@ -7,7 +7,7 @@ use rust_embed::Embed;
 use super::api::ApiError;
 
 #[derive(Embed)]
-#[folder = "../spa/dist"]
+#[folder = "$TRACON_ASSETS/spa/dist"]
 struct Assets;
 
 /// The build of the interface this binary embeds, as the SPA's build wrote it

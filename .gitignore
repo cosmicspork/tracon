@@ -1,5 +1,7 @@
 # Rust
 /target/
+# The node crate's copy of its embedded files (scripts/stage-node-crate.sh)
+/node/staged/
 **/*.rs.bk
 *.pdb
 

@@ -27,7 +27,7 @@ use rust_embed::Embed;
 use serde::Serialize;
 
 #[derive(Embed)]
-#[folder = "../deploy"]
+#[folder = "$TRACON_ASSETS/deploy"]
 #[include = "systemd/*"]
 #[include = "launchd/*"]
 struct Units;

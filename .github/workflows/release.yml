@@ -606,8 +606,8 @@ jobs:
           npm publish --access public
 
   # The workspace's crates, to crates.io at the release's version. A crate with
-  # `publish = false` stays off (the node, for now, and the wrapper, which is
-  # its own workspace). The order is the dependency order; cargo waits for each
+  # `publish = false` stays off (the wrapper, which is its own workspace, ships
+  # as the desktop bundles). The order is the dependency order; cargo waits for each
   # crate to reach the index before returning. A version already uploaded is
   # skipped, so a run that stops part way (crates.io rate-limits new crates in
   # bursts) can be re-run with workflow_dispatch and carries on.
@@ -631,6 +631,15 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: true
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.2
+      # The node crate carries the interface and the deploy and container files
+      # it embeds as a copy in node/staged/ (see node/build.rs).
+      - name: Build the SPA and stage the node crate
+        run: |
+          (cd spa && bun install --frozen-lockfile && bun run build)
+          ./scripts/stage-node-crate.sh
       - name: Publish
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
@@ -643,12 +652,19 @@ jobs:
               *) echo "::error::$crate is publishable but missing from ORDER"; exit 1 ;;
             esac
           done
+          # The staged copy is untracked, so the node needs --allow-dirty;
+          # anything else changed in the tag's checkout must still stop it.
+          if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+            git status --short; echo "::error::the checkout has tracked changes"; exit 1
+          fi
           for crate in $ORDER; do
             if ! grep -qx "$crate" <<<"$publishable"; then
               echo "$crate: publish = false; skipping"; continue
             fi
+            dirty=
+            [ "$crate" = tracon ] && dirty=--allow-dirty
             echo "publishing $crate"
-            if ! output=$(cargo publish --locked -p "$crate" 2>&1); then
+            if ! output=$(cargo publish --locked $dirty -p "$crate" 2>&1); then
               if grep -qE "already (uploaded|exists)" <<<"$output"; then
                 echo "$crate: this version is already on crates.io; skipping"
               else
