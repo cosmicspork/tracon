@@ -27,7 +27,7 @@
   import { formatAge, formatTokens } from '../lib/format'
   import { ICON } from '../lib/icons'
   import { combineLoads, hasAnswer, loadPhase } from '../lib/load'
-  import { eligibleNodes, modelsForChannel } from '../lib/nodes'
+  import { eligibleNodes, isHeldReason, modelsForChannel } from '../lib/nodes'
   import { router } from '../lib/router.svelte'
   import { nextUp, untilLabel } from '../lib/schedules'
   import { store } from '../lib/store.svelte'
@@ -149,8 +149,6 @@
     }),
   )
   const refetch = () => void store.refetch()
-  // How attention words a thread whose owning node cannot be reached.
-  const HELD_SUFFIX = 'cannot be decided until it returns'
   function syncComposerTarget(target: { nodeId: string | null; channel: string }) {
     selectedNodeId = target.nodeId
     selectedChannel = target.nodeId === null ? null : target.channel
@@ -247,7 +245,7 @@
                actions column, so it is not said twice. -->
           <div class="thread" class:held={!!thread.reason}>
             {@render card(thread)}
-            {#if thread.reason && !thread.reason.endsWith(HELD_SUFFIX)}<span class="why">{thread.reason}</span>{/if}
+            {#if thread.reason && !isHeldReason(thread.reason)}<span class="why">{thread.reason}</span>{/if}
           </div>
         {/each}
       </div>

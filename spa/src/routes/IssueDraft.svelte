@@ -7,7 +7,7 @@
   import { clock } from '../lib/clock.svelte'
   import { formatAge } from '../lib/format'
   import { renderMessage } from '../lib/markdown'
-  import { cannotReach, nodeLabel } from '../lib/nodes'
+  import { cannotReach, HELD_TITLE, nodeLabel } from '../lib/nodes'
   import { router } from '../lib/router.svelte'
   import { store } from '../lib/store.svelte'
   import { attachments, draftMarker, ISSUE_REPO, outgoingBody } from '../lib/issue-draft'
@@ -153,7 +153,7 @@
     </details>
 
     {#if issue.publish_error}<p class="bad" role="alert">Last publication failed: {issue.publish_error}</p>{/if}
-    {#if held}<p class="why">{held}</p>{/if}
+    {#if held}<p class="why" title={HELD_TITLE}>{held}</p>{/if}
     {#if error}<p class="bad" role="alert">{error}</p>{/if}
 
     {#if issue.state === 'draft'}
