@@ -1052,7 +1052,7 @@ async fn an_edit_is_held_to_the_same_refusals_as_the_call() {
         &id,
         json!({
             "option_id": "allow_once",
-            "arguments": { "kind": "fact", "scope": "global", "body": "see .claude/settings" }
+            "arguments": { "kind": "fact", "scope": "global", "body": "see git push" }
         }),
     )
     .await;

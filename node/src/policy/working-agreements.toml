@@ -22,7 +22,7 @@
 # refuses a different bundle under the version it already runs, and offers
 # the shipped one only when its version is higher.
 
-version = 35
+version = 36
 
 # --- 1. The harness and Git's internals stay the node's ---------------------
 # The harness's own configuration is the node's to write, not the session's.
@@ -36,12 +36,15 @@ version = 35
 # matched as a substring so a relative path, an absolute one and a shell line
 # naming it are all caught; the Git rule covers the edit tools, and a shell
 # line that writes under `.git/` meets a node that reads every candidate with
-# hooks off and replace refs ignored.
+# hooks off and replace refs ignored. Both rules are for edits and shell
+# lines: a brokered tool cannot write the harness's settings, and matching
+# its arguments refused a page or a paste that only quoted the path (#1416).
 
 [[rule]]
 id = "harness-settings"
 verdict = "deny"
 reason = "The harness's settings are the node's, not the session's: a settings file could allow tools without asking. Change the work, not the harness."
+kinds = ["write", "execute"]
 matches = [".claude/settings"]
 
 [[rule]]
