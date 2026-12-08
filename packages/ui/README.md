@@ -7,8 +7,15 @@ dependency, plus optional Svelte 5 components built on them.
 
 ## Install
 
-Each Tracon release attaches `tracon-ui-<version>.tgz`; the package's version is
-Tracon's. Install it from the release:
+The package's version is Tracon's. Each release publishes it to npm as
+`@cosmicspork/tracon-ui` (the `@tracon` scope on npm belongs to another project).
+Install it under its own name, so imports read `@tracon/ui`:
+
+```sh
+bun add @tracon/ui@npm:@cosmicspork/tracon-ui
+```
+
+The release also attaches the same build as `tracon-ui-<version>.tgz`:
 
 ```sh
 bun add https://github.com/cosmicspork/tracon/releases/download/v<version>/tracon-ui-<version>.tgz

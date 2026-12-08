@@ -22,7 +22,7 @@ changed, not a complete list of what broke.
 | **Kept** | What a node has already written: its store, the [data contract](data-contract.md) export, session packages, exported documents | A newer release reads what an older one wrote. |
 | **Versioned** | The [mesh wire contract](../../spec/README.md), the [plugin contract](plugins.md), `@tracon/ui`, the signed policy bundle | The shape changes only with its version number, and a reader refuses a version it does not know rather than guessing. |
 | **Evolving** | [`node.toml`](configuration.md), the [`tracon` commands](cli.md), the names and arguments of the tools a session or an external harness is given | May change in any minor release. The change is marked, and the old spelling fails with a reason. |
-| **Internal** | The HTTP API behind the interface, the Rust crates, the store's schema, log text, metric names, the layout of the state directory | No promise. Changes are not marked. |
+| **Internal** | The HTTP API behind the interface, the Rust crates (including the `tracon-*` crates on crates.io), the store's schema, log text, metric names, the layout of the state directory | No promise. Changes are not marked. |
 
 ### Kept
 

@@ -5,6 +5,10 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "Personal agent orchestration node: supervises harnesses, enforces the gate, serves the interface."
+# Not on crates.io yet: the interface, the deploy manifests and the browser
+# Containerfile it embeds live outside this directory, so a packaged crate
+# would build without them.
+publish = false
 
 [lib]
 name = "tracon"
@@ -31,14 +35,14 @@ path = "tests/support/fake_plugin.rs"
 
 [dependencies]
 # The hub's routes and stores, served by a node that is the mesh's home.
-tracon-hub = { path = "../hub" }
+tracon-hub.workspace = true
 anyhow.workspace = true
 tracon-proto.workspace = true
 tracon-sync.workspace = true
 tracon-acp.workspace = true
 # The node's side of the sandbox protocol: what the probe and the providers
 # connect with.
-tracon-sandbox = { path = "../sandbox" }
+tracon-sandbox.workspace = true
 async-trait.workspace = true
 axum.workspace = true
 clap.workspace = true
