@@ -4,7 +4,7 @@
   import { autogrow } from '../lib/autogrow'
   import { clock } from '../lib/clock.svelte'
   import { formatAge, formatExpiry } from '../lib/format'
-  import { chipLabel, nodeById, nodeLabel, unreachableReason } from '../lib/nodes'
+  import { chipLabel, HELD_TITLE, nodeById, nodeLabel, unreachableReason } from '../lib/nodes'
   import { argumentsHash, cardRequest, editableFields, editedArguments, isApproval, isEgress, isWarmUpEgress, peerAdminCard, peerPreviewFirst, policyNote, policyNoteLine, withheldOptions } from '../lib/permission'
   import { permissionOptions, type Permission } from '../lib/types'
   import { store } from '../lib/store.svelte'
@@ -151,7 +151,7 @@
       <a class="lnk" href="/approvals/{permission.id}" title={peer ? `Read it, with its preview, from ${nodeLabel(store.nodes, permission.node_id)}, and decide it` : 'Read, edit, and decide it on its own page'}>Open</a>
     {/if}
     {#if held !== null}
-      <span class="why">{held} · cannot be decided until it returns</span>
+      <span class="why" title={HELD_TITLE}>{held}</span>
     {:else if lapsed}
       <span class="why"
         >{approval ? 'expired unanswered · nothing ran' : 'denied by default'}</span

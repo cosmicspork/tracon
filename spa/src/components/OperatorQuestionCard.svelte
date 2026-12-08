@@ -5,7 +5,7 @@
   import { ICON } from '../lib/icons'
   import { renderMessage } from '../lib/markdown'
   import { store } from '../lib/store.svelte'
-  import { cannotReach, nodeLabel } from '../lib/nodes'
+  import { cannotReach, HELD_TITLE, nodeLabel } from '../lib/nodes'
   import type { OperatorQuestion } from '../lib/types'
 
   let { question, done }: { question: OperatorQuestion; done?: () => void } = $props()
@@ -68,7 +68,7 @@
     </button>
     <button type="button" class="lnk d" onclick={cancel} disabled={busy || cancelHeld !== null} title={cancelHeld ?? undefined}>Cancel question</button>
   </form>
-  {#if answerHeld ?? cancelHeld}<div class="why">{answerHeld ?? cancelHeld}</div>{/if}
+  {#if answerHeld ?? cancelHeld}<div class="why" title={HELD_TITLE}>{answerHeld ?? cancelHeld}</div>{/if}
   {#if error}<div class="error">{error}</div>{/if}
   </div>
 </article>

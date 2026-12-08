@@ -77,7 +77,7 @@ test("a card's control names why its node cannot act, and this node's own never 
   expect(cannotReach(nodes, connected, undefined)).toBeNull()
   expect(cannotReach(nodes, connected, 'me')).toBeNull()
   expect(cannotReach(nodes, connected, 'p')).toBeNull()
-  expect(cannotReach(nodes, connected, 'q')).toBe('node unreachable · cannot be done until it returns')
+  expect(cannotReach(nodes, connected, 'q')).toBe('node unreachable')
 })
 
 test('channel models require a connected provider bound to that channel', () => {

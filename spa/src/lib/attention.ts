@@ -106,7 +106,7 @@ export function permissionVerdict(
   now: number,
   confirmedOn: string | null = null,
 ): Verdict {
-  if (held !== null) return { lane: 'external', reason: `${held} · cannot be decided until it returns` }
+  if (held !== null) return { lane: 'external', reason: held }
   if (confirmedOn !== null && p.expires_ms > now) {
     return { lane: 'external', reason: `allow on ${confirmedOn} · that needs its passkey; rejecting it works here` }
   }
@@ -129,7 +129,7 @@ export function permissionVerdict(
 
 /** A review or narrative report. `held` as above. */
 export function reviewVerdict(r: Review, held: string | null): Verdict {
-  if (held !== null) return { lane: 'external', reason: `${held} · cannot be decided until it returns` }
+  if (held !== null) return { lane: 'external', reason: held }
   if (r.state === 'revising') return { lane: 'agent', reason: 'changes requested · the agent is revising' }
   if (r.state === 'publishing') {
     return { lane: 'external', reason: 'publication in flight · reconcile the outcome before retrying' }

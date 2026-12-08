@@ -2,7 +2,7 @@
   import { clock } from '../lib/clock.svelte'
   import { formatAge } from '../lib/format'
   import { ICON } from '../lib/icons'
-  import { nodeLabel, unreachableReason } from '../lib/nodes'
+  import { HELD_TITLE, nodeLabel, unreachableReason } from '../lib/nodes'
   import { isNarrativeReport } from '../lib/reports'
   import { store } from '../lib/store.svelte'
   import { publicationFailure, reviewChecks, reviewVerdict, type Review } from '../lib/types'
@@ -85,8 +85,8 @@
     </span>
   </span>
   <span class="side"
-    ><span class="act" class:quiet={held !== null}
-      >{held !== null ? `${held} · cannot be decided until it returns` : narrative ? 'Open report' : review.state === 'publishing' ? 'Reconcile' : 'Open'}</span
+    ><span class="act" class:quiet={held !== null} title={held !== null ? HELD_TITLE : undefined}
+      >{held !== null ? held : narrative ? 'Open report' : review.state === 'publishing' ? 'Reconcile' : 'Open'}</span
     ></span
   >
 </a>

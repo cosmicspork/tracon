@@ -58,12 +58,20 @@ export function unreachableReason(nodes: NodeInfo[], mesh: MeshState | null, nod
 /**
  * Why a control that acts on `nodeId` cannot act now, or null when it can:
  * none when the action is this node's own (`nodeId` empty or this node's),
- * else the owner's reachability. Every card asks this alike (#1299).
+ * else the owner's reachability, in two words: the card's missing actions
+ * say the rest. Every card asks this alike (#1299).
  */
 export function cannotReach(nodes: NodeInfo[], mesh: MeshState | null, nodeId: string | null | undefined): string | null {
   if (!nodeId) return null
-  const reason = unreachableReason(nodes, mesh, nodeId)
-  return reason && `${reason} · cannot be done until it returns`
+  return unreachableReason(nodes, mesh, nodeId)
+}
+
+/** The longer wording of an `unreachableReason`, for the short one's tooltip. */
+export const HELD_TITLE = 'Its node cannot be reached from here. It can be decided once the node returns.'
+
+/** Whether a thread's reason is its owner being out of reach (`unreachableReason`). */
+export function isHeldReason(reason: string): boolean {
+  return reason === 'node unknown' || reason === 'hub unreachable' || reason === 'node unreachable'
 }
 
 /**

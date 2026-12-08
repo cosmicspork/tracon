@@ -8,7 +8,7 @@
   import { ICON } from '../lib/icons'
   import { draftHref, draftSummary } from '../lib/issue-draft'
   import type { OperatorIssue } from '../lib/types'
-  import { cannotReach, nodeLabel } from '../lib/nodes'
+  import { cannotReach, HELD_TITLE, nodeLabel } from '../lib/nodes'
   import { store } from '../lib/store.svelte'
   let { issue, done }: { issue: OperatorIssue; done?: () => void } = $props()
   let busy = $state(false)
@@ -51,7 +51,7 @@
   <span class="side">
     <a class="lnk" href={draftHref(issue)} title="Read the body, its attachments and the exact text publication sends">Open</a>
     {#if held !== null}
-      <span class="why">{held} · cannot be decided until it returns</span>
+      <span class="why" title={HELD_TITLE}>{held}</span>
     {:else if issue.state === 'draft'}
       <button class="lnk d" disabled={busy} onclick={discard} title="Discard without a reason; open it to give the agent one">Discard</button>
       <button class="btn p" disabled={busy} onclick={publish}>Publish</button>
