@@ -36,7 +36,12 @@ name the repository by its forge identity in `repository`
    the way required checks run, with no network. If it returns `running`, call it again
    with the `trial_id`.
 3. **Fix what fails.** Read each failed step's exit and the end of its output.
-   - A missing tool: a better `image` or the repository's `dockerfile`.
+   - A missing tool or toolchain (Bun, Rust, a PHP extension): add `build` steps, root
+     steps on the stock base, each one `RUN` of `sh -ec`, installing under `/usr/local`
+     (`apt-get install -y …`, or a checksummed installer). The steps reach only the hosts
+     in `egress`, so add the installer's host there. An `image` is refused, and so is a
+     `dockerfile` that does not begin `FROM ${TRACON_SANDBOX_BASE}`. Building steps this
+     node has not built is the operator's to allow on a card first.
    - A fetch that fails during checks: move it into `prepare`, so it runs while the
      network is open.
    - A host preparation cannot reach: it is listed in `egress_not_tried`. Ask for it with

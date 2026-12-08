@@ -5,9 +5,9 @@
 //!
 //! Drafting reads and trying runs nothing a session could not: the trial is
 //! the default branch, prepared with egress only to hosts this session can
-//! already reach. Neither is asked, except a trial of a Dockerfile this node
-//! has built nothing from: building it runs with the network, outside the
-//! boundary, so that trial is held for the operator first. A proposal always
+//! already reach. Neither is asked, except a trial of a Dockerfile or `build`
+//! steps this node has built nothing from: building it runs with the network,
+//! outside the boundary, so that trial is held for the operator first. A proposal always
 //! is, whatever the policy says: the node writes the entry when the operator
 //! allows it, and the operator may edit it on the card first.
 
@@ -33,17 +33,63 @@ const BUILD_SOURCE: &str = "build_source";
 const BUILD_RECIPE: &str = "build_recipe";
 
 /// The fields of an entry an agent may draft. Not `path`, which the node
-/// takes from the session, and not `session_egress` or
-/// `prepare_credentials`, which are the operator's alone.
-const ENTRY_FIELDS: &[&str] = &[
+/// takes from the session, and not `session_egress`, `prepare_credentials`
+/// or the rest of the entry, which are the operator's alone and which an
+/// allowed proposal keeps as they were.
+pub(crate) const ENTRY_FIELDS: &[&str] = &[
     "image",
     "dockerfile",
     "context",
+    "build",
     "checks",
     "prepare",
     "egress",
     "timeout_secs",
 ];
+
+/// The arguments of `repo_setup_try` and `repo_setup_propose` beside the
+/// entry's own fields. Any other is refused, naming it, rather than dropped:
+/// a field the node does not know is one the agent believes it set.
+const META_FIELDS: &[&str] = &[
+    REPOSITORY,
+    "trial_id",
+    "cancel",
+    "wait_secs",
+    "why",
+    "run_notes",
+    "blocked",
+    "blocked_on",
+    "repo",
+    BUILD_SOURCE,
+    BUILD_RECIPE,
+];
+
+/// Refuse an argument that is neither an entry field nor one of the tool's own.
+fn refuse_unknown(args: &Value) -> Result<(), String> {
+    let Some(object) = args.as_object() else {
+        return Ok(());
+    };
+    let unknown: Vec<&str> = object
+        .keys()
+        .map(String::as_str)
+        .filter(|key| !ENTRY_FIELDS.contains(key) && !META_FIELDS.contains(key))
+        .collect();
+    match unknown.as_slice() {
+        [] => Ok(()),
+        [one] => Err(format!(
+            "`{one}` is not a field of a repository's entry; the fields are {}",
+            ENTRY_FIELDS.join(", ")
+        )),
+        many => Err(format!(
+            "{} are not fields of a repository's entry; the fields are {}",
+            many.iter()
+                .map(|key| format!("`{key}`"))
+                .collect::<Vec<_>>()
+                .join(", "),
+            ENTRY_FIELDS.join(", ")
+        )),
+    }
+}
 
 const MAX_WHY_CHARS: usize = 1000;
 const MAX_BLOCKED_CHARS: usize = 200;
@@ -54,16 +100,17 @@ fn entry_properties() -> Value {
     json!({
         "image": {
             "type": "string",
-            "description": "A toolchain image pinned by digest (`name@sha256:…`). Name this or `dockerfile`, not both; neither means the node's harness image.",
+            "description": "A toolchain image pinned by digest (`name@sha256:…`). Refused: every repository runs on the node's stock sandbox base, so put a toolchain there with `build` (or a `dockerfile` that begins `FROM ${TRACON_SANDBOX_BASE}`).",
         },
         "dockerfile": {
             "type": "string",
-            "description": "The repository's dev Dockerfile, as a path inside it (commonly `.devcontainer/Dockerfile`). The node builds it from the default branch.",
+            "description": "The repository's dev Dockerfile, as a path inside it (commonly `.devcontainer/Dockerfile`). The node builds it from the default branch, and refuses one that does not begin `FROM ${TRACON_SANDBOX_BASE}`. Name this or `build`, not both.",
         },
         "context": {
             "type": "string",
             "description": "The build context for `dockerfile`, inside the repository; `.` is the root. Left out, it is the Dockerfile's directory.",
         },
+        "build": strings("Root steps run at image build time on the node's stock sandbox base (Debian), in place of a `dockerfile`: how a toolchain the base lacks (Bun, Rust, PHP) gets there, e.g. `apt-get install -y php8.5-cli` or a checksummed install into /usr/local. Each step is one `RUN` of `sh -ec`; the image then runs as the base's own user in /work. The steps reach only the hosts `egress` names. Neither this nor `dockerfile` means the stock base as it is."),
         "checks": strings("The commands that must pass before a change is reviewed. Each runs in a fresh copy of the prepared tree, with no network and the dependency cache read-only."),
         "prepare": strings("Commands run once before the checks, with the dependency cache writable and `egress` reachable: installs and fetches (`cargo fetch --locked`, `bun install --frozen-lockfile`). Prefer flags that skip install scripts."),
         "egress": strings("What preparation may reach: a preset (`crates`, `npm`, `pypi`, `packagist`, `github`) or a host name."),
@@ -382,6 +429,7 @@ async fn try_entry(
     repo: &std::path::Path,
     args: &Value,
 ) -> Result<Repo, String> {
+    refuse_unknown(args)?;
     match entry_from(args, repo)? {
         Some(entry) => Ok(entry),
         None => {
@@ -458,17 +506,20 @@ pub async fn build_to_ask(
     if let Some(named) = args.get(REPOSITORY).filter(|named| !named.is_null()) {
         object.insert(REPOSITORY.into(), named.clone());
     }
-    object.insert(
-        BUILD_SOURCE.into(),
-        json!(format!(
-            "{} at {}",
-            recipe.source_ref,
-            recipe
-                .source_commit
-                .get(..12)
-                .unwrap_or(&recipe.source_commit)
-        )),
+    let at = format!(
+        "{} at {}",
+        recipe.source_ref,
+        recipe
+            .source_commit
+            .get(..12)
+            .unwrap_or(&recipe.source_commit)
     );
+    let source = match recipe.steps.len() {
+        0 => at,
+        1 => format!("1 build step on the stock base ({at})"),
+        steps => format!("{steps} build steps on the stock base ({at})"),
+    };
+    object.insert(BUILD_SOURCE.into(), json!(source));
     object.insert(BUILD_RECIPE.into(), json!(recipe.hash));
     Ok(Some(asked))
 }
@@ -516,6 +567,7 @@ pub fn start_allowed(
 /// card is never raised for an entry the node would refuse.
 pub fn proposal(access: &SessionAccess, ctx: &CallContext, args: &Value) -> Result<Value, String> {
     let (_, repo) = session_repo(access, ctx, args)?;
+    refuse_unknown(args)?;
     entry_from(args, &repo)?.ok_or("name the entry's fields; `checks` at least")?;
     let mut args = args.clone();
     let object = args

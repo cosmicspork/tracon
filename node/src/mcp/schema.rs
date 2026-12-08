@@ -180,7 +180,8 @@ const PRESENTATIONS: &[(&str, &str, &[&str], &[&str])] = &[
             "requested_for",
         ],
     ),
-    // A trial held to build its Dockerfile builds what the card shows.
+    // A trial held to build its Dockerfile or build steps builds what the
+    // card shows: the steps' recipe is keyed on their egress too.
     (
         super::setup::TRY,
         "markdown",
@@ -189,6 +190,8 @@ const PRESENTATIONS: &[(&str, &str, &[&str], &[&str])] = &[
             "dockerfile",
             "context",
             "image",
+            "build",
+            "egress",
             "build_source",
             "build_recipe",
             "repository",
