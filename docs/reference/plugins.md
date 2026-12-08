@@ -867,7 +867,9 @@ approval fails and the agent calls again on the new build.
 ### Formats: `x-tracon-format` and `tracon/format/convert`
 
 A string property of a tool's `inputSchema` may carry `"x-tracon-format": "<format>"`,
-naming `markdown` or a format a plugin owns. Marked properties are the card's prose; a
+naming `markdown`, `source` or a format a plugin owns. `source` is text the card shows
+as written and never renders, such as a page's HTML or a file's content; share marks
+its files with it. Marked properties are the card's prose; a
 marked property inside an array's `items` makes that array the card's list of items.
 Mark all of a tool's fields in one format. `key`, `project`, `repo`, `number` and `iid`
 are locked on the card. From jira-review:

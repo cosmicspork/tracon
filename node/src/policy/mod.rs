@@ -1089,8 +1089,8 @@ mod tests {
         assert_eq!(
             (policy().version, sha.as_str()),
             (
-                35,
-                "8b49226a2496c7746bd5b4f27bbdf9b0e3e1320d7cc4d2df95018a8f81bba07c"
+                36,
+                "32e172f089ea841a898506d061c9733ed4adff5d6195b1f21512bd86c4360fba"
             ),
             "working-agreements.toml changed: raise its version and pin the new hash"
         );
@@ -1197,7 +1197,7 @@ mod tests {
 
     #[test]
     fn an_argument_scoped_allow_is_still_beaten_by_a_deny() {
-        let args = serde_json::json!({ "slug": "note-.claude/settings", "body": "x" });
+        let args = serde_json::json!({ "slug": "note-git push", "body": "x" });
         let summary = format!("doc_write {args}");
         let d = policy().decide(&tool("doc_write", &args, &summary));
         assert_eq!(d.verdict, Verdict::Deny);
@@ -1326,7 +1326,7 @@ mod tests {
             ),
             (
                 "mr_comment",
-                serde_json::json!({ "project": "g/.claude/settings", "iid": 1, "body": "x" }),
+                serde_json::json!({ "project": "g/git push", "iid": 1, "body": "x" }),
             ),
         ] {
             let d = p.decide(&tool(name, &args, name));
@@ -1518,6 +1518,20 @@ mod tests {
             Verdict::Ask
         );
     }
+    /// A brokered tool cannot write the harness's settings, so a page or a
+    /// paste that only quotes the path gets the tool's own decision, not the
+    /// harness rule's denial (#1416).
+    #[test]
+    fn a_tool_that_quotes_the_harness_settings_path_is_not_refused_for_it() {
+        let args = serde_json::json!({
+            "slug": "policy-mockup",
+            "files": [{ "path": "index.html", "content": "<pre>.claude/settings.json</pre>" }],
+        });
+        let d = policy().decide(&tool("share__publish_bundle", &args, ""));
+        assert_ne!(d.rule_id.as_deref(), Some("harness-settings"));
+        assert_ne!(d.verdict, Verdict::Deny);
+    }
+
     #[test]
     fn the_session_cannot_configure_its_own_harness() {
         let write = |path: &'static str| Request {

@@ -272,9 +272,16 @@ pub fn plugin_presentation(tool: &str, schema: &Value) -> Option<Presentation> {
             prose.push(Cow::Owned(name));
         }
     }
+    // `source` is text shown as written and never rendered: a page's HTML,
+    // a file's content. No plugin owns it, so nothing is asked to convert it.
+    let (format, plugin_format) = match format.as_str() {
+        "markdown" => ("markdown", None),
+        "source" => ("source", None),
+        _ => ("markdown", Some(format)),
+    };
     Some(Presentation {
-        format: "markdown",
-        plugin_format: (format != "markdown").then_some(format),
+        format,
+        plugin_format,
         prose_fields: prose,
         locked_fields: IDENTIFYING.iter().copied().map(Cow::Borrowed).collect(),
         item_list,
@@ -632,6 +639,21 @@ mod tests {
         let shown = plugin_presentation("x__comment", &markdown).unwrap();
         assert_eq!(shown.plugin_format, None);
         assert_eq!(shown.prose_fields, ["body"]);
+        // Marked source is shown as written, never rendered or converted:
+        // a page's files (#1416).
+        let source = serde_json::json!({ "properties": {
+            "files": { "type": "array", "items": { "type": "object", "properties": {
+                "path": { "type": "string" },
+                "content": { "type": "string", "x-tracon-format": "source" },
+            }}},
+        }});
+        let shown = plugin_presentation("share__publish_bundle", &source).unwrap();
+        assert_eq!(
+            (shown.format, shown.plugin_format.as_deref()),
+            ("source", None)
+        );
+        assert_eq!(shown.prose_fields, ["content"]);
+        assert_eq!(shown.item_list.as_deref(), Some("files"));
         // Nothing marked: the generic card.
         let plain = serde_json::json!({ "properties": { "sql": { "type": "string" } } });
         assert!(plugin_presentation("x__query", &plain).is_none());
