@@ -7115,6 +7115,7 @@ async fn prepare_in_snapshot(
         &format!("{runner_name}-prep"),
         snapshot,
         workspace,
+        deadline,
     )
     .await
     .map_err(|error| {

@@ -462,7 +462,9 @@ test("a workspace's preparation reads as what it did and what it cost the start"
   const lines: [Record<string, unknown>, string, string][] = [
     [{ outcome: 'prepared', commands, ms: 11_200 }, 'workspace prepared · cargo fetch --locked · cd spa && bun install --frozen-lockfile · 11s', 'mark'],
     [{ outcome: 'from_snapshot', commands, ms: 0, commit: 'd8e2d1ec4f0a' }, 'workspace prepared · from the snapshot of d8e2d1ec · 0s', 'mark'],
-    [{ outcome: 'failed', commands, ms: 4_000, detail: 'preparation `cargo fetch --locked` failed (exit 101)' }, 'workspace not prepared · preparation failed · the session started without it · 4s', 'crit'],
+    [{ outcome: 'failed', commands, ms: 4_000, detail: 'preparation `cargo fetch --locked` failed (exit 101)' }, 'workspace not prepared · preparation `cargo fetch --locked` failed (exit 101) · the session started without it · 4s', 'crit'],
+    [{ outcome: 'failed', commands, ms: 127_408, detail: "take the prepared tree back: taking the trees back ran out of the preparation's time (1155s left when it began); the session starts without it." }, "workspace not prepared · take the prepared tree back: taking the trees back ran out of the preparation's time (1155s left when it began) · the session started without it · 2m", 'crit'],
+    [{ outcome: 'failed', commands, ms: 4_000 }, 'workspace not prepared · preparation failed · the session started without it · 4s', 'crit'],
     [{ outcome: 'timed_out', commands, ms: 2_400_000, timeout_secs: 2400 }, 'workspace not prepared · timed out after 40m · the session started without it', 'crit'],
     [{ outcome: 'cancelled', commands, ms: 900, reason: 'the session was stopped' }, 'workspace preparation stopped · the session was stopped', 'mark'],
     [{ outcome: 'not_run', commands, ms: 0, reason: "the session runs in the harness's own image, not its repository's" }, "workspace not prepared · the session runs in the harness's own image, not its repository's", 'sys'],

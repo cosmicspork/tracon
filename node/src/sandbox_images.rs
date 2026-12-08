@@ -1095,6 +1095,22 @@ impl Held {
         mounts: &[Mount],
         making: &Making,
     ) -> Result<Held, String> {
+        Held::start_making_until(provider, files, server, name, image, mounts, making, None).await
+    }
+
+    /// [`Held::start_making`], its last take-back given until `deadline`
+    /// (the run's own time) where that is later than the store's cap.
+    #[allow(clippy::too_many_arguments)]
+    async fn start_making_until(
+        provider: Arc<dyn SandboxProvider>,
+        files: Option<&crate::runner::sandbox_files::FilesStore>,
+        server: Arc<SandboxServer>,
+        name: &str,
+        image: &str,
+        mounts: &[Mount],
+        making: &Making,
+        deadline: Option<tokio::time::Instant>,
+    ) -> Result<Held, String> {
         let kind = making.kind;
         let (mounts, plan) = match files {
             // A tree sent in lands in the image's own filesystem rather than
@@ -1106,7 +1122,7 @@ impl Held {
                     .plan(mounts)
                     .map_err(|e| format!("sandbox {name}: {e}"))?;
                 let provided = provided.into_iter().filter(|m| !m.is_local()).collect();
-                (provided, plan)
+                (provided, plan.map(|plan| plan.until(deadline)))
             }
             None => (mounts.to_vec(), None),
         };
@@ -1192,22 +1208,31 @@ impl Held {
     /// A sandbox from `snapshot` in which a session's own `prepare` runs,
     /// every step in it, on the session's `workspace` at `/work` and the
     /// snapshot's warm `/cache`. Nothing of the node's cache is sent in or
-    /// taken back; the workspace is taken back whole at [`Held::take_back`].
+    /// taken back; the workspace is taken back whole at [`Held::take_back`],
+    /// on the preparation's own time: until `deadline` (the repository's
+    /// `timeout_secs`), not the fixed cap of a sync.
     pub async fn for_session(
         preparer: &Preparer,
         name: &str,
         snapshot: &str,
         workspace: &str,
+        deadline: tokio::time::Instant,
     ) -> Result<Held, String> {
         let server = crate::runner::protocol::node_server().map_err(|e| e.to_string())?;
-        let held = Held::start_as(
+        let held = Held::start_making_until(
             preparer.provider.clone(),
             preparer.files.as_ref(),
             server,
             name,
             snapshot,
             &[Mount::volume(workspace.to_string(), "/work", false)],
-            crate::runner::RunKind::Prepare,
+            &Making {
+                kind: crate::runner::RunKind::Prepare,
+                labels: crate::runner::RunLabels::of(crate::runner::RunKind::Prepare),
+                resources: Resources::default(),
+                token_window: None,
+            },
+            Some(deadline),
         )
         .await?;
         if !preparer.tunnels.is_empty() {

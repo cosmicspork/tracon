@@ -615,8 +615,12 @@ export function eventLine(e: Event): EventLine | null {
           const commit = str(p.commit)
           return line('mark', ['workspace prepared', commit ? `from the snapshot of ${commit.slice(0, 8)}` : 'from the snapshot', took])
         }
-        case 'failed':
-          return line('crit', ['workspace not prepared', 'preparation failed', 'the session started without it', took])
+        case 'failed': {
+          // Why it failed, without the node's own "the session starts
+          // without it", which the line says already.
+          const detail = str(p.detail).replace(/[;,.]?\s*the session starts without it\.?$/, '').replace(/\.$/, '')
+          return line('crit', ['workspace not prepared', detail || 'preparation failed', 'the session started without it', took])
+        }
         case 'timed_out': {
           const limit = num(p.timeout_secs)
           return line('crit', ['workspace not prepared', limit !== null ? `timed out after ${formatDuration(limit * 1000)}` : 'timed out', 'the session started without it'])

@@ -1240,7 +1240,7 @@ impl Inner {
             _ => self.within,
         };
         let progress = Mutex::new(Progress::default());
-        let result = bounded(within, self.sync(why, &progress)).await;
+        let result = bounded(within, within > self.within, self.sync(why, &progress)).await;
         let ms = started.elapsed().as_millis() as u64;
         if let Err((outcome, error)) = &result {
             // How far it got: the trees already back, and how much of the
@@ -1561,9 +1561,11 @@ impl Tracker {
     }
 }
 
-/// `sync` bounded by `within`: how it failed, when it did.
+/// `sync` bounded by `within`: how it failed, when it did. `run_time`: the
+/// bound is what was left of the run's own time, not the store's cap.
 async fn bounded<T>(
     within: Duration,
+    run_time: bool,
     sync: impl std::future::Future<Output = Result<T, FilesError>>,
 ) -> Result<T, (SyncOutcome, FilesError)> {
     match tokio::time::timeout(within, sync).await {
@@ -1571,11 +1573,20 @@ async fn bounded<T>(
         Ok(Err(error)) => Err((SyncOutcome::Failed, error)),
         Err(_) => Err((
             SyncOutcome::TimedOut,
-            FilesError::Refused(format!(
-                "taking the trees back took longer than {}",
-                humane(within)
-            )),
+            FilesError::Refused(timed_out(within, run_time)),
         )),
+    }
+}
+
+/// Why a take-back bounded by `within` was cut off.
+fn timed_out(within: Duration, run_time: bool) -> String {
+    if run_time {
+        format!(
+            "taking the trees back ran out of the preparation's time ({} left when it began)",
+            humane(within)
+        )
+    } else {
+        format!("taking the trees back took longer than {}", humane(within))
     }
 }
 
