@@ -1902,12 +1902,38 @@ impl Store {
     }
 
     pub fn outbox_push(&self, channel: &str, envelope: &str) -> Result<i64> {
+        self.outbox_push_until(channel, envelope, None)
+    }
+
+    /// Queue a frame that is moot after `expires_ms`: past it,
+    /// [`outbox_drop_expired`](Self::outbox_drop_expired) drops it unsent.
+    /// `None` waits until delivered.
+    pub fn outbox_push_until(
+        &self,
+        channel: &str,
+        envelope: &str,
+        expires_ms: Option<i64>,
+    ) -> Result<i64> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
-            "INSERT INTO mesh_outbox (channel, envelope, created_ms) VALUES (?1,?2,?3)",
-            rusqlite::params![channel, envelope, now_ms()],
+            "INSERT INTO mesh_outbox (channel, envelope, created_ms, expires_ms) VALUES (?1,?2,?3,?4)",
+            rusqlite::params![channel, envelope, now_ms(), expires_ms],
         )?;
         Ok(conn.last_insert_rowid())
+    }
+
+    /// Remove every queued frame whose expiry is before `now`, unsent.
+    /// Returns each one's `(channel, expires_ms)`.
+    pub fn outbox_drop_expired(&self, now: i64) -> Result<Vec<(String, i64)>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "DELETE FROM mesh_outbox WHERE expires_ms IS NOT NULL AND expires_ms < ?1 \
+             RETURNING channel, expires_ms",
+        )?;
+        let rows = stmt
+            .query_map([now], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<std::result::Result<_, _>>()?;
+        Ok(rows)
     }
 
     /// Oldest first: `(id, channel, envelope)`.

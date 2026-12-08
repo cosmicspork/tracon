@@ -2980,3 +2980,41 @@ async fn the_signed_node_list_decides_whose_frames_are_taken() {
     assert!(refused.unwrap_err().contains("operator key"));
     bundle::write_key(&signing).unwrap();
 }
+
+/// A command whose deadline passed while it sat in the outbox is dropped
+/// unsent, so its owner never refuses it as expired. One with no deadline,
+/// one whose deadline is still ahead, and rows queued before the column
+/// existed are all still delivered (#1412).
+#[tokio::test]
+async fn the_outbox_drops_a_command_whose_deadline_passed() {
+    state::isolate();
+    let (a, b) = pair().await;
+    a.client.refresh_members().await.unwrap();
+    let bi = b.id.node_id();
+    let prompt = |text: &str| proto::frame::Command::Prompt {
+        session_id: "s1".into(),
+        text: text.into(),
+    };
+    let short = std::time::Duration::from_millis(20);
+    // Nobody drains while these wait, so each times out here and stays queued.
+    let expired = a
+        .client
+        .command_until(&bi, prompt("moot"), short, Some(now_ms() - 60_000))
+        .await;
+    assert!(expired.is_err(), "{expired:?}");
+    let ahead = a
+        .client
+        .command_until(&bi, prompt("in time"), short, Some(now_ms() + 600_000))
+        .await;
+    assert!(ahead.is_err(), "{ahead:?}");
+    a.client.send_command(&bi, prompt("wait for me")).unwrap();
+    // A row from before the migration: no expiry, so it waits as before.
+    let plain =
+        serde_json::from_str::<serde_json::Value>(&a.store.outbox_peek(1).unwrap()[0].2).unwrap();
+    a.store
+        .outbox_push(MESH_CHANNEL, &plain.to_string())
+        .unwrap();
+    assert_eq!(a.client.snapshot().queued, 4);
+    assert_eq!(a.client.drain_once().await.unwrap(), 3);
+    assert_eq!(a.client.snapshot().queued, 0);
+}

@@ -1140,16 +1140,19 @@ impl MeshClient {
         payload: &Payload,
     ) -> Result<(), HubError> {
         let plaintext = serde_json::to_vec(payload).map_err(|e| HubError::Local(e.to_string()))?;
-        self.enqueue_direct_plaintext(channel, recipient, &plaintext)
+        self.enqueue_direct_plaintext(channel, recipient, &plaintext, None)
     }
 
     /// As [`enqueue_direct`](Self::enqueue_direct), over a payload already
-    /// serialized.
+    /// serialized. A frame with `expires_ms` is dropped from the outbox
+    /// unsent once that time has passed (a command whose sender stopped
+    /// waiting); `None` waits until delivered.
     pub(super) fn enqueue_direct_plaintext(
         &self,
         channel: &str,
         recipient: &str,
         plaintext: &[u8],
+        expires_ms: Option<i64>,
     ) -> Result<(), HubError> {
         let x = self
             .peers
@@ -1170,13 +1173,17 @@ impl MeshClient {
             now_ms(),
         )
         .map_err(|e| HubError::Local(e.to_string()))?;
-        self.push_envelope(&env)
+        self.push_envelope_until(&env, expires_ms)
     }
 
     fn push_envelope(&self, env: &Envelope) -> Result<(), HubError> {
+        self.push_envelope_until(env, None)
+    }
+
+    fn push_envelope_until(&self, env: &Envelope, expires_ms: Option<i64>) -> Result<(), HubError> {
         let json = serde_json::to_string(env).map_err(|e| HubError::Local(e.to_string()))?;
         self.store
-            .outbox_push(&env.channel, &json)
+            .outbox_push_until(&env.channel, &json, expires_ms)
             .map_err(|e| HubError::Local(e.to_string()))?;
         self.drain_wake.notify_one();
         Ok(())
@@ -1196,6 +1203,20 @@ impl MeshClient {
     pub async fn drain_once(&self) -> Result<usize, HubError> {
         let mut delivered = 0;
         loop {
+            // A command whose sender stopped waiting would only be refused
+            // as expired by its owner: it goes unsent.
+            match self.store.outbox_drop_expired(now_ms()) {
+                Ok(dropped) => {
+                    for (channel, expires_ms) in dropped {
+                        tracing::debug!(
+                            %channel,
+                            late_ms = now_ms().saturating_sub(expires_ms),
+                            "expired frame dropped from the outbox unsent"
+                        );
+                    }
+                }
+                Err(error) => tracing::warn!(%error, "expired frames not dropped from the outbox"),
+            }
             let batch = self
                 .store
                 .outbox_peek(OUTBOX_BATCH)
