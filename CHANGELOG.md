@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.71.0](https://github.com/cosmicspork/tracon/compare/v0.70.0...v0.71.0) (2026-12-08)
+
+
+### Features
+
+* **policy:** say when a call is asked only because the running policy predates the shipped one ([#1434](https://github.com/cosmicspork/tracon/issues/1434)) ([091fddb](https://github.com/cosmicspork/tracon/commit/091fddb9c7a0ed11171fe3dfb464a9d48b4911dc))
+* **runtime:** hold Apple and Podman sandboxes to the machine's free memory ([#1440](https://github.com/cosmicspork/tracon/issues/1440)) ([d5ba357](https://github.com/cosmicspork/tracon/commit/d5ba3575ce69126efec09fa8b6cd061464a6671d))
+* **setup:** a session drafts, tries and proposes repository build steps ([#1438](https://github.com/cosmicspork/tracon/issues/1438)) ([c0d512f](https://github.com/cosmicspork/tracon/commit/c0d512fea71729f4f604b1d29481dbcde41c4729))
+* **spa:** an issue draft is one row in the queue and has its own page ([#1441](https://github.com/cosmicspork/tracon/issues/1441)) ([74ceb5f](https://github.com/cosmicspork/tracon/commit/74ceb5f76e88e3ec2527e93fc73342855e10b651))
+* **spa:** sign policy from a diff, then push it to the mesh ([#1439](https://github.com/cosmicspork/tracon/issues/1439)) ([71c1af2](https://github.com/cosmicspork/tracon/commit/71c1af2c5108f3e8c04610044208a48bffb0b1c4))
+
+
+### Bug Fixes
+
+* **digitalocean:** a peer template refusal names the input that differs, and the asker shows it ([#1436](https://github.com/cosmicspork/tracon/issues/1436)) ([5bfd097](https://github.com/cosmicspork/tracon/commit/5bfd097f2ebf6fbc3be933526b9c4d39d6010051))
+* **mesh:** the outbox drops a command whose deadline passed instead of delivering it ([#1432](https://github.com/cosmicspork/tracon/issues/1432)) ([0510702](https://github.com/cosmicspork/tracon/commit/05107029ab2c6d015a0ab0d50924ac44b8ba25d1))
+* **nodes:** a node's runtime readiness is read again every 30s, not only at startup ([#1435](https://github.com/cosmicspork/tracon/issues/1435)) ([bcfaf8b](https://github.com/cosmicspork/tracon/commit/bcfaf8b826b036b0b819f645a4b6b6407f72e100))
+* **policy:** pages and pastes that quote a denied path are asked, not refused ([#1442](https://github.com/cosmicspork/tracon/issues/1442)) ([ffb0316](https://github.com/cosmicspork/tracon/commit/ffb0316062b7fd06253cbdee7c33cd34ffe23f04))
+* **session:** a session's preparation in its snapshot takes its tree back on the preparation's time ([#1433](https://github.com/cosmicspork/tracon/issues/1433)) ([63f8e6c](https://github.com/cosmicspork/tracon/commit/63f8e6c45295feee652a26f65a5cad59e0f8fa5f))
+* **settings:** repository environments list and edit channel-record setups ([#1437](https://github.com/cosmicspork/tracon/issues/1437)) ([20fe3f1](https://github.com/cosmicspork/tracon/commit/20fe3f103b2a53492b323ba8f7598db3ccab7da8))
+* **settings:** run notes take a name the operator routes accept, and the card shows refusals ([#1431](https://github.com/cosmicspork/tracon/issues/1431)) ([22616d9](https://github.com/cosmicspork/tracon/commit/22616d93def68e358a4b65118d5f875cbf568efd))
+* **spa:** a review with no checks configured shows no failed-checks chip ([#1427](https://github.com/cosmicspork/tracon/issues/1427)) ([14a16fa](https://github.com/cosmicspork/tracon/commit/14a16fa862955b719c3cd297bd3a2b17cc8b50b2))
+* **spa:** rollout history folds older settled rollouts behind Show N older ([#1429](https://github.com/cosmicspork/tracon/issues/1429)) ([6408df5](https://github.com/cosmicspork/tracon/commit/6408df50ae61b68b02d6ff72a0f06480279bb598))
+* **spa:** scope the overscroll rule to macOS so WebKitGTK scrolls with the wheel ([#1430](https://github.com/cosmicspork/tracon/issues/1430)) ([2fd8132](https://github.com/cosmicspork/tracon/commit/2fd8132d9adcff61363236f2e96b1bf1e60544dc))
+* **spa:** the declared-models editor stays open while it has unsaved edits ([#1428](https://github.com/cosmicspork/tracon/issues/1428)) ([f50744d](https://github.com/cosmicspork/tracon/commit/f50744dc926bbbf0e3e8d773fa0c2791d7956b59))
+
 ## [0.70.0](https://github.com/cosmicspork/tracon/compare/v0.69.0...v0.70.0) (2026-12-05)
 
 
