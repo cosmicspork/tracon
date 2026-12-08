@@ -911,6 +911,17 @@ export default [
   S('connections', '/settings#nodes', 'Connections: providers, credentials, forge tokens', {
     note: 'One provider of each state: subscription connected (declared models open), device-code sign-in pending, API key connected (5 models, collapsed), API key failed. Node selector with an unavailable peer.',
   }),
+  S('connections-models-removed', '/settings#nodes', 'Connections: every declared model removed, unsaved', {
+    note: 'The declared-models section stays open at 0 rows while the edit is unsaved, so Save models shows (#1423).',
+    full: false,
+    act: async (page) => {
+      const section = page.locator('details.declared', { hasText: 'Declared models' }).first()
+      for (let left = await section.locator('.mrow:not(.mhead)').count(); left > 0; left--) {
+        await section.getByRole('button', { name: /^Remove / }).first().click()
+      }
+      await section.getByRole('button', { name: 'Save models' }).scrollIntoViewIfNeeded()
+    },
+  }),
   S('connections-empty', '/settings#nodes', 'Connections: nothing connected yet', {
     note: 'Onboarding call to action, no forge tokens, and the Credentials card with its collapsed import and an empty note.',
     over: CONNECTIONS_EMPTY,

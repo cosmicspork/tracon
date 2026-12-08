@@ -575,7 +575,8 @@
             </div>
           </details>
         {/if}
-        <details class="declared" open={models.length > 0 && models.length <= 4}>
+        <!-- Unsaved edits, or a save's result, keep it open: Save models is inside. -->
+        <details class="declared" open={modelsDirty || !!modelsSaved || !!modelsError || (models.length > 0 && models.length <= 4)}>
           <summary>{discovered ? 'Overrides and models not listed' : 'Declared models'} · {models.length}</summary>
           <div class="models">
             {#if discovered}
