@@ -3989,7 +3989,7 @@ impl Tools {
         args: &Value,
     ) -> Result<Value, String> {
         let (approval, _) = self.request_approval_as(ctx, name, args, None).await?;
-        Ok(json!({
+        let mut out = json!({
             "state": "awaiting_operator",
             "approval_id": approval.id,
             "summary": approval.title,
@@ -3999,6 +3999,47 @@ impl Tools {
                  outcome.",
                 approvals::STATUS
             ),
+        });
+        if let Some(note) = self.policy_note(ctx, name, args) {
+            out["policy_note"] = note["text"].clone();
+        }
+        Ok(out)
+    }
+
+    /// Why a call is asked when only the running policy's age asks it: the
+    /// shipped bundle would allow it ([`crate::policy::Policy::shipped_would`]).
+    /// The text, both versions, the shipped rule, and who can sign the newer
+    /// bundle: this node, or the nodes holding the operator key.
+    pub(crate) fn policy_note(&self, ctx: &CallContext, name: &str, args: &Value) -> Option<Value> {
+        let live = self.cfg.live();
+        let found = self.policy.read().shipped_would(&Request {
+            channel: &ctx.channel,
+            action: name,
+            kind: Some(TOOL_KIND),
+            resource: None,
+            command: None,
+            arguments: Some(&self.policy_arguments(name, args)),
+            doc_kinds: Some(&live.docs.kind),
+        })?;
+        let signs_here = crate::policy::bundle::holds_key();
+        let key_holders: Vec<String> = match (signs_here, self.session.get()) {
+            (false, Some(access)) => access
+                .store
+                .list_nodes()
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|node| node.is_self == 0 && node.holds_operator_key == Some(true))
+                .map(|node| node.name)
+                .collect(),
+            _ => Vec::new(),
+        };
+        Some(json!({
+            "text": found.note(name),
+            "running": found.running,
+            "shipped": found.shipped,
+            "rule_id": found.rule_id,
+            "signs_here": signs_here,
+            "key_holders": key_holders,
         }))
     }
 
@@ -4121,7 +4162,11 @@ impl Tools {
                         return Err(e.to_string());
                     }
                 }
-                access.manager.approval_requested(&row).await;
+                let note = self.policy_note(ctx, name, args);
+                access
+                    .manager
+                    .approval_requested_noting(&row, note.as_ref())
+                    .await;
                 (row, true)
             }
         };

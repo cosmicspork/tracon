@@ -1,5 +1,5 @@
-import { expect, test } from 'bun:test'
-import { cardRequest, editableFields, editedArguments, isEgress, isWarmUpEgress, peerAdminCard, peerPreviewFirst, stepUpOptions, withheldOptions } from './permission'
+import { describe, expect, test } from 'bun:test'
+import { cardRequest, editableFields, editedArguments, isEgress, isWarmUpEgress, peerAdminCard, peerPreviewFirst, policyNote, policyNoteLine, stepUpOptions, withheldOptions } from './permission'
 
 const card = (args: unknown, kind: string | null = 'tool') => ({
   kind,
@@ -102,4 +102,21 @@ test("a peer's held plugin call is allowed from its page, after its preview", ()
   expect(peerPreviewFirst(nodes, { node_id: 'peer', raw_input: held('issue_edit') })).toBe(false)
   expect(peerPreviewFirst(nodes, { node_id: 'gone', raw_input: held('sql-review__run') })).toBe(false)
   expect(peerPreviewFirst(nodes, { node_id: 'peer', raw_input: null })).toBe(false)
+})
+
+describe('policyNote', () => {
+  const raw = (note: unknown) => JSON.stringify({ approval_id: 'a1', tool: 'issue_list', policy_note: note })
+  const note = { text: 'Asked because…', running: 31, shipped: 35, rule_id: 'brokered-reads', signs_here: false, key_holders: ['bazzite', 'homelab'] }
+  test('reads the note a held call was asked with', () => {
+    expect(policyNote({ raw_input: raw(note) })).toEqual(note)
+    expect(policyNoteLine(policyNote({ raw_input: raw(note) })!, 'issue_list')).toBe(
+      'Asked because policy v31 names no rule for issue_list; the shipped v35 allows it (brokered-reads)',
+    )
+  })
+  test('is null without one, or with one that is malformed', () => {
+    expect(policyNote({ raw_input: raw(undefined) })).toBeNull()
+    expect(policyNote({ raw_input: raw({ running: '31' }) })).toBeNull()
+    expect(policyNote({ raw_input: 'not json' })).toBeNull()
+    expect(policyNote({ raw_input: null })).toBeNull()
+  })
 })

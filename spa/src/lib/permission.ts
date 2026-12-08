@@ -176,3 +176,46 @@ export function peerPreviewFirst(nodes: NodeInfo[], p: Pick<Permission, 'node_id
     return false
   }
 }
+
+/** Why a held call was asked when only the running policy's age asks it:
+ *  the shipped bundle would allow it (the node's `policy_note`). */
+export interface PolicyNote {
+  text: string
+  running: number
+  shipped: number
+  rule_id: string
+  /** This node holds the operator key, so Settings › Policy can apply it. */
+  signs_here: boolean
+  /** Otherwise the nodes that do. */
+  key_holders: string[]
+}
+
+export function policyNote(p: Pick<Permission, 'raw_input'>): PolicyNote | null {
+  if (!p.raw_input) return null
+  try {
+    return parsePolicyNote(JSON.parse(p.raw_input)?.policy_note)
+  } catch {
+    return null
+  }
+}
+
+/** A `policy_note` as the node sends it, or null for anything else. */
+export function parsePolicyNote(n: unknown): PolicyNote | null {
+  if (!n || typeof n !== 'object') return null
+  const o = n as Record<string, unknown>
+  if (typeof o.running !== 'number' || typeof o.shipped !== 'number' || typeof o.rule_id !== 'string') return null
+  return {
+    text: typeof o.text === 'string' ? o.text : '',
+    running: o.running,
+    shipped: o.shipped,
+    rule_id: o.rule_id,
+    signs_here: o.signs_here === true,
+    key_holders: Array.isArray(o.key_holders) ? o.key_holders.filter((h): h is string => typeof h === 'string') : [],
+  }
+}
+
+/** The note in one short line: which versions, and the rule that would
+ *  allow it. Where to apply it is the caller's link. */
+export function policyNoteLine(n: PolicyNote, tool: string): string {
+  return `Asked because policy v${n.running} names no rule for ${tool}; the shipped v${n.shipped} allows it (${n.rule_id})`
+}

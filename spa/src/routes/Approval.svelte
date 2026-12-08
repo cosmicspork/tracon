@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { parsePolicyNote, policyNoteLine } from '../lib/permission'
   import { api, ApiError } from '../lib/api'
   import Name from '../components/Name.svelte'
   import FieldRows from '../components/approval/FieldRows.svelte'
@@ -173,6 +174,7 @@
   const original = $derived(asArguments(details?.arguments))
   /** A card a plugin raised: its content is shown as it is, and takes no edit. */
   const card = $derived(details ? pluginCard(details.approval.tool, original) : null)
+  const policyNoted = $derived(parsePolicyNote(details?.policy_note))
   const schema = $derived(schemaFor(details?.input_schema ?? null, original))
   const pending = $derived(details?.approval.state === 'pending')
   const lapsed = $derived(pending && details !== null && details.approval.expires_ms <= clock.now)
@@ -639,6 +641,13 @@
       <dt>{row.key}</dt>
       <dd class="m">{row.value}</dd>
     {/each}
+    {#if policyNoted}
+      <dt>Policy</dt>
+      <dd class="m"
+        >{policyNoteLine(policyNoted, a.tool)} · {#if policyNoted.signs_here}<a href="/settings#everywhere">apply it in Settings › Policy</a
+          >{:else if policyNoted.key_holders.length}sign it on {policyNoted.key_holders.join(' or ')}{:else}sign it where the operator key is{/if}</dd
+      >
+    {/if}
   </dl>
   {/if}
 

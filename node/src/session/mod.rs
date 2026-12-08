@@ -5489,16 +5489,26 @@ impl Manager {
     /// A call was held for the operator: put it in the waiting bay and say so
     /// in the asking session's log. The session itself goes on working.
     pub async fn approval_requested(&self, approval: &crate::store::approvals::ApprovalRow) {
-        self.record_approval(
-            approval,
-            ek::PERMISSION_REQUEST,
-            json!({
-                "approval_id": approval.id, "permission_id": approval.id,
-                "title": approval.title, "kind": "tool", "tool": approval.tool,
-                "raw_input": { "tool": approval.tool, "arguments": serde_json::from_str::<serde_json::Value>(&approval.arguments).unwrap_or_default() },
-                "expires_ms": approval.expires_ms,
-            }),
-        );
+        self.approval_requested_noting(approval, None).await
+    }
+
+    /// [`Self::approval_requested`], with the policy's note on why it was
+    /// asked (`crate::mcp::Tools::policy_note`) for its card to show.
+    pub async fn approval_requested_noting(
+        &self,
+        approval: &crate::store::approvals::ApprovalRow,
+        policy_note: Option<&serde_json::Value>,
+    ) {
+        let mut payload = json!({
+            "approval_id": approval.id, "permission_id": approval.id,
+            "title": approval.title, "kind": "tool", "tool": approval.tool,
+            "raw_input": { "tool": approval.tool, "arguments": serde_json::from_str::<serde_json::Value>(&approval.arguments).unwrap_or_default() },
+            "expires_ms": approval.expires_ms,
+        });
+        if let Some(note) = policy_note {
+            payload["policy_note"] = note.clone();
+        }
+        self.record_approval(approval, ek::PERMISSION_REQUEST, payload);
         self.publish_queue().await;
     }
 
