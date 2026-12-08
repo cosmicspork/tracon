@@ -76,7 +76,7 @@ export function settingsSection(hash: string): SettingsSection {
  */
 export type Screen =
   | { name: 'doc-preview'; channel: string; slug: string }
-  | { name: 'review' | 'approval' | 'promotion' | 'session' | 'task' | 'plugin'; id: string }
+  | { name: 'review' | 'approval' | 'issue-draft' | 'promotion' | 'session' | 'task' | 'plugin'; id: string }
   | { name: 'doc'; channel: string; slug: string; edit: boolean }
   | {
       name:
@@ -99,6 +99,7 @@ export const SCREENS = Object.keys({
   'doc-preview': 1,
   review: 1,
   approval: 1,
+  'issue-draft': 1,
   promotion: 1,
   session: 1,
   sessions: 1,
@@ -125,6 +126,7 @@ export function screenFor(path: string): Screen {
   for (const [prefix, name] of [
     ['reviews', 'review'],
     ['approvals', 'approval'],
+    ['issue-drafts', 'issue-draft'],
     ['promotions', 'promotion'],
     ['sessions', 'session'],
   ] as const) {

@@ -335,6 +335,35 @@ const issue = (o = {}) => ({
   ...o,
 })
 
+// A draft longer than any row should hold: 63 lines and two attachments.
+const LONG_ISSUE = issue({
+  id: 'iss-long',
+  title: 'Snapshot import drops plugin copies whose schema is newer than the reader',
+  body: [
+    '## What happened',
+    '',
+    'A node that reads plugin snapshots silently dropped the copy when the owner had moved to a newer `data_schema`.',
+    '',
+    '## Steps',
+    '',
+    ...Array.from({ length: 24 }, (_, i) => `${i + 1}. Step ${i + 1}: import snapshot piece ${i + 1} of 24 and check the copy directory.`),
+    '',
+    '## Log',
+    '',
+    '```',
+    ...Array.from({ length: 24 }, (_, i) => `12:${String(i).padStart(2, '0')}:01 plugin_snapshot piece=${i + 1} schema=4 reader=3 kept_aside=false`),
+    '```',
+    '',
+    '## Expected',
+    '',
+    'The newer copy is kept aside and the operator is told why the plugin reads stale data.',
+  ].join('\n'),
+  attachments_json: JSON.stringify([
+    { name: 'plugin_snapshot.log', content: '12:00:01 piece 1/24 schema=4\n12:00:02 kept_aside=false' },
+    { name: 'manifest.toml', content: '[replica]\ndata_schema = 4' },
+  ]),
+})
+
 const promotion = (o = {}) => ({
   id: 'p-1',
   channel: 'personal',
@@ -1135,19 +1164,65 @@ export default [
     }),
   },
   {
-    id: 'home-issue-discard-open',
+    id: 'home-issue-long',
     area: 'home',
     route: '/',
-    title: 'Issue draft: outgoing body and discard form open',
-    note: 'Issue card with "Exact outgoing issue body" and attachments expanded and the discard reason form showing.',
+    title: 'Issue draft: a long body stays one row',
+    note: 'A 63-line draft with two attachments is a single row: title, where it publishes, line and attachment counts, and Open / Discard / Publish. The body is read on its page.',
     api: base({
       '/api/queue': queue({ running: [S_RUN] }),
-      '/api/operator/issues': { issues: [issue()] },
+      '/api/operator/issues': { issues: [LONG_ISSUE] },
+    }),
+  },
+  {
+    id: 'issue-draft-page',
+    area: 'issue-draft',
+    route: `/issue-drafts/${LONG_ISSUE.id}`,
+    title: 'Issue draft page: body, attachments, decide bar',
+    note: 'The body renders as prose with a Source toggle; attachments and the exact outgoing body are folded; Publish, a reason and Discard at the foot.',
+    api: base({
+      '/api/operator/issues': { issues: [LONG_ISSUE] },
+      [`/api/operator/issues/${LONG_ISSUE.id}`]: { issue: LONG_ISSUE },
+    }),
+  },
+  {
+    id: 'issue-draft-outgoing',
+    area: 'issue-draft',
+    route: `/issue-drafts/${LONG_ISSUE.id}`,
+    title: 'Issue draft page: exact outgoing body open',
+    note: 'The literal text publication sends, attachments as JSON and the marker last.',
+    sizes: ['desktop'],
+    api: base({
+      '/api/operator/issues': { issues: [LONG_ISSUE] },
+      [`/api/operator/issues/${LONG_ISSUE.id}`]: { issue: LONG_ISSUE },
     }),
     act: top(async (page) => {
-      await page.getByText('Exact outgoing issue body').click()
-      await page.getByText('1 inspectable attachment').click()
-      await page.getByRole('button', { name: 'Discard…' }).click()
+      await page.getByText('Exact outgoing body').click()
+    }),
+  },
+  {
+    id: 'issue-draft-uncertain',
+    area: 'issue-draft',
+    route: '/issue-drafts/iss-9',
+    title: 'Issue draft page: publication uncertain',
+    note: 'The last publication timed out; the operator searches for the marker and retries, or discards.',
+    api: base({
+      [`/api/operator/issues/iss-9`]: {
+        issue: issue({ id: 'iss-9', state: 'uncertain', publish_error: 'POST /repos/cosmicspork/tracon/issues: timed out after 30 s; the issue may exist' }),
+      },
+    }),
+  },
+  {
+    id: 'issue-draft-published',
+    area: 'issue-draft',
+    route: '/issue-drafts/iss-11',
+    title: 'Issue draft page: published',
+    note: 'Decided: the facts show the published issue and nothing is left to do.',
+    sizes: ['desktop'],
+    api: base({
+      [`/api/operator/issues/iss-11`]: {
+        issue: issue({ id: 'iss-11', state: 'published', published_url: 'https://github.com/cosmicspork/tracon/issues/1501', published_number: 1501, approved_ms: -600000, decided_ms: -600000 }),
+      },
     }),
   },
   {

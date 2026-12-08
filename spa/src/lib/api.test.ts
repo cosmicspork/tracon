@@ -72,6 +72,24 @@ describe('prompt', () => {
   })
 })
 
+describe('operatorIssue', () => {
+  const realFetch = globalThis.fetch
+  afterEach(() => {
+    globalThis.fetch = realFetch
+  })
+
+  test('reads a draft here, or through the peer that holds it', async () => {
+    const urls: string[] = []
+    globalThis.fetch = (async (url: string) => {
+      urls.push(url)
+      return new Response(JSON.stringify({ issue: { id: 'd 1' } }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }) as unknown as typeof fetch
+    expect((await api.operatorIssue('d 1')).id).toBe('d 1')
+    await api.operatorIssue('d 1', 'peer1')
+    expect(urls).toEqual(['/api/operator/issues/d%201', '/api/nodes/peer1/admin/operator/issues/d%201'])
+  })
+})
+
 test('an answer names the arguments and the preview it was read with', () => {
   expect(answerBody('allow_once', undefined, { argumentsHash: 'a', previewHash: 'p' })).toMatchObject({
     option_id: 'allow_once',
