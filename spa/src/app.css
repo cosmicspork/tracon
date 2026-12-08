@@ -11,10 +11,13 @@
 :root { --dock: 0px; }
 
 /* macOS rubber-bands the page past its edges, in the desktop app and in
-   browsers alike, dragging the sticky rail out of place. Only where there is
-   a fine pointer, so a phone keeps its pull-to-refresh. */
+   browsers alike, dragging the sticky rail out of place. Only on macOS
+   (`html.mac`, set by lib/platform.ts before the app mounts): WebKitGTK with
+   compositing off stops wheel scrolling on a root with this property
+   (WebKit bug 237093). Only where there is a fine pointer, so an iPad that
+   calls itself a Mac keeps its pull-to-refresh. */
 @media (hover: hover) and (pointer: fine) {
-  html, body { overscroll-behavior: none; }
+  html.mac, html.mac body { overscroll-behavior: none; }
 }
 
 /* A textarea that edits text, sized by use:autogrow (lib/autogrow.ts): three
