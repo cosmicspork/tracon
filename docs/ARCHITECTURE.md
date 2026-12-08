@@ -1307,8 +1307,9 @@ channel (which starts the plugin for it), held in memory and forgotten after an 
 unused. The guard lets a page's own loads and requests through on the token alone, since
 an opaque origin carries no cookie, and holds the page's opening navigation
 (`Sec-Fetch-Mode: navigate`) to the operator's sign-in like any route. The node serves
-the active build's `ui/` files itself, under a CSP whose `connect-src` and `script-src`
-are `'self'`, with CORS for the opaque origin, and forwards `api/...` to the plugin's instance for the token's channel
+the active build's `ui/` files itself, under a CSP whose fetch directives (`connect-src`, `script-src`, `style-src` and the
+rest) are `'self'` plus the origin the request reached the node at (WebKit matches `'self'`
+to nothing in a sandboxed document), with CORS for the opaque origin, and forwards `api/...` to the plugin's instance for the token's channel
 (`Tools::ui_for_operator`): a request that changes something must come from an opaque
 origin (`Origin: null`), as the page's do, only a few request headers pass (never a cookie, `Origin` or
 `Referer`), and the caller context rides in a `tracon-context` header, kind `operator`,
