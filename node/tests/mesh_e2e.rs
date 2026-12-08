@@ -2365,6 +2365,9 @@ async fn a_peer_outside_a_channel_cannot_drive_what_is_in_it() {
 
 /// A command whose sender stopped waiting is not run late from the outbox.
 /// One from a sender on an older build names no deadline and still runs.
+/// (A sender on this build does not send a command past its deadline at all,
+/// see `the_outbox_drops_a_command_whose_deadline_passed`; an older one
+/// queues it with no expiry, and the owner refuses it.)
 #[tokio::test]
 async fn a_command_past_its_deadline_is_refused_and_an_undated_one_still_runs() {
     use tracon::mesh::forward::DEADLINE_SKEW_MS;
@@ -2381,7 +2384,7 @@ async fn a_command_past_its_deadline_is_refused_and_an_undated_one_still_runs() 
     let stale = tracon::store::now_ms() - DEADLINE_SKEW_MS - 60_000;
     let result = a
         .client
-        .command_until(&bi, kill.clone(), t, Some(stale))
+        .command_until_unexpiring(&bi, kill.clone(), t, Some(stale))
         .await;
     assert!(refused_with(&result, "expired"), "{result:?}");
     assert_eq!(
@@ -2415,7 +2418,7 @@ async fn a_create_past_its_deadline_makes_no_session() {
     };
     let result = a
         .client
-        .command_until(&bi, create, Duration::from_secs(5), Some(stale))
+        .command_until_unexpiring(&bi, create, Duration::from_secs(5), Some(stale))
         .await;
     assert!(refused_with(&result, "expired"), "{result:?}");
     assert!(b.store.list_sessions(None).unwrap().is_empty());

@@ -2266,6 +2266,12 @@ const MIGRATIONS: &[&str] = &[
     r#"
     DROP TABLE IF EXISTS mesh_admin_statement;
     "#,
+    // 117: a queued frame that is moot past a time (a command whose sender
+    // stopped waiting) carries that time, and the outbox drops it unsent
+    // once it has passed (#1412). NULL waits until delivered, as before.
+    r#"
+    ALTER TABLE mesh_outbox ADD COLUMN expires_ms INTEGER;
+    "#,
 ];
 
 /// Migrations that SQL alone cannot express, run right after the numbered

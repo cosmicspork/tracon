@@ -156,8 +156,38 @@ impl MeshClient {
         timeout: Duration,
         not_after_ms: Option<i64>,
     ) -> Result<Value, CommandError> {
+        // Past the deadline the owner refuses it unrun, so it is not sent.
+        let expires_ms = not_after_ms.map(|deadline| deadline.saturating_add(DEADLINE_SKEW_MS));
+        self.command_expiring(node_id, command, timeout, not_after_ms, expires_ms)
+            .await
+    }
+
+    /// As [`command_until`](Self::command_until), queued with no expiry in
+    /// the outbox, as a sender on a build before the outbox dropped expired
+    /// commands would: the owner's own refusal of a late one is what stops
+    /// it.
+    #[doc(hidden)]
+    pub async fn command_until_unexpiring(
+        &self,
+        node_id: &str,
+        command: Command,
+        timeout: Duration,
+        not_after_ms: Option<i64>,
+    ) -> Result<Value, CommandError> {
+        self.command_expiring(node_id, command, timeout, not_after_ms, None)
+            .await
+    }
+
+    async fn command_expiring(
+        &self,
+        node_id: &str,
+        command: Command,
+        timeout: Duration,
+        not_after_ms: Option<i64>,
+        expires_ms: Option<i64>,
+    ) -> Result<Value, CommandError> {
         let late = Late::of(node_id, &command);
-        self.await_ack(node_id, timeout, late, |cmd_id| {
+        self.await_ack(node_id, timeout, late, expires_ms, |cmd_id| {
             serde_json::to_vec(&Payload::Command {
                 cmd_id,
                 command,
@@ -182,7 +212,7 @@ impl MeshClient {
             create: false,
             since: std::time::Instant::now(),
         };
-        self.await_ack(node_id, timeout, late, |cmd_id| {
+        self.await_ack(node_id, timeout, late, None, |cmd_id| {
             serde_json::to_vec(&serde_json::json!({
                 "kind": "command",
                 "cmd_id": cmd_id,
@@ -198,13 +228,14 @@ impl MeshClient {
         node_id: &str,
         timeout: Duration,
         late: Late,
+        expires_ms: Option<i64>,
         payload: impl FnOnce(String) -> Result<Vec<u8>, String>,
     ) -> Result<Value, CommandError> {
         let (tx, rx) = tokio::sync::oneshot::channel();
         let cmd_id = uuid::Uuid::now_v7().to_string();
         self.pending.lock().unwrap().insert(cmd_id.clone(), tx);
         let queued = payload(cmd_id.clone()).and_then(|plaintext| {
-            self.enqueue_direct_plaintext(MESH_CHANNEL, node_id, &plaintext)
+            self.enqueue_direct_plaintext(MESH_CHANNEL, node_id, &plaintext, expires_ms)
                 .map_err(|e| e.to_string())
         });
         if let Err(e) = queued {
