@@ -567,12 +567,34 @@ pub fn proposal(access: &SessionAccess, ctx: &CallContext, args: &Value) -> Resu
 
 /// The name the run notes for `repo` are kept under among the channel's
 /// operator notes: one per repository, so a later proposal replaces them.
+/// `run-<repository>`, with anything but letters, digits, `.`, `-` and `_`
+/// written as `-` and the whole cut to 64 characters, so the operator's
+/// routes (which take only such names) can edit and remove it.
 pub fn run_notes_name(repo: &std::path::Path) -> String {
-    let name = repo
-        .file_name()
+    let repo: String = repo_file_name(repo)
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                c
+            } else {
+                '-'
+            }
+        })
+        .take(64 - "run-".len())
+        .collect();
+    format!("run-{repo}")
+}
+
+/// The name run notes for `repo` were kept under before they took
+/// `run_notes_name`: a new proposal replaces a note under it.
+fn old_run_notes_name(repo: &std::path::Path) -> String {
+    format!("Running {}", repo_file_name(repo))
+}
+
+fn repo_file_name(repo: &std::path::Path) -> String {
+    repo.file_name()
         .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| repo.display().to_string());
-    format!("Running {name}")
+        .unwrap_or_else(|| repo.display().to_string())
 }
 
 /// Write an allowed proposal. Only an approval runs this.
@@ -635,6 +657,24 @@ pub fn write(access: &SessionAccess, ctx: &CallContext, args: &Value) -> Result<
             &name,
         ) {
             tracing::warn!(%error, "operator notes kept here were not signed for the channel");
+        }
+        // Notes an earlier proposal kept under the old name are replaced, not
+        // left beside the new ones.
+        let old = old_run_notes_name(&repo);
+        if access
+            .store
+            .manifest_remove(&channel, crate::store::manifest::KIND_INSTRUCTION, &old)
+            .map_err(|e| e.to_string())?
+        {
+            if let Err(error) = crate::channel_settings::publish_manifest(
+                &cfg,
+                &access.store,
+                &channel,
+                crate::store::manifest::KIND_INSTRUCTION,
+                &old,
+            ) {
+                tracing::warn!(%error, "the removal of old run notes was not signed for the channel");
+            }
         }
         out["run_notes"] = json!({
             "channel": channel,
@@ -752,4 +792,33 @@ pub async fn restart(
         crate::names::session(&row.id)
     ));
     Ok(written)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn run_notes_take_a_name_the_operators_routes_accept() {
+        assert_eq!(
+            run_notes_name(Path::new("/src/hounddogreading")),
+            "run-hounddogreading"
+        );
+        let long = format!("/src/{}", "x".repeat(200));
+        for repo in [
+            "/src/hounddogreading",
+            "/home/op/My Project (old)",
+            "/src/naïve-ünïcode",
+            "/src/a\u{200b}b",
+            "/",
+            long.as_str(),
+        ] {
+            let name = run_notes_name(Path::new(repo));
+            assert!(
+                crate::http::api::plain_item_name(&name),
+                "{repo:?} -> {name:?}"
+            );
+        }
+    }
 }

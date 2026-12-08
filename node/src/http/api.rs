@@ -10850,6 +10850,7 @@ pub async fn put_manifest_text(
         &body.name,
         &channel,
         &[crate::store::KIND_INSTRUCTION, crate::store::KIND_AGENT],
+        manifest_item_exists(&s, &channel, &body.kind, &body.name),
     )?;
     // What a harness will be told is shown, not only named: newlines and
     // tabs are written as escapes, and anything else a prompt could not show
@@ -10902,16 +10903,10 @@ pub async fn put_manifest_text(
     Ok(Json(json!({ "channel": channel, "name": body.name })))
 }
 
-/// A manifest item's kind, name and channel, as plain as a prompt needs
-/// them: checked before anything is confirmed.
-fn manifest_item_names(kind: &str, name: &str, channel: &str, kinds: &[&str]) -> ApiResult<()> {
-    if !kinds.contains(&kind) {
-        return Err(ApiError(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            format!("`{kind}` is not one of {}", kinds.join(", ")),
-        ));
-    }
-    let plain = !name.is_empty()
+/// A name a new manifest item may take: 1 to 64 letters, digits, `.`, `-`
+/// and `_`, starting with a letter or digit.
+pub(crate) fn plain_item_name(name: &str) -> bool {
+    !name.is_empty()
         && name.chars().count() <= 64
         && name
             .chars()
@@ -10919,8 +10914,39 @@ fn manifest_item_names(kind: &str, name: &str, channel: &str, kinds: &[&str]) ->
             .is_some_and(|c| c.is_ascii_alphanumeric())
         && name
             .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'));
-    if !plain {
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+}
+
+/// Whether the channel holds this item already: an item written under older
+/// naming rules may still be replaced or removed by its name.
+fn manifest_item_exists(s: &AppState, channel: &str, kind: &str, name: &str) -> bool {
+    s.store()
+        .manifest_item(channel, kind, name)
+        .is_ok_and(|item| item.is_some())
+}
+
+/// A manifest item's kind, name and channel, as plain as a prompt needs
+/// them: checked before anything is confirmed. A new name takes the strict
+/// rule; the name of an item the channel `existing`ly holds passes if a
+/// prompt can show every character of it, so items written under older
+/// rules (run notes once were `Running <repo>`) can still be changed.
+fn manifest_item_names(
+    kind: &str,
+    name: &str,
+    channel: &str,
+    kinds: &[&str],
+    existing: bool,
+) -> ApiResult<()> {
+    if !kinds.contains(&kind) {
+        return Err(ApiError(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!("`{kind}` is not one of {}", kinds.join(", ")),
+        ));
+    }
+    let plain = plain_item_name(name);
+    let shown =
+        existing && !name.trim().is_empty() && super::config_api::hidden_char(name, &[]).is_none();
+    if !plain && !shown {
         return Err(ApiError(
             StatusCode::UNPROCESSABLE_ENTITY,
             "a name is 1 to 64 letters, digits, `.`, `-` and `_`, starting with a letter or digit"
@@ -10957,6 +10983,7 @@ pub async fn delete_manifest_item(
             crate::store::KIND_INSTRUCTION,
             crate::store::KIND_AGENT,
         ],
+        manifest_item_exists(&s, &channel, &kind, &name),
     )?;
     req.confirm(
         &s,
