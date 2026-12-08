@@ -367,6 +367,8 @@ describe('checksState', () => {
   })
   test('says whether every check passed', () => {
     expect(checksState([])).toBeNull()
+    expect(checksState([{ ok: false, outcome: 'none' }])).toBeNull()
+    expect(checksState([{ ok: false, outcome: 'none' }, { ok: false, outcome: 'failed' }])).toBe('failed')
     expect(checksState([{ ok: true }, { ok: true, outcome: 'passed' }])).toBe('passed')
     expect(checksState([{ ok: true }, { ok: false, outcome: 'failed' }])).toBe('failed')
     expect(checksState([{ ok: false, outcome: 'could_not_run' }])).toBe('failed')
