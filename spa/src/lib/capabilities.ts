@@ -47,10 +47,20 @@ export function cpuWords(millis: number): string {
 export function roomWords(room: Record<string, unknown> | null | undefined): string {
   if (!room) return ''
   if (typeof room.unschedulable === 'string') return `its pod ${room.unschedulable}`
-  if (typeof room.unread === 'string') return `the cluster's room was not read: ${room.unread}`
+  if (typeof room.unread === 'string') return `its room was not read: ${room.unread}`
   const n = (k: string) => (typeof room[k] === 'number' ? (room[k] as number) : null)
   const [freeCpu, freeMemory, needsCpu, needsMemory] = [n('free_cpu'), n('free_memory'), n('needs_cpu'), n('needs_memory')]
   if (freeCpu === null || freeMemory === null || needsCpu === null || needsMemory === null) return ''
+  if (room.place === 'machine') {
+    // This node's own machine (Apple, Podman): its available memory, less
+    // what recent starts may still grow into, against a session's limit
+    // with one check's and what is kept for the host.
+    const reserve = n('reserve_memory') ?? 0
+    const needs = needsMemory > 0 ? memoryWords(needsMemory) : 'no memory limit'
+    return room.fits === true
+      ? `this node's machine has ${memoryWords(freeMemory)} free; a session and its checks need ${needs} and ${memoryWords(reserve)} kept for the host`
+      : `this node's machine is short of memory: a session and its checks need ${needs} and ${memoryWords(reserve)} kept for the host; ${memoryWords(freeMemory)} is free`
+  }
   if (room.awaits_node === true) {
     return `the sandbox pool has no node now, and the cluster's autoscaler adds one when a pod asks; a session and its checks need ${memoryWords(needsMemory)} and ${cpuWords(needsCpu)} CPU`
   }

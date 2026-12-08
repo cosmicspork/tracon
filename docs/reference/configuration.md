@@ -154,6 +154,13 @@ kind = "podman"                     # Linux; or "kubernetes", for a pod-hosted n
 # cpu = 4                           # each sandbox VM's whole CPUs and memory; unset or empty
 # memory = ""                       # for container's defaults. No disk: a VM's is its image's
 # build_timeout_secs = 1800         # how long one container build of a repository image may take
+# reserve_memory = "2G"             # memory kept free for the Mac itself. A session, check or
+                                    # preparation starts only while the Mac's available memory, less
+                                    # this and less the memory limit of every sandbox started in the
+                                    # last 5 minutes (they hold little yet), holds its own limit (a
+                                    # session counts with one check's). Read fresh each start; "0"
+                                    # keeps none. A session that does not fit is refused or overflows
+                                    # to DigitalOcean; a check waits in line for room
 # [runtime.podman]                  # every harness, check and preparation runs under tracon-sandbox
                                     # from the harness bundle, over the sandbox protocol, with
                                     # --network none: its only route the protocol's socket, and the
@@ -177,6 +184,10 @@ kind = "podman"                     # Linux; or "kubernetes", for a pod-hosted n
 # cpu = 2                           # unset for Podman's own. No disk: not every storage driver
                                     # holds one, so it is refused
 # max_sessions = 4                  # (under [runtime.podman]) sessions at once; one more is full
+# reserve_memory = "512M"           # (under [runtime.podman]) memory kept free for the machine that
+                                    # runs the containers (MemAvailable in its /proc/meminfo; a
+                                    # Podman machine's on macOS), counted as [runtime.apple]'s is.
+                                    # With no memory limit set, only this is held
 # [sandbox]
 # bundle = "/path/to/<version>/amd64" # the harness bundle (scripts/harness-bundle.sh --sandbox)
                                     # holding bin/tracon-sandbox, mounted read-only at /opt/tracon;

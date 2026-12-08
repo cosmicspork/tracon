@@ -321,8 +321,39 @@ pub fn protocol_runner(cfg: &Config, spec: RunSpec) -> Arc<dyn Runner> {
         .with_bundled_harness(true)
         .with_sandbox_services(true)
         .with_files(crate::runner::sandbox_files::FilesStore::for_node())
-        .with_tunnels(crate::runner::tunnels::gateway_tunnels(cfg));
+        .with_tunnels(crate::runner::tunnels::gateway_tunnels(cfg))
+        .with_host_room(host_room(cfg));
     Arc::new(runner)
+}
+
+/// The machine that runs the containers, as its sandboxes share it
+/// (`provider::room`).
+fn host_room(cfg: &Config) -> crate::provider::room::HostRoom {
+    crate::provider::room::HostRoom::new(
+        crate::provider::ProviderKind::Podman,
+        cfg,
+        Arc::new(PodmanMemory),
+    )
+}
+
+/// `MemAvailable` of the machine that runs the containers: this host's
+/// `/proc/meminfo` on Linux, the Podman machine's elsewhere.
+pub struct PodmanMemory;
+
+#[async_trait::async_trait]
+impl crate::provider::room::MemoryReader for PodmanMemory {
+    async fn available(&self) -> Result<u64, String> {
+        let meminfo = if cfg!(target_os = "linux") {
+            tokio::fs::read_to_string("/proc/meminfo")
+                .await
+                .map_err(|e| format!("/proc/meminfo: {e}"))?
+        } else {
+            podman(&["machine", "ssh", "cat /proc/meminfo"])
+                .await
+                .map_err(|e| format!("the Podman machine's /proc/meminfo: {e}"))?
+        };
+        crate::provider::room::mem_available(&meminfo)
+    }
 }
 
 /// The image the node's own short-lived containers (volume transfers and
@@ -356,6 +387,14 @@ impl Backend for PodmanBackend {
 
     fn kind(&self) -> &'static str {
         "podman"
+    }
+
+    async fn room(&self) -> Option<Result<crate::provider::room::Fit, String>> {
+        Some(host_room(&self.cfg).fit(true).await)
+    }
+
+    fn holds_every_start_to_room(&self) -> bool {
+        true
     }
 
     async fn setup(&self, cfg: &Config, rebuild: bool) -> Result<(), BoundaryError> {

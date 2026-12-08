@@ -34,6 +34,7 @@ use tracon::provider::digitalocean::runtime::{self, DoRuntime};
 use tracon::provider::digitalocean::templates::{Source, TemplateState};
 use tracon::provider::digitalocean::{ClientSource, HubRelay, Owner, Settings};
 use tracon::provider::requirements::{DoMode, RepoPlacement};
+use tracon::provider::room::Fit;
 use tracon::runner::local::LocalBackend;
 use tracon::runner::{Mount, Runner};
 use tracon::session::{Manager, OperatorAnswer};
@@ -58,12 +59,22 @@ const BROKER: &str = r#"
 
 /// The node's own runtime as placement sees Podman: no sandbox runs, the
 /// fake adapter never spawns.
-struct PodmanLike(LocalBackend);
+struct PodmanLike(LocalBackend, Option<Fit>);
+
+/// The room the next node's machine reports, as Apple's and Podman's do
+/// (`provider::room`): taken by the next `node_with`.
+static MACHINE_ROOM: std::sync::Mutex<Option<Fit>> = std::sync::Mutex::new(None);
 
 #[async_trait]
 impl Backend for PodmanLike {
     fn kind(&self) -> &'static str {
         "podman"
+    }
+    async fn room(&self) -> Option<Result<Fit, String>> {
+        self.1.map(Ok)
+    }
+    fn holds_every_start_to_room(&self) -> bool {
+        self.1.is_some()
     }
     async fn setup(&self, cfg: &Config, rebuild: bool) -> Result<(), BoundaryError> {
         self.0.setup(cfg, rebuild).await
@@ -284,7 +295,10 @@ async fn node_with(fake: &FakeDo, client_repo: &str, adjust: impl FnOnce(&mut Co
         "n1".into(),
         tools.clone(),
         Default::default(),
-        Arc::new(PodmanLike(LocalBackend)),
+        Arc::new(PodmanLike(
+            LocalBackend,
+            MACHINE_ROOM.lock().unwrap().take(),
+        )),
     );
     let _ = tools.session.set(tracon::mcp::SessionAccess {
         store: store.clone(),
@@ -585,6 +599,7 @@ async fn placement_asks_overflows_and_keeps_client_work_home() {
     held_to_what_the_repository_needs(&fake, &client_path.to_string_lossy()).await;
     burst_at_the_local_limit(&fake, &client_path.to_string_lossy()).await;
     full_without_digitalocean(&fake, &client_path.to_string_lossy()).await;
+    short_of_memory(&fake, &client_path.to_string_lossy()).await;
 }
 
 /// A start that names its runtime (`execute_on`, #1280) runs there or is
@@ -835,6 +850,46 @@ async fn full_without_digitalocean(fake: &FakeDo, client_repo: &str) {
     assert_eq!(placed["decision"], "refuse", "{placed}");
     let row = node.settled(&second).await;
     assert_ne!(row.state, "running", "{row:?}");
+}
+
+/// A machine short of memory for a session and its check refuses the start
+/// with no `max_sessions` and no DigitalOcean, saying the figures; with
+/// DigitalOcean on overflow, the session goes there instead.
+async fn short_of_memory(fake: &FakeDo, client_repo: &str) {
+    const GI: u64 = 1 << 30;
+    let short = Fit {
+        what: "a session and its checks",
+        memory_key: "runtime.podman.memory",
+        reserve_key: "runtime.podman.reserve_memory",
+        ..tracon::provider::room::machine_fit(3 * GI, GI / 2, 0, 4 * GI)
+    };
+    *MACHINE_ROOM.lock().unwrap() = Some(short);
+    let node = node_with(fake, client_repo, |cfg| {
+        cfg.placement.digitalocean = DoMode::Off;
+        cfg.placement.local_limit = None;
+    })
+    .await;
+    node.store.put_node(&node_row(true)).unwrap();
+    let refused = node.start(&repo("placement-short-1")).await;
+    let placed = node.event(&refused, "placement", 0).await;
+    assert_eq!(placed["decision"], "refuse", "{placed}");
+    let said = placed.to_string();
+    assert!(said.contains("short of memory"), "{placed}");
+    assert!(said.contains("runtime.podman.reserve_memory"), "{placed}");
+    let row = node.settled(&refused).await;
+    assert_ne!(row.state, "running", "{row:?}");
+
+    *MACHINE_ROOM.lock().unwrap() = Some(short);
+    let node = node_with(fake, client_repo, |cfg| {
+        cfg.placement.local_limit = None;
+    })
+    .await;
+    node.store.put_node(&node_row(true)).unwrap();
+    let moved = node.start(&repo("placement-short-2")).await;
+    let placed = node.event(&moved, "placement", 0).await;
+    assert_eq!(placed["decision"], "place", "{placed}");
+    assert_eq!(placed["provider"], "digitalocean", "{placed}");
+    node.event(&moved, "session_started", 0).await;
 }
 
 /// `local_limit` counts sessions placed here and still starting: a burst of

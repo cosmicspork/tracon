@@ -1822,6 +1822,12 @@ pub struct PodmanRuntime {
     /// of its own (`[placement] local_limit`, read for one release).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_sessions: Option<u32>,
+    /// Memory kept free for the machine itself (`"512M"`): a sandbox starts
+    /// only while what is available, less this and less what sandboxes
+    /// started in the last few minutes may still grow into, holds it
+    /// (`provider::room`). Empty: 512M. `"0"` keeps none.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub reserve_memory: String,
 }
 
 #[cfg(test)]
@@ -2115,6 +2121,12 @@ pub struct AppleRuntime {
     pub disk: String,
     /// How long one `container build` of a repository's image may take.
     pub build_timeout_secs: u64,
+    /// Memory kept free for the Mac itself (`"2G"`): a sandbox starts only
+    /// while what is available, less this and less what sandboxes started
+    /// in the last few minutes may still grow into, holds it
+    /// (`provider::room`). Empty: 2G. `"0"` keeps none.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub reserve_memory: String,
 }
 
 impl Default for AppleRuntime {
@@ -2126,6 +2138,7 @@ impl Default for AppleRuntime {
             memory: String::new(),
             disk: String::new(),
             build_timeout_secs: 30 * 60,
+            reserve_memory: String::new(),
         }
     }
 }

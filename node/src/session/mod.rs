@@ -3670,7 +3670,14 @@ impl Manager {
         let local_limit = self.cfg.live().local_max_sessions();
         if unschedulable.is_none()
             && chosen.is_none()
-            && !placing::in_play(runtime.is_some() || local_limit.is_some(), &resolved)
+            && !placing::in_play(
+                placing::counts_locally(
+                    runtime.is_some(),
+                    local_limit,
+                    self.backend.holds_every_start_to_room(),
+                ),
+                &resolved,
+            )
         {
             self.slots.local(id);
             runs_on(local_kind);

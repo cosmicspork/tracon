@@ -308,8 +308,21 @@ pub trait Backend: Send + Sync {
     /// for placement (`provider::kubernetes::room`): `None` where it has no
     /// such measure and counts sessions alone, `Err` with why where it could
     /// not be read.
-    async fn room(&self) -> Option<Result<crate::provider::kubernetes::room::Fit, String>> {
+    ///
+    /// Every runtime whose sandboxes share a machine answers it: a cluster's
+    /// node, or this node's own machine on Apple and Podman
+    /// (`provider::room`). DigitalOcean is the exception by design: it makes
+    /// a droplet sized to each sandbox, so there is no shared machine to run
+    /// short of, and its own limits (`max_sessions`, `[spend]`) hold it.
+    async fn room(&self) -> Option<Result<crate::provider::room::Fit, String>> {
         None
+    }
+    /// Whether every session start here is held to `room`, whatever else
+    /// placement has to decide: this node's own machine, which runs short
+    /// however few limits are set. A cluster's room is read only when
+    /// placement is in play, as before.
+    fn holds_every_start_to_room(&self) -> bool {
+        false
     }
     /// How much longer than a harness's usual start a session's sandbox may
     /// take here before it is given up: the time a cluster's autoscaler may

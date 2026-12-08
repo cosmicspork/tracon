@@ -366,6 +366,10 @@ pub struct ProtocolRunner {
     /// Why a catalogue service cannot run in one of this runner's
     /// sandboxes, said before anything reaches it.
     service_refusal: Option<ServiceRefusal>,
+    /// This node's machine, where its sandboxes share it (Apple, Podman): a
+    /// check or a preparation that does not fit is refused before it is
+    /// made, and every sandbox made is counted while it settles.
+    host_room: Option<crate::provider::room::HostRoom>,
 }
 
 impl ProtocolRunner {
@@ -387,7 +391,14 @@ impl ProtocolRunner {
             token_window: None,
             env: Vec::new(),
             service_refusal: None,
+            host_room: None,
         }
+    }
+
+    /// Hold the sandboxes this runner makes to `room` (`provider::room`).
+    pub fn with_host_room(mut self, room: crate::provider::room::HostRoom) -> Self {
+        self.host_room = Some(room);
+        self
     }
 
     /// Give every process and service this runner starts `env`, under what
@@ -665,6 +676,15 @@ impl ProtocolRunner {
         provided: &[Mount],
         image: &str,
     ) -> Result<(Handle, SandboxConn, Teardown), RunnerError> {
+        // Before anything of it exists: a check this machine has no room for
+        // waits in line rather than starting.
+        if let Some(room) = &self.host_room {
+            match shape {
+                Shape::Session => room.started(name),
+                Shape::Command => room.admit(name).await?,
+                Shape::Probe => {}
+            }
+        }
         let run = format!("{name}:{}", uuid::Uuid::now_v7().simple());
         let token = match self.token_window {
             Some(window) => server.tokens().issue_within(run.clone(), window),
@@ -694,6 +714,7 @@ impl ProtocolRunner {
             Ok(handle) => handle,
             Err(error) => {
                 server.tokens().revoke(&run);
+                crate::provider::room::ledger().release(name);
                 return Err(failed(error, || format!("start sandbox {name}")));
             }
         };
@@ -936,6 +957,7 @@ async fn teardown(
     files: Option<super::sandbox_files::Attached>,
 ) -> Result<(), super::sandbox_files::FilesError> {
     super::services::unregister(&name, &run);
+    crate::provider::room::ledger().release(&name);
     // While the sandbox is still there to read from, and may still come
     // back to be read from: its resume secret goes after.
     let taken_back = match files {
