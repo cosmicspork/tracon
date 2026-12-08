@@ -1696,3 +1696,109 @@ async fn a_peers_issue_draft_is_read_and_discarded_from_another_node() {
     assert_eq!(row.state, "discarded");
     assert_eq!(row.discard_reason.as_deref(), Some("not ours"));
 }
+
+/// The Settings card signs and installs in one request, then pushes the
+/// installed bundle to every node that runs another, with no targets to tick.
+#[tokio::test]
+async fn a_policy_is_signed_and_installed_in_one_request_then_pushed_to_the_nodes_behind() {
+    use tracon::policy::bundle;
+    let _lock = state::config_lock().await;
+    state::isolate_dirs();
+    let (a, b) = pair(&[]).await;
+    let bi = b.id.node_id();
+    let r = local(
+        &a,
+        "POST",
+        "/api/auth/token",
+        Some(&json!({ "token_hash": auth::hash(TOKEN) })),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let bearer = format!("Bearer {TOKEN}");
+    let shipped = bundle::initialize_shipped().unwrap();
+    // B last said it runs some other bundle.
+    a.store
+        .set_node_policy_metadata(&bi, Some(&shipped.pubkey_hex), Some(&"0f".repeat(32)), true)
+        .unwrap();
+
+    let next = shipped.toml.replacen(
+        &format!("version = {}", shipped.policy.version),
+        &format!("version = {}", shipped.policy.version + 1),
+        1,
+    );
+    // A baseline that is not the installed bundle is refused.
+    let r = admin(
+        &a,
+        &bearer,
+        "POST",
+        "/api/admin/policy/apply",
+        Some(&json!({ "toml": next, "expected_sha256": "00".repeat(32) })),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::CONFLICT, "{}", r.body);
+    let r = admin(
+        &a,
+        &bearer,
+        "POST",
+        "/api/admin/policy/apply",
+        Some(&json!({ "toml": next, "expected_sha256": shipped.sha256 })),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(
+        r.body["installed"]["policy"]["version"],
+        shipped.policy.version + 1
+    );
+    assert_eq!(r.body["rollout"], Value::Null);
+    let installed = r.body["installed"]["bundle_sha256"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(installed, bundle::sha256(&next));
+
+    let r = admin(&a, &bearer, "GET", "/api/admin/policy", None).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let nodes = r.body["nodes"].as_array().unwrap().clone();
+    assert_eq!(nodes[0]["is_self"], true, "{}", r.body);
+    assert_eq!(nodes[0]["standing"], "installed");
+    assert_eq!(nodes[0]["version"], shipped.policy.version + 1);
+    let peer = nodes.iter().find(|n| n["node_id"] == bi.as_str()).unwrap();
+    assert_eq!(peer["standing"], "behind", "{peer}");
+    assert_eq!(peer["version"], Value::Null, "{peer}");
+
+    // A push for a bundle that is no longer the installed one is refused.
+    let r = admin(
+        &a,
+        &bearer,
+        "POST",
+        "/api/admin/policy/push",
+        Some(&json!({ "expected_sha256": shipped.sha256 })),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::CONFLICT, "{}", r.body);
+    let r = admin(
+        &a,
+        &bearer,
+        "POST",
+        "/api/admin/policy/push",
+        Some(&json!({ "expected_sha256": installed })),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let targets: Vec<&str> = r.body["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["node_id"].as_str().unwrap())
+        .collect();
+    assert!(targets.contains(&bi.as_str()), "{}", r.body);
+    let r = admin(&a, &bearer, "GET", "/api/admin/policy", None).await;
+    let peer = r.body["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["node_id"] == bi.as_str())
+        .unwrap()
+        .clone();
+    assert_eq!(peer["standing"], "sending", "{peer}");
+}

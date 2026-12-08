@@ -48,13 +48,26 @@ pub struct InitializeRequest {
 #[serde(deny_unknown_fields)]
 pub struct ApplyRequest {
     pub toml: String,
-    pub signature: String,
-    pub bundle_sha256: String,
+    /// A signature made earlier by `preview`, with the hash it signed. Left
+    /// out, as the Settings card does, the node signs `toml` itself and
+    /// installs it in the same request: one confirmation, not two.
+    #[serde(default)]
+    pub signature: Option<String>,
+    #[serde(default)]
+    pub bundle_sha256: Option<String>,
     /// The exact installed bundle the operator reviewed. A concurrent manual
     /// edit changes this value and fails closed rather than being overwritten.
     pub expected_sha256: Option<String>,
     #[serde(default)]
     pub targets: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PushRequest {
+    /// The installed bundle the operator saw. A bundle installed since then
+    /// (by a rollout from another node, say) fails closed.
+    pub expected_sha256: String,
 }
 /// The verified bundle presently installed on disk, the policy the process is
 /// actually running, and every durable rollout. These are separate because an
@@ -97,6 +110,7 @@ pub async fn status(
         "rollouts": rollouts,
         "signing_key_present": bundle::holds_key(),
         "key_holders": holders(&state)?,
+        "nodes": mesh_nodes(&state)?,
         // What this build ships, so a newer one than the installed bundle can
         // be previewed and applied through the same signed path.
         "shipped": {
@@ -150,8 +164,9 @@ pub async fn preview(
     Ok(Json(bundle_json(signed)))
 }
 
-/// Install exactly a previously previewed signed bundle and optionally create a
-/// durable rollout for selected peers. Done on a node that holds the operator
+/// Sign `toml` and install it here, in one request, and optionally create a
+/// durable rollout for selected peers. A signature made earlier by `preview`
+/// is installed as it is instead. Done on a node that holds the operator
 /// key, by an administrator: at the node, or from afar with a passkey
 /// confirming this exact request.
 pub async fn apply(
@@ -161,12 +176,27 @@ pub async fn apply(
 ) -> ApiResult<Json<Value>> {
     holds_key()?;
     check_policy_size(&request.toml)?;
-    if bundle::sha256(&request.toml) != request.bundle_sha256 {
-        return Err(ApiError::new(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "bundle hash does not match the previewed policy",
-        ));
-    }
+    let (signature, bundle_sha256) = match (request.signature, request.bundle_sha256) {
+        (Some(signature), Some(sha256)) => {
+            if bundle::sha256(&request.toml) != sha256 {
+                return Err(ApiError::new(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "bundle hash does not match the previewed policy",
+                ));
+            }
+            (signature, sha256)
+        }
+        (None, None) => {
+            let signed = bundle::preview(&request.toml).map_err(bundle_error)?;
+            (signed.sig_hex, signed.sha256)
+        }
+        _ => {
+            return Err(ApiError::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "a previewed signature needs its bundle_sha256, and the other way round",
+            ))
+        }
+    };
     // Serialize the comparison, disk installation and effective-policy update
     // with other local applies and incoming signed mesh bundles.
     let mut loaded_policy = state.tools.policy.write();
@@ -186,13 +216,13 @@ pub async fn apply(
     }
     let pubkey = bundle::public_identity().map_err(bundle_error)?;
     let applied =
-        bundle::install(&request.toml, &request.signature, &pubkey, false).map_err(bundle_error)?;
+        bundle::install(&request.toml, &signature, &pubkey, false).map_err(bundle_error)?;
     let policy_version = applied.version;
     *loaded_policy = applied;
     state.store().set_node_policy_metadata(
         &state.node_id,
         Some(&pubkey),
-        Some(&request.bundle_sha256),
+        Some(&bundle_sha256),
         true,
     )?;
 
@@ -202,10 +232,10 @@ pub async fn apply(
         let now = now_ms();
         let rollout = PolicyRolloutRow {
             id: uuid::Uuid::now_v7().to_string(),
-            bundle_sha256: request.bundle_sha256.clone(),
+            bundle_sha256: bundle_sha256.clone(),
             policy_version: i64::from(policy_version),
             toml: request.toml,
-            sig_hex: request.signature,
+            sig_hex: signature,
             pubkey_hex: pubkey,
             source_node: state.node_id.clone(),
             created_ms: now,
@@ -222,7 +252,7 @@ pub async fn apply(
         ))?;
     }
     state.store().record_policy_installation(
-        &request.bundle_sha256,
+        &bundle_sha256,
         Some(&state.node_id),
         rollout.as_ref().map(|r| r.id.as_str()),
     )?;
@@ -234,6 +264,151 @@ pub async fn apply(
         "installed": bundle_json(bundle::current().map_err(bundle_error)?),
         "rollout": rollout.map(|row| rollout_json(state.store(), row)).transpose()?,
     })))
+}
+
+/// Send the bundle installed here to every node of the mesh that runs
+/// another. It signs nothing: the bundle is already signed with the operator
+/// key, and each receiver verifies that signature before it installs, so the
+/// push asks for no passkey of its own. A node that does not hold the key
+/// pushes as well as one that does.
+pub async fn push(
+    State(state): State<AppState>,
+    _admin: Administrator,
+    Json(request): Json<PushRequest>,
+) -> ApiResult<Json<Value>> {
+    let mesh = state.mesh.as_ref().ok_or_else(|| {
+        ApiError::new(StatusCode::CONFLICT, "this node is not connected to a mesh")
+    })?;
+    let _loaded = state.tools.policy.read();
+    let installed = installed_bundle()?.ok_or_else(|| {
+        ApiError::new(
+            StatusCode::CONFLICT,
+            "no signed policy is installed here to push",
+        )
+    })?;
+    if installed.sha256 != request.expected_sha256 {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "the installed policy changed since you looked; refresh before pushing",
+        ));
+    }
+    let targets: Vec<String> = mesh_members(&state)?
+        .into_iter()
+        .filter(|node| node.is_self == 0)
+        .filter(|node| node.policy_sha256.as_deref() != Some(installed.sha256.as_str()))
+        .map(|node| node.id)
+        .collect();
+    if targets.is_empty() {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "every node already runs the policy installed here",
+        ));
+    }
+    let now = now_ms();
+    let rollout = PolicyRolloutRow {
+        id: uuid::Uuid::now_v7().to_string(),
+        bundle_sha256: installed.sha256.clone(),
+        policy_version: i64::from(installed.policy.version),
+        toml: installed.toml.clone(),
+        sig_hex: installed.sig_hex.clone(),
+        pubkey_hex: installed.pubkey_hex.clone(),
+        source_node: state.node_id.clone(),
+        created_ms: now,
+        updated_ms: now,
+    };
+    state.store().create_policy_rollout(&rollout, &targets)?;
+    mesh.dispatch_policy_rollout(&rollout.id)
+        .map_err(|error| ApiError::new(StatusCode::CONFLICT, error.to_string()))?;
+    Ok(Json(rollout_json(state.store(), rollout)?))
+}
+
+/// The nodes of the mesh: every node this one knows, narrowed to the
+/// operator-signed node list where there is one.
+fn mesh_members(state: &AppState) -> ApiResult<Vec<crate::store::NodeRow>> {
+    let listed = crate::node_list::listed(state.store());
+    Ok(state
+        .store()
+        .list_nodes()?
+        .into_iter()
+        .filter(|node| {
+            node.is_self != 0
+                || listed
+                    .as_ref()
+                    .is_none_or(|listed| listed.contains(&node.id))
+        })
+        .collect())
+}
+
+/// Each node of the mesh and the bundle it runs, by its last hello: the
+/// version where this node knows that bundle (it is installed here, was
+/// rolled out from here, or is the shipped one), and where it stands
+/// against the bundle installed here. `sending` is a node a rollout of this
+/// bundle is still on its way to.
+fn mesh_nodes(state: &AppState) -> ApiResult<Vec<Value>> {
+    let installed = bundle::current().ok();
+    let mut known: std::collections::HashMap<String, u32> = std::collections::HashMap::new();
+    let shipped = crate::policy::WORKING_AGREEMENTS;
+    known.insert(
+        bundle::sha256(shipped),
+        crate::policy::Policy::shipped_version(),
+    );
+    let rollouts = state.store().policy_rollouts()?;
+    for rollout in &rollouts {
+        if let Ok(version) = u32::try_from(rollout.policy_version) {
+            known.insert(rollout.bundle_sha256.clone(), version);
+        }
+    }
+    if let Some(bundle) = &installed {
+        known.insert(bundle.sha256.clone(), bundle.policy.version);
+    }
+    let here = installed.as_ref().map(|bundle| bundle.sha256.clone());
+    let mut sending = std::collections::HashSet::new();
+    if let Some(here) = &here {
+        for rollout in rollouts.iter().filter(|r| &r.bundle_sha256 == here) {
+            for target in state.store().policy_rollout_targets(&rollout.id)? {
+                if matches!(target.status.as_str(), "pending" | "sent" | "offline") {
+                    sending.insert(target.node_id);
+                }
+            }
+        }
+    }
+    let mut nodes: Vec<Value> = mesh_members(state)?
+        .into_iter()
+        .map(|node| {
+            let is_self = node.is_self != 0;
+            let sha256 = if is_self {
+                here.clone()
+            } else {
+                node.policy_sha256.clone()
+            };
+            let same = sha256.is_some() && sha256 == here;
+            let standing = match () {
+                _ if is_self => "installed",
+                _ if same => "applied",
+                _ if sending.contains(&node.id) => "sending",
+                _ if sha256.is_none() => "unknown",
+                _ => "behind",
+            };
+            json!({
+                "node_id": node.id,
+                "name": node.name,
+                "is_self": is_self,
+                "reachable": is_self || node.reachable != 0,
+                "app_version": if is_self { Some(env!("CARGO_PKG_VERSION").to_string()) } else { node.app_version.clone() },
+                "bundle_sha256": sha256,
+                "version": sha256.as_ref().and_then(|sha| known.get(sha)),
+                "standing": standing,
+            })
+        })
+        .collect();
+    // This node first, then by name.
+    nodes.sort_by_key(|node| {
+        (
+            !node["is_self"].as_bool().unwrap_or(false),
+            node["name"].as_str().unwrap_or("").to_string(),
+        )
+    });
+    Ok(nodes)
 }
 
 /// Requeue the retained bundle to targets that have not sent an authenticated

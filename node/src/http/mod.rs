@@ -180,6 +180,7 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/admin/policy/preview", post(policy_admin::preview))
         .route("/api/admin/policy/apply", post(policy_admin::apply))
+        .route("/api/admin/policy/push", post(policy_admin::push))
         .route("/api/admin/operator-key", get(policy_admin::operator_key))
         .route(
             "/api/admin/operator-key/share",
