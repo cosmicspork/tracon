@@ -98,6 +98,7 @@ test('each address opens its screen, the first match winning', () => {
   expect(screenFor('/sessions/s-1')).toEqual({ name: 'session', id: 's-1' })
   expect(screenFor('/reviews/r-1/files')).toEqual({ name: 'review', id: 'r-1' })
   expect(screenFor('/tasks/wi-2')).toEqual({ name: 'task', id: 'wi-2' })
+  expect(screenFor('/issue-drafts/x')).toEqual({ name: 'issue-draft', id: 'x' })
   expect(screenFor('/nodes/enroll')).toEqual({ name: 'enroll' })
   expect(screenFor('/docs/personal/guide-x')).toEqual({ name: 'doc', channel: 'personal', slug: 'guide-x', edit: false })
   expect(screenFor('/docs/personal/guide-x/edit')).toMatchObject({ name: 'doc', edit: true })

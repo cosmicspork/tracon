@@ -1,6 +1,7 @@
 <script lang="ts">
   import Review from './routes/Review.svelte'
   import Approval from './routes/Approval.svelte'
+  import IssueDraft from './routes/IssueDraft.svelte'
   import Doc from './routes/Doc.svelte'
   import DocPreview from './routes/DocPreview.svelte'
   import Docs from './routes/Docs.svelte'
@@ -251,6 +252,8 @@
       <Review id={screen.id} />
     {:else if screen.name === 'approval'}
       <Approval id={screen.id} />
+    {:else if screen.name === 'issue-draft'}
+      <IssueDraft id={screen.id} />
     {:else if screen.name === 'promotion'}
       <Promotion id={screen.id} />
     {:else if screen.name === 'session'}

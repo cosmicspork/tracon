@@ -1163,6 +1163,9 @@ export const api = {
   cancelOperatorQuestion: (id: string, node = '') =>
     call<{ cancelled: boolean }>('POST', nodePath(node, `/api/operator/questions/${encodeURIComponent(id)}/cancel`)),
   operatorIssues: (node = '') => call<{ issues: OperatorIssue[] }>('GET', nodePath(node, '/api/operator/issues')),
+  /** One issue draft, read from the node that holds it. */
+  operatorIssue: (id: string, node = '') =>
+    call<{ issue: OperatorIssue }>('GET', nodePath(node, `/api/operator/issues/${encodeURIComponent(id)}`)).then((r) => r.issue),
   publishOperatorIssue: (id: string, node = '') =>
     call<{ published: boolean; url: string }>('POST', nodePath(node, `/api/operator/issues/${encodeURIComponent(id)}/publish`)),
   discardOperatorIssue: (id: string, reason?: string, node = '') =>
