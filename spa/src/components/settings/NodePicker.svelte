@@ -34,9 +34,9 @@
     </label>
     {#if target}
       <span class="from">
-        editing {nodeDisplayName(store.nodes, target.id)} from {nodeDisplayName(store.nodes, self)}{target.reachable
-          ? ''
-          : ' · unreachable: nothing here reaches it until it returns'}
+        editing {nodeDisplayName(store.nodes, target.id)} from {nodeDisplayName(store.nodes, self)}{#if !target.reachable}{' · '}<span
+            title="Nothing here reaches it until it returns.">unreachable</span
+          >{/if}
       </span>
     {/if}
   </div>
