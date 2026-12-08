@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { newerShipped, retryable, targetLabel, type PolicyRollout, type PolicyRolloutTarget, type PolicyStatus } from './policy-admin'
+import { foldRollouts, newerShipped, retryable, targetLabel, type PolicyRollout, type PolicyRolloutTarget, type PolicyStatus } from './policy-admin'
 
 function status(installed: number | null, shipped: number | undefined): PolicyStatus {
   return {
@@ -76,5 +76,25 @@ describe('retryable', () => {
       target('rejected', 'rejected'),
       target('superseded', 'superseded'),
     ))).toBe(false)
+  })
+})
+
+describe('foldRollouts', () => {
+  const settled = (id: string) => ({ ...rollout(target('applied', 'applied')), id })
+  const stuck = (id: string) => ({ ...rollout(target('offline')), id })
+  const ids = (list: PolicyRollout[]) => list.map((r) => r.id)
+  test('keeps the newest and folds settled older rollouts', () => {
+    const { shown, older } = foldRollouts([settled('a'), settled('b'), settled('c')])
+    expect(ids(shown)).toEqual(['a'])
+    expect(ids(older)).toEqual(['b', 'c'])
+  })
+  test('keeps an older rollout in view while a target is unconfirmed', () => {
+    const { shown, older } = foldRollouts([settled('a'), settled('b'), stuck('c'), settled('d')])
+    expect(ids(shown)).toEqual(['a', 'c'])
+    expect(ids(older)).toEqual(['b', 'd'])
+  })
+  test('folds nothing with one rollout or none', () => {
+    expect(foldRollouts([settled('a')])).toEqual({ shown: [settled('a')], older: [] })
+    expect(foldRollouts([])).toEqual({ shown: [], older: [] })
   })
 })

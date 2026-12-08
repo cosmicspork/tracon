@@ -1275,7 +1275,14 @@ export default [
 
   // --- Permissions & policies ------------------------------------------------
   S('policies', '/settings#everywhere', 'Policies: signed policy, rollouts, local grants', {
-    note: 'Installed and running policy, rollout history with applied/offline/rejected targets, grants: active with revision and expiry, terminal, long target deny, revoked.',
+    note: 'Installed and running policy, rollout history (newest shown, the settled v11 folded behind Show 1 older rollout), grants: active with revision and expiry, terminal, long target deny, revoked.',
+  }),
+  S('policies-rollouts-older', '/settings#everywhere', 'Policies: older rollouts shown', {
+    note: 'Show 1 older rollout clicked: the settled v11 rollout with its rejected target, then Hide older rollouts.',
+    act: async (page) => {
+      await click(page, 'Show 1 older rollout')
+      await scrollTo(page, 'Hide older rollouts')
+    },
   }),
   S('policies-edit', '/settings#everywhere', 'Policies: editing with a signed preview', {
     over: { 'POST /api/admin/policy/preview': (req) => ({ ...bundle(12, 'f00dfacec0ffee1234567890abcdef1234567890abcdef1234567890abcdef12'), toml: req.body.toml }) },

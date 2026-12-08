@@ -2,7 +2,7 @@
   import { onMount } from 'svelte'
   import { ApiError } from '../../lib/api'
   import { autogrow } from '../../lib/autogrow'
-  import { newerShipped, policyAdmin, retryable, targetLabel, type PolicyRollout, type PolicyStatus, type SignedPolicyBundle } from '../../lib/policy-admin'
+  import { foldRollouts, newerShipped, policyAdmin, retryable, targetLabel, type PolicyRollout, type PolicyStatus, type SignedPolicyBundle } from '../../lib/policy-admin'
   import { store } from '../../lib/store.svelte'
   import Card from './Card.svelte'
   import Name from '../Name.svelte'
@@ -18,6 +18,8 @@
   let loading = $state(true)
   let busy = $state(false)
   let retrying = $state<string | null>(null)
+  let showOlder = $state(false)
+  const folded = $derived(foldRollouts(status?.rollouts ?? []))
   let notice = $state('')
   let error = $state('')
   let setupConfirmed = $state(false)
@@ -318,7 +320,7 @@
 {#if status?.rollouts.length}
 <Card title="Rollout history" note="Receipts from each node a policy was sent to.">
   <div class="rollouts">
-    {#each status.rollouts as rollout (rollout.id)}
+    {#each showOlder ? status.rollouts : folded.shown as rollout (rollout.id)}
       <article>
         <header>
           <div>
@@ -350,6 +352,11 @@
       </article>
     {/each}
   </div>
+  {#if folded.older.length}
+    <button class="lnk fold" type="button" aria-expanded={showOlder} onclick={() => (showOlder = !showOlder)}>
+      {showOlder ? 'Hide older rollouts' : `Show ${folded.older.length} older rollout${folded.older.length === 1 ? '' : 's'}`}
+    </button>
+  {/if}
 </Card>
 {/if}
 
@@ -387,6 +394,7 @@
   .bad { color: var(--crit); }
   .dim { color: var(--ink2); }
   .rollouts { display: grid; gap: .75rem; }
+  .fold { margin-top: .75rem; }
   .rollouts article { display: grid; gap: .75rem; }
   .rollouts article > header { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: 8px 16px; }
   .rollouts article > header > div { display: grid; }
