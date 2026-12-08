@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.71.1](https://github.com/cosmicspork/tracon/compare/v0.71.0...v0.71.1) (2026-12-08)
+
+
+### Bug Fixes
+
+* **plugins:** name the page's origin in style-src so WebKit applies plugin stylesheets ([#1452](https://github.com/cosmicspork/tracon/issues/1452)) ([e78a2c4](https://github.com/cosmicspork/tracon/commit/e78a2c453083819a07763b9926e33c02bf323703))
+* **spa:** a card whose node is out of reach says so in two words ([#1450](https://github.com/cosmicspork/tracon/issues/1450)) ([0d18aab](https://github.com/cosmicspork/tracon/commit/0d18aab9163089b245c823cc1e4c95bf3bc54e76))
+
 ## [0.71.0](https://github.com/cosmicspork/tracon/compare/v0.70.0...v0.71.0) (2026-12-08)
 
 
