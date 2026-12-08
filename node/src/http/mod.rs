@@ -1244,6 +1244,7 @@ pub async fn serve(listen: SocketAddr) -> Result<()> {
     if self_reconciles {
         tokio::spawn(boundary_upkeep(state.clone(), backend.clone()));
     }
+    tokio::spawn(runtimes_upkeep(state.clone()));
     let preview_listen = cfg.docs.preview_listen;
     let preview_listener = tokio::net::TcpListener::bind(preview_listen)
         .await
@@ -1810,6 +1811,58 @@ fn offered_now(
     offered
 }
 
+/// How often a running node reads its runtimes' readiness again.
+const RUNTIMES_REFRESH: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Rewrite the self row's runtimes as they stand now, without the boundary
+/// checks or the harness version reads [`verify_node`] does: only what
+/// [`offered_now`] reads changes (a DigitalOcean template turning ready, a
+/// peer builder's hello arriving), and `checked_at_ms` keeps meaning "the
+/// boundary checks ran". The boundary verdict on the row stands. Returns the
+/// row when anything changed; the next hello carries it, and a hello whose
+/// node is unchanged is not sent.
+pub(crate) fn refresh_runtimes(
+    store: &Store,
+    cfg: &Config,
+    backend_kind: &str,
+    id: &str,
+) -> Option<NodeRow> {
+    let mut row = store.get_node(id).ok().flatten()?;
+    let ready = row.state == "ready";
+    let now = serde_json::to_string(&offered_now(
+        cfg,
+        backend_kind,
+        ready,
+        row.failed_detail.clone(),
+    ))
+    .ok()?;
+    if row.runtimes_json.as_deref() == Some(now.as_str()) {
+        return None;
+    }
+    row.runtimes_json = Some(now);
+    if let Err(error) = store.put_node(&row) {
+        tracing::warn!(%error, "the node's runtimes were not refreshed");
+        return None;
+    }
+    Some(row)
+}
+
+/// Keep the self row's runtimes current ([`refresh_runtimes`]) and tell the
+/// interface when they change.
+async fn runtimes_upkeep(s: AppState) {
+    let mut every = tokio::time::interval(RUNTIMES_REFRESH);
+    every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        every.tick().await;
+        let kind = s.manager.backend().kind().to_string();
+        if refresh_runtimes(s.store(), &s.cfg, &kind, &s.node_id).is_some() {
+            if let Ok(v) = api::node_json(&s) {
+                s.manager.bus().publish(crate::stream::Frame::Node(v));
+            }
+        }
+    }
+}
+
 /// How often a running node looks for definitions that changed under it.
 const DEFINITIONS_POLL: std::time::Duration = std::time::Duration::from_secs(300);
 
@@ -1900,6 +1953,66 @@ async fn shutdown_signal() {
 #[cfg(test)]
 mod tests {
     use super::{bind_unix_exclusive, hostname};
+
+    /// A row written before a runtime was ready says so until the next
+    /// boundary check; the refresh rewrites only its runtimes, without one,
+    /// and writes nothing when nothing changed.
+    #[test]
+    fn the_runtimes_on_the_nodes_row_are_read_again_without_a_boundary_check() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::store::Store::open(&dir.path().join("node.db")).unwrap();
+        let cfg = crate::config::Config::default();
+        let stale = r#"[{"runtime":"podman","ready":false,"not_ready":"its template has not been looked for yet"}]"#;
+        let row = crate::store::NodeRow {
+            id: "n1".into(),
+            name: "laptop".into(),
+            state: "ready".into(),
+            failed_check: None,
+            failed_detail: None,
+            harness_id: "fake".into(),
+            harness_pinned: "1.0.0".into(),
+            harness_found: Some("1.0.0".into()),
+            models_json: None,
+            checked_at_ms: Some(5),
+            is_self: 1,
+            x25519_pub: None,
+            last_seen_ms: None,
+            reachable: 1,
+            providers_json: None,
+            app_version: None,
+            wire_contract: None,
+            policy_identity: None,
+            policy_sha256: None,
+            policy_receipt_v1: None,
+            harnesses_json: None,
+            runtimes_json: Some(stale.into()),
+            holds_operator_key: None,
+        };
+        store.put_node(&row).unwrap();
+        let fresh = super::refresh_runtimes(&store, &cfg, "podman", "n1").expect("it changed");
+        let runtimes: Vec<crate::store::OfferedRuntime> =
+            serde_json::from_str(fresh.runtimes_json.as_deref().unwrap()).unwrap();
+        let podman = runtimes.iter().find(|r| r.runtime == "podman").unwrap();
+        assert_eq!(podman.ready, Some(true));
+        assert_eq!(podman.not_ready, None);
+        let stored = store.get_node("n1").unwrap().unwrap();
+        assert_eq!(stored.runtimes_json, fresh.runtimes_json);
+        // "the boundary checks ran" is still when they did.
+        assert_eq!(stored.checked_at_ms, Some(5));
+        assert_eq!(stored.state, "ready");
+        // Nothing changed: nothing written, nothing for a hello to carry.
+        assert!(super::refresh_runtimes(&store, &cfg, "podman", "n1").is_none());
+        // A refused node's runtimes say why, from its recorded check.
+        let mut refused = stored.clone();
+        refused.state = "refused".into();
+        refused.failed_detail = Some("podman is not running".into());
+        store.put_node(&refused).unwrap();
+        let again = super::refresh_runtimes(&store, &cfg, "podman", "n1").expect("it changed");
+        assert!(again
+            .runtimes_json
+            .unwrap()
+            .contains("podman is not running"));
+    }
 
     #[tokio::test]
     async fn a_live_socket_is_refused_and_a_stale_one_replaced() {
