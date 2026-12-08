@@ -51,6 +51,8 @@ import type {
   ModelOption,
   NodeConfig,
   RepoEnvironments,
+  RepoEnvironmentsSaved,
+  RepoEntry,
   WaitingChannelSetting,
   ChannelPlugins,
   ConfigOp,
@@ -994,6 +996,11 @@ export const api = {
       ops,
     }),
   repoEnvironments: (node = '') => call<RepoEnvironments>('GET', nodePath(node, '/api/repos/environments')),
+  /** The whole repository table, as `repoEnvironments` lists it: a channel's
+      entry is signed as its record (or sent to a node holding the operator
+      key, named in `forwarded`), this node's own written to node.toml. */
+  saveRepoEnvironments: (entries: RepoEntry[], expectedHash: string) =>
+    call<RepoEnvironmentsSaved>('PUT', '/api/repos/environments', { entries, expected_hash: expectedHash }),
   channelPlugins: (channel: string) =>
     call<ChannelPlugins>('GET', `/api/channels/${encodeURIComponent(channel)}/plugins`),
   setPluginOwner: (channel: string, plugin: string, node: string) =>

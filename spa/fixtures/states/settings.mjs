@@ -533,6 +533,7 @@ const build = (over) => ({
 })
 const REPO_ENV = {
   can_build: true,
+  hash: 'f00dfeed',
   presets: [
     ['crates', ['crates.io', 'index.crates.io', 'static.crates.io']],
     ['npm', ['registry.npmjs.org']],
@@ -568,9 +569,9 @@ const offer = (id, state, repo, received, decided, path, note) => ({
   decided_path: path,
 })
 
-// The repository screen reads its entries from node.toml (`/api/config`
-// `document.repo`) and their builds from `/api/repos/environments`: both
-// say the same table.
+// The repository screen reads its entries and their builds from
+// `/api/repos/environments`; node.toml (`/api/config`) says the same table
+// for the config editor.
 const withRepos = (env) => ({
   '/api/repos/environments': env,
   '/api/config': { ...CONFIG, document: { ...CONFIG.document, repo: env.entries.map((item) => item.entry) } },

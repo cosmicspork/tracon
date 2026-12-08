@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { acceptsUploads, blankForm, buildLine, canonical, lines, problems, replayRepos, repoEdit, repoOps, toEntry, toForm, words, writtenRepos } from './repos'
+import { acceptsUploads, blankForm, buildLine, canonical, lines, problems, replayRepos, repoEdit, repoOps, toEntry, toForm, words } from './repos'
 import type { RepoEntry, RepoImageBuild } from './types'
 
 const presets: [string, string[]][] = [
@@ -187,11 +187,6 @@ test('a repository save is per-entry operations, and an untouched table sends no
   // Moving an entry is a reorder alone.
   const swapped = forms()
   expect(repoOps(seeded, [swapped[1], swapped[0], swapped[2]])).toEqual([{ op: 'reorder', array: 'repo', order: [1, 0, 2] }])
-})
-
-test('the table is read as node.toml writes it, with the lists it may leave out empty', () => {
-  expect(writtenRepos({})).toEqual([])
-  expect(writtenRepos({ repo: [{ path: '/src/a', egress: ['crates'] }] })).toEqual([{ path: '/src/a', prepare: [], egress: ['crates'] }])
 })
 
 test('keeping my edits after the table moved replays only my changes over what the node has now', () => {

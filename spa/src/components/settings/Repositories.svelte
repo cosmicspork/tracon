@@ -16,13 +16,13 @@
     REPO_FIELDS,
     repoEdit,
     replayRepos,
+    toEntry,
     toForm,
     words,
-    writtenRepos,
     type RepoForm,
   } from '../../lib/repos'
   import { saveOps } from '../../lib/config-form'
-  import type { RepoEntry, RepoEnvironments, RepoImageBuild, RepoNodeBuild } from '../../lib/types'
+  import type { ConfigPatchResult, RepoEntry, RepoEnvironments, RepoEnvironmentsSaved, RepoImageBuild, RepoNodeBuild } from '../../lib/types'
 
   /** Settings' channel switcher: another channel's setups are left out
       of view (kept, and saved, as they were); this node's own entries, and
@@ -35,11 +35,12 @@
   let removing = $state<{ form: RepoForm; at: number }[]>([])
   /** The "changed on the node" banner, focused when a save meets it. */
   let banner = $state<HTMLElement | null>(null)
-  // The table the forms were seeded from, and its file's version: a save
-  // edits entries where they were in it and names this version, never a
-  // later poll's. Both come from one read of node.toml (`GET /api/config`),
-  // so the indices the save names are that version's; the repository list
-  // (`/api/repos/environments`) is read only for builds and channel ownership.
+  // The table the forms were seeded from, and node.toml's version: a save
+  // sends the whole table and names this version, never a later poll's.
+  // Both come from one read of the repository list
+  // (`GET /api/repos/environments`): the channels' records and this node's
+  // own entries, in the order the node resolves them. node.toml's `[[repo]]`
+  // alone would miss every setup a channel holds.
   let seeded = $state<RepoEntry[]>([])
   let seededHash = ''
   /** The table as the node has it now, after a save met a newer version. */
@@ -57,10 +58,13 @@
   const dirty = $derived(ops.length > 0)
   const invalid = $derived(problems(forms))
 
-  async function seed() {
-    const cfg = await api.config()
-    seeded = writtenRepos(cfg.document)
-    seededHash = cfg.hash
+  /** The list's entries, in the shape the form reads. */
+  const listed = (environments: RepoEnvironments): RepoEntry[] =>
+    environments.entries.map(({ entry }) => ({ ...entry, prepare: entry.prepare ?? [], egress: entry.egress ?? [] }))
+
+  function seed(environments: RepoEnvironments) {
+    seeded = listed(environments)
+    seededHash = environments.hash
     forms = seeded.map((entry, origin) => ({ ...toForm(entry), origin }))
     removing = []
     moved = false
@@ -82,7 +86,8 @@
   // poll for build progress must never overwrite what is being typed.
   async function load(reseed: boolean) {
     try {
-      const [environments] = await Promise.all([api.repoEnvironments(), reseed ? seed() : null])
+      const environments = await api.repoEnvironments()
+      if (reseed) seed(environments)
       loaded = environments
       error = ''
     } catch (cause) {
@@ -146,14 +151,28 @@
     fieldErrors = {}
     // `repo` itself: an entry being added has no index the node can name.
     const keys = ['repo', ...forms.flatMap((_, i) => [`repo[${i}]`, ...REPO_FIELDS.map((name) => `repo[${i}].${name}`)])]
-    const outcome = await saveOps((hash, o) => api.patchConfig(hash, o), seededHash, ops, keys, edit.screen)
+    // The whole table goes, a channel's entries with this node's own: the
+    // node signs a channel's change as its record and writes only its own
+    // to node.toml.
+    let saved: RepoEnvironmentsSaved | null = null
+    const outcome = await saveOps(
+      async (hash) => {
+        saved = await api.saveRepoEnvironments(forms.map(toEntry), hash)
+        return saved as unknown as ConfigPatchResult
+      },
+      seededHash,
+      ops,
+      keys,
+      edit.screen,
+    )
     try {
       if (outcome.kind === 'saved') {
+        const forwarded = (saved as RepoEnvironmentsSaved | null)?.forwarded ?? []
         await load(true)
         void store.refreshRestart()
-        note = loaded?.forwarded?.length
-          ? 'Saved. A change to a channel’s setup was sent to a node that holds the operator key, and applies once its operator confirms it.'
-          : 'Saved to node.toml. It applies to the next session and the next check; no restart.'
+        note = forwarded.length
+          ? `Sent for confirmation: ${forwarded.join(', ')}. A change to a channel’s setup applies once the operator confirms it on a node that holds the operator key.`
+          : 'Saved. It applies to the next session and the next check; no restart.'
       } else if (outcome.kind === 'conflict') {
         await reread()
       } else if (outcome.kind === 'refused') {
@@ -168,17 +187,18 @@
     }
   }
 
-  // node.toml moved under the forms. If the table itself did not, the edits
+  // The table moved under the forms. If the table itself did not, the edits
   // apply as they are to the version now; if it did, the operator decides.
   async function reread() {
-    const cfg = await api.config()
-    const now = writtenRepos(cfg.document)
+    const environments = await api.repoEnvironments()
+    loaded = environments
+    const now = listed(environments)
     if (canonical(now) === canonical(seeded)) {
-      seededHash = cfg.hash
+      seededHash = environments.hash
       note = 'node.toml changed elsewhere since this was read; the repository table did not. Save again to apply your edits.'
       return
     }
-    current = { entries: now, hash: cfg.hash }
+    current = { entries: now, hash: environments.hash }
     moved = true
     await tick()
     banner?.scrollIntoView({ block: 'center' })
