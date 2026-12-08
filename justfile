@@ -15,6 +15,13 @@ spa:
 ui-pack:
     cd packages/ui && bun install --frozen-lockfile && bun run build && mkdir -p ../../target && bun pm pack --destination ../../target
 
+# Package every crate as crates.io receives it, the node with its embedded
+# files staged into node/staged/ (scripts/stage-node-crate.sh), and build each
+# from its package.
+crates-package: spa
+    ./scripts/stage-node-crate.sh
+    cargo package --workspace --allow-dirty
+
 # Build the release binary with the SPA embedded.
 build: spa
     cargo build --release

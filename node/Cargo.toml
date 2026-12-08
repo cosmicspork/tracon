@@ -5,10 +5,12 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "Personal agent orchestration node: supervises harnesses, enforces the gate, serves the interface."
-# Not on crates.io yet: the interface, the deploy manifests and the browser
-# Containerfile it embeds live outside this directory, so a packaged crate
-# would build without them.
-publish = false
+# What goes to crates.io. `staged/` holds the interface and the deploy and
+# container files the node embeds from outside this directory, copied in by
+# scripts/stage-node-crate.sh. The tests are left out, and with them the
+# test-only harness binaries below, so `cargo install tracon` installs the node
+# alone.
+include = ["/Cargo.toml", "/build.rs", "/src/**", "/staged/**"]
 
 [lib]
 name = "tracon"

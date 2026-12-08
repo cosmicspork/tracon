@@ -34,7 +34,7 @@ use crate::runner::{Mount, Runner};
 /// The manifests a node of this kind expects around it, printed by
 /// `tracon setup` for the operator (or the Coder template) to apply.
 #[derive(Embed)]
-#[folder = "../deploy/kubernetes/base"]
+#[folder = "$TRACON_ASSETS/deploy/kubernetes/base"]
 pub struct Manifests;
 
 pub struct KubeBackend {

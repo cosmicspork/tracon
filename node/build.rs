@@ -1,6 +1,6 @@
 use std::{
     fs,
-    path::Path,
+    path::{Path, PathBuf},
     process::Command,
     time::{Duration, SystemTime},
 };
@@ -9,9 +9,17 @@ use std::{
 // `just spa`, never by cargo, so a fresh clone and CI's Rust job get a placeholder
 // page that says so instead of a build failure.
 fn main() {
-    let dist = Path::new(env!("CARGO_MANIFEST_DIR")).join("../spa/dist");
+    let root = assets_root();
+    let dist = root.join("spa/dist");
     println!("cargo:rerun-if-changed={}", dist.display());
     if !dist.join("index.html").exists() {
+        // The crate from crates.io carries its own copy, and a build must not
+        // write into its sources.
+        assert!(
+            !root.ends_with(STAGED),
+            "{} has no index.html; stage the crate with scripts/stage-node-crate.sh",
+            dist.display()
+        );
         fs::create_dir_all(&dist).expect("create spa/dist");
         fs::write(
             dist.join("index.html"),
@@ -26,7 +34,30 @@ fn main() {
         backdate(&dist);
     }
     build_id();
-    browser_version();
+    browser_version(&root);
+}
+
+/// Where the staged copy of the files below lives inside the crate.
+const STAGED: &str = "staged";
+
+/// `TRACON_ASSETS`: the directory holding the files the node embeds from
+/// outside this crate (`spa/dist`, `deploy/`, `containers/`). In the
+/// repository that is its root, read where the files live. The crate on
+/// crates.io cannot reach outside itself, so `scripts/stage-node-crate.sh`
+/// copies them into `staged/` before it is packaged, and a build from the
+/// package reads them there. The repository wins when both are present, so a
+/// stale copy left by staging never shadows the files being edited.
+fn assets_root() -> PathBuf {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let repo = manifest.join("..");
+    let staged = manifest.join(STAGED);
+    let root = if !repo.join("deploy").is_dir() && staged.is_dir() {
+        staged
+    } else {
+        repo
+    };
+    println!("cargo:rustc-env=TRACON_ASSETS={}", root.display());
+    root
 }
 
 /// Best effort: a placeholder left with today's date costs a rebuild, not a
@@ -42,9 +73,8 @@ fn backdate(path: &Path) {
 /// bundle a release attaches, read from the headless-shell tag pinned in
 /// `containers/browser/Containerfile`, which `scripts/browser-bundle.sh`
 /// builds that bundle from. Empty when the file is not in the source tree.
-fn browser_version() {
-    let containerfile =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../containers/browser/Containerfile");
+fn browser_version(root: &Path) {
+    let containerfile = root.join("containers/browser/Containerfile");
     println!("cargo:rerun-if-changed={}", containerfile.display());
     let version = fs::read_to_string(&containerfile)
         .ok()

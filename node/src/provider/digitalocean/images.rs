@@ -24,7 +24,10 @@ use super::bootstrap::RUN_SCRIPT;
 
 /// The Containerfile the source is built from, as `containers/do-sandbox`
 /// holds it.
-pub const CONTAINERFILE: &str = include_str!("../../../../containers/do-sandbox/Containerfile");
+pub const CONTAINERFILE: &str = include_str!(concat!(
+    env!("TRACON_ASSETS"),
+    "/containers/do-sandbox/Containerfile"
+));
 
 /// The tag a local image's source is pushed under: the node's own name and
 /// the first 16 hex characters of the image's digest.
