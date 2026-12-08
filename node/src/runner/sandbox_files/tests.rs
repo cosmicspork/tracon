@@ -908,6 +908,7 @@ fn failures_in_a_row_are_reported_once_and_the_recovery_counts_them() {
 async fn a_take_back_past_its_bound_is_reported_timed_out() {
     let late = bounded(
         Duration::from_millis(20),
+        false,
         std::future::pending::<Result<TreeSummary, FilesError>>(),
     )
     .await;
@@ -967,5 +968,17 @@ async fn a_last_take_back_runs_on_its_runs_own_time() {
     assert!(
         within > Duration::from_secs(2280) && within <= Duration::from_secs(2285),
         "{within:?}"
+    );
+}
+
+#[test]
+fn a_take_back_cut_off_says_whose_time_ran_out() {
+    assert_eq!(
+        timed_out(Duration::from_secs(120), false),
+        "taking the trees back took longer than 120s"
+    );
+    assert_eq!(
+        timed_out(Duration::from_secs(1155), true),
+        "taking the trees back ran out of the preparation's time (1155s left when it began)"
     );
 }
