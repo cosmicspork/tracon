@@ -678,13 +678,27 @@ impl ProtocolRunner {
     ) -> Result<(Handle, SandboxConn, Teardown), RunnerError> {
         // Before anything of it exists: a check this machine has no room for
         // waits in line rather than starting.
+        // On a machine, a repository that states its own figure
+        // (`[[repo]] memory`) sizes the sandbox: the figure for a check, it
+        // and the harness's for a session (`provider::memory::limit`).
+        let mut sized = None;
         if let Some(room) = &self.host_room {
+            let figure = room.figure_named(cmd.labels.repo.as_deref());
             match shape {
-                Shape::Session => room.started(name),
-                Shape::Command => room.admit(name).await?,
+                Shape::Session => room.started(name, figure),
+                Shape::Command => room.admit(name, figure).await?,
                 Shape::Probe => {}
             }
+            if self.resources.memory_bytes.is_none() && shape != Shape::Probe {
+                sized = room
+                    .sandbox_memory(shape == Shape::Session, figure)
+                    .map(|bytes| Resources {
+                        memory_bytes: Some(bytes),
+                        ..self.resources.clone()
+                    });
+            }
         }
+        let resources = sized.as_ref().unwrap_or(&self.resources);
         let run = format!("{name}:{}", uuid::Uuid::now_v7().simple());
         let token = match self.token_window {
             Some(window) => server.tokens().issue_within(run.clone(), window),
@@ -702,7 +716,7 @@ impl ProtocolRunner {
                 .create(&CreateSpec {
                     name: Some(name),
                     image,
-                    resources: &self.resources,
+                    resources,
                     mounts: provided,
                     bootstrap: &bootstrap,
                     labels: &cmd.labels,

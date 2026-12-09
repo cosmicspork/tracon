@@ -1443,7 +1443,12 @@ Anything that stops them there before a check runs (no template within ten minut
 sandbox not isolated as required, a failed checkpoint or fork) sends them back to the
 line. Stopped short of room three times, they are held
 rather than tried for ever: the agent is told why, the session waits on the operator,
-and submitting the same commit again puts them back in line. A
+and submitting the same commit again puts them back in line. On Apple and Podman the
+room is the machine's available memory (`provider::room`), and what a sandbox needs
+comes from its repository: `[[repo]] memory` is one run of its own suite, so a check is
+given that figure and a session that plus `[runtime] harness_memory`
+(`provider::memory::limit`). A session starts only with room for itself, one check and
+`reserve_memory`, and a refusal names each part and the key behind it. A
 restart interrupts whatever was still `running` and closes the sessions that asked for
 it, like every other live session. Sandboxes run on the stock base on every runtime, so
 an entry gives root `build` steps: the node layers them on the pinned

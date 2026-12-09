@@ -38,6 +38,9 @@
 //     act: async (page) => { ... },     // optional, after load and before the shot
 //     sizes: ['desktop'],               // optional subset
 //     full: false,                      // optional: viewport only, not the whole page
+//                                       // (a whole page is cut at 6000px; an act that
+//                                       // sets window.__auditFocus to a scroll offset
+//                                       // keeps that part in the cut)
 //     settle: false,                    // optional: shoot after a fixed wait instead,
 //                                       // for a state that never settles on purpose
 //     screen: 'login',                  // optional: the screen, when the route does not
@@ -54,6 +57,8 @@ import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'nod
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { chromium } from 'playwright-core'
+
+import { durations } from '../fixtures/durations.mjs'
 
 const arg = (name, fallback) => {
   const i = process.argv.indexOf(`--${name}`)
@@ -98,8 +103,7 @@ if (process.argv.includes('--list')) {
   process.exit(0)
 }
 
-// Durations end in _ms too, and are not offsets from now.
-const durations = new Set(['asleep_ms', 'duration_ms', 'idle_ms', 'elapsed_ms', 'ttl_ms', 'timeout_ms', 'wall_ms', 'awake_ms', 'waiting_ms', 'oldest_age_ms'])
+
 const stamp = (v) => {
   if (Array.isArray(v)) return v.map(stamp)
   if (v !== null && typeof v === 'object') {
@@ -241,9 +245,21 @@ async function shoot(browser, state, sizeName, scheme) {
     // fullPage: that stitches past the viewport, leaving the sticky rail
     // 800px tall and the phone's fixed tab bar halfway down.
     if (state.full !== false) {
-      const height = Math.min(maxHeight, await page.evaluate(() => document.documentElement.scrollHeight))
+      const { scrolled, focus } = await page.evaluate(() => ({
+        scrolled: document.documentElement.scrollHeight,
+        focus: window.__auditFocus ?? 0,
+      }))
+      const height = Math.min(maxHeight, scrolled)
       if (height > size.height) {
         await page.setViewportSize({ width: size.width, height })
+        await page.waitForTimeout(250)
+      }
+      // A page past the cap keeps the part its act scrolled to
+      // (`window.__auditFocus`, set by a state before it scrolls back), not
+      // only the top, which several states would otherwise share.
+      if (scrolled > maxHeight && focus + size.height > maxHeight) {
+        const top = Math.min(scrolled - maxHeight, Math.max(0, focus - maxHeight / 2))
+        await page.evaluate((y) => window.scrollTo(0, y), top)
         await page.waitForTimeout(250)
       }
     }
@@ -256,6 +272,8 @@ async function shoot(browser, state, sizeName, scheme) {
       /* the page is gone; the error says so */
     }
   }
+  // Requests still in flight when the shot is done are dropped, not thrown.
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
   await ctx.close()
   return { key: `${sizeName}-${scheme}`, file, misses: [...misses], errors }
 }

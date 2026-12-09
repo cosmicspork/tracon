@@ -26,3 +26,44 @@ name the new commit.
 without the optional `changes` and `table` members, and which of them the node
 keeps, drops (the page then shows `body`) or refuses. The unit test
 `preview_shapes_match_the_contract_fixtures` in `node/src/mcp/mod.rs` reads it.
+
+## Released manifests
+
+`manifests/` holds the `tracon-plugin.toml` each released plugin ships, copied
+verbatim from the release's tag:
+
+| File | Repository | Release | Commit |
+|---|---|---|---|
+| `sql-review.toml` | `cosmicspork/sql-review` | v0.6.0 | `b352e61d` |
+| `jira-review.toml` | `cosmicspork/jira-review` | v0.5.0 | `d83a5236` |
+| `hora.toml` | `cosmicspork/hora` | v0.8.0 | `71fee748` |
+| `hoja.toml` | `cosmicspork/hoja` | v0.9.0 | `e583a84d` |
+| `workboard.toml` | `cosmicspork/workboard` | v0.9.0 | `015c205e` |
+| `share.toml` | `cosmicspork/share` | v1.3.1 | `32e9360c` |
+
+`every_released_plugins_manifest_still_loads` in `plugin_contract.rs` parses each
+with the node's own manifest loader. The files are only ever added to: when a
+plugin releases a new manifest, add it beside the old one as
+`<plugin>@<version>.toml` (or replace the latest and keep the old one under its
+version), and add a row here. A manifest a past release accepted stays. One may
+be removed or changed only with a breaking change to the plugin contract, in the
+same pull request as that change, with `!` in its title.
+
+## The node-socket methods and the calls to a plugin
+
+These are pinned by tests, not files:
+
+- `the_node_socket_methods_keep_their_params_results_and_error_codes`
+  (`plugin_node_socket.rs`) holds the list of methods a plugin may call, sends
+  each one only the params `docs/reference/plugins.md` documents as required,
+  and asserts the documented result fields and their JSON types. It also asserts
+  the guide's error codes (`-32001`, `-32601`, `-32602`, `-32003`, `-32000`) by
+  number, one case each.
+- `what_the_node_sends_a_plugin_keeps_its_shape` (`plugin_tools.rs`) reads what
+  the fake plugin was sent (`requests.jsonl`) for `tools/call`,
+  `tracon/preview` and `tracon/format/convert`: the method, the documented
+  params, and where `_meta.tracon` sits.
+
+An added method, optional param or result field passes both. A removed or
+renamed one fails, and may change only with a breaking change to the
+contract.

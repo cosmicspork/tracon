@@ -333,7 +333,7 @@ AVeryLongIdentifierWithoutAnyBreakOpportunitiesThatAnAgentMightPasteFromAStackTr
 - Leave the e2e job alone; its cancellation is a consequence of the integration failure, not a separate problem.`
 
 const longComment = approval(
-  '0199f2d8-long-4c1a-8e2b-7d9f0a3c5e61',
+  '0199f2d8-1009-4c1a-8e2b-7d9f0a3c5e61',
   'pr_comment',
   {
     repo: 'acme-platform-infrastructure/orbit-platform-gateway-and-control-plane',
@@ -836,7 +836,7 @@ export default [
     area: 'approvals',
     route: '/approvals/0199f2ff-0000-7000-8000-000000000001',
     title: 'Approval loading',
-    api: { 'GET /api/approvals/*': () => new Promise(() => {}) },
+    api: { 'GET /api/approvals/*': () => new Promise(() => {}), 'POST /api/approvals/*/release': { status: 204, body: '' } },
     sizes: ['desktop'],
   },
   {

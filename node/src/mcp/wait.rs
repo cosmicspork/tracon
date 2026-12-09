@@ -58,12 +58,35 @@ pub fn wait_secs_description() -> String {
 ///
 /// An oversized request is honoured up to the cap rather than rejected: the
 /// caller wants to wait, and polling is the only thing that actually works.
+///
+/// A client that sends the number as `45.0` or `"45"` (a JSON float from a
+/// Python or a shell wrapper) is read as 45, not as no value: falling back to
+/// the cap would hold it for the whole of a declared budget, up to ten
+/// minutes, which is past what it asked for and past its own timeout. A value
+/// that is not a number at all, or negative, waits the default
+/// ([`MAX_WAIT_SECS`]), never longer.
 pub fn wait_secs(ctx: &CallContext, args: &Value) -> u64 {
     let cap = cap(ctx);
-    args.get("wait_secs")
-        .and_then(Value::as_u64)
-        .unwrap_or(cap)
-        .min(cap)
+    match args.get("wait_secs") {
+        None | Some(Value::Null) => cap,
+        Some(value) => seconds(value).unwrap_or(MAX_WAIT_SECS).min(cap),
+    }
+}
+
+/// A count of seconds as a client may send one: a whole number, a float
+/// (rounded down), or either written as a string.
+fn seconds(value: &Value) -> Option<u64> {
+    let number = |f: f64| (f.is_finite() && f >= 0.0).then_some(f as u64);
+    match value {
+        Value::Number(n) => n.as_u64().or_else(|| n.as_f64().and_then(number)),
+        Value::String(s) => {
+            let s = s.trim();
+            s.parse::<u64>()
+                .ok()
+                .or_else(|| s.parse::<f64>().ok().and_then(number))
+        }
+        _ => None,
+    }
 }
 
 /// What a `still_waiting` message says of the cap: that asking for longer
@@ -296,6 +319,38 @@ mod tests {
         // Nonsense falls back to the default rather than blocking forever.
         assert_eq!(wait_secs(json!({ "wait_secs": -1 })), MAX_WAIT_SECS);
         assert_eq!(wait_secs(json!({ "wait_secs": "600" })), MAX_WAIT_SECS);
+        assert_eq!(wait_secs(json!({ "wait_secs": "soon" })), MAX_WAIT_SECS);
+        assert_eq!(wait_secs(json!({ "wait_secs": true })), MAX_WAIT_SECS);
+        assert_eq!(wait_secs(json!({ "wait_secs": null })), MAX_WAIT_SECS);
+        // A number sent as a float or a string is that number.
+        assert_eq!(wait_secs(json!({ "wait_secs": 5.0 })), 5);
+        assert_eq!(wait_secs(json!({ "wait_secs": 5.9 })), 5);
+        assert_eq!(wait_secs(json!({ "wait_secs": "5" })), 5);
+        assert_eq!(wait_secs(json!({ "wait_secs": " 5.0 " })), 5);
+        assert_eq!(wait_secs(json!({ "wait_secs": -0.5 })), MAX_WAIT_SECS);
+    }
+
+    #[test]
+    fn a_declared_budget_never_stretches_a_wait_the_caller_asked_for() {
+        // #1464: an external harness declaring a 600 s client timeout has a
+        // 540 s cap. A `wait_secs` of 45 sent as a float or a string was read
+        // as no value and held the call for the whole cap.
+        let external = CallContext::external(None, "work", "n1").with_wait_budget(Some(600));
+        assert_eq!(cap(&external), 540);
+        for asked in [json!(45), json!(45.0), json!("45"), json!("45.0")] {
+            assert_eq!(
+                wait_secs(&external, &json!({ "wait_secs": asked })),
+                45,
+                "{asked}"
+            );
+        }
+        // Nothing asked: the whole cap, as before.
+        assert_eq!(wait_secs(&external, &json!({})), 540);
+        // Nonsense: the default, not the cap.
+        assert_eq!(
+            wait_secs(&external, &json!({ "wait_secs": "a while" })),
+            MAX_WAIT_SECS
+        );
     }
 
     #[test]

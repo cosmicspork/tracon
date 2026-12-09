@@ -1,0 +1,303 @@
+name = "workboard"
+version = "0.9.0"
+contract = 1
+# The node appends --socket <path> --data <dir>, which starts plugin mode.
+exec = ["bin/workboard", "serve"]
+# A Jira refresh calls jira-review__search through the node as this plugin.
+# Naming a node method also makes the node append --node-socket <path>.
+node_methods = ["tools/call", "work/create", "work/show", "work/list", "events/subscribe"]
+# One node of each channel owns the board's data (Settings > Channels >
+# Plugins); the channel's other nodes keep a read copy, start
+# `serve --read-only` on it, and send writes to the owner. Each [[tool]] says
+# how a call off the owner is answered. A Jira refresh is not a tool and runs
+# only on the owner: it calls jira-review__search through the owner's node,
+# with that node's Jira credential. A read copy's page refuses it, as it
+# refuses every write. Nodes before Tracon 0.69 refuse these three keys.
+replica = "snapshot"
+# The node appends --data <dir> --out <empty dir>. It writes
+# workboard.sqlite3 (VACUUM INTO, so serve keeps running) and plugin.toml
+# (jira_site and jira_profile, when set), and prints {"schema": N} last.
+export = ["bin/workboard", "export"]
+# The database's user_version once every migration has run (store::SCHEMA).
+# A copy of an older schema is migrated in memory when read.
+data_schema = 4
+
+# The node serves ui/ (the built SPA) itself and forwards the SPA's api/...
+# requests to this plugin as the operator.
+[ui]
+entry = "ui/index.html"
+title = "Workboard"
+# Tracon's navigation icon: a fixed mid-grey line glyph, since the node shows
+# it with <img> and it cannot follow the theme. Without it the node would take
+# the page's favicon (workboard.svg).
+icon = "ui/plugin-icon.svg"
+
+# The tools are the HTTP API's operations, one per route (src/ops.rs), so an
+# agent can do what the page does, as itself. Reads answer directly. Every
+# write is consequential: each call is a card showing the change before and
+# after, and it applies only against that preview and the task's version.
+# tests/parity.rs keeps this list, `tools/list` and the routes in step.
+
+# Each [[tool]] declares the description and input_schema `serve` lists
+# (tests/declared_tools.rs holds them to it), so the node offers the tools
+# without starting the plugin and starts it on the first call. Nodes before
+# Tracon 0.69 refuse both keys.
+[[tool]]
+name = "board"
+hint = "read"
+# Reads answer from the read copy, which says how old it is.
+replica = "read"
+description = "The board: projects in priority order, tasks (each with its id, version, state, Today flag, next action, notes, tags, review date, project, the Jira facts of its issue and its linked Tracon work item with its stage) and the last Jira and Tracon refreshes. Filter by project, tag, state or Tracon link."
+
+[tool.input_schema]
+type = "object"
+additionalProperties = false
+description = "`board`: every filter is optional, and all given must match."
+
+[tool.input_schema.properties]
+project = { description = "A project id: tasks whose project (chosen, or matched by Jira key) is\nit. `none` for tasks with no project.", type = ["string", "null"] }
+state = { description = "One of inbox, next, waiting, later, done.", type = ["string", "null"] }
+tag = { description = "A tag the task carries, its own or a Jira tag such as `jira:app`.", type = ["string", "null"] }
+tracon = { description = "`linked`: tasks with a Tracon work item. `merged_open`: tasks whose\nitem's change merged but that are not done here yet.", type = ["string", "null"] }
+
+[[tool]]
+name = "task"
+hint = "read"
+replica = "read"
+description = "One task by its Workboard id, as `board` lists it."
+
+[tool.input_schema]
+type = "object"
+required = ["id"]
+description = "A task by its Workboard id."
+
+[tool.input_schema.properties]
+id = { description = "The task's Workboard id (not its Jira key).", type = "string" }
+
+[[tool]]
+name = "projects"
+hint = "read"
+replica = "read"
+description = "The projects in priority order, each with its id, version, target date and Jira keys."
+
+[tool.input_schema]
+type = "object"
+additionalProperties = false
+description = "An operation that takes no arguments."
+properties = {}
+
+[[tool]]
+name = "task_create"
+hint = "write"
+consequential = true
+# The board's own edits can wait for the owner: each is a card there, and
+# one whose task or project moved meanwhile is refused as stale.
+replica = "queue"
+description = "Add a task to Inbox, not tied to Jira. Applied only once the operator approves this call on a card showing the change; a version or preview that has moved since is refused as stale, and nothing is written."
+
+[tool.input_schema]
+type = "object"
+required = ["title"]
+
+[tool.input_schema.properties]
+links = { default = [], items = { properties = { label = { type = "string" }, url = { description = "An `http://` or `https://` URL without credentials.", type = "string" } }, required = ["label", "url"], type = "object" }, type = "array" }
+next_action = { default = "", description = "The next physical step, in Markdown.", type = "string", x-tracon-format = "markdown" }
+notes = { default = "", description = "Notes, in Markdown.", type = "string", x-tracon-format = "markdown" }
+project_id = { description = "A project id from `projects`, or null for none.", type = ["string", "null"] }
+tags = { default = [], description = "`name` or `key:value` tags, such as `person:sam`.", items = { type = "string" }, type = "array" }
+title = { description = "The task's title; a new task starts in Inbox.", type = "string" }
+
+[[tool]]
+name = "task_update"
+hint = "write"
+consequential = true
+replica = "queue"
+description = "Replace a task's own fields: state, Today, next action, notes, tags, waiting for, review date, links, project and personal title. Send every field as `task` returns it, with your changes, and its version. Jira facts are read-only. Applied only once the operator approves this call on a card showing the change; a version or preview that has moved since is refused as stale, and nothing is written."
+
+[tool.input_schema]
+type = "object"
+required = ["id", "version", "title_override", "next_action", "notes", "state", "today", "waiting_for", "review_on", "links", "project_id", "tags"]
+
+[tool.input_schema.properties]
+id = { description = "The task's Workboard id (not its Jira key).", type = "string" }
+links = { items = { properties = { label = { type = "string" }, url = { description = "An `http://` or `https://` URL without credentials.", type = "string" } }, required = ["label", "url"], type = "object" }, type = "array" }
+next_action = { description = "The next physical step, in Markdown.", type = "string", x-tracon-format = "markdown" }
+notes = { description = "Notes, in Markdown.", type = "string", x-tracon-format = "markdown" }
+project_id = { description = "The project chosen for the task, overriding a Jira match; null for none.", type = ["string", "null"] }
+review_on = { description = "The date (YYYY-MM-DD) to look at it again.", type = ["string", "null"] }
+state = { description = "One of inbox, next, waiting, later, done.", type = "string" }
+tags = { description = "The task's own tags (not its read-only `jira_tags`).", items = { type = "string" }, type = "array" }
+title_override = { description = "A personal title; null follows the Jira summary (a task without a\nJira issue needs one).", type = ["string", "null"] }
+today = { description = "Picked for Today; only a Next task can be.", type = "boolean" }
+version = { description = "The task's `version` as last read; a task changed since is refused.", format = "int64", type = "integer" }
+waiting_for = { description = "Who or what the task waits on.", type = ["string", "null"] }
+
+[[tool]]
+name = "task_triage"
+hint = "write"
+consequential = true
+replica = "queue"
+description = "Move tasks to Next, Later or Done and set or clear their review date. Moving off Next clears Today. Applied only once the operator approves this call on a card showing the change; a version or preview that has moved since is refused as stale, and nothing is written."
+
+[tool.input_schema]
+type = "object"
+required = ["items", "state", "review_on"]
+
+[tool.input_schema.properties]
+items = { description = "The tasks, each with its `version` as last read.", items = { properties = { id = { type = "string" }, version = { format = "int64", type = "integer" } }, required = ["id", "version"], type = "object" }, type = "array" }
+review_on = { description = "The review date (YYYY-MM-DD) to set, or null to clear it.", type = ["string", "null"] }
+state = { description = "One of next, later, done.", type = "string" }
+
+[[tool]]
+name = "task_assign_project"
+hint = "write"
+consequential = true
+replica = "queue"
+description = "Choose a project for tasks, overriding a Jira match, or clear the choice. Applied only once the operator approves this call on a card showing the change; a version or preview that has moved since is refused as stale, and nothing is written."
+
+[tool.input_schema]
+type = "object"
+required = ["items", "project_id"]
+
+[tool.input_schema.properties]
+items = { description = "The tasks, each with its `version` as last read.", items = { properties = { id = { type = "string" }, version = { format = "int64", type = "integer" } }, required = ["id", "version"], type = "object" }, type = "array" }
+project_id = { description = "A project id from `projects`, or null to clear the choice.", type = ["string", "null"] }
+
+[[tool]]
+name = "project_create"
+hint = "write"
+consequential = true
+replica = "queue"
+description = "Add a project, last in priority. Applied only once the operator approves this call on a card showing the change; a version or preview that has moved since is refused as stale, and nothing is written."
+
+[tool.input_schema]
+type = "object"
+required = ["name"]
+
+[tool.input_schema.properties]
+jira_keys = { default = [], description = "Jira issue, epic or project keys whose issues belong to it.", items = { type = "string" }, type = "array" }
+name = { type = "string" }
+target_on = { description = "A target date, YYYY-MM-DD.", type = ["string", "null"] }
+
+[[tool]]
+name = "project_update"
+hint = "write"
+consequential = true
+replica = "queue"
+description = "Rename a project or change its target date or Jira keys. Applied only once the operator approves this call on a card showing the change; a version or preview that has moved since is refused as stale, and nothing is written."
+
+[tool.input_schema]
+type = "object"
+required = ["id", "version", "name", "target_on", "jira_keys"]
+
+[tool.input_schema.properties]
+id = { description = "The project's id.", type = "string" }
+jira_keys = { items = { type = "string" }, type = "array" }
+name = { type = "string" }
+target_on = { description = "A target date, YYYY-MM-DD, or null for none.", type = ["string", "null"] }
+version = { description = "The project's `version` as last read.", format = "int64", type = "integer" }
+
+[[tool]]
+name = "project_delete"
+hint = "write"
+consequential = true
+replica = "queue"
+description = "Delete a project. Tasks that chose it lose the choice. Applied only once the operator approves this call on a card showing the change; a version or preview that has moved since is refused as stale, and nothing is written."
+
+[tool.input_schema]
+type = "object"
+required = ["id", "version"]
+
+[tool.input_schema.properties]
+id = { description = "The project's id.", type = "string" }
+version = { description = "The project's `version` as last read.", format = "int64", type = "integer" }
+
+[[tool]]
+name = "project_order"
+hint = "write"
+consequential = true
+replica = "queue"
+description = "Set the projects' priority order. List every project once. Applied only once the operator approves this call on a card showing the change; a version or preview that has moved since is refused as stale, and nothing is written."
+
+[tool.input_schema]
+type = "object"
+required = ["ids"]
+
+[tool.input_schema.properties]
+ids = { description = "Every project id, once each, in priority order.", items = { type = "string" }, type = "array" }
+
+[[tool]]
+name = "project_set_repo"
+hint = "write"
+consequential = true
+replica = "queue"
+description = "Set or clear a project's repository (its remote URL): where \"Start in Tracon\" creates work items for the project's tasks. Applied only once the operator approves this call on a card showing the change; a version or preview that has moved since is refused as stale, and nothing is written."
+
+[tool.input_schema]
+type = "object"
+required = ["id", "version", "repo_remote"]
+additionalProperties = false
+description = "`project_set_repo`: a project's default repository for \"Start in Tracon\"."
+
+[tool.input_schema.properties]
+id = { description = "The project's id.", type = "string" }
+repo_remote = { description = "A remote URL (`https://…`, `ssh://…` or `git@host:org/repo.git`), or\nnull to clear it.", type = ["string", "null"] }
+version = { description = "The project's `version` as last read.", format = "int64", type = "integer" }
+
+[[tool]]
+name = "task_tracon_start"
+hint = "write"
+consequential = true
+# Creates a work item through the owner's node (and reads the Jira
+# description with its credential): the caller needs the item now, and an
+# item created hours later would surprise everyone.
+replica = "owner"
+description = "Start a task in Tracon: create one work item in the repository's project, titled with the Jira key and summary (or the task's title), its body the Jira link, the Jira description (read through jira-review) and the task's next action and notes, and link it to the task. Refused when the task already has an item. Under Tracon only. Applied only once the operator approves this call on a card showing the change; a version or preview that has moved since is refused as stale, and nothing is written."
+
+[tool.input_schema]
+type = "object"
+required = ["id"]
+additionalProperties = false
+description = "`task_tracon_start`: create a Tracon work item for a task and link it."
+
+[tool.input_schema.properties]
+id = { description = "The task's Workboard id (not its Jira key).", type = "string" }
+repo_remote = { description = "The repository's remote URL; left out, the task's project's\nrepository.", type = ["string", "null"] }
+save_to_project = { default = false, description = "Also save `repo_remote` as the task's project's repository; only when\nthe project has none yet.", type = "boolean" }
+
+[[tool]]
+name = "task_tracon_link"
+hint = "write"
+consequential = true
+# Checks the item with work/show through the owner's node and answers its
+# stage: the caller needs that answer now.
+replica = "owner"
+description = "Link a task to an existing Tracon work item by its id, checked with Tracon first. Under Tracon only. Applied only once the operator approves this call on a card showing the change; a version or preview that has moved since is refused as stale, and nothing is written."
+
+[tool.input_schema]
+type = "object"
+required = ["id", "work_id"]
+additionalProperties = false
+description = "`task_tracon_link`: link a task to an existing Tracon work item."
+
+[tool.input_schema.properties]
+id = { description = "The task's Workboard id (not its Jira key).", type = "string" }
+work_id = { description = "The Tracon work item's id, or 6 or more of its leading characters.", type = "string" }
+
+[[tool]]
+name = "task_tracon_unlink"
+hint = "write"
+consequential = true
+# Only forgets Workboard's link, so it can wait like any board edit.
+replica = "queue"
+description = "Forget a task's Tracon work item. Only Workboard's link is cleared; the item stays in Tracon as it is. Applied only once the operator approves this call on a card showing the change; a version or preview that has moved since is refused as stale, and nothing is written."
+
+[tool.input_schema]
+type = "object"
+required = ["id", "work_id"]
+additionalProperties = false
+description = "`task_tracon_unlink`: forget a task's Tracon work item. The item itself\nis left alone."
+
+[tool.input_schema.properties]
+id = { description = "The task's Workboard id (not its Jira key).", type = "string" }
+work_id = { description = "The work id the task is linked to now, as `task` shows it.", type = "string" }

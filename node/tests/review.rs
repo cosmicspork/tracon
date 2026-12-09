@@ -2047,7 +2047,16 @@ async fn a_bound_review_model_spawns_a_fresh_review_session_whose_verdict_lands_
     // Its content comes from a fresh workspace built from the review's
     // immutable candidate, not from the implementing session's own (still
     // mutable) checkout.
-    assert_eq!(rs.repo_path, format!("workspace://review-{id}"));
+    // One per revision, so a resubmission's reviewer never replaces the
+    // volume an earlier one still has mounted.
+    let revision = f.store.latest_review_revision(&id).unwrap().unwrap().id;
+    assert_eq!(
+        rs.repo_path,
+        format!(
+            "workspace://review-{id}-{}",
+            &revision[revision.len() - 12..]
+        )
+    );
     // Its workspace holds the reviewed tree and the whole diff, on its own
     // branch, and the session is running before any tool call is made as it.
     let wt = running_reviewer(&f, &rsid).await;
@@ -4066,6 +4075,37 @@ async fn the_submitter_hears_its_reviewer_and_the_verdict_while_it_waits() {
     assert_eq!(detail["reviewer"]["started_by"], "submission", "{detail}");
     assert_eq!(detail["reviewer"]["verdict_revision"], 1, "{detail}");
     assert_eq!(detail["reviewer"]["revision"], 1, "{detail}");
+
+    // The operator sends it back pointing at the reviewer's notes: the
+    // reviewer's verdict comes with the request, compact now it has been
+    // sent, and whole again when asked for.
+    let (status, body) = f
+        .call(
+            "POST",
+            &format!("/api/reviews/{id}/verdict"),
+            Some(json!({ "verdict": "revise", "reason": "see reviewer notes" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let s = f.status_tool(&id).await;
+    assert_eq!(s["state"], "changes_requested", "{s}");
+    assert_eq!(s["notes"], "see reviewer notes", "{s}");
+    assert_eq!(s["reviewer"]["verdict"], "request_changes", "{s}");
+    assert_eq!(s["reviewer"]["session_id"], reviewer.as_str(), "{s}");
+    assert_eq!(s["reviewer"]["findings_count"], 2, "{s}");
+    assert_eq!(s["reviewer"]["findings"], Value::Null, "{s}");
+    let s = tracon::mcp::review::call(
+        &f.store,
+        &f.manager,
+        &ctx,
+        "review_status",
+        &json!({ "review_id": id, "wait_secs": 0, "include_findings": true }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(s["state"], "changes_requested", "{s}");
+    assert_eq!(s["reviewer"]["summary"], "a.txt grew without a test", "{s}");
+    assert_eq!(s["reviewer"]["findings"][1]["note"], "cover it", "{s}");
 }
 
 /// A reviewer's approval with no findings, as `review_verdict` records it,
@@ -6225,7 +6265,9 @@ async fn a_check_the_machine_had_no_room_for_queues_and_runs_again() {
 }
 
 /// A check this node's own machine has no room for (Apple, Podman) waits in
-/// line and runs again, as a cluster's does; held after the same tries.
+/// line and runs again, as a cluster's does. Unlike a cluster's, it is never
+/// held: nothing was started, so it waits for room however many times the
+/// node measures too little (#1465), and never ends as a failed preparation.
 #[tokio::test]
 async fn a_check_the_nodes_own_machine_had_no_room_for_queues_and_runs_again() {
     state::isolate();
@@ -6241,20 +6283,24 @@ async fn a_check_the_nodes_own_machine_had_no_room_for_queues_and_runs_again() {
     let kinds = f.event_kinds("s1");
     assert!(!kinds.contains(&"review_rejected".to_string()), "{kinds:?}");
 
-    let backend = ShortOfRoom::new(&[short, short, short]);
-    let f = short_fixture(&format!("{}-held", test_name!()), backend, |_| {}).await;
+    // More measures short than a cluster's stops would take to hold it:
+    // still in line, never held, and run once there is room.
+    let backend = ShortOfRoom::new(&[short, short, short, short]);
+    let f = short_fixture(&format!("{}-long", test_name!()), backend, |_| {}).await;
     let v = f.tool("s1", "submit_review", submit_waiting(&f, 0)).await;
     let handle = v["review_id"].as_str().unwrap().to_string();
-    let mut held = Value::Null;
-    for _ in 0..100 {
-        held = f.status_tool(&handle).await;
-        if held["held"] == true {
+    let mut seen = Value::Null;
+    for _ in 0..400 {
+        seen = f.status_tool(&handle).await;
+        assert_ne!(seen["held"], true, "a measure short is never held: {seen}");
+        if seen["state"] == "new" {
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
-    assert_eq!(held["held"], true, "{held}");
-    assert!(f.store.open_reviews().unwrap().is_empty());
+    assert_eq!(seen["state"], "new", "{seen}");
+    let kinds = f.event_kinds("s1");
+    assert!(!kinds.contains(&"check_held".to_string()), "{kinds:?}");
 }
 
 /// A check that never fits is not tried for ever, and not rejected either:

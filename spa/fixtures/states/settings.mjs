@@ -475,11 +475,11 @@ const POLICY = {
   signing_key_present: true,
   key_holders: [
     { node_id: SELF, name: 'laptop', is_self: true },
-    { node_id: PEER, name: 'workstation', is_self: false },
+    { node_id: PEER, name: 'work-pod', is_self: false },
   ],
   nodes: [
-    { node_id: SELF, name: 'laptop', is_self: true, reachable: true, app_version: '0.70.0', bundle_sha256: 'a1f9c04e77b2d3e8c5b6f0a9d2e1c4b7a8f3d6e9c0b5a2f1e4d7c8b9a6f3e0d1', version: 12, standing: 'installed' },
-    { node_id: PEER, name: 'workstation', is_self: false, reachable: true, app_version: '0.70.0', bundle_sha256: 'a1f9c04e77b2d3e8c5b6f0a9d2e1c4b7a8f3d6e9c0b5a2f1e4d7c8b9a6f3e0d1', version: 12, standing: 'applied' },
+    { node_id: SELF, name: 'laptop', is_self: true, reachable: true, app_version: '0.29.0', bundle_sha256: 'a1f9c04e77b2d3e8c5b6f0a9d2e1c4b7a8f3d6e9c0b5a2f1e4d7c8b9a6f3e0d1', version: 12, standing: 'installed' },
+    { node_id: PEER, name: 'work-pod', is_self: false, reachable: true, app_version: '0.29.0', bundle_sha256: 'a1f9c04e77b2d3e8c5b6f0a9d2e1c4b7a8f3d6e9c0b5a2f1e4d7c8b9a6f3e0d1', version: 12, standing: 'applied' },
   ],
 }
 /** v13 as a newer build ships it: one rule added, two tools added to
@@ -497,7 +497,7 @@ const POLICY_12_WITH_READS = {
   shipped: { version: 13, toml: SHIPPED_13 },
 }
 const SHA_13 = 'b7c2e91f04d8a3c6e5f1b0d9a8c7e6f5d4c3b2a1f0e9d8c7b6a5f4e3d2c1b0a9'
-/** v13 installed here a minute ago; the workstation still runs v12. */
+/** v13 installed here a minute ago; work-pod still runs v12. */
 const POLICY_13_BEHIND = {
   ...POLICY,
   installed: { ...bundle(13, SHA_13), toml: SHIPPED_13 },
@@ -583,22 +583,6 @@ const REPO_ENV = {
     },
   ],
 }
-
-/** An offer another node made this one (`/api/repos/offers`). */
-const offer = (id, state, repo, received, decided, path, note) => ({
-  id,
-  sender_node: PEER,
-  sender_name: 'bazzite',
-  channel: 'personal',
-  repo,
-  recipe: {},
-  note,
-  received_ms: received,
-  expires_ms: received + 7 * 86400000,
-  state,
-  decided_ms: decided,
-  decided_path: path,
-})
 
 // The repository screen reads its entries and their builds from
 // `/api/repos/environments`; node.toml (`/api/config`) says the same table
@@ -779,6 +763,15 @@ const BASE = {
     last_error: null,
   },
 }
+// The switcher's peers (`?node=`): the reachable one answers its admin routes
+// (`nodePath`) as this node does; build-box, unreachable, refuses each.
+const unreachable = { status: 502, body: { error: { code: 502, message: 'build-box is not reachable: last seen 2 days ago' } } }
+for (const route of ['channels', 'plugins', 'restart', 'authority/grants']) {
+  BASE[`/api/nodes/${PEER}/admin/${route}`] = BASE[`/api/${route}`]
+  BASE[`/api/nodes/${GONE}/admin/${route}`] = unreachable
+}
+BASE[`/api/nodes/${PEER}/config`] = { ...CONFIG, node: { id: PEER, name: 'work-pod', is_self: false } }
+BASE[`/api/nodes/${GONE}/config`] = unreachable
 const api = (over = {}) => ({ ...BASE, ...over })
 const fail = (status, message) => ({ status, body: { error: { code: status, message } } })
 const never = () => new Promise(() => {})
@@ -875,7 +868,12 @@ const S = (id, route, title, rest = {}) => {
   if (rest.act && rest.full !== false) {
     state.act = async (page, ctx) => {
       await rest.act(page, ctx)
-      await page.evaluate(() => window.scrollTo(0, 0))
+      // Where the act left the page, so a page past the audit's height cap is
+      // cut around it rather than at the top.
+      await page.evaluate(() => {
+        window.__auditFocus = window.scrollY
+        window.scrollTo(0, 0)
+      })
     }
   }
   return state
@@ -1187,24 +1185,6 @@ export default [
       await page.locator('.builds details').first().evaluate((el) => (el.open = true))
     },
   }),
-  S('repositories-offers', '/settings#channels', 'Repositories: one offer waiting, decided ones on their entries', {
-    since: '#1163',
-    note: 'The inbox lists only the pending offer. orbit was offered and accepted twice: its entry says the latest inline with the sender\'s note, the earlier one under history (opened here). Each repository appears once.',
-    over: {
-      '/api/repos/offers': {
-        offers: [
-          offer('o-new', 'pending', 'github.com/op/site', -600000, null, null, 'Composer and npm, as on the build box.'),
-          offer('o-2', 'accepted', 'github.com/op/orbit', -3600000, -120000, 'github.com/op/orbit', 'Adds cargo-nextest to the prepare steps.'),
-          offer('o-1', 'superseded', 'github.com/op/orbit', -604800000, -120000, 'github.com/op/orbit', null),
-          offer('o-0', 'declined', 'github.com/op/orbit', -1209600000, -1209000000, null, null),
-        ],
-      },
-    },
-    act: async (page) => {
-      for (const d of await page.locator('details.entry').all()) await d.evaluate((el) => (el.open = true))
-      await page.getByText('history').first().click()
-    },
-  }),
   S('repositories-empty', '/settings#channels', 'Repositories: no entries', {
     over: withRepos({ ...REPO_ENV, entries: [] }),
   }),
@@ -1237,26 +1217,30 @@ export default [
   }),
   S('devices-on', '/settings#device', 'Devices: push on, test accepted', {
     init: pushStub({ subscribed: true }),
-    over: { 'POST /api/push/test': { sent: [{ id: 'd-1', outcome: 'accepted', service_accepted: true }, { id: 'd-2', outcome: 'accepted', service_accepted: true }, { id: 'd-3', outcome: 'gone (410)', service_accepted: false }] } },
+    over: {
+      // The page renews this browser's subscription on load.
+      'POST /api/push/subscriptions': { id: 'd-1' },
+      'POST /api/push/test': { sent: [{ id: 'd-1', outcome: 'accepted', service_accepted: true }, { id: 'd-2', outcome: 'accepted', service_accepted: true }, { id: 'd-3', outcome: 'gone (410)', service_accepted: false }] },
+    },
     act: (page) => click(page, 'Send a test'),
   }),
   S('devices-denied', '/settings#device', 'Devices: enrolment stopped at the permission prompt', {
     since: '#403',
     note: 'The failure note is now red and names the stage: notifications blocked for this site.',
     init: pushStub({ permission: 'denied' }),
-    act: (page) => page.getByRole('checkbox').first().click(),
+    act: (page) => page.getByRole('checkbox', { name: /^Push from / }).click(),
   }),
   S('devices-push-service', '/settings#device', 'Devices: the browser push service refused', {
     since: '#403',
     init: pushStub({ subscribeError: ['AbortError', 'Registration failed - push service error'] }),
-    act: (page) => page.getByRole('checkbox').first().click(),
+    act: (page) => page.getByRole('checkbox', { name: /^Push from / }).click(),
   }),
   S('devices-node-failed', '/settings#device', 'Devices: the node did not record the device', {
     since: '#403',
     note: 'A 500 from POST /api/push/subscriptions: "its storage failed: …".',
     init: pushStub(),
     over: { 'POST /api/push/subscriptions': fail(500, 'database is locked') },
-    act: (page) => page.getByRole('checkbox').first().click(),
+    act: (page) => page.getByRole('checkbox', { name: /^Push from / }).click(),
   }),
   S('devices-unsupported', '/settings#device', 'Devices: push not available, none registered', {
     init: pushStub({ noPush: true }),
@@ -1376,7 +1360,7 @@ export default [
     over: { '/api/admin/policy': POLICY_13_BEHIND },
   }),
   S('policies-behind-diff', '/settings#everywhere', "Policies: a node's policy against this node's", {
-    note: "Diff on the workstation's row reads its bundle through it and shows v12 there against v13 here.",
+    note: "Diff on work-pod's row reads its bundle through it and shows v12 there against v13 here.",
     since: '#1417',
     over: {
       '/api/admin/policy': POLICY_13_BEHIND,
@@ -1388,7 +1372,7 @@ export default [
     },
   }),
   S('policies-pushed', '/settings#everywhere', 'Policies: pushed, the node not yet confirmed', {
-    note: 'After Push: the workstation shows sending…, the banner says Applied shows once each node confirms, and the new rollout is in the history fold.',
+    note: 'After Push: work-pod shows sending…, the banner says Applied shows once each node confirms, and the new rollout is in the history fold.',
     since: '#1417',
     over: {
       '/api/admin/policy': {
@@ -1413,7 +1397,7 @@ export default [
   S('policies-key-elsewhere', '/settings#everywhere', 'Policies: this node does not hold the operator key', {
     note: 'The preview still opens, and in place of Sign the panel names the node that holds the key.',
     since: '#1293',
-    over: { '/api/admin/policy': { ...POLICY_12_WITH_READS, signing_key_present: false, key_holders: [{ node_id: PEER, name: 'workstation', is_self: false }] } },
+    over: { '/api/admin/policy': { ...POLICY_12_WITH_READS, signing_key_present: false, key_holders: [{ node_id: PEER, name: 'work-pod', is_self: false }] } },
     act: async (page) => {
       await click(page, 'Preview', { exact: true })
       await page.locator('.cm-editor').first().waitFor()
@@ -1446,13 +1430,12 @@ export default [
   S('policies-grant-confirm', '/settings#nodes', 'Policies: terminal grant, then its confirmation', {
     note: 'Terminal grant target format with its help icon, advanced scope open, then the exact-grant confirmation.',
     act: async (page) => {
-      const form = page.locator('.grid').last()
-      await page.locator('select').filter({ hasText: 'ticket transition' }).first().selectOption('terminal')
+      const action = page.locator('label').filter({ has: page.locator('span', { hasText: /^Action$/ }) })
+      await action.locator('select').selectOption('terminal')
       await page.locator('details.advanced-grant').evaluate((el) => (el.open = true))
       await page.getByPlaceholder('limit to one session id').fill('s-run')
       await page.getByPlaceholder('github:owner/repo:pr:42').fill('terminal:s-run:/workspaces/s-run/orbit')
       await page.getByPlaceholder('why this exact scoped action is needed').fill('Reproduce the flaky integration test by hand.')
-      void form
       await scrollTo(page, 'Session required')
     },
   }),
@@ -1529,7 +1512,9 @@ export default [
       },
     },
     act: async (page) => {
-      await click(page, 'Restart', { exact: true })
+      // The node's own Restart, not a plugin instance's.
+      const card = page.locator('section.card').filter({ has: page.locator('h3').filter({ hasText: /^Restart/ }) })
+      await card.first().getByRole('button', { name: 'Restart', exact: true }).first().click()
     },
   }),
   S('maintenance-reconciling', '/settings#nodes', 'System: the node setting up its boundary after an update', {
@@ -1616,7 +1601,7 @@ export default [
     over: { '/api/nodes': [selfNode({ loopback: false }), peerNode(), goneNode()] },
     act: async (page) => {
       await page.getByLabel('Find a key').fill('image')
-      await scrollTo(page, '[boundary]')
+      await scrollTo(page, '[sandbox]')
     },
   }),
   S('config-advanced', '/settings#nodes', 'Configuration: Advanced, the file as the node reads it', {
@@ -1640,7 +1625,10 @@ export default [
   }),
   S('maintenance-storage', '/settings#nodes', 'System: reclaimable storage found', {
     over: {
+      // A node's answer carries the schedule beside what it found.
       'POST /api/maintenance/storage': {
+        scheduled: { every_secs: 86400, next_ms: 4 * 3_600_000, last: null },
+        scheduled_line: 'automatic sweep: none since the node started; next in 4h, every 1d',
         applied: false,
         items: [
           { kind: 'volume', name: 'tracon-ws-s-8c1f0e2a', remove: true, reason: 'session s-8c1f0e2a archived 9 days ago' },

@@ -314,7 +314,13 @@ pub trait Backend: Send + Sync {
     /// (`provider::room`). DigitalOcean is the exception by design: it makes
     /// a droplet sized to each sandbox, so there is no shared machine to run
     /// short of, and its own limits (`max_sessions`, `[spend]`) hold it.
-    async fn room(&self) -> Option<Result<crate::provider::room::Fit, String>> {
+    ///
+    /// `figure` is the repository's own (`[[repo]] memory`), which sizes a
+    /// session and its check on a machine (`provider::memory::limit`).
+    async fn room(
+        &self,
+        _figure: Option<u64>,
+    ) -> Option<Result<crate::provider::room::Fit, String>> {
         None
     }
     /// Whether every session start here is held to `room`, whatever else

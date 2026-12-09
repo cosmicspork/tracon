@@ -3695,10 +3695,17 @@ impl Manager {
             );
             local.room = match unschedulable {
                 Some(said) => Some(Room::unschedulable(said)),
-                None => self.backend.room().await.map(|read| match read {
-                    Ok(fit) => Room::Read(fit),
-                    Err(unread) => Room::Unread { unread },
-                }),
+                None => self
+                    .backend
+                    .room(
+                        origin
+                            .and_then(|repo| crate::provider::memory::repo_figure(&self.cfg, repo)),
+                    )
+                    .await
+                    .map(|read| match read {
+                        Ok(fit) => Room::Read(fit),
+                        Err(unread) => Room::Unread { unread },
+                    }),
             };
             providers.push(local);
         }
@@ -5448,8 +5455,9 @@ impl Manager {
         let required = placing::resolve(&self.cfg, channel, origin)
             .requirements
             .memory_bytes();
+        let figure = origin.and_then(|repo| crate::provider::memory::repo_figure(&self.cfg, repo));
         Some((
-            crate::provider::memory::limit(&self.cfg, runtime, required, false),
+            crate::provider::memory::limit(&self.cfg, runtime, figure, required, false),
             self.node_name(&self.node_id),
         ))
     }

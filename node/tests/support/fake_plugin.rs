@@ -36,6 +36,9 @@
 //!   (`data.stale`), and recorded in `calls.jsonl` with `"refused": "stale"`.
 //! - `marked`: `sql` carries `"x-tracon-format": "fake_wiki"` in the listing.
 //!
+//! Each `tools/call`, `tracon/preview` and `tracon/format/convert` is also
+//! appended whole (`{method, params}`) to `requests.jsonl`.
+//!
 //! `tracon/format/convert` converts `fake_wiki` (`h1. X` is `# X`, `*b*` is
 //! `**b**`) to `markdown` and back; anything else is `-32602`.
 //!
@@ -309,6 +312,18 @@ async fn mcp(
         if !fake.sessions.lock().unwrap().contains(session) {
             return StatusCode::NOT_FOUND.into_response();
         }
+    }
+    // What the node sends a plugin, as it sent it: the plugin contract's
+    // request side (`plugin_contract.rs`).
+    if matches!(
+        request["method"].as_str(),
+        Some("tools/call" | "tracon/preview" | "tracon/format/convert")
+    ) {
+        append(
+            &fake,
+            "requests.jsonl",
+            &json!({ "method": request["method"], "params": request["params"] }),
+        );
     }
     match request["method"].as_str() {
         Some("initialize") => {

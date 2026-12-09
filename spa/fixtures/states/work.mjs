@@ -16,8 +16,9 @@ const H = 3_600_000
 const D = 86_400_000
 const SELF = baseline['/api/node'].id
 
-// Ids as the node mints them: hex, long enough that `short()` matters.
-const ID = {
+// Ids as the node mints them: 64 hex characters, so an address names the
+// task by id rather than by a name to resolve.
+const ID = Object.fromEntries(Object.entries({
   limits: 'b07d13e8a2f94c61',
   retry: '4e2a9c0d71b85f36',
   export: 'c81f5e2b09a4d7e3',
@@ -30,7 +31,7 @@ const ID = {
   long: 'a9e1c4f7b2d06358',
   laned: '6d2b8f0e4a7c1953',
   lanedChild: 'b4e8a1d6f03c7295',
-}
+}).map(([k, v]) => [k, v.repeat(4)]))
 const SID = {
   plan: '3f9a2c71e0b4d865',
   exec1: '8b4e0d2a6c19f753',
@@ -149,7 +150,27 @@ function itemApi(it, o = {}) {
     },
     [`${path}/continuation`]: o.continuation ?? (it === planned ? plannedContinuation : continuation(it)),
     '/api/sessions': sessionsWithRun,
+    // The plan document an item links, by its slug.
+    'GET /api/docs/personal/*': (req) => planDoc(req.path.split('/').pop()),
     ...(o.api ?? {}),
+  }
+}
+
+function planDoc(slug) {
+  return {
+    id: `doc-${slug}`,
+    channel: 'personal',
+    slug,
+    kind: 'plan',
+    title: `Plan: ${slug.replace(/^plan-/, '').replace(/-/g, ' ')}`,
+    body: '# Plan\n\n1. Read the current path.\n2. Change it behind a test.\n3. Verify with the suite.\n',
+    hash: 'a7'.repeat(32),
+    format: 'markdown',
+    hlc_ms: -26 * H,
+    deleted: 0,
+    archived: 0,
+    created_ms: -26 * H,
+    updated_ms: -26 * H,
   }
 }
 
@@ -808,9 +829,9 @@ const states = [
   {
     id: 'work-item-not-found',
     area: 'work',
-    route: '/tasks/0000deadbeef0000',
+    route: `/tasks/${'0000deadbeef0000'.repeat(4)}`,
     title: 'No such item',
-    api: { '/api/work/0000deadbeef0000': err(404, 'no work item 0000deadbeef0000') },
+    api: { [`/api/work/${'0000deadbeef0000'.repeat(4)}`]: err(404, `no work item ${'0000deadbeef0000'.repeat(4)}`) },
   },
   {
     id: 'work-item-loading',

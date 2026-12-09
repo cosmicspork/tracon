@@ -21,9 +21,20 @@ pub struct MemoryLimit {
     pub runtime: ProviderKind,
     /// None: the runtime gives the sandbox no limit of the node's own.
     pub bytes: Option<u64>,
-    /// The key that sets it: `runtime.kubernetes.memory`, or
-    /// `placement.require.memory` when a repository's requirement raised it.
+    /// The key that sets it: `runtime.kubernetes.memory`, `repo.memory`
+    /// for a repository's own figure, a runtime's `min_memory` that raised
+    /// it, or `placement.require.memory` when a repository's requirement
+    /// raised it.
     pub key: &'static str,
+    /// The part of `bytes` that is the harness's (`[runtime]
+    /// harness_memory`), for a session given its repository's figure plus
+    /// the harness's; 0 otherwise.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub harness: u64,
+}
+
+fn is_zero(value: &u64) -> bool {
+    *value == 0
 }
 
 /// The key that sizes a sandbox's memory on `runtime`.
@@ -36,17 +47,82 @@ pub fn key(runtime: ProviderKind) -> &'static str {
     }
 }
 
-/// What a sandbox on `runtime` is allowed now, given what the repository
-/// requires (`require.memory`, in bytes), if anything. `check` asks for a
-/// check's or a preparation's sandbox, which Kubernetes sizes apart.
+/// What `[runtime] harness_memory` gives a session's harness beside its
+/// repository's figure: 1G when unset.
+pub const HARNESS_MEMORY: u64 = 1 << 30;
+
+/// A repository's own figure (`[[repo]] memory`), for the repository at
+/// `path`. None where its entry states none, or it has no entry.
+pub fn repo_figure(cfg: &Config, path: &std::path::Path) -> Option<u64> {
+    cfg.repos()
+        .iter()
+        .find(|entry| entry.matches(path))
+        .and_then(|entry| parse_size(&entry.memory).ok())
+}
+
+/// [`repo_figure`] for the repository a run's labels name by its directory
+/// (`runner::RunLabels::repo`). None when no entry, or more than one, has
+/// that name.
+pub fn repo_figure_named(cfg: &Config, name: &str) -> Option<u64> {
+    let repos = cfg.repos();
+    let mut named = repos.iter().filter(|entry| {
+        entry
+            .path
+            .file_name()
+            .is_some_and(|file| file.to_string_lossy() == name)
+    });
+    let entry = named.next()?;
+    if named.next().is_some() {
+        return None;
+    }
+    parse_size(&entry.memory).ok()
+}
+
+/// What a sandbox on `runtime` is allowed now, given the repository's own
+/// figure (`[[repo]] memory`, in bytes) and what it requires
+/// (`require.memory`, in bytes), if anything. `check` asks for a check's or
+/// a preparation's sandbox, which Kubernetes sizes apart.
+///
+/// On Apple and Podman a repository's figure stands in for the runtime's
+/// `memory`, raised to its `min_memory` (load refuses one above
+/// `max_memory`); a check gets the figure, a session the figure plus
+/// `[runtime] harness_memory`. A repository with no figure gets the
+/// runtime's `memory` for both, as before. `require.memory` raises either.
+/// Kubernetes and DigitalOcean size as before.
 pub fn limit(
     cfg: &Config,
     runtime: ProviderKind,
+    figure: Option<u64>,
     required: Option<u64>,
     check: bool,
 ) -> MemoryLimit {
     let live = cfg.live();
     let configured = |value: &str| parse_size(value).ok();
+    let (bounds, harness) = match runtime {
+        ProviderKind::Podman => (
+            Some((
+                configured(&live.runtime.podman.min_memory),
+                configured(&live.runtime.podman.max_memory),
+                "runtime.podman.min_memory",
+                "runtime.podman.max_memory",
+            )),
+            &live.runtime.harness_memory,
+        ),
+        ProviderKind::Apple => (
+            Some((
+                configured(&live.runtime.apple.min_memory),
+                configured(&live.runtime.apple.max_memory),
+                "runtime.apple.min_memory",
+                "runtime.apple.max_memory",
+            )),
+            &live.runtime.harness_memory,
+        ),
+        _ => (None, &live.runtime.harness_memory),
+    };
+    let harness = match harness.trim() {
+        "" => HARNESS_MEMORY,
+        set => configured(set).unwrap_or(HARNESS_MEMORY),
+    };
     let own = match runtime {
         ProviderKind::Podman => configured(&live.runtime.podman.memory),
         ProviderKind::Apple => configured(&live.runtime.apple.memory),
@@ -63,28 +139,46 @@ pub fn limit(
         ProviderKind::DigitalOcean => configured(&live.digitalocean.memory),
     };
     drop(live);
+    let mut sized = MemoryLimit {
+        runtime,
+        bytes: own,
+        key: match (runtime, check) {
+            (ProviderKind::Kubernetes, true) => "runtime.kubernetes.resources.command.memory_limit",
+            _ => key(runtime),
+        },
+        harness: 0,
+    };
+    if let (Some((min, max, min_key, max_key)), Some(figure)) = (bounds, figure) {
+        sized.bytes = Some(figure);
+        sized.key = "repo.memory";
+        if let Some(min) = min.filter(|min| figure < *min) {
+            sized.bytes = Some(min);
+            sized.key = min_key;
+        }
+        // Load refuses a figure above it; one that got past is held to it.
+        if let Some(max) = max.filter(|max| figure > *max) {
+            sized.bytes = Some(max);
+            sized.key = max_key;
+        }
+        if !check {
+            sized.bytes = sized.bytes.map(|bytes| bytes + harness);
+            sized.harness = harness;
+        }
+    }
     // A pod's limit is the pod spec's; a requirement above it is refused by
     // placement rather than met. The others make the sandbox at least as big.
     let raised = match runtime {
         ProviderKind::Kubernetes => None,
-        _ => required.filter(|req| own.is_none_or(|own| *req > own)),
+        _ => required.filter(|req| sized.bytes.is_none_or(|own| *req > own)),
     };
     match raised {
         Some(bytes) => MemoryLimit {
             runtime,
             bytes: Some(bytes),
             key: "placement.require.memory",
+            harness: 0,
         },
-        None => MemoryLimit {
-            runtime,
-            bytes: own,
-            key: match (runtime, check) {
-                (ProviderKind::Kubernetes, true) => {
-                    "runtime.kubernetes.resources.command.memory_limit"
-                }
-                _ => key(runtime),
-            },
-        },
+        None => sized,
     }
 }
 
@@ -153,6 +247,7 @@ mod tests {
             runtime: ProviderKind::Kubernetes,
             bytes: Some(2 << 30),
             key: key(ProviderKind::Kubernetes),
+            harness: 0,
         };
         assert_eq!(
             out_of_memory(&limit, "home"),
@@ -162,6 +257,7 @@ mod tests {
             runtime: ProviderKind::Podman,
             bytes: None,
             key: key(ProviderKind::Podman),
+            harness: 0,
         };
         assert_eq!(
             out_of_memory(&open, "laptop"),
@@ -174,26 +270,88 @@ mod tests {
     fn the_figure_is_the_runtimes_unless_a_requirement_raises_it() {
         let mut cfg = Config::default();
         cfg.runtime.podman.memory = "2G".into();
-        let own = limit(&cfg, ProviderKind::Podman, None, false);
+        let own = limit(&cfg, ProviderKind::Podman, None, None, false);
         assert_eq!(
             (own.bytes, own.key),
             (Some(2 << 30), "runtime.podman.memory")
         );
-        let raised = limit(&cfg, ProviderKind::Podman, Some(6 << 30), false);
+        let raised = limit(&cfg, ProviderKind::Podman, None, Some(6 << 30), false);
         assert_eq!(
             (raised.bytes, raised.key),
             (Some(6 << 30), "placement.require.memory")
         );
-        let unset = limit(&cfg, ProviderKind::Apple, None, false);
+        let unset = limit(&cfg, ProviderKind::Apple, None, None, false);
         assert_eq!((unset.bytes, unset.key), (None, "runtime.apple.memory"));
         // A pod's limit is the pod spec's, whatever a repository asks.
-        let pod = limit(&cfg, ProviderKind::Kubernetes, Some(64 << 30), false);
+        let pod = limit(&cfg, ProviderKind::Kubernetes, None, Some(64 << 30), false);
         assert_eq!(pod.key, "runtime.kubernetes.memory");
         assert_eq!(pod.bytes, Some(4 << 30));
-        let check = limit(&cfg, ProviderKind::Kubernetes, None, true);
+        let check = limit(&cfg, ProviderKind::Kubernetes, None, None, true);
         assert_eq!(
             check.key,
             "runtime.kubernetes.resources.command.memory_limit"
         );
+    }
+
+    #[test]
+    fn a_repositorys_figure_sizes_its_checks_and_with_the_harness_its_sessions() {
+        const GI: u64 = 1 << 30;
+        let mut cfg = Config::default();
+        cfg.runtime.apple.memory = "6G".into();
+        fn at(
+            cfg: &Config,
+            figure: Option<u64>,
+            required: Option<u64>,
+            check: bool,
+        ) -> (Option<u64>, &'static str, u64) {
+            let l = limit(cfg, ProviderKind::Apple, figure, required, check);
+            (l.bytes.map(|b| b / GI), l.key, l.harness / GI)
+        }
+        // No figure: the runtime's, for both, as before.
+        assert_eq!(
+            at(&cfg, None, None, true),
+            (Some(6), "runtime.apple.memory", 0)
+        );
+        assert_eq!(
+            at(&cfg, None, None, false),
+            (Some(6), "runtime.apple.memory", 0)
+        );
+        // A figure: the check gets it, the session it and 1G of harness.
+        assert_eq!(
+            at(&cfg, Some(2 * GI), None, true),
+            (Some(2), "repo.memory", 0)
+        );
+        assert_eq!(
+            at(&cfg, Some(2 * GI), None, false),
+            (Some(3), "repo.memory", 1)
+        );
+        // A requirement above it raises it.
+        assert_eq!(
+            at(&cfg, Some(2 * GI), Some(4 * GI), false),
+            (Some(4), "placement.require.memory", 0)
+        );
+        assert_eq!(
+            at(&cfg, Some(2 * GI), Some(GI), true),
+            (Some(2), "repo.memory", 0)
+        );
+        // Raised to the floor; held to the ceiling.
+        cfg.runtime.apple.min_memory = "3G".into();
+        cfg.runtime.apple.max_memory = "8G".into();
+        cfg.runtime.harness_memory = "2G".into();
+        assert_eq!(
+            at(&cfg, Some(2 * GI), None, true),
+            (Some(3), "runtime.apple.min_memory", 0)
+        );
+        assert_eq!(
+            at(&cfg, Some(2 * GI), None, false),
+            (Some(5), "runtime.apple.min_memory", 2)
+        );
+        assert_eq!(
+            at(&cfg, Some(16 * GI), None, true),
+            (Some(8), "runtime.apple.max_memory", 0)
+        );
+        // Kubernetes sizes by its pod spec, whatever the figure.
+        let pod = limit(&cfg, ProviderKind::Kubernetes, Some(2 * GI), None, false);
+        assert_eq!(pod.key, "runtime.kubernetes.memory");
     }
 }

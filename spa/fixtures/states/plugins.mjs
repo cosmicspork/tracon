@@ -44,6 +44,12 @@ const CUSTOM_NAV = JSON.stringify([
   { kind: 'builtin', id: 'usage' },
   { kind: 'plugin', name: 'hora' },
 ])
+// Home's composer asks of the repository it starts on: nothing missing.
+const ready = (purpose) => ({ purpose, ready: true, missing: [], notes: [] })
+const COMPOSER = {
+  '/api/readiness': (req) => ({ channel: req.query.channel, repo: req.query.repo, investigate: ready('investigate'), verify: ready('verify'), publish: ready('publish') }),
+  '/api/preparation': (req) => ({ repo: req.query.repo, image: 'localhost/tracon-claude:2.5.0', image_source: 'harness image', devcontainer_image: null, lockfiles: [], install: null, prepare: [], egress: [], incompatible: [], ready: true }),
+}
 const withNav = new Function(`try { localStorage.setItem('tracon-nav:${NODE_ID}', ${JSON.stringify(CUSTOM_NAV)}) } catch {}`)
 const ICONS = {
   '/api/plugins/workboard/icon': ICON('#7fa6c9'),
@@ -199,7 +205,7 @@ export default [
     note: 'A plugin entry shows its icon and title; hora is in the list but skipped while it is offered on no channel. On a phone the first four fill the bar.',
     since: '#1150',
     init: withNav,
-    api: { '/api/plugins': PLUGINS, ...ICONS },
+    api: { '/api/plugins': PLUGINS, ...ICONS, ...COMPOSER },
   },
   {
     id: 'plugins-nav-more',

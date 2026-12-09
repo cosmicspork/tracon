@@ -36,7 +36,10 @@
   // and there is nothing in it to edit.
   const egress = $derived(isEgress(permission))
   const warmUp = $derived(isWarmUpEgress(permission))
-  const fields = $derived(egress || allowElsewhere ? [] : editableFields(permission, peer))
+  // A held call is read and edited on its own page, a known peer's too (read
+  // from its owner); only one whose owner is not known here has no page.
+  const noPage = $derived(!owner)
+  const fields = $derived(egress || allowElsewhere ? [] : editableFields(permission, noPage))
   const held = $derived(unreachableReason(store.nodes, store.mesh, permission.node_id))
   // Its node's frames reach this one minutes late: it may be decided there.
   const stale = $derived(held === null ? staleReason(store.nodes, permission.node_id) : null)
@@ -53,7 +56,7 @@
   // A setup proposal its session raised: allowing it can restart the session.
   const restartable = $derived(options.some((o) => o.kind === 'allow_restart'))
   // A held call is read and edited on its own page; its card names it.
-  const request = $derived(cardRequest(permission, peer))
+  const request = $derived(cardRequest(permission, noPage))
   // Asked only because the running policy is older than the build's.
   const note = $derived(policyNote(permission))
   const noteTool = $derived.by(() => {

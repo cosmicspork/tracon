@@ -141,6 +141,13 @@ pub struct CheckReport {
     /// run is one to make again when there is room, not a verdict.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub no_room: Option<String>,
+    /// Whether [`Self::no_room`] was this node's own measure of its machine
+    /// ([`crate::provider::room::HOST_SHORT`]): nothing was started, so the
+    /// checks wait in line for room for as long as it takes rather than
+    /// being held after a few tries, which is for a cluster that took a pod
+    /// and put it out.
+    #[serde(skip)]
+    pub no_room_measured: bool,
     /// Where the checks ran when it was not the node's own runtime, and
     /// what that provider confirmed they ran in.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -323,6 +330,7 @@ pub async fn run_required_for(
     // the candidate is prepared once, however many checks it has.
     let mut prepared: Option<(Result<Prepared, Stopped>, u64)> = None;
     let mut short_of_room = None;
+    let mut measured = false;
 
     for (index, command) in commands.iter().enumerate() {
         // Nothing new is started for work that has been withdrawn.
@@ -580,7 +588,13 @@ pub async fn run_required_for(
         // How a killed check is said: for memory, when its sandbox reported
         // that; otherwise a SIGKILL whose cause is not guessed at.
         let killed = match &finished {
-            Ok(Ok(output)) => killed_line(cfg, store, backend.kind(), output),
+            Ok(Ok(output)) => killed_line(
+                cfg,
+                store,
+                backend.kind(),
+                environment.repo.as_deref(),
+                output,
+            ),
             _ => None,
         };
         let (outcome, exit, mut tail_text, mut metadata) = match finished {
@@ -593,6 +607,7 @@ pub async fn run_required_for(
                 let reason = no_room(&error).unwrap_or_default();
                 let message = error.to_string();
                 short_of_room = Some(message.clone());
+                measured = reason == crate::provider::room::HOST_SHORT;
                 (
                     "interrupted",
                     None,
@@ -725,6 +740,7 @@ pub async fn run_required_for(
     if let Some((Err(Stopped::Unprepared(failure)), _)) = &prepared {
         if failure.no_room.is_some() {
             short_of_room = Some(failure.message.clone());
+            measured = failure.no_room == Some(crate::provider::room::HOST_SHORT);
         }
     }
     // The checks are over; the tree they were copied from, and the cache
@@ -749,6 +765,7 @@ pub async fn run_required_for(
         image: recorded_image,
         image_source: environment.image_source,
         cancelled,
+        no_room_measured: measured && short_of_room.is_some(),
         no_room: short_of_room,
         elsewhere: None,
         no_checks: environment
@@ -896,6 +913,7 @@ fn killed_line(
     cfg: &crate::config::Config,
     store: &crate::store::Store,
     backend: &str,
+    repo: Option<&str>,
     output: &std::process::Output,
 ) -> Option<Killed> {
     use crate::provider::memory;
@@ -915,7 +933,8 @@ fn killed_line(
                 limit: None,
             });
         };
-        let limit = memory::limit(cfg, runtime, None, true);
+        let figure = repo.and_then(|repo| memory::repo_figure_named(cfg, repo));
+        let limit = memory::limit(cfg, runtime, figure, None, true);
         return Some(Killed {
             line: memory::out_of_memory(&limit, &node),
             limit: Some(json!({
@@ -1814,20 +1833,21 @@ pub(crate) mod tests {
             stderr: stderr.as_bytes().to_vec(),
         };
         let oom = output(137, &format!("building\n{}\n", crate::runner::OOM_NOTE));
-        let killed = killed_line(&cfg, &store, "kubernetes", &oom).expect("said");
+        let killed = killed_line(&cfg, &store, "kubernetes", None, &oom).expect("said");
         assert_eq!(
             killed.line,
             "killed: out of memory at 2 GB on this node's Kubernetes runtime \
              (`runtime.kubernetes.resources.command.memory_limit`)"
         );
         assert_eq!(killed.limit.unwrap()["bytes"], json!(2u64 << 30));
-        let unknown = killed_line(&cfg, &store, "kubernetes", &output(137, "")).expect("said");
+        let unknown =
+            killed_line(&cfg, &store, "kubernetes", None, &output(137, "")).expect("said");
         assert_eq!(
             unknown.line,
             "killed by SIGKILL (exit 137); the runtime did not report it as out of memory, \
              so the cause is unknown"
         );
-        assert!(killed_line(&cfg, &store, "kubernetes", &output(1, "")).is_none());
+        assert!(killed_line(&cfg, &store, "kubernetes", None, &output(1, "")).is_none());
     }
 
     /// A store with the one node every test session belongs to.

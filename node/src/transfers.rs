@@ -2054,6 +2054,99 @@ mod tests {
         extras
     }
 
+    /// `tracon session show <package> --jsonl` is a contract
+    /// (`docs/reference/stability.md`): every line one object with a string
+    /// `kind`, the kinds a package with every optional part produces exactly
+    /// these, and each kind keeping its named payload key with its JSON type.
+    /// Removing or renaming a kind or its key fails here; so does a new kind,
+    /// until it is added to the list and documented. A new key on a kind
+    /// passes.
+    #[test]
+    fn the_package_jsonl_kinds_and_their_keys_are_a_contract() {
+        // (kind, payload key, JSON type of that key)
+        const KINDS: &[(&str, &str, &str)] = &[
+            ("package", "id", "string"),
+            ("candidate", "candidate", "object"),
+            ("evidence", "evidence", "object"),
+            ("note", "text", "string"),
+            ("git", "branch", "string"),
+            ("source", "session_id", "string"),
+            ("fork", "branch", "string"),
+            ("document", "slug", "string"),
+            ("memory", "id", "string"),
+            ("file", "path", "string"),
+        ];
+        let (store, identity, candidate_id) = setup();
+        store
+            .write_change(
+                "node",
+                "personal",
+                "document",
+                tracon_sync::ChangeOp::Upsert,
+                "doc-1",
+                json!({
+                    "channel": "personal", "slug": "guide-a", "kind": "guide", "title": "A",
+                    "body": "# A", "hash": "hash", "created_ms": 1, "updated_ms": 1,
+                }),
+            )
+            .unwrap();
+        store
+            .write_change(
+                "node",
+                "personal",
+                "memory",
+                tracon_sync::ChangeOp::Upsert,
+                "mem-1",
+                json!({
+                    "channel": "personal", "scope": "global", "scope_ref": Value::Null,
+                    "kind": "directive", "body": "always run the checks",
+                    "source_session": Value::Null, "source_node": Value::Null,
+                    "confidence": 1.0, "state": "active", "created_ms": 1, "updated_ms": 1,
+                }),
+            )
+            .unwrap();
+        let transfer = export_with(
+            &store,
+            &identity,
+            &candidate_id,
+            ContextSelection {
+                documents: vec!["guide-a".into()],
+                memories: vec!["mem-1".into()],
+                note: "picked up after the node went down".into(),
+            },
+            Some("receiver".into()),
+            forked_extras(),
+        )
+        .unwrap();
+        let type_of = |value: &Value| match value {
+            Value::Null => "null",
+            Value::Bool(_) => "boolean",
+            Value::Number(_) => "number",
+            Value::String(_) => "string",
+            Value::Array(_) => "array",
+            Value::Object(_) => "object",
+        };
+        let mut seen = std::collections::BTreeSet::new();
+        for line in package_jsonl(&transfer) {
+            // One object per line, as printed.
+            let printed = line.to_string();
+            assert!(!printed.contains('\n'), "{printed}");
+            let line: Value = serde_json::from_str(&printed).unwrap();
+            let kind = line["kind"]
+                .as_str()
+                .unwrap_or_else(|| panic!("no string kind: {line}"));
+            let (_, key, json_type) = KINDS
+                .iter()
+                .find(|(k, ..)| *k == kind)
+                .unwrap_or_else(|| panic!("kind {kind:?} is not in the contract's list: {line}"));
+            assert_eq!(type_of(&line[*key]), *json_type, "{kind}.{key}: {line}");
+            seen.insert(kind.to_string());
+        }
+        let listed: std::collections::BTreeSet<String> =
+            KINDS.iter().map(|(k, ..)| k.to_string()).collect();
+        assert_eq!(seen, listed, "a package with every part gives every kind");
+    }
+
     /// A fork's package is version 2 and signed with how the fork starts; a
     /// fork with no start, a start with no fork, or a malformed start is
     /// refused.

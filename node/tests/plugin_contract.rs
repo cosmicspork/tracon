@@ -283,3 +283,52 @@ fn generate_preview_token_vectors() {
         println!("{name}: {}", serde_json::to_string_pretty(&case).unwrap());
     }
 }
+
+/// The `tracon-plugin.toml` each released plugin ships, copied verbatim into
+/// `fixtures/plugin_contract/manifests/` (their repositories and commits are
+/// in that directory's README). A field made required, renamed or removed
+/// refuses one of them here, as it would refuse every installed copy at
+/// start. Files are only ever added: a manifest a past release accepted
+/// stays.
+const RELEASED_MANIFESTS: &[&str] = &[
+    "sql-review",
+    "jira-review",
+    "hora",
+    "hoja",
+    "workboard",
+    "share",
+];
+
+#[test]
+fn every_released_plugins_manifest_still_loads() {
+    let dir = format!(
+        "{}/tests/fixtures/plugin_contract/manifests",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().and_then(|e| e.to_str()) != Some("toml") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        let manifest = tracon::plugin::manifest::Manifest::parse(&text)
+            .unwrap_or_else(|error| panic!("{}: refused: {error}", path.display()));
+        let stem = path.file_stem().unwrap().to_str().unwrap();
+        // Named by the file: `<plugin>.toml`, or `<plugin>@<version>.toml`
+        // for an older release kept beside the latest.
+        assert_eq!(
+            stem.split('@').next().unwrap(),
+            manifest.name,
+            "{}",
+            path.display()
+        );
+        found.push(manifest.name);
+    }
+    for name in RELEASED_MANIFESTS {
+        assert!(
+            found.iter().any(|f| f == name),
+            "{name}'s released manifest is missing from {dir}"
+        );
+    }
+}

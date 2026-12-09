@@ -434,7 +434,7 @@ impl Backend for KubeBackend {
 
     /// The room on the node pod's machine, or in `[runtime.kubernetes.pool]`
     /// where one is set, read at most every `ROOM_FRESH`.
-    async fn room(&self) -> Option<Result<Fit, String>> {
+    async fn room(&self, _figure: Option<u64>) -> Option<Result<Fit, String>> {
         let mut last = self.room.lock().await;
         if let Some((at, read)) = last.as_ref() {
             if at.elapsed() < ROOM_FRESH {

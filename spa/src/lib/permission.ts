@@ -79,10 +79,11 @@ function isProse(value: unknown): value is string {
 // Only the prose arguments of a brokered call are offered for editing; keys,
 // slugs and ids stay as the agent sent them and show in the full request.
 // A held call is edited on its own page, against what it would change, so
-// its card offers nothing to edit; a peer's card cannot open that page, so it
+// its card offers nothing to edit. A peer's opens that page too, read from its
+// owner; only a card whose owner is not known here has no page to open, so it
 // keeps them.
-export function editableFields(p: Pick<Permission, 'kind' | 'raw_input'>, peer = false): EditableField[] {
-  if (isApproval(p) && !peer) return []
+export function editableFields(p: Pick<Permission, 'kind' | 'raw_input'>, noPage = false): EditableField[] {
+  if (isApproval(p) && !noPage) return []
   const args = toolArguments(p)
   if (!args) return []
   return Object.entries(args)
@@ -92,10 +93,11 @@ export function editableFields(p: Pick<Permission, 'kind' | 'raw_input'>, peer =
 
 /**
  * The request a card shows under "Full request", or null for none. A held
- * call's page shows it in full, so its card shows none; a peer's card cannot
- * open that page, so it shows the whole request, since nowhere else does.
+ * call's page shows it in full, so its card shows none, a known peer's too
+ * (its page is read from the owner). A card whose owner is not known here has
+ * no page to open, so it shows the whole request, since nowhere else does.
  */
-export function cardRequest(p: Pick<Permission, 'kind' | 'raw_input'>, peer: boolean): string | null {
+export function cardRequest(p: Pick<Permission, 'kind' | 'raw_input'>, noPage: boolean): string | null {
   if (!p.raw_input) return null
   let input: unknown
   try {
@@ -103,7 +105,7 @@ export function cardRequest(p: Pick<Permission, 'kind' | 'raw_input'>, peer: boo
   } catch {
     return p.raw_input
   }
-  if (isApproval(p) && !peer) return null
+  if (isApproval(p) && !noPage) return null
   return JSON.stringify(input, null, 2)
 }
 
