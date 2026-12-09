@@ -4066,6 +4066,37 @@ async fn the_submitter_hears_its_reviewer_and_the_verdict_while_it_waits() {
     assert_eq!(detail["reviewer"]["started_by"], "submission", "{detail}");
     assert_eq!(detail["reviewer"]["verdict_revision"], 1, "{detail}");
     assert_eq!(detail["reviewer"]["revision"], 1, "{detail}");
+
+    // The operator sends it back pointing at the reviewer's notes: the
+    // reviewer's verdict comes with the request, compact now it has been
+    // sent, and whole again when asked for.
+    let (status, body) = f
+        .call(
+            "POST",
+            &format!("/api/reviews/{id}/verdict"),
+            Some(json!({ "verdict": "revise", "reason": "see reviewer notes" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let s = f.status_tool(&id).await;
+    assert_eq!(s["state"], "changes_requested", "{s}");
+    assert_eq!(s["notes"], "see reviewer notes", "{s}");
+    assert_eq!(s["reviewer"]["verdict"], "request_changes", "{s}");
+    assert_eq!(s["reviewer"]["session_id"], reviewer.as_str(), "{s}");
+    assert_eq!(s["reviewer"]["findings_count"], 2, "{s}");
+    assert_eq!(s["reviewer"]["findings"], Value::Null, "{s}");
+    let s = tracon::mcp::review::call(
+        &f.store,
+        &f.manager,
+        &ctx,
+        "review_status",
+        &json!({ "review_id": id, "wait_secs": 0, "include_findings": true }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(s["state"], "changes_requested", "{s}");
+    assert_eq!(s["reviewer"]["summary"], "a.txt grew without a test", "{s}");
+    assert_eq!(s["reviewer"]["findings"][1]["note"], "cover it", "{s}");
 }
 
 /// A reviewer's approval with no findings, as `review_verdict` records it,
