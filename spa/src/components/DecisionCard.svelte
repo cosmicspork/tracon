@@ -182,8 +182,6 @@
         {/if}
       </div>
     </div>
-  {:else if m.reply && m.why}
-    <div class="side"><span class="why" title={m.why.title}>{m.why.text}</span></div>
   {/if}
 </article>
 
