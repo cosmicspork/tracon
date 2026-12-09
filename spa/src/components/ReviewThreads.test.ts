@@ -125,7 +125,7 @@ async function open(threads: ReviewThread[]): Promise<Page> {
     `<script>window.given = ${JSON.stringify({ threads })}</script><script type="module">${js}</script></body>`
   await page.route('http://tracon.test/**', (route) => route.fulfill({ contentType: 'text/html', body: html }))
   await page.goto('http://tracon.test/')
-  await page.waitForSelector('.h4', { timeout: 3000 }).catch((e) => {
+  await page.waitForSelector('.tr-sec', { timeout: 3000 }).catch((e) => {
     throw new Error(errors.join('\n') || String(e))
   })
   return page
@@ -133,8 +133,8 @@ async function open(threads: ReviewThread[]): Promise<Page> {
 
 test.skipIf(!browser)('with no threads the section is one line, and + Thread opens a general composer', async () => {
   const page = await open([])
-  const head = page.locator('.h4')
-  expect((await head.innerText()).replace(/\s+/g, ' ').trim()).toBe('Threads · none + Thread')
+  const head = page.locator('.tr-sec')
+  expect((await head.innerText()).replace(/\s+/g, ' ').trim()).toBe('threads none + Thread')
   expect(await page.locator('textarea').count()).toBe(0)
   // The composer's explanation is behind the heading's help, not under it.
   expect(await page.getByText('Pick a line number in the diff').count()).toBe(0)
@@ -159,8 +159,8 @@ test.skipIf(!browser)('a line picked in the diff opens the composer at that line
 
 test.skipIf(!browser)('threads all resolved or outdated start folded to their count', async () => {
   const page = await open([thread('a', 'resolved'), thread('b', 'outdated')])
-  const fold = page.locator('.h4 button.fold')
-  expect((await fold.innerText()).replace(/\s+/g, ' ')).toContain('Threads · 1 open · 1 resolved')
+  const fold = page.locator('.tr-sec button.fold')
+  expect((await page.locator('.tr-sec').innerText()).replace(/\s+/g, ' ')).toContain('threads 1 open · 1 resolved')
   expect(await fold.getAttribute('aria-expanded')).toBe('false')
   expect(await page.locator('article.thread').count()).toBe(0)
   await fold.click()
@@ -171,7 +171,7 @@ test.skipIf(!browser)('threads all resolved or outdated start folded to their co
 test.skipIf(!browser)('a thread unresolved or addressed opens the section', async () => {
   for (const state of ['unresolved', 'addressed'] as const) {
     const page = await open([thread('a', 'resolved'), thread('b', state)])
-    const fold = page.locator('.h4 button.fold')
+    const fold = page.locator('.tr-sec button.fold')
     expect(await fold.getAttribute('aria-expanded')).toBe('true')
     expect(await page.getByText('thread b').isVisible()).toBe(true)
     await fold.click()

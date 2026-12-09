@@ -885,17 +885,16 @@ export default [
   }),
 
   state('compose-revise', 'Request changes composer, nothing written yet', {
-    note: 'Send is disabled and says why beside it.',
+    note: 'The reason box focused and empty: Request changes and Reject are disabled, and the line under the bar says why.',
     since: '#397',
     act: async (page) => {
-      await click(page, /^Request changes…$/)
+      await page.locator('.decide textarea').click()
     },
   }),
 
-  state('compose-reject', 'Reject composer with a reason', {
+  state('compose-reject', 'A reason typed: Request changes and Reject each send it in one click', {
     since: '#397',
     act: async (page) => {
-      await click(page, /^Reject…$/)
       await page.locator('.decide textarea').fill('This duplicates the limiter in the broker; extend that one instead.')
       await settle(page)
     },
@@ -1093,7 +1092,7 @@ export default [
     },
     act: async (page) => {
       await page.getByText('On the forge').first().evaluate((el) => el.scrollIntoView({ block: 'start' }))
-      await click(page, /^Request changes…$/)
+      await page.locator('.decide textarea').click()
       await page.locator('.decide textarea').fill('The refill needs clamping at capacity.')
       await settle(page, 1200)
     },
@@ -1116,7 +1115,7 @@ export default [
     full: false,
     act: async (page) => {
       await page.getByText('What the pull request gets').first().evaluate((el) => el.scrollIntoView({ block: 'start' }))
-      await click(page, /^Request changes…$/)
+      await page.locator('.decide textarea').click()
     },
   }),
 
@@ -1144,7 +1143,7 @@ export default [
     api: { 'PUT /api/reviews/*/draft': { status: 500, body: { error: { code: 500, message: 'database is locked' } } } },
     act: async (page) => {
       await page.getByText('What the pull request gets').first().evaluate((el) => el.scrollIntoView({ block: 'start' }))
-      await click(page, /^Request changes…$/)
+      await page.locator('.decide textarea').click()
       await page.locator('.decide textarea').fill('The refill needs clamping at capacity.')
       await settle(page, 1200)
     },
@@ -1189,7 +1188,7 @@ export default [
       },
     },
     act: async (page) => {
-      await click(page, /^Request changes…$/)
+      await page.locator('.decide textarea').click()
       await page.locator('.decide textarea').fill('The refill needs clamping at capacity.')
       await settle(page, 1200)
     },
@@ -1200,7 +1199,7 @@ export default [
     since: '#395',
     api: { 'PUT /api/reviews/*/draft': { status: 500, body: { error: { code: 500, message: 'database is locked' } } } },
     act: async (page) => {
-      await click(page, /^Request changes…$/)
+      await page.locator('.decide textarea').click()
       await page.locator('.decide textarea').fill('The refill needs clamping at capacity.')
       await settle(page, 1200)
     },
@@ -1367,7 +1366,7 @@ export default [
       await line.click()
       await page.keyboard.press('End')
       await page.keyboard.type(' for orbit')
-      await click(page, /^Send edits and request changes…$/)
+      await page.locator('.decide textarea').click()
       await settle(page, 900)
       await page.locator('details.file').first().evaluate((el) => el.scrollIntoView({ block: 'start' }))
       await settle(page, 200)

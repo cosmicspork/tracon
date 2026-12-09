@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Help } from '@tracon/ui/svelte'
+  import { Help, SectionHeader } from '@tracon/ui/svelte'
   // The operator's review threads, and the composer that opens one. A thread
   // is general, on a file, or on a line or range of the revision on screen;
   // a line number picked in the diff fills the composer's anchor. Each
@@ -125,31 +125,36 @@
   }
 </script>
 
-<div class="h4 head">
+<SectionHeader
+  variant="pill"
+  class="threads-head"
+  detail={threads.length ? `${open.length} open · ${resolved.length} resolved` : 'none'}
+  hint="the agent reads them · request changes sends the open ones"
+>
   {#if threads.length}
-    <button class="fold" aria-expanded={expanded} onclick={() => (userOpen = !expanded)}
-      >Threads <b>· {open.length} open · {resolved.length} resolved</b></button
-    >
+    <button class="fold" aria-expanded={expanded} onclick={() => (userOpen = !expanded)}>threads</button>
   {:else}
-    <span>Threads <b>· none</b></span>
+    threads
   {/if}
-  {#if !blocked && !composing}
-    <button class="lnk add" onclick={compose}>+ Thread</button>
-  {/if}
-  <Help label="About threads"
-    >A thread is on the whole change, a file, or lines of revision {revisionNumber ?? 1}, and the agent reads it. Pick a
-    line number in the diff to start one there; pick another to make it a range. Request changes sends the open ones.</Help
-  >
-</div>
+  {#snippet aside()}
+    {#if !blocked && !composing}
+      <button class="lnk add" onclick={compose}>+ Thread</button>
+    {/if}
+    <Help label="About threads"
+      >A thread is on the whole change, a file, or lines of revision {revisionNumber ?? 1}, and the agent reads it. Pick a
+      line number in the diff to start one there; pick another to make it a range. Request changes sends the open ones.</Help
+    >
+  {/snippet}
+</SectionHeader>
 
 {#if error}<div class="banner crit">refused <b>· {error}</b></div>{/if}
 
 {#if composing && !blocked}
-  <div class="composer">
+  <div class="composer on-s1">
     <div class="row">
       <label>
         On
-        <select value={anchor.kind} disabled={busy} onchange={(e) => setKind(e.currentTarget.value as ThreadKind)}>
+        <select class="select" value={anchor.kind} disabled={busy} onchange={(e) => setKind(e.currentTarget.value as ThreadKind)}>
           <option value="general">the whole change</option>
           <option value="file" disabled={!paths.length}>a file</option>
           <option value="line" disabled={!paths.length}>lines</option>
@@ -157,6 +162,7 @@
       </label>
       {#if anchor.kind !== 'general'}
         <select
+          class="select mono"
           aria-label="file"
           value={anchor.path}
           disabled={busy}
@@ -165,6 +171,7 @@
           {#each paths as p (p)}<option value={p}>{p}</option>{/each}
         </select>
         <select
+          class="select"
           aria-label="side"
           value={anchor.side ?? 'new'}
           disabled={busy}
@@ -178,7 +185,7 @@
         <label>
           lines
           <input
-            class="n"
+            class="input mono n"
             type="number"
             min="1"
             value={anchor.start_line ?? ''}
@@ -187,7 +194,7 @@
           />
           –
           <input
-            class="n"
+            class="input mono n"
             type="number"
             min="1"
             value={anchor.end_line ?? ''}
@@ -282,9 +289,6 @@
   .note {
     color: inherit;
   }
-  .head {
-    align-items: center;
-  }
   .fold {
     font: inherit;
     letter-spacing: inherit;
@@ -297,13 +301,9 @@
   }
   .fold::before {
     content: '▸ ';
-    color: var(--dim);
   }
   .fold[aria-expanded='true']::before {
     content: '▾ ';
-  }
-  .add {
-    font: 12.5px var(--mono);
   }
   .composer,
   .thread {
@@ -322,11 +322,10 @@
     gap: 8px;
   }
   .n {
-    width: 7ch;
+    width: 9ch;
   }
-  select,
-  input {
-    font: 12.5px var(--mono);
+  .row .select {
+    width: auto;
     max-width: 100%;
   }
   .thread.done {

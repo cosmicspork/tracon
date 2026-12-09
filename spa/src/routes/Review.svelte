@@ -15,7 +15,8 @@
   import { ViewedFiles } from '../lib/viewedFiles.svelte'
   import CommitMessage from '../components/CommitMessage.svelte'
   import OutgoingPreview from '../components/OutgoingPreview.svelte'
-  import { Help, WordDiff } from '@tracon/ui/svelte'
+  import { Help, SectionHeader, Segmented, WordDiff } from '@tracon/ui/svelte'
+  import { ICON } from '../lib/icons'
   import { agentForge, fieldList, forgeEdits } from '../lib/forgeEdits'
   import ShownWork from '../components/ShownWork.svelte'
   import CheckDetail from '../components/CheckDetail.svelte'
@@ -579,7 +580,9 @@
       : null,
   })
   const approveBlocked = $derived(unavailable('approve', conditions))
-  const sendBlocked = $derived(composing ? unavailable(composing, conditions) : null)
+  // Request changes and Reject send the reason box as it stands.
+  const reviseBlocked = $derived(unavailable('revise', conditions))
+  const rejectBlocked = $derived(unavailable('reject', conditions))
   /** Whether the reviewed tree ships as one commit rather than the agent's. */
   const squashing = $derived(intent.squash_onto !== undefined)
   /** Under `keep`: the commit messages you changed, by sha. */
@@ -692,6 +695,9 @@
       : null,
   )
   /** The status line's checks item: the node's runs, else the review's own record of them. */
+  /** The checks chip's glyph and its colour, by the checks' tone. */
+  const CHECK_ICON: Record<string, string> = { ok: ICON.passed, bad: ICON.failed, running: ICON.ring_or_spinner }
+  const CHECK_TONE: Record<string, string> = { ok: 'ok', bad: 'crit', running: 'run' }
   const checkStatus = $derived(checksStatus(evidence?.checks ?? [], checks, reviewerWaits))
   /** The status line's reviewer item: its verdict, a reviewer at work, or the control that starts one. */
   const reviewerItem = $derived(
@@ -1116,11 +1122,12 @@
     class:stale={!closed && stale.length > 0}
     class:approved={review.state === 'approved'}
     class:closed={closed && review.state !== 'approved'}
+    class:revising={!closed && stale.length === 0 && review.state === 'revising'}
   >
     <span class="bar"></span>
     <span class="mono">{formatAge(review.created_ms, clock.now)}</span>
     <span class="t">
-      <em>{closed ? CLOSED_LABEL[review.state] : stale.length > 0 ? 'Changed since submit' : 'Review'}</em>
+      <em>{closed ? CLOSED_LABEL[review.state] : stale.length > 0 ? 'Changed since submit' : review.state === 'revising' ? 'Changes requested' : 'Review'}</em>
       {title || review.title}
       <small
         ><ReviewId kind={review.kind === 'report' ? 'report' : 'review'} id={review.id} /> · {files.length} files · +{review.added} −{review.removed} · {review.channel}</small
@@ -1137,85 +1144,81 @@
        model and who submitted it, each only when it has something to say.
        Each opens to its detail beneath. -->
   <div class="status" aria-label="Review status">
-    <span class="item">
-      {#if checkStatus.expands}
-        <button
-          type="button"
-          class="lnk tone-{checkStatus.tone}"
-          aria-expanded={expanded === 'checks'}
-          onclick={() => expand('checks')}>{checkStatus.label}</button
-        >
-      {:else}
-        <span class="dim" title={checkStatus.why}>{checkStatus.label}</span>
-      {/if}
-    </span>
+    {#if checkStatus.expands}
+      <button type="button" class="chip solid" aria-expanded={expanded === 'checks'} onclick={() => expand('checks')}
+        ><span class="i {CHECK_TONE[checkStatus.tone] ?? ''}" aria-hidden="true">{CHECK_ICON[checkStatus.tone] ?? ICON.check}</span>{checkStatus.label}<span class="chev" aria-hidden="true">{expanded === 'checks' ? ICON.fold_open : ICON.fold_closed}</span></button
+      >
+    {:else}
+      <span class="chip solid" title={checkStatus.why}><span class="i" aria-hidden="true">{ICON.check}</span>{checkStatus.label}</span>
+    {/if}
     {#if reviewerItem}
-      <span class="item reviewer">
-        {#if reviewerItem.kind === 'reviewing'}
-          <span class="dim">reviewing…{reviewerItem.since ? ` ${formatAge(reviewerItem.since, clock.now)}` : ''}</span>
-          <Help label="About the reviewer">A fresh session is reading this review. Its verdict lands here; yours decides.</Help>
-        {:else if reviewerItem.kind === 'away'}
-          <span class="dim">{reviewerItem.note}</span>
-        {:else if reviewerItem.kind === 'no_model'}
-          <span class="dim">no review model on {review.channel} · <a class="lnk" href="/settings#channels">Settings → Channels</a></span>
-        {:else if reviewerItem.kind === 'verdict'}
-          <span
-            class="chip"
-            class:ok={verdict?.verdict === 'approve'}
-            class:bad={verdict?.verdict !== 'approve'}
-            title={[verdict?.model, startedHow(reviewerView?.started_by)].filter(Boolean).join(' · ')}
-            >{reviewerItem.label}{reviewerItem.action === 'stale'
-              ? ` · revision ${reviewerItem.revision ?? 'earlier'}`
-              : ''}</span
-          >
-          {#if reviewerItem.action === 'stale'}
-            <button class="btn" disabled={busy} onclick={startReviewer}>Review this revision</button>
-          {:else if reviewerItem.action === 'again'}
-            {#if confirmingAgain}
-              <span class="dim">A new reviewer replaces the verdict shown.</span>
-              <button class="btn" disabled={busy} onclick={() => { confirmingAgain = false; void startReviewer() }}>Review again</button>
-              <button class="lnk" disabled={busy} onclick={() => (confirmingAgain = false)}>Keep this verdict</button>
-            {:else}
-              <button class="lnk" disabled={busy} onclick={() => (confirmingAgain = true)}>Review again…</button>
-            {/if}
-          {/if}
-        {:else if reviewerItem.kind === 'start'}
-          <button class="btn" disabled={busy} onclick={startReviewer}>Start reviewer</button>
-          {#if reviewerItem.note}<span class="dim">{reviewerItem.note}</span>{/if}
-        {:else if reviewerItem.kind === 'retry'}
-          <button class="btn" disabled={busy} onclick={startReviewer}>Retry reviewer</button>
-          <span class="dim">{reviewerItem.reason}</span>
-        {:else if reviewerItem.kind === 'stale'}
-          <span class="dim">verdict on revision {reviewerItem.revision ?? 'an earlier one'}</span>
+      {#if reviewerItem.kind === 'reviewing'}
+        <span class="chip solid"><span class="i" aria-hidden="true">{ICON.subagent}</span>reviewing…{reviewerItem.since ? ` ${formatAge(reviewerItem.since, clock.now)}` : ''}</span>
+        <Help label="About the reviewer">A fresh session is reading this review. Its verdict lands here; yours decides.</Help>
+      {:else if reviewerItem.kind === 'away'}
+        <span class="chip solid"><span class="i" aria-hidden="true">{ICON.subagent}</span>{reviewerItem.note}</span>
+      {:else if reviewerItem.kind === 'no_model'}
+        <span class="chip solid"><span class="i" aria-hidden="true">{ICON.subagent}</span>no review model on {review.channel}</span>
+        <a class="lnk" href="/settings#channels">Settings → Channels</a>
+      {:else if reviewerItem.kind === 'verdict'}
+        <span
+          class="chip solid"
+          class:ok={verdict?.verdict === 'approve'}
+          class:crit={verdict?.verdict !== 'approve'}
+          title={[verdict?.model, startedHow(reviewerView?.started_by)].filter(Boolean).join(' · ')}
+          ><span class="i" aria-hidden="true">{ICON.subagent}</span>{reviewerItem.label}{reviewerItem.action === 'stale'
+            ? ` · revision ${reviewerItem.revision ?? 'earlier'}`
+            : ''}</span
+        >
+        {#if reviewerItem.action === 'stale'}
           <button class="btn" disabled={busy} onclick={startReviewer}>Review this revision</button>
+        {:else if reviewerItem.action === 'again'}
+          {#if confirmingAgain}
+            <span class="dim">A new reviewer replaces the verdict shown.</span>
+            <button class="btn" disabled={busy} onclick={() => { confirmingAgain = false; void startReviewer() }}>Review again</button>
+            <button class="lnk" disabled={busy} onclick={() => (confirmingAgain = false)}>Keep this verdict</button>
+          {:else}
+            <button class="lnk" disabled={busy} onclick={() => (confirmingAgain = true)}>Review again…</button>
+          {/if}
         {/if}
-      </span>
+      {:else if reviewerItem.kind === 'start'}
+        <button class="btn" disabled={busy} onclick={startReviewer}>Start reviewer</button>
+        {#if reviewerItem.note}<span class="dim">{reviewerItem.note}</span>{/if}
+      {:else if reviewerItem.kind === 'retry'}
+        <button class="btn" disabled={busy} onclick={startReviewer}>Retry reviewer</button>
+        <span class="dim">{reviewerItem.reason}</span>
+      {:else if reviewerItem.kind === 'stale'}
+        <span class="chip solid"><span class="i" aria-hidden="true">{ICON.subagent}</span>verdict on revision {reviewerItem.revision ?? 'an earlier one'}</span>
+        <button class="btn" disabled={busy} onclick={startReviewer}>Review this revision</button>
+      {/if}
     {/if}
     {#if taskId}
-      <span class="item"
-        >task <Name kind="task" id={taskId} href="/tasks/{taskId}" />{#if requirements}<button
+      {#if requirements}
+        <span class="chip solid"
+          ><span class="i" aria-hidden="true">{ICON.plan_update}</span>task <Name kind="task" id={taskId} href="/tasks/{taskId}" /><button
             type="button"
-            class="lnk fold"
+            class="chev fold"
             aria-expanded={expanded === 'task'}
             aria-label={expanded === 'task' ? 'hide the requirements' : 'show the requirements'}
-            onclick={() => expand('task')}>{expanded === 'task' ? '▾' : '▸'}</button
-          >{/if}</span
-      >
+            onclick={() => expand('task')}>{expanded === 'task' ? ICON.fold_open : ICON.fold_closed}</button
+          ></span
+        >
+      {:else}
+        <span class="chip solid"><span class="i" aria-hidden="true">{ICON.plan_update}</span>task <Name kind="task" id={taskId} href="/tasks/{taskId}" /></span>
+      {/if}
     {/if}
     {#if evidence?.demonstrations.length}
-      <span class="item">
-        <button type="button" class="lnk" aria-expanded={expanded === 'docs'} onclick={() => expand('docs')}
-          >docs {evidence.demonstrations.length}</button
-        >
-      </span>
+      <button type="button" class="chip solid" aria-expanded={expanded === 'docs'} onclick={() => expand('docs')}
+        ><span class="i" aria-hidden="true">{ICON.read}</span>docs {evidence.demonstrations.length}<span class="chev" aria-hidden="true">{expanded === 'docs' ? ICON.fold_open : ICON.fold_closed}</span></button
+      >
     {/if}
     {#if session}
-      <span class="item dim">{session.model} · {session.phase}</span>
+      <span class="chip solid"><span class="i" aria-hidden="true">{ICON.thought_or_model}</span>{session.model} · {session.phase}</span>
     {/if}
     {#if review.session_id}
-      <span class="item">session <Name kind="session" id={review.session_id} href="/sessions/{review.session_id}" /></span>
+      <span class="chip solid"><span class="i" aria-hidden="true">{ICON.execute}</span>session <Name kind="session" id={review.session_id} href="/sessions/{review.session_id}" /></span>
     {:else}
-      <span class="item dim">submitted by {review.lane ?? 'an external agent'}</span>
+      <span class="chip solid"><span class="i" aria-hidden="true">{ICON.execute}</span>submitted by {review.lane ?? 'an external agent'}</span>
     {/if}
   </div>
   {#if checkStatus.why}
@@ -1502,26 +1505,28 @@
     </div>
   {/if}
 
-  <div class="h4">
-    On the forge
-    {#if closed}<b>as decided</b>{:else if remoteOwner}<b>as the agent asked · edited on {nodeLabel(store.nodes, remoteOwner)}</b>{:else if surface.phone}<b
-        >edited on the desktop</b
-      >{/if}
-    <Help label="About On the forge">What approval sends with the commits: the text, the branch and the commits themselves. Edit the text in Source.</Help>
-  </div>
+  <SectionHeader
+    variant="pill"
+    hint={closed ? 'as decided' : remoteOwner ? `as the agent asked · edited on ${nodeLabel(store.nodes, remoteOwner)}` : surface.phone ? 'edited on the desktop' : 'what approval sends with the commits'}
+  >
+    on the forge
+    {#snippet aside()}<Help label="About On the forge">What approval sends with the commits: the text, the branch and the commits themselves. Edit the text in Source.</Help>{/snippet}
+  </SectionHeader>
   {#if remoteOwner}
     <div class="note dim">Publishes as the agent wrote it. Edit on the node that holds it.</div>
   {:else}
-  <label class="opt-check">
-    <input type="checkbox" bind:checked={describe} disabled={busy || publishing || closed || surface.phone} />
-    {change ? `Replace the ${noun}'s title and description` : `Describe the ${noun} separately from the summary`}
-  </label>
-  <label class="opt-check">
-    <input type="checkbox" bind:checked={commenting} disabled={busy || publishing || closed || surface.phone} />
-    Comment on the {noun}
-  </label>
+  <div class="toggles forge-opts">
+    <label class="toggle">
+      <input type="checkbox" bind:checked={describe} disabled={busy || publishing || closed || surface.phone} />
+      <span>{change ? `Replace the ${noun}'s title and description` : `Describe the ${noun} separately from the summary`}</span>
+    </label>
+    <label class="toggle">
+      <input type="checkbox" bind:checked={commenting} disabled={busy || publishing || closed || surface.phone} />
+      <span>Comment on the {noun}</span>
+    </label>
+  </div>
   {#if commenting}
-    <textarea class="edit body grow" aria-label="comment" bind:value={comment} use:autogrow={comment} disabled={busy || publishing || closed || surface.phone}></textarea>
+    <textarea class="input edit body grow" aria-label="comment" bind:value={comment} use:autogrow={comment} disabled={busy || publishing || closed || surface.phone}></textarea>
   {/if}
   {#if change && !describe && !(commenting && comment.trim())}
     <div class="note dim">Approving only pushes; the {noun}'s text is left as it is.</div>
@@ -1619,21 +1624,18 @@
   {#if intent.commits?.length || squashing}
     <!-- Inside On the forge, below the text it sends: the branch and the
          commits are part of what goes (#1194). -->
-    <div class="forge-commits">
+    <div class="card on-s1 forge-commits">
+      <div class="chead"><b>Commits</b>{#if review}<span class="scope ship-line">{shipLine(intent, ships, reworded)}</span>{/if}</div>
       {#if change === null && !initial && !direct && !remoteOwner}
-        <label class="branch">
-          Branch
-          <input class="edit mono" bind:value={branchName} disabled={busy || publishing || closed || surface.phone} />
+        <label class="field branch">
+          <span>Branch</span>
+          <input class="input mono" bind:value={branchName} disabled={busy || publishing || closed || surface.phone} />
         </label>
       {/if}
-      <div class="sub">Commits</div>
-      {#if review}
-        <div class="note dim ship-line">{shipLine(intent, ships, reworded)}</div>
-        {#if droppedNote(ships)}
-          <div class="note">
-            {droppedNote(ships)}{squashing && intent.as_written !== undefined ? " The agent's own message would ship its commit as written." : ''}
-          </div>
-        {/if}
+      {#if review && droppedNote(ships)}
+        <div class="note">
+          {droppedNote(ships)}{squashing && intent.as_written !== undefined ? " The agent's own message would ship its commit as written." : ''}
+        </div>
       {/if}
       {#if intent.commits?.length}
         <ul class="commits">
@@ -1670,6 +1672,28 @@
   <!-- The diff is the file list: every file folds under a header with its
        counts, and one changed since submit says so there. Editing keeps the
        same frame, with an editor as an editable file's body. -->
+  <SectionHeader
+    variant="pill"
+    class="files-head"
+    detail={files.length}
+    hint={editing
+      ? editedFiles === 0
+        ? 'no edits yet'
+        : `${editedFiles} file${editedFiles === 1 ? '' : 's'} edited · sent with Request changes`
+      : 'viewed marks are your own progress, never approval'}
+  >
+    files
+    {#snippet aside()}
+      {#if !closed && !remoteOwner && !surface.phone}
+        {#if !editing}
+          <button class="lnk" disabled={busy || publishing} onclick={startEditing}>Edit the diff</button>
+          <Help label="About Edit the diff">Edits go back as a request for changes; the agent applies them.</Help>
+        {:else}
+          <button class="lnk" disabled={busy || publishing} onclick={discardEdits}>Discard edits</button>
+        {/if}
+      {/if}
+    {/snippet}
+  </SectionHeader>
   {#if editing}
     {#if loadingFiles}
       <div class="empty">Opening the files…</div>
@@ -1749,21 +1773,7 @@
     <!-- decided: there is nothing left to edit -->
   {:else if remoteOwner}
     <p class="note">Editing the diff needs the worktree, which is on {nodeLabel(store.nodes, remoteOwner)}.</p>
-  {:else if !surface.phone}
-    <div class="editbar">
-      {#if !editing}
-        <button class="btn" disabled={busy || publishing} onclick={startEditing}>Edit the diff</button>
-        <Help label="About Edit the diff">Edits go back as a request for changes; the agent applies them.</Help>
-      {:else}
-        <button class="btn" disabled={busy || publishing} onclick={discardEdits}>Discard edits</button>
-        <span class="note"
-          >{editedFiles === 0
-            ? 'No edits yet.'
-            : `${editedFiles} file${editedFiles === 1 ? '' : 's'} edited · sent with Request changes`}</span
-        >
-      {/if}
-    </div>
-  {:else}
+  {:else if surface.phone}
     <p class="note">Edit diffs on a desktop.</p>
   {/if}
 
@@ -1823,47 +1833,44 @@
         {#if squashing && intent.as_written !== undefined}<i>The agent's own message ships its commit as written, signature kept.</i>{/if}
       </div>
     {/if}
-    {#if composing}
-      {#if composing === 'revise' && aiFindings?.length}
-        <fieldset class="ai-findings">
-          <legend>From the AI review: untick a finding to leave it out</legend>
+    {#if aiFindings?.length}
+      <div class="card on-s1 picks">
+        <div class="chead"><b>From the AI review</b><span class="scope">untick a finding to leave it out</span></div>
+        <div class="toggles">
           {#each aiFindings as f, i (i)}
-            <label>
+            <label class="toggle">
               <input type="checkbox" checked={f.on} disabled={busy} onchange={(e) => tickFinding(i, e.currentTarget.checked)} />
-              <span class="sev {f.finding.severity ?? 'should'}">{f.finding.severity ?? 'should'}</span>
-              <span class="path">{f.finding.path ?? ''}{f.finding.line ? `:${f.finding.line}` : ''}</span>
-              <span class="fnote">{f.finding.note}</span>
+              <span><span class="sev {f.finding.severity ?? 'should'}">{f.finding.severity ?? 'should'}</span><span class="path">{f.finding.path ?? ''}{f.finding.line ? `:${f.finding.line}` : ''}</span><span class="fnote">{f.finding.note}</span></span>
             </label>
           {/each}
-        </fieldset>
-      {/if}
-      <label class="composer">
-        <span>{composerLabel(composing, editedFiles)}</span>
-        <textarea class="grow compact" bind:this={reasonInput} bind:value={reason} use:autogrow={reason} disabled={busy || publishing}></textarea>
-      </label>
-      <div class="row">
-        <button
-          class="btn {composing === 'reject' ? 'd' : 'p'}"
-          disabled={sendBlocked !== null}
-          onclick={() => composing && decide(composing)}
-        >
-          {composing === 'reject' ? 'Reject' : editedFiles > 0 ? 'Send edits and request changes' : 'Request changes'}
-        </button>
-        <button class="btn" disabled={busy} onclick={closeComposer}>Back</button>
-        {#if sendBlocked}<span class="why">{sendBlocked}</span>{/if}
+        </div>
       </div>
-    {:else}
-      <div class="row verdicts">
-        <button class="btn p" disabled={approveBlocked !== null} onclick={() => decide('approve')}>
-          Approve and publish
-        </button>
-        <button class="btn" disabled={busy || publishing} onclick={() => compose('revise')}>
-          {editedFiles > 0 ? 'Send edits and request changes…' : 'Request changes…'}
-        </button>
-        <button class="btn d" disabled={busy || publishing} onclick={() => compose('reject')}>Reject…</button>
-      </div>
-      {#if approveBlocked}
-        <p class="why">
+    {/if}
+    <!-- The reason box is the composer: Request changes and Reject send what
+         it holds, in one click each. -->
+    <div class="row verdicts">
+      <button class="btn p" disabled={approveBlocked !== null} onclick={() => decide('approve')}>
+        Approve and publish
+      </button>
+      <textarea
+        class="input reason"
+        rows="1"
+        bind:this={reasonInput}
+        bind:value={reason}
+        use:autogrow={reason}
+        disabled={busy || publishing}
+        aria-label="Reason"
+        placeholder={composerLabel(composing ?? 'revise', editedFiles).replace(' The agent reads this.', '') + ' · goes back to the agent'}
+        onfocus={() => (composing ??= 'revise')}
+      ></textarea>
+      <button class="btn" disabled={reviseBlocked !== null} title={reviseBlocked ?? undefined} onclick={() => decide('revise')}>
+        {editedFiles > 0 ? 'Send edits and request changes' : 'Request changes'}
+      </button>
+      <button class="btn d" disabled={rejectBlocked !== null} title={rejectBlocked ?? undefined} onclick={() => decide('reject')}>Reject</button>
+    </div>
+    {#if approveBlocked || (reason.trim() === '' && composing)}
+      <p class="why">
+        {#if approveBlocked}
           Approve: {approveBlocked}.
           {#if waitsOn && approveBlocked === waitsOn}
             <button class="lnk" onclick={() => (approveAnyway = true)}>Approve anyway</button>
@@ -1871,8 +1878,9 @@
           {#if readiness && !readiness.ready && !busy && !publishing && stale.length === 0}
             <a class="lnk" href={readiness.settings}>Bind a token in Settings</a>
           {/if}
-        </p>
-      {/if}
+        {/if}
+        {#if reviseBlocked && composing}{approveBlocked ? ' ' : ''}Request changes: {reviseBlocked}.{/if}
+      </p>
     {/if}
     <div class="draft-state" aria-live="polite">{draftLine}</div>
   </div>
@@ -1943,6 +1951,16 @@
   .head.closed .t em {
     color: var(--dim);
   }
+  /* The agent is revising: nothing waits on you. */
+  .head.revising {
+    background: linear-gradient(90deg, var(--wash-run), var(--s1) 42%);
+  }
+  .head.revising .bar {
+    background: var(--acc);
+  }
+  .head.revising .t em {
+    color: var(--acc);
+  }
   /* The published change, where the review now lives on. */
   .head .pr {
     font: 12.5px var(--mono);
@@ -1977,26 +1995,52 @@
     color: var(--ink2);
   }
   /* The status line: items in a row, a dot between each. */
+  /* Who checked this: one chip per item, each with its glyph; the ones
+     that open a detail beneath are buttons with a chevron. */
   .status {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 4px 0;
+    gap: 6px;
     margin: 6px 0 2px;
     font: 12px var(--mono);
     color: var(--ink2);
   }
-  .status .item {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    flex-wrap: wrap;
-    min-width: 0;
+  .status .chip {
+    font-size: 11.5px;
+    padding: 2px 7px;
+    gap: 5px;
   }
-  .status .item + .item::before {
-    content: '·';
-    margin: 0 8px;
+  .status .chip .i {
     color: var(--dim);
+  }
+  .status .chip .i.ok,
+  .status .chip.ok {
+    color: var(--ok);
+  }
+  .status .chip .i.crit,
+  .status .chip.crit {
+    color: var(--crit);
+  }
+  .status .chip .i.run {
+    color: var(--acc);
+  }
+  .status .chip.ok .i,
+  .status .chip.crit .i {
+    color: inherit;
+  }
+  .status button.chip {
+    border: 0;
+    cursor: pointer;
+    font-family: var(--mono);
+  }
+  .status .chev {
+    color: var(--dim);
+    font-size: 10px;
+    background: none;
+    border: 0;
+    padding: 0;
+    cursor: pointer;
   }
   .status .dim {
     color: var(--dim);
@@ -2007,19 +2051,6 @@
   .status .btn {
     padding: 2px 9px;
     font-size: 12px;
-  }
-  .status .tone-ok {
-    color: var(--ok);
-  }
-  .status .tone-bad {
-    color: var(--crit);
-  }
-  .status .tone-running {
-    color: var(--wait);
-  }
-  .status .fold {
-    font-size: 11px;
-    color: var(--dim);
   }
   .expand {
     margin: 4px 0 6px;
@@ -2214,40 +2245,12 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .ai-findings {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    border: 0;
-    margin: 0 0 8px;
-    padding: 0;
-    min-width: 0;
-  }
-  .ai-findings legend {
-    font-size: 12px;
-    color: var(--dim);
-    padding: 0;
-    margin-bottom: 4px;
-  }
-  .ai-findings label {
-    display: grid;
-    grid-template-columns: 18px 64px 170px minmax(0, 1fr);
-    gap: 10px;
-    align-items: baseline;
-    font-size: 12.5px;
-  }
   @media (max-width: 700px) {
     .evidence-grid {
       grid-template-columns: 1fr;
     }
     .findings li {
       grid-template-columns: 64px 1fr;
-    }
-    .ai-findings label {
-      grid-template-columns: 18px 64px minmax(0, 1fr);
-    }
-    .ai-findings .fnote {
-      grid-column: 2 / -1;
     }
     .path {
       grid-column: 2;
@@ -2362,13 +2365,6 @@
     cursor: pointer;
     padding: 2px 0;
   }
-  .opt-check {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 13px;
-    color: var(--ink2);
-  }
   .facts .drafting {
     display: inline-flex;
     flex-wrap: wrap;
@@ -2380,15 +2376,6 @@
     background: var(--wash-wait);
     color: var(--wait);
     margin-left: 6px;
-  }
-  .editbar {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    flex-wrap: wrap;
-  }
-  .editbar .note {
-    color: var(--dim);
   }
   .commits {
     list-style: none;
@@ -2424,26 +2411,10 @@
   }
   .forge-commits {
     margin-top: 10px;
-  }
-  .forge-commits .sub {
-    font-size: 12.5px;
-    color: var(--dim);
-    margin-bottom: 2px;
-  }
-  .ship-line {
-    margin-bottom: 4px;
+    grid-template-columns: minmax(0, 1fr);
   }
   .branch {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin: 6px 0 12px;
-    font-size: 12.5px;
-    color: var(--dim);
-  }
-  .branch input {
-    flex: 1;
-    margin: 0;
+    max-width: 420px;
   }
   .draft-state {
     font: 12px var(--mono);
@@ -2524,19 +2495,19 @@
     flex-wrap: wrap;
     align-items: center;
   }
-  .decide .composer {
-    display: grid;
-    gap: 6px;
-    font-size: 12.5px;
-    color: var(--dim);
+  .decide .reason {
+    flex: 1 1 220px;
+    min-width: 0;
+    min-height: 32px;
+    resize: none;
   }
-  .decide textarea {
-    background: var(--s1);
-    border: 0;
-    border-radius: 4px;
-    color: var(--ink);
-    padding: 8px 10px;
-    font: 13px var(--sans);
+  .picks .toggle .sev {
+    margin-right: 8px;
+  }
+  .picks .toggle .path {
+    font: 12px var(--mono);
+    color: var(--dim);
+    margin-right: 8px;
   }
   .decide .why {
     margin: 0;
@@ -2571,6 +2542,10 @@
       display: grid;
       grid-template-columns: repeat(3, minmax(0, 1fr));
       gap: 8px;
+    }
+    .decide .reason {
+      grid-column: 1 / -1;
+      grid-row: 1;
     }
     .decide .row.verdicts .btn {
       padding: 6px 8px;
