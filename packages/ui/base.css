@@ -646,6 +646,11 @@ details.card[open] > summary.chead { padding-bottom: 8px; }
    centred, under its .lbl-caps label. */
 .codebox { display: grid; gap: 2px; justify-items: center; background: var(--s2); border-radius: 4px; padding: 10px; }
 .codebox b { font: 600 22px var(--mono); letter-spacing: 0.12em; color: var(--ink); }
+/* The box a code is typed into: the same large mono, centred. Its
+   placeholder is a generic pattern, light and faint, so an empty box cannot
+   read as a code already typed. */
+.input.code { font: 600 22px var(--mono); letter-spacing: 0.12em; text-align: center; text-transform: uppercase; padding: 10px; }
+.input.code::placeholder { color: var(--dim); opacity: 0.4; font-weight: 400; }
 
 /* A compact segmented choice on a card or a row (already --s1): its track
    steps up to --s2. */

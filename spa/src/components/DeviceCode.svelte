@@ -18,8 +18,8 @@
       and use Settings &gt; Scan a QR code, and approve there.
     {/if}
   </p>
-  <div class="code" aria-label="Code to compare">
-    <span>Code</span>
+  <div class="codebox" aria-label="Code to compare">
+    <span class="lbl-caps">Code</span>
     <b data-testid="device-user-code">{start.user_code}</b>
   </div>
   <p class="hint">The browser that approves asks for this code. Type it there.</p>
@@ -50,23 +50,6 @@
     color: var(--ink2);
     font-size: 13.5px;
     line-height: 1.5;
-  }
-  .code {
-    display: grid;
-    gap: 2px;
-    justify-items: center;
-    background: var(--s2);
-    border-radius: 6px;
-    padding: 10px;
-  }
-  .code span {
-    color: var(--dim);
-    font: 12px var(--sans);
-  }
-  .code b {
-    font: 600 24px var(--mono);
-    letter-spacing: 0.12em;
-    color: var(--ink);
   }
   .hint,
   .wait {

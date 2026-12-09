@@ -2,7 +2,7 @@
 // release. Same fixture mode as scripts/screenshots.mjs (no node, no boundary),
 // plus per-state API overrides and interactions from fixtures/states/*.mjs.
 //
-//   cd spa && bun scripts/ui-audit.mjs [--only review,settings] [--state failed]
+//   cd spa && bun scripts/ui-audit.mjs [--only review,settings] [--state failed,home-login]
 //     [--sizes desktop,phone] [--schemes dark,light] [--out DIR] [--list]
 //
 // Writes DIR/<state>--<size>-<scheme>.png, DIR/manifest.json, which records
@@ -96,7 +96,7 @@ for (const s of states) {
   seen.add(s.id)
 }
 if (onlyAreas) states = states.filter((s) => onlyAreas.includes(s.area))
-if (stateFilter) states = states.filter((s) => s.id.includes(stateFilter))
+if (stateFilter) states = states.filter((s) => stateFilter.split(',').some((f) => s.id.includes(f)))
 
 if (process.argv.includes('--list')) {
   for (const s of states) console.log(`${s.area.padEnd(12)} ${s.id.padEnd(44)} ${s.route}`)
