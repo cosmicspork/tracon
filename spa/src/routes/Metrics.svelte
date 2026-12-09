@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { Help, LoadGate } from '@tracon/ui/svelte'
+  import { Banner, Empty, Help, LoadGate, SectionHeader, Segmented } from '@tracon/ui/svelte'
   import { api } from '../lib/api'
   import { codexLimitLabel, formatCodexLimits, formatTokens } from '../lib/format'
+  import { ICON } from '../lib/icons'
   import { Loader } from '../lib/loader.svelte'
   import { router } from '../lib/router.svelte'
   import { localDate, type UsageView, usageSearch, usageView, usageWindow } from '../lib/routes'
@@ -71,6 +72,16 @@
     const end = to || localDate(Date.now())
     show(start <= end ? { days: null, from: start, to: end } : { days: null, from: end, to: start })
   }
+  // The window as the segmented choice: none marked while a custom range is set.
+  const WINDOWS = [
+    { value: '7', label: '7d' },
+    { value: '30', label: '30d' },
+    { value: '90', label: '90d' },
+  ]
+  const windowValue = $derived(view.days !== null && !view.from && !view.to ? String(view.days) : '')
+  // Today's spend against the limit, as the meter's fill.
+  const spendFill = $derived(spend && spend.limit_usd ? Math.min(100, Math.round((spend.today_usd / spend.limit_usd) * 100)) : 0)
+  const infraWithChannel = $derived(infraGroup === 'day' || infraGroup === 'session')
   function num(x: number | null, f: (n: number) => string = (n) => n.toFixed(1)): string {
     return x === null ? '—' : f(x)
   }
@@ -80,389 +91,426 @@
   }
 </script>
 
-<div class="h4">
-  Usage
-  <b>{label} · as seen from {store.node?.name ?? 'this node'}</b>
-  <span class="r">
-    {#each [7, 30, 90] as d (d)}<button class="lnk" class:on={view.days === d && !view.from && !view.to} type="button" onclick={() => preset(d)}>{d}d</button>{/each}
-  </span>
-</div>
-<div class="range">
-  <label>From <input type="date" value={view.from ?? localDate(usageWindow(view).since)} onchange={(e) => range(e.currentTarget.value, view.to ?? '')} /></label>
-  <label>To <input type="date" value={view.to ?? localDate(Date.now())} onchange={(e) => range(view.from ?? '', e.currentTarget.value)} /></label>
-</div>
-<p class="scope">
-  {note || "This node's view."}{#if view.to} Channel outcomes run to now.{/if}
-  <Help label="About what is counted"
-    >Only calls through this node's gateway count. External agent lanes call their models directly and are left out. Turns the
-    gateway couldn't count show as unmetered.</Help
-  >
-</p>
+<div class="page">
+  <div class="phead">
+    <h1 class="h4">Usage <b>{label} · as seen from {store.node?.name ?? 'this node'}</b></h1>
+  </div>
+  <div class="toolbar">
+    <Segmented compact label="Window" options={WINDOWS} value={windowValue} onchange={(d) => preset(Number(d))} />
+    <label class="pick range"><span aria-hidden="true">{ICON.duration}</span>
+      <input class="input mono" type="date" aria-label="From" value={view.from ?? localDate(usageWindow(view).since)} onchange={(e) => range(e.currentTarget.value, view.to ?? '')} /><span class="to">–</span><input class="input mono" type="date" aria-label="To" value={view.to ?? localDate(Date.now())} onchange={(e) => range(view.from ?? '', e.currentTarget.value)} />
+    </label>
+  </div>
+  <p class="counted">
+    {note || "This node's view."}{#if view.to} Channel outcomes run to now.{/if}
+    <Help label="About what is counted"
+      >Only calls through this node's gateway count. External agent lanes call their models directly and are left out. Turns the
+      gateway couldn't count show as unmetered.</Help
+    >
+  </p>
 
-<LoadGate status={usage} what="usage" onretry={() => usage.retry()} retrying={usage.pending}>
-  {#if rows.length === 0}
-    <div class="empty">No usage in this window.</div>
-  {:else}
-    <div class="workflow">
-      {#each rows as r (r.channel)}
-        <section>
-          <h2>{r.channel}</h2>
-          <dl>
-            <div><dt>Time to verified work</dt><dd>{num(r.seconds_to_first_verified_candidate, dur)}</dd></div>
-            <div><dt>Verified sessions</dt><dd>{r.verified_sessions}</dd></div>
-            <div><dt>Session setup failures</dt><dd>{r.setup_failures}</dd></div>
-            <div><dt>Human interventions</dt><dd>{r.interventions}</dd></div>
-            <div><dt>Request waiting</dt><dd>{dur(r.human_wait_seconds)}</dd></div>
-            {#if r.codex_limits}
-              <div class="limits">
-                <dt title="Last reported by the subscription. The ChatGPT admin console is authoritative.">{r.codex_limits.limit_id === 'codex' ? `${r.codex_limits.provider} plan` : codexLimitLabel(r.codex_limits)}</dt>
-                <dd>{#each formatCodexLimits(r.codex_limits) as line, i (i)}<span class:crit={line.startsWith('limit reached')}>{line}</span>{/each}</dd>
-              </div>
-            {/if}
-          </dl>
-        </section>
-      {/each}
-    </div>
-    <div class="scroll">
-      <table>
-        <thead>
-          <tr><th>Channel</th><th>Approvals / accepted</th><th>Tokens / accepted</th><th>Accepted</th><th>Rejected</th><th>Tokens</th><th>Model cost</th><th>Infra cost</th><th>Human</th><th>Agent</th><th>Sessions</th></tr>
-        </thead>
-        <tbody>
+  <section class="sec">
+    <SectionHeader variant="pill" detail={rows.length} hint={`outcomes ${usageSpan(view)}`}>channels</SectionHeader>
+    <LoadGate status={usage} what="usage" onretry={() => usage.retry()} retrying={usage.pending}>
+      {#if rows.length === 0}
+        <Empty>No usage in this window.</Empty>
+      {:else}
+        <div class="chans">
           {#each rows as r (r.channel)}
-            <tr>
-              <td>{r.channel}</td>
-              <td class="big" data-label="Approvals / accepted">{num(r.approvals_per_accepted_change)}</td>
-              <td class="big" data-label="Tokens / accepted">{num(r.tokens_per_accepted_change, formatTokens)}</td>
-              <td data-label="Accepted">{r.accepted_changes}</td>
-              <td data-label="Rejected">{r.rejected_changes}</td>
-              <td data-label="Tokens">{formatTokens(r.tokens)}</td>
-              <td data-label="Model cost" class:u={r.cost_usd === null}>{r.cost_usd === null ? 'unpriced' : `$${r.cost_usd.toFixed(2)}`}</td>
-              <td data-label="Infra cost" class:u={r.infra_cost_usd == null} title={r.sandbox_hours ? `${formatHours(r.sandbox_hours)} of sandboxes` : undefined}>{r.infra_cost_usd == null ? (r.sandbox_hours ? 'unpriced' : '—') : `$${r.infra_cost_usd.toFixed(2)}`}</td>
-              <td data-label="Human">{dur(r.human_seconds)}</td>
-              <td data-label="Agent">{dur(r.agent_seconds)}</td>
-              <td data-label="Sessions">{r.sessions}</td>
-            </tr>
+            <div class="card on-s1">
+              <div class="chead"><b>{r.channel}</b><span class="scope">{r.sessions} {r.sessions === 1 ? 'session' : 'sessions'}</span></div>
+              <div class="stats">
+                <div class="stat"><b>{num(r.approvals_per_accepted_change)}</b><span>approvals / accepted</span></div>
+                <div class="stat"><b>{num(r.tokens_per_accepted_change, formatTokens)}</b><span>tokens / accepted</span></div>
+                <div class="stat"><b>{num(r.seconds_to_first_verified_candidate, dur)}</b><span>to verified work</span></div>
+                <div class="stat"><b class:u={r.cost_usd === null}>{r.cost_usd === null ? 'unpriced' : `$${r.cost_usd.toFixed(2)}`}</b><span>model cost</span></div>
+              </div>
+              <dl class="figs">
+                <div><dt>Accepted</dt><dd>{r.accepted_changes}</dd></div>
+                <div><dt>Rejected</dt><dd>{r.rejected_changes}</dd></div>
+                <div><dt>Verified sessions</dt><dd>{r.verified_sessions}</dd></div>
+                <div><dt>Session setup failures</dt><dd>{r.setup_failures}</dd></div>
+                <div><dt>Human interventions</dt><dd>{r.interventions}</dd></div>
+                <div><dt>Request waiting</dt><dd>{dur(r.human_wait_seconds)}</dd></div>
+                <div><dt>Human time</dt><dd>{dur(r.human_seconds)}</dd></div>
+                <div><dt>Agent time</dt><dd>{dur(r.agent_seconds)}</dd></div>
+                <div><dt>Tokens</dt><dd>{formatTokens(r.tokens)}</dd></div>
+                <div>
+                  <dt>Infra cost</dt>
+                  <dd class:u={r.infra_cost_usd == null}>{r.infra_cost_usd == null ? (r.sandbox_hours ? 'unpriced' : '—') : `$${r.infra_cost_usd.toFixed(2)}`}{#if r.sandbox_hours}<small>{formatHours(r.sandbox_hours)} of sandboxes</small>{/if}</dd>
+                </div>
+                {#if r.codex_limits}
+                  <div class="wide">
+                    <dt title="Last reported by the subscription. The ChatGPT admin console is authoritative.">{r.codex_limits.limit_id === 'codex' ? `${r.codex_limits.provider} plan` : codexLimitLabel(r.codex_limits)}</dt>
+                    <dd>{#each formatCodexLimits(r.codex_limits) as line, i (i)}{#if i === 0}<span class:crit={line.startsWith('limit reached')}>{line}</span>{:else}<small class:crit={line.startsWith('limit reached')}>{line}</small>{/if}{/each}</dd>
+                  </div>
+                {/if}
+              </dl>
+            </div>
           {/each}
-        </tbody>
-      </table>
-    </div>
-  {/if}
-</LoadGate>
+        </div>
+      {/if}
+    </LoadGate>
+  </section>
 
-<div class="h4 sub">
-  {usageHeading(view)}
-  <span class="r">
-    <label>Provider
-      <select value={view.provider ?? ''} onchange={(e) => show({ provider: e.currentTarget.value || null })}>
-        <option value="">all</option>
-        {#each providers as p (p)}<option value={p}>{p}</option>{/each}
-      </select>
-    </label>
-    <label>Rows
-      <select value={view.group} onchange={(e) => show({ group: e.currentTarget.value as UsageView['group'] })}>
-        <option value="model">per model</option>
-        <option value="day">per day</option>
-        <option value="session">per session</option>
-      </select>
-    </label>
-    <a class="lnk" href={usageCsvHref(view)} download>Download CSV</a>
-  </span>
-</div>
-<LoadGate status={breakdown} what="usage by provider" onretry={() => breakdown.retry()} retrying={breakdown.pending}>
-  {#if totals.length === 0}
-    <div class="empty">No model calls{view.provider ? ` to ${view.provider}` : ''} in this window.</div>
-  {:else}
-    <div class="scroll">
-      <table>
-        <thead>
-          <tr><th>Channel</th><th>Provider</th><th>{keyLabel}</th><th>Requests</th><th>Input</th><th>Output</th><th>Cache read</th><th>Sessions</th><th>Cost</th></tr>
-        </thead>
-        <tbody>
+  <section class="sec">
+    <SectionHeader variant="pill" detail={totals.length} hint="each call the gateway forwarded">{usageHeading(view).toLowerCase()}</SectionHeader>
+    <div class="toolbar">
+      <label class="pick"><span class="k">provider</span>
+        <select class="select" aria-label="Provider" value={view.provider ?? ''} onchange={(e) => show({ provider: e.currentTarget.value || null })}>
+          <option value="">all</option>
+          {#each providers as p (p)}<option value={p}>{p}</option>{/each}
+        </select>
+      </label>
+      <label class="pick"><span class="k">rows</span>
+        <select class="select" aria-label="Rows" value={view.group} onchange={(e) => show({ group: e.currentTarget.value as UsageView['group'] })}>
+          <option value="model">per model</option>
+          <option value="day">per day</option>
+          <option value="session">per session</option>
+        </select>
+      </label>
+      <a class="lnk csv" href={usageCsvHref(view)} download>Download CSV</a>
+    </div>
+    <LoadGate status={breakdown} what="usage by provider" onretry={() => breakdown.retry()} retrying={breakdown.pending}>
+      {#if totals.length === 0}
+        <Empty>No model calls{view.provider ? ` to ${view.provider}` : ''} in this window.</Empty>
+      {:else}
+        <div class="tablewrap">
+          <table class="dt">
+            <thead>
+              <tr><th>{keyLabel}</th><th>Channel</th><th>Provider</th><th class="num">Requests</th><th class="num">Input</th><th class="num">Output</th><th class="num">Cache read</th><th class="num">Sessions</th><th class="num">Cost</th></tr>
+            </thead>
+            <tbody>
+              {#each totals as t, i (i)}
+                <tr>
+                  <td title={t.session_id ?? undefined}>{@render usageKeyCell(t)}</td>
+                  <td>{t.channel}</td>
+                  <td>{t.provider}</td>
+                  <td class="num">{t.requests}</td>
+                  <td class="num">{formatTokens(t.input_tokens)}</td>
+                  <td class="num">{formatTokens(t.output_tokens)}</td>
+                  <td class="num">{formatTokens(t.cache_read_tokens)}</td>
+                  <td class="num">{t.sessions}</td>
+                  <td class="num" class:u={t.cost_usd === null}>{usageCost(t.cost_usd)}</td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
+        <div class="plist">
           {#each totals as t, i (i)}
-            <tr>
-              <td>{t.channel}</td>
-              <td data-label="Provider">{t.provider}</td>
-              <td data-label={keyLabel} title={t.session_id ?? undefined}>{#if view.group === 'session' && t.session_id}<a class="lnk" href={`/sessions/${t.session_id}`}>{usageKey(t, view)}</a>{:else}{usageKey(t, view)}{/if}</td>
-              <td data-label="Requests">{t.requests}</td>
-              <td data-label="Input">{formatTokens(t.input_tokens)}</td>
-              <td data-label="Output">{formatTokens(t.output_tokens)}</td>
-              <td data-label="Cache read">{formatTokens(t.cache_read_tokens)}</td>
-              <td data-label="Sessions">{t.sessions}</td>
-              <td data-label="Cost" class:u={t.cost_usd === null}>{usageCost(t.cost_usd)}</td>
-            </tr>
+            <div class="prow">
+              <div class="l1"><span class="k">{@render usageKeyCell(t)}</span><span class="v" class:u={t.cost_usd === null}>{usageCost(t.cost_usd)}</span></div>
+              <div class="qrow-meta"><span>{t.channel}</span><span>{t.provider}</span><span>{t.requests} req</span><span>{t.sessions} {t.sessions === 1 ? 'session' : 'sessions'}</span></div>
+              <div class="qrow-meta"><span>in {formatTokens(t.input_tokens)}</span><span>out {formatTokens(t.output_tokens)}</span><span>cache {formatTokens(t.cache_read_tokens)}</span></div>
+            </div>
           {/each}
-        </tbody>
-      </table>
-    </div>
-  {/if}
-</LoadGate>
+        </div>
+      {/if}
+    </LoadGate>
+  </section>
 
-<div class="h4 sub">
-  Infrastructure
-  <span class="r">
-    <label>Rows
-      <select value={infraGroup} onchange={(e) => (infraGroup = e.currentTarget.value as InfraGroup)}>
-        <option value="day">per day</option>
-        <option value="channel">per channel</option>
-        <option value="session">per session</option>
-        <option value="size">per size</option>
-      </select>
-    </label>
-    <a class="lnk" href={infraCsvHref(view, infraGroup)} download>Download CSV</a>
-  </span>
-</div>
-<LoadGate status={infra} what="infrastructure cost" onretry={() => infra.retry()} retrying={infra.pending}>
-  {#if spend}
-    <p class="spend" class:near={spend.state === 'near'} class:at={spend.state === 'at'}>
-      {infraSpendLine(spend)}{#if spend.state === 'at'}{' · limit reached: no new session goes to DigitalOcean and no web search is sent today'}{:else if spend.state === 'near'}{' · near the limit'}{/if}{#if spend.running}{` · ${spend.running} running`}{/if}
-      <Help label="About the infrastructure limit"
-        >Set in node.toml as <code>[spend] infra_usd_per_day</code>; unset or 0 means no limit. It counts sandbox time and
-        <code>web_search</code> calls (each at <code>[search] usd_per_search</code>). At the limit, new sessions stay off
-        DigitalOcean and no search is sent until the local day turns. Running sandboxes are not stopped.</Help
-      >
-    </p>
-  {/if}
-  {#if infraRows.length === 0}
-    <div class="empty">No sandboxes on DigitalOcean in this window.</div>
-  {:else}
-    <div class="scroll">
-      <table>
-        <thead>
-          <tr><th>Provider</th><th>{infraLabel}</th>{#if infraGroup === 'day' || infraGroup === 'session'}<th>Channel</th>{/if}{#if infraGroup === 'session'}<th>Size</th>{/if}<th>Sandboxes</th><th>Hours</th><th>Cost</th></tr>
-        </thead>
-        <tbody>
+  <section class="sec">
+    <SectionHeader variant="pill" detail={infraRows.length} hint="sandboxes on DigitalOcean">infrastructure</SectionHeader>
+    <LoadGate status={infra} what="infrastructure cost" onretry={() => infra.retry()} retrying={infra.pending}>
+      {#if spend}
+        {#if spend.state === 'at'}
+          <Banner tone="crit" icon={ICON.failed}>
+            <strong>limit reached</strong> {infraSpendLine(spend)} · no new session goes to DigitalOcean and no web search is sent today{#if spend.running}{` · ${spend.running} running`}{/if}
+            {#snippet action()}{@render spendHelp()}{/snippet}
+          </Banner>
+        {:else if spend.state === 'near'}
+          <Banner tone="dim" icon={ICON.warning}>
+            <strong>near the limit</strong> {infraSpendLine(spend)}{#if spend.running}{` · ${spend.running} running`}{/if}
+            {#snippet action()}{@render spendHelp()}{/snippet}
+          </Banner>
+        {:else}
+          <div class="spend">
+            {#if spend.limit_usd}<span class="meter-bar" style:--meter-fill="{spendFill}%"><i></i></span>{/if}
+            <span>{infraSpendLine(spend)}{#if spend.running}{` · ${spend.running} running`}{/if}</span>
+            {@render spendHelp()}
+          </div>
+        {/if}
+      {/if}
+      <div class="toolbar">
+        <label class="pick"><span class="k">rows</span>
+          <select class="select" aria-label="Rows" value={infraGroup} onchange={(e) => (infraGroup = e.currentTarget.value as InfraGroup)}>
+            <option value="day">per day</option>
+            <option value="channel">per channel</option>
+            <option value="session">per session</option>
+            <option value="size">per size</option>
+          </select>
+        </label>
+        <a class="lnk csv" href={infraCsvHref(view, infraGroup)} download>Download CSV</a>
+      </div>
+      {#if infraRows.length === 0}
+        <Empty>No sandboxes on DigitalOcean in this window.</Empty>
+      {:else}
+        <div class="tablewrap">
+          <table class="dt">
+            <thead>
+              <tr><th>{infraLabel}</th>{#if infraWithChannel}<th>Channel</th>{/if}{#if infraGroup === 'session'}<th>Size</th>{/if}<th>Provider</th><th class="num">Sandboxes</th><th class="num">Hours</th><th class="num">Cost</th></tr>
+            </thead>
+            <tbody>
+              {#each infraRows as t, i (i)}
+                <tr>
+                  <td title={t.session_id ?? undefined}>{@render infraKeyCell(t)}</td>
+                  {#if infraWithChannel}<td>{t.channel ?? '—'}</td>{/if}
+                  {#if infraGroup === 'session'}<td>{t.size ?? 'default'}</td>{/if}
+                  <td>{t.provider}</td>
+                  <td class="num">{t.sandboxes}</td>
+                  <td class="num">{formatHours(t.hours)}</td>
+                  <td class="num" class:u={t.cost_usd === null} title={t.unpriced ? `${t.unpriced} unpriced` : undefined}>{usageCost(t.cost_usd)}</td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
+        <div class="plist">
           {#each infraRows as t, i (i)}
-            <tr>
-              <td>{t.provider}</td>
-              <td data-label={infraLabel} title={t.session_id ?? undefined}>{#if infraGroup === 'session' && t.session_id}<a class="lnk" href={`/sessions/${t.session_id}`}>{infraKey(t, infraGroup)}</a>{:else}{infraKey(t, infraGroup)}{/if}</td>
-              {#if infraGroup === 'day' || infraGroup === 'session'}<td data-label="Channel">{t.channel ?? '—'}</td>{/if}
-              {#if infraGroup === 'session'}<td data-label="Size">{t.size ?? 'default'}</td>{/if}
-              <td data-label="Sandboxes">{t.sandboxes}</td>
-              <td data-label="Hours">{formatHours(t.hours)}</td>
-              <td data-label="Cost" class:u={t.cost_usd === null} title={t.unpriced ? `${t.unpriced} unpriced` : undefined}>{usageCost(t.cost_usd)}</td>
-            </tr>
+            <div class="prow">
+              <div class="l1"><span class="k">{@render infraKeyCell(t)}</span><span class="v" class:u={t.cost_usd === null}>{usageCost(t.cost_usd)}</span></div>
+              <div class="qrow-meta">
+                {#if infraWithChannel}<span>{t.channel ?? '—'}</span>{/if}
+                {#if infraGroup === 'session'}<span>{t.size ?? 'default'}</span>{/if}
+                <span>{t.provider}</span>
+                <span>{t.sandboxes} {t.sandboxes === 1 ? 'sandbox' : 'sandboxes'}</span>
+                <span>{formatHours(t.hours)}</span>
+              </div>
+            </div>
           {/each}
-        </tbody>
-      </table>
-    </div>
-  {/if}
-</LoadGate>
+        </div>
+      {/if}
+    </LoadGate>
+  </section>
 
-<details class="methodology">
-  <summary>How Usage is calculated</summary>
-  <dl>
-    <dt>Time to verified work</dt><dd>Mean time from session start to its first candidate passing every required check.</dd>
-    <dt>Setup failures</dt><dd>Sessions that failed before their harness started.</dd>
-    <dt>Interventions</dt><dd>Permission answers, review decisions, answered questions, pause and resume.</dd>
-    <dt>Request waiting</dt><dd>Each request's wait plus review submit→decision. Overlaps add up.</dd>
-    <dt>Tokens per accepted</dt><dd>Tokens of the sessions behind accepted reviews.</dd>
-    <dt>Model cost</dt><dd>Tokens at each provider's configured price. Priced providers only.</dd>
-    <dt>Infra cost</dt><dd>DigitalOcean sandbox time, create to destroy, at its size's hourly price when it was made. Sandboxes are kept warm, so idle time counts. An estimate: checkpoint storage is not included.</dd>
-    <dt>Human · agent time</dt><dd>Request→answer and review claim→decision · session start→end.</dd>
-    <dt>By provider</dt><dd>Each call the gateway forwarded, by local day. Input excludes cache reads, which are free.</dd>
-  </dl>
-</details>
+  <details class="card methodology">
+    <summary>How Usage is calculated</summary>
+    <dl class="kv">
+      <dt>Time to verified work</dt><dd>Mean time from session start to its first candidate passing every required check.</dd>
+      <dt>Setup failures</dt><dd>Sessions that failed before their harness started.</dd>
+      <dt>Interventions</dt><dd>Permission answers, review decisions, answered questions, pause and resume.</dd>
+      <dt>Request waiting</dt><dd>Each request's wait plus review submit→decision. Overlaps add up.</dd>
+      <dt>Tokens per accepted</dt><dd>Tokens of the sessions behind accepted reviews.</dd>
+      <dt>Model cost</dt><dd>Tokens at each provider's configured price. Priced providers only.</dd>
+      <dt>Infra cost</dt><dd>DigitalOcean sandbox time, create to destroy, at its size's hourly price when it was made. Sandboxes are kept warm, so idle time counts. An estimate: checkpoint storage is not included.</dd>
+      <dt>Human · agent time</dt><dd>Request→answer and review claim→decision · session start→end.</dd>
+      <dt>By provider</dt><dd>Each call the gateway forwarded, by local day. Input excludes cache reads, which are free.</dd>
+    </dl>
+  </details>
+</div>
+
+{#snippet usageKeyCell(t: UsageTotal)}
+  {#if view.group === 'session' && t.session_id}<a class="lnk" href={`/sessions/${t.session_id}`}>{usageKey(t, view)}</a>{:else}{usageKey(t, view)}{/if}
+{/snippet}
+
+{#snippet infraKeyCell(t: InfraTotal)}
+  {#if infraGroup === 'session' && t.session_id}<a class="lnk" href={`/sessions/${t.session_id}`}>{infraKey(t, infraGroup)}</a>{:else}{infraKey(t, infraGroup)}{/if}
+{/snippet}
+
+{#snippet spendHelp()}
+  <Help label="About the infrastructure limit"
+    >Set in node.toml as <code>[spend] infra_usd_per_day</code>; unset or 0 means no limit. It counts sandbox time and
+    <code>web_search</code> calls (each at <code>[search] usd_per_search</code>). At the limit, new sessions stay off
+    DigitalOcean and no search is sent until the local day turns. Running sandboxes are not stopped.</Help
+  >
+{/snippet}
 
 <style>
-  .workflow {
+  .page {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
-    gap: 12px;
-    margin-bottom: 20px;
+    gap: 14px;
+    min-width: 0;
   }
-  .workflow section {
-    background: var(--s1);
-    padding: 14px;
-    border-radius: 6px;
+  .sec {
+    display: grid;
+    gap: 8px;
+    min-width: 0;
   }
-  h2 {
-    font: 600 15px var(--sans);
-    margin: 0 0 12px;
+  .range input[type='date'] {
+    background-color: transparent;
+    padding: 6px 4px;
+    color-scheme: inherit;
   }
-  dl {
+  .range input[type='date']::-webkit-calendar-picker-indicator {
+    opacity: 0.55;
+  }
+  .to {
+    color: var(--dim);
+  }
+  .counted {
+    margin: -6px 0 0;
+    font-size: 12.5px;
+    color: var(--ink2);
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  /* One card per channel: its headline figures, then every other figure as
+     label | value pairs. */
+  .chans {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
+    gap: 10px;
+  }
+  .chans b {
+    overflow-wrap: anywhere;
+  }
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .stat {
+    background: var(--s2);
+    border-radius: 4px;
+    padding: 8px 10px;
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+  }
+  .stat b {
+    font: 600 18px/1.2 var(--sans);
+    color: var(--ink);
+  }
+  .stat b.u {
+    font: 13px/22px var(--mono);
+    color: var(--dim);
+  }
+  .stat span {
+    font: 11px var(--mono);
+    color: var(--dim);
+  }
+  .figs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0 20px;
     margin: 0;
-    font: 13px var(--sans);
+    font-size: 13px;
   }
-  dl div {
+  .figs > div {
     display: flex;
     justify-content: space-between;
     gap: 12px;
-    padding: 5px 0;
+    padding: 4px 0;
+    border-top: 1px solid var(--rule);
   }
-  dt { color: var(--ink2); }
-  .limits dd {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-end;
-    gap: 2px;
+  .figs > .wide {
+    grid-column: 1 / -1;
+  }
+  .figs dt {
+    color: var(--ink2);
+  }
+  .figs dd {
+    margin: 0;
+    font: 12.5px var(--mono);
+    color: var(--ink);
     text-align: right;
   }
-  .limits .crit { color: var(--crit); }
-  dd { margin: 0; font-family: var(--mono); }
-  .h4 .r {
+  .figs dd.u {
+    color: var(--dim);
+  }
+  .figs dd small {
+    display: block;
+    font: 11px var(--mono);
+    color: var(--dim);
+  }
+  .figs .crit {
+    color: var(--crit);
+  }
+  .csv {
     margin-left: auto;
-    display: flex;
-    gap: 10px;
-    letter-spacing: 0;
-    text-transform: none;
   }
-  .h4.sub {
-    margin-top: 24px;
-  }
-  .spend {
-    font: 13px var(--mono);
-    color: var(--ink2);
-    margin: 0 0 10px;
-  }
-  .spend.near { color: var(--wait); }
-  .spend.at { color: var(--crit); }
-  .h4 .r label,
-  .range label {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font: 12px var(--mono);
-    color: var(--ink2);
-  }
-  .range {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 14px;
-    margin: -6px 0 14px;
-  }
-  .h4 .r .lnk.on {
-    border-bottom-color: currentColor;
-  }
-  .scroll {
-    overflow-x: auto;
-    container-type: inline-size;
-  }
-  table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: 13px;
-  }
-  th {
-    text-align: left;
-    font: 500 11px var(--mono);
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--dim);
-    padding: 6px 10px;
-    border-bottom: 1px solid var(--rule);
-    vertical-align: bottom;
-  }
-  td {
-    padding: 8px 10px;
-    border-bottom: 1px solid var(--rule);
-    font: 12.5px var(--mono);
-    color: var(--ink2);
-    white-space: nowrap;
-  }
-  /* A long channel name wraps instead of pushing the numbers out of view. */
-  td:first-child {
-    font: 500 13.5px var(--sans);
-    color: var(--ink);
-    white-space: normal;
-    overflow-wrap: anywhere;
-    min-width: 12ch;
-  }
-  td.big {
-    font: 600 16px var(--sans);
-    color: var(--ink);
-  }
-  td.u {
+  .k {
     color: var(--dim);
   }
-  td[data-label]::before {
-    content: attr(data-label);
-    display: none;
-    font: 500 10.5px var(--mono);
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--dim);
-    margin-bottom: 3px;
-  }
-  /* Too narrow for every column: each row becomes a card of labelled values. */
-  @container (max-width: 780px) {
-    table,
-    tbody,
-    td {
-      display: block;
-    }
-    thead {
-      display: none;
-    }
-    tr {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
-      gap: 10px 16px;
-      padding: 12px 0;
-      border-bottom: 1px solid var(--rule);
-    }
-    td {
-      padding: 0;
-      border: 0;
-      white-space: normal;
-      overflow-wrap: anywhere;
-    }
-    td:first-child {
-      grid-column: 1 / -1;
-      font-weight: 600;
-    }
-    td[data-label]::before {
-      display: block;
-    }
-  }
-  .scope {
-    color: var(--ink2);
-    font-size: 12.5px;
-    max-width: 78ch;
-    margin: -10px 0 2px;
-  }
-  .methodology {
+  .tablewrap {
     background: var(--s1);
     border-radius: 6px;
+    padding: 4px 6px;
+    overflow-x: auto;
+  }
+  .tablewrap .u {
+    color: var(--dim);
+  }
+  /* On a phone a table becomes a list: the row's key and its cost on the
+     first line, the rest as wrapping meta lines. */
+  .plist {
+    display: none;
+    gap: 4px;
+  }
+  .prow {
+    background: var(--s1);
+    border-radius: 4px;
+    padding: 10px 12px;
+    display: grid;
+    gap: 3px;
+  }
+  .l1 {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    align-items: baseline;
+  }
+  .l1 .k {
+    font: 500 13.5px var(--sans);
+    color: var(--ink);
+    overflow-wrap: anywhere;
+    min-width: 0;
+  }
+  .v {
+    font: 12.5px var(--mono);
+    color: var(--ink);
+    white-space: nowrap;
+  }
+  .v.u {
+    color: var(--dim);
+  }
+  .spend {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    font: 12.5px var(--mono);
     color: var(--ink2);
-    font-size: 12.5px;
-    max-width: 78ch;
-    padding: 0 14px;
+    background: var(--s1);
+    border-radius: 4px;
+    padding: 8px 14px;
+  }
+  .spend .meter-bar {
+    --meter-width: 120px;
+  }
+  .methodology > summary {
+    cursor: pointer;
+    font: 600 12px var(--mono);
+    letter-spacing: 0.04em;
+    color: var(--ink);
   }
   .methodology dl {
-    display: grid;
-    grid-template-columns: max-content 1fr;
-    gap: 6px 16px;
-    margin: 0 0 12px;
+    font: 12.5px var(--sans);
   }
   .methodology dt {
     color: var(--ink);
   }
   .methodology dd {
-    margin: 0;
+    color: var(--ink2);
+    max-width: 78ch;
   }
   @media (max-width: 700px) {
-    .methodology dl {
-      grid-template-columns: 1fr;
-      gap: 2px;
+    .stats {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
     }
-    .methodology dd {
-      margin-bottom: 6px;
+    .figs {
+      grid-template-columns: minmax(0, 1fr);
     }
-  }
-  .methodology summary {
-    color: var(--ink);
-    cursor: pointer;
-    font: 600 12px var(--mono);
-    letter-spacing: 0.04em;
-    padding: 11px 0;
-  }
-  @media (max-width: 700px) {
-    .h4 {
-      align-items: center;
-      flex-wrap: wrap;
+    .tablewrap {
+      display: none;
     }
-    .h4 .r {
+    .plist {
+      display: grid;
+    }
+    .csv {
       margin-left: 0;
     }
   }
