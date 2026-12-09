@@ -990,6 +990,7 @@ async fn submit(
             cancelled: None,
             prepared: None,
             no_room: None,
+            no_room_measured: false,
             elsewhere: None,
             no_checks: None,
         };
@@ -1171,7 +1172,7 @@ async fn submit(
                 {
                     Some(why) => {
                         stay_here = no_checks;
-                        Checked::NoRoom(why)
+                        Checked::NoRoom(why, false)
                     }
                     None => {
                         run_checks(
@@ -1187,8 +1188,11 @@ async fn submit(
                 };
                 drop(slot);
                 match checked {
-                    Checked::NoRoom(why) => {
-                        let now = checking.stopped_short(&entry, why.clone());
+                    Checked::NoRoom(why, measured) => {
+                        let now = match measured {
+                            true => checking.waits_for_room(&entry, why.clone()),
+                            false => checking.stopped_short(&entry, why.clone()),
+                        };
                         queue_checks(&manager, &session_id, &entry, Some(&now));
                         short = Some(why);
                         // Held, the session waits on the operator now, and
@@ -2408,7 +2412,14 @@ async fn check_kept_candidate(
                 command: PREPARE.into(),
                 ok: false,
                 exit: failure.exit,
-                outcome: "prepare_failed".into(),
+                // A preparation the machine had no room for, held after
+                // stopping short again and again, is the machine's failing,
+                // not the candidate's: it could not run, and a resubmission
+                // puts it back in line.
+                outcome: match failure.no_room {
+                    Some(_) => COULD_NOT_RUN.into(),
+                    None => "prepare_failed".into(),
+                },
                 // What preparation said is bounded as a check's output is:
                 // a long log is kept to where it ended.
                 tail: format!(
@@ -2516,13 +2527,20 @@ where
         let report = here().await;
         drop(running);
         let why = match &report {
-            Ok(ran) if ran.cancelled.is_none() => ran.no_room.clone(),
+            Ok(ran) if ran.cancelled.is_none() => {
+                ran.no_room.clone().map(|why| (why, ran.no_room_measured))
+            }
             _ => None,
         };
-        let Some(why) = why else {
+        let Some((why, measured)) = why else {
             return Some(report);
         };
-        let now = checking.stopped_short(entry, why.clone());
+        // This node's own measure started nothing: they wait in line for
+        // room, however long, rather than ending as a failed preparation.
+        let now = match measured {
+            true => checking.waits_for_room(entry, why.clone()),
+            false => checking.stopped_short(entry, why.clone()),
+        };
         if now.held.is_some() {
             checking.leave(entry);
             return Some(report);
@@ -3646,8 +3664,9 @@ enum Checked {
     /// A verdict, or the refusal `submit_review` gives.
     Ran(Box<Result<review::checks::CheckReport, String>>),
     /// The machine had no room for them, as this says: no verdict, and the
-    /// run is made again when there is room.
-    NoRoom(String),
+    /// run is made again when there is room. Whether it was this node's own
+    /// measure, which started nothing and is never held.
+    NoRoom(String, bool),
 }
 
 /// Required checks against the immutable candidate snapshot, after
@@ -3679,7 +3698,7 @@ async fn run_checks(
     // Withdrawn while it ran is a cancellation, whatever else it met.
     if let Ok(report) = &report {
         if let (Some(why), None) = (&report.no_room, &report.cancelled) {
-            return Checked::NoRoom(why.clone());
+            return Checked::NoRoom(why.clone(), report.no_room_measured);
         }
     }
     Checked::Ran(Box::new(judge_checks(
@@ -4151,8 +4170,8 @@ const MOVED: &str = "the review moved to another commit before its reviewer star
 /// The reviews a review session is being started for on this node, from
 /// the claim until the session is recorded on the review or found not to
 /// start. Until then `review_session_id` says nothing, and a second start
-/// would import into the same `review-{id}` workspace as the first and
-/// replace it while the first runs. Node-local: only a review's owner
+/// would import into the same `review-{id}-{revision}` workspace as the
+/// first and replace it while the first runs. Node-local: only a review's owner
 /// starts one.
 /// Each claim says the commit it is for, when it is for one.
 #[derive(Default)]
@@ -4994,7 +5013,10 @@ async fn start_review_session(
     let snapshot = candidate_tree(&candidate, files, true)
         .await
         .map_err(|e| failed(&e))?;
-    let workspace_id = format!("review-{review_id}");
+    // One workspace per revision: a reviewer of an earlier revision may
+    // still be running in its own, and a runtime refuses to replace a volume
+    // a running sandbox mounts.
+    let workspace_id = reviewer_workspace(review_id, &revision.id);
     let short = &review_id[review_id.len().saturating_sub(12)..];
     let branch = format!("review/{short}");
     let git = manager.cfg().live().publish.git.clone();
@@ -5066,6 +5088,15 @@ async fn start_review_session(
     }
     manager.publish_queue().await;
     Ok(row.id)
+}
+
+/// The workspace a reviewer of one revision of a review works in. Named by
+/// the revision too, so that resubmitting while the last revision's reviewer
+/// still runs gives the next one a workspace of its own rather than
+/// replacing the volume the first one has mounted.
+fn reviewer_workspace(review_id: &str, revision_id: &str) -> String {
+    let revision = &revision_id[revision_id.len().saturating_sub(12)..];
+    format!("review-{review_id}-{revision}")
 }
 
 /// `review_verdict`: a review session's verdict on the review it was
@@ -6007,6 +6038,16 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn each_revision_s_reviewer_has_a_workspace_of_its_own() {
+        let review = "01a2542b-009d-7e60-996b-0eb53e240a0b";
+        let first = reviewer_workspace(review, "01a2542b-1111-7000-8000-aaaaaaaaaaaa");
+        let second = reviewer_workspace(review, "01a2542b-2222-7000-8000-bbbbbbbbbbbb");
+        assert_ne!(first, second);
+        assert!(first.starts_with(&format!("review-{review}-")), "{first}");
+        assert!(second.ends_with("bbbbbbbbbbbb"), "{second}");
+    }
 
     #[test]
     fn a_reused_failure_says_resubmitting_the_same_commit_returns_it_again() {

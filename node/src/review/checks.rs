@@ -141,6 +141,13 @@ pub struct CheckReport {
     /// run is one to make again when there is room, not a verdict.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub no_room: Option<String>,
+    /// Whether [`Self::no_room`] was this node's own measure of its machine
+    /// ([`crate::provider::room::HOST_SHORT`]): nothing was started, so the
+    /// checks wait in line for room for as long as it takes rather than
+    /// being held after a few tries, which is for a cluster that took a pod
+    /// and put it out.
+    #[serde(skip)]
+    pub no_room_measured: bool,
     /// Where the checks ran when it was not the node's own runtime, and
     /// what that provider confirmed they ran in.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -323,6 +330,7 @@ pub async fn run_required_for(
     // the candidate is prepared once, however many checks it has.
     let mut prepared: Option<(Result<Prepared, Stopped>, u64)> = None;
     let mut short_of_room = None;
+    let mut measured = false;
 
     for (index, command) in commands.iter().enumerate() {
         // Nothing new is started for work that has been withdrawn.
@@ -593,6 +601,7 @@ pub async fn run_required_for(
                 let reason = no_room(&error).unwrap_or_default();
                 let message = error.to_string();
                 short_of_room = Some(message.clone());
+                measured = reason == crate::provider::room::HOST_SHORT;
                 (
                     "interrupted",
                     None,
@@ -725,6 +734,7 @@ pub async fn run_required_for(
     if let Some((Err(Stopped::Unprepared(failure)), _)) = &prepared {
         if failure.no_room.is_some() {
             short_of_room = Some(failure.message.clone());
+            measured = failure.no_room == Some(crate::provider::room::HOST_SHORT);
         }
     }
     // The checks are over; the tree they were copied from, and the cache
@@ -749,6 +759,7 @@ pub async fn run_required_for(
         image: recorded_image,
         image_source: environment.image_source,
         cancelled,
+        no_room_measured: measured && short_of_room.is_some(),
         no_room: short_of_room,
         elsewhere: None,
         no_checks: environment
