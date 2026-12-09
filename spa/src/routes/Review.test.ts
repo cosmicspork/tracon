@@ -196,16 +196,17 @@ test('edited commit messages and a changed branch show the edited chip and list 
 })
 
 test('the branch and commits sit inside On the forge, after the text it sends and before the files, with one plain ship line', () => {
-  const forge = markup.indexOf('<div class="h4">\n    On the forge')
+  const forge = markup.indexOf('    on the forge\n')
   const preview = markup.indexOf('</OutgoingPreview>')
-  const block = markup.indexOf('<div class="forge-commits">')
-  const branch = markup.indexOf('<label class="branch">')
+  const block = markup.indexOf('<div class="card on-s1 forge-commits">')
+  const branch = markup.indexOf('<label class="field branch">')
   const commits = markup.indexOf('<ul class="commits">')
   const files = markup.indexOf('<ReviewDiff')
   expect(forge).toBeGreaterThan(-1)
   expect(block).toBeGreaterThan(preview)
   // No heading of its own between On the forge and the commits.
   expect(markup.slice(forge + 1, commits)).not.toContain('<div class="h4">')
+  expect(markup.slice(forge + 1, commits)).not.toContain('<SectionHeader')
   // Branch first, then the commit list, then the files.
   expect(branch).toBeGreaterThan(block)
   expect(commits).toBeGreaterThan(branch)
@@ -215,7 +216,7 @@ test('the branch and commits sit inside On the forge, after the text it sends an
   expect(markup).not.toContain("Ships the agent's own commit")
   expect(markup).not.toContain('Ships a new commit replacing')
   // Phone and a remote owner stay read-only.
-  expect(markup).toContain('{#if change === null && !initial && !direct && !remoteOwner}\n        <label class="branch">')
+  expect(markup).toContain('{#if change === null && !initial && !direct && !remoteOwner}\n        <label class="field branch">')
   expect(review).toContain('const rewordable = $derived(!squashing && !remoteOwner && !closed && !surface.phone)')
 })
 
@@ -325,7 +326,7 @@ test('explanations sit behind Help popovers, each labelled About <heading>, and 
   expect(diffFiles).toContain('<Help label="About viewed">')
   expect(shown).toContain('<Help label="About proposals"')
   // State words stay visible.
-  expect(markup).toContain('{#if closed}<b>as decided</b>')
+  expect(markup).toContain("hint={closed ? 'as decided'")
   expect(markup).toContain('reviewing…{reviewerItem.since')
   expect(markup.split('held by {nodeLabel(store.nodes, remoteOwner)} <b>').length - 1).toBe(2)
   expect(outgoing).toContain("'composing…'")
