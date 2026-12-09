@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { generatedName } from './names'
-import { acceptOffer, attemptState, carries, closeOffer, verbs, workLinks } from './continuation'
+import { acceptOffer, attemptState, carries, closeOffer, nextLook, reviewTone, verbs, workLinks } from './continuation'
 import type { Continuation, ContinuationAttempt } from './types'
 
 const attempt = (over: Partial<ContinuationAttempt>): ContinuationAttempt => ({
@@ -153,4 +153,21 @@ test('accepting is offered for the candidate shown, prominently once its change 
   // A task that ends at merge, or one already accepted, has nothing to accept; nor does an older node.
   expect(acceptOffer({ ...base, actions: { ...base.actions, accept: null } })).toBe(null)
   expect(acceptOffer({ ...base, actions: { continue_from: 's', abandon: true, close: true } })).toBe(null)
+})
+
+test('the next step is amber only when it waits on the operator', () => {
+  expect(nextLook('answer').tone).toBe('')
+  expect(nextLook('accept').tone).toBe('')
+  expect(nextLook('change_approach').tone).toBe('crit')
+  expect(nextLook('unblock').tone).toBe('dim')
+  expect(nextLook('done').tone).toBe('ok')
+  expect(nextLook('execute').tone).toBe('info')
+  expect(nextLook('watch').tone).toBe('info')
+})
+
+test("a review's row on its task's page", () => {
+  expect(reviewTone('approved')).toBe('ok')
+  expect(reviewTone('new')).toBe('wait')
+  expect(reviewTone('changes_requested')).toBe('dim')
+  expect(reviewTone('revising')).toBe('run')
 })

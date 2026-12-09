@@ -3,7 +3,8 @@
 
 import { nameOf } from './names'
 import { publishedChange, requestName } from './verdicts'
-import type { Continuation, ContinuationAttempt } from './types'
+import { ICON } from './icons'
+import type { Continuation, ContinuationAttempt, NextActionKind } from './types'
 
 const ENDED: Record<string, string> = {
   killed_user: 'stopped',
@@ -133,5 +134,46 @@ export function acceptOffer(c: Continuation): { candidate: string; prominent: bo
     candidate,
     prominent: merged,
     text: merged && c.follow ? `${c.follow.label} merged · accept it to close the task` : 'Accepting closes the task once its change merges',
+  }
+}
+
+/** The status line a piece of work's next step is said in: its tone and icon. */
+export function nextLook(kind: NextActionKind): { tone: '' | 'crit' | 'ok' | 'info' | 'dim'; icon: string } {
+  switch (kind) {
+    // The operator is waited on: amber, the hourglass.
+    case 'answer':
+    case 'resume':
+    case 'accept':
+      return { tone: '', icon: ICON.waiting }
+    // The last attempt went wrong.
+    case 'change_approach':
+      return { tone: 'crit', icon: ICON.failed }
+    case 'unblock':
+      return { tone: 'dim', icon: ICON.closed }
+    case 'done':
+      return { tone: 'ok', icon: ICON.check_mark }
+    case 'watch':
+      return { tone: 'info', icon: ICON.ring_or_spinner }
+    default:
+      return { tone: 'info', icon: ICON.execute }
+  }
+}
+
+/** A review's row on its task's page: approved landed, new waits on the
+ *  operator's verdict, rejected, sent back or gone is put away, and the rest (claimed,
+ *  revising, publishing) is under way. */
+export function reviewTone(state: string): 'ok' | 'dim' | 'run' | 'wait' {
+  switch (state) {
+    case 'approved':
+    case 'acknowledged':
+      return 'ok'
+    case 'new':
+      return 'wait'
+    case 'rejected':
+    case 'changes_requested':
+    case 'gone':
+      return 'dim'
+    default:
+      return 'run'
   }
 }

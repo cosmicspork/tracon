@@ -9,13 +9,16 @@ import {
   matches,
   taskName,
   pickableProjects,
+  priorityChip,
   priorityLabel,
   projectLabel,
   projectName,
   projectTabs,
   workLabel,
   workState,
+  workTone,
 } from './work'
+import { ICON } from './icons'
 
 const levels = [
   { name: 'Urgent', value: 4 },
@@ -152,4 +155,21 @@ test('published work reads as waiting on its merge, and on acceptance of the can
   expect(workState(dropped)).toBe('insession')
   // A closed item is closed, whatever its change says.
   expect(workState(view({ ...merged, state: 'closed', readiness: { state: 'closed' } }))).toBe('closed')
+})
+
+test('a task row is amber only when the operator is waited on', () => {
+  expect(workTone(view({ session_id: 's1' }), false)).toEqual({ tone: 'run', icon: ICON.execute })
+  expect(workTone(view({ session_id: 's1' }), true)).toEqual({ tone: 'wait', icon: ICON.waiting })
+  expect(workTone(view({}), false).tone).toBe('none')
+  expect(workTone(view({ readiness: { state: 'blocked', by: [] } }), false).tone).toBe('dim')
+  const published = { change_url: 'https://x/pull/1', change_state: 'published' as const, acceptance: 'merge' as const }
+  expect(workTone(view(published), false).tone).toBe('run')
+  expect(workTone(view({ ...published, change_state: 'merged', acceptance: 'operator' }), false).tone).toBe('wait')
+  expect(workTone(view({ state: 'closed', readiness: { state: 'closed' }, closed_by_session: 's1' }), false).tone).toBe('ok')
+  expect(workTone(view({ state: 'closed', readiness: { state: 'closed' } }), false).tone).toBe('dim')
+})
+
+test("a task's priority chip names its level, or says the number", () => {
+  expect(priorityChip(1, levels)).toBe('Backlog')
+  expect(priorityChip(5, [])).toBe('priority 5')
 })

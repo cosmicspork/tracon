@@ -1,4 +1,5 @@
 import { generatedName } from './names'
+import { ICON } from './icons'
 import type { Blocker, PriorityLevel, Project, WorkItem, WorkView } from './types'
 
 /**
@@ -198,4 +199,40 @@ export function rememberProject(channel: string, key: ProjectKey) {
   } catch {
     // A private window or blocked storage: the tab is simply not remembered.
   }
+}
+
+/** A task row's state as a tone (bar and wash) and its gutter icon. */
+export type WorkTone = 'wait' | 'run' | 'ok' | 'dim' | 'none'
+
+/**
+ * How a task's row is toned, and its icon: in a session it is running
+ * (`run`), or waiting on the operator (`wait`, the hourglass) when its
+ * session is; ready carries no state (`none`); blocked is held (`dim`);
+ * published waits on its merge (`run`), or on the operator's acceptance
+ * (`wait`); closed landed or a session closed it (`ok`), or the operator closed it (`dim`). Amber only where
+ * the operator is waited on. `holderWaits`: the holding session waits on
+ * the operator.
+ */
+export function workTone(item: WorkView, holderWaits: boolean): { tone: WorkTone; icon: string } {
+  switch (workState(item)) {
+    case 'insession':
+      return holderWaits ? { tone: 'wait', icon: ICON.waiting } : { tone: 'run', icon: ICON.execute }
+    case 'ready':
+      return { tone: 'none', icon: ICON.plan_update }
+    case 'blocked':
+      return { tone: 'dim', icon: ICON.closed }
+    case 'published':
+      return landing(item) === 'acceptance'
+        ? { tone: 'wait', icon: ICON.waiting }
+        : { tone: 'run', icon: ICON.merged }
+    case 'closed':
+      return item.change_state === 'merged' || !!item.closed_by_session
+        ? { tone: 'ok', icon: ICON.merged }
+        : { tone: 'dim', icon: ICON.closed }
+  }
+}
+
+/** A priority as a row's chip: its level's name, or "priority N". */
+export function priorityChip(value: number, levels: readonly PriorityLevel[]): string {
+  return levels.find((l) => l.value === value)?.name ?? `priority ${value}`
 }
