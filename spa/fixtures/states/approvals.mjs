@@ -937,8 +937,8 @@ function promotionStates() {
     const { api, ...more } = rest
     return { id, area: 'approvals', route: `/promotions/${PID}`, api: { [`GET /api/promotions/${PID}`]: b, ...(api ?? {}) }, ...more }
   }
-  const promote = (page, i) => page.locator('.item').nth(i).getByRole('button', { name: 'Promote' }).click()
-  const reject = (page, i) => page.locator('.item').nth(i).getByRole('button', { name: 'Reject' }).click()
+  const promote = (page, i) => page.locator('.qrow.mem').nth(i).getByRole('radio', { name: 'Promote' }).click()
+  const reject = (page, i) => page.locator('.qrow.mem').nth(i).getByRole('radio', { name: 'Reject' }).click()
 
   const correction = {
     memory_id: 'm-0199f0c5',
@@ -995,7 +995,7 @@ function promotionStates() {
       act: async (page) => {
         await promote(page, 0)
         await reject(page, 2)
-        await page.locator('.item').nth(0).locator('textarea').fill('In acme/orbit, run `just check` (clippy -D warnings) before submit_review.')
+        await page.locator('.qrow.mem').nth(0).locator('textarea').fill('In acme/orbit, run `just check` (clippy -D warnings) before submit_review.')
       },
     }),
     st('approvals-promotion-promote-all', body(), {
@@ -1019,12 +1019,12 @@ function promotionStates() {
       ),
       {
         title: 'Batch decided',
-        note: '"· decided" in the heading, chips on every row, no Send row and no Back link.',
+        note: 'Dim decision head says what was decided; chips on every row, no decide bar.',
       },
     ),
     st('approvals-promotion-correction', body({}, [correction, items[3]]), {
       title: 'A correction beside the memory it replaces',
-      note: '"replaces:" with the old memory above the new one; promoting retires the old, rejecting leaves it live.',
+      note: 'The old memory quoted above the new one behind a rule; promoting retires the old, rejecting leaves it live.',
     }),
     st('approvals-promotion-single', body({}, [items[3]]), {
       title: 'One item: no bulk links',
@@ -1036,7 +1036,7 @@ function promotionStates() {
     }),
     st('approvals-promotion-send-error', body(), {
       title: 'Send refused (409)',
-      note: 'The node\'s "no open batch by that id" in red beside Send.',
+      note: 'The node\'s "no open batch by that id" under the decide bar.',
       api: { [`POST /api/promotions/${PID}/verdict`]: { status: 409, body: { error: { code: 409, message: 'no open batch by that id' } } } },
       act: async (page) => {
         await promote(page, 1)
