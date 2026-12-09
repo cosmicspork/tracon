@@ -1,16 +1,19 @@
 <script lang="ts">
   import HtmlImport from '../components/HtmlImport.svelte'
+  import { Banner } from '@tracon/ui/svelte'
   import { shortHash } from '../lib/names'
   import Name from '../components/Name.svelte'
   import { api, ApiError, DocConflict } from '../lib/api'
   import { autogrow } from '../lib/autogrow'
   import { clock } from '../lib/clock.svelte'
+  import { kindLabel, kindOf } from '../lib/docs'
   import { formatAge } from '../lib/format'
+  import { ICON } from '../lib/icons'
   import { render } from '../lib/markdown'
   import { router } from '../lib/router.svelte'
   import { store } from '../lib/store.svelte'
   import { surface } from '../lib/surface.svelte'
-  import type { Document } from '../lib/types'
+  import type { DocKindInfo, Document } from '../lib/types'
 
   let { channel, slug, edit = false }: { channel: string; slug: string; edit?: boolean } = $props()
 
@@ -30,6 +33,19 @@
   let previewUrl = $state<string | null>(null)
   let previewError = $state<string | null>(null)
   let replacing = $state(false)
+  // Which action a refusal belongs to, for the banner's lead.
+  let failed = $state('')
+  // Delete asks first: the head's Delete only arms it.
+  let confirmingDelete = $state(false)
+  let showFiles = $state(false)
+  let kinds = $state<DocKindInfo[]>([])
+  $effect(() => {
+    api
+      .docKinds()
+      .then((k) => (kinds = k.kinds))
+      .catch(() => {})
+  })
+  const kind = $derived(kindLabel(doc?.kind ?? kindOf(slug, kinds), kinds).toLowerCase())
 
   async function load(keepDraft = false) {
     loadError = null
@@ -131,6 +147,7 @@
     if (!doc) return
     busy = true
     error = null
+    failed = archived ? 'Could not archive' : 'Could not unarchive'
     try {
       const d =
         doc.format === 'html'
@@ -149,6 +166,7 @@
     if (!doc) return
     busy = true
     error = null
+    failed = pinned ? 'Could not pin' : 'Could not unpin'
     try {
       const d =
         doc.format === 'html'
@@ -176,6 +194,7 @@
 
   async function downloadOriginal() {
     error = null
+    failed = 'Could not download'
     try {
       const { blob, filename } = await api.downloadDoc(channel, slug)
       const href = URL.createObjectURL(blob)
@@ -198,7 +217,10 @@
 
   async function remove() {
     if (!doc) return
+    confirmingDelete = false
     busy = true
+    error = null
+    failed = 'Could not delete'
     try {
       await api.deleteDoc(channel, slug)
       router.go('/docs')
@@ -213,162 +235,144 @@
 {#if !loaded}
   <div class="empty">Loading…</div>
 {:else}
-  <div class="h4">
-    <a class="lnk" href="/docs">Documents</a>
-    <span class="sep">/</span>
-    <span title={slug}>{doc?.title || slug}</span>
-    <b>{channel}{doc ? ` · ${formatAge(doc.updated_ms, clock.now)}` : missing ? ' · new' : ''}{#if doc}{' · '}<Name id={doc.hash} label={shortHash(doc.hash)} />{/if}{doc?.archived ? ' · archived' : ''}{doc?.pinned ? ' · pinned' : ''}</b>
-    {#if error && !editing}<span class="err" role="alert">{error}</span>{/if}
-    {#if doc?.format === 'html' && !loadError}
-      <span class="r">
-        <button class="lnk" onclick={() => (replacing = !replacing)}>{replacing ? 'Cancel replace' : 'Replace bundle'}</button>
-        <button class="lnk" onclick={() => setPinned(!doc?.pinned)} disabled={busy}>
-          {doc.pinned ? 'Unpin' : 'Pin'}
-        </button>
-        <button class="lnk" onclick={() => setArchived(!doc?.archived)} disabled={busy}>
-          {doc.archived ? 'Unarchive' : 'Archive'}
-        </button>
-        <button class="lnk d" onclick={remove} disabled={busy}>Delete</button>
-      </span>
-    {:else if !surface.phone && !editing && !loadError}
-      <span class="r">
-        <button class="lnk" onclick={() => (editing = true)}>{doc ? 'Edit' : 'Write it'}</button>
-        {#if doc}
-          <button class="lnk" onclick={() => setPinned(!doc?.pinned)} disabled={busy}>
-            {doc.pinned ? 'Unpin' : 'Pin'}
-          </button>
-          <button class="lnk" onclick={() => setArchived(!doc?.archived)} disabled={busy}>
-            {doc.archived ? 'Unarchive' : 'Archive'}
-          </button>
-          <button class="lnk d" onclick={remove} disabled={busy}>Delete</button>
-        {/if}
-      </span>
-    {/if}
-  </div>
+  <div class="page">
+    <div class="crumb"><a class="lnk" href="/docs">‹ Documents</a><span>{kind} · {channel}</span></div>
+    <div class="phead">
+      <h1 class="h4">
+        {doc?.title || slug}
+        <b>{slug}{doc ? ` · ${formatAge(doc.updated_ms, clock.now)}` : missing ? ' · new' : ''}{#if doc}{' · '}<Name id={doc.hash} label={shortHash(doc.hash)} />{/if}</b>
+        {#if doc?.format === 'html'}<span class="chip solid">HTML</span>{/if}
+        {#if doc?.archived}<span class="chip solid">archived</span>{/if}
+        {#if doc?.pinned}<span class="chip solid">pinned</span>{/if}
+      </h1>
+      {#if !editing && !loadError && (doc || !surface.phone)}
+        <span class="grow"></span>
+        <span class="acts">
+          {#if confirmingDelete}
+            <span class="note crit">Delete {slug} for good?</span>
+            <button class="lnk d" type="button" onclick={remove} disabled={busy}>Delete it</button>
+            <button class="lnk" type="button" onclick={() => (confirmingDelete = false)}>Keep it</button>
+          {:else if doc}
+            {#if doc.format === 'html'}
+              <button class="lnk" type="button" aria-expanded={replacing} onclick={() => (replacing = !replacing)}>Replace bundle</button>
+            {/if}
+            <button class="lnk" type="button" onclick={() => setPinned(!doc?.pinned)} disabled={busy}>{doc.pinned ? 'Unpin' : 'Pin'}</button>
+            <button class="lnk" type="button" onclick={() => setArchived(!doc?.archived)} disabled={busy}>{doc.archived ? 'Unarchive' : 'Archive'}</button>
+            <button class="lnk d" type="button" onclick={() => (confirmingDelete = true)} disabled={busy}>Delete</button>
+            {#if doc.format === 'html'}
+              <button class="btn" type="button" onclick={downloadOriginal}>Download original</button>
+              <a class="btn p" href="/docs/{channel}/{slug}/preview">Full window</a>
+            {:else}
+              <button class="btn p" type="button" onclick={() => (editing = true)}>Edit</button>
+            {/if}
+          {:else}
+            <button class="btn p" type="button" onclick={() => (editing = true)}>Write it</button>
+          {/if}
+        </span>
+      {/if}
+    </div>
 
-  {#if editing}
-    <!-- The draft is as tall as what it holds, up to the window below the
-         header; past that it scrolls inside, and Save and Cancel stay in view
-         under it. -->
-    <div class="editor">
-    {#if changedElsewhere && !conflict}
-      <div class="banner dim">this document changed elsewhere while you were editing <b>· saving will show you the other version first</b></div>
+    {#if error && !editing}
+      <Banner tone="crit" icon={ICON.failed} role="alert"><strong>{failed || 'Failed'}</strong> {error}</Banner>
     {/if}
-    {#if conflict}
-      <div class="banner">changed elsewhere since you read it
-        <b>· <button class="lnk" onclick={takeTheirs}>take theirs</button> (drops your draft) or <button class="lnk d" onclick={keepMine}>keep mine</button> (overwrites theirs)</b>
+
+    {#if editing}
+      <!-- The draft is as tall as what it holds, up to the window below the
+           header; past that it scrolls inside, and Save and Cancel stay in view
+           under it. -->
+      <div class="editor">
+        {#if changedElsewhere && !conflict}
+          <Banner tone="dim" icon={ICON.stale_page}><strong>Changed elsewhere</strong> while you were editing · saving will show you the other version first</Banner>
+        {/if}
+        {#if conflict}
+          <Banner icon={ICON.warning}>
+            <strong>Changed elsewhere</strong> since you read it. Take theirs drops your draft; keep mine overwrites theirs.
+            {#snippet action()}<button class="lnk" type="button" onclick={takeTheirs}>Take theirs</button><button class="lnk d" type="button" onclick={keepMine}>Keep mine</button>{/snippet}
+          </Banner>
+        {/if}
+        <textarea class="input grow draft" bind:value={draft} use:autogrow={draft} spellcheck="false"></textarea>
+        <div class="send">
+          <button class="btn p" type="button" onclick={save} disabled={busy || loadError !== null || draft === (doc?.body ?? seed)}>Save</button>
+          <button class="lnk" type="button" onclick={() => { editing = false; draft = doc?.body ?? draft; if (!doc) router.go('/docs') }}>Cancel</button>
+          {#if error}<span class="note crit">{error}</span>{/if}
+        </div>
       </div>
-    {/if}
-    <textarea class="grow" bind:value={draft} use:autogrow={draft} spellcheck="false"></textarea>
-    <div class="send">
-      <button class="btn p" onclick={save} disabled={busy || loadError !== null || draft === (doc?.body ?? seed)}>Save</button>
-      <button class="lnk" onclick={() => { editing = false; draft = doc?.body ?? draft; if (!doc) router.go('/docs') }}>Cancel</button>
-      {#if error}<span class="err">{error}</span>{/if}
-    </div>
-    </div>
-  {:else if missing}
-    <div class="empty">No document <code>{slug}</code> on {channel}.{#if !surface.phone}{' '}<button class="lnk" onclick={() => (editing = true)}>Write it.</button>{/if}</div>
-  {:else if loadError}
-    <div class="banner crit" role="alert">
-      Could not load this document <b>· {loadError}</b>
-      <button class="lnk" onclick={() => void load()}>Retry</button>
-    </div>
-  {:else if doc?.format === 'html'}
-    <section class="html-doc">
-      <div class="html-meta">
-        <span><b>Source</b> {doc.source_name}</span>
-        <span><b>Entry</b> <code>{doc.entry_path}</code></span>
-        <span><b>Generation</b> <code><Name id={doc.hash} label={shortHash(doc.hash)} /></code></span>
-        <span><b>Files</b> {doc.bundle_files?.length ?? 0}</span>
-      </div>
-      <div class="html-actions">
-        <a class="btn p" href="/docs/{channel}/{slug}/preview">Full window</a>
-        <button class="btn" onclick={downloadOriginal}>Download original</button>
-        <button class="btn" onclick={() => (replacing = !replacing)}>
-          {replacing ? 'Cancel replace' : 'Replace bundle'}
-        </button>
-      </div>
+    {:else if missing}
+      <div class="empty">No document <code>{slug}</code> on {channel}.{#if !surface.phone}{' '}<button class="lnk" type="button" onclick={() => (editing = true)}>Write it.</button>{/if}</div>
+    {:else if loadError}
+      <Banner tone="crit" icon={ICON.failed} role="alert">
+        <strong>Could not load this document</strong> {loadError}
+        {#snippet action()}<button class="lnk" type="button" onclick={() => void load()}>Retry</button>{/snippet}
+      </Banner>
+    {:else if doc?.format === 'html'}
       {#if replacing}
-        <HtmlImport {channel} initialSlug={slug} ifMatch={doc.hash} onimported={bundleReplaced} />
+        <HtmlImport {channel} initialSlug={slug} ifMatch={doc.hash} onimported={bundleReplaced} oncancel={() => (replacing = false)} />
       {/if}
       {#if previewError}
-        <div class="empty err">Could not load the isolated preview: {previewError}</div>
+        <Banner tone="crit" icon={ICON.failed}>
+          <strong>Could not load the isolated preview</strong> {previewError}
+          {#snippet action()}<button class="lnk" type="button" onclick={() => void mintPreview()}>Retry</button>{/snippet}
+        </Banner>
       {:else if previewUrl}
         <iframe title={doc.title} src={previewUrl} sandbox="allow-scripts"></iframe>
       {/if}
-      {#if doc.bundle_files?.length}
-        <details>
-          <summary>Bundle files</summary>
-          <div class="bundle-files">
-            {#each doc.bundle_files as file (file.path)}
-              <code>{file.path}</code><span>{file.media_type} · {file.size_bytes.toLocaleString()} bytes</span>
-            {/each}
-          </div>
-        </details>
-      {/if}
-      {#if error}<div class="err">{error}</div>{/if}
-    </section>
-  {:else}
-    <article class="md">{@html html}</article>
-  {/if}
+      <div class="card on-s1">
+        <div class="chead">
+          <b>Bundle</b><span class="scope">{doc.bundle_files?.length ?? 0} files</span>
+          {#if doc.bundle_files?.length}<span class="acts"><button class="lnk" type="button" aria-expanded={showFiles} onclick={() => (showFiles = !showFiles)}>{showFiles ? 'hide files' : 'show files'}</button></span>{/if}
+        </div>
+        <dl class="kv">
+          <dt>source</dt><dd>{doc.source_name}</dd>
+          <dt>entry</dt><dd>{doc.entry_path}</dd>
+          <dt>generation</dt><dd><Name id={doc.hash} label={shortHash(doc.hash)} /></dd>
+        </dl>
+        {#if showFiles && doc.bundle_files?.length}
+          <table class="dt">
+            <thead><tr><th>path</th><th class="mtype">type</th><th class="num">bytes</th></tr></thead>
+            <tbody>
+              {#each doc.bundle_files as file (file.path)}
+                <tr><td>{file.path}</td><td class="mtype">{file.media_type}</td><td class="num">{file.size_bytes.toLocaleString()}</td></tr>
+              {/each}
+            </tbody>
+          </table>
+        {/if}
+      </div>
+    {:else}
+      <article class="md">{@html html}</article>
+    {/if}
+  </div>
 {/if}
 
 <style>
-  .h4 .err {
-    font: 12px var(--mono);
-    color: var(--crit);
+  .page {
+    display: grid;
+    gap: 12px;
+    min-width: 0;
   }
-  .h4 .sep {
-    color: var(--dim);
-    margin: 0 4px;
-  }
-  .h4 .r {
-    margin-left: auto;
+  .acts {
     display: flex;
+    align-items: center;
     gap: 14px;
-    letter-spacing: 0;
-    text-transform: none;
+    flex-wrap: wrap;
   }
   .editor {
     display: flex;
     flex-direction: column;
     gap: 10px;
   }
-  textarea {
-    width: 100%;
+  .draft {
     font: 13px/1.5 var(--mono);
-    background: var(--s1);
-    color: var(--ink);
-    border: 0;
-    border-radius: 4px;
     padding: 12px 14px;
-    box-sizing: border-box;
   }
   .send {
     display: flex;
     gap: 14px;
     align-items: center;
   }
-  .err {
-    color: var(--crit);
-    font: 12.5px var(--mono);
-  }
-  .banner .lnk {
-    font: inherit;
-  }
-  .html-doc { display: grid; gap: 1rem; }
-  .html-meta { display: flex; gap: .5rem 1.25rem; flex-wrap: wrap; color: var(--ink2); font-size: .86rem; }
-  .html-meta span { min-width: 0; }
-  .html-meta code { overflow-wrap: anywhere; }
-  .html-actions { display: flex; gap: .5rem; flex-wrap: wrap; }
-  .html-actions a { text-decoration: none; }
   iframe { width: 100%; height: min(72vh, 900px); border: 1px solid var(--rule); border-radius: 6px; background: white; }
-  details { color: var(--ink2); }
-  .bundle-files { display: grid; grid-template-columns: minmax(10rem, 1fr) auto; gap: .35rem 1rem; margin-top: .75rem; font-size: .8rem; }
-  .bundle-files span { text-align: right; }
-  @media (max-width: 640px) {
-    .bundle-files { grid-template-columns: 1fr; }
-    .bundle-files span { text-align: left; margin-bottom: .35rem; }
+  @media (max-width: 700px) {
+    .acts { flex-basis: 100%; }
+    .mtype { display: none; }
   }
   .md {
     max-width: 72ch;

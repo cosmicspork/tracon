@@ -222,10 +222,7 @@ const hits = [
 
 // The bar's select labelled `name`: Channel and Kind are both selects there.
 const barSelect = (page, name) =>
-  page
-    .locator('.bar label')
-    .filter({ has: page.getByText(name, { exact: true }) })
-    .locator('select')
+  page.locator(`.toolbar select[aria-label=${name}]`)
 
 const typeSearch = (q) => async (page) => {
   await page.getByPlaceholder('Search by content').fill(q)
@@ -494,7 +491,7 @@ export default [
     note: 'Only the Note group, both live notes; the header count says 2.',
     api: { '/api/docs': populated },
     act: async (page) => {
-      await page.locator('.h5').first().waitFor()
+      await page.locator('.tr-pill').first().waitFor()
       await barSelect(page, 'Kind').selectOption('note')
       await page.waitForTimeout(300)
     },
@@ -521,7 +518,7 @@ export default [
       '/api/docs/kinds': { status: 500, body: { error: { code: 500, message: 'database is locked' } } },
     },
     act: async (page) => {
-      await page.locator('.h5').first().waitFor()
+      await page.locator('.tr-pill').first().waitFor()
       await page.getByRole('button', { name: 'New Markdown' }).click()
     },
   },
@@ -565,7 +562,7 @@ export default [
     api: { '/api/docs': populated },
     init: flaky('/api/docs', [2]),
     act: async (page) => {
-      await page.locator('.h5').first().waitFor()
+      await page.locator('.tr-pill').first().waitFor()
       await streamEvent(page, 'changes', { type: 'changes', changes: [{ table: 'document' }] })
       await page.getByText('Could not refresh documents').waitFor()
     },
@@ -578,7 +575,7 @@ export default [
     note: 'Archived documents gather in their own group at the end.',
     api: { '/api/docs': populated },
     act: async (page) => {
-      await page.getByLabel('Show archived').check()
+      await page.locator('.tr-sec', { hasText: 'archived' }).getByRole('button', { name: 'show' }).click()
       await page.waitForTimeout(300)
     },
   },
@@ -659,7 +656,7 @@ export default [
     title: 'Import HTML panel, nothing chosen',
     api: { '/api/docs': populated },
     act: async (page) => {
-      await page.locator('.h4 .actions').getByRole('button', { name: 'Import HTML' }).click()
+      await page.locator('.phead').getByRole('button', { name: 'Import HTML' }).click()
     },
   },
   {
@@ -670,7 +667,7 @@ export default [
     note: 'Summary row, suggested slug (ref- prefixed), Import button.',
     api: { '/api/docs': populated },
     act: async (page) => {
-      await page.locator('.h4 .actions').getByRole('button', { name: 'Import HTML' }).click()
+      await page.locator('.phead').getByRole('button', { name: 'Import HTML' }).click()
       await pickHtml(page)
     },
   },
@@ -681,7 +678,7 @@ export default [
     title: 'Import HTML with a non-HTML file',
     api: { '/api/docs': populated },
     act: async (page) => {
-      await page.locator('.h4 .actions').getByRole('button', { name: 'Import HTML' }).click()
+      await page.locator('.phead').getByRole('button', { name: 'Import HTML' }).click()
       await fileInput(page).setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('plain text') })
       await page.waitForTimeout(200)
     },
@@ -696,9 +693,9 @@ export default [
       'POST /api/docs/*/*/html': { status: 400, body: { error: { code: 400, message: 'slug "ref-q3 usage" is not usable' } } },
     },
     act: async (page) => {
-      await page.locator('.h4 .actions').getByRole('button', { name: 'Import HTML' }).click()
+      await page.locator('.phead').getByRole('button', { name: 'Import HTML' }).click()
       await pickHtml(page)
-      await page.locator('.html-import .slug input').fill('ref-q3 usage')
+      await page.locator('.html-import .slugform input').fill('ref-q3 usage')
       await page.locator('.html-import').getByRole('button', { name: 'Import HTML' }).click()
       await page.waitForTimeout(300)
     },
@@ -726,7 +723,7 @@ export default [
     area,
     route: '/docs/personal/guide-release',
     title: 'Archived and pinned document',
-    note: 'Header reads "· archived · pinned"; actions read Unpin and Unarchive.',
+    note: 'Archived and pinned chips in the head; actions read Unpin and Unarchive.',
     api: { '/api/docs/personal/guide-release': { ...rich, archived: 1, pinned: 1 } },
   },
   {
@@ -734,15 +731,27 @@ export default [
     area,
     route: '/docs/personal/guide-release',
     title: 'Pin refused',
-    note: 'The error is appended to the header meta line.',
+    note: 'A crit banner under the head names the refused action.',
     api: {
       '/api/docs/personal/guide-release': { ...rich, pinned: 0 },
       'PUT /api/docs/personal/guide-release': { status: 500, body: { error: { code: 500, message: 'database is locked' } } },
     },
     sizes: ['desktop'],
     act: async (page) => {
-      await page.locator('.h4 .r').getByRole('button', { name: 'Pin' }).click()
+      await page.locator('.phead .acts').getByRole('button', { name: 'Pin' }).click()
       await page.waitForTimeout(300)
+    },
+  },
+  {
+    id: 'docs-doc-delete-confirm',
+    area,
+    route: '/docs/personal/guide-release',
+    title: 'Delete asks before it sends',
+    note: 'One click on Delete only asks; the node is not called until Delete it.',
+    api: { '/api/docs/personal/guide-release': rich },
+    act: async (page) => {
+      await page.locator('.phead .acts').getByRole('button', { name: 'Delete' }).click()
+      await page.waitForTimeout(200)
     },
   },
   {
@@ -841,7 +850,7 @@ export default [
     note: 'Meta row, actions, sandboxed preview, bundle file list.',
     api: { '/api/docs/personal/ref-html-preview': htmlDoc },
     act: async (page) => {
-      await page.locator('details summary').click()
+      await page.getByRole('button', { name: 'show files' }).click()
     },
   },
   {
@@ -855,7 +864,7 @@ export default [
       'POST /api/docs/*/*/preview': { url: '/html-preview-fixture.html', expires_ms: 3600000 },
     },
     act: async (page) => {
-      await page.locator('details summary').click()
+      await page.getByRole('button', { name: 'show files' }).click()
     },
   },
   {
@@ -877,7 +886,7 @@ export default [
     note: 'Slug locked to the document; button reads Replace bundle.',
     api: { '/api/docs/personal/ref-html-preview': htmlDoc },
     act: async (page) => {
-      await page.locator('.html-actions').getByRole('button', { name: 'Replace bundle' }).click()
+      await page.locator('.phead .acts').getByRole('button', { name: 'Replace bundle' }).click()
       await pickHtml(page, 'index.html')
     },
   },
@@ -892,7 +901,7 @@ export default [
     },
     sizes: ['desktop'],
     act: async (page) => {
-      await page.locator('.html-actions').getByRole('button', { name: 'Replace bundle' }).click()
+      await page.locator('.phead .acts').getByRole('button', { name: 'Replace bundle' }).click()
       await pickHtml(page, 'index.html')
       await page.locator('.html-import').getByRole('button', { name: 'Replace bundle' }).click()
       await page.waitForTimeout(300)

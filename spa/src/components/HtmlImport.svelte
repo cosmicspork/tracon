@@ -1,7 +1,9 @@
 <script lang="ts">
+  import { Banner } from '@tracon/ui/svelte'
   import { onMount } from 'svelte'
   import { api, DocConflict } from '../lib/api'
   import { selectHtmlFile, selectHtmlFolder, type HtmlBundleSelection } from '../lib/html-bundle'
+  import { ICON } from '../lib/icons'
   import type { Document } from '../lib/types'
 
   let {
@@ -10,6 +12,7 @@
     ifMatch,
     kinds = [],
     onimported,
+    oncancel,
   }: {
     channel: string
     initialSlug?: string
@@ -17,7 +20,11 @@
     /** The node's document kinds, which a suggested slug keeps. */
     kinds?: string[]
     onimported: (document: Document) => void
+    /** Closes the card: its own Cancel. */
+    oncancel?: () => void
   } = $props()
+  // The list imports a new document; the document page replaces its bundle.
+  const replacing = $derived(Boolean(ifMatch))
 
   let selection = $state<HtmlBundleSelection | null>(null)
   let slug = $state('')
@@ -69,7 +76,11 @@
   }
 </script>
 
-<div class="html-import">
+<div class="card on-s1 html-import">
+  <div class="chead">
+    <b>{replacing ? 'Replace bundle' : 'Import HTML'}</b><span class="scope">{replacing ? initialSlug : `on ${channel || '…'}`}</span>
+    {#if oncancel}<span class="acts"><button class="lnk" type="button" onclick={oncancel}>Cancel</button></span>{/if}
+  </div>
   <div class="pickers">
     <label class="btn">
       Choose HTML file
@@ -89,39 +100,40 @@
         onchange={(event) => choose(event.currentTarget.files, true)}
       />
     </label>
+    {#if !folderAvailable}<small class="note">Folder import unsupported here; single files work.</small>{/if}
   </div>
-  {#if !folderAvailable}
-    <small>Folder import unsupported here; single files work.</small>
-  {/if}
 
   {#if selection}
-    <div class="summary">
-      <span><b>Entry</b> <code>{selection.entryPath}</code></span>
-      <span><b>Files</b> {selection.files.length}</span>
-      <span><b>Size</b> {selection.totalBytes.toLocaleString()} bytes</span>
-      <span><b>Channel</b> {channel}</span>
-    </div>
-    <label class="slug">
-      Slug
-      <input bind:value={slug} disabled={Boolean(ifMatch)} placeholder="ref-document" />
-    </label>
-    <button class="btn p" onclick={upload} disabled={uploading || !slug.trim()}>
-      {uploading ? 'Uploading…' : ifMatch ? 'Replace bundle' : 'Import HTML'}
-    </button>
+    <dl class="kv picked">
+      <dt>entry</dt><dd>{selection.entryPath}</dd>
+      <dt>files</dt><dd>{selection.files.length}</dd>
+      <dt>size</dt><dd>{selection.totalBytes.toLocaleString()} bytes</dd>
+      <dt>channel</dt><dd>{channel}</dd>
+    </dl>
+    <form class="slugform" onsubmit={(event) => { event.preventDefault(); void upload() }}>
+      <label class="field"><span>Slug</span><input class="input mono" bind:value={slug} disabled={replacing} placeholder="ref-document" /></label>
+      <button class="btn" type="submit" disabled={uploading || !slug.trim()}>
+        {uploading ? 'Uploading…' : replacing ? 'Replace bundle' : 'Import HTML'}
+      </button>
+      {#if status}<small class="status">{status}</small>{/if}
+    </form>
+  {:else if status}
+    <small class="status">{status}</small>
   {/if}
-  {#if status}<small class="status">{status}</small>{/if}
-  {#if error}<div class="error">{error}</div>{/if}
+  {#if error}
+    <Banner tone="crit" icon={ICON.failed} role="alert"><strong>{replacing ? 'Not replaced' : 'Not imported'}</strong> {error}</Banner>
+  {/if}
 </div>
 
 <style>
-  .html-import { display: grid; gap: .75rem; padding: 1rem; border: 1px solid var(--rule); border-radius: 10px; background: var(--s1); }
-  .pickers { display: flex; gap: .5rem; flex-wrap: wrap; }
+  .pickers { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   .pickers input[type='file'] { position: absolute; inline-size: 1px; block-size: 1px; opacity: 0; pointer-events: none; }
   .disabled { opacity: .45; cursor: not-allowed; }
-  .summary { display: flex; gap: .75rem 1.25rem; flex-wrap: wrap; font-size: .86rem; color: var(--ink2); }
-  .summary span { white-space: nowrap; }
-  .slug { display: grid; gap: .35rem; font-size: .8rem; color: var(--ink2); }
-  .slug input { color: var(--ink); }
-  .status { color: var(--ink2); }
-  .error { color: var(--crit); font-size: .86rem; }
+  .picked { grid-template-columns: repeat(4, max-content minmax(0, max-content)); gap: 4px 10px; }
+  .slugform { display: grid; grid-template-columns: minmax(0, 420px) auto; justify-content: start; gap: 8px; align-items: end; }
+  .status { grid-column: 1 / -1; font: 11.5px var(--mono); color: var(--dim); }
+  @media (max-width: 700px) {
+    .picked { grid-template-columns: max-content minmax(0, 1fr); }
+    .slugform { grid-template-columns: minmax(0, 1fr); justify-content: stretch; }
+  }
 </style>
