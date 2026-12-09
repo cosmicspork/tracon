@@ -48,49 +48,53 @@
 </script>
 
 <Card title="Shared notifications" note="Whether member nodes push this channel's events to their devices. Shared by every member.">
-  {#if failure}<small class="delivery bad" role="alert">{failure}</small>{/if}
+  {#if failure}<p class="note crit" role="alert">{failure}</p>{/if}
   {#if channels.length === 0}
-    <small>No active channels yet.</small>
+    <p class="note">No active channels yet.</p>
   {:else}
-    <div class="channels">
+    <div class="srows">
       {#each channels as channel (channel.name)}
         {@const on = enabled(channel.bindings)}
         {@const members = nodeNames(channel.nodes)}
         {@const delivery = result[channel.name]}
-        <div class="channel">
-          <span class="name">
-            {channel.name}
-            <small>{on ? 'shared notifications on' : 'shared notifications off'} · affects {channel.nodes.length} node{channel.nodes.length === 1 ? '' : 's'}{members ? `: ${members}` : ''}</small>
-          </span>
-          <span class="action">
+        <div class="srow" class:tone-wait={pending?.name === channel.name}>
+          <div class="grow">
+            <div class="nm">{channel.name} <span class="chip" class:off={!on}>{on ? 'on' : 'off'}</span></div>
+            <div class="qrow-meta">
+              <span>affects {channel.nodes.length} node{channel.nodes.length === 1 ? '' : 's'}{members ? `: ${members}` : ''}</span>
+              {#if delivery}
+                <span class="delivery" class:bad={delivery.state === 'failed'}>
+                  {#if delivery.state === 'local'}
+                    saved here only
+                  {:else if delivery.state === 'queued'}
+                    {#if delivery.handed_to !== null}
+                      saved · queued for {delivery.handed_to} node{delivery.handed_to === 1 ? '' : 's'}
+                    {:else}
+                      saved · queued for members
+                    {/if}
+                  {:else}
+                    saved · distribution incomplete{delivery.error ? `: ${delivery.error}` : ''}
+                  {/if}
+                </span>
+              {/if}
+            </div>
             {#if pending?.name === channel.name}
-              <span class="confirm" role="status">
-                {pending.enabled ? 'Enable' : 'Disable'} notifications for every listed node’s registered
-                devices? This changes the channel for every member.
-                <button class="btn p" onclick={save} disabled={busy}>{busy ? 'Saving…' : 'Confirm change'}</button>
-                <button class="lnk" onclick={() => (pending = null)} disabled={busy}>Cancel</button>
-              </span>
+              <div class="body" role="status">
+                {pending.enabled ? 'Turn on' : 'Turn off'} notifications for every listed node’s registered devices? This changes
+                the channel for every member.
+              </div>
+            {/if}
+          </div>
+          <div class="ra">
+            {#if pending?.name === channel.name}
+              <button class="btn p" onclick={save} disabled={busy}>{busy ? 'Saving…' : 'Confirm change'}</button>
+              <button class="lnk" onclick={() => (pending = null)} disabled={busy}>Cancel</button>
             {:else}
               <button class="lnk" onclick={() => (pending = { name: channel.name, enabled: !on })} disabled={busy}>
-                Turn shared notifications {on ? 'off' : 'on'}
+                Turn {on ? 'off' : 'on'}
               </button>
             {/if}
-          </span>
-          {#if delivery}
-            <small class:bad={delivery.state === 'failed'} class="delivery">
-              {#if delivery.state === 'local'}
-                Saved here only.
-              {:else if delivery.state === 'queued'}
-                {#if delivery.handed_to !== null}
-                  Saved · queued for {delivery.handed_to} node{delivery.handed_to === 1 ? '' : 's'}
-                {:else}
-                  Saved · queued for members
-                {/if}
-              {:else}
-                Saved · distribution incomplete{delivery.error ? `: ${delivery.error}` : ''}
-              {/if}
-            </small>
-          {/if}
+          </div>
         </div>
       {/each}
     </div>
@@ -98,64 +102,7 @@
 </Card>
 
 <style>
-  small {
-    margin: 0;
-    color: var(--dim);
-    font-size: 12.5px;
-  }
-  .channels {
-    display: grid;
-    gap: 6px;
-  }
-  .channel {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 4px 14px;
-    align-items: start;
-    background: var(--s2);
-    border-radius: 4px;
-    padding: 10px 12px;
-  }
-  .name {
-    color: var(--ink);
-    font-weight: 500;
-    min-width: 0;
-  }
-  .name small,
-  .delivery {
-    display: block;
-    font: 11.5px var(--mono);
-    margin-top: 3px;
-  }
-  .action {
-    text-align: right;
-  }
-  .confirm {
-    display: flex;
-    max-width: 420px;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    align-items: center;
-    gap: 6px 10px;
-    color: var(--ink2);
-    font: 11.5px var(--mono);
-  }
-  .delivery {
-    grid-column: 1 / -1;
-    color: var(--wait);
-  }
   .delivery.bad {
     color: var(--crit);
-  }
-  @media (max-width: 700px) {
-    .channel {
-      grid-template-columns: minmax(0, 1fr);
-    }
-    .action {
-      text-align: left;
-    }
-    .confirm {
-      justify-content: flex-start;
-    }
   }
 </style>

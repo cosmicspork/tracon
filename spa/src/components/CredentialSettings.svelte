@@ -109,36 +109,34 @@
   }
 </script>
 
-<div class="forge-list">
+<div class="srows forge-list">
   {#each forges as forge (forge.forge)}
     {@const summary = current(forge.name)}
     {@const peerCopies = pinnedToPeers(summary)}
-    <div class="forge-row">
-      <span class="bar" class:saved={Boolean(summary)}></span>
-      <div class="forge-name">
-        <strong>{forge.label}</strong>
-        <small>{forge.name}</small>
-      </div>
-      <div class="forge-state">
-        {#if loading}
-          <span class="dim">Checking…</span>
-        {:else if summary}
-          <span><span class="chip">Token saved</span> · allowed in {summary.channels.join(', ') || 'no channels'}</span>
-          <small>
-            Source: the serving node ·
-            {summary.nodes.length === 0
-              ? 'no peer copies'
-              : `${summary.nodes.length} peer cop${summary.nodes.length === 1 ? 'y' : 'ies'} sealed separately`}
-          </small>
-        {:else}
-          <span class="dim">No token saved.</span>
+    <div class="srow forge-row" class:tone-crit={confirming === forge.forge}>
+      <div class="grow">
+        <div class="nm">
+          {forge.label} <span class="kind">{forge.name}</span>
+          {#if loading}<span class="chip off">checking…</span>{:else if summary}<span class="chip">token saved</span>{:else}<span class="chip off">no token</span>{/if}
+        </div>
+        {#if summary && !loading}
+          <div class="qrow-meta">
+            <span>allowed in {summary.channels.join(', ') || 'no channels'}</span>
+            <span>source: the serving node</span>
+            <span
+              >{summary.nodes.length === 0
+                ? 'no peer copies'
+                : `${summary.nodes.length} peer cop${summary.nodes.length === 1 ? 'y' : 'ies'} sealed separately`}</span
+            >
+          </div>
         {/if}
 
         {#if editing[forge.forge]}
           <div class="editor">
-            <label>
+            <label class="field">
               <span>{summary ? `New ${forge.label} token` : `${forge.label} token`}</span>
               <input
+                class="input mono"
                 type="password"
                 autocomplete="new-password"
                 spellcheck="false"
@@ -152,9 +150,9 @@
               onchange={(next) => (selected = { ...selected, [forge.forge]: next })}
             />
             {#if peerCopies}
-              <small class="warn">Peer copies keep the old token.</small>
+              <small class="note">Peer copies keep the old token.</small>
             {/if}
-            <div class="actions">
+            <div class="form-acts">
               <button
                 class="btn p"
                 onclick={() => save(forge.forge)}
@@ -164,105 +162,46 @@
             </div>
           </div>
         {:else if confirming === forge.forge}
-          <div class="confirmation">
-            <strong>Remove {forge.label} token from the serving node?</strong>
-            <span>New work here can no longer use it. Existing peer copies remain unchanged.</span>
-            {#if peerCopies}<span class="warn">Peer copies must be removed separately on those nodes.</span>{/if}
-            <div class="actions">
-              <button class="btn d" onclick={() => remove(forge.forge)} disabled={busy !== null}
-                >{busy === forge.forge ? 'Removing…' : 'Remove token'}</button
-              >
-              <button class="lnk" onclick={() => (confirming = null)} disabled={busy !== null}>Cancel</button>
-            </div>
+          <div class="body">
+            <b>Remove {forge.label} token from the serving node?</b>
+            New work here can no longer use it. Existing peer copies remain unchanged.
+            {#if peerCopies}Peer copies must be removed separately on those nodes.{/if}
           </div>
-        {:else}
-          <div class="actions">
+        {/if}
+        {#if notices[forge.forge]}<div class="body note ok" role="status">{notices[forge.forge]}</div>{/if}
+        {#if errors[forge.forge]}<div class="body note crit" role="alert">{errors[forge.forge]}</div>{/if}
+      </div>
+      {#if !editing[forge.forge]}
+        <div class="ra">
+          {#if confirming === forge.forge}
+            <button class="btn d" onclick={() => remove(forge.forge)} disabled={busy !== null}
+              >{busy === forge.forge ? 'Removing…' : 'Remove token'}</button
+            >
+            <button class="lnk" onclick={() => (confirming = null)} disabled={busy !== null}>Cancel</button>
+          {:else}
             <button class="lnk" onclick={() => edit(forge.forge, summary)} disabled={busy !== null}
               >{summary ? 'Replace' : 'Add token'}</button
             >
             {#if summary}
               <button class="lnk d" onclick={() => (confirming = forge.forge)} disabled={busy !== null}>Remove</button>
             {/if}
-          </div>
-        {/if}
-        {#if notices[forge.forge]}<small class="ok" role="status">{notices[forge.forge]}</small>{/if}
-        {#if errors[forge.forge]}<small class="bad" role="alert">{errors[forge.forge]}</small>{/if}
-      </div>
+          {/if}
+        </div>
+      {/if}
     </div>
   {/each}
 </div>
 
 <style>
-  .forge-list {
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-  }
-  .forge-row {
-    display: grid;
-    grid-template-columns: 3px 140px minmax(0, 1fr);
-    gap: 0 14px;
-    background: var(--s2);
-    border-radius: 4px;
-    padding: 10px 14px 10px 0;
-    overflow: hidden;
-  }
-  .bar {
-    align-self: stretch;
-    background: var(--s3);
-  }
-  .bar.saved {
-    background: var(--ok);
-  }
-  .forge-name,
-  .forge-state,
-  .editor,
-  .confirmation {
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-    min-width: 0;
-  }
-  .forge-name small,
-  .forge-state,
-  .forge-state small {
-    font: 12px var(--mono);
-  }
-  .forge-name small,
-  .dim {
+  .kind {
+    font: 400 11.5px var(--mono);
     color: var(--dim);
+    margin: 0 6px;
   }
   .editor {
-    margin-top: 4px;
-  }
-  .editor > label {
-    max-width: 34rem;
-  }
-  .actions {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 8px 12px;
-  }
-  .warn {
-    color: var(--wait);
-  }
-  .ok {
-    color: var(--ok);
-  }
-  .bad {
-    color: var(--crit);
-  }
-  @media (max-width: 700px) {
-    .forge-row {
-      grid-template-columns: 3px minmax(0, 1fr);
-      gap: 4px 12px;
-    }
-    .forge-state {
-      grid-column: 2;
-    }
-    .editor > label {
-      max-width: none;
-    }
+    display: grid;
+    gap: 10px;
+    margin-top: 10px;
+    max-width: 520px;
   }
 </style>

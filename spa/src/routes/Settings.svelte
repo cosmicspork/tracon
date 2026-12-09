@@ -47,7 +47,7 @@
   import SharedSignIns from '../components/settings/SharedSignIns.svelte'
   import PolicyManagement from '../components/settings/PolicyManagement.svelte'
   import ModelPicker from '../components/ModelPicker.svelte'
-  import { Card, Help, Segmented, Toggle } from '@tracon/ui/svelte'
+  import { Card, Help, SectionNav, Segmented, Toggle } from '@tracon/ui/svelte'
   import ConfigForm from '../components/settings/ConfigForm.svelte'
   import { preferences as desktopPreferences, setPreferences as setDesktopPreferences, type DesktopPrefs } from '../lib/desktop-prefs'
   import { setTheme, storedTheme, themes, type Theme } from '../lib/theme'
@@ -112,10 +112,11 @@
   }
   const activeSection = $derived(settingsSection(router.hash))
   // A phone scrolls the tabs sideways; the open one must not be off-screen.
-  let sectionNav = $state<HTMLElement>()
   $effect(() => {
     void activeSection
-    tick().then(() => sectionNav?.querySelector('a.on')?.scrollIntoView({ inline: 'nearest', block: 'nearest' }))
+    tick().then(() =>
+      document.querySelector('.setnav [role="radio"][aria-checked="true"]')?.scrollIntoView({ inline: 'nearest', block: 'nearest' }),
+    )
   })
   let adminRevision = $state(0)
   // Bumped when either credential card changes what the node holds, so the
@@ -711,30 +712,33 @@
   }
 </script>
 
-<div class="h4">
-  Settings
-  <b>{store.node?.name ?? 'this node'}</b>
+<div class="phead">
+  <h1 class="h4">Settings <b>{store.node?.name ?? 'this node'}</b></h1>
+  <span class="spacer"></span>
   {#if scannable}
-    <span class="scan">
-      <QrScanner
-        label="Scan a QR code"
-        accept={['approve']}
-        onresult={(r) => {
-          if (r.kind === 'approve') openApproval(r.id)
-        }}
-      />
-    </span>
+    <QrScanner
+      label="Scan a QR code"
+      accept={['approve']}
+      onresult={(r) => {
+        if (r.kind === 'approve') openApproval(r.id)
+      }}
+    />
   {/if}
 </div>
 
-<nav class="section-nav" aria-label="Settings sections" bind:this={sectionNav}>
-  {#each sections as [id, label] (id)}
-    <a href="#{id}" class:on={activeSection === id} aria-current={activeSection === id ? 'page' : undefined}>{label}</a>
-  {/each}
-</nav>
-<p class="scope-line">{SCOPE_LINE[activeSection]}</p>
-{#if activeSection === 'nodes'}<NodePicker />{/if}
-{#if activeSection === 'channels'}<ChannelPicker />{/if}
+<div class="setnav">
+  <SectionNav
+    label="Settings sections"
+    sections={sections.map(([value, label]) => ({ value, label }))}
+    value={activeSection}
+    onchange={(id) => router.go(`/settings${router.search}#${id}`)}
+  >
+    <span class="spacer"></span>
+    {#if activeSection === 'nodes'}<NodePicker />{/if}
+    {#if activeSection === 'channels'}<ChannelPicker />{/if}
+  </SectionNav>
+</div>
+<p class="note scope-note">{SCOPE_LINE[activeSection]}</p>
 
 {#if error}<div class="banner crit">{error}</div>{/if}
 {#if !local && activeSection !== 'device'}
@@ -761,80 +765,88 @@
     {#if paired && store.mesh}
       {@const m = store.mesh}
       {@const down = m.hub.state === 'unreachable'}
-      <div class="hub" class:off={down || unpaired}>
-        <span class="bar"></span>
-        <span class="nm">{hubHost}<small>{m.hub_url}</small></span>
-        <span class="st">
-          <span class="l" class:off={down}>
-            {#if down && m.hub.state === 'unreachable'}
-              unreachable for {formatAge(m.hub.since_ms, clock.now)}
-            {:else if m.last_ok_ms}
-              heard {formatAge(m.last_ok_ms, clock.now)} ago
+      <div class="srows">
+        <div class="srow hub tone-{down ? 'crit' : unpaired ? 'dim' : 'ok'}" class:off={down || unpaired}>
+          <div class="grow">
+            <div class="nm">{hubHost} <span class="kind">{m.hub_url}</span></div>
+            <div class="qrow-meta">
+              {#if down && m.hub.state === 'unreachable'}
+                <span>unreachable for {formatAge(m.hub.since_ms, clock.now)}</span>
+              {:else if m.last_ok_ms}
+                <span>heard {formatAge(m.last_ok_ms, clock.now)} ago</span>
+              {/if}
+              <span>{m.queued} queued</span>
+              <span>{m.delivered_since_reconnect} delivered since reconnect</span>
+              {#if m.undecryptable}<span>{m.undecryptable} unreadable</span>{/if}
+              {#if m.held}<span>{m.held} held for a key</span>{/if}
+            </div>
+            {#if m.last_error}<div class="qrow-meta"><span class="note crit">{m.last_error}</span></div>{/if}
+            {#if m.last_refusal}<div class="qrow-meta"><span class="note crit">refused: {m.last_refusal}</span></div>{/if}
+            {#if unpairing && !unpaired}
+              <div class="body note crit">Forget this hub on restart? Channels and keys stay; joining again requires a new invitation.</div>
             {/if}
-          </span>
-          <span>{m.queued} queued · {m.delivered_since_reconnect} delivered since reconnect{m.undecryptable ? ` · ${m.undecryptable} unreadable` : ''}{m.held ? ` · ${m.held} held for a key` : ''}</span>
-          {#if m.last_error}<span class="l bad">{m.last_error}</span>{/if}
-          {#if m.last_refusal}<span class="l bad">refused: {m.last_refusal}</span>{/if}
-        </span>
-        <div class="end">
-          {#if unpaired}
-            <small>Restart the serving node to disconnect.</small>
-          {:else if unpairing}
-            <span class="note crit">Forget this hub on restart? Channels and keys stay; joining again requires a new invitation.</span>
-            <button class="lnk d" disabled={busy !== ''} onclick={unpair}>{busy === 'unpair' ? 'Unpairing…' : 'Confirm unpair'}</button>
-            <button class="lnk" disabled={busy !== ''} onclick={() => (unpairing = false)}>Keep mesh</button>
-          {:else}
-            <button class="lnk d" disabled={busy !== ''} onclick={() => (unpairing = true)}>Unpair</button>
-          {/if}
+          </div>
+          <div class="ra">
+            {#if unpaired}
+              <small class="note">Restart the serving node to disconnect.</small>
+            {:else if unpairing}
+              <button class="lnk d" disabled={busy !== ''} onclick={unpair}>{busy === 'unpair' ? 'Unpairing…' : 'Confirm unpair'}</button>
+              <button class="lnk" disabled={busy !== ''} onclick={() => (unpairing = false)}>Keep mesh</button>
+            {:else}
+              <button class="lnk d" disabled={busy !== ''} onclick={() => (unpairing = true)}>Unpair</button>
+            {/if}
+          </div>
         </div>
       </div>
     {/if}
     {#if !paired}
-      <div class="pairing">
-        <label class="entry">
+      <div class="fgrid">
+        <label class="field s2">
           <span>Join an existing hub</span>
-          <input bind:value={invitation} placeholder="full invitation URL" spellcheck="false" />
+          <input class="input mono" bind:value={invitation} placeholder="full invitation URL" spellcheck="false" />
           <small>From <code>tracon mesh invite</code>.</small>
         </label>
-        <div class="acts">
-          <button class="btn" onclick={startEnroll} disabled={!invitation.trim() || busy !== ''}>
-            {busy === 'enroll' ? 'Joining…' : 'Join hub'}
-          </button>
+      </div>
+      <div class="form-acts">
+        <button class="btn" onclick={startEnroll} disabled={!invitation.trim() || busy !== ''}>
+          {busy === 'enroll' ? 'Joining…' : 'Join hub'}
+        </button>
+      </div>
+      {#if enroll}
+        <ul class="log">
+          {#each enroll.lines as line, i (i)}<li>{line}</li>{/each}
+          {#if enroll.error}<li class="bad">{enroll.error}</li>{/if}
+        </ul>
+        {#if enroll.done && enroll.channels.length}<small class="note">Channels received: {enroll.channels.join(', ')}.</small>{/if}
+        {#if enroll.done && enroll.restart_required}<small class="note ok">Joined. Restart the node to connect.</small>{/if}
+      {/if}
+      {#if enrollPollError}<small class="note crit">{enrollPollError}</small>{/if}
+      <div class="sub">
+        <p class="lbl-caps">Set up the first node</p>
+        <div class="fgrid">
+          <label class="field s2">
+            <span>Hub URL</span>
+            <input class="input mono" bind:value={hubUrl} placeholder="https://hub.example.com" spellcheck="false" />
+            <small>Creates the mesh channel and trusts this hub.</small>
+          </label>
         </div>
-        {#if enroll}
-          <ul class="log">
-            {#each enroll.lines as line, i (i)}<li>{line}</li>{/each}
-            {#if enroll.error}<li class="bad">{enroll.error}</li>{/if}
-          </ul>
-          {#if enroll.done && enroll.channels.length}<small>Channels received: {enroll.channels.join(', ')}.</small>{/if}
-          {#if enroll.done && enroll.restart_required}<small class="good">Joined. Restart the node to connect.</small>{/if}
-        {/if}
-        {#if enrollPollError}<small class="bad">{enrollPollError}</small>{/if}
-        <details class="first-node">
-          <summary>Set up the first node</summary>
-          <div class="first-node-body">
-            <label class="entry">
-              <span>Hub URL</span>
-              <input bind:value={hubUrl} placeholder="https://hub.example.com" spellcheck="false" />
-              <small>Creates the mesh channel and trusts this hub.</small>
-            </label>
-            <div class="acts">
-              <button class="btn" onclick={initMesh} disabled={!hubUrl.trim() || busy !== ''}>{busy === 'mesh' ? 'Preparing…' : 'Prepare first node'}</button>
-            </div>
-            {#if meshInit}
-              <div class="mesh-result">
-                <b>Serving node prepared</b>
-                <small>Hub URL: {meshInit.hub_url}</small>
-                <label class="entry"><span>Hub admission value</span><input value={meshInit.admit_with} readonly /></label>
-                <div class="copy-value">
-                  <button class="lnk" onclick={copyAdmit}>{admitCopied ? 'Copied' : 'Copy'}</button>
-                  {#if admitCopyError}<small class="bad">{admitCopyError}</small>{/if}
-                </div>
-                <ol><li>Configure and start the hub with that exact value.</li><li>Restart tracon on this node so it dials the hub.</li></ol>
+        <div class="form-acts">
+          <button class="btn" onclick={initMesh} disabled={!hubUrl.trim() || busy !== ''}>{busy === 'mesh' ? 'Preparing…' : 'Prepare first node'}</button>
+        </div>
+        {#if meshInit}
+          <div class="srow mesh-result">
+            <div class="grow">
+              <div class="nm">Serving node prepared</div>
+              <div class="qrow-meta"><span>hub URL: {meshInit.hub_url}</span></div>
+              <label class="field"><span>Hub admission value</span><input class="input mono" value={meshInit.admit_with} readonly /></label>
+              <div class="form-acts">
+                <button class="lnk" onclick={copyAdmit}>{admitCopied ? 'Copied' : 'Copy'}</button>
+                {#if admitCopyError}<small class="note crit">{admitCopyError}</small>{/if}
               </div>
-            {/if}
+              <ol><li>Configure and start the hub with that exact value.</li><li>Restart tracon on this node so it dials the hub.</li></ol>
+            </div>
           </div>
-        </details>
+        {/if}
       </div>
     {/if}
   </Card>
@@ -845,13 +857,11 @@
   <Passkeys />
   {#if !desktopUpdate && !desktopSetup && !desktopUpdatesAvailable()}
     <Card title="Version" note="This page, and the release each node runs.">
-      <dl class="facts">
-        <div><dt>This page</dt><dd>{versionLabel(__TRACON_VERSION__, __TRACON_BUILD__) || 'unknown build'}</dd></div>
+      <dl class="kv">
+        <dt>this page</dt><dd>{versionLabel(__TRACON_VERSION__, __TRACON_BUILD__) || 'unknown build'}</dd>
         {#each store.nodes as node (node.id)}
-          <div>
-            <dt>{node.name}{node.is_self ? ' · serving' : ''}</dt>
-            <dd>{versionLabel(node.application_version, node.application_build) || 'not reported'}{node.is_self || node.reachable ? '' : ' · last reported'}</dd>
-          </div>
+          <dt>{node.name}{node.is_self ? ' · serving' : ''}</dt>
+          <dd>{versionLabel(node.application_version, node.application_build) || 'not reported'}{node.is_self || node.reachable ? '' : ' · last reported'}</dd>
         {/each}
       </dl>
     </Card>
@@ -863,131 +873,131 @@
 {#if activeSection === 'channels'}
 <Scope label={shownCh ? `nodes holding ${shownCh}` : 'the nodes holding each channel'}>
   <Card title="Channels" note="A channel is a shared key; only nodes holding it read its work. Each sets default plan, execute and review models.">
-    <form class="inline-form" onsubmit={(event) => { event.preventDefault(); void addChannel() }}>
-      <input bind:value={channelName} placeholder="New channel name" aria-label="New channel name" spellcheck="false" />
-      <button class="btn" type="submit" disabled={!channelName.trim() || busy !== ''}>Create channel</button>
-      {#if channelNote}<small>{channelNote}</small>{/if}
-    </form>
+    {#snippet actions()}
+      {#if shownCh && savedChannel === shownCh}<span class="note ok">saved · handed to members</span>{/if}
+      {#if shownCh && open_channels.some((c) => c.name === shownCh)}
+        <button class="lnk" disabled={busy !== ''} onclick={() => archiveChannel(shownCh, true)}>Archive {shownCh}</button>
+      {/if}
+    {/snippet}
     {#if store.channels.length === 0}
       <div class="empty">No channels yet.</div>
     {:else}
       {#if models.length === 0}
         <div class="empty">No node offers a model yet. Channel lifecycle still works; <a href="#nodes">connect a provider</a> before choosing model defaults.</div>
       {/if}
-      <div class="channel-table">
-        <div class="ch head" aria-hidden="true"><span>Channel</span><span>Plan model</span><span>Execute model</span><span>Review model</span><span></span></div>
-        {#each open_channels.filter((c) => c.name === shownCh) as c (c.name)}
-          {@const plan = phaseDefaults(c.bindings, 'plan')}
-          {@const execute = phaseDefaults(c.bindings, 'execute')}
-          {@const review = phaseDefaults(c.bindings, 'review')}
-          {@const exh = exhaustionDraft[c.name] ?? exhaustionDefaults(c.bindings)}
-          {@const triggers = reviewTriggers(c)}
-          <div class="ch">
-            <span class="nm">{c.name}</span>
-            {#each [['plan', plan], ['execute', execute], ['review', review]] as const as [ph, b] (ph)}
-              <label>
-                <span class="phase">{ph === 'plan' ? 'Plan' : ph === 'execute' ? 'Execute' : 'Review'}</span>
-                <ModelPicker
-                  value={b.model ?? ''}
-                  {models}
-                  recent={recentModels}
-                  none={ph === 'review' ? 'none' : 'per session'}
-                  disabled={busy !== ''}
-                  onchange={(v) => bindModel(c.name, ph, v)}
-                />
-              </label>
-            {/each}
-            <div class="end">
-              {#if savedChannel === c.name}<small>saved · handed to members</small>{/if}
-              <button class="lnk" disabled={busy !== ''} onclick={() => archiveChannel(c.name, true)}>Archive</button>
+      {#each open_channels.filter((c) => c.name === shownCh) as c (c.name)}
+        {@const plan = phaseDefaults(c.bindings, 'plan')}
+        {@const execute = phaseDefaults(c.bindings, 'execute')}
+        {@const review = phaseDefaults(c.bindings, 'review')}
+        {@const exh = exhaustionDraft[c.name] ?? exhaustionDefaults(c.bindings)}
+        {@const triggers = reviewTriggers(c)}
+        <div class="fgrid three channel-fields">
+          {#each [['plan', plan], ['execute', execute], ['review', review]] as const as [ph, b] (ph)}
+            <div class="field">
+              <span>{ph === 'plan' ? 'Plan model' : ph === 'execute' ? 'Execute model' : 'Review model'}</span>
+              <ModelPicker
+                value={b.model ?? ''}
+                {models}
+                recent={recentModels}
+                none={ph === 'review' ? 'none' : 'per session'}
+                disabled={busy !== ''}
+                onchange={(v) => bindModel(c.name, ph, v)}
+              />
             </div>
-            <div class="exh">
-              {#each [['session', 'Review submissions from sessions here'], ['external', 'Review submissions from external harnesses']] as const as [source, label] (source)}
-                <label>
-                  <span>{label}</span>
-                  <select
-                    value={triggers[source]}
-                    disabled={busy !== ''}
-                    onchange={(e) => bindTrigger(c, source, e.currentTarget.value as ReviewTrigger)}
-                  >
-                    <option value="auto">auto · on submission</option>
-                    <option value="manual">manual · from the review</option>
-                  </select>
-                </label>
-              {/each}
-              {#if !review.model}<small class="note">no review model chosen</small>{/if}
+          {/each}
+          {#each [['session', "Review sessions' submissions"], ['external', "Review external harnesses'"]] as const as [source, label] (source)}
+            <label class="field">
+              <span>{label}</span>
+              <select
+                class="select"
+                value={triggers[source]}
+                disabled={busy !== ''}
+                onchange={(e) => bindTrigger(c, source, e.currentTarget.value as ReviewTrigger)}
+              >
+                <option value="auto">auto · on submission</option>
+                <option value="manual">manual · from the review</option>
+              </select>
+              {#if source === 'external' && !review.model}<small>No review model chosen: nothing reviews until one is.</small>{/if}
+            </label>
+          {/each}
+          <label class="field">
+            <span>When CI fails on a published change</span>
+            <select
+              class="select"
+              value={String(followUpsOf(c.bindings))}
+              disabled={busy !== ''}
+              onchange={(e) => bindFollowUp(c.name, Number(e.currentTarget.value))}
+            >
+              <option value="0">tell me · I continue it</option>
+              <option value="1">hand it back to its session · once</option>
+              <option value="2">hand it back to its session · up to 2 times</option>
+              <option value="3">hand it back to its session · up to 3 times</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>When a provider is exhausted</span>
+            <select
+              class="select"
+              value={exh.policy}
+              disabled={busy !== ''}
+              onchange={(e) =>
+                bindExhaustion(c.name, { policy: e.currentTarget.value as ExhaustionPolicy, fallback: exh.fallback })}
+            >
+              <option value="pause">pause until reset</option>
+              <option value="fallback">fall back, else wait for you</option>
+              <option value="fallback_then_wait">fall back, else pause until reset</option>
+            </select>
+          </label>
+          {#if exh.policy !== 'pause'}
+            <div class="field">
+              <span>Fallback model</span>
+              <ModelPicker
+                value={exh.fallback ?? ''}
+                {models}
+                recent={recentModels}
+                none="choose a model"
+                disabled={busy !== ''}
+                onchange={(v) => bindExhaustion(c.name, { policy: exh.policy, fallback: v })}
+              />
+              {#if !exh.fallback}<small>Needs a fallback model.</small>{/if}
             </div>
-            <div class="exh">
-              <label>
-                <span>When CI fails on a published change</span>
-                <select
-                  value={String(followUpsOf(c.bindings))}
-                  disabled={busy !== ''}
-                  onchange={(e) => bindFollowUp(c.name, Number(e.currentTarget.value))}
-                >
-                  <option value="0">tell me · I continue it</option>
-                  <option value="1">hand it back to its session · once</option>
-                  <option value="2">hand it back to its session · up to 2 times</option>
-                  <option value="3">hand it back to its session · up to 3 times</option>
-                </select>
-              </label>
-            </div>
-            <div class="exh">
-              <label>
-                <span>When a provider is exhausted</span>
-                <select
-                  value={exh.policy}
-                  disabled={busy !== ''}
-                  onchange={(e) =>
-                    bindExhaustion(c.name, { policy: e.currentTarget.value as ExhaustionPolicy, fallback: exh.fallback })}
-                >
-                  <option value="pause">pause until reset</option>
-                  <option value="fallback">fall back, else wait for you</option>
-                  <option value="fallback_then_wait">fall back, else pause until reset</option>
-                </select>
-              </label>
-              {#if exh.policy !== 'pause'}
-                <label>
-                  <span>Fallback model</span>
-                  <ModelPicker
-                    value={exh.fallback ?? ''}
-                    {models}
-                    recent={recentModels}
-                    none="choose a model"
-                    disabled={busy !== ''}
-                    onchange={(v) => bindExhaustion(c.name, { policy: exh.policy, fallback: v })}
-                  />
-                </label>
-                {#if !exh.fallback}<small class="note">needs a fallback model</small>{/if}
-              {/if}
-            </div>
-          </div>
-        {/each}
-      </div>
+          {/if}
+        </div>
+      {/each}
     {/if}
+    <div class="sub">
+      <form class="form-acts" onsubmit={(event) => { event.preventDefault(); void addChannel() }}>
+        <input class="input new-channel" bind:value={channelName} placeholder="New channel name" aria-label="New channel name" spellcheck="false" />
+        <button class="btn" type="submit" disabled={!channelName.trim() || busy !== ''}>Create channel</button>
+        {#if channelNote}<small class="note">{channelNote}</small>{/if}
+      </form>
+    </div>
   </Card>
 
   {#if archived_channels.length}
     <Card title="Archived channels" scope="every node" note="Kept in history. No new sessions.">
-      <div class="channel-table">
+      <div class="srows">
         {#each archived_channels as c (c.name)}
-          <div class="ch off">
-            <span class="nm">{c.name}</span>
-            {#if deleting === c.name}
-              <span class="note crit">Delete this channel and its key from the serving node? Sessions and work remain in history; member nodes may still hold their copies until propagation.</span>
-              <div class="end">
+          <div class="srow" class:tone-crit={deleting === c.name}>
+            <div class="grow">
+              <div class="nm">{c.name}</div>
+              {#if deleting === c.name}
+                <div class="body">Delete this channel and its key from the serving node? Sessions and work remain in history; member nodes may still hold their copies until propagation.</div>
+              {:else}
+                <div class="qrow-meta"><span>{c.nodes.length} node{c.nodes.length === 1 ? ' still holds' : 's still hold'} its key</span></div>
+              {/if}
+            </div>
+            <div class="ra">
+              {#if deleting === c.name}
                 <button class="lnk d" disabled={busy !== ''} onclick={() => deleteChannel(c.name)}>
                   {busy === 'channel-delete' ? 'Deleting…' : 'Confirm delete'}
                 </button>
                 <button class="lnk" disabled={busy !== ''} onclick={() => (deleting = '')}>Keep channel</button>
-              </div>
-            {:else}
-              <span class="note">{c.nodes.length} node{c.nodes.length === 1 ? ' still holds' : 's still hold'} its key</span>
-              <div class="end">
+              {:else}
                 <button class="lnk" disabled={busy !== ''} onclick={() => archiveChannel(c.name, false)}>Restore</button>
                 <button class="lnk d" disabled={busy !== ''} onclick={() => (deleting = c.name)}>Delete</button>
-              </div>
-            {/if}
+              {/if}
+            </div>
           </div>
         {/each}
       </div>
@@ -1341,9 +1351,27 @@
 {/key}
 
 <style>
-  .scan {
-    margin-left: auto;
-    align-self: center;
+  .kind {
+    font: 400 11.5px var(--mono);
+    color: var(--dim);
+    margin-left: 6px;
+  }
+  .mesh-result .grow {
+    display: grid;
+    gap: 8px;
+  }
+  .mesh-result ol {
+    margin: 0;
+    padding-left: 18px;
+    font-size: 13px;
+    color: var(--ink2);
+  }
+  .new-channel {
+    flex: 1;
+    max-width: 320px;
+  }
+  .channel-fields :global(.mp) {
+    min-width: 0;
   }
   .panel {
     display: grid;
@@ -1355,33 +1383,15 @@
     outline: none;
   }
 
-  .section-nav {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px;
+  .setnav {
     position: sticky;
     top: 0;
     z-index: 3;
     background: var(--bg);
     padding: 2px 0 8px;
-    border-bottom: 1px solid var(--rule);
   }
-  .section-nav a {
-    flex: 0 0 auto;
-    min-height: 36px;
-    display: inline-flex;
-    align-items: center;
-    padding: 0 12px;
-    border-radius: 4px;
-    color: var(--ink2);
-    font: 500 13px var(--sans);
-    text-decoration: none;
-  }
-  .section-nav a:hover,
-  .section-nav a.on,
-  .section-nav a:focus-visible {
-    color: var(--ink);
-    background: var(--s2);
+  .spacer {
+    flex: 1;
   }
   .rows {
     display: grid;
@@ -1448,20 +1458,9 @@
     align-items: center;
     flex-wrap: wrap;
   }
-  .inline-form {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px 12px;
-  }
-  .inline-form input {
-    flex: 0 1 280px;
-  }
 
-  .scope-line {
-    margin: -4px 0 12px;
-    font-size: 12.5px;
-    color: var(--dim);
+  .scope-note {
+    margin: 0 0 12px;
   }
 
   /* This device: .segmented, .toggles and .toggle are @tracon/ui's (base.css). */
@@ -1488,91 +1487,6 @@
     margin: 0;
     color: var(--ink2);
     overflow-wrap: anywhere;
-  }
-
-  /* Channels */
-  .channel-table {
-    display: grid;
-  }
-  .ch {
-    display: grid;
-    grid-template-columns: minmax(100px, 180px) repeat(3, minmax(0, 1fr)) minmax(110px, auto);
-    gap: 12px 16px;
-    align-items: center;
-    padding: 10px 0;
-    border-top: 1px solid var(--rule);
-  }
-  .ch.head {
-    padding: 0 0 6px;
-    border-top: 0;
-    font: 500 11px var(--mono);
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--ink2);
-  }
-  .ch .phase {
-    display: none;
-  }
-  .ch :global(.mp input) {
-    background: var(--s2);
-  }
-  .ch .nm {
-    font: 500 13.5px var(--sans);
-    color: var(--ink);
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .ch .end {
-    display: flex;
-    gap: 12px;
-    align-items: baseline;
-    justify-content: flex-end;
-    flex-wrap: wrap;
-  }
-  .ch .end small {
-    color: var(--ok);
-    font: 11.5px var(--mono);
-  }
-  .ch .exh {
-    grid-column: 2 / -1;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px 16px;
-    align-items: end;
-  }
-  .ch .exh label {
-    display: grid;
-    gap: 4px;
-    min-width: 0;
-    flex: 1 1 220px;
-  }
-  .ch .exh label > span {
-    font: 11px var(--mono);
-    color: var(--ink2);
-  }
-  .ch .exh select {
-    background: var(--s2);
-    color: var(--ink);
-    border: 1px solid var(--rule);
-    border-radius: 6px;
-    padding: 6px 8px;
-    font: 13px var(--sans);
-    max-width: 100%;
-  }
-  .ch .exh .note {
-    color: var(--dim);
-    font: 11.5px var(--mono);
-  }
-  .ch.off {
-    grid-template-columns: minmax(100px, 180px) minmax(0, 1fr) auto;
-    color: var(--dim);
-  }
-  .ch .note {
-    font: 12px var(--mono);
-    color: var(--dim);
-  }
-  .ch .note.crit {
-    color: var(--crit);
   }
 
   /* Policies */
@@ -1692,112 +1606,6 @@
     border-radius: 4px;
     word-break: break-all;
   }
-  /* Mesh */
-  .hub {
-    display: grid;
-    grid-template-columns: 3px minmax(120px, 200px) minmax(0, 1fr) auto;
-    gap: 0 14px;
-    background: var(--s2);
-    border-radius: 4px;
-    padding: 11px 14px 11px 0;
-    overflow: hidden;
-  }
-  .hub .bar {
-    align-self: stretch;
-    border-radius: 2px 0 0 2px;
-    background: var(--ok);
-  }
-  .hub.off .bar {
-    background: var(--dim);
-  }
-  .hub .nm {
-    font-weight: 600;
-    min-width: 0;
-  }
-  .hub .nm small {
-    display: block;
-    font: 11.5px var(--mono);
-    color: var(--dim);
-    font-weight: 400;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .hub .st {
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    font: 12.5px var(--mono);
-    color: var(--ink2);
-    min-width: 0;
-  }
-  .hub .st span {
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    max-width: 100%;
-  }
-  .hub .st .l.off {
-    color: var(--dim);
-  }
-  .hub .st .l.bad {
-    color: var(--crit);
-    white-space: normal;
-  }
-  .hub .end {
-    align-self: center;
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    align-items: flex-end;
-    text-align: right;
-    max-width: 260px;
-  }
-  .hub .end .note {
-    font: 11.5px var(--mono);
-  }
-  .hub .end .note.crit {
-    color: var(--crit);
-  }
-  .pairing,
-  .first-node-body,
-  .mesh-result {
-    display: grid;
-    gap: 8px;
-  }
-  .first-node {
-    border-top: 1px solid var(--rule);
-    padding-top: 10px;
-    margin-top: 4px;
-  }
-  .first-node summary {
-    cursor: pointer;
-    color: var(--acc);
-    font: 500 13px var(--sans);
-  }
-  .first-node-body {
-    margin-top: 10px;
-  }
-  .mesh-result {
-    background: var(--s2);
-    border-radius: 4px;
-    padding: 10px;
-    color: var(--ink2);
-    font-size: 12.5px;
-  }
-  .mesh-result b {
-    color: var(--ok);
-    font-weight: 500;
-  }
-  .mesh-result ol {
-    margin: 0;
-    padding-left: 20px;
-  }
-  .copy-value {
-    display: flex;
-    gap: 10px;
-    align-items: baseline;
-  }
   small.good {
     color: var(--ok);
   }
@@ -1805,77 +1613,9 @@
   small.bad {
     color: var(--crit);
   }
-
-  /* Three model pickers don't fit beside the name below this width: the
-     name and its actions take the first row, the pickers the second. */
-  @media (max-width: 1000px) {
-    .ch:not(.off) {
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-    }
-    .ch:not(.off) .nm {
-      grid-column: 1 / 3;
-    }
-    .ch:not(.off) .end {
-      grid-row: 1;
-      grid-column: 3;
-    }
-    .ch.head {
-      display: none;
-    }
-    .ch .phase {
-      display: block;
-    }
-    .ch .exh {
-      grid-column: 1 / -1;
-    }
-  }
   @media (max-width: 700px) {
-    .section-nav {
-      flex-wrap: nowrap;
-      overflow-x: auto;
-      scrollbar-width: none;
-    }
-    .section-nav::-webkit-scrollbar {
-      display: none;
-    }
-    .section-nav a {
-      min-height: 44px;
-    }
     .grid .wide {
       grid-column: auto;
-    }
-    .ch,
-    .ch:not(.off),
-    .ch.off {
-      grid-template-columns: minmax(0, 1fr);
-      gap: 8px;
-    }
-    .ch:not(.off) .nm,
-    .ch:not(.off) .end {
-      grid-row: auto;
-      grid-column: auto;
-    }
-    .ch.head {
-      display: none;
-    }
-    .ch .phase {
-      display: block;
-    }
-    .ch .end {
-      justify-content: flex-start;
-    }
-    .ch .exh {
-      grid-column: auto;
-    }
-    .hub {
-      grid-template-columns: 3px minmax(0, 1fr);
-      gap: 4px 12px;
-    }
-    .hub .st,
-    .hub .end {
-      grid-column: 2;
-      align-items: flex-start;
-      text-align: left;
     }
   }
 </style>

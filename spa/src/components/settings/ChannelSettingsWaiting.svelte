@@ -54,31 +54,44 @@
     title="Channel settings waiting for you"
     note="Skills, instructions, agents and grants a channel owns are signed by the operator key and the same on every node that holds the channel. Where nodes held them differently before, pick the one the channel keeps."
   >
-    {#each waiting as item (`${item.channel}:${item.key}`)}
-      <div class="choice">
-        <div><strong>{item.channel}</strong> · <code>{settingName(item.key)}</code> <small class="dim">{item.why}</small></div>
-        {#if item.record}
-          <div class="option">
-            <span>The channel's: {item.record.removed ? 'removed' : settingLine(item.kind, item.record.value)}</span>
-            <button class="btn" type="button" disabled={busy !== ''} onclick={() => void keep(item, null)}>Keep</button>
+    <div class="srows">
+      {#each waiting as item (`${item.channel}:${item.key}`)}
+        <div class="srow tone-wait">
+          <div class="grow">
+            <div class="nm">{item.channel} · <code>{settingName(item.key)}</code></div>
+            <div class="qrow-meta"><span>{item.why}</span></div>
+            <div class="srows options">
+              {#if item.record}
+                <div class="srow">
+                  <div class="grow body">The channel's: {item.record.removed ? 'removed' : settingLine(item.kind, item.record.value)}</div>
+                  <div class="ra"><button class="lnk" type="button" disabled={busy !== ''} onclick={() => void keep(item, null)}>Keep</button></div>
+                </div>
+              {/if}
+              {#each item.proposals as proposal (proposal.node)}
+                <div class="srow">
+                  <div class="grow body">From {nodeName(proposal.node)}: {settingLine(item.kind, proposal.value)}</div>
+                  <div class="ra"><button class="lnk" type="button" disabled={busy !== ''} onclick={() => void keep(item, proposal.node)}>Keep</button></div>
+                </div>
+              {/each}
+            </div>
           </div>
-        {/if}
-        {#each item.proposals as proposal (proposal.node)}
-          <div class="option">
-            <span>From {nodeName(proposal.node)}: {settingLine(item.kind, proposal.value)}</span>
-            <button class="btn" type="button" disabled={busy !== ''} onclick={() => void keep(item, proposal.node)}>Keep</button>
-          </div>
-        {/each}
-      </div>
-    {/each}
+        </div>
+      {/each}
+    </div>
     {#if note}<p class="note">{note}</p>{/if}
-    {#if error}<p class="error" role="alert">{error}</p>{/if}
+    {#if error}<p class="note crit" role="alert">{error}</p>{/if}
   </Card>
 {/if}
 
 <style>
-  .choice { margin: 6px 0; }
-  .option { display: flex; gap: 8px; align-items: center; justify-content: space-between; font-size: 12.5px; margin: 4px 0 0 12px; }
-  .dim { opacity: 0.7; }
-  .error { color: var(--crit, crimson); }
+  .options {
+    margin-top: 8px;
+  }
+  .options .srow {
+    background: var(--s3);
+    padding: 6px 10px;
+  }
+  .options .body {
+    margin-top: 0;
+  }
 </style>

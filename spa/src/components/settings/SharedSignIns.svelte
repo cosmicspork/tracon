@@ -58,64 +58,33 @@
     title="Shared sign-ins"
     note="A renewal revokes every other copy of a sign-in, so one node renews each version and hands the new copy to the rest. The node set to renew goes first; the others step in only with the hub's claim."
   >
-    <div class="rows">
+    <div class="srows">
       {#each shared as signIn (`${signIn.provider}/${signIn.credential}/${signIn.identity ?? ''}`)}
         {@const key = `${signIn.provider}/${signIn.credential}`}
-        <div class="row">
-          <span class="nm">
-            {providerLabel(signIn.provider)}{#if signIn.identity}{' · '}{signIn.identity}{/if}
-            <small>held by {signIn.holders.map(nodeName).join(', ')}</small>
-          </span>
-          {#if signIn.renewer}
-            <span class="l">Renewed first by <b>{nodeName(signIn.renewer)}</b>.</span>
-          {:else}
-            <span class="l warn">No node renews this first: every holder waits for the hub's claim, and none renews while the hub is unreachable.</span>
-            <span class="acts">
+        <div class="srow" class:tone-wait={!signIn.renewer}>
+          <div class="grow">
+            <div class="nm">{providerLabel(signIn.provider)}{#if signIn.identity}{' · '}{signIn.identity}{/if}</div>
+            <div class="qrow-meta">
+              <span>held by {signIn.holders.map(nodeName).join(', ')}</span>
+              {#if signIn.renewer}<span>renewed first by {nodeName(signIn.renewer)}</span>{/if}
+            </div>
+            {#if !signIn.renewer}
+              <div class="body">No node renews this first: every holder waits for the hub's claim, and none renews while the hub is unreachable.</div>
+            {/if}
+            {#if done[key]}<div class="body note ok">{done[key]}</div>{/if}
+            {#if failed[key]}<div class="body note crit">{failed[key]}</div>{/if}
+          </div>
+          {#if !signIn.renewer}
+            <div class="ra">
               {#each signIn.holders as holder (holder)}
                 <button class="lnk" disabled={busy !== ''} onclick={() => void renewFrom(key, holder)}>
                   {busy === key ? 'Saving…' : `Renew from ${nodeName(holder)}`}
                 </button>
               {/each}
-            </span>
+            </div>
           {/if}
-          {#if done[key]}<small class="good">{done[key]}</small>{/if}
-          {#if failed[key]}<small class="bad">{failed[key]}</small>{/if}
         </div>
       {/each}
     </div>
   </Card>
 {/if}
-
-<style>
-  .rows {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-  }
-  .row {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    background: var(--s2);
-    border-radius: 4px;
-    padding: 10px 12px;
-  }
-  .nm small {
-    color: var(--ink2);
-    margin-left: 6px;
-  }
-  .l.warn {
-    color: var(--wait);
-  }
-  .acts {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 12px;
-  }
-  .good {
-    color: var(--ok);
-  }
-  .bad {
-    color: var(--crit);
-  }
-</style>

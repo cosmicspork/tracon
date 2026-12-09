@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ICON } from '../lib/icons'
   import { Card } from '@tracon/ui/svelte'
   // What a channel's sessions launch with, beyond what the node decides for
   // them: the operator's standing notes, skills and agents.
@@ -109,24 +110,24 @@
 <Card title="Skills and instructions" note="Operator notes, skills and agents a channel's sessions launch with. Changes apply at the next launch.">
 
   {#if !given}
-    <label class="picker">
+    <label class="field channel-pick">
       <span>Channel</span>
-      <select value={current} onchange={(event) => (channel = event.currentTarget.value)}>
+      <select class="select" value={current} onchange={(event) => (channel = event.currentTarget.value)}>
         {#each channels as c (c.name)}<option value={c.name}>{c.name}</option>{/each}
       </select>
     </label>
   {/if}
 
   {#if view}
-    <div class="rev">
+    <div class="qrow-meta rev">
       {#if view.next}
         <span class="chip">next launch r{view.next.revision}</span>
-        <span class="mono"><Name kind="manifest" id={view.next.digest} channel={current} renamable /></span>
+        <span><Name kind="manifest" id={view.next.digest} channel={current} renamable /></span>
       {:else}
         <span class="chip bad">will not build</span>
       {/if}
       {#if view.recorded}
-        <span class="mono dim">last recorded r{view.recorded.revision}</span>
+        <span>last recorded r{view.recorded.revision}</span>
       {/if}
     </div>
 
@@ -135,89 +136,99 @@
     {/if}
 
     {#if installed.length}
-      <div class="items">
+      <div class="srows items">
         {#each installed as item (item.kind + item.name)}
-          <div class="item">
-            <span class="chip">{item.kind}</span>
-            <span class="name">{item.name}</span>
-            <span class="mono dim">{item.source}</span>
-            {#if item.digest}<span class="mono dim"><Name id={item.digest} label={shortHash(item.digest)} /></span>{/if}
-            <button
-              class="btn"
-              disabled={busy !== ''}
-              onclick={() => remove(item.kind, item.name)}>Remove</button
-            >
-            {#each item.warnings as w (w)}<small class="warn">{w}</small>{/each}
-            {#if failed?.on === `${item.kind}:${item.name}`}<small class="bad" role="alert">{failed.message}</small>{/if}
+          <div class="srow item">
+            <div class="grow">
+              <div class="nm"><span class="tag">{item.kind}</span>{item.name}</div>
+              <div class="qrow-meta">
+                <span>{item.source}</span>
+                {#if item.digest}<span><Name id={item.digest} label={shortHash(item.digest)} /></span>{/if}
+              </div>
+              {#each item.warnings as w (w)}<div class="body note"><span class="gl" aria-hidden="true">{ICON.warning}</span>{w}</div>{/each}
+              {#if failed?.on === `${item.kind}:${item.name}`}<div class="body note crit" role="alert">{failed.message}</div>{/if}
+            </div>
+            <div class="ra">
+              <button class="lnk d" disabled={busy !== ''} onclick={() => remove(item.kind, item.name)}>Remove</button>
+            </div>
           </div>
         {/each}
       </div>
     {:else}
-      <div class="empty">
-        No skills or agents.
-      </div>
+      <div class="empty">No skills or agents.</div>
     {/if}
 
-    <div class="notes">
-      <h4>Operator notes</h4>
-      <small>Every session on this channel reads these. Same name replaces.</small>
-      {#each notes as n (n.name)}
-        <div class="note-row">
-          <span class="name">{n.name}</span>
-          <button class="btn" disabled={busy !== ''} onclick={() => editNote(n.name, n.body)}
-            >Edit</button
-          >
-          <button class="btn" disabled={busy !== ''} onclick={() => remove(n.kind, n.name)}
-            >Remove</button
-          >
-          <p class="body">{n.body}</p>
-          {#if failed?.on === `${n.kind}:${n.name}`}<small class="bad" role="alert">{failed.message}</small>{/if}
+    <div class="sub">
+      <p class="lbl-caps">Operator notes</p>
+      <small class="note">Every session on this channel reads these. Same name replaces.</small>
+      {#if notes.length}
+        <div class="srows">
+          {#each notes as n (n.name)}
+            <div class="srow note-row">
+              <div class="grow">
+                <div class="nm">{n.name}</div>
+                <div class="body">{n.body}</div>
+                {#if failed?.on === `${n.kind}:${n.name}`}<div class="body note crit" role="alert">{failed.message}</div>{/if}
+              </div>
+              <div class="ra">
+                <button class="lnk" disabled={busy !== ''} onclick={() => editNote(n.name, n.body)}>Edit</button>
+                <button class="lnk d" disabled={busy !== ''} onclick={() => remove(n.kind, n.name)}>Remove</button>
+              </div>
+            </div>
+          {/each}
         </div>
-      {/each}
-      <label>
-        <span>Name</span>
-        <input bind:value={noteName} spellcheck="false" placeholder="house-style" />
-      </label>
-      <label>
-        <span>Note</span>
-        <textarea
-          class="grow"
-          bind:value={noteBody}
-          use:autogrow={noteBody}
-          rows="4"
-          placeholder="Prefer small commits. Ask before adding a dependency."
-        ></textarea>
-      </label>
-      <div class="acts">
+      {/if}
+      <div class="fgrid three">
+        <label class="field">
+          <span>Name</span>
+          <input class="input mono" bind:value={noteName} spellcheck="false" placeholder="house-style" />
+        </label>
+        <label class="field s2">
+          <span>Note</span>
+          <textarea
+            class="input grow"
+            bind:value={noteBody}
+            use:autogrow={noteBody}
+            rows="4"
+            placeholder="Prefer small commits. Ask before adding a dependency."
+          ></textarea>
+        </label>
+      </div>
+      <div class="form-acts">
         <button
-          class="btn p"
+          class="btn"
           disabled={busy !== '' || noteName.trim() === '' || noteBody.trim() === ''}
           onclick={saveNote}>{busy === 'note' ? 'Saving…' : 'Save note'}</button
         >
-        {#if failed?.on === 'note'}<small class="bad" role="alert">{failed.message}</small>{/if}
+        {#if failed?.on === 'note'}<small class="note crit" role="alert">{failed.message}</small>{/if}
       </div>
     </div>
 
-    <label>
-      <span>Import a skill</span>
-      <input
-        bind:value={source}
-        disabled={!local}
-        spellcheck="false"
-        placeholder="/path/to/skill-package, or /path#git-rev"
-      />
-      <small>A directory with a SKILL.md on the node's machine. No URLs. Its scripts run as code.</small>
-    </label>
-    <div class="acts">
-      <button
-        class="btn p"
-        disabled={!local || busy !== '' || source.trim() === ''}
-        onclick={importSkill}>{busy === 'import' ? 'Importing…' : 'Import'}</button
-      >
-      {#if note}<small>{note}</small>{/if}
-      {#if failed?.on === 'import'}<small class="bad" role="alert">{failed.message}</small>{/if}
+    <div class="sub">
+      <div class="fgrid">
+        <label class="field s3">
+          <span>Import a skill</span>
+          <input
+            class="input mono"
+            bind:value={source}
+            disabled={!local}
+            spellcheck="false"
+            placeholder="/path/to/skill-package, or /path#git-rev"
+          />
+          <small>A directory with a SKILL.md on the node's machine. No URLs. Its scripts run as code.</small>
+        </label>
+      </div>
+      <div class="form-acts">
+        <button
+          class="btn"
+          disabled={!local || busy !== '' || source.trim() === ''}
+          onclick={importSkill}>{busy === 'import' ? 'Importing…' : 'Import'}</button
+        >
+        {#if note}<small class="note">{note}</small>{/if}
+        {#if failed?.on === 'import'}<small class="note crit" role="alert">{failed.message}</small>{/if}
+      </div>
+      {#each warnings as w (w)}<small class="note"><span class="gl" aria-hidden="true">{ICON.warning}</span>{w}</small>{/each}
     </div>
-    {#each warnings as w (w)}<small class="warn">{w}</small>{/each}
 
   {:else if error}
     <p class="why"><b>The manifest could not be read</b><i>{error}</i></p>
@@ -227,102 +238,18 @@
 </Card>
 
 <style>
-  label {
-    display: grid;
-    gap: 5px;
-    min-width: 0;
-    max-width: 560px;
-  }
-  .picker {
+  .channel-pick {
     max-width: 320px;
   }
-  label > span {
-    font: 500 11px var(--mono);
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--ink2);
-  }
-  input,
-  select,
-  textarea {
-    background: var(--s2);
-    border: 0;
-    border-radius: 4px;
-    color: var(--ink);
-    padding: 8px 10px;
-    font: 13.5px var(--sans);
-    min-width: 0;
-  }
-  .notes {
-    display: grid;
-    gap: 8px;
-    max-width: 560px;
-    min-width: 0;
-  }
-  .notes h4 {
-    margin: 0;
-    font: 500 11px var(--mono);
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--ink2);
-  }
-  .note-row {
-    display: flex;
-    gap: 8px;
-    align-items: center;
-    flex-wrap: wrap;
-    padding: 6px 0;
-    border-top: 1px solid var(--rule);
+  .rev {
+    margin-top: 0;
   }
   .note-row .body {
-    flex-basis: 100%;
-    margin: 0;
     white-space: pre-wrap;
-    font: 12.5px var(--sans);
-    color: var(--dim);
   }
-  .rev,
-  .acts {
-    display: flex;
-    gap: 8px;
-    align-items: center;
-    flex-wrap: wrap;
-  }
-  .items {
-    display: grid;
-    gap: 6px;
-  }
-  .item {
-    display: flex;
-    gap: 8px;
-    align-items: center;
-    flex-wrap: wrap;
-    padding: 6px 0;
-    border-top: 1px solid var(--rule);
-  }
-  .name {
-    font: 500 13px var(--sans);
-    color: var(--ink);
-  }
-  .mono {
-    font: 12px var(--mono);
-    color: var(--ink2);
-  }
-  small {
-    font-size: 12.5px;
-    color: var(--dim);
-  }
-  .warn {
-    flex-basis: 100%;
-    color: var(--wait);
-  }
-  .bad {
-    flex-basis: 100%;
-    color: var(--crit);
-  }
-  .dim {
-    color: var(--dim);
-    font-size: 12.5px;
+  .gl {
+    font-family: var(--mono);
+    margin-right: 6px;
   }
   .why {
     margin: 0;

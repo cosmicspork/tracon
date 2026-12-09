@@ -1,5 +1,7 @@
 <script lang="ts">
-  import { Card } from '@tracon/ui/svelte'
+  import { Card, Segmented } from '@tracon/ui/svelte'
+  import { clock } from '../../lib/clock.svelte'
+  import { formatAge } from '../../lib/format'
   import { onMount, type Component } from 'svelte'
   import { ApiError } from '../../lib/api'
   import {
@@ -242,19 +244,19 @@
   }
 
   function when(ms: number | null) {
-    return ms ? new Date(ms).toLocaleString() : '—'
+    return ms ? `${formatAge(ms, clock.now)} ago` : '—'
   }
 
   function message(error: unknown) {
     return error instanceof Error ? error.message : String(error)
   }
 
-  function pill(node: PolicyNode): { text: string; tone: 'ok' | 'wait' | 'dim' } {
+  function pill(node: PolicyNode): { text: string; tone: 'ok' | 'wait' | 'run' | 'dim' } {
     const v = versionOf(node)
     switch (node.standing) {
       case 'installed': return { text: `v${v ?? '?'} · installed`, tone: 'ok' }
       case 'applied': return { text: `v${v ?? '?'} · applied`, tone: 'ok' }
-      case 'sending': return { text: 'sending…', tone: 'wait' }
+      case 'sending': return { text: 'sending…', tone: 'run' }
       case 'unknown': return { text: 'not reported', tone: 'dim' }
       default: return { text: v != null ? `v${v}` : 'other bundle', tone: 'wait' }
     }
@@ -267,29 +269,34 @@
 
 <Card title="Signed policy" note="The rules every node enforces. Signed with the operator key; each node checks the signature before it installs.">
   {#snippet actions()}
+    {#if status && installed && !status.installed_error && !panel}
+      <button class="lnk edit" onclick={() => openPanel('installed')}>Edit policy</button>
+    {/if}
+    {#if status}<button class="lnk" aria-expanded={showDetails} onclick={() => (showDetails = !showDetails)}>Details</button>{/if}
     <button class="lnk" onclick={() => refresh()} disabled={loading || busy}>Refresh</button>
   {/snippet}
 
   {#if loading}
     <p class="dim">Reading installed files and the running policy…</p>
   {:else if status}
-    <div class="status-line" aria-label="Running policy">
-      <span class="v">v{status.running.version} · {status.running.rule_count} rules</span>
-      {#if status.running.trusted}
-        <span class="pill ok">trusted · running</span>
-      {:else}
-        <span class="pill wait">untrusted · unmatched actions ask</span>
-      {/if}
-      <span class="meta">
+    <dl class="kv two" aria-label="Running policy">
+      <dt>running</dt>
+      <dd
+        ><span class="v">v{status.running.version} · {status.running.rule_count} rules</span>
+        {#if status.running.trusted}<span class="chip">trusted · running</span>{:else}<span class="chip warn">untrusted · unmatched actions ask</span>{/if}</dd
+      >
+      <dt>installed</dt>
+      <dd>
         {#if status.installation}
           from {#if status.installation.source_node}{nodeDisplayName(store.nodes, status.installation.source_node)}{:else}unknown{/if} · {when(status.installation.applied_ms)}
         {:else if installed}
           no install record
+        {:else}
+          nothing installed
         {/if}
-        {#if status.key_holders} · key: {holderNames || 'no node known'}{/if}
-      </span>
-      <button class="lnk" aria-expanded={showDetails} onclick={() => (showDetails = !showDetails)}>Details</button>
-    </div>
+      </dd>
+      {#if status.key_holders}<dt>key</dt><dd>{holderNames || 'no node known'}</dd>{/if}
+    </dl>
     {#if showDetails}
       <p class="details small">
         {#if installed}Bundle <Name id={installed.bundle_sha256} label="policy v{installed.policy.version}" /> · {/if}trust identity <code>{installed?.trust_identity ?? status.trust_identity ?? 'not configured'}</code>
@@ -305,15 +312,15 @@
         <div class="details-body">
           <p>Creates this node's first signing identity and installs the shipped policy. Existing keys and bundles are kept.</p>
           <label class="confirm"><input type="checkbox" bind:checked={setupConfirmed} /> I understand this creates a new local signing identity.</label>
-          <button class="btn primary" onclick={initialize} disabled={busy || !setupConfirmed || !local}>{busy ? 'Initializing…' : 'Create initial signed policy'}</button>
+          <button class="btn p" onclick={initialize} disabled={busy || !setupConfirmed || !local}>{busy ? 'Initializing…' : 'Create initial signed policy'}</button>
           {#if !local}<p class="helper">Needs the node itself.</p>{/if}
         </div>
       </details>
     {:else}
       {#if newer !== null && !panel}
-        <div class="banner" role="status">
-          <p><b>v{newer} ships with this build.</b> <span class="dim">{shippedSummary}</span></p>
-          <button class="btn primary" onclick={() => openPanel('shipped')}>Preview</button>
+        <div class="srow tone-run shipped" role="status">
+          <p class="grow"><b>v{newer} ships with this build.</b> <span class="dim">{shippedSummary}</span></p>
+          <button class="lnk" onclick={() => openPanel('shipped')}>Preview</button>
         </div>
       {/if}
 
@@ -321,10 +328,13 @@
         <section class="panel" aria-label="Policy preview">
           <div class="panel-head">
             <span class="title">v{installed.policy.version} → v{draftVersion ?? '?'}{edited ? ' (edited)' : ''}</span>
-            <span class="tabs" role="tablist">
-              <button role="tab" aria-selected={view === 'diff'} class:on={view === 'diff'} onclick={() => (view = 'diff')}>Diff</button>
-              <button role="tab" aria-selected={view === 'file'} class:on={view === 'file'} onclick={() => (view = 'file')}>Edit</button>
-            </span>
+            <Segmented
+              compact
+              label="Show the policy as"
+              options={[{ value: 'diff', label: 'Diff' }, { value: 'file', label: 'Edit' }]}
+              value={view}
+              onchange={(v) => (view = v)}
+            />
             <span class="spacer"></span>
             {#if edited}
               <button class="lnk" onclick={() => panel && (draft = panel.start)}>{panel.from === 'shipped' ? 'Reset to shipped' : 'Reset to installed'}</button>
@@ -333,9 +343,9 @@
           </div>
           {#if changes}
             <div class="changes" aria-label="Rule changes">
-              {#each changes.added as id (id)}<span class="chg add">+ {id}</span>{/each}
-              {#each changes.changed as id (id)}<span class="chg mod">~ {id}</span>{/each}
-              {#each changes.removed as id (id)}<span class="chg del">− {id}</span>{/each}
+              {#each changes.added as id (id)}<span class="chip solid ok">+ {id}</span>{/each}
+              {#each changes.changed as id (id)}<span class="chip solid">~ {id}</span>{/each}
+              {#each changes.removed as id (id)}<span class="chip solid crit">− {id}</span>{/each}
               {#if !changes.added.length && !changes.changed.length && !changes.removed.length}<span class="small">No rule changes.</span>{/if}
             </div>
           {/if}
@@ -357,7 +367,7 @@
             <small>Against installed v{installed.policy.version}. Nothing is signed yet.</small>
             <span class="spacer"></span>
             {#if canSign}
-              <button class="btn primary" onclick={sign} disabled={busy || unchanged || !draft.trim()}>
+              <button class="btn p" onclick={sign} disabled={busy || unchanged || !draft.trim()}>
                 {busy ? 'Signing…' : `Sign & install v${draftVersion ?? '?'}`}{#if !local && !busy}<span class="key"> · passkey</span>{/if}
               </button>
             {:else}
@@ -365,16 +375,14 @@
             {/if}
           </div>
         </section>
-      {:else}
-        <button class="lnk edit" onclick={() => openPanel('installed')}>Edit policy</button>
       {/if}
 
       {#if peers.length && (meshShown || offMesh)}
         <section class="mesh-state" aria-label="Policy on each node">
-          <div class="banner" class:ok={!behind.length && !peers.some((n) => n.standing === 'sending')}>
+          <div class="srow standing" class:tone-wait={behind.length > 0} class:tone-ok={!behind.length && !peers.some((n) => n.standing === 'sending')}>
             {#if behind.length}
               <p><b>{behind.length} node{behind.length === 1 ? '' : 's'} run{behind.length === 1 ? 's' : ''} {behindRun}.</b> <span class="dim">This node runs v{installed.policy.version}.</span></p>
-              <button class="btn primary" onclick={push} disabled={pushing}>{pushing ? 'Pushing…' : `Push v${installed.policy.version} to ${behind.length} node${behind.length === 1 ? '' : 's'}`}</button>
+              <button class="btn" onclick={push} disabled={pushing}>{pushing ? 'Pushing…' : `Push v${installed.policy.version} to ${behind.length} node${behind.length === 1 ? '' : 's'}`}</button>
             {:else if peers.some((n) => n.standing === 'sending')}
               <p><b>Sending v{installed.policy.version}.</b> <span class="dim">Applied shows once each node confirms.</span></p>
             {:else if peers.some((n) => n.standing === 'unknown')}
@@ -383,18 +391,20 @@
               <p><b>Every node runs v{installed.policy.version}.</b></p>
             {/if}
           </div>
-          <ul class="nodes">
+          <div class="srows nodes">
             {#each nodes as node (node.node_id)}
               {@const p = pill(node)}
               {@const read = peerBundles[node.node_id]}
-              <li>
-                <span class="name">{node.is_self ? nodeDisplayName(store.nodes, node.node_id) : node.name || generatedName('node', node.node_id)}<small>{node.is_self ? 'this node' : node.app_version ?? (node.reachable ? '' : 'offline')}</small></span>
-                {#if node.standing === 'behind'}
-                  <button class="lnk" aria-expanded={!!peerOpen[node.node_id]} onclick={() => togglePeer(node)}>{peerOpen[node.node_id] ? 'Hide diff' : 'Diff'}</button>
-                {:else}
-                  <span></span>
-                {/if}
-                <span class="pill {p.tone}">{p.text}</span>
+              <div class="srow tone-{p.tone === 'wait' ? 'wait' : p.tone === 'run' ? 'run' : 'none'}">
+                <div class="grow">
+                  <div class="nm">{node.is_self ? nodeDisplayName(store.nodes, node.node_id) : node.name || generatedName('node', node.node_id)} <span class="kind">{node.is_self ? 'this node' : node.app_version ?? (node.reachable ? '' : 'offline')}</span></div>
+                </div>
+                <div class="ra">
+                  <span class="chip" class:warn={p.tone === 'wait'} class:off={p.tone === 'dim'}>{p.text}</span>
+                  {#if node.standing === 'behind'}
+                    <button class="lnk" aria-expanded={!!peerOpen[node.node_id]} onclick={() => togglePeer(node)}>{peerOpen[node.node_id] ? 'Hide diff' : 'Diff'}</button>
+                  {/if}
+                </div>
                 {#if peerOpen[node.node_id]}
                   <div class="subpart">
                     {#if read === 'loading' || !read}
@@ -402,14 +412,14 @@
                     {:else if 'error' in read}
                       <p class="bad">{read.error}</p>
                     {:else if PolicyEditor}
-                      <small>v{read.version} on {node.name || 'that node'} against v{installed.policy.version} here</small>
+                      <small class="note">v{read.version} on {node.name || 'that node'} against v{installed.policy.version} here</small>
                       <PolicyEditor original={read.toml} text={installedText} readonly label="Policy on {node.name} against this node's" />
                     {/if}
                   </div>
                 {/if}
-              </li>
+              </div>
             {/each}
-          </ul>
+          </div>
         </section>
       {/if}
     {/if}
@@ -417,37 +427,32 @@
     {#if status.rollouts.length}
       <details class="hist">
         <summary>Rollout history</summary>
-        <div class="rollouts">
+        <div class="srows rollouts">
           {#each showOlder ? status.rollouts : folded.shown as rollout (rollout.id)}
-            <article>
-              <header>
-                <div>
-                  <strong>Policy <Name id={rollout.bundle_sha256} label="v{rollout.policy_version}" /></strong>
-                  <small>from {nodeDisplayName(store.nodes, rollout.source_node)} · {when(rollout.created_ms)}</small>
-                </div>
-                {#if retryable(rollout)}
+            <div class="srow rollout">
+              <div class="grow">
+                <div class="nm">Policy <Name id={rollout.bundle_sha256} label="v{rollout.policy_version}" /></div>
+                <div class="qrow-meta"><span>from {nodeDisplayName(store.nodes, rollout.source_node)}</span><span>{when(rollout.created_ms)}</span></div>
+                {#each rollout.targets as target (target.node_id)}
+                  {@const node = store.nodes.find((candidate) => candidate.id === target.node_id)}
+                  <div class="qrow-meta target">
+                    <span class="chip" class:bad={target.confirmation === 'rejected'} class:off={target.confirmation === 'superseded'}>{targetLabel(target)}</span>
+                    <span>{node?.name || generatedName('node', target.node_id)}</span>
+                    <span>attempts {target.attempts}</span>
+                    <span>last sent {when(target.last_sent_ms)}</span>
+                    {#if target.detail}<span>{target.detail}</span>{/if}
+                    <span>{target.compatibility === 'receipt_capable' ? 'sends receipts' : 'no receipt yet'}</span>
+                  </div>
+                {/each}
+              </div>
+              {#if retryable(rollout)}
+                <div class="ra">
                   <button class="lnk" onclick={() => retry(rollout)} disabled={retrying === rollout.id}>
                     {retrying === rollout.id ? 'Retrying…' : 'Retry unconfirmed'}
                   </button>
-                {/if}
-              </header>
-              <ul>
-                {#each rollout.targets as target (target.node_id)}
-                  {@const node = store.nodes.find((candidate) => candidate.id === target.node_id)}
-                  <li class:applied={target.confirmation === 'applied'} class:rejected={target.confirmation === 'rejected'} class:superseded={target.confirmation === 'superseded'}>
-                    <div>
-                      <strong>{node?.name || generatedName('node', target.node_id)}</strong>
-                      <small><Name kind="node" id={target.node_id} /> · attempts {target.attempts} · last sent {when(target.last_sent_ms)}</small>
-                    </div>
-                    <div class="receipt">
-                      <span>{targetLabel(target)}</span>
-                      {#if target.detail}<small>{target.detail}</small>{/if}
-                      <small>{target.compatibility === 'receipt_capable' ? 'Sends receipts' : 'No receipt yet'}</small>
-                    </div>
-                  </li>
-                {/each}
-              </ul>
-            </article>
+                </div>
+              {/if}
+            </div>
           {/each}
           {#if folded.older.length}
             <button class="lnk fold" type="button" aria-expanded={showOlder} onclick={() => (showOlder = !showOlder)}>
@@ -466,58 +471,27 @@
 <style>
   p { margin: 0; }
   .helper, small, .small { color: var(--ink2); line-height: 1.45; font-size: 12.5px; }
-  .status-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
-  .status-line .v { font: 600 14px var(--sans); }
-  .status-line .meta { color: var(--ink2); font-size: 12.5px; flex: 1 1 auto; min-width: 0; }
+  .v { color: var(--ink); margin-right: 8px; }
   .details code { overflow-wrap: anywhere; font-size: .8rem; }
-  .pill { display: inline-block; border-radius: 999px; padding: 1px 9px; font: 500 11.5px/1.6 var(--mono); background: var(--s2); color: var(--ink2); white-space: nowrap; }
-  .pill.ok { background: var(--wash-ok); color: var(--ok); }
-  .pill.wait { background: var(--wash-wait, var(--s2)); color: var(--wait); }
-  .banner { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; border-left: 3px solid var(--wait); background: var(--s2); border-radius: 4px; padding: .55rem .8rem; }
-  .banner.ok { border-left-color: var(--ok); }
-  .banner > p { flex: 1 1 20rem; }
-  .panel { display: grid; gap: 10px; background: var(--s2); border-radius: 4px; padding: 12px 14px; }
+  .standing > p, .shipped > p { flex: 1 1 20rem; }
+  .panel { display: grid; gap: 10px; border-top: 1px solid var(--rule); padding-top: 12px; }
   .panel-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
   .panel-head .title { font: 600 14px var(--sans); }
-  .tabs { display: inline-flex; border-radius: 4px; overflow: hidden; background: var(--s1); }
-  .tabs button { border: 0; background: none; color: var(--ink2); padding: 4px 12px; font: 500 12.5px var(--sans); cursor: pointer; min-height: 30px; }
-  .tabs button.on { background: var(--s3); color: var(--ink); }
   .spacer { flex: 1 1 auto; }
   .changes { display: flex; flex-wrap: wrap; gap: 6px; }
-  .chg { font: 12px var(--mono); border-radius: 4px; padding: 1px 7px; background: var(--s1); }
-  .chg.add { color: var(--ok); }
-  .chg.mod { color: var(--wait); }
-  .chg.del { color: var(--crit); }
   .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
   .actions .helper { flex: 1 1 18rem; text-align: right; }
   .key { opacity: .75; font-weight: 400; }
-  .edit { justify-self: start; }
   .mesh-state { display: grid; gap: 8px; }
-  .nodes { display: grid; gap: 4px; list-style: none; margin: 0; padding: 0; }
-  .nodes li { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 4px 12px; padding: .4rem .6rem; border-radius: 4px; background: var(--s2); }
-  .nodes .name { display: grid; font-weight: 600; }
-  .nodes .name small { font-weight: 400; }
-  .nodes .subpart { grid-column: 1 / -1; display: grid; gap: 6px; }
+  .kind { font: 400 11.5px var(--mono); color: var(--dim); margin-left: 6px; }
+  .subpart { flex-basis: 100%; display: grid; gap: 6px; min-width: 0; }
+  .target { margin-top: 4px; }
   .details-body { display: grid; gap: 12px; margin-top: 12px; }
   .details-body > .btn { justify-self: start; }
-  details { border-radius: 4px; background: var(--s2); padding: 10px 14px; }
-  summary { color: var(--acc); cursor: pointer; font-weight: 600; }
+  details { border-top: 1px solid var(--rule); padding-top: 10px; }
+  summary { color: var(--acc); cursor: pointer; font-weight: 500; }
   .confirm { display: flex; align-items: center; gap: .6rem; min-height: 36px; color: var(--ink); }
-  .btn.primary { background: var(--acc); color: var(--acc-ink); }
   .ok { color: var(--ok); }
   .bad { color: var(--crit); }
   .dim { color: var(--ink2); }
-  .rollouts { display: grid; gap: .75rem; margin-top: .75rem; }
-  .fold { justify-self: start; }
-  .rollouts article { display: grid; gap: .75rem; background: var(--s1); border-radius: 4px; padding: 10px 12px; }
-  .rollouts article > header { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: 8px 16px; }
-  .rollouts article > header > div { display: grid; }
-  .rollouts ul { display: grid; gap: .5rem; list-style: none; margin: 0; padding: 0; }
-  .rollouts li { display: flex; justify-content: space-between; gap: 1rem; border-left: 3px solid var(--ink2); padding: .4rem .6rem; }
-  .rollouts li.applied { border-color: var(--ok); }
-  .rollouts li.rejected { border-color: var(--crit); }
-  .rollouts li.superseded { opacity: .7; }
-  .rollouts li div { display: grid; }
-  .receipt { text-align: right; max-width: 30rem; }
-  @media (max-width: 42rem) { .rollouts li { align-items: stretch; flex-direction: column; } .receipt { text-align: left; } .actions .helper { text-align: left; } }
 </style>

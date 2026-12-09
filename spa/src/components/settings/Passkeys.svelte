@@ -86,14 +86,20 @@
       <span class="note" data-testid="passkeys-home">A passkey at the mesh's home confirms here too. Any listed below are this node's own, and keep working here until you remove them.</span>
     {/if}
     {#if list.passkeys.length}
-      <div class="keys" data-testid="passkey-list">
+      <div class="srows keys" data-testid="passkey-list">
         {#each list.passkeys as p (p.id)}
-          <div class="key">
-            <span class="name">{p.label}{#if p.backup_state}<span class="chip">synced</span>{/if}<span class="kind" data-testid="passkey-kind">{list.kind === 'home' ? 'every node' : 'this node only'}</span></span>
-            <span class="dim">
-              added {formatAge(p.created_ms, clock.now)} ago · {#if p.last_used_ms}last used {formatAge(p.last_used_ms, clock.now)} ago{:else}not used yet{/if}{#if transports(p)}{' · '}{transports(p)}{/if}
-            </span>
-            <button class="lnk d" type="button" onclick={() => { removing = p; removeError = '' }} disabled={removeBusy}>Remove</button>
+          <div class="srow key" class:tone-crit={removing?.id === p.id}>
+            <div class="grow">
+              <div class="nm">{p.label}{#if p.backup_state}{' '}<span class="chip">synced</span>{/if}<span class="kind" data-testid="passkey-kind">{list.kind === 'home' ? 'every node' : 'this node only'}</span></div>
+              <div class="qrow-meta">
+                <span>added {formatAge(p.created_ms, clock.now)} ago</span>
+                <span>{#if p.last_used_ms}last used {formatAge(p.last_used_ms, clock.now)} ago{:else}not used yet{/if}</span>
+                {#if transports(p)}<span>{transports(p)}</span>{/if}
+              </div>
+            </div>
+            <div class="ra">
+              <button class="lnk d" type="button" onclick={() => { removing = p; removeError = '' }} disabled={removeBusy}>Remove</button>
+            </div>
           </div>
         {/each}
       </div>
@@ -115,7 +121,7 @@
           The passkey itself stays in your password manager until you delete it there.
         </span>
         {#if removeError}<span class="note crit">{removeError}</span>{/if}
-        <div class="acts">
+        <div class="form-acts">
           <button class="btn d" type="button" onclick={remove} disabled={removeBusy}>{removeBusy ? 'Removing…' : 'Remove'}</button>
           <button class="lnk" type="button" onclick={() => (removing = null)} disabled={removeBusy}>Cancel</button>
         </div>
@@ -128,10 +134,10 @@
       {:else if !here}
         <span class="dim">These passkeys belong to <code>{list.relying_party.origin}</code>; add one from a browser open there.</span>
       {:else}
-        <div class="add">
-          <label class="entry">
+        <div class="form-acts add">
+          <label class="field">
             <span>Name</span>
-            <input bind:value={label} maxlength="64" spellcheck="false" />
+            <input class="input" bind:value={label} maxlength="64" spellcheck="false" />
           </label>
           <button class="btn" type="button" onclick={add} disabled={enroller.busy} data-testid="add-passkey">
             {enroller.busy ? 'Follow the prompts…' : enroller.held ? 'Try again' : 'Add a passkey'}
@@ -145,40 +151,6 @@
 </Card>
 
 <style>
-  .keys {
-    display: grid;
-    gap: 6px;
-  }
-  .key {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 4px 16px;
-    align-items: center;
-    background: var(--s2);
-    border-radius: 4px;
-    padding: 9px 12px;
-    font: 12.5px var(--mono);
-    color: var(--ink2);
-  }
-  .name {
-    color: var(--ink);
-    display: inline-flex;
-    gap: 8px;
-    align-items: baseline;
-    min-width: 0;
-    overflow-wrap: anywhere;
-  }
-  .key .dim {
-    grid-column: 1;
-  }
-  .key button {
-    grid-column: 2;
-    grid-row: 1 / span 2;
-  }
-  .chip {
-    font: 11px var(--mono);
-    color: var(--ok);
-  }
   .kind {
     margin-left: 8px;
     font: 11px var(--mono);
@@ -202,34 +174,11 @@
   .confirm b {
     color: var(--ink);
   }
-  .acts,
   .add {
-    display: flex;
-    flex-wrap: wrap;
     align-items: end;
-    gap: 8px 16px;
   }
-  .entry {
-    display: grid;
-    gap: 4px;
-    font-size: 12.5px;
-    color: var(--dim);
-  }
-  .entry input {
-    background: var(--s2);
-    border: none;
-    border-radius: 4px;
-    padding: 8px 10px;
-    color: var(--ink);
+  .add .input {
     width: min(240px, 100%);
-  }
-  .note {
-    font: 12.5px var(--mono);
-    color: var(--ok);
-    overflow-wrap: anywhere;
-  }
-  .note.crit {
-    color: var(--crit);
   }
   code {
     font: 12px var(--mono);

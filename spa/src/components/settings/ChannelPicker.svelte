@@ -5,6 +5,7 @@
   import { pickableChannels, settingsChannel, shownChannel } from '../../lib/settingsChannel.svelte'
   import { nodeDisplayName } from '../../lib/names'
   import { store } from '../../lib/store.svelte'
+  import { ICON } from '../../lib/icons'
 
   const choices = $derived(pickableChannels(store.channels))
   const shown = $derived(shownChannel(store.channels, settingsChannel.channel))
@@ -13,36 +14,22 @@
 </script>
 
 {#if choices.length}
-  <div class="switcher">
-    <label class="channel">
-      Channel
-      <select aria-label="Channel to show" value={shown} onchange={(event) => settingsChannel.pick(event.currentTarget.value)}>
-        {#each choices as c (c.name)}<option value={c.name}>{c.name}</option>{/each}
-      </select>
-    </label>
-    {#if names.length}
-      <span class="held">held by {names.join(', ')} · changes here reach {names.length === 1 ? 'it' : names.length === 2 ? 'both' : `all ${names.length}`}</span>
-    {/if}
-  </div>
+  {#if names.length}
+    <span class="held">held by {names.join(', ')} · changes here reach {names.length === 1 ? 'it' : names.length === 2 ? 'both' : `all ${names.length}`}</span>
+  {/if}
+  <label class="pick">
+    <span aria-hidden="true">{ICON.branch}</span>
+    <select class="select" aria-label="Channel to show" value={shown} onchange={(event) => settingsChannel.pick(event.currentTarget.value)}>
+      {#each choices as c (c.name)}<option value={c.name}>{c.name}</option>{/each}
+    </select>
+  </label>
 {/if}
 
 <style>
-  .switcher {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px 12px;
-    margin: 0 0 12px;
-  }
-  .channel {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 12.5px;
-    color: var(--dim);
-  }
   .held {
     font: 12px var(--mono);
     color: var(--ink2);
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
 </style>

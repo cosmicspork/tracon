@@ -962,7 +962,7 @@ export default [
     note: 'GitHub token editor (with the peer-copy warning), GitLab remove confirm is not reachable without a token, and a sealed-share confirmation.',
     act: async (page) => {
       await click(page, 'Replace')
-      const sel = page.locator('.share select').first()
+      const sel = page.locator('.cred .ra select').first()
       await sel.selectOption({ index: 1 })
       await click(page, 'Review share')
     },
@@ -1077,7 +1077,7 @@ export default [
     note: 'Switching personal-less "work" to a fallback policy holds it as a draft until a fallback model is picked.',
     act: async (page) => {
       await page.getByLabel('Channel to show').selectOption('work')
-      await page.locator('.exh select:has(option[value=fallback])').first().selectOption('fallback')
+      await page.locator('.channel-fields select:has(option[value=fallback])').first().selectOption('fallback')
     },
   }),
   S('channels-model-picker-open', '/settings#channels', 'Channels: fallback model picker open', {
@@ -1085,13 +1085,13 @@ export default [
     since: '#384',
     act: async (page) => {
       await page.getByLabel('Channel to show').selectOption('client-hdr')
-      await page.locator('.ch').nth(1).locator('.exh input[role=combobox]').click()
+      await page.locator('.channel-fields input[role=combobox]').last().click()
     },
     sizes: ['desktop'],
   }),
   S('channels-delete-confirm', '/settings#channels', 'Channels: confirm deleting an archived channel', {
     act: async (page) => {
-      await page.locator('.ch.off').getByRole('button', { name: 'Delete' }).click()
+      await page.locator('.srow', { hasText: 'still hold' }).getByRole('button', { name: 'Delete' }).click()
       await scrollTo(page, 'Archived channels')
     },
   }),
@@ -1265,7 +1265,6 @@ export default [
       '/api/admin/access': { authenticated: false, token_configured: true, local: true },
       '/api/admin/mesh': fail(401, 'administrator access required'),
     },
-    act: (page) => page.locator('details.first-node').evaluate((el) => (el.open = true)),
   }),
   S('mesh-first-node-prepared', '/settings#everywhere', 'Mesh: first node prepared, join log failed', {
     note: 'Prepared first node with the hub admission value; a failed join attempt log above.',
@@ -1282,7 +1281,6 @@ export default [
       await page.getByPlaceholder('full invitation URL').fill('https://hub.example.net/join#7Q4-K2M')
       await click(page, 'Join hub')
       await page.waitForTimeout(300)
-      await page.locator('details.first-node').evaluate((el) => (el.open = true))
       await page.getByPlaceholder('https://hub.example.com').fill('https://hub.example.net')
       await click(page, 'Prepare first node')
     },
@@ -1347,7 +1345,7 @@ export default [
     over: { '/api/admin/policy': POLICY_12_WITH_READS },
     act: async (page) => {
       await click(page, 'Preview', { exact: true })
-      await page.getByRole('tab', { name: 'Edit' }).click()
+      await page.getByRole('radio', { name: 'Edit' }).click()
       const content = page.locator('.cm-content').first()
       await content.click()
       await page.keyboard.press('Control+End')

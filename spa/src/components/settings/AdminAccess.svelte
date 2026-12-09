@@ -41,7 +41,7 @@
   })
 </script>
 
-<Card title="Administrator access" tone="run">
+<Card title="Administrator access">
   {#snippet actions()}
     {#if access?.authenticated}
       <span class="chip">unlocked for this browser</span>
@@ -51,40 +51,32 @@
   {/snippet}
 
   {#if !access?.authenticated && access?.token_configured}
-    <form onsubmit={(event) => { event.preventDefault(); void unlock() }}>
-      <label>
-        <span>Operator token</span>
-        <input type="password" autocomplete="current-password" bind:value={token} disabled={busy} />
-      </label>
-      <button class="btn p" type="submit" disabled={busy || !token.trim()}>{busy ? 'Unlocking…' : 'Unlock'}</button>
+    <form class="unlock" onsubmit={(event) => { event.preventDefault(); void unlock() }}>
+      <div class="fgrid">
+        <label class="field">
+          <span>Operator token</span>
+          <input class="input" type="password" autocomplete="current-password" bind:value={token} disabled={busy} />
+          <small>Unlock with this node's operator token.</small>
+        </label>
+      </div>
+      <div class="form-acts">
+        <button class="btn p" type="submit" disabled={busy || !token.trim()}>{busy ? 'Unlocking…' : 'Unlock'}</button>
+      </div>
     </form>
-    <p>Unlock with this node's operator token.</p>
   {:else if !access?.authenticated}
-    <p>No operator token yet. Create the first one on the node itself.</p>
+    <p class="note">No operator token yet. Create the first one on the node itself.</p>
     {#if access?.local}<a class="lnk" href="/settings#nodes">Create operator access in Nodes</a>{/if}
   {/if}
 
   {#if access && !access.local}
     <p class="note">Remote: mesh and rollouts only. Recovery and signing need the node itself.</p>
   {/if}
-  {#if error}<p class="error" role="alert">{error}</p>{/if}
+  {#if error}<p class="note crit" role="alert">{error}</p>{/if}
 </Card>
 
 <style>
-  p { margin: 0; color: var(--ink2); font-size: 13px; max-width: 90ch; }
-  form { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
-  label { display: grid; gap: 5px; flex: 1 1 280px; max-width: 420px; }
-  label span { font: 500 11px var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink2); }
-  input {
-    min-height: 36px;
-    padding: 8px 10px;
-    background: var(--s2);
-    color: var(--ink);
-    border: 0;
-    border-radius: 4px;
-    font: 13.5px var(--sans);
+  .unlock {
+    display: grid;
+    gap: 10px;
   }
-  button { min-height: 36px; }
-  .note { font: 12.5px var(--mono); color: var(--dim); }
-  .error { color: var(--crit); font: 12.5px var(--mono); }
 </style>

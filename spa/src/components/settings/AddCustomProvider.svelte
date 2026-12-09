@@ -103,7 +103,7 @@
     <input type="password" bind:value={apiKey} disabled={busy} autocomplete="off" />
   </label>
   {#if error}<small class="bad">{error}</small>{/if}
-  <div class="form-acts">
+  <div class="custom-acts">
     <button class="lnk" type="button" onclick={onCancel} disabled={busy}>Cancel</button>
     <button class="btn p" type="button" onclick={submit} disabled={!valid || busy}>
       {busy ? 'Saving…' : 'Save provider'}
@@ -157,7 +157,7 @@
   .bad {
     color: var(--crit);
   }
-  .form-acts {
+  .custom-acts {
     display: flex;
     align-items: center;
     gap: 14px;

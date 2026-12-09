@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ICON } from '../../lib/icons'
   import { Card } from '@tracon/ui/svelte'
   import { onMount } from 'svelte'
   import { generatedName } from '../../lib/names'
@@ -150,12 +151,16 @@
   })
 </script>
 
+{#snippet fact(label: string, mismatch: boolean, text: string)}
+  <dt>{label}</dt><dd>{#if mismatch}<span class="chip bad">{text}</span>{:else}{text}{/if}</dd>
+{/snippet}
+
 {#if !data || !data.capabilities.invite}
   <Card title="Mesh administration">
     {#snippet actions()}
       <button class="lnk" onclick={() => void load()} disabled={busy !== ''}>Refresh members</button>
     {/snippet}
-    {#if error}<p class="error" role="alert">{error}</p>{/if}
+    {#if error}<p class="note crit" role="alert">{error}</p>{/if}
     {#if !data}
       <p class="dim">Unlock administrator access to see members.</p>
     {:else}
@@ -171,58 +176,66 @@
       <p class="source">Remote: mesh changes only.</p>
     {/if}
     {#if feedbackFor('members')}
-      {#if error}<p class="error" role="alert">{error}</p>{/if}
-      {#if note}<p class="note" role="status">{note}</p>{/if}
+      {#if error}<p class="note crit" role="alert">{error}</p>{/if}
+      {#if note}<p class="note ok" role="status">{note}</p>{/if}
     {/if}
     {#if data.members.length}
-      <div class="members">
+      <div class="srows members">
         {#each data.members as member (member.id)}
-          <article>
-            <div class="member-title">
-              <strong>{member.self ? `${member.name} · this node` : member.name || generatedName('node', member.id)}</strong>
-              <span class:offline={!member.reachable}>{member.reachable ? 'reachable' : 'not currently reachable'}</span>
-            </div>
-            <p class="id"><Name kind="node" id={member.id} /></p>
-            <dl>
-              <div><dt>Holds</dt><dd>{member.channels.filter((channel) => channel !== '@mesh').join(', ') || 'none reported'}</dd></div>
-              {#if member.shows?.length}
-                <div><dt>Only shows</dt><dd title="Shows these channels' cards, reviews and session records, but holds none of their credentials, repositories, documents or workspaces, and runs none of their sessions">{member.shows.join(', ')}</dd></div>
-              {/if}
-              {#if member.compatibility.harnesses?.length}
-                {#each member.compatibility.harnesses as h (h.id)}
-                  <div><dt>{h.id}{h.default ? ' (default)' : ''}</dt><dd>{h.runtime}{h.pinned ? ` · expects ${h.pinned}` : ''}{h.found ? ` · reports ${h.found}` : ''}{h.image_state !== 'unknown' ? ` · image ${h.image_state}` : ''}</dd></div>
-                {/each}
-              {:else}
-                <div><dt>Runtime</dt><dd>{member.compatibility.runtime}{member.compatibility.pinned ? ` · expects ${member.compatibility.pinned}` : ''}{member.compatibility.found ? ` · reports ${member.compatibility.found}` : ''}</dd></div>
-              {/if}
-              <div><dt>Models</dt><dd>{member.compatibility.models.state === 'unknown' ? 'unknown — node has not reported models' : member.compatibility.models.state === 'none_offered' ? 'none offered' : `${member.compatibility.models.offered} offered`}</dd></div>
-              <div><dt>App</dt><dd class:mismatch={member.compatibility.application.state === 'mismatch'}>{comparison(member.compatibility.application, 'its application version')}</dd></div>
-              <div><dt>Wire</dt><dd class:mismatch={member.compatibility.wire.state === 'mismatch'}>{comparison(member.compatibility.wire, 'its wire contract')}</dd></div>
-              <div><dt>Policy signer</dt><dd class:mismatch={member.compatibility.policy.identity.state === 'mismatch'}>{comparison(member.compatibility.policy.identity, 'a policy signing identity', 'trust identity differs')}</dd></div>
-              <div><dt>Policy bundle</dt><dd class:mismatch={member.compatibility.policy.bundle.state === 'mismatch'}>{comparison(member.compatibility.policy.bundle, 'a policy bundle hash', 'policy rollout needed')}</dd></div>
-              <div><dt>Policy receipt</dt><dd class:unknown={member.compatibility.policy.receipt.state === 'unknown_or_legacy'}>{receipt(member.compatibility.policy.receipt, member.self)}</dd></div>
-            </dl>
-            {#if member.listed === false}
-              <p class="unlisted" role="status">
-                The hub lists this node, but the mesh's node list, signed by the operator key, does not: no node takes its frames or grants it a channel.
-                {#if data.capabilities.sign_node_list}
-                  <button class="lnk" onclick={() => listMember(member.id, member.name || member.id)} disabled={busy !== ''}>{busy === `list:${member.id}` ? 'Adding…' : 'Add it to the node list'}</button>
-                {:else}
-                  Add it on a node that holds the operator key.
+          {@const c = member.compatibility}
+          {@const bad = [c.application.state, c.wire.state, c.policy.identity.state, c.policy.bundle.state].includes('mismatch') || (c.harnesses ?? []).some((h) => h.runtime === 'mismatch') || c.runtime === 'mismatch'}
+          <article class="qrow gutter tone-{bad ? 'crit' : member.reachable ? 'ok' : 'dim'}">
+            <span class="age">{member.self ? 'here' : 'peer'}</span>
+            <span class="gi" aria-hidden="true">{ICON.runner}</span>
+            <div class="main">
+              <div class="ti">{#if bad}<em>Mismatch</em>{/if}{member.self ? member.name : member.name || generatedName('node', member.id)}<span class="sid">{member.self ? 'this node · ' : ''}<Name kind="node" id={member.id} /></span></div>
+              <div class="qrow-meta">
+                <span class="chip" class:off={!member.reachable}>{member.reachable ? 'reachable' : 'not currently reachable'}</span>
+                <span>holds {member.channels.filter((channel) => channel !== '@mesh').join(', ') || 'none reported'}</span>
+                {#if member.shows?.length}
+                  <span title="Shows these channels' cards, reviews and session records, but holds none of their credentials, repositories, documents or workspaces, and runs none of their sessions">only shows {member.shows.join(', ')}</span>
                 {/if}
-              </p>
-            {/if}
-            {#if !member.self && (member.channels.includes('@mesh') || member.listed === false)}
+              </div>
+              <dl class="kv two">
+                {#if c.harnesses?.length}
+                  {#each c.harnesses as h (h.id)}
+                    <dt>{h.id}{h.default ? ' (default)' : ''}</dt><dd>{#if h.runtime === 'mismatch'}<span class="chip bad">{h.runtime}{h.pinned ? ` · expects ${h.pinned}` : ''}{h.found ? ` · reports ${h.found}` : ''}</span>{:else}{h.runtime}{h.pinned ? ` · expects ${h.pinned}` : ''}{h.found ? ` · reports ${h.found}` : ''}{h.image_state !== 'unknown' ? ` · image ${h.image_state}` : ''}{/if}</dd>
+                  {/each}
+                {:else}
+                  {@render fact('runtime', c.runtime === 'mismatch', `${c.runtime}${c.pinned ? ` · expects ${c.pinned}` : ''}${c.found ? ` · reports ${c.found}` : ''}`)}
+                {/if}
+                <dt>models</dt><dd>{c.models.state === 'unknown' ? 'unknown — node has not reported models' : c.models.state === 'none_offered' ? 'none offered' : `${c.models.offered} offered`}</dd>
+                {@render fact('app', c.application.state === 'mismatch', comparison(c.application, 'its application version'))}
+                {@render fact('wire', c.wire.state === 'mismatch', comparison(c.wire, 'its wire contract'))}
+                {@render fact('policy signer', c.policy.identity.state === 'mismatch', comparison(c.policy.identity, 'a policy signing identity', 'trust identity differs'))}
+                {@render fact('policy bundle', c.policy.bundle.state === 'mismatch', comparison(c.policy.bundle, 'a policy bundle hash', 'policy rollout needed'))}
+                <dt>policy receipt</dt><dd>{receipt(c.policy.receipt, member.self)}</dd>
+              </dl>
+              {#if member.listed === false}
+                <p class="note unlisted" role="status">
+                  The hub lists this node, but the mesh's node list, signed by the operator key, does not: no node takes its frames or grants it a channel.
+                  {#if data.capabilities.sign_node_list}
+                    <button class="lnk" onclick={() => listMember(member.id, member.name || member.id)} disabled={busy !== ''}>{busy === `list:${member.id}` ? 'Adding…' : 'Add it to the node list'}</button>
+                  {:else}
+                    Add it on a node that holds the operator key.
+                  {/if}
+                </p>
+              {/if}
               {#if removing === member.id}
                 <div class="remove-confirm">
-                  <p>Remove <b>{member.name || member.id}</b> from the hub? Shared data can't be retracted.</p>
-                  <button class="btn d" onclick={() => removeMember(member.id, member.name || member.id)} disabled={busy !== ''}>{busy === `remove:${member.id}` ? 'Removing…' : 'Confirm removal'}</button>
-                  <button class="lnk" onclick={() => (removing = null)} disabled={busy !== ''}>Keep member</button>
+                  <p class="note crit">Remove <b>{member.name || member.id}</b> from the hub? Shared data can't be retracted.</p>
+                  <div class="form-acts">
+                    <button class="btn d" onclick={() => removeMember(member.id, member.name || member.id)} disabled={busy !== ''}>{busy === `remove:${member.id}` ? 'Removing…' : 'Confirm removal'}</button>
+                    <button class="lnk" onclick={() => (removing = null)} disabled={busy !== ''}>Keep member</button>
+                  </div>
                 </div>
-              {:else}
+              {/if}
+            </div>
+            <span class="side">
+              {#if !member.self && (member.channels.includes('@mesh') || member.listed === false) && removing !== member.id}
                 <button class="lnk d" onclick={() => (removing = member.id)} disabled={busy !== ''}>Remove member…</button>
               {/if}
-            {/if}
+            </span>
           </article>
         {/each}
       </div>
@@ -241,13 +254,13 @@
     {:else}
       <p class="dim">No channel keys to share.</p>
     {/if}
-    <button class="btn p" onclick={createInvitation} disabled={busy !== '' || invitationChannels.length === 0}>{busy === 'invite' ? 'Opening invitation…' : 'Create invitation for selected channels'}</button>
+    <button class="btn" onclick={createInvitation} disabled={busy !== '' || invitationChannels.length === 0}>{busy === 'invite' ? 'Opening invitation…' : 'Create invitation for selected channels'}</button>
 
     {#if invitation}
-      <div class="invite">
+      <div class="srow invite"><div class="grow">
         <span><b>{invitation.state === 'waiting' ? 'Waiting for a node to join' : invitation.state === 'received' ? 'Fingerprint check required' : 'Member admitted'}</b> · code <code>{invitation.display_code}</code></span>
         <span>Shares <code>{invitation.channels.filter((channel) => channel !== '@mesh').join(', ') || 'no ordinary channel'}</code>.</span>
-        <label class="url"><span>Invitation URL</span><input readonly value={invitation.url} /></label>
+        <label class="field url"><span>Invitation URL</span><input class="input mono" readonly value={invitation.url} /></label>
         {#if invitation.qr_svg}
           <div class="qr" aria-label="QR code for the invitation URL">{@html invitation.qr_svg}</div>
         {/if}
@@ -262,11 +275,11 @@
             <button class="btn p" onclick={admitInvitation} disabled={busy !== '' || !fingerprintsMatch}>{busy === 'admit' ? 'Handing off selected keys…' : 'Confirm and admit this member'}</button>
           {/if}
         </div>
-      </div>
+      </div></div>
     {/if}
     {#if feedbackFor('invite')}
-      {#if error}<p class="error" role="alert">{error}</p>{/if}
-      {#if note}<p class="note" role="status">{note}</p>{/if}
+      {#if error}<p class="note crit" role="alert">{error}</p>{/if}
+      {#if note}<p class="note ok" role="status">{note}</p>{/if}
     {/if}
   </Card>
 
@@ -280,49 +293,34 @@
     <button class="btn p" onclick={shareWithHub} disabled={busy !== '' || !shareConfirmed || shareChannels.length === 0}>{busy === 'share' ? 'Sharing selected keys…' : 'Share selected channels with hub'}</button>
     <small class="footnote">{data.capabilities.edit_member_channels.reason}</small>
     {#if feedbackFor('share')}
-      {#if error}<p class="error" role="alert">{error}</p>{/if}
-      {#if note}<p class="note" role="status">{note}</p>{/if}
+      {#if error}<p class="note crit" role="alert">{error}</p>{/if}
+      {#if note}<p class="note ok" role="status">{note}</p>{/if}
     {/if}
   </Card>
 {/if}
 
 <style>
-  .source, .dim, .note, .error, small { font: 12px var(--mono); }
-  .source, .dim { color: var(--dim); margin: 0; }
-  .note { color: var(--ok); margin: 0; }
-  .error { color: var(--crit); margin: 0; }
+  .source, .dim { font: 12px var(--mono); color: var(--dim); margin: 0; }
   .choices { display: flex; flex-wrap: wrap; gap: 8px 14px; }
   .choices label, .confirm { display: inline-flex; gap: 7px; align-items: center; color: var(--ink2); }
-  .choices small { color: var(--dim); }
-  .invite, article { display: grid; gap: 7px; min-width: 0; background: var(--s2); border-radius: 4px; padding: 11px 12px; overflow-wrap: anywhere; }
-  .invite span, article p, dd { margin: 0; color: var(--ink2); }
-  .url { display: grid; gap: 4px; max-width: 100%; }
-  .url span { font: 12px var(--mono); color: var(--dim); }
-  .url input { min-height: 40px; width: 100%; background: var(--s3); border: 0; border-radius: 4px; color: var(--ink2); padding: 7px 9px; font: 12px var(--mono); }
+  .choices small { color: var(--dim); font: 12px var(--mono); }
+  .invite .grow { display: grid; gap: 7px; }
+  .invite span { color: var(--ink2); }
   .qr { width: 132px; height: 132px; padding: 6px; background: #fff; border-radius: 3px; }
   .qr :global(svg) { display: block; width: 132px; height: 132px; }
-  .actions, .remove-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; }
-  .members { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 8px; }
-  .member-title { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 8px; }
-  .member-title span { color: var(--ok); font: 12px var(--mono); }
-  .member-title span.offline { color: var(--dim); }
-  .unlisted { color: var(--crit); margin: 6px 0 0; font-size: 12px; }
-  dl { margin: 0; display: grid; gap: 3px; }
-  dl div { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 8px; align-items: baseline; }
-  article > .lnk { justify-self: start; }
-  article p.id { font-size: 11.5px; color: var(--dim); }
-  dd { overflow-wrap: anywhere; }
-  dd.mismatch { color: var(--wait); }
-  dd.unknown { color: var(--dim); }
-  dt { color: var(--dim); font: 12px var(--mono); }
-  dd { font-size: 13px; }
-  .remove-confirm { margin-top: 4px; border-top: 1px solid var(--rule); padding-top: 9px; }
-  .remove-confirm p { color: var(--crit); }
+  .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; }
+  .members .qrow { --tone-ground: var(--s2); border-radius: 0 4px 4px 0; }
+  .main { min-width: 0; display: grid; gap: 4px; }
+  .sid { margin-left: 8px; font: 11.5px var(--mono); color: var(--dim); }
+  .main > .kv { margin-top: 4px; }
+  .side { display: flex; align-items: baseline; }
+  .unlisted { margin: 4px 0 0; }
+  .remove-confirm { display: grid; gap: 6px; margin-top: 4px; border-top: 1px solid var(--rule); padding-top: 9px; }
+  .remove-confirm p { margin: 0; }
   .choices + .btn, .confirm + .btn { justify-self: start; }
   .footnote { font: 12.5px var(--sans); color: var(--dim); }
-  .empty { padding: 14px; border-radius: 4px; color: var(--dim); }
   @media (max-width: 700px) {
     .choices { flex-direction: column; align-items: flex-start; }
-    .members { grid-template-columns: minmax(0, 1fr); }
+    .main > .kv.two { grid-template-columns: max-content minmax(0, 1fr); }
   }
 </style>

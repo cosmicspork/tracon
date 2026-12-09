@@ -37,3 +37,25 @@ textarea.grow {
 textarea.grow.compact { max-height: 40dvh; }
 
 /* Home's queue rows (.qrow, .qrow-meta) are @tracon/ui's: base.css. */
+
+/* Settings' rows (#1461): a line inside a card, on --s2, a name over a mono
+   .qrow-meta line, its actions as links on the right. A tone gives it the
+   bar and the wash. */
+.srows { display: grid; gap: 4px; min-width: 0; }
+.srow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 10px 14px; border-radius: 4px; min-width: 0; --tone-ground: var(--s2); }
+:where(.srow) { background: var(--s2); }
+.srow > .grow { flex: 1; min-width: 0; }
+.srow .nm { font: 500 13.5px var(--sans); overflow-wrap: anywhere; }
+.srow .nm code { font-size: 12.5px; }
+.srow .nm .tag, .srow .nm .chip { margin-right: 6px; vertical-align: 1px; }
+.srow .body { font-size: 13px; color: var(--ink2); margin-top: 4px; overflow-wrap: anywhere; }
+.srow > .ra { display: flex; gap: 6px 14px; align-items: center; flex-wrap: wrap; }
+.srow .select, .srow .input { background-color: var(--s3); }
+/* A form's buttons, after its fields. A field that spans two columns, or all. */
+.form-acts { display: flex; gap: 8px 14px; align-items: center; flex-wrap: wrap; }
+.fgrid > .s2 { grid-column: span 2; }
+.fgrid > .s3 { grid-column: 1 / -1; }
+@media (max-width: 700px) {
+  .fgrid > .s2 { grid-column: auto; }
+  .srow > .ra { width: 100%; }
+}

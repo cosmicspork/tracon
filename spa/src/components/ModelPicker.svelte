@@ -92,6 +92,7 @@
 
 <div class="mp" class:open>
   <input
+    class="input"
     bind:this={input}
     value={open ? query : label}
     placeholder={open ? 'Type to search' : 'Choose a model'}
@@ -143,18 +144,9 @@
     position: relative;
     min-width: 0;
   }
-  input {
+  .mp > .input {
     width: 100%;
     box-sizing: border-box;
-    background: var(--s1);
-    border: 0;
-    border-radius: 4px;
-    color: var(--ink);
-    padding: 8px 10px;
-    font: 13.5px var(--sans);
-  }
-  input:disabled {
-    opacity: 0.5;
   }
   .list {
     position: absolute;
