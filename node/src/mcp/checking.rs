@@ -341,8 +341,25 @@ impl Checking {
     /// end of the line to be tried again after a wait, or, the
     /// [`MAX_SHORT`]th time, held. Where it stands now.
     pub fn stopped_short(&self, entry: &Arc<Entry>, why: String) -> Queued {
-        let short = entry.short.fetch_add(1, Ordering::Relaxed) + 1;
-        let held = (short >= MAX_SHORT).then(|| why.clone());
+        self.short_of_room(entry, why, true)
+    }
+
+    /// `entry`'s checks were not started because this node measured its own
+    /// machine and found no room for them (`provider::room::HOST_SHORT`):
+    /// back to the end of the line to be tried again after a wait, for as
+    /// long as that takes. Nothing ran and nothing was put out, so trying
+    /// again costs nothing and is never held: the machine's free memory is
+    /// what changes, when something else on it ends.
+    pub fn waits_for_room(&self, entry: &Arc<Entry>, why: String) -> Queued {
+        self.short_of_room(entry, why, false)
+    }
+
+    fn short_of_room(&self, entry: &Arc<Entry>, why: String, counts: bool) -> Queued {
+        let short = match counts {
+            true => entry.short.fetch_add(1, Ordering::Relaxed) + 1,
+            false => entry.short.load(Ordering::Relaxed),
+        };
+        let held = (counts && short >= MAX_SHORT).then(|| why.clone());
         let after = Duration::from_millis(self.retry_after_ms.load(Ordering::Relaxed));
         let queued = Queued {
             since_ms: crate::store::now_ms(),
@@ -616,6 +633,28 @@ mod tests {
         // The line is empty and nothing runs from it: back to side by side.
         let e = checking.begin("e", "s5", "c5", vec!["just check".into()]);
         assert!(checking.start(&e).is_some());
+    }
+
+    /// A check this node's own measure found no room for was never started:
+    /// it waits in line however often that happens, and is never held.
+    #[tokio::test]
+    async fn checks_the_node_measured_no_room_for_wait_in_line_and_are_never_held() {
+        let checking = Arc::new(Checking::default());
+        let a = checking.begin("a", "s1", "c1", vec!["just check".into()]);
+        assert!(checking.start(&a).is_some());
+        for _ in 0..MAX_SHORT * 3 {
+            let now = checking.waits_for_room(&a, "needs 8 Gi, 5 Gi free".into());
+            assert!(now.held.is_none(), "{now:?}");
+            assert_eq!(now.short, 0, "a measure is no stop short");
+            assert_eq!(now.why.as_deref(), Some("needs 8 Gi, 5 Gi free"));
+        }
+        assert!(a.held().is_none());
+        assert_eq!(checking.position(&a), Some(1), "still in line");
+        // A cluster's stops short after it still count toward holding it.
+        for _ in 1..MAX_SHORT {
+            assert!(checking.stopped_short(&a, "evicted".into()).held.is_none());
+        }
+        assert!(checking.stopped_short(&a, "evicted".into()).held.is_some());
     }
 
     /// Stopping short of room again and again holds the submission instead

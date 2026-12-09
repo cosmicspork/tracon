@@ -194,6 +194,7 @@ async fn forked(
         cancelled,
         prepared,
         no_room: None,
+        no_room_measured: false,
         elsewhere,
         no_checks: None,
     };
