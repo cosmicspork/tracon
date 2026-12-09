@@ -76,7 +76,7 @@ pub fn wait_secs(ctx: &CallContext, args: &Value) -> u64 {
 /// A count of seconds as a client may send one: a whole number, a float
 /// (rounded down), or either written as a string.
 fn seconds(value: &Value) -> Option<u64> {
-    let number = |f: f64| (f.is_finite() && f >= 0.0).then(|| f as u64);
+    let number = |f: f64| (f.is_finite() && f >= 0.0).then_some(f as u64);
     match value {
         Value::Number(n) => n.as_u64().or_else(|| n.as_f64().and_then(number)),
         Value::String(s) => {
