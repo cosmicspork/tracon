@@ -157,8 +157,8 @@
   }
 </script>
 
-<details class="transfer">
-  <summary>{forkable ? 'Move or fork' : 'Move to another node'}</summary>
+<details class="card on-s1 transfer">
+  <summary class="chead"><b>{forkable ? 'Move or fork' : 'Move to another node'}</b><span class="scope">{forkable ? 'carry the work on elsewhere, or split a new session off' : 'carry the work on elsewhere'}</span></summary>
   {#if forkable}
     <div class="modes" role="radiogroup" aria-label="Move or fork">
       <label class="check"><input type="radio" bind:group={mode} value="move" /><span>Move: the work carries on elsewhere and this session closes</span></label>
@@ -171,7 +171,7 @@
   </p>
   <label>
     <span>Where</span>
-    <select bind:value={forkWhere}>
+    <select class="select" bind:value={forkWhere}>
       {#each places as place (place.value)}
         <option value={place.nodeId === selfId && place.runtime === '' ? '' : place.value}
           >{place.label}{place.nodeId === session.node_id && place.runtime !== '' && place.runtime === session.runs_on ? ' · where it runs now' : ''}</option
@@ -184,22 +184,22 @@
   </label>
   <label>
     <span>Fork's branch</span>
-    <input bind:value={forkBranch} autocapitalize="off" autocomplete="off" spellcheck="false" />
+    <input class="input" bind:value={forkBranch} autocapitalize="off" autocomplete="off" spellcheck="false" />
     <small>From {session.branch}.</small>
   </label>
   <label>
     <span>Model</span>
-    <input bind:value={forkModel} placeholder={session.model} autocapitalize="off" autocomplete="off" />
+    <input class="input" bind:value={forkModel} placeholder={session.model} autocapitalize="off" autocomplete="off" />
     <small>Blank keeps this session's.</small>
   </label>
   <label>
     <span>Budget (tokens)</span>
-    <input bind:value={forkBudget} inputmode="numeric" placeholder={String(session.budget_tokens)} />
+    <input class="input" bind:value={forkBudget} inputmode="numeric" placeholder={String(session.budget_tokens)} />
     <small>Blank keeps this session's.</small>
   </label>
   <label>
     <span>Task</span>
-    <select bind:value={forkTask}>
+    <select class="select" bind:value={forkTask}>
       <option value="none">None</option>
       <option value="new">A new task</option>
       <option value="existing">Another existing task</option>
@@ -209,27 +209,27 @@
   {#if forkTask === 'new'}
     <label>
       <span>New task title</span>
-      <input bind:value={forkTaskTitle} placeholder="What the fork works on" />
+      <input class="input" bind:value={forkTaskTitle} placeholder="What the fork works on" />
     </label>
   {:else if forkTask === 'existing'}
     <label>
       <span>Task ID</span>
-      <input bind:value={forkTaskId} placeholder="Task ID" autocapitalize="off" autocomplete="off" />
+      <input class="input" bind:value={forkTaskId} placeholder="Task ID" autocapitalize="off" autocomplete="off" />
     </label>
   {/if}
   <label>
     <span>Included document slugs</span>
     <small>Comma separated; Markdown only.</small>
-    <input bind:value={documentSlugs} placeholder="guide-release, ref-api" />
+    <input class="input" bind:value={documentSlugs} placeholder="guide-release, ref-api" />
   </label>
   <label>
     <span>Included memory IDs</span>
     <small>Comma separated.</small>
-    <input bind:value={memoryIds} placeholder="Memory IDs" />
+    <input class="input" bind:value={memoryIds} placeholder="Memory IDs" />
   </label>
   <label>
     <span>Note for the fork</span>
-    <textarea class="grow" bind:value={note} use:autogrow={note} placeholder="Try another approach, or the follow-up to split off"></textarea>
+    <textarea class="input grow" bind:value={note} use:autogrow={note} placeholder="Try another approach, or the follow-up to split off"></textarea>
   </label>
   <button
     class="btn"
@@ -252,11 +252,11 @@
   </p>
   <label>
     <span>Source candidate ID</span>
-    <input bind:value={candidateId} placeholder="Immutable candidate ID" autocapitalize="off" autocomplete="off" />
+    <input class="input" bind:value={candidateId} placeholder="Immutable candidate ID" autocapitalize="off" autocomplete="off" />
   </label>
   <label>
     <span>Destination node</span>
-    <select bind:value={destination}>
+    <select class="select" bind:value={destination}>
       <option value="">Portable download — choose and import on another node</option>
       {#each destinations as node (node.id)}
         <option value={node.id}>{nodeDisplayName(store.nodes, node.id)}</option>
@@ -271,16 +271,16 @@
   <label>
     <span>Included document slugs</span>
     <small>Comma separated; Markdown only.</small>
-    <input bind:value={documentSlugs} placeholder="guide-release, ref-api" />
+    <input class="input" bind:value={documentSlugs} placeholder="guide-release, ref-api" />
   </label>
   <label>
     <span>Included memory IDs</span>
     <small>Comma separated.</small>
-    <input bind:value={memoryIds} placeholder="Memory IDs" />
+    <input class="input" bind:value={memoryIds} placeholder="Memory IDs" />
   </label>
   <label>
     <span>Handoff note</span>
-    <textarea class="grow" bind:value={note} use:autogrow={note} placeholder="What the next session should know"></textarea>
+    <textarea class="input grow" bind:value={note} use:autogrow={note} placeholder="What the next session should know"></textarea>
   </label>
   <button class="btn" type="button" onclick={exportTransfer} disabled={sending || !candidateId.trim()}>
     {sending ? 'Preparing package…' : destination ? 'Send sealed package' : 'Download signed package'}
@@ -291,13 +291,6 @@
 </details>
 
 <style>
-  .transfer {
-    margin: 14px 0;
-    padding: 9px 11px;
-    background: var(--s1);
-    border-left: 3px solid var(--ink2);
-  }
-  summary { cursor: pointer; font: 600 13px var(--sans); }
   .consequence, label, .transfer > p {
     color: var(--ink2);
     font: 12px var(--mono);

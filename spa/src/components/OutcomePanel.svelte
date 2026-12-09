@@ -41,8 +41,8 @@
   })
 </script>
 
-<details id="outcome" class="outcome" open={expanded} ontoggle={(e) => (toggled = e.currentTarget.open)}>
-  <summary>Outcome{view ? ` · ${headline(view)}` : ''}</summary>
+<details id="outcome" class="card outcome" open={expanded} ontoggle={(e) => (toggled = e.currentTarget.open)}>
+  <summary class="chead"><b>Outcome</b><span class="scope">{view ? headline(view) : 'what it came to: changes, checks, claims, spend'}</span></summary>
   {#if error}
     <p class="err">{error}</p>
   {:else if !view}
@@ -160,19 +160,6 @@
 </details>
 
 <style>
-  .outcome {
-    background: var(--s1);
-    border-radius: 4px;
-    padding: 10px 14px;
-    margin-top: 10px;
-  }
-  summary {
-    cursor: pointer;
-    font: 12px var(--mono);
-    color: var(--dim);
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-  }
   h4 {
     margin: 14px 0 4px;
     font: 11.5px var(--mono);
