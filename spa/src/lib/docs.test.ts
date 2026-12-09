@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
-import { groupDocs, kindLabel, kindOf } from './docs'
+import { docIcon, groupDocs, kindLabel, kindOf } from './docs'
+import { ICON } from './icons'
 import type { DocKindInfo, Document } from './types'
 
 const info = (kind: string, reserved = false): DocKindInfo => ({
@@ -71,4 +72,10 @@ test('a slug classifies by the node\'s kinds, and a kind it lost reads as other'
   expect(kindOf('meeting-weekly', list)).toBe('other')
   expect(kindLabel('runbook', list)).toBe('Runbook')
   expect(kindLabel('mystery', list)).toBe('mystery')
+})
+
+test('a row leads with its format, and shown work with the eye', () => {
+  expect(docIcon({ slug: 'guide-release', format: 'markdown' })).toBe(ICON.read)
+  expect(docIcon({ slug: 'ref-html-preview', format: 'html' })).toBe(ICON.fetch)
+  expect(docIcon({ slug: 'shown-0192', format: 'html' })).toBe(ICON.shown_work)
 })

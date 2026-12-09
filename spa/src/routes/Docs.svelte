@@ -1,13 +1,14 @@
 <script lang="ts">
   import HtmlImport from '../components/HtmlImport.svelte'
-  import { LoadGate } from '@tracon/ui/svelte'
+  import { Banner, Empty, LoadGate, SectionHeader } from '@tracon/ui/svelte'
   import { api } from '../lib/api'
   import { clock } from '../lib/clock.svelte'
   import { formatAge } from '../lib/format'
   import { defaultChannel, rememberChannel, rememberedChannel } from '../lib/channel'
   import { hasAnswer } from '../lib/load'
   import { Loader } from '../lib/loader.svelte'
-  import { groupDocs, kindLabel, kindOf } from '../lib/docs'
+  import { docIcon, groupDocs, kindLabel, kindOf } from '../lib/docs'
+  import { ICON } from '../lib/icons'
   import { router } from '../lib/router.svelte'
   import { store } from '../lib/store.svelte'
   import type { DocKindInfo, Document, RecallHit } from '../lib/types'
@@ -90,6 +91,21 @@
 
   const live = $derived(docs.filter((d) => !d.archived))
   const grouped = $derived(groupDocs(docs, kinds))
+  // Archived documents close the list in their own section, folded until
+  // asked for: the closed list does not fetch them.
+  const liveGroups = $derived(grouped.filter(([kind]) => kind !== 'archived'))
+  const archivedDocs = $derived(grouped.find(([kind]) => kind === 'archived')?.[1] ?? [])
+  const hint = (kind: string) => kinds.find((k) => k.kind === kind)?.description ?? ''
+  const label = (kind: string) => kindLabel(kind, kinds).toLowerCase()
+
+  function openNew() {
+    creating = !creating
+    importing = false
+  }
+  function openImport() {
+    importing = !importing
+    creating = false
+  }
 
   function create() {
     const slug = newSlug.trim().toLowerCase()
@@ -103,292 +119,190 @@
   }
 </script>
 
-<div class="h4">
-  Documents
-  <b
-    >{shown ? `${live.length} on ` : 'on '}{channel || '…'}{store.mesh?.hub.state === 'unreachable'
-      ? ' · hub down · search is local'
-      : ''}{textOnly ? ' · text only · no semantic search' : ''}</b
-  >
-  <span class="r actions">
-    <button class="btn p" type="button" aria-expanded={creating} onclick={() => { creating = !creating; importing = false }}>{creating ? 'Close editor' : 'New Markdown'}</button>
-    <button class="lnk" type="button" aria-expanded={importing} onclick={() => { importing = !importing; creating = false }}>{importing ? 'Cancel import' : 'Import HTML'}</button>
-  </span>
-</div>
+<div class="page">
+  <div class="phead">
+    <h1 class="h4">
+      Documents
+      <b
+        >{shown ? `${live.length} on ` : 'on '}{channel || '…'}{store.mesh?.hub.state === 'unreachable'
+          ? ' · hub down · search is local'
+          : ''}</b
+      >
+    </h1>
+    <span class="grow"></span>
+    <button class="btn" type="button" aria-expanded={importing} onclick={openImport}>Import HTML</button>
+    <button class="btn p" type="button" aria-expanded={creating} onclick={openNew}>New Markdown</button>
+  </div>
 
-<div class="bar">
-  {#if channels.length > 1}
-    <label class="channel">
-      <span>Channel</span>
-      <select bind:value={channel} onchange={() => rememberChannel(channel)}>
-        {#each channels as c (c)}<option value={c}>{c}</option>{/each}
-      </select>
-    </label>
-  {/if}
-  {#if kinds.length}
-    <label class="channel">
-      <span>Kind</span>
-      <select bind:value={kindFilter}>
-        <option value="">All kinds</option>
-        {#each kinds as k (k.kind)}<option value={k.kind} title={k.description}>{k.label}</option>{/each}
-      </select>
-    </label>
-  {/if}
-  <label class="search">
-    <span>Search documents</span>
-    <input placeholder="Search by content" bind:value={query} />
-  </label>
-  <label class="opt-check"><input type="checkbox" bind:checked={showArchived} /> <span>Show archived</span></label>
-</div>
+  <div class="toolbar">
+    {#if channels.length > 1}
+      <label class="pick"><span aria-hidden="true">{ICON.node_tool}</span>
+        <select class="select" aria-label="Channel" bind:value={channel} onchange={() => rememberChannel(channel)}>
+          {#each channels as c (c)}<option value={c}>{c}</option>{/each}
+        </select>
+      </label>
+    {/if}
+    {#if kinds.length}
+      <label class="pick"><span aria-hidden="true">{ICON.plan_update}</span>
+        <select class="select" aria-label="Kind" bind:value={kindFilter}>
+          <option value="">every kind</option>
+          {#each kinds as k (k.kind)}<option value={k.kind} title={k.description}>{k.label}</option>{/each}
+        </select>
+      </label>
+    {/if}
+    <input class="input grow search" placeholder="Search by content" aria-label="Search documents" bind:value={query} />
+  </div>
 
-{#if creating}
-  <form class="new" onsubmit={(event) => { event.preventDefault(); create() }}>
-    <label class="new-slug">
-      <span>Document slug</span>
-      <input placeholder="kind-slug, e.g. guide-deploy" bind:value={newSlug} />
-    </label>
-    <button class="btn p" type="submit" disabled={!newSlug.trim()}>Write Markdown</button>
-    {#if writable.length}<small>Kinds: {writable.join(', ')}.</small>{/if}
-  </form>
-{/if}
-
-{#if importing}
-  <HtmlImport {channel} kinds={writable} onimported={imported} />
-{/if}
-
-{#if hits !== null}
-  {#if hits.length === 0}
-    <div class="empty">Nothing matches this search. <button class="lnk" type="button" onclick={() => (query = '')}>Clear search</button></div>
-  {:else}
-    <div class="rows">
-      {#each hits as h (h.id)}
-        <a class="row" href="/docs/{channel}/{h.slug}">
-          <span class="bar"></span>
-          <span class="t">
-            <em>{kindLabel(kindOf(h.slug ?? '', kinds), kinds)}</em>
-            {#if h.format === 'html'}<em>HTML</em>{/if}
-            {h.title}
-            <small>{h.text}</small>
-          </span>
-          <span class="act">Open</span>
-        </a>
-      {/each}
+  {#if creating}
+    <div class="card on-s1">
+      <div class="chead"><b>New Markdown</b><span class="scope">on {channel || '…'}</span><span class="acts"><button class="lnk" type="button" onclick={() => (creating = false)}>Cancel</button></span></div>
+      <form class="slugform" onsubmit={(event) => { event.preventDefault(); create() }}>
+        <label class="field"><span>Slug</span><input class="input mono" placeholder="kind-slug, e.g. guide-deploy" bind:value={newSlug} /></label>
+        <button class="btn" type="submit" disabled={!newSlug.trim()}>Write Markdown</button>
+        {#if writable.length}<small class="kinds">Kinds: {writable.join(', ')}.</small>{/if}
+      </form>
     </div>
   {/if}
-{:else}
-  <LoadGate {status} what="documents" onretry={retry} retrying={store.loads.channels.loaded ? listing.pending : store.refetching}>
-    {#if docs.length === 0}
-      <div class="empty">
-        <div>No documents on {channel || 'this channel'} yet.</div>
-        <div class="empty-actions">
-          <button class="btn p" type="button" onclick={() => { creating = true; importing = false }}>Write Markdown</button>
-          <button class="lnk" type="button" onclick={() => { importing = true; creating = false }}>Import HTML</button>
+
+  {#if importing}
+    <HtmlImport {channel} kinds={writable} onimported={imported} oncancel={() => (importing = false)} />
+  {/if}
+
+  {#if hits !== null}
+    <section class="lane hits">
+      <SectionHeader variant="pill" detail={hits.length} hint={`for "${query.trim()}", best first`}>
+        matches
+        {#snippet aside()}<button class="lnk" type="button" onclick={() => (query = '')}>clear</button>{/snippet}
+      </SectionHeader>
+      {#if textOnly}
+        <Banner tone="dim" icon={ICON.warning}><strong>Text only</strong> no semantic search for this query: the embedding endpoint did not answer</Banner>
+      {/if}
+      {#if hits.length === 0}
+        <Empty>Nothing matches this search.{#snippet action()}<button class="lnk" type="button" onclick={() => (query = '')}>Clear search</button>{/snippet}</Empty>
+      {:else}
+        {#each hits as h (h.id)}
+          <a class="qrow gutter tone-none" href="/docs/{channel}/{h.slug}">
+            <span class="age"></span>
+            <span class="gi" aria-hidden="true">{docIcon(h)}</span>
+            <div>
+              <div class="ti">{h.title}</div>
+              <div class="qrow-meta">
+                <span class="chip solid">{kindLabel(kindOf(h.slug ?? '', kinds), kinds)}</span>
+                {#if h.format === 'html'}<span class="chip solid">HTML</span>{/if}
+                <span class="snip">{h.text}</span>
+              </div>
+            </div>
+          </a>
+        {/each}
+      {/if}
+    </section>
+  {:else}
+    <LoadGate {status} what="documents" onretry={retry} retrying={store.loads.channels.loaded ? listing.pending : store.refetching}>
+      {#if live.length === 0 && !showArchived}
+        <div class="empty">
+          <div>No documents on {channel || 'this channel'} yet.</div>
+          <div class="empty-acts">
+            <button class="btn" type="button" onclick={() => { creating = true; importing = false }}>Write Markdown</button>
+            <button class="lnk" type="button" onclick={() => { importing = true; creating = false }}>Import HTML</button>
+          </div>
+          <small><code>tracon doc import &lt;dir&gt;</code> brings a directory of Markdown in.</small>
         </div>
-        <small><code>tracon doc import &lt;dir&gt;</code> brings a directory of Markdown in.</small>
+      {/if}
+      <div class="lanes">
+        {#each liveGroups as [kind, list] (kind)}
+          <section class="lane">
+            <SectionHeader variant="pill" detail={list.length} hint={hint(kind)}>{label(kind)}</SectionHeader>
+            {#each list as d (d.id)}{@render row(d, 'none')}{/each}
+          </section>
+        {/each}
+        <section class="lane">
+            <SectionHeader variant="pill" detail={showArchived ? archivedDocs.length : undefined}>
+              archived
+              {#snippet aside()}<button class="lnk" type="button" aria-expanded={showArchived} onclick={() => (showArchived = !showArchived)}>{showArchived ? 'hide' : 'show'}</button>{/snippet}
+            </SectionHeader>
+            {#if showArchived}
+              {#each archivedDocs as d (d.id)}{@render row(d, 'dim')}{:else}<Empty>Nothing archived on {channel || 'this channel'}.</Empty>{/each}
+            {/if}
+        </section>
       </div>
-    {:else}
-      {#each grouped as [kind, list] (kind)}
-        <div class="h5">{kind === 'archived' ? kind : kindLabel(kind, kinds)} <b>{list.length}</b></div>
-        <div class="rows">
-          {#each list as d (d.id)}
-            <a class="row" href="/docs/{d.channel}/{d.slug}">
-              <span class="bar"></span>
-              <span class="t">
-                {#if d.format === 'html'}<em>HTML</em>{/if}
-                {d.title}
-                <small>{d.slug.startsWith('plan-') ? 'plan' : d.slug} · {formatAge(d.updated_ms, clock.now)}</small>
-              </span>
-              <span class="act">Open</span>
-            </a>
-          {/each}
-        </div>
-      {/each}
-    {/if}
-  </LoadGate>
-{/if}
+    </LoadGate>
+  {/if}
+</div>
+
+{#snippet row(d: Document, tone: 'none' | 'dim')}
+  <a class="qrow gutter tone-{tone}" href="/docs/{d.channel}/{d.slug}">
+    <span class="age">{formatAge(d.updated_ms, clock.now)}</span>
+    <span class="gi" aria-hidden="true">{docIcon(d)}</span>
+    <div>
+      <div class="ti">{d.title}</div>
+      <div class="qrow-meta">
+        <span>{d.slug.startsWith('plan-') ? 'plan' : d.slug}</span>
+        {#if d.format === 'html'}<span class="chip solid">HTML</span>{/if}
+        {#if d.pinned}<span class="chip solid">pinned</span>{/if}
+      </div>
+    </div>
+  </a>
+{/snippet}
 
 <style>
-  .h4 .r {
-    margin-left: auto;
-    letter-spacing: 0;
-    text-transform: none;
-  }
-  .h5 {
-    font: 11.5px var(--mono);
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    color: var(--dim);
-    margin: 14px 0 6px;
-  }
-  .h5 b {
-    color: var(--ink2);
-    font-weight: 400;
-    margin-left: 6px;
-  }
-  .bar {
-    display: flex;
-    align-items: end;
-    gap: 8px;
-    margin-bottom: 10px;
-  }
-  .bar .channel,
-  .bar .search {
+  .page {
     display: grid;
-    gap: 3px;
-  }
-  .bar .search {
-    flex: 1;
+    gap: 14px;
     min-width: 0;
   }
-  .bar .channel span,
-  .bar .search span {
-    font: 11px var(--mono);
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--ink2);
-  }
-  .bar input,
-  .bar select,
-  .new input {
-    font: 13px var(--sans);
-    background: var(--s1);
-    color: var(--ink);
-    border: 0;
-    border-radius: 4px;
-    padding: 8px 10px;
-  }
-  .bar .search input {
-    width: 100%;
-  }
-  .bar .opt-check {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font: 12px var(--mono);
-    color: var(--ink2);
-    white-space: nowrap;
-  }
-  .bar .opt-check input {
-    flex: none;
-  }
-  .new {
+  .lanes {
     display: grid;
-    grid-template-columns: minmax(260px, 1fr) auto;
-    gap: 8px;
-    align-items: end;
-    max-width: 640px;
-    margin-bottom: 10px;
+    gap: 14px;
   }
-  .new-slug {
+  .lane {
     display: grid;
-    gap: 3px;
-    min-width: 0;
-  }
-  .new-slug span {
-    font: 11px var(--mono);
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--ink2);
-  }
-  .new input {
-    font-family: var(--mono);
-    width: 100%;
-    min-width: 0;
-  }
-  .new small {
-    grid-column: 1 / -1;
-    color: var(--dim);
-    font: 11.5px var(--mono);
-  }
-  .rows {
-    display: flex;
-    flex-direction: column;
     gap: 4px;
   }
-  .row {
-    display: grid;
-    grid-template-columns: 3px minmax(0, 1fr) auto;
-    gap: 0 14px;
-    align-items: center;
-    background: var(--s1);
-    border-radius: 4px;
-    padding: 10px 14px 10px 0;
-    color: inherit;
-    text-decoration: none;
-    overflow: hidden;
-  }
-  .row .bar {
-    display: block;
-    margin: 0;
-    align-self: stretch;
-    border-radius: 2px 0 0 2px;
-    background: var(--s3);
-  }
-  .t {
+  .search {
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
-  .t em {
-    font: 11.5px var(--mono);
-    font-style: normal;
-    color: var(--acc);
-    margin-right: 8px;
+  .slugform {
+    display: grid;
+    grid-template-columns: minmax(0, 420px) auto;
+    justify-content: start;
+    gap: 8px;
+    align-items: end;
   }
-  .t small {
-    display: block;
+  .slugform .kinds {
+    grid-column: 1 / -1;
     font: 11.5px var(--mono);
+    color: var(--dim);
+  }
+  .hits .snip {
     color: var(--dim);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-  }
-  .act {
-    font: 12.5px var(--mono);
-    color: var(--acc);
+    min-width: 0;
+    flex: 1 1 0;
   }
   .empty code {
     font: 12px var(--mono);
   }
-  .empty-actions {
+  .empty-acts {
     display: flex;
     justify-content: center;
-    gap: 10px;
+    gap: 14px;
+    align-items: center;
     margin: 12px 0 6px;
+    flex-wrap: wrap;
   }
   .empty small {
     color: var(--ink2);
   }
   @media (max-width: 700px) {
-    .h4 {
-      align-items: center;
-      flex-wrap: wrap;
-    }
-    .h4 .r {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 4px 12px;
-      margin-left: 0;
-    }
-    .bar {
-      flex-wrap: wrap;
-    }
-    .bar .search {
+    .search {
       flex-basis: 100%;
       order: -1;
     }
-    .new {
+    .slugform {
       grid-template-columns: minmax(0, 1fr);
-    }
-    .new .btn {
-      width: 100%;
-    }
-    .new input {
-      font-size: 16px;
-    }
-    .empty-actions {
-      flex-wrap: wrap;
+      justify-content: stretch;
     }
   }
 </style>
