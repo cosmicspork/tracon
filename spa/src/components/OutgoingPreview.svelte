@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Help } from '@tracon/ui/svelte'
   // What an approval publishes to the forge as text — the change's title
   // and description, and the comment — shown as the forge renders it, or as
   // the exact source it is sent as. The node composes it with the function
@@ -13,7 +14,6 @@
   import type { Snippet } from 'svelte'
 
   import { api } from '../lib/api'
-  import Help from './Help.svelte'
   import { codeSpans, renderForge } from '../lib/markdown'
   import { localOutgoing, sameOutgoing, type LocalInputs, type Outgoing, type OutgoingAsked } from '../lib/outgoing'
 
@@ -126,7 +126,7 @@
       <div class="note" role="status">Approving is refused as written: {shown.refusal}</div>
     {:else if shown.description}
       {#if view === 'preview'}
-        <div class="card">
+        <div class="ocard">
           <div class="title">{@html codeSpans(shown.description.title)}</div>
           {#if shown.description.body.trim()}
             <!-- Sanitized as the agent's other words are: nothing fetched, links open beside. -->
@@ -147,7 +147,7 @@
     {#if shown.comment}
       <div class="label">comment</div>
       {#if view === 'preview'}
-        <div class="card"><div class="md">{@html renderForge(shown.comment)}</div></div>
+        <div class="ocard"><div class="md">{@html renderForge(shown.comment)}</div></div>
       {:else}
         <pre>{shown.comment}</pre>
       {/if}
@@ -200,7 +200,7 @@
     color: inherit;
     border-color: currentColor;
   }
-  .card {
+  .ocard {
     border: 1px solid var(--rule);
     border-radius: 4px;
     padding: 9px 11px;

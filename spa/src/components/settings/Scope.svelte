@@ -1,5 +1,7 @@
 <script lang="ts" module>
-  export const SCOPE_KEY = Symbol('settings-scope')
+  import { CARD_SCOPE } from '@tracon/ui/svelte'
+  /** The context `Card` reads its scope from (@tracon/ui's CARD_SCOPE). */
+  export const SCOPE_KEY = CARD_SCOPE
 </script>
 
 <script lang="ts">

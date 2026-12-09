@@ -147,3 +147,22 @@ export function connectChrome(
   ready()
   return () => win.removeEventListener('message', onMessage)
 }
+
+/**
+ * Whether `win` is a page inside Tracon's frame: it has a parent window, or
+ * Tracon's `tracon_theme` parameter is on its URL. A framed page leaves
+ * navigation to the interface (no sidebar of its own beside Tracon's rail),
+ * and cannot be installed or open a new tab.
+ */
+export function isFramed(win: Window | undefined = typeof window === 'undefined' ? undefined : window): boolean {
+  if (!win) return false
+  if (win.parent !== win) return true
+  try {
+    return new URLSearchParams(win.location.search).has(THEME_PARAM)
+  } catch {
+    return false
+  }
+}
+
+/** Whether this page is inside Tracon's frame (`isFramed()`, read once at load). */
+export const framed: boolean = isFramed()

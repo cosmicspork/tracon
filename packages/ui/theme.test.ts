@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { applyTheme, connectTheme, THEME_MESSAGE } from './theme'
+import { applyTheme, connectTheme, framed, isFramed, THEME_MESSAGE } from './theme'
 
 // A root element that records only what applyTheme touches.
 const fakeRoot = (initial?: string) => {
@@ -100,4 +100,13 @@ test('the function connectTheme returns stops listening', () => {
   expect(win.listeners.size).toBe(0)
   win.post({ type: THEME_MESSAGE, theme: 'light' })
   expect(root.attrs.has('data-theme')).toBe(false)
+})
+
+test('isFramed: a page with a parent, or opened with tracon_theme, is framed', () => {
+  expect(isFramed(fakeWindow('', true))).toBe(true)
+  expect(isFramed(fakeWindow('', false))).toBe(false)
+  expect(isFramed(fakeWindow('?tracon_theme=dark', false))).toBe(true)
+  expect(isFramed(undefined)).toBe(false)
+  // Under bun there is no window: not framed.
+  expect(framed).toBe(false)
 })

@@ -44,7 +44,7 @@
   }
 </script>
 
-<div class="field" class:wide={field.control === 'lines'} class:dirty data-key={field.key}>
+<div class="entry" class:wide={field.control === 'lines'} class:dirty data-key={field.key}>
   <div class="head">
     {#if field.control === 'bool'}
       <span class="name" id="{id}-label">{field.label}</span>
@@ -161,7 +161,7 @@
 </div>
 
 <style>
-  .field {
+  .entry {
     display: grid;
     gap: 4px;
     align-content: start;
@@ -171,10 +171,10 @@
     background: var(--s2);
     box-shadow: inset 3px 0 0 transparent;
   }
-  .field.dirty {
+  .entry.dirty {
     box-shadow: inset 3px 0 0 var(--acc);
   }
-  .field.wide {
+  .entry.wide {
     grid-column: 1 / -1;
   }
   .head {

@@ -1,7 +1,7 @@
 <script lang="ts">
+  import { Card } from '@tracon/ui/svelte'
   import { onMount } from 'svelte'
   import { admin, type AdminAccess as Access } from '../../lib/admin'
-  import Card from './Card.svelte'
 
   let { onunlock }: { onunlock?: () => void } = $props()
 
@@ -41,7 +41,7 @@
   })
 </script>
 
-<Card title="Administrator access" tone="acc">
+<Card title="Administrator access" tone="run">
   {#snippet actions()}
     {#if access?.authenticated}
       <span class="chip">unlocked for this browser</span>

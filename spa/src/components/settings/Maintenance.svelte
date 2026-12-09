@@ -1,6 +1,6 @@
 <script lang="ts">
+  import { Card } from '@tracon/ui/svelte'
   import { onMount, type Snippet } from 'svelte'
-  import Card from './Card.svelte'
   import NodeRestart from './NodeRestart.svelte'
   import StorageSweep from './StorageSweep.svelte'
   import { desktopUpdatesAvailable } from '../../lib/desktop-update'
@@ -28,7 +28,6 @@
       error = cause instanceof Error ? cause.message : String(cause)
     }
   }
-
 
   async function act(action: string, work: () => Promise<string | void>) {
     if (busy) return
@@ -90,7 +89,6 @@
       return result.effect
     })
   }
-
 
   const local = $derived(data?.local ?? false)
   const setupFailed = $derived(store.node?.setup ?? null)

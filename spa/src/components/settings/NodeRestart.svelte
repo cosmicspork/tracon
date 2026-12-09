@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Card } from '@tracon/ui/svelte'
   // Settings › Nodes › Restart: restart this node whenever it can be
   // restarted, not only to apply a node.toml change. It says how the node
   // restarts and what a restart applies, and has the same single Restart
@@ -7,7 +8,6 @@
   // inline. A peer is restarted the same way from here, with the operator's
   // word for it; its status is read from it.
   import { untrack } from 'svelte'
-  import Card from './Card.svelte'
   import { settingsNode } from '../../lib/settingsNode.svelte'
   import RestartAction from '../RestartAction.svelte'
   import { api } from '../../lib/api'

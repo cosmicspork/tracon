@@ -75,13 +75,13 @@
 <div class="form">
   <p class="note">Sealed on arrival; never shown again or passed to the harness.</p>
   <div class="form-grid">
-    <label class="field">
+    <label class="entry">
       <span>Name</span>
       <input bind:value={name} placeholder="openrouter" spellcheck="false" disabled={busy} />
       <small>Lowercase · shown as {cleanName || '<name>'}/&lt;model&gt;</small>
       {#each refusedAt('name') as message (message)}<small class="bad" role="alert">{message}</small>{/each}
     </label>
-    <label class="field">
+    <label class="entry">
       <span>Shape</span>
       <select bind:value={shape} disabled={busy}>
         {#each PROVIDER_SHAPES as s (s.value)}
@@ -92,13 +92,13 @@
       {#each refusedAt('shape') as message (message)}<small class="bad" role="alert">{message}</small>{/each}
     </label>
   </div>
-  <label class="field">
+  <label class="entry">
     <span>Upstream</span>
     <input bind:value={upstream} placeholder="https://openrouter.ai/api/v1" spellcheck="false" disabled={busy} />
     <small>Added to the egress allowlist.</small>
     {#each refusedAt('upstream') as message (message)}<small class="bad" role="alert">{message}</small>{/each}
   </label>
-  <label class="field">
+  <label class="entry">
     <span>API key</span>
     <input type="password" bind:value={apiKey} disabled={busy} autocomplete="off" />
   </label>
@@ -130,17 +130,17 @@
     grid-template-columns: 1fr 1fr;
     gap: 12px;
   }
-  .field {
+  .entry {
     display: grid;
     gap: 5px;
     min-width: 0;
   }
-  .field > span {
+  .entry > span {
     font: 500 12px var(--sans);
     color: var(--ink2);
   }
-  .field input,
-  .field select {
+  .entry input,
+  .entry select {
     background: var(--s3);
     border: 1px solid var(--rule);
     border-radius: 4px;
@@ -150,7 +150,7 @@
     height: 34px;
     box-sizing: border-box;
   }
-  .field small {
+  .entry small {
     color: var(--dim);
     font-size: 11.5px;
   }

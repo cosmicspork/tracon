@@ -25,7 +25,7 @@
 </script>
 
 {#if !dismissed}
-  <section class="card" aria-labelledby="first-task-title">
+  <section class="guide" aria-labelledby="first-task-title">
     <div class="top">
       <span class="eyebrow">First task</span>
       <span class="acts">
@@ -62,7 +62,7 @@
 {/if}
 
 <style>
-  .card {
+  .guide {
     background: var(--s1);
     border-radius: 10px;
     box-shadow: inset 0 0 0 1px var(--rule);

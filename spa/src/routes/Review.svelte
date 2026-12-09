@@ -15,8 +15,7 @@
   import { ViewedFiles } from '../lib/viewedFiles.svelte'
   import CommitMessage from '../components/CommitMessage.svelte'
   import OutgoingPreview from '../components/OutgoingPreview.svelte'
-  import Help from '../components/Help.svelte'
-  import { WordDiff } from '@tracon/ui/svelte'
+  import { Help, WordDiff } from '@tracon/ui/svelte'
   import { agentForge, fieldList, forgeEdits } from '../lib/forgeEdits'
   import ShownWork from '../components/ShownWork.svelte'
   import CheckDetail from '../components/CheckDetail.svelte'
@@ -1290,7 +1289,7 @@
     <DirectPush {target} provider={review.provider} from={intent.lease} protection={protection ?? intent.protection} />
   {/if}
 
-  <dl class="kv">
+  <dl class="facts">
     <dt>{review.state === 'approved' ? 'Published' : 'Publishes'}</dt>
     <dd class="m">
       {#if landed}
@@ -1956,24 +1955,24 @@
     color: var(--dim);
     margin-top: 2px;
   }
-  .kv {
+  .facts {
     display: grid;
     grid-template-columns: max-content 1fr;
     gap: 5px 16px;
     font-size: 13.5px;
     margin: 0;
   }
-  .kv dt {
+  .facts dt {
     font: 11px var(--mono);
     letter-spacing: 0.08em;
     text-transform: uppercase;
     color: var(--dim);
     padding-top: 3px;
   }
-  .kv dd {
+  .facts dd {
     margin: 0;
   }
-  .kv dd.m {
+  .facts dd.m {
     font: 12.5px var(--mono);
     color: var(--ink2);
   }
@@ -2370,14 +2369,14 @@
     font-size: 13px;
     color: var(--ink2);
   }
-  .kv .drafting {
+  .facts .drafting {
     display: inline-flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 6px;
     margin-left: 6px;
   }
-  .kv .chip.warn {
+  .facts .chip.warn {
     background: var(--wash-wait);
     color: var(--wait);
     margin-left: 6px;

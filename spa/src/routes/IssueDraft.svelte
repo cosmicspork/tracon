@@ -96,7 +96,7 @@
     <button class="lnk" onclick={load}>Retry</button>
   </div>
 {:else}
-  <div class="page">
+  <div class="page decision-page">
     <div class="head" class:done={!open}>
       <span class="bar"></span>
       <span class="mono">{formatAge(issue.created_ms, clock.now)}</span>
@@ -177,36 +177,7 @@
 
 <style>
   .page { display: grid; gap: 14px; min-width: 0; }
-  .head {
-    display: grid;
-    grid-template-columns: 3px 72px minmax(0, 1fr);
-    gap: 0 14px;
-    align-items: center;
-    background: linear-gradient(90deg, var(--wash-wait), var(--s1) 42%);
-    border-radius: 4px;
-    padding: 10px 14px 10px 0;
-    overflow: hidden;
-  }
-  .head .bar { align-self: stretch; background: var(--wait); border-radius: 2px 0 0 2px; }
-  .head.done { background: linear-gradient(90deg, var(--wash-dim), var(--s1) 42%); }
-  .head.done .bar { background: var(--dim); }
   .mono { font: 12px var(--mono); color: var(--dim); }
-  .t { font-weight: 500; min-width: 0; overflow-wrap: anywhere; }
-  .t em { font-style: normal; font-weight: 400; color: var(--wait); }
-  .head.done .t em { color: var(--dim); }
-  .t small { display: block; font: 12px var(--mono); color: var(--dim); margin-top: 2px; }
-  .kv { display: grid; grid-template-columns: max-content 1fr; gap: 5px 16px; font-size: 13.5px; margin: 0; }
-  .kv dt { font: 11px var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--dim); padding-top: 3px; }
-  .kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
-  .kv dd.m { font: 12.5px var(--mono); color: var(--ink2); }
-  .doc { background: var(--s1); border-radius: 4px; padding: 10px 14px 4px; min-width: 0; }
-  .dochead {
-    display: flex; justify-content: space-between; align-items: baseline; gap: 10px;
-    font: 11px var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--dim); margin-bottom: 6px;
-  }
-  .dochead .lnk { text-transform: none; letter-spacing: 0; font-size: 12px; }
-  summary.dochead { cursor: pointer; display: list-item; padding-bottom: 6px; }
-  .src { margin: 0 0 10px; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.5 var(--mono); color: var(--ink); }
   .md { max-width: 72ch; line-height: 1.55; color: var(--ink); overflow-wrap: anywhere; padding-bottom: 8px; }
   .md :global(h1), .md :global(h2), .md :global(h3), .md :global(h4) { margin: .8em 0 .3em; font: 600 1em var(--sans); }
   .md :global(:first-child) { margin-top: 0; }
@@ -214,18 +185,12 @@
   .md :global(pre) { background: var(--s2); border-radius: 4px; padding: 8px 10px; overflow-x: auto; }
   .md :global(pre code) { background: none; padding: 0; }
   .md :global(a) { color: var(--acc); }
-  .decide { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; border-top: 1px solid var(--rule); padding-top: 14px; }
-  .decide input { flex: 1; min-width: 200px; width: auto; font-size: 13px; }
   .decide .note { flex-basis: 100%; }
   .note { margin: 0; color: var(--ink2); font-size: 13px; }
   .bad { margin: 0; color: var(--crit); font-size: 13px; }
   .why { margin: 0; color: var(--dim); font: 11.5px var(--mono); }
   @media (max-width: 700px) {
-    .head { grid-template-columns: 3px auto minmax(0, 1fr); gap: 0 10px; padding-right: 10px; }
     .kv { grid-template-columns: minmax(0, 1fr); gap: 2px 0; }
     .kv dd { margin-bottom: 6px; }
-    .decide { position: sticky; bottom: var(--tabbar, 0px); z-index: 5; background: var(--bg); padding: 10px 0; gap: 8px; }
-    .decide input { order: -1; flex-basis: 100%; min-width: 0; }
-    .decide .btn { flex: 1 1 auto; padding-inline: 10px; }
   }
 </style>

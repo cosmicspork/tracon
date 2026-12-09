@@ -1,9 +1,9 @@
 <script lang="ts">
+  import { Card } from '@tracon/ui/svelte'
   // Each `[[mcp_server]]` as the node sees it: whether it could be listed,
   // and how a call to each of its tools is answered now. The entries
   // themselves are edited in Configuration, where every node.toml table is.
   import { onMount } from 'svelte'
-  import Card from './Card.svelte'
   import { api } from '../../lib/api'
   import type { McpServerStatus } from '../../lib/types'
 

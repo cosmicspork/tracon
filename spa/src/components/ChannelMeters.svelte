@@ -1,9 +1,9 @@
 <script lang="ts">
+  import { Card } from '@tracon/ui/svelte'
   import { api } from '../lib/api'
   import { codexLimitLabel, formatCodexLimits, formatTokens } from '../lib/format'
   import { store } from '../lib/store.svelte'
   import type { CodexLimits } from '../lib/types'
-  import Card from './settings/Card.svelte'
 
   // What a subscription plan said about its windows today, read once when
   // the card opens: the plan reports on each answer, not on a clock.

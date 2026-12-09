@@ -790,7 +790,7 @@
     {#if jumps.length || spent > 0}
       <nav class="rail" aria-label="Outline">
         {#if spent > 0}
-          <div class="card">
+          <div class="callcard">
             <div class="head">Where {formatSpan(spent)} went</div>
             <div
               class="bar-time"
@@ -813,7 +813,7 @@
           </div>
         {/if}
         {#if jumps.length}
-          <div class="card list">
+          <div class="callcard list">
             <div class="head">Outline</div>
             {#each jumps as j, k (k)}
               <a href="#{j.target}" onclick={(ev) => jump(j.target, ev)}>
@@ -1220,12 +1220,12 @@
     position: sticky;
     top: 0;
   }
-  .card {
+  .callcard {
     background: var(--s1);
     border-radius: 6px;
     padding: 14px;
   }
-  .card.list {
+  .callcard.list {
     padding: 10px 8px;
     max-height: 60vh;
     overflow-y: auto;
@@ -1235,7 +1235,7 @@
     color: var(--ink2);
     margin-bottom: 10px;
   }
-  .card.list .head {
+  .callcard.list .head {
     margin: 4px 6px 8px;
   }
   .bar-time {
@@ -1295,7 +1295,7 @@
       flex: none;
       position: static;
     }
-    .card.list {
+    .callcard.list {
       max-height: 14em;
     }
   }

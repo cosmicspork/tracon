@@ -31,15 +31,15 @@
   const words = ['No', 'One', 'Two', 'Three', 'Four', 'Five']
 </script>
 
-<section class="card" aria-labelledby="setup-title">
+<section class="setupcard" aria-labelledby="setup-title">
   <span class="eyebrow">Run here</span>
   <h2 id="setup-title">Set up {name} to run work</h2>
   <p class="lede">
     {words[left] ?? left} step{left === 1 ? '' : 's'} left. The composer appears once a model is offered to a channel this node belongs to.
   </p>
-  <ol class="steps">
+  <ol class="setup-steps">
     {#each steps as s, i (s.title)}
-      <li class="step" class:done={s.done} class:now={i === current} class:todo={!s.done && i !== current}>
+      <li class="setup-step" class:done={s.done} class:now={i === current} class:todo={!s.done && i !== current}>
         <span class="si" aria-hidden="true">{#if s.done}{ICON.passed}{:else}<span class="sn">{i + 1}</span>{/if}</span>
         <span class="tx">
           <a class="st" href={s.href}>{s.title}</a>
@@ -59,7 +59,7 @@
 </section>
 
 <style>
-  .card {
+  .setupcard {
     background: var(--s1);
     border-radius: 10px;
     box-shadow: inset 0 0 0 1px var(--rule);
@@ -81,7 +81,7 @@
     font-size: 13.5px;
     margin: 0 0 10px;
   }
-  .steps {
+  .setup-steps {
     list-style: none;
     padding: 0;
     display: flex;
@@ -89,7 +89,7 @@
     gap: 2px;
     margin: 6px 0 4px;
   }
-  .step {
+  .setup-step {
     display: grid;
     grid-template-columns: 30px minmax(0, 1fr) auto;
     column-gap: 10px;
@@ -130,29 +130,29 @@
     color: var(--ink2);
     margin-top: 2px;
   }
-  .step.done .st {
+  .setup-step.done .st {
     color: var(--ink2);
   }
-  .step.done .si {
+  .setup-step.done .si {
     color: var(--ok);
   }
-  .step.now {
+  .setup-step.now {
     background: linear-gradient(90deg, var(--wash-run), transparent 60%);
     box-shadow: inset 3px 0 0 var(--acc);
     border-radius: 0 6px 6px 0;
   }
-  .step.now .sn {
+  .setup-step.now .sn {
     box-shadow: none;
     background: var(--acc);
     color: var(--acc-ink);
   }
-  .step.now .st {
+  .setup-step.now .st {
     font-weight: 700;
   }
-  .step.todo {
+  .setup-step.todo {
     opacity: 0.7;
   }
-  .step.todo .st {
+  .setup-step.todo .st {
     color: var(--ink2);
   }
   .btn {
@@ -178,10 +178,10 @@
     color: var(--dim);
   }
   @media (max-width: 700px) {
-    .step {
+    .setup-step {
       grid-template-columns: 26px minmax(0, 1fr);
     }
-    .step .btn {
+    .setup-step .btn {
       grid-column: 2;
       justify-self: start;
       margin-top: 8px;

@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { createRawSnippet } from 'svelte'
 import { render } from 'svelte/server'
 import { segmentedKey } from '../segmented'
-import { Banner, Bloom, Empty, LoadGate, Row, SectionHeader, Segmented, SideButton, Toggle, WordDiff } from './index.js'
+import { Banner, Bloom, Card, CARD_SCOPE, Empty, Help, LoadGate, Row, SectionHeader, SectionNav, Segmented, SideButton, Toggle, WordDiff } from './index.js'
 
 const html = (component: unknown, props: Record<string, unknown> = {}) =>
   render(component as never, { props } as never)
@@ -200,5 +200,72 @@ describe('Bloom', () => {
   test('a left-hand mark is marked for the mirrored layout', () => {
     expect(html(Bloom, { items, side: 'left' })).toMatch(/class="tr-bloom[^"]* left/)
     expect(html(Bloom, { items })).not.toMatch(/class="tr-bloom[^"]* left/)
+  })
+})
+
+describe('Segmented counts', () => {
+  test("an option's count follows its label, amber only when it waits on the operator", () => {
+    const out = html(Segmented, {
+      options: [
+        { value: 'a', label: 'Open', count: 3 },
+        { value: 'b', label: 'Waiting', count: 2, wait: true },
+        { value: 'c', label: 'All' },
+      ],
+      value: 'a',
+      label: 'Sections',
+      onchange: () => {},
+    })
+    expect(out).toContain('Open<span class="n">3</span>')
+    expect(out).toContain('Waiting<span class="n wait">2</span>')
+    expect(out).toMatch(/>All<\/button>/)
+  })
+})
+
+describe('SectionNav', () => {
+  test('a compact segmented choice in a .secnav, with anything after it on the same line', () => {
+    const out = html(SectionNav, {
+      sections: [
+        { value: 'docs', label: 'Documents', count: 4 },
+        { value: 'review', label: 'Review', count: 1, wait: true },
+      ],
+      value: 'docs',
+      label: 'Sections',
+      onchange: () => {},
+      children: text('filter'),
+    })
+    expect(out).toMatch(/^<nav class="secnav" aria-label="Sections"><div class="segmented compact" role="radiogroup"/)
+    expect(out).toContain('<span class="n wait">1</span>')
+    expect(out.indexOf('</div>')).toBeLessThan(out.indexOf('<span>filter</span>'))
+  })
+})
+
+describe('Card', () => {
+  test('a .card with its title, scope and actions; a tone is the bar and wash', () => {
+    const out = html(Card, { title: 'Nodes', scope: 'every node', actions: text('act'), children: text('body') })
+    expect(out).toMatch(/^<section class="card tcard ">/)
+    expect(out).toContain('<h3>Nodes<small class="applies">every node</small></h3>')
+    expect(out).toContain('<div class="actions"><span>act</span></div>')
+    expect(out).toContain('<span>body</span>')
+    expect(html(Card, { title: 'Access', tone: 'run' })).toMatch(/^<section class="card tcard tone-run">/)
+  })
+
+  test("reads its scope from the page's CARD_SCOPE context unless it has its own", () => {
+    const context = new Map([[CARD_SCOPE, () => 'this device']])
+    const read = (props: Record<string, unknown>) =>
+      render(Card as never, { props, context } as never).body.replace(/<!--[^>]*-->/g, '').replace(/ svelte-[a-z0-9]+/g, '')
+    expect(read({ title: 'A' })).toContain('<small class="applies">this device</small>')
+    expect(read({ title: 'A', scope: 'every node' })).toContain('<small class="applies">every node</small>')
+  })
+
+  test('a note is the help beside the title', () => {
+    expect(html(Card, { title: 'Nodes', note: 'What a node is.' })).toContain('aria-label="About Nodes"')
+  })
+})
+
+describe('Help', () => {
+  test('a closed "?" button labelled for what it explains', () => {
+    const out = html(Help, { label: 'About grants', children: text('Grants are…') })
+    expect(out).toMatch(/<button[^>]*type="button"[^>]*aria-label="About grants"[^>]*aria-expanded="false"/)
+    expect(out).not.toContain('Grants are…')
   })
 })

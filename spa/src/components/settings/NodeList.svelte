@@ -1,11 +1,11 @@
 <script lang="ts">
+  import { Card } from '@tracon/ui/svelte'
   // Every node this one knows, with what decides whether it can take work:
   // readiness, harness versions, what runs there and what waits on an
   // operator. It was a screen of its own; on one node it was a single row.
   import { onMount } from 'svelte'
   import { generatedName } from '../../lib/names'
   import Name from '../Name.svelte'
-  import Card from './Card.svelte'
   import { api } from '../../lib/api'
   import { attention } from '../../lib/attention'
   import { formatBytes } from '../../lib/data'

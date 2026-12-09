@@ -218,7 +218,7 @@
 </label>
 {#if typed}
   <button type="button" class="opt" class:sel={value === typed} onclick={() => selectRepository(typed, null)}>
-    <span class="ck">{value === typed ? ICON.check_mark : ''}</span>
+    <span class="tick">{value === typed ? ICON.check_mark : ''}</span>
     <span><span class="nm">{typed}</span><span class="sub">{peer === null ? 'as typed · clones on start' : `as typed · ${peer} clones it on start`}</span></span>
     <span class="mt">↵</span>
   </button>
@@ -229,7 +229,7 @@
   {#each shownRecents as { recent: r, clone } (r.repo_path)}
     {@const id = repoIdentity(clone)}
     <button type="button" class="opt" class:sel={value === id && !workspaceId} onclick={() => selectRepository(id, null)}>
-      <span class="ck">{value === id && !workspaceId ? ICON.check_mark : ''}</span>
+      <span class="tick">{value === id && !workspaceId ? ICON.check_mark : ''}</span>
       <span><span class="nm">{repoLabel(r.repo_path, clone.full_name)}</span><span class="sub">cloned here · {r.sessions} session{r.sessions === 1 ? '' : 's'}</span></span>
       <span class="mt">{formatAge(r.last_used_ms, clock.now)}</span>
     </button>
@@ -237,7 +237,7 @@
   {#each shownManaged as m (m.repo_path)}
     {@const id = repoIdentity(m)}
     <button type="button" class="opt" class:sel={value === id && !workspaceId} onclick={() => selectRepository(id, null)}>
-      <span class="ck">{value === id && !workspaceId ? ICON.check_mark : ''}</span>
+      <span class="tick">{value === id && !workspaceId ? ICON.check_mark : ''}</span>
       <span><span class="nm">{m.full_name}</span><span class="sub">{m.host} · cloned here</span></span>
       <span class="mt"></span>
     </button>
@@ -263,7 +263,7 @@
     {#each f.repos as r (f.forge + r.full_name)}
       {@const id = repoIdentity(r)}
       <button type="button" class="opt" class:sel={value === id && !workspaceId} disabled={loadingMore !== null} onclick={() => choose(r)}>
-        <span class="ck">{value === id && !workspaceId ? ICON.check_mark : ''}</span>
+        <span class="tick">{value === id && !workspaceId ? ICON.check_mark : ''}</span>
         <span
           ><span class="nm">{r.full_name}</span><span class="sub"
             >{r.host}{r.private ? ' · private' : ''} · {managedFor(id, allManaged) ? 'cloned here' : peer === null ? 'clones on start' : `${peer} clones it on start`}</span
@@ -372,7 +372,7 @@
     cursor: default;
     opacity: 0.72;
   }
-  .ck {
+  .tick {
     color: var(--acc);
     font: 12px var(--mono);
   }

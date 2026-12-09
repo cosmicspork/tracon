@@ -18,7 +18,6 @@
   import ChannelNotifications from '../components/ChannelNotifications.svelte'
   import CredentialSettings from '../components/CredentialSettings.svelte'
   import Credentials from '../components/Credentials.svelte'
-  import Help from '../components/Help.svelte'
   import Notifications from '../components/Notifications.svelte'
   import ProviderCard from '../components/ProviderCard.svelte'
   import AddProviderChooser from '../components/settings/AddProviderChooser.svelte'
@@ -48,8 +47,7 @@
   import SharedSignIns from '../components/settings/SharedSignIns.svelte'
   import PolicyManagement from '../components/settings/PolicyManagement.svelte'
   import ModelPicker from '../components/ModelPicker.svelte'
-  import Card from '../components/settings/Card.svelte'
-  import { Segmented, Toggle } from '@tracon/ui/svelte'
+  import { Card, Help, Segmented, Toggle } from '@tracon/ui/svelte'
   import ConfigForm from '../components/settings/ConfigForm.svelte'
   import { preferences as desktopPreferences, setPreferences as setDesktopPreferences, type DesktopPrefs } from '../lib/desktop-prefs'
   import { setTheme, storedTheme, themes, type Theme } from '../lib/theme'
@@ -303,7 +301,6 @@
       channelName = ''
     })
   }
-
 
   let authority = $state<{ policy: { version: number; rules: PolicyRule[]; trusted: boolean }; grants: AuthorityGrant[] } | null>(null)
   let grant = $state({
@@ -794,7 +791,7 @@
     {/if}
     {#if !paired}
       <div class="pairing">
-        <label class="field">
+        <label class="entry">
           <span>Join an existing hub</span>
           <input bind:value={invitation} placeholder="full invitation URL" spellcheck="false" />
           <small>From <code>tracon mesh invite</code>.</small>
@@ -816,7 +813,7 @@
         <details class="first-node">
           <summary>Set up the first node</summary>
           <div class="first-node-body">
-            <label class="field">
+            <label class="entry">
               <span>Hub URL</span>
               <input bind:value={hubUrl} placeholder="https://hub.example.com" spellcheck="false" />
               <small>Creates the mesh channel and trusts this hub.</small>
@@ -828,7 +825,7 @@
               <div class="mesh-result">
                 <b>Serving node prepared</b>
                 <small>Hub URL: {meshInit.hub_url}</small>
-                <label class="field"><span>Hub admission value</span><input value={meshInit.admit_with} readonly /></label>
+                <label class="entry"><span>Hub admission value</span><input value={meshInit.admit_with} readonly /></label>
                 <div class="copy-value">
                   <button class="lnk" onclick={copyAdmit}>{admitCopied ? 'Copied' : 'Copy'}</button>
                   {#if admitCopyError}<small class="bad">{admitCopyError}</small>{/if}
@@ -1159,7 +1156,7 @@
     </Card>
   {:else}
   <Card title="Operator access" note="For reaching this node from another device. Rotating it signs out every other client.">
-    <label class="field">
+    <label class="entry">
       <span>Address other devices use</span>
       <input bind:value={publicUrl} placeholder="https://node.tailnet.ts.net" spellcheck="false" />
     </label>
@@ -1410,17 +1407,17 @@
   }
   /* A .toggle is @tracon/ui's switch, laid out by base.css. */
   label:not(.toggle),
-  .field {
+  .entry {
     display: grid;
     gap: 5px;
     align-content: start;
     min-width: 0;
   }
-  .field {
+  .entry {
     max-width: 560px;
   }
   label:not(.toggle) > span,
-  .field > span {
+  .entry > span {
     font: 500 11px var(--mono);
     letter-spacing: 0.08em;
     text-transform: uppercase;

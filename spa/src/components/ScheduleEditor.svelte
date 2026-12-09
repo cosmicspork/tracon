@@ -114,79 +114,79 @@
   }
 </script>
 
-<div class="card">
+<div class="sched">
   <h2>
     {schedule ? schedule.name : 'New schedule'}
     {#if schedule}<small>kept on {schedule.node_name ?? 'this node'}</small>{/if}
   </h2>
-  <label class="field wide"><span>Name</span><input class="in" bind:value={name} placeholder="the prompt's first line" /></label>
-  <label class="field wide"
+  <label class="entry wide"><span>Name</span><input class="in" bind:value={name} placeholder="the prompt's first line" /></label>
+  <label class="entry wide"
     ><span>What each run is asked</span><textarea class="in" rows="3" bind:value={prompt}></textarea></label
   >
   <div class="grid">
-    <label class="field"
+    <label class="entry"
       ><span>Runs</span><select class="in" bind:value={when.mode}
         ><option value="repeat">on a repeat</option><option value="once">once</option></select
       ></label
     >
     {#if when.mode === 'once'}
-      <label class="field"><span>At</span><input class="in" type="datetime-local" bind:value={when.once} /></label>
+      <label class="entry"><span>At</span><input class="in" type="datetime-local" bind:value={when.once} /></label>
     {:else}
-      <label class="field"
+      <label class="entry"
         ><span>Every</span><select class="in" bind:value={when.unit}
           ><option value="day">day</option><option value="weekday">weekday</option><option value="week">week</option
           ><option value="hour">hour</option></select
         ></label
       >
       {#if when.unit === 'week'}
-        <label class="field"
+        <label class="entry"
           ><span>On</span><select class="in" bind:value={when.on}>
             {#each ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as d (d)}<option value={d}>{d}</option>{/each}
           </select></label
         >
       {/if}
-      <label class="field"
+      <label class="entry"
         ><span>{when.unit === 'hour' ? 'Minute past' : 'At'}</span><input
           class="in"
           bind:value={when.at}
           placeholder={when.unit === 'hour' ? '00' : 'HH:MM'}
         /></label
       >
-      <label class="field"><span>Time zone</span><input class="in" bind:value={when.tz} /></label>
+      <label class="entry"><span>Time zone</span><input class="in" bind:value={when.tz} /></label>
     {/if}
-    <label class="field"
+    <label class="entry"
       ><span>While a run waits on you</span><select class="in" bind:value={keepSandbox}
         ><option value={false}>give its sandbox back</option><option value={true}>keep its sandbox</option></select
       ></label
     >
-    <label class="field"
+    <label class="entry"
       ><span>If the last run is still going</span><select class="in" bind:value={when.overlap}
         ><option value="skip">skip this one</option><option value="start">start anyway</option></select
       ></label
     >
   </div>
   <div class="grid">
-    <label class="field"
+    <label class="entry"
       ><span>Node</span><select class="in" bind:value={node} disabled={!!schedule}>
         {#each nodes as n (n.id)}<option value={n.id}>{n.name}{n.is_self ? ' · this node' : ''}</option>{/each}
       </select></label
     >
-    <label class="field"
+    <label class="entry"
       ><span>Channel</span><select class="in" bind:value={channel}>
         {#each channels as c (c)}<option value={c}>{c}</option>{/each}
       </select></label
     >
-    <label class="field"><span>Repository</span><input class="in" bind:value={repo} placeholder="github.com/owner/name" /></label>
-    <label class="field"
+    <label class="entry"><span>Repository</span><input class="in" bind:value={repo} placeholder="github.com/owner/name" /></label>
+    <label class="entry"
       ><span>Mode</span><select class="in" bind:value={phase}
         ><option value="execute">execute</option><option value="plan">plan first</option></select
       ></label
     >
-    <label class="field"><span>Model</span><input class="in" bind:value={model} placeholder="the channel's" /></label>
-    <label class="field"
+    <label class="entry"><span>Model</span><input class="in" bind:value={model} placeholder="the channel's" /></label>
+    <label class="entry"
       ><span>Budget each run</span><input class="in" bind:value={budget} inputmode="numeric" placeholder="the node's" /></label
     >
-    <label class="field"
+    <label class="entry"
       ><span>Pause after failed runs in a row</span><input
         class="in"
         bind:value={pauseAfter}
@@ -213,7 +213,7 @@
 </div>
 
 <style>
-  .card {
+  .sched {
     display: flex;
     flex-direction: column;
     gap: 12px;
@@ -235,13 +235,13 @@
     grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
     gap: 12px;
   }
-  .field {
+  .entry {
     display: flex;
     flex-direction: column;
     gap: 4px;
     min-width: 0;
   }
-  .field span {
+  .entry span {
     font: 12px var(--sans);
     color: var(--ink2);
   }

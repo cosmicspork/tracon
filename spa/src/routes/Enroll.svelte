@@ -13,7 +13,7 @@
   Add a peer to the mesh. It keeps its own configuration, logins and sessions.
 </p>
 
-<div class="steps" aria-label="Enrollment steps">
+<div class="stepper" aria-label="Enrollment steps">
   <span>1 prepare scoped invitation</span>
   <span>2 verify fingerprints</span>
   <span>3 admit connected peer</span>
@@ -63,7 +63,7 @@
     color: var(--ink2);
     font-size: 13.5px;
   }
-  .steps {
+  .stepper {
     display: flex;
     flex-wrap: wrap;
     gap: 6px 14px;

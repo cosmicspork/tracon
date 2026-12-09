@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Card } from '@tracon/ui/svelte'
   // Each installed plugin: how a call to each of its tools is answered now,
   // and the processes the node runs of it, one per channel that used it,
   // with their state and the last lines each wrote. Checking for an update
@@ -7,7 +8,6 @@
   // from here (`node`), each change with the operator's word for it; its
   // processes' logs stay on it.
   import { untrack } from 'svelte'
-  import Card from './Card.svelte'
   import { settingsNode } from '../../lib/settingsNode.svelte'
   import PluginIcon from '../PluginIcon.svelte'
   import { hasPlugin, pluginIconUrl } from '../../lib/nav'

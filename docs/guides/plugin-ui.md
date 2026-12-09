@@ -56,7 +56,10 @@ that is not on Svelte keeps the CSS alone):
 | `Banner` | A line across the page: `tone` `crit` (refusal, failure), `ok`, `info` (news), `dim`, or plain; a bold `detail`; an `action` snippet. With an `icon` it is a status line, as the interface's strip of conditions: the icon in the tone's colour, the text in ink with a `<strong>` lead, the action on the right and `more` under it. |
 | `Empty` | Nothing to show, said in words, with an optional `action`; `loading` while it is not known yet. |
 | `SectionHeader` | A section's heading with a count or detail in mono, and an `aside` on the right. `variant="pill"` is Home's lane header: a mono pill, the count, a `rule` (`dashed` or `solid`) to the edge, a `hint`, then the `aside`. |
-| `Segmented` | A choice of a few, as a radiogroup; arrow keys, Home and End move it. `compact` is the small mono one. |
+| `Segmented` | A choice of a few, as a radiogroup; arrow keys, Home and End move it. `compact` is the small mono one. An option's `count` follows its label, amber (`wait`) only when what it counts waits on the operator. |
+| `SectionNav` | A page's sections as one line under its head: a compact `Segmented` that scrolls sideways rather than wrapping, each section with an optional `count` and `wait`; anything in its children (a `.pick`) sits on the same line. Use it instead of a sidebar of your own when the page is framed. |
+| `Card` | A titled group of settings or facts (`.card`): `title`, a `note` shown as help, `scope` (what it applies to; a page can set it for every card inside through the `CARD_SCOPE` context), `actions`, and `tone` for a state's bar and wash. |
+| `Help` | A circled "?" beside a label that opens an explanation on click or tap. |
 | `Toggle` | A labelled switch with a title and a hint. Several go in a `<div class="toggles">`. |
 | `LoadGate` | Loading, failed, or the answer, for a list you fetch (`status: { loaded, error }`). A refresh that fails after an answer keeps it under the error. |
 | `WordDiff` | A text before and after, diffed by word, as an approval card shows a change. |
@@ -70,6 +73,17 @@ Some pieces are classes, with no component, so any page can use them:
 | `.popover` | A menu, a picker or a help panel: the floating surface, themed by `--popover-bg` and `--popover-shadow`. |
 | `.spin` | Something still working: a glyph or a ring that turns. |
 | `kbd.outline` | A key named in passing, as a hint beside a control. |
+| `.qrow` | Home's queue row: `class="qrow gutter tone-<state>"` with `.age`, `.gi` (the icon), the content (`.ti` the title, `.qrow-meta` the facts under it) and `.side`. An `<a class="qrow">` is a row that is one link. |
+| `.slots` | A decision row's answers in three fixed-width places on the right (open, no, yes), each a `.slot`, so the yes answer lines up down a list; other answers go in `.extra` under them. |
+| `.phead`, `.toolbar`, `.crumb` | A page's head (an `.h4` title and its actions; `.grow` takes the free width), the line of filters under it, and the way back above the title. |
+| `.input`, `.select`, `.field`, `.fgrid`, `.pick`, `.ck` | A text box and a select (`.mono` for code), a labelled control (a first `span` as the label, a `small` hint), fields on a two-column grid (`.three` for three, `.wide` spans it; one column on a phone), a select that reads as a segment of a `.toolbar`, and a themed checkbox. On an `--s1` surface (`.on-s1`, or inside a `.card`) the fill steps up to `--s2`. |
+| `.card`, `.chead`, `.sub` | A titled group: `.chead` holds the title (`b`), `.scope` and `.acts`; a `<details class="card">` with a `<summary class="chead">` folds; `.sub` is a ruled part inside it. |
+| `.kv`, `.dt` | Facts as label and value pairs (`<dl class="kv">`, `.two` for two pairs a line), and a data table (`<table class="dt">`, `.num` right-aligns a figure). |
+| `.steps`, `.codebox` | A numbered list of steps (`.step` with `.si` and `.tx`; `.done`, `.now`, `.bad`), and a code to compare, large and centred. |
+| `.decision-page` | A page that asks the operator to decide, as an approval's: `.head` (`.bar`, the age, `.t`), `.kv`, `.doc` with a `.dochead` and `.src`, `.request` folded, and the `.decide` bar. |
+
+Whether the page is inside Tracon's frame is `framed` (or `isFramed()`) from
+`@tracon/ui`: a framed page leaves navigation to the interface.
 
 To draw one of the interface's icons, import `ICON` from `@tracon/ui/icons` and put
 the glyph in `var(--mono)`: `<span style="font-family: var(--mono)">{ICON.repo}</span>`.

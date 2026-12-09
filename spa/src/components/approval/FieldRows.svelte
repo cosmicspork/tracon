@@ -133,7 +133,7 @@
         {:else if row.kind === 'markdown'}
           <article class="md">{@html render(row.text)}</article>
         {:else if row.kind === 'kv'}
-          <dl class="kv">
+          <dl class="facts">
             {#each row.rows as r, j (j)}
               <dt>{r.key}</dt>
               <dd class:m={!/\s/.test(r.value)}>{r.value || '—'}</dd>
@@ -308,32 +308,32 @@
     text-align: left;
     white-space: nowrap;
   }
-  .kv {
+  .facts {
     display: grid;
     grid-template-columns: max-content minmax(0, 1fr);
     gap: 0 18px;
     margin: 0;
   }
-  .kv dt,
-  .kv dd {
+  .facts dt,
+  .facts dd {
     padding: 8px 0;
     border-top: 1px solid var(--rule);
   }
-  .kv dt:first-of-type,
-  .kv dt:first-of-type + dd {
+  .facts dt:first-of-type,
+  .facts dt:first-of-type + dd {
     border-top: 0;
     padding-top: 0;
   }
-  .kv dt {
+  .facts dt {
     font: 12px var(--mono);
     color: var(--ink2);
   }
-  .kv dd {
+  .facts dd {
     margin: 0;
     min-width: 0;
     overflow-wrap: anywhere;
   }
-  .kv dd.m {
+  .facts dd.m {
     font: 13px var(--mono);
   }
   .lbl {

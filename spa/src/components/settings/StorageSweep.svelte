@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Card from './Card.svelte'
+  import { Card } from '@tracon/ui/svelte'
   import { api } from '../../lib/api'
   import { store } from '../../lib/store.svelte'
   import type { StorageItem, StorageScheduled } from '../../lib/types'

@@ -301,9 +301,9 @@ function at(id, body, rest = {}) {
   }
 }
 
-const textareaOf = (page, key) => page.locator('label.field', { has: page.locator('.name', { hasText: key }) }).locator('textarea')
+const textareaOf = (page, key) => page.locator('label.afield', { has: page.locator('.name', { hasText: key }) }).locator('textarea')
 const inputOf = (page, key) =>
-  page.locator('label.field', { has: page.locator('.name', { hasText: new RegExp(`^${key}\\b`) }) }).locator('input')
+  page.locator('label.afield', { has: page.locator('.name', { hasText: new RegExp(`^${key}\\b`) }) }).locator('input')
 
 // ---- long content -------------------------------------------------------
 

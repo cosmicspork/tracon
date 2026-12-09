@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Card } from '@tracon/ui/svelte'
   // The passkeys that confirm admin actions made from off the serving node.
   // Listing is ordinary; adding (after the pairing window) and removing are
   // admin actions, so away from the node each asks for a passkey first.
@@ -8,7 +9,6 @@
   import { formatAge } from '../../lib/format'
   import { passkeysSupported } from '../../lib/passkey'
   import { deviceLabel, Enroller, StepUpCancelled } from '../../lib/stepup.svelte'
-  import Card from './Card.svelte'
 
   let list = $state<PasskeyList | null>(null)
   let loadError = $state('')
@@ -129,7 +129,7 @@
         <span class="dim">These passkeys belong to <code>{list.relying_party.origin}</code>; add one from a browser open there.</span>
       {:else}
         <div class="add">
-          <label class="field">
+          <label class="entry">
             <span>Name</span>
             <input bind:value={label} maxlength="64" spellcheck="false" />
           </label>
@@ -209,13 +209,13 @@
     align-items: end;
     gap: 8px 16px;
   }
-  .field {
+  .entry {
     display: grid;
     gap: 4px;
     font-size: 12.5px;
     color: var(--dim);
   }
-  .field input {
+  .entry input {
     background: var(--s2);
     border: none;
     border-radius: 4px;

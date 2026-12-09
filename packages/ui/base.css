@@ -247,38 +247,6 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, summary:focus
   column-gap: 10px;
 }
 
-/* A row's state: a 3px bar in the tone's colour plus a wash over the row's
-   surface (--tone-ground, --s1 unless the row sets it). Amber (wait) only
-   for waiting on the operator; red (crit) only for refusal and failure; run
-   for working, ok for landed, dim for held or gone quiet. A row with no
-   state in a list of toned rows keeps a --s3 bar (tone-none). Each sets
-   --tone and --tone-wash, so a part that carries the row's bar on (a log
-   under it) can read them. */
-.tone-wait { --tone: var(--wait); --tone-wash: var(--wash-wait); }
-.tone-run { --tone: var(--acc); --tone-wash: var(--wash-run); }
-.tone-ok { --tone: var(--ok); --tone-wash: var(--wash-ok); }
-.tone-crit { --tone: var(--crit); --tone-wash: var(--wash-crit); }
-.tone-dim { --tone: var(--dim); --tone-wash: var(--wash-dim); }
-.tone-none { --tone: var(--s3); --tone-wash: transparent; }
-.tone-wait, .tone-run, .tone-ok, .tone-crit, .tone-dim, .tone-none {
-  background: linear-gradient(90deg, var(--tone-wash), transparent 38%), var(--tone-ground, var(--s1));
-  box-shadow: inset 3px 0 0 var(--tone);
-}
-/* The wash alone, flat and with no bar: a line inside a transcript. */
-.tone-flat:is(.tone-wait, .tone-run, .tone-ok, .tone-crit, .tone-dim, .tone-none) {
-  background: var(--tone-wash);
-  box-shadow: none;
-  border-radius: 4px;
-}
-
-/* The gutter rows line up on: lead (an age or a time) | icon | content |
-   side. A list sets the two widths it needs. */
-.gutter {
-  display: grid;
-  grid-template-columns: var(--gutter-lead, 52px) var(--gutter-icon, 22px) minmax(0, 1fr) auto;
-  column-gap: 10px;
-}
-
 .empty {
   background: var(--s1);
   border-radius: 4px;
@@ -474,3 +442,294 @@ kbd.outline {
    dialog's: padded clear of the interface's navigation mark on a phone
    (connectChrome sets the variable; elsewhere it is 0). */
 .page-end { padding-bottom: var(--tracon-inset-bottom, 0px); }
+
+/* ---- Rows and pages: the parts the interface's screens and plugin pages
+   share. Each is a class to put on plain markup; a screen's own layout
+   stays in the screen. ---- */
+
+/* A queue row, as Home's lanes draw it, in the transcript's gutter
+   (.gutter): age | icon | content | actions. State is a 3px bar plus a wash:
+   class="qrow gutter tone-<state>". .ti is the title (an <em> before it
+   names the kind), .side the actions, and .qrow-meta the facts under the
+   title: icon-prefixed mono items, a middot apart. A row that is one link
+   is an <a class="qrow">. */
+.qrow {
+  --gutter-lead: 52px;
+  --gutter-icon: 22px;
+  align-items: start;
+  padding: 10px 14px;
+  border-radius: 0 6px 6px 0;
+  color: inherit;
+  text-decoration: none;
+  min-width: 0;
+}
+a.qrow:hover { --tone-ground: var(--s2); background-color: var(--s2); }
+.qrow > .age { font: 12px var(--mono); color: var(--dim); padding-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.qrow > .gi { font: 14px/20px var(--mono); text-align: center; color: var(--ink2); }
+.qrow.tone-wait > .gi { color: var(--wait); }
+.qrow.tone-run > .gi { color: var(--acc); }
+.qrow.tone-ok > .gi { color: var(--ok); }
+.qrow.tone-crit > .gi { color: var(--crit); }
+.qrow.tone-dim > .gi { color: var(--dim); }
+.qrow .ti { font-size: 14px; line-height: 20px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qrow .ti > em { font-style: normal; margin-right: 6px; color: var(--ink2); }
+.qrow.tone-wait .ti > em { color: var(--wait); }
+.qrow.tone-run .ti > em { color: var(--acc); }
+.qrow.tone-ok .ti > em { color: var(--ok); }
+.qrow.tone-crit .ti > em { color: var(--crit); }
+.qrow .ti .br { font: 13px var(--mono); }
+.qrow .ti .sid { font: 11.5px var(--mono); color: var(--dim); margin-left: 8px; }
+.qrow > .side { display: flex; align-items: center; gap: 10px; align-self: center; font: 12px var(--mono); color: var(--ink2); white-space: nowrap; }
+.qrow-meta { font: 11.5px var(--mono); color: var(--ink2); margin-top: 3px; display: flex; gap: 3px 6px; flex-wrap: wrap; align-items: center; min-width: 0; }
+.qrow-meta > * + :not(.chip)::before, .qrow-meta > .chip + :not(.chip)::before { content: '·'; color: var(--dim); margin-right: 6px; }
+.qrow-meta a { color: var(--ink2); text-decoration: underline; text-underline-offset: 2px; }
+.qrow-meta .i { margin-right: 4px; }
+@media (max-width: 700px) {
+  .qrow { --gutter-lead: 40px; --gutter-icon: 18px; grid-template-columns: var(--gutter-lead) var(--gutter-icon) minmax(0, 1fr); padding: 10px; }
+  .qrow > .side { grid-column: 3; justify-content: flex-start; margin-top: 8px; flex-wrap: wrap; white-space: normal; }
+  .qrow .ti { white-space: normal; overflow-wrap: anywhere; }
+}
+
+/* Answer slots: a decision row's answers in three fixed-width places on
+   the right, in this order: open, no (Reject, Deny, Discard), yes (Allow,
+   Publish). A slot with no answer stays, empty, so the yes answer sits at
+   the same x down a lane. Anything else a row can answer goes in .extra
+   under them, pulled right. --slot-w sets a slot's width. */
+.slots {
+  display: grid;
+  grid-template-columns: repeat(3, var(--slot-w, 76px));
+  justify-items: end;
+  align-items: center;
+  column-gap: 8px;
+}
+.slots > .slot { display: flex; justify-content: flex-end; min-width: 0; }
+.slots > .extra { grid-column: 1 / -1; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px 12px; margin-top: 4px; }
+@media (max-width: 700px) {
+  /* Under the title, still right-aligned. */
+  .qrow > .side:has(> .slots) { justify-content: flex-end; }
+  .slots { --slot-w: 72px; }
+}
+
+/* A page's head: its title (an .h4) and its actions on one line, then
+   .toolbar, the line of filters under it. A .grow child takes the free
+   width. .crumb is the way back above the title. */
+.phead { display: flex; align-items: center; gap: 10px 14px; flex-wrap: wrap; }
+.phead .h4 { margin: 0; }
+.phead .grow { flex: 1; }
+.toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.toolbar .grow { flex: 1; min-width: 120px; }
+.crumb { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; font: 12px var(--mono); color: var(--dim); }
+.crumb .lnk { font: 12.5px var(--sans); }
+a.btn { text-decoration: none; }
+
+/* One look for every text box and select: an --s1 fill, no outline, a 4px
+   radius. On an --s1 surface (.on-s1, or inside a .card) the fill steps up
+   to --s2; set background-color, never background, so the select's chevron
+   survives. */
+.input, .select {
+  font: 13px var(--sans);
+  color: var(--ink);
+  background-color: var(--s1);
+  border: 0;
+  border-radius: 4px;
+  padding: 7px 10px;
+  min-height: 32px;
+  min-width: 0;
+}
+textarea.input { line-height: 1.5; }
+.input.mono, .select.mono { font: 12.5px var(--mono); }
+.input::placeholder { color: var(--dim); }
+.select {
+  appearance: none;
+  padding-right: 26px;
+  background-image: linear-gradient(45deg, transparent 50%, var(--ink2) 50%), linear-gradient(135deg, var(--ink2) 50%, transparent 50%);
+  background-position: calc(100% - 14px) 50%, calc(100% - 9px) 50%;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+}
+.input:disabled, .select:disabled { opacity: 0.5; cursor: not-allowed; }
+.on-s1 .input, .on-s1 .select, .input.on-s1, .select.on-s1, .card .input, .card .select { background-color: var(--s2); }
+/* A labelled control: the label (a first span) in the small mono caps
+   Settings uses, the control, then an optional hint (small). .lbl-caps is
+   the same label on its own. */
+.field { display: grid; gap: 4px; min-width: 0; }
+.field > span:first-child, .lbl-caps { font: 11px var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--dim); }
+.field > small { font-size: 12px; color: var(--dim); }
+.field > .input, .field > .select { width: 100%; }
+/* Fields on a grid: two columns (or three, .three) on a wide page, one on a
+   phone. .wide spans the row. */
+.fgrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; align-items: start; }
+.fgrid.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.fgrid > .wide { grid-column: 1 / -1; }
+/* A select that reads as a segment of a toolbar: a label or an icon, then
+   the value. */
+.pick { display: inline-flex; align-items: center; gap: 6px; background: var(--s1); border-radius: 4px; padding: 0 4px 0 10px; font: 12.5px var(--mono); color: var(--ink2); }
+.pick .select { background-color: transparent; font: 12.5px var(--mono); padding-left: 0; }
+.on-s1 .pick, .card .pick { background: var(--s2); }
+/* A themed checkbox. */
+.ck {
+  appearance: none;
+  -webkit-appearance: none;
+  margin: 0;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+  background: var(--s2);
+  box-shadow: inset 0 0 0 1px var(--s4);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  vertical-align: -3px;
+}
+.ck:checked { background: var(--acc); box-shadow: none; }
+.ck:checked::after { content: ''; width: 9px; height: 5px; border: solid var(--acc-ink); border-width: 0 0 2px 2px; transform: translateY(-1px) rotate(-45deg); }
+.ck:disabled { opacity: 0.4; cursor: not-allowed; }
+.toggle .ck { margin-top: 2px; }
+
+/* A card: a titled group of settings or facts, one per concern. .chead is
+   its head: the title (b), the scope it applies to (.scope) and its actions
+   (.acts) on the right. As a <details class="card"> with a <summary
+   class="chead">, it folds. .sub is a ruled part inside it. A row inside a
+   card washes over --s2. */
+.card { background: var(--s1); border-radius: 6px; padding: 14px 16px; display: grid; gap: 10px; min-width: 0; }
+.card > .chead { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.card > .chead b { font: 600 14px var(--sans); }
+.card > .chead .scope { font: 11.5px var(--mono); color: var(--dim); }
+.card > .chead .acts { margin-left: auto; display: flex; gap: 14px; align-items: baseline; }
+.card .qrow { --tone-ground: var(--s2); }
+details.card { padding: 0; gap: 0; }
+details.card > summary.chead { list-style: none; padding: 11px 16px; cursor: pointer; }
+details.card > summary.chead::-webkit-details-marker { display: none; }
+details.card > summary.chead::before { content: '›'; display: inline-block; width: 12px; font: 13px var(--mono); color: var(--dim); transition: transform 0.1s; }
+details.card[open] > summary.chead::before { transform: rotate(90deg); }
+details.card > :not(summary) { margin: 0 16px; }
+details.card > :last-child:not(summary) { margin-bottom: 14px; }
+details.card[open] > summary.chead { padding-bottom: 8px; }
+.card .sub { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--rule); }
+.card .sub > .lbl-caps { margin: 0; }
+
+/* Facts as label | value pairs; .two puts two pairs on a wide line. */
+.kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 16px; margin: 0; font: 12.5px var(--mono); }
+.kv > dt { color: var(--dim); }
+.kv > dd { margin: 0; color: var(--ink2); overflow-wrap: anywhere; }
+.kv.two { grid-template-columns: max-content minmax(0, 1fr) max-content minmax(0, 1fr); }
+
+/* A data table: mono figures, a caps head, ruled rows; .num right-aligns a
+   figure. */
+.dt { width: 100%; border-collapse: collapse; font: 12.5px var(--mono); }
+.dt th { text-align: left; font: 400 11px var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--dim); padding: 6px 10px; }
+.dt td { padding: 8px 10px; border-top: 1px solid var(--rule); color: var(--ink2); }
+.dt td:first-child { font: 500 13.5px var(--sans); color: var(--ink); }
+.dt .num { text-align: right; }
+
+/* A numbered list of steps: each .step is its mark (.si: a number in .sn,
+   or a glyph) and its text (.tx: .st the title, .sd a detail). .done is
+   behind you, .now is the one to do (the accent bar), .bad failed. */
+.steps { list-style: none; padding: 0; margin: 0; display: grid; gap: 2px; }
+.steps > .step { display: grid; grid-template-columns: 30px minmax(0, 1fr); column-gap: 10px; align-items: start; padding: 8px 10px; border-radius: 0 6px 6px 0; }
+.step > .si { font: 14px/20px var(--mono); text-align: center; }
+.step .sn { display: inline-flex; width: 22px; height: 22px; border-radius: 50%; align-items: center; justify-content: center; font: 11.5px var(--mono); box-shadow: inset 0 0 0 1px var(--rule); color: var(--dim); }
+.step > .tx { display: grid; gap: 6px; justify-items: start; min-width: 0; }
+.step .st { font-size: 14px; color: var(--ink); }
+.step .sd { font: 11.5px var(--mono); color: var(--ink2); }
+.step.done > .si { color: var(--ok); }
+.step.done .st { color: var(--ink2); }
+.step.now { background: linear-gradient(90deg, var(--wash-run), transparent 60%); box-shadow: inset 3px 0 0 var(--acc); }
+.step.now .sn { box-shadow: none; background: var(--acc); color: var(--acc-ink); }
+.step.now .st { font-weight: 700; }
+.step.bad { background: linear-gradient(90deg, var(--wash-crit), transparent 60%); box-shadow: inset 3px 0 0 var(--crit); }
+.step.bad > .si { color: var(--crit); }
+.step.bad .st { font-weight: 700; }
+
+/* A code to compare, typed in one place and read in another: large mono,
+   centred, under its .lbl-caps label. */
+.codebox { display: grid; gap: 2px; justify-items: center; background: var(--s2); border-radius: 4px; padding: 10px; }
+.codebox b { font: 600 22px var(--mono); letter-spacing: 0.12em; color: var(--ink); }
+
+/* A compact segmented choice on a card or a row (already --s1): its track
+   steps up to --s2. */
+.on-s1 .segmented.compact, .card .segmented.compact { background: var(--s2); }
+
+/* A page's sections as one line (SectionNav): a compact segmented choice
+   that scrolls sideways rather than wrapping, each with an optional count,
+   amber (.wait) only when it waits on the operator. */
+.secnav { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
+.secnav .segmented { flex: none; max-width: 100%; overflow-x: auto; scrollbar-width: none; flex-wrap: nowrap; }
+.secnav .segmented button { white-space: nowrap; }
+.segmented .n { margin-left: 6px; color: var(--dim); }
+.segmented .n.wait { color: var(--wait); }
+
+@media (max-width: 700px) {
+  .kv, .kv.two { grid-template-columns: minmax(0, 1fr); }
+  .kv > dd { margin-bottom: 6px; }
+  .fgrid, .fgrid.three { grid-template-columns: minmax(0, 1fr); }
+  .fgrid > * { grid-column: auto; }
+  .toolbar .pick { flex: 1 1 140px; }
+  .toolbar .pick .select { flex: 1; }
+  .card { padding: 14px; }
+  details.card { padding: 0; }
+  details.card > summary.chead { padding: 11px 12px; }
+  details.card > :not(summary) { margin: 0 12px; }
+}
+
+/* ---- A decision page (an approval, an issue draft): put .decision-page on its
+   root (display: contents, so it adds no box). Its head row (.head, with
+   .bar, the age and .t), its facts (.kv), a document in it (.doc, under a
+   .dochead, its source in .src), the full request folded (.request), and
+   the decide bar at the bottom (.decide). ---- */
+.decision-page { display: contents; }
+:where(.decision-page) .head {
+  display: grid;
+  grid-template-columns: 3px 72px minmax(0, 1fr);
+  gap: 0 14px;
+  align-items: center;
+  background: linear-gradient(90deg, var(--wash-wait), var(--s1) 42%);
+  border-radius: 4px;
+  padding: 10px 14px 10px 0;
+  overflow: hidden;
+}
+:where(.decision-page) .head .bar { align-self: stretch; background: var(--wait); border-radius: 2px 0 0 2px; }
+:where(.decision-page) .head.done { background: linear-gradient(90deg, var(--wash-dim), var(--s1) 42%); }
+:where(.decision-page) .head.done .bar { background: var(--dim); }
+:where(.decision-page) .head .t { font-weight: 500; min-width: 0; overflow-wrap: anywhere; }
+:where(.decision-page) .head .t em { font-style: normal; font-weight: 400; color: var(--wait); }
+:where(.decision-page) .head.done .t em { color: var(--dim); }
+:where(.decision-page) .head .t small { display: block; font: 12px var(--mono); color: var(--dim); margin-top: 2px; }
+:where(.decision-page) .kv { grid-template-columns: max-content 1fr; gap: 5px 16px; font: 13.5px/1.5 var(--sans); }
+:where(.decision-page) .kv dt { font: 11px var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--dim); padding-top: 3px; }
+:where(.decision-page) .kv dd { margin: 0; min-width: 0; color: inherit; overflow-wrap: anywhere; }
+:where(.decision-page) .kv dd.m { font: 12.5px var(--mono); color: var(--ink2); }
+:where(.decision-page) .doc { background: var(--s1); border-radius: 4px; padding: 10px 14px 4px; min-width: 0; }
+:where(.decision-page) .dochead {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  font: 11px var(--mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--dim);
+  margin-bottom: 6px;
+}
+:where(.decision-page) .dochead .lnk { text-transform: none; letter-spacing: 0; font-size: 12px; }
+:where(.decision-page) summary.dochead { cursor: pointer; display: list-item; padding-bottom: 6px; }
+:where(.decision-page) .src, :where(.decision-page) .request pre {
+  margin: 0 0 10px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 12px/1.5 var(--mono);
+  color: var(--ink);
+}
+:where(.decision-page) .request { color: var(--dim); }
+:where(.decision-page) .request summary { cursor: pointer; font: 11.5px var(--mono); }
+:where(.decision-page) .request pre { background: var(--s1); border-radius: 4px; padding: 8px 10px; margin-top: 6px; max-height: 360px; overflow: auto; }
+:where(.decision-page) .decide { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; border-top: 1px solid var(--rule); padding-top: 14px; }
+:where(.decision-page) .decide input { flex: 1; min-width: 200px; width: auto; font-size: 13px; }
+@media (max-width: 700px) {
+  :where(.decision-page) .head { grid-template-columns: 3px auto minmax(0, 1fr); gap: 0 10px; padding-right: 10px; }
+  :where(.decision-page) .kv dd { margin-bottom: 0; }
+  :where(.decision-page) .decide { position: sticky; bottom: var(--tabbar, 0px); z-index: 5; background: var(--bg); padding: 10px 0; gap: 8px; }
+  :where(.decision-page) .decide input { order: -1; flex-basis: 100%; min-width: 0; }
+  :where(.decision-page) .decide .btn { flex: 1 1 auto; padding-inline: 10px; }
+}

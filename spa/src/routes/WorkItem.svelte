@@ -169,7 +169,7 @@
        the sessions are in the links bar, not a row of their own. -->
   <ContinuationPanel itemId={item.id} onchange={load} />
 
-  <dl class="kv">
+  <dl class="facts">
     <dt>Priority</dt>
     <dd class="m">{priorityLabel(item.priority, levels)}{levels.length ? '' : ' · higher runs first'}</dd>
     <dt>Project</dt>
@@ -222,16 +222,16 @@
 
   {#if editing}
     <form class="edit" onsubmit={(e) => (e.preventDefault(), save())}>
-      <label class="field">
+      <label class="entry">
         <span>Title</span>
         <input bind:value={draft.title} />
       </label>
-      <label class="field">
+      <label class="entry">
         <span>Requirements</span>
         <textarea class="grow" bind:value={draft.body} use:autogrow={draft.body} spellcheck="true"></textarea>
       </label>
       <div class="row2">
-        <label class="pick">
+        <label class="picker">
           <span>Priority</span>
           {#if levels.length}
             <select bind:value={draft.priority}>
@@ -242,7 +242,7 @@
             <input class="num" bind:value={draft.priority} inputmode="numeric" pattern="-?[0-9]*" />
           {/if}
         </label>
-        <label class="pick">
+        <label class="picker">
           <span>Project</span>
           <select bind:value={draft.project}>
             <option value="">No project</option>
@@ -312,12 +312,12 @@
     margin: 12px 0;
     max-width: 820px;
   }
-  .edit .field {
+  .edit .entry {
     display: grid;
     gap: 3px;
   }
-  .edit .field > span,
-  .edit .pick > span {
+  .edit .entry > span,
+  .edit .picker > span {
     color: var(--ink2);
     font: 11px var(--mono);
     letter-spacing: 0.08em;
@@ -345,7 +345,7 @@
     gap: 12px;
     align-items: center;
   }
-  .edit .pick {
+  .edit .picker {
     display: flex;
     gap: 8px;
     align-items: center;
@@ -391,24 +391,24 @@
     color: var(--dim);
     margin-top: 2px;
   }
-  .kv {
+  .facts {
     display: grid;
     grid-template-columns: max-content 1fr;
     gap: 5px 16px;
     font-size: 13.5px;
     margin: 0;
   }
-  .kv dt {
+  .facts dt {
     font: 11px var(--mono);
     letter-spacing: 0.08em;
     text-transform: uppercase;
     color: var(--dim);
     padding-top: 3px;
   }
-  .kv dd {
+  .facts dd {
     margin: 0;
   }
-  .kv dd.m {
+  .facts dd.m {
     font: 12.5px var(--mono);
     color: var(--ink2);
   }
