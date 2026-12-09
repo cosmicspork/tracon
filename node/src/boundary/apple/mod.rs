@@ -657,8 +657,11 @@ impl Backend for AppleBackend {
         "apple"
     }
 
-    async fn room(&self) -> Option<Result<crate::provider::room::Fit, String>> {
-        Some(self.host_room().fit(true).await)
+    async fn room(
+        &self,
+        figure: Option<u64>,
+    ) -> Option<Result<crate::provider::room::Fit, String>> {
+        Some(self.host_room().fit(true, figure).await)
     }
 
     fn holds_every_start_to_room(&self) -> bool {

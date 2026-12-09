@@ -221,6 +221,7 @@ pub const KEYS: &[KeySpec] = &[
     // [runtime]
     restart("runtime.kind"),
     live("runtime.approved_images"),
+    live("runtime.harness_memory"),
     // [runtime.podman]
     restart("runtime.podman.sandbox_init"),
     restart("runtime.podman.memory"),
@@ -228,6 +229,8 @@ pub const KEYS: &[KeySpec] = &[
     restart("runtime.podman.disk"),
     live("runtime.podman.max_sessions"),
     live("runtime.podman.reserve_memory"),
+    live("runtime.podman.min_memory"),
+    live("runtime.podman.max_memory"),
     // [runtime.apple]
     restart("runtime.apple.container").exec(),
     restart("runtime.apple.max_sessions"),
@@ -236,6 +239,8 @@ pub const KEYS: &[KeySpec] = &[
     restart("runtime.apple.disk"),
     restart("runtime.apple.build_timeout_secs"),
     live("runtime.apple.reserve_memory"),
+    live("runtime.apple.min_memory"),
+    live("runtime.apple.max_memory"),
     restart("runtime.kubernetes.namespace"),
     restart("runtime.kubernetes.state_mount")
         .path(PathKind::Mount)
@@ -302,6 +307,7 @@ pub const KEYS: &[KeySpec] = &[
     live("repo.service_volumes"),
     live("repo.also_read"),
     live("repo.needs_memory"),
+    live("repo.memory"),
     live("repo.needs_cpu"),
     // [[service]]
     restart("service.name"),

@@ -1789,6 +1789,12 @@ pub struct Runtime {
     pub podman: PodmanRuntime,
     pub kubernetes: Kubernetes,
     pub apple: AppleRuntime,
+    /// What a session's harness takes beside its repository's own figure
+    /// (`[[repo]] memory`): on Apple and Podman a session on a repository
+    /// that states one is given this plus the figure, so its agent can run
+    /// the whole suite inside it (`provider::memory`). Empty: 1G.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub harness_memory: String,
     /// Immutable project images the operator explicitly accepts in addition to
     /// digest-addressed images from safe devcontainer metadata.
     pub approved_images: Vec<String>,
@@ -1828,6 +1834,13 @@ pub struct PodmanRuntime {
     /// (`provider::room`). Empty: 512M. `"0"` keeps none.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub reserve_memory: String,
+    /// The bounds of a repository's own figure (`[[repo]] memory`): one
+    /// below `min_memory` is raised to it, one above `max_memory` is refused
+    /// at load. Empty: no bound.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub min_memory: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub max_memory: String,
 }
 
 #[cfg(test)]
@@ -2127,6 +2140,12 @@ pub struct AppleRuntime {
     /// (`provider::room`). Empty: 2G. `"0"` keeps none.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub reserve_memory: String,
+    /// The bounds of a repository's own figure (`[[repo]] memory`), as
+    /// `[runtime.podman]`'s.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub min_memory: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub max_memory: String,
 }
 
 impl Default for AppleRuntime {
@@ -2139,6 +2158,8 @@ impl Default for AppleRuntime {
             disk: String::new(),
             build_timeout_secs: 30 * 60,
             reserve_memory: String::new(),
+            min_memory: String::new(),
+            max_memory: String::new(),
         }
     }
 }
@@ -2281,6 +2302,13 @@ pub struct Repo {
     /// with the key that sets its figure. Empty: nothing is assumed.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub needs_memory: String,
+    /// The memory one run of this repository's own suite needs (`"2G"`):
+    /// on Apple and Podman its checks get this, and its sessions this plus
+    /// `[runtime] harness_memory`, in place of the runtime's `memory`
+    /// (`provider::memory`). Held within the runtime's `min_memory` and
+    /// `max_memory`. Empty: the runtime's `memory`, as before.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub memory: String,
     /// The CPUs a session on this repository needs, held the same way.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub needs_cpu: Option<f64>,

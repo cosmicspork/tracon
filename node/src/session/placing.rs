@@ -115,7 +115,7 @@ pub fn offered(
             runtime: kind.as_str().to_string(),
             tier: tier_name(kind).to_string(),
             default,
-            memory_bytes: crate::provider::memory::limit(cfg, kind, None, false).bytes,
+            memory_bytes: crate::provider::memory::limit(cfg, kind, None, None, false).bytes,
             cpu: sizing.cpu,
             disk_bytes: sizing.disk_bytes,
             max_sessions: sizing.max_sessions,

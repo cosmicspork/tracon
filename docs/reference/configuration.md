@@ -161,6 +161,10 @@ kind = "podman"                     # Linux; or "kubernetes", for a pod-hosted n
                                     # session counts with one check's). Read fresh each start; "0"
                                     # keeps none. A session that does not fit is refused or overflows
                                     # to DigitalOcean; a check waits in line for room
+# min_memory = "1G"                 # (under [runtime.apple] and [runtime.podman]) the bounds of a
+# max_memory = "8G"                 # repository's own figure ([[repo]] memory): one below
+                                    # min_memory is raised to it, one above max_memory is refused at
+                                    # load naming both keys. memory must lie between them. Unset: no bound
 # [runtime.podman]                  # every harness, check and preparation runs under tracon-sandbox
                                     # from the harness bundle, over the sandbox protocol, with
                                     # --network none: its only route the protocol's socket, and the
@@ -272,6 +276,9 @@ kind = "podman"                     # Linux; or "kubernetes", for a pod-hosted n
 # do_token_file = "/etc/tracon/do/token"  # DigitalOcean only: an API token for removing old images,
                                     # when the registry refuses a delete; left out, the credential's own
 # approved_images = []              # digest-pinned project images preparation may use besides the stock base
+# harness_memory = "1G"            # (under [runtime]) what a session's harness takes beside its
+                                    # repository's figure: on Apple and Podman a session on a
+                                    # repository with [[repo]] memory gets this plus the figure. Empty: 1G
 
 # [[repo]]                          # one repository's environment (also Settings → Channels → Repositories and
                                     # `tracon repo set`, which apply without a restart); everything but
@@ -337,6 +344,15 @@ kind = "podman"                     # Linux; or "kubernetes", for a pod-hosted n
 # needs_cpu = 2                     # refused for it with its figure and the key that sets it, and a
                                     # start that chose none goes to one that fits (a DigitalOcean
                                     # sandbox is sized to it). Left out, nothing is assumed
+# memory = "2G"                     # the memory one run of this repository's own suite needs. On
+                                    # Apple and Podman its checks get this and its sessions this plus
+                                    # [runtime] harness_memory, in place of the runtime's memory, so a
+                                    # session starts with session + one check + reserve_memory free
+                                    # (2G here: 3G + 2G + the reserve). Raised to the runtime's
+                                    # min_memory, refused above its max_memory, raised again by
+                                    # [placement] require.memory. Left out, the runtime's memory sizes
+                                    # both, as before. needs_memory stays a floor a runtime must meet;
+                                    # Kubernetes and DigitalOcean do not read this yet
 
 # [upstreams]                       # credentials the node attaches to requests for one declared host,
                                     # so the client never holds them (see "Attaching a credential

@@ -173,9 +173,59 @@ pub fn apply(config: &mut Config) -> Result<(), String> {
         }
     }
 
+    memory("runtime.harness_memory", &config.runtime.harness_memory)?;
+    for (kind, default, min, max) in [
+        (
+            "podman",
+            &config.runtime.podman.memory,
+            &config.runtime.podman.min_memory,
+            &config.runtime.podman.max_memory,
+        ),
+        ("apple", &apple.memory, &apple.min_memory, &apple.max_memory),
+    ] {
+        let min_key = format!("runtime.{kind}.min_memory");
+        let max_key = format!("runtime.{kind}.max_memory");
+        let default = memory(&format!("runtime.{kind}.memory"), default)?;
+        let min = memory(&min_key, min)?;
+        let max = memory(&max_key, max)?;
+        if let (Some(min), Some(max)) = (min, max) {
+            if min > max {
+                return Err(format!("{min_key} is above {max_key}"));
+            }
+        }
+        if let (Some(default), Some(min)) = (default, min) {
+            if default < min {
+                return Err(format!("runtime.{kind}.memory is below {min_key}"));
+            }
+        }
+        if let (Some(default), Some(max)) = (default, max) {
+            if default > max {
+                return Err(format!("runtime.{kind}.memory is above {max_key}"));
+            }
+        }
+    }
+    let (bound, max) = match config.runtime.kind {
+        RuntimeKind::Apple => ("runtime.apple.max_memory", &apple.max_memory),
+        _ => (
+            "runtime.podman.max_memory",
+            &config.runtime.podman.max_memory,
+        ),
+    };
+    let max = parse_size(max).ok();
     for repo in &config.repo {
         let key = format!("[[repo]] {} needs_memory", repo.path.display());
         memory(&key, &repo.needs_memory)?;
+        let key = format!("[[repo]] {} memory", repo.path.display());
+        if let (Some(figure), Some(max)) = (memory(&key, &repo.memory)?, max) {
+            if figure > max {
+                return Err(format!(
+                    "{key} = {:?} is above {bound} ({}): raise {bound} or give the \
+                     repository less",
+                    repo.memory.trim(),
+                    spell(max)
+                ));
+            }
+        }
         if let Some(cpu) = repo.needs_cpu {
             millis(&format!("[[repo]] {} needs_cpu", repo.path.display()), cpu)?;
         }
@@ -652,6 +702,35 @@ memory_request = "1Gi"
             let error = Config::from_toml(text, path).unwrap_err();
             assert!(error.contains(says), "{text}: {error}");
         }
+    }
+
+    #[test]
+    fn a_repositorys_figure_is_held_within_its_runtimes_bounds() {
+        let path = std::path::Path::new("node.toml");
+        for (text, says) in [
+            (
+                "[runtime]\nkind = \"apple\"\n[runtime.apple]\nmax_memory = \"8G\"\n[[repo]]\npath = \"/r/tracon\"\nmemory = \"12G\"\n",
+                "[[repo]] /r/tracon memory = \"12G\" is above runtime.apple.max_memory (8G)",
+            ),
+            (
+                "[runtime.podman]\nmin_memory = \"4G\"\nmax_memory = \"2G\"\n",
+                "runtime.podman.min_memory is above runtime.podman.max_memory",
+            ),
+            (
+                "[runtime.apple]\nmemory = \"1G\"\nmin_memory = \"2G\"\n",
+                "runtime.apple.memory is below runtime.apple.min_memory",
+            ),
+            ("[runtime]\nharness_memory = \"lots\"\n", "runtime.harness_memory"),
+        ] {
+            let error = Config::from_toml(text, path).unwrap_err();
+            assert!(error.contains(says), "{text}: {error}");
+        }
+        // Within bounds, and the other runtime's bound does not hold it.
+        Config::from_toml(
+            "[runtime.apple]\nmax_memory = \"8G\"\n[[repo]]\npath = \"/r/m\"\nmemory = \"12G\"\n",
+            path,
+        )
+        .unwrap();
     }
 
     #[test]

@@ -389,8 +389,11 @@ impl Backend for PodmanBackend {
         "podman"
     }
 
-    async fn room(&self) -> Option<Result<crate::provider::room::Fit, String>> {
-        Some(host_room(&self.cfg).fit(true).await)
+    async fn room(
+        &self,
+        figure: Option<u64>,
+    ) -> Option<Result<crate::provider::room::Fit, String>> {
+        Some(host_room(&self.cfg).fit(true, figure).await)
     }
 
     fn holds_every_start_to_room(&self) -> bool {

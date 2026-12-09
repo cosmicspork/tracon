@@ -10160,7 +10160,7 @@ pub(crate) async fn recheck_boundary_with(
     // A cluster's room for a session, which placement counts beside the
     // session count.
     if let Some(local) = providers.first_mut() {
-        local.room = backend.room().await.map(|read| match read {
+        local.room = backend.room(None).await.map(|read| match read {
             Ok(fit) => crate::provider::Room::Read(fit),
             Err(unread) => crate::provider::Room::Unread { unread },
         });
