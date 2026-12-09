@@ -5,7 +5,7 @@
   import { ICON } from '../lib/icons'
   import { renderMessage } from '../lib/markdown'
   import { store } from '../lib/store.svelte'
-  import { cannotReach, HELD_TITLE, nodeLabel } from '../lib/nodes'
+  import { cannotReach, HELD_TITLE, nodeLabel, STALE_TITLE, staleReason } from '../lib/nodes'
   import type { OperatorQuestion } from '../lib/types'
 
   let { question, done }: { question: OperatorQuestion; done?: () => void } = $props()
@@ -25,6 +25,8 @@
   // one held by a peer, and any withdrawal elsewhere, needs that node now.
   const answerHeld = $derived(cannotReach(store.nodes, store.mesh, question.held_by))
   const cancelHeld = $derived(cannotReach(store.nodes, store.mesh, askedOn))
+  // Its node's frames reach this one minutes late: it may be answered there.
+  const stale = $derived(answerHeld === null ? staleReason(store.nodes, question.held_by ?? askedOn) : null)
   // The note goes with a picked choice, or alone as the answer: a choice
   // such as "Other" is worth little without the words that explain it.
   async function submit(choice?: string) {
@@ -68,7 +70,7 @@
     </button>
     <button type="button" class="lnk d" onclick={cancel} disabled={busy || cancelHeld !== null} title={cancelHeld ?? undefined}>Cancel question</button>
   </form>
-  {#if answerHeld ?? cancelHeld}<div class="why" title={HELD_TITLE}>{answerHeld ?? cancelHeld}</div>{/if}
+  {#if answerHeld ?? cancelHeld}<div class="why" title={HELD_TITLE}>{answerHeld ?? cancelHeld}</div>{:else if stale}<div class="why" title={STALE_TITLE}>{stale}</div>{/if}
   {#if error}<div class="error">{error}</div>{/if}
   </div>
 </article>

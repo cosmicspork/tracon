@@ -147,6 +147,9 @@ pub struct MeshClient {
     drain_wake: Notify,
     delivered: AtomicUsize,
     undecryptable: AtomicU64,
+    /// Set by a test to stall the outbox, as a hub slow to take this node's
+    /// posts would, while its hellos still go out.
+    outbox_stalled: std::sync::atomic::AtomicBool,
     /// Peer node id → X25519 public key hex, from the member list and hellos.
     peers: Mutex<HashMap<String, String>>,
     policy: Arc<RwLock<crate::policy::Policy>>,
@@ -296,6 +299,7 @@ impl MeshClient {
             drain_wake: Notify::new(),
             delivered: AtomicUsize::new(0),
             undecryptable: AtomicU64::new(0),
+            outbox_stalled: std::sync::atomic::AtomicBool::new(false),
             peers: Mutex::new(HashMap::new()),
             policy,
             invites: Mutex::new(HashMap::new()),
@@ -1201,6 +1205,9 @@ impl MeshClient {
     /// Post queued envelopes in order until the outbox is empty or the hub
     /// refuses. Returns how many were delivered.
     pub async fn drain_once(&self) -> Result<usize, HubError> {
+        if self.outbox_stalled.load(Ordering::Relaxed) {
+            return Ok(0);
+        }
         let mut delivered = 0;
         loop {
             // A command whose sender stopped waiting would only be refused
@@ -1395,6 +1402,9 @@ impl MeshClient {
         if !self.store.seen_insert(&env.id, now_ms()).unwrap_or(true) {
             return false;
         }
+        // A frame that waited minutes in its sender's outbox is said once
+        // per episode, naming the sender (#1471).
+        super::lag::note_arrival(&sender, &env.channel, env.sent_ms, now_ms());
         matches!(self.open_and_apply(env, &sender), Opened::Applied)
     }
 
@@ -1449,6 +1459,15 @@ impl MeshClient {
         // need no member-list round trip.
         if let Payload::Hello { node, .. } = &payload {
             crate::http::mesh_auth::note_hello(&self.store, sender, node, env.sent_ms);
+            // How far behind its outbox is. Crossing the line either way, or
+            // draining, reads its listings again: its copies here settle
+            // without waiting for another decision there.
+            if let Some(lag) = super::lag::Lag::from_hello(node, env.sent_ms) {
+                if super::lag::record(sender, lag) {
+                    tracing::info!(from = %sender, depth = lag.depth, oldest_age_ms = lag.oldest_age_ms, behind = lag.behind, "a peer's outbox crossed the line; reading its listings again");
+                    self.relist(Some(sender));
+                }
+            }
             if let Some(x) = node["x25519_pub"].as_str() {
                 self.peers
                     .lock()
@@ -2613,6 +2632,16 @@ impl MeshClient {
         self.hello_at(now_ms()).await
     }
 
+    /// Stall the outbox, or let it drain again: for tests of a peer whose
+    /// frames reach the hub late while its hellos do not.
+    #[doc(hidden)]
+    pub fn stall_outbox(&self, stalled: bool) {
+        self.outbox_stalled.store(stalled, Ordering::Relaxed);
+        if !stalled {
+            self.drain_wake.notify_one();
+        }
+    }
+
     /// [`Self::hello`] at a given time, for tests of the refresh.
     #[doc(hidden)]
     pub async fn hello_at(&self, now: i64) -> Result<bool, HubError> {
@@ -2636,6 +2665,12 @@ impl MeshClient {
             // within a heartbeat: a change makes the hello due.
             node["home_sessions"] =
                 serde_json::json!(crate::http::mesh_auth::live_home_sessions(&self.store, now));
+        }
+        // How far behind its outbox is: listings, commands and answers wait
+        // there while this hello goes straight to the hub, so a peer can tell
+        // a present node from one whose decisions it will hear of late.
+        if let Ok((depth, oldest)) = self.store.outbox_depth() {
+            node["outbox"] = super::lag::own(depth, oldest, now);
         }
         // A DigitalOcean template builder says which it holds for peers.
         if let Some(adverts) =
@@ -3638,6 +3673,11 @@ fn hello_hash(node: &Value) -> u64 {
     if let Some(o) = said.as_object_mut() {
         for volatile in ["checked_at_ms", "reachable", "last_seen_ms", "is_self"] {
             o.remove(volatile);
+        }
+        // Its outbox only as far as it is news: behind or not, and by how
+        // many minutes while it is.
+        if let Some(outbox) = o.get_mut("outbox") {
+            *outbox = super::lag::hashed(outbox);
         }
     }
     let mut h = std::collections::hash_map::DefaultHasher::new();

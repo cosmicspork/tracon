@@ -129,6 +129,7 @@
       "is_self": false,
       "reachable": true,
       "last_seen_ms": -22000,
+      "outbox": { "depth": 2, "oldest_age_ms": 1400, "at_ms": -22000, "behind": false },
       "providers": [
         {
           "name": "anthropic",

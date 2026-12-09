@@ -12,4 +12,5 @@ export const durations = new Set([
   'wall_ms',
   'awake_ms',
   'waiting_ms',
+  'oldest_age_ms',
 ])

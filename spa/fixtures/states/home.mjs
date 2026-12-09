@@ -1164,6 +1164,35 @@ export default [
     }),
   },
   {
+    id: 'home-peer-behind',
+    area: 'home',
+    route: '/',
+    title: "A peer whose frames arrive late: its card may already be decided",
+    note: "work-pod's last hello says its outbox holds 41 frames, the oldest 14 minutes old, while its presence stays up. Its approval is shown dim, not amber, with \"may be decided · 14m behind\" (the tooltip says why and that answering is still safe). It settles once work-pod's frames arrive.",
+    since: '#1471',
+    api: base({
+      '/api/nodes': [node(), peer({ outbox: { depth: 41, oldest_age_ms: 881000, at_ms: -5000, behind: true } })],
+      '/api/queue': queue({
+        waiting: [
+          approval({
+            id: 'ap-peer-behind',
+            node_id: PEER,
+            session_id: null,
+            title: 'issue_create on op/orbit: Export writes each row twice',
+            raw_input: JSON.stringify({
+              tool: 'issue_create',
+              arguments: { repo: 'op/orbit', title: 'Export writes each row twice', body: 'Each row is written twice when a retry overlaps the run.' },
+              approval_id: 'ap-peer-behind',
+              lane: 'laptop',
+            }),
+            intent: { channel: 'work' },
+          }),
+        ],
+        running: [S_RUN],
+      }),
+    }),
+  },
+  {
     id: 'home-peer-approval',
     area: 'home',
     route: '/',

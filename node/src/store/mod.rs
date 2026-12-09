@@ -1953,6 +1953,17 @@ impl Store {
         Ok(())
     }
 
+    /// How many frames the outbox holds, and when the oldest was queued.
+    pub fn outbox_depth(&self) -> Result<(usize, Option<i64>)> {
+        let conn = self.conn.lock().unwrap();
+        let (n, oldest): (i64, Option<i64>) = conn.query_row(
+            "SELECT COUNT(*), MIN(created_ms) FROM mesh_outbox",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        Ok((n as usize, oldest))
+    }
+
     pub fn outbox_len(&self) -> Result<usize> {
         let conn = self.conn.lock().unwrap();
         let n: i64 = conn.query_row("SELECT COUNT(*) FROM mesh_outbox", [], |r| r.get(0))?;

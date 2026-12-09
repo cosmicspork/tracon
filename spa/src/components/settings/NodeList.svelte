@@ -11,7 +11,7 @@
   import { formatBytes } from '../../lib/data'
   import { clock } from '../../lib/clock.svelte'
   import { formatAge } from '../../lib/format'
-  import { harnessFact, nodeHarnesses, nodeReadiness } from '../../lib/nodes'
+  import { harnessFact, nodeHarnesses, nodeReadiness, outboxLine } from '../../lib/nodes'
   import { limitKey, limitsLine, offeredRuntimes, runtimeName, tierName } from '../../lib/runtimes'
   import { store } from '../../lib/store.svelte'
 
@@ -86,6 +86,7 @@
                 <span>{node.models.length} offered model{node.models.length === 1 ? '' : 's'}</span>
                 <span>{running(node.id)} running</span>
                 {#if waits}<span>{waits} awaiting an operator</span>{/if}
+                {#if outboxLine(node)}<span title="Frames this peer has queued for the hub, as its last hello said. Past two minutes behind, what is mirrored from it may be stale.">{outboxLine(node)}</span>{/if}
                 {#if node.is_self && held !== null}<span>holds <a class="lnk" href="/settings#nodes">{formatBytes(held)}</a></span>{/if}
               </span>
             </span>

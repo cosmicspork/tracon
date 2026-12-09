@@ -332,6 +332,13 @@ pub async fn list_nodes(
         .iter()
         .map(|r| {
             let mut v = node_row_json(r);
+            // How far behind a peer's outbox is, as its last hello said: what
+            // is mirrored from it may be stale while it is behind.
+            if r.is_self != 1 {
+                if let Some(lag) = crate::mesh::lag::of(&r.id) {
+                    v["outbox"] = json!(lag);
+                }
+            }
             // Only ever on this node's own row: it is a fact about how the
             // client reached *here*, not about a peer. This list is what the
             // interface keeps its node in, so the answer has to live here too.

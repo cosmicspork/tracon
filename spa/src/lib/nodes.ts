@@ -1,6 +1,7 @@
 // Pure helpers over the node list: which node a thing belongs to and whether
 // the operator can act on it from here. Kept free of Svelte so they test flat.
 
+import { formatDuration } from './format'
 import { generatedName } from './names'
 import type { HarnessState, MeshState, ModelOption, NodeInfo, ProviderInfo } from './types'
 
@@ -64,6 +65,30 @@ export function unreachableReason(nodes: NodeInfo[], mesh: MeshState | null, nod
 export function cannotReach(nodes: NodeInfo[], mesh: MeshState | null, nodeId: string | null | undefined): string | null {
   if (!nodeId) return null
   return unreachableReason(nodes, mesh, nodeId)
+}
+
+/**
+ * Why what is mirrored from `nodeId` may be stale, or null: its outbox is
+ * minutes behind while its presence stays up (#1471), so a decision it made
+ * may not have reached this node yet. The delay, in a few words; the
+ * card's tooltip says the rest (`STALE_TITLE`).
+ */
+export function staleReason(nodes: NodeInfo[], nodeId: string | null | undefined): string | null {
+  if (!nodeId) return null
+  const n = nodeById(nodes, nodeId)
+  if (!n || n.is_self || !n.outbox?.behind) return null
+  return `may be decided · ${formatDuration(n.outbox.oldest_age_ms)} behind`
+}
+
+/** The longer wording of a `staleReason`, for the short one's tooltip. */
+export const STALE_TITLE =
+  "Its node's frames are reaching this one late, so it may already be decided there. It settles here once they arrive. Answering is still safe: the node acts only on a card that is still waiting."
+
+/** A peer's outbox, as Settings › Nodes shows it, or null for none said. */
+export function outboxLine(n: Pick<NodeInfo, 'is_self' | 'outbox'>): string | null {
+  if (n.is_self || !n.outbox) return null
+  if (n.outbox.depth === 0) return 'outbox empty'
+  return `outbox ${n.outbox.depth} queued · oldest ${formatDuration(n.outbox.oldest_age_ms)}`
 }
 
 /** The longer wording of an `unreachableReason`, for the short one's tooltip. */
