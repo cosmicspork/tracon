@@ -65,7 +65,18 @@ it happens:
   node never starts on a setting it has quietly reinterpreted. An unknown key in a
   plugin manifest is refused.
 - **Commands.** A removed or renamed command or flag is a break. Output meant for
-  people is not a contract; output asked for with `--json` or `--jsonl` is.
+  people is not a contract. The JSON output of these four commands is:
+  - `tracon session start --json`
+  - `tracon work start --json`
+  - `tracon session show <package> --jsonl`
+  - `tracon data show <export> --jsonl`
+
+  A field or a record kind removed, renamed or given another type is a break; one
+  added is not. `data show --jsonl` prints the export's records unchanged, so their
+  shape is the [data contract's](data-contract.md). A JSON flag added to another
+  command is not covered until it is added to this list. `node/tests/cli_json.rs` and
+  `transfers.rs` (`the_package_jsonl_kinds_and_their_keys_are_a_contract`) hold the
+  pinned shapes.
 - **Tools.** Removing or renaming a tool a session or an external harness is offered,
   removing an argument, making an optional argument required, or changing what a
   result field means is a break. A new tool, a new optional argument and a new result

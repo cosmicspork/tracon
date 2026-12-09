@@ -61,6 +61,11 @@ makes a new one, signing every client out). Of the CLI's commands those are `tra
 operator key status|share|drop|rotate|offer|accept` and `tracon mesh move-home`. A
 401 from one of them says so.
 
+The JSON output of `session start --json`, `work start --json`, `session show
+--jsonl` and `data show --jsonl` is stable: a field is only added, never removed,
+renamed or retyped, except as a marked break (see [Stability](stability.md)). Other
+output is for people and may change.
+
 `--node <name or id>` runs a command that talks to the node on another node of the mesh
 instead, through the node this CLI talks to: `tracon --node homelab plugin rollback
 sql-review`, or `tracon --node homelab plugin ls`. A read runs as any member of the
