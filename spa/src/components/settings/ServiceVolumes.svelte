@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { clock } from '../../lib/clock.svelte'
   import { Card } from '@tracon/ui/svelte'
   import { onMount } from 'svelte'
   import { api } from '../../lib/api'
@@ -55,60 +56,31 @@
   {#if !volumes}
     {#if !error}<p class="dim">Loading…</p>{/if}
   {:else}
-    <ul>
+    <div class="srows">
       {#each volumes as v (v.volume)}
         {@const refusal = resetRefusal(v, local)}
-        <li>
-          <div class="line">
-            <span class="repo">{v.repo}</span>
+        <div class="srow" class:tone-crit={confirming === v.volume}>
+          <div class="grow">
+            <div class="nm">{v.repo}</div>
+            <div class="qrow-meta"><span>{serviceVolumeLine(v, clock.now)}</span></div>
+            {#if refusal && !v.live}<div class="body note">{refusal}</div>{/if}
+          </div>
+          <div class="ra">
             {#if confirming === v.volume}
-              <span class="acts">
-                <button class="btn d" onclick={() => void reset(v)} disabled={busy !== ''}>{busy === v.volume ? 'Resetting…' : 'Reset, removing its data'}</button>
-                <button class="lnk" onclick={() => (confirming = '')} disabled={busy !== ''}>Cancel</button>
-              </span>
+              <button class="btn d" onclick={() => void reset(v)} disabled={busy !== ''}>{busy === v.volume ? 'Resetting…' : 'Reset, removing its data'}</button>
+              <button class="lnk" onclick={() => (confirming = '')} disabled={busy !== ''}>Cancel</button>
             {:else}
-              <button class="btn" onclick={() => (confirming = v.volume)} disabled={refusal !== null || busy !== ''} title={refusal ?? undefined}>Reset</button>
+              <button class="lnk d" onclick={() => (confirming = v.volume)} disabled={refusal !== null || busy !== ''} title={refusal ?? undefined}>Reset</button>
             {/if}
           </div>
-          <p class="how">{serviceVolumeLine(v, Date.now())}</p>
-          {#if refusal && !v.live}<p class="how">{refusal}</p>{/if}
-        </li>
+        </div>
       {/each}
-    </ul>
+    </div>
   {/if}
 </Card>
 {/if}
 
 <style>
-  ul {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: grid;
-    gap: 10px;
-  }
-  .line {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 12px;
-    flex-wrap: wrap;
-  }
-  .repo {
-    font-weight: 600;
-    overflow-wrap: anywhere;
-    min-width: 0;
-  }
-  .acts {
-    display: flex;
-    gap: 8px;
-    flex-wrap: wrap;
-  }
-  .how {
-    margin: 2px 0 0;
-    color: var(--ink2);
-    font-size: 0.9em;
-  }
   .dim {
     color: var(--dim);
     margin: 0;

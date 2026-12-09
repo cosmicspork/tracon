@@ -1,6 +1,9 @@
 <script lang="ts">
   import { Card, Help } from '@tracon/ui/svelte'
   import { dock } from '../../lib/dock'
+  import { clock } from '../../lib/clock.svelte'
+  import { formatAge } from '../../lib/format'
+  import { ICON } from '../../lib/icons'
   import { onDestroy, tick } from 'svelte'
   import { api } from '../../lib/api'
   import { autogrow } from '../../lib/autogrow'
@@ -133,6 +136,13 @@
 
   function channelOf(path: string) {
     return loaded?.entries.find((item) => item.entry.path === path)?.channel ?? null
+  }
+
+  /** An entry's row tone: a failed or refused build, one building, one ready, or none yet. */
+  function entryTone(built: RepoImageBuild[], refused: string | null, unbuilt: unknown[]) {
+    if (refused || unbuilt.length || built.some((b) => b.status === 'failed')) return 'crit'
+    if (built.some((b) => b.status === 'building')) return 'run'
+    return built.length ? 'ok' : 'none'
   }
 
   function unbuiltOf(path: string) {
@@ -364,7 +374,7 @@
   {#if moved}
     <div class="held" role="alert" tabindex="-1" bind:this={banner}>
       <p>Changed on the node while you were editing.</p>
-      <div class="acts">
+      <div class="form-acts">
         <button class="btn" type="button" onclick={keepMine} disabled={busy !== ''}>Keep my edits</button>
         <button class="lnk" type="button" onclick={() => void load(true)} disabled={busy !== ''}>Discard them and reload</button>
       </div>
@@ -372,8 +382,9 @@
   {/if}
 
   {#if loaded?.waiting?.length}
-    <div class="waiting">
-      <p><strong>Waiting for you</strong>: repository setups a channel will own, and changes to them.
+    <div class="srow tone-wait waiting">
+      <div class="grow">
+      <p class="nm">Waiting for you</p><p class="body">Repository setups a channel will own, and changes to them.
         {#if loaded.holds_operator_key === false}Choose on a node that holds the operator key.{/if}</p>
       {#each loaded.waiting as item (item.repo)}
         {@const fallback = item.record?.channel ?? item.proposals.find((p) => p.channel)?.channel}
@@ -383,7 +394,7 @@
             <div class="option">
               <span>The channel's ({item.record.channel}): {item.record.removed ? 'removed' : setupLine(item.record.entry)}</span>
               {#if loaded.holds_operator_key}
-                <button class="btn" type="button" disabled={busy !== ''} onclick={() => void keep(item.repo, null, fallback)}>Keep</button>
+                <button class="lnk" type="button" disabled={busy !== ''} onclick={() => void keep(item.repo, null, fallback)}>Keep</button>
               {/if}
             </div>
           {/if}
@@ -392,14 +403,14 @@
               {#if proposal.edit}
                 <span>Changed on {nodeName(proposal.node)}: {proposal.removed ? 'removed' : setupLine(proposal.entry)}</span>
                 {#if loaded.holds_operator_key}
-                  <button class="btn" type="button" disabled={busy !== ''} onclick={() => void keep(item.repo, proposal.node, fallback)}>Confirm</button>
-                  <button class="btn" type="button" disabled={busy !== ''} onclick={() => void decline(item.repo, proposal.node)}>Decline</button>
+                  <button class="lnk" type="button" disabled={busy !== ''} onclick={() => void keep(item.repo, proposal.node, fallback)}>Confirm</button>
+                  <button class="lnk d" type="button" disabled={busy !== ''} onclick={() => void decline(item.repo, proposal.node)}>Decline</button>
                 {/if}
               {:else}
                 <span>From {nodeName(proposal.node)}: {setupLine(proposal.entry)}</span>
                 {#if loaded.holds_operator_key}
-                  <button class="btn" type="button" disabled={busy !== ''} onclick={() => void keep(item.repo, proposal.node, fallback)}>Keep</button>
-                  <button class="btn" type="button" disabled={busy !== ''} onclick={() => void decline(item.repo, proposal.node)}>Decline</button>
+                  <button class="lnk" type="button" disabled={busy !== ''} onclick={() => void keep(item.repo, proposal.node, fallback)}>Keep</button>
+                  <button class="lnk d" type="button" disabled={busy !== ''} onclick={() => void decline(item.repo, proposal.node)}>Decline</button>
                 {/if}
               {/if}
             </div>
@@ -407,22 +418,25 @@
           {#if loaded.holds_operator_key}
             <label class="channel">
               <span>Channel</span>
-              <input bind:value={keepChannel[item.repo]} placeholder={fallback ?? 'personal'} spellcheck="false" />
+              <input class="input mono" bind:value={keepChannel[item.repo]} placeholder={fallback ?? 'personal'} spellcheck="false" />
             </label>
           {/if}
         </div>
       {/each}
+      </div>
     </div>
   {/if}
 
   {#if loaded?.forwarded?.some((item) => !forms.some((form) => form.path === item.repo))}
-    <div class="waiting">
-      <p><strong>Sent for confirmation</strong>: setups changed here that apply once the operator confirms them on a node that holds the operator key.</p>
+    <div class="srow waiting">
+      <div class="grow">
+      <p class="nm">Sent for confirmation</p><p class="body">Setups changed here that apply once the operator confirms them on a node that holds the operator key.</p>
       {#each loaded.forwarded.filter((item) => !forms.some((form) => form.path === item.repo)) as item (item.repo)}
         <div class="choice">
           <code>{item.repo}</code> <small class="dim">{item.removed ? 'removing it' : setupLine(item.entry)}{item.channel ? ` · channel ${item.channel}` : ''}</small>
         </div>
       {/each}
+      </div>
     </div>
   {/if}
 
@@ -440,11 +454,16 @@
       {@const uploads = acceptsUploads(words(form.egress), presets)}
       {#each removedAt(index) as item (item)}{@render removedRow(item)}{/each}
       {#if shownHere(form)}
+      {@const tone = entryTone(built, refused, unbuilt)}
       <details class="entry" open={!form.path || forms.length <= 2}>
-        <summary>
-          <code>{form.path || 'new repository'}</code>
-          <small>
-            {form.source === 'dockerfile' ? `builds ${form.dockerfile || '…'}` : form.source === 'build' ? 'build steps on the base' : form.source === 'image' ? 'pinned image' : 'harness image'}{form.sessionEgress ? ' · registries open to sessions' : ''}{words(form.serviceVolumes).length ? ` · keeps ${words(form.serviceVolumes).join(', ')} data` : ''}{owner ? ` · ${owner.name}'s setup` : ''}
+        <summary class="qrow gutter tone-{tone}">
+          <span class="age">{built.length ? formatAge(built[0].finished_ms ?? built[0].started_ms, clock.now) : ''}</span>
+          <span class="gi" aria-hidden="true">{ICON.repo}</span>
+          <span class="ti"><code>{form.path || 'new repository'}</code></span>
+          <small class="qrow-meta">
+            {#if built.length}<span class="chip solid">{built.some((b) => b.status === 'failed') ? 'build failed' : built.some((b) => b.status === 'building') ? 'building' : 'image ready'}</span>{/if}
+            <span>
+            {form.source === 'dockerfile' ? `builds ${form.dockerfile || '…'}` : form.source === 'build' ? 'build steps on the base' : form.source === 'image' ? 'pinned image' : 'harness image'}{form.sessionEgress ? ' · registries open to sessions' : ''}{words(form.serviceVolumes).length ? ` · keeps ${words(form.serviceVolumes).join(', ')} data` : ''}{owner ? ` · ${owner.name}'s setup` : ''}</span>
           </small>
         </summary>
         {#if owner}
@@ -470,16 +489,16 @@
             </ul>
           {/if}
         {/if}
-        <div class="grid">
-          <label class="wide">
+        <div class="fgrid three">
+          <label class="field s3">
             <span>Repository</span>
-            <input bind:value={form.path} spellcheck="false" placeholder="github.com/owner/name, or /an/absolute/checkout" />
+            <input class="input mono" bind:value={form.path} spellcheck="false" placeholder="github.com/owner/name, or /an/absolute/checkout" />
             <small>First match wins. <Help label="About repository matching">An absolute path is a repository root. A relative one matches the end of a path, so managed clones need no clone root.</Help></small>
           </label>
 
-          <label>
+          <label class="field">
             <span>Image</span>
-            <select bind:value={form.source} >
+            <select class="select" bind:value={form.source}>
               <option value="dockerfile">Built from its Dockerfile</option>
               <option value="build">Build steps on the stock base</option>
               <option value="image">Pinned by hand</option>
@@ -493,97 +512,101 @@
             </small>
           </label>
           {#if form.source === 'dockerfile'}
-            <label>
+            <label class="field">
               <span>Dockerfile</span>
-              <input bind:value={form.dockerfile} spellcheck="false" placeholder=".devcontainer/Dockerfile" />
+              <input class="input mono" bind:value={form.dockerfile} spellcheck="false" placeholder=".devcontainer/Dockerfile" />
             </label>
-            <label>
+            <label class="field">
               <span>Build context</span>
-              <input bind:value={form.context} spellcheck="false" placeholder="the Dockerfile's directory" />
+              <input class="input mono" bind:value={form.context} spellcheck="false" placeholder="the Dockerfile's directory" />
             </label>
           {:else if form.source === 'build'}
-            <label class="wide">
+            <label class="field s3">
               <span>Build steps</span>
-              <textarea class="grow" bind:value={form.build} use:autogrow={form.build} rows="2" spellcheck="false" placeholder="apt-get update&#10;apt-get install -y --no-install-recommends php8.5-gmp"></textarea>
+              <textarea class="input mono grow" bind:value={form.build} use:autogrow={form.build} rows="2" spellcheck="false" placeholder="apt-get update&#10;apt-get install -y --no-install-recommends php8.5-gmp"></textarea>
               <small>One per line, each its own step. They reach only the registries below.</small>
             </label>
           {:else if form.source === 'image'}
-            <label class="wide">
+            <label class="field s3">
               <span>Image</span>
-              <input bind:value={form.image} spellcheck="false" placeholder="localhost/toolchain@sha256:…" />
+              <input class="input mono" bind:value={form.image} spellcheck="false" placeholder="localhost/toolchain@sha256:…" />
             </label>
           {/if}
 
-          <div class="wide sessions">
-            <span class="heading">Required checks</span>
-            <label class="opt-check"><input type="checkbox" bind:checked={form.ownChecks} /> This repository runs required checks</label>
+          <div class="field s3 sessions">
+            <span>Required checks</span>
+            <label class="toggle"><input type="checkbox" bind:checked={form.ownChecks} /> This repository runs required checks</label>
             {#if form.ownChecks}
-              <textarea class="grow" bind:value={form.checks} use:autogrow={form.checks} rows="2" spellcheck="false" placeholder="just check" aria-label="Required checks, one per line"></textarea>
+              <textarea class="input mono grow" bind:value={form.checks} use:autogrow={form.checks} rows="2" spellcheck="false" placeholder="just check" aria-label="Required checks, one per line"></textarea>
               <small>One per line. Empty: no required checks.</small>
             {:else}
               <small>No checks run: there are no node-wide ones, and its reviews say so.</small>
             {/if}
           </div>
 
-          <label class="wide">
+          <label class="field s3">
             <span>Preparation</span>
-            <textarea class="grow" bind:value={form.prepare} use:autogrow={form.prepare} rows="2" spellcheck="false" placeholder="cargo fetch --locked"></textarea>
+            <textarea class="input mono grow" bind:value={form.prepare} use:autogrow={form.prepare} rows="2" spellcheck="false" placeholder="cargo fetch --locked"></textarea>
             <small>One per line, before checks, with registries reachable. Checks run offline.</small>
           </label>
 
-          <label>
+          <label class="field">
             <span>Registries</span>
-            <input bind:value={form.egress} spellcheck="false" placeholder={presets.map(([name]) => name).join(' ')} />
+            <input class="input mono" bind:value={form.egress} spellcheck="false" placeholder={presets.map(([name]) => name).join(' ')} />
             <small>Presets: {presets.map(([name]) => name).join(', ')} · or a host</small>
           </label>
-          <label>
+          <label class="field">
             <span>Time limit (seconds)</span>
-            <input type="number" min="1" bind:value={form.timeout} placeholder="node-wide" />
+            <input class="input mono" type="number" min="1" bind:value={form.timeout} placeholder="node-wide" />
             <small>For preparation, and for each check.</small>
           </label>
 
-          <label class="wide">
+          <label class="field s3">
             <span>Service data kept</span>
-            <input bind:value={form.serviceVolumes} spellcheck="false" placeholder="postgres redis" />
+            <input class="input mono" bind:value={form.serviceVolumes} spellcheck="false" placeholder="postgres redis" />
             <small>Catalogue services whose data this repository keeps between sessions, each in a volume of its own. Reset it under Nodes › Service data. <Help label="About service data">A service not named here starts empty in every session. A kept volume survives sessions, and only you reset it; it goes with the repository's data once no entry names the repository.</Help></small>
           </label>
 
-          <div class="wide sessions">
-            <label class="opt-check"><input type="checkbox" bind:checked={form.sessionEgress} /> Open these registries to this repository's sessions</label>
+          <div class="field s3 sessions">
+            <label class="toggle"><input type="checkbox" bind:checked={form.sessionEgress} /> Open these registries to this repository's sessions</label>
             <small>Lets an agent install dependencies. <Help label="About session registries">Sessions run what a model decides; anything reachable that accepts uploads can receive them.</Help></small>
             {#if form.sessionEgress && uploads.length}
-              <p class="caution">{uploads.join(', ')} reach{uploads.length === 1 ? 'es' : ''} GitHub, which accepts uploads.</p>
+              <p class="note">{uploads.join(', ')} reach{uploads.length === 1 ? 'es' : ''} GitHub, which accepts uploads.</p>
             {/if}
           </div>
         </div>
 
-        {#each entryErrors(index) as message (message)}<p class="error" role="alert">{message}</p>{/each}
-        {#if refused}<p class="error" role="alert">Refused on this node: {refused}</p>{/if}
+        {#each entryErrors(index) as message (message)}<p class="note crit" role="alert">{message}</p>{/each}
+        {#if refused}<p class="note crit" role="alert">Refused on this node: {refused}</p>{/if}
         {#each unbuilt as note (note.repo_path)}
-          <p class="error" role="alert">
+          <p class="note crit" role="alert">
             Not built{built.length > 1 || unbuilt.length > 1 ? ` (${note.repo_path})` : ''}: {note.reason}{note.using ? ` · runs keep using ${note.using}` : ''}
           </p>
         {/each}
 
         {#if built.length}
-          <ul class="builds">
+          <div class="srows builds">
             {#each built as item (item.id)}
-              <li class:failed={item.status === 'failed'}>
-                <span>{item.repo_path} · {buildLine(item)}</span>
+              <div class="srow tone-{item.status === 'failed' ? 'crit' : item.status === 'building' ? 'run' : 'ok'}">
+                <div class="grow">
+                <div class="qrow-meta"><span>{item.repo_path}</span><span>{buildLine(item)}</span></div>
                 {#each item.warnings as command (command)}
-                  <small class="caution">The image has no tool for <code>{command}</code>.</small>
+                  <small class="note">The image has no tool for <code>{command}</code>.</small>
                 {/each}
                 {#if item.status === 'failed' && item.log_tail}
                   <details><summary>Build output</summary><pre>{item.log_tail}</pre></details>
                 {/if}
+                </div>
                 {#if item.kind === 'base' && loaded.can_build}
-                  <button class="lnk" type="button" onclick={() => void build(item.repo_path)} disabled={busy !== '' || item.status === 'building'}>
-                    {busy === `build:${item.repo_path}` ? 'Starting…' : 'Build again'}
-                  </button>
+                  <div class="ra">
+                    <button class="lnk" type="button" onclick={() => void build(item.repo_path)} disabled={busy !== '' || item.status === 'building'}>
+                      {busy === `build:${item.repo_path}` ? 'Starting…' : 'Build again'}
+                    </button>
+                  </div>
                 {/if}
-              </li>
+              </div>
             {/each}
-          </ul>
+          </div>
         {:else if (form.source === 'dockerfile' || form.source === 'build') && form.path}
           <p class="dim">
             Not built · builds on first use.
@@ -597,7 +620,7 @@
           </p>
         {/if}
 
-        <div class="acts">
+        <div class="form-acts entry-foot">
           {#if forms.length > 1}
             <button class="lnk" type="button" onclick={() => move(index, index - 1)} disabled={index === 0 || busy !== ''} aria-label="Move {form.path || 'this entry'} up">Move up</button>
             <button class="lnk" type="button" onclick={() => move(index, index + 1)} disabled={index === forms.length - 1 || busy !== ''} aria-label="Move {form.path || 'this entry'} down">Move down</button>
@@ -610,7 +633,7 @@
 
     {#each removedAt(forms.length) as item (item)}{@render removedRow(item)}{/each}
 
-    <div class="acts">
+    <div class="form-acts">
       <button class="lnk" type="button" onclick={add} disabled={busy !== ''}>+ Add a repository</button>
     </div>
 
@@ -630,54 +653,31 @@
     <p class="dim">Reading the repository table…</p>
   {/if}
 
-  {#if error}<p class="error" role="alert">{error}</p>{/if}
+  {#if error}<p class="note crit" role="alert">{error}</p>{/if}
   {#if note}<p class="note" role="status">{note}</p>{/if}
 </Card>
 
 <style>
-  .entry { background: var(--s2); border-radius: 4px; padding: 10px 12px; display: grid; gap: 12px; }
-  .entry > summary { cursor: pointer; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
-  .entry > summary code { font: 13px var(--mono); overflow-wrap: anywhere; }
-  .entry[open] > summary { margin-bottom: 12px; }
-  .grid { display: grid; gap: 14px 16px; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); align-items: start; }
-  .grid .wide { grid-column: 1 / -1; }
-  label, .sessions { display: grid; gap: 5px; align-content: start; min-width: 0; }
-  label > span:first-child, .heading { font: 500 11px var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink2); }
-  input:not([type='checkbox']), select, textarea {
-    background: var(--s1);
-    border: 0;
-    border-radius: 4px;
-    color: var(--ink);
-    padding: 8px 10px;
-    font: 13px var(--mono);
-    min-width: 0;
-  }
-  input:not([type='checkbox']), select { min-height: 36px; }
-  select { font-family: var(--sans); }
-  input:disabled, select:disabled, textarea:disabled { opacity: 0.5; }
-  label.opt-check { display: flex; align-items: center; gap: 6px; color: var(--ink); }
-  small { font-size: 12.5px; color: var(--dim); }
-  .builds { margin: 12px 0 0; padding: 0; list-style: none; display: grid; gap: 4px; }
-  .builds li { display: grid; gap: 3px; justify-items: start; background: var(--s1); border-radius: 4px; padding: 6px 10px; font: 12px var(--mono); overflow-wrap: anywhere; }
-  .builds li.failed > span { color: var(--crit); }
-  .builds pre { margin: 6px 0 0; max-height: 240px; overflow: auto; white-space: pre-wrap; color: var(--ink2); }
-  .builds details summary { cursor: pointer; color: var(--ink2); }
-  .acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
-  .entry .acts { margin-top: 12px; }
-  .caution { margin: 0; color: var(--wait); font-size: 12.5px; }
+  .entry { display: grid; gap: 12px; min-width: 0; }
+  .entry > summary { cursor: pointer; list-style: none; --tone-ground: var(--s2); }
+  .entry > summary::-webkit-details-marker { display: none; }
+  .entry > summary code { font: 13px var(--mono); }
+  .entry > summary .qrow-meta { grid-column: 3; }
+  .entry[open] { padding-bottom: 12px; border-bottom: 1px solid var(--rule); }
+  .entry > :not(summary) { margin-left: 14px; margin-right: 4px; }
+  .entry-foot { margin-top: 4px; }
+  .waiting .body { margin: 2px 0 6px; }
+  .waiting .option { display: flex; gap: 8px 14px; align-items: center; justify-content: space-between; flex-wrap: wrap; font-size: 12.5px; margin: 4px 0 0 12px; }
   .bad, .error { color: var(--crit); }
   .dim, .note, .error { margin: 0; font-size: 12.5px; }
   .dim { color: var(--dim); }
-  .waiting { border: 1px solid var(--line, currentColor); border-radius: 6px; padding: 8px 10px; margin: 8px 0; }
   .waiting .choice { margin: 6px 0; }
-  .waiting .option { display: flex; gap: 8px; align-items: center; justify-content: space-between; font-size: 12.5px; margin: 4px 0 0 12px; }
   .node-builds { list-style: none; margin: 4px 0 8px; padding: 0; font-size: 12.5px; }
   .node-builds li { margin: 2px 0; }
   .node-builds li.failed { color: var(--crit); }
   .node-builds li.pending, .node-builds li.rebuilding, .node-builds li.no_builder { color: var(--dim); }
   .node-builds pre { margin: 2px 0 0 12px; white-space: pre-wrap; font-size: 11.5px; max-height: 8em; overflow: auto; }
   .waiting .channel { display: flex; gap: 6px; align-items: center; margin: 4px 0 0 12px; font-size: 12.5px; }
-  .note { color: var(--ok); }
   .removed { opacity: 0.75; }
   .removed .line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
   .removed code { font: 13px var(--mono); overflow-wrap: anywhere; }

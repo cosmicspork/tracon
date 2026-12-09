@@ -47,7 +47,7 @@
   import SharedSignIns from '../components/settings/SharedSignIns.svelte'
   import PolicyManagement from '../components/settings/PolicyManagement.svelte'
   import ModelPicker from '../components/ModelPicker.svelte'
-  import { Card, Help, Segmented, Toggle } from '@tracon/ui/svelte'
+  import { Card, Help, SectionNav, Segmented, Toggle } from '@tracon/ui/svelte'
   import ConfigForm from '../components/settings/ConfigForm.svelte'
   import { preferences as desktopPreferences, setPreferences as setDesktopPreferences, type DesktopPrefs } from '../lib/desktop-prefs'
   import { setTheme, storedTheme, themes, type Theme } from '../lib/theme'
@@ -111,11 +111,26 @@
     device: 'This browser and the app it runs in, on no other device.',
   }
   const activeSection = $derived(settingsSection(router.hash))
+  /** When a grant runs out, as an age: "expires in 3d", or "expired 2h ago". */
+  function expiresIn(ms: number) {
+    return ms > clock.now ? `expires in ${formatAge(clock.now - (ms - clock.now), clock.now)}` : `expired ${formatAge(ms, clock.now)} ago`
+  }
+  /** Each external channel's Copy: copied, or refused (the command stays selectable). */
+  let copied = $state<Record<string, 'copied' | 'refused'>>({})
+  async function copyCommand(name: string, command: string) {
+    try {
+      await navigator.clipboard.writeText(command)
+      copied = { ...copied, [name]: 'copied' }
+    } catch {
+      copied = { ...copied, [name]: 'refused' }
+    }
+  }
   // A phone scrolls the tabs sideways; the open one must not be off-screen.
-  let sectionNav = $state<HTMLElement>()
   $effect(() => {
     void activeSection
-    tick().then(() => sectionNav?.querySelector('a.on')?.scrollIntoView({ inline: 'nearest', block: 'nearest' }))
+    tick().then(() =>
+      document.querySelector('.setnav [role="radio"][aria-checked="true"]')?.scrollIntoView({ inline: 'nearest', block: 'nearest' }),
+    )
   })
   let adminRevision = $state(0)
   // Bumped when either credential card changes what the node holds, so the
@@ -711,30 +726,33 @@
   }
 </script>
 
-<div class="h4">
-  Settings
-  <b>{store.node?.name ?? 'this node'}</b>
+<div class="phead">
+  <h1 class="h4">Settings <b>{store.node?.name ?? 'this node'}</b></h1>
+  <span class="spacer"></span>
   {#if scannable}
-    <span class="scan">
-      <QrScanner
-        label="Scan a QR code"
-        accept={['approve']}
-        onresult={(r) => {
-          if (r.kind === 'approve') openApproval(r.id)
-        }}
-      />
-    </span>
+    <QrScanner
+      label="Scan a QR code"
+      accept={['approve']}
+      onresult={(r) => {
+        if (r.kind === 'approve') openApproval(r.id)
+      }}
+    />
   {/if}
 </div>
 
-<nav class="section-nav" aria-label="Settings sections" bind:this={sectionNav}>
-  {#each sections as [id, label] (id)}
-    <a href="#{id}" class:on={activeSection === id} aria-current={activeSection === id ? 'page' : undefined}>{label}</a>
-  {/each}
-</nav>
-<p class="scope-line">{SCOPE_LINE[activeSection]}</p>
-{#if activeSection === 'nodes'}<NodePicker />{/if}
-{#if activeSection === 'channels'}<ChannelPicker />{/if}
+<div class="setnav">
+  <SectionNav
+    label="Settings sections"
+    sections={sections.map(([value, label]) => ({ value, label }))}
+    value={activeSection}
+    onchange={(id) => router.go(`/settings${router.search}#${id}`)}
+  >
+    <span class="spacer"></span>
+    {#if activeSection === 'nodes'}<NodePicker />{/if}
+    {#if activeSection === 'channels'}<ChannelPicker />{/if}
+  </SectionNav>
+</div>
+<p class="note scope-note">{SCOPE_LINE[activeSection]}</p>
 
 {#if error}<div class="banner crit">{error}</div>{/if}
 {#if !local && activeSection !== 'device'}
@@ -761,80 +779,88 @@
     {#if paired && store.mesh}
       {@const m = store.mesh}
       {@const down = m.hub.state === 'unreachable'}
-      <div class="hub" class:off={down || unpaired}>
-        <span class="bar"></span>
-        <span class="nm">{hubHost}<small>{m.hub_url}</small></span>
-        <span class="st">
-          <span class="l" class:off={down}>
-            {#if down && m.hub.state === 'unreachable'}
-              unreachable for {formatAge(m.hub.since_ms, clock.now)}
-            {:else if m.last_ok_ms}
-              heard {formatAge(m.last_ok_ms, clock.now)} ago
+      <div class="srows">
+        <div class="srow hub tone-{down ? 'crit' : unpaired ? 'dim' : 'ok'}" class:off={down || unpaired}>
+          <div class="grow">
+            <div class="nm">{hubHost} <span class="kind">{m.hub_url}</span></div>
+            <div class="qrow-meta">
+              {#if down && m.hub.state === 'unreachable'}
+                <span>unreachable for {formatAge(m.hub.since_ms, clock.now)}</span>
+              {:else if m.last_ok_ms}
+                <span>heard {formatAge(m.last_ok_ms, clock.now)} ago</span>
+              {/if}
+              <span>{m.queued} queued</span>
+              <span>{m.delivered_since_reconnect} delivered since reconnect</span>
+              {#if m.undecryptable}<span>{m.undecryptable} unreadable</span>{/if}
+              {#if m.held}<span>{m.held} held for a key</span>{/if}
+            </div>
+            {#if m.last_error}<div class="qrow-meta"><span class="note crit">{m.last_error}</span></div>{/if}
+            {#if m.last_refusal}<div class="qrow-meta"><span class="note crit">refused: {m.last_refusal}</span></div>{/if}
+            {#if unpairing && !unpaired}
+              <div class="body note crit">Forget this hub on restart? Channels and keys stay; joining again requires a new invitation.</div>
             {/if}
-          </span>
-          <span>{m.queued} queued · {m.delivered_since_reconnect} delivered since reconnect{m.undecryptable ? ` · ${m.undecryptable} unreadable` : ''}{m.held ? ` · ${m.held} held for a key` : ''}</span>
-          {#if m.last_error}<span class="l bad">{m.last_error}</span>{/if}
-          {#if m.last_refusal}<span class="l bad">refused: {m.last_refusal}</span>{/if}
-        </span>
-        <div class="end">
-          {#if unpaired}
-            <small>Restart the serving node to disconnect.</small>
-          {:else if unpairing}
-            <span class="note crit">Forget this hub on restart? Channels and keys stay; joining again requires a new invitation.</span>
-            <button class="lnk d" disabled={busy !== ''} onclick={unpair}>{busy === 'unpair' ? 'Unpairing…' : 'Confirm unpair'}</button>
-            <button class="lnk" disabled={busy !== ''} onclick={() => (unpairing = false)}>Keep mesh</button>
-          {:else}
-            <button class="lnk d" disabled={busy !== ''} onclick={() => (unpairing = true)}>Unpair</button>
-          {/if}
+          </div>
+          <div class="ra">
+            {#if unpaired}
+              <small class="note">Restart the serving node to disconnect.</small>
+            {:else if unpairing}
+              <button class="lnk d" disabled={busy !== ''} onclick={unpair}>{busy === 'unpair' ? 'Unpairing…' : 'Confirm unpair'}</button>
+              <button class="lnk" disabled={busy !== ''} onclick={() => (unpairing = false)}>Keep mesh</button>
+            {:else}
+              <button class="lnk d" disabled={busy !== ''} onclick={() => (unpairing = true)}>Unpair</button>
+            {/if}
+          </div>
         </div>
       </div>
     {/if}
     {#if !paired}
-      <div class="pairing">
-        <label class="entry">
+      <div class="fgrid">
+        <label class="field s2">
           <span>Join an existing hub</span>
-          <input bind:value={invitation} placeholder="full invitation URL" spellcheck="false" />
+          <input class="input mono" bind:value={invitation} placeholder="full invitation URL" spellcheck="false" />
           <small>From <code>tracon mesh invite</code>.</small>
         </label>
-        <div class="acts">
-          <button class="btn" onclick={startEnroll} disabled={!invitation.trim() || busy !== ''}>
-            {busy === 'enroll' ? 'Joining…' : 'Join hub'}
-          </button>
+      </div>
+      <div class="form-acts">
+        <button class="btn" onclick={startEnroll} disabled={!invitation.trim() || busy !== ''}>
+          {busy === 'enroll' ? 'Joining…' : 'Join hub'}
+        </button>
+      </div>
+      {#if enroll}
+        <ul class="log">
+          {#each enroll.lines as line, i (i)}<li>{line}</li>{/each}
+          {#if enroll.error}<li class="bad">{enroll.error}</li>{/if}
+        </ul>
+        {#if enroll.done && enroll.channels.length}<small class="note">Channels received: {enroll.channels.join(', ')}.</small>{/if}
+        {#if enroll.done && enroll.restart_required}<small class="note ok">Joined. Restart the node to connect.</small>{/if}
+      {/if}
+      {#if enrollPollError}<small class="note crit">{enrollPollError}</small>{/if}
+      <div class="sub">
+        <p class="lbl-caps">Set up the first node</p>
+        <div class="fgrid">
+          <label class="field s2">
+            <span>Hub URL</span>
+            <input class="input mono" bind:value={hubUrl} placeholder="https://hub.example.com" spellcheck="false" />
+            <small>Creates the mesh channel and trusts this hub.</small>
+          </label>
         </div>
-        {#if enroll}
-          <ul class="log">
-            {#each enroll.lines as line, i (i)}<li>{line}</li>{/each}
-            {#if enroll.error}<li class="bad">{enroll.error}</li>{/if}
-          </ul>
-          {#if enroll.done && enroll.channels.length}<small>Channels received: {enroll.channels.join(', ')}.</small>{/if}
-          {#if enroll.done && enroll.restart_required}<small class="good">Joined. Restart the node to connect.</small>{/if}
-        {/if}
-        {#if enrollPollError}<small class="bad">{enrollPollError}</small>{/if}
-        <details class="first-node">
-          <summary>Set up the first node</summary>
-          <div class="first-node-body">
-            <label class="entry">
-              <span>Hub URL</span>
-              <input bind:value={hubUrl} placeholder="https://hub.example.com" spellcheck="false" />
-              <small>Creates the mesh channel and trusts this hub.</small>
-            </label>
-            <div class="acts">
-              <button class="btn" onclick={initMesh} disabled={!hubUrl.trim() || busy !== ''}>{busy === 'mesh' ? 'Preparing…' : 'Prepare first node'}</button>
-            </div>
-            {#if meshInit}
-              <div class="mesh-result">
-                <b>Serving node prepared</b>
-                <small>Hub URL: {meshInit.hub_url}</small>
-                <label class="entry"><span>Hub admission value</span><input value={meshInit.admit_with} readonly /></label>
-                <div class="copy-value">
-                  <button class="lnk" onclick={copyAdmit}>{admitCopied ? 'Copied' : 'Copy'}</button>
-                  {#if admitCopyError}<small class="bad">{admitCopyError}</small>{/if}
-                </div>
-                <ol><li>Configure and start the hub with that exact value.</li><li>Restart tracon on this node so it dials the hub.</li></ol>
+        <div class="form-acts">
+          <button class="btn" onclick={initMesh} disabled={!hubUrl.trim() || busy !== ''}>{busy === 'mesh' ? 'Preparing…' : 'Prepare first node'}</button>
+        </div>
+        {#if meshInit}
+          <div class="srow mesh-result">
+            <div class="grow">
+              <div class="nm">Serving node prepared</div>
+              <div class="qrow-meta"><span>hub URL: {meshInit.hub_url}</span></div>
+              <label class="field"><span>Hub admission value</span><input class="input mono" value={meshInit.admit_with} readonly /></label>
+              <div class="form-acts">
+                <button class="lnk" onclick={copyAdmit}>{admitCopied ? 'Copied' : 'Copy'}</button>
+                {#if admitCopyError}<small class="note crit">{admitCopyError}</small>{/if}
               </div>
-            {/if}
+              <ol><li>Configure and start the hub with that exact value.</li><li>Restart tracon on this node so it dials the hub.</li></ol>
+            </div>
           </div>
-        </details>
+        {/if}
       </div>
     {/if}
   </Card>
@@ -845,13 +871,11 @@
   <Passkeys />
   {#if !desktopUpdate && !desktopSetup && !desktopUpdatesAvailable()}
     <Card title="Version" note="This page, and the release each node runs.">
-      <dl class="facts">
-        <div><dt>This page</dt><dd>{versionLabel(__TRACON_VERSION__, __TRACON_BUILD__) || 'unknown build'}</dd></div>
+      <dl class="kv">
+        <dt>this page</dt><dd>{versionLabel(__TRACON_VERSION__, __TRACON_BUILD__) || 'unknown build'}</dd>
         {#each store.nodes as node (node.id)}
-          <div>
-            <dt>{node.name}{node.is_self ? ' · serving' : ''}</dt>
-            <dd>{versionLabel(node.application_version, node.application_build) || 'not reported'}{node.is_self || node.reachable ? '' : ' · last reported'}</dd>
-          </div>
+          <dt>{node.name}{node.is_self ? ' · serving' : ''}</dt>
+          <dd>{versionLabel(node.application_version, node.application_build) || 'not reported'}{node.is_self || node.reachable ? '' : ' · last reported'}</dd>
         {/each}
       </dl>
     </Card>
@@ -863,131 +887,131 @@
 {#if activeSection === 'channels'}
 <Scope label={shownCh ? `nodes holding ${shownCh}` : 'the nodes holding each channel'}>
   <Card title="Channels" note="A channel is a shared key; only nodes holding it read its work. Each sets default plan, execute and review models.">
-    <form class="inline-form" onsubmit={(event) => { event.preventDefault(); void addChannel() }}>
-      <input bind:value={channelName} placeholder="New channel name" aria-label="New channel name" spellcheck="false" />
-      <button class="btn" type="submit" disabled={!channelName.trim() || busy !== ''}>Create channel</button>
-      {#if channelNote}<small>{channelNote}</small>{/if}
-    </form>
+    {#snippet actions()}
+      {#if shownCh && savedChannel === shownCh}<span class="note ok">saved · handed to members</span>{/if}
+      {#if shownCh && open_channels.some((c) => c.name === shownCh)}
+        <button class="lnk" disabled={busy !== ''} onclick={() => archiveChannel(shownCh, true)}>Archive {shownCh}</button>
+      {/if}
+    {/snippet}
     {#if store.channels.length === 0}
       <div class="empty">No channels yet.</div>
     {:else}
       {#if models.length === 0}
         <div class="empty">No node offers a model yet. Channel lifecycle still works; <a href="#nodes">connect a provider</a> before choosing model defaults.</div>
       {/if}
-      <div class="channel-table">
-        <div class="ch head" aria-hidden="true"><span>Channel</span><span>Plan model</span><span>Execute model</span><span>Review model</span><span></span></div>
-        {#each open_channels.filter((c) => c.name === shownCh) as c (c.name)}
-          {@const plan = phaseDefaults(c.bindings, 'plan')}
-          {@const execute = phaseDefaults(c.bindings, 'execute')}
-          {@const review = phaseDefaults(c.bindings, 'review')}
-          {@const exh = exhaustionDraft[c.name] ?? exhaustionDefaults(c.bindings)}
-          {@const triggers = reviewTriggers(c)}
-          <div class="ch">
-            <span class="nm">{c.name}</span>
-            {#each [['plan', plan], ['execute', execute], ['review', review]] as const as [ph, b] (ph)}
-              <label>
-                <span class="phase">{ph === 'plan' ? 'Plan' : ph === 'execute' ? 'Execute' : 'Review'}</span>
-                <ModelPicker
-                  value={b.model ?? ''}
-                  {models}
-                  recent={recentModels}
-                  none={ph === 'review' ? 'none' : 'per session'}
-                  disabled={busy !== ''}
-                  onchange={(v) => bindModel(c.name, ph, v)}
-                />
-              </label>
-            {/each}
-            <div class="end">
-              {#if savedChannel === c.name}<small>saved · handed to members</small>{/if}
-              <button class="lnk" disabled={busy !== ''} onclick={() => archiveChannel(c.name, true)}>Archive</button>
+      {#each open_channels.filter((c) => c.name === shownCh) as c (c.name)}
+        {@const plan = phaseDefaults(c.bindings, 'plan')}
+        {@const execute = phaseDefaults(c.bindings, 'execute')}
+        {@const review = phaseDefaults(c.bindings, 'review')}
+        {@const exh = exhaustionDraft[c.name] ?? exhaustionDefaults(c.bindings)}
+        {@const triggers = reviewTriggers(c)}
+        <div class="fgrid three channel-fields">
+          {#each [['plan', plan], ['execute', execute], ['review', review]] as const as [ph, b] (ph)}
+            <div class="field">
+              <span>{ph === 'plan' ? 'Plan model' : ph === 'execute' ? 'Execute model' : 'Review model'}</span>
+              <ModelPicker
+                value={b.model ?? ''}
+                {models}
+                recent={recentModels}
+                none={ph === 'review' ? 'none' : 'per session'}
+                disabled={busy !== ''}
+                onchange={(v) => bindModel(c.name, ph, v)}
+              />
             </div>
-            <div class="exh">
-              {#each [['session', 'Review submissions from sessions here'], ['external', 'Review submissions from external harnesses']] as const as [source, label] (source)}
-                <label>
-                  <span>{label}</span>
-                  <select
-                    value={triggers[source]}
-                    disabled={busy !== ''}
-                    onchange={(e) => bindTrigger(c, source, e.currentTarget.value as ReviewTrigger)}
-                  >
-                    <option value="auto">auto · on submission</option>
-                    <option value="manual">manual · from the review</option>
-                  </select>
-                </label>
-              {/each}
-              {#if !review.model}<small class="note">no review model chosen</small>{/if}
+          {/each}
+          {#each [['session', "Review sessions' submissions"], ['external', "Review external harnesses'"]] as const as [source, label] (source)}
+            <label class="field">
+              <span>{label}</span>
+              <select
+                class="select"
+                value={triggers[source]}
+                disabled={busy !== ''}
+                onchange={(e) => bindTrigger(c, source, e.currentTarget.value as ReviewTrigger)}
+              >
+                <option value="auto">auto · on submission</option>
+                <option value="manual">manual · from the review</option>
+              </select>
+              {#if source === 'external' && !review.model}<small>No review model chosen: nothing reviews until one is.</small>{/if}
+            </label>
+          {/each}
+          <label class="field">
+            <span>When CI fails on a published change</span>
+            <select
+              class="select"
+              value={String(followUpsOf(c.bindings))}
+              disabled={busy !== ''}
+              onchange={(e) => bindFollowUp(c.name, Number(e.currentTarget.value))}
+            >
+              <option value="0">tell me · I continue it</option>
+              <option value="1">hand it back to its session · once</option>
+              <option value="2">hand it back to its session · up to 2 times</option>
+              <option value="3">hand it back to its session · up to 3 times</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>When a provider is exhausted</span>
+            <select
+              class="select"
+              value={exh.policy}
+              disabled={busy !== ''}
+              onchange={(e) =>
+                bindExhaustion(c.name, { policy: e.currentTarget.value as ExhaustionPolicy, fallback: exh.fallback })}
+            >
+              <option value="pause">pause until reset</option>
+              <option value="fallback">fall back, else wait for you</option>
+              <option value="fallback_then_wait">fall back, else pause until reset</option>
+            </select>
+          </label>
+          {#if exh.policy !== 'pause'}
+            <div class="field">
+              <span>Fallback model</span>
+              <ModelPicker
+                value={exh.fallback ?? ''}
+                {models}
+                recent={recentModels}
+                none="choose a model"
+                disabled={busy !== ''}
+                onchange={(v) => bindExhaustion(c.name, { policy: exh.policy, fallback: v })}
+              />
+              {#if !exh.fallback}<small>Needs a fallback model.</small>{/if}
             </div>
-            <div class="exh">
-              <label>
-                <span>When CI fails on a published change</span>
-                <select
-                  value={String(followUpsOf(c.bindings))}
-                  disabled={busy !== ''}
-                  onchange={(e) => bindFollowUp(c.name, Number(e.currentTarget.value))}
-                >
-                  <option value="0">tell me · I continue it</option>
-                  <option value="1">hand it back to its session · once</option>
-                  <option value="2">hand it back to its session · up to 2 times</option>
-                  <option value="3">hand it back to its session · up to 3 times</option>
-                </select>
-              </label>
-            </div>
-            <div class="exh">
-              <label>
-                <span>When a provider is exhausted</span>
-                <select
-                  value={exh.policy}
-                  disabled={busy !== ''}
-                  onchange={(e) =>
-                    bindExhaustion(c.name, { policy: e.currentTarget.value as ExhaustionPolicy, fallback: exh.fallback })}
-                >
-                  <option value="pause">pause until reset</option>
-                  <option value="fallback">fall back, else wait for you</option>
-                  <option value="fallback_then_wait">fall back, else pause until reset</option>
-                </select>
-              </label>
-              {#if exh.policy !== 'pause'}
-                <label>
-                  <span>Fallback model</span>
-                  <ModelPicker
-                    value={exh.fallback ?? ''}
-                    {models}
-                    recent={recentModels}
-                    none="choose a model"
-                    disabled={busy !== ''}
-                    onchange={(v) => bindExhaustion(c.name, { policy: exh.policy, fallback: v })}
-                  />
-                </label>
-                {#if !exh.fallback}<small class="note">needs a fallback model</small>{/if}
-              {/if}
-            </div>
-          </div>
-        {/each}
-      </div>
+          {/if}
+        </div>
+      {/each}
     {/if}
+    <div class="sub">
+      <form class="form-acts" onsubmit={(event) => { event.preventDefault(); void addChannel() }}>
+        <input class="input new-channel" bind:value={channelName} placeholder="New channel name" aria-label="New channel name" spellcheck="false" />
+        <button class="btn" type="submit" disabled={!channelName.trim() || busy !== ''}>Create channel</button>
+        {#if channelNote}<small class="note">{channelNote}</small>{/if}
+      </form>
+    </div>
   </Card>
 
   {#if archived_channels.length}
     <Card title="Archived channels" scope="every node" note="Kept in history. No new sessions.">
-      <div class="channel-table">
+      <div class="srows">
         {#each archived_channels as c (c.name)}
-          <div class="ch off">
-            <span class="nm">{c.name}</span>
-            {#if deleting === c.name}
-              <span class="note crit">Delete this channel and its key from the serving node? Sessions and work remain in history; member nodes may still hold their copies until propagation.</span>
-              <div class="end">
+          <div class="srow" class:tone-crit={deleting === c.name}>
+            <div class="grow">
+              <div class="nm">{c.name}</div>
+              {#if deleting === c.name}
+                <div class="body">Delete this channel and its key from the serving node? Sessions and work remain in history; member nodes may still hold their copies until propagation.</div>
+              {:else}
+                <div class="qrow-meta"><span>{c.nodes.length} node{c.nodes.length === 1 ? ' still holds' : 's still hold'} its key</span></div>
+              {/if}
+            </div>
+            <div class="ra">
+              {#if deleting === c.name}
                 <button class="lnk d" disabled={busy !== ''} onclick={() => deleteChannel(c.name)}>
                   {busy === 'channel-delete' ? 'Deleting…' : 'Confirm delete'}
                 </button>
                 <button class="lnk" disabled={busy !== ''} onclick={() => (deleting = '')}>Keep channel</button>
-              </div>
-            {:else}
-              <span class="note">{c.nodes.length} node{c.nodes.length === 1 ? ' still holds' : 's still hold'} its key</span>
-              <div class="end">
+              {:else}
                 <button class="lnk" disabled={busy !== ''} onclick={() => archiveChannel(c.name, false)}>Restore</button>
                 <button class="lnk d" disabled={busy !== ''} onclick={() => (deleting = c.name)}>Delete</button>
-              </div>
-            {/if}
+              {/if}
+            </div>
           </div>
         {/each}
       </div>
@@ -1088,18 +1112,30 @@
         <div class="banner crit">No verified policy is active. Install a signed policy before granting consequential actions.</div>
       {/if}
       {#if authority.grants.length}
-        <div class="rows">
+        <div class="srows">
           {#each authority.grants as item (item.id)}
-            <div class:dim={item.revoked_ms !== null} class="grant">
-              <b>{item.verdict} {item.action}</b>
-              <span>{item.target} · {item.channel}{#if item.session_id}{' · '}<Name kind="session" id={item.session_id} href="/sessions/{item.session_id}" />{/if}{item.revision ? ` · revision ${item.revision}` : ''}{item.expires_ms ? ` · expires ${new Date(item.expires_ms).toLocaleString()}` : ''}</span>
-              <small>{item.reason}</small>
-              {#if item.revoked_ms !== null}
-                <small>revoked</small>
-              {:else if revoking === item.id}
-                <div class="acts"><small>Revoke this local grant immediately? Future actions will be evaluated again.</small><button class="btn d" onclick={() => revokeGrant(item.id)} disabled={busy !== ''}>Confirm revoke</button><button class="lnk" onclick={() => (revoking = '')} disabled={busy !== ''}>Keep grant</button></div>
-              {:else}
-                <div class="acts"><button class="lnk d" onclick={() => (revoking = item.id)} disabled={busy !== ''}>Revoke</button></div>
+            <div class="srow grant" class:tone-crit={revoking === item.id} class:off={item.revoked_ms !== null}>
+              <div class="grow">
+                <div class="nm">{item.verdict} {item.action}{#if item.revoked_ms !== null}{' '}<span class="chip off">revoked</span>{/if}</div>
+                <div class="qrow-meta">
+                  <span>{item.target}</span>
+                  <span>{item.channel}</span>
+                  {#if item.session_id}<span><Name kind="session" id={item.session_id} href="/sessions/{item.session_id}" /></span>{/if}
+                  {#if item.revision}<span>revision {item.revision}</span>{/if}
+                  {#if item.expires_ms}<span>{expiresIn(item.expires_ms)}</span>{/if}
+                </div>
+                <div class="body">{item.reason}</div>
+                {#if revoking === item.id}<div class="body note crit">Revoke this local grant immediately? Future actions will be evaluated again.</div>{/if}
+              </div>
+              {#if item.revoked_ms === null}
+                <div class="ra">
+                  {#if revoking === item.id}
+                    <button class="btn d" onclick={() => revokeGrant(item.id)} disabled={busy !== ''}>Confirm revoke</button>
+                    <button class="lnk" onclick={() => (revoking = '')} disabled={busy !== ''}>Keep grant</button>
+                  {:else}
+                    <button class="lnk d" onclick={() => (revoking = item.id)} disabled={busy !== ''}>Revoke</button>
+                  {/if}
+                </div>
               {/if}
             </div>
           {/each}
@@ -1112,30 +1148,32 @@
   {#if authority}
     <Card title="New local grant" note={authority.policy.trusted ? `Signed policy v${authority.policy.version} is trusted. A local grant can't change signing keys, trust roots or a signed denial.` : undefined}>
       {#if grantConfirmation}
-        <div class="grant-confirmation">
-          <b>Confirm this exact local grant</b>
-          <span>{grantConfirmation.verdict} {grantConfirmation.action} · {grantConfirmation.target} · channel {grantConfirmation.channel}{#if grantConfirmation.session_id}{' · '}<Name kind="session" id={grantConfirmation.session_id} />{/if}{grantConfirmation.revision ? ` · immutable revision ${grantConfirmation.revision}` : ''}{grantConfirmation.expires_ms ? ` · expires ${new Date(grantConfirmation.expires_ms).toLocaleString()}` : ''}</span>
-          <small>{grantConfirmation.reason}</small>
-          <div class="acts">
+        <div class="srow tone-wait grant-confirmation">
+          <div class="grow">
+          <div class="nm">Confirm this exact local grant</div>
+          <span>{grantConfirmation.verdict} {grantConfirmation.action} · {grantConfirmation.target} · channel {grantConfirmation.channel}{#if grantConfirmation.session_id}{' · '}<Name kind="session" id={grantConfirmation.session_id} />{/if}{grantConfirmation.revision ? ` · immutable revision ${grantConfirmation.revision}` : ''}{grantConfirmation.expires_ms ? ` · ${expiresIn(grantConfirmation.expires_ms)}` : ''}</span>
+          <div class="body">{grantConfirmation.reason}</div>
+          </div>
+          <div class="ra">
             <button class="btn p" onclick={saveGrant} disabled={busy !== ''}>{busy === 'authority' ? 'Saving…' : 'Confirm local grant'}</button>
             <button class="lnk" onclick={() => (grantConfirmation = null)} disabled={busy !== ''}>Edit grant</button>
           </div>
         </div>
       {:else}
-        <div class="grid">
-          <label><span>Action</span><select bind:value={grant.action}><option value="merge">merge</option><option value="publish">publish</option><option value="plugin_call">plugin call</option><option value="deploy">deploy</option><option value="terminal">terminal</option><option value="fetch">fetch</option></select></label>
-          <label><span>Decision</span><select bind:value={grant.verdict}><option value="ask">ask · safe default</option><option value="allow">allow</option><option value="deny">deny</option></select></label>
-          <label><span>Resource type</span><select bind:value={grantResource}><option value="repository">pull or merge request</option><option value="deployment">GitLab deployment</option><option value="plugin">consequential plugin call</option><option value="advanced">advanced canonical target</option></select></label>
-          <label><span>Channel scope</span><input bind:value={grant.channel} placeholder={store.node?.default_channel ?? 'personal'} /></label>
-          <label class="wide"><span>Exact target</span><input bind:value={grant.target} placeholder={grantTargetHint} spellcheck="false" /><small>One identifier; the grant matches only this.</small></label>
-          <label class="wide"><span>Reason</span><input bind:value={grant.reason} placeholder="why this exact scoped action is needed" /></label>
+        <div class="fgrid three">
+          <label class="field"><span>Action</span><select class="select" bind:value={grant.action}><option value="merge">merge</option><option value="publish">publish</option><option value="plugin_call">plugin call</option><option value="deploy">deploy</option><option value="terminal">terminal</option><option value="fetch">fetch</option></select></label>
+          <label class="field"><span>Decision</span><select class="select" bind:value={grant.verdict}><option value="ask">ask · safe default</option><option value="allow">allow</option><option value="deny">deny</option></select></label>
+          <label class="field"><span>Resource type</span><select class="select" bind:value={grantResource}><option value="repository">pull or merge request</option><option value="deployment">GitLab deployment</option><option value="plugin">consequential plugin call</option><option value="advanced">advanced canonical target</option></select></label>
+          <label class="field"><span>Channel scope</span><input class="input mono" bind:value={grant.channel} placeholder={store.node?.default_channel ?? 'personal'} /><small>Empty: node default.</small></label>
+          <label class="field s2"><span>Exact target</span><input class="input mono" bind:value={grant.target} placeholder={grantTargetHint} spellcheck="false" /><small>One identifier; the grant matches only this.</small></label>
+          <label class="field s3"><span>Reason</span><input class="input" bind:value={grant.reason} placeholder="why this exact scoped action is needed" /></label>
         </div>
         <details class="advanced-grant">
           <summary>Advanced scope and expiry</summary>
-          <div class="grid">
-            <label><span>Session (optional)</span><input bind:value={grant.session_id} placeholder="limit to one session id" /></label>
-            <label><span>Immutable revision (optional)</span><input bind:value={grant.revision} placeholder="commit SHA" /><small>Required to allow merge, publish or deploy.</small></label>
-            <label><span>Expires at (optional)</span><input type="datetime-local" value={grant.expires_ms ? new Date(grant.expires_ms).toISOString().slice(0, 16) : ''} onchange={(event) => grant.expires_ms = event.currentTarget.value ? Date.parse(event.currentTarget.value) : null} /></label>
+          <div class="fgrid three">
+            <label class="field"><span>Session (optional)</span><input class="input mono" bind:value={grant.session_id} placeholder="limit to one session id" /></label>
+            <label class="field"><span>Immutable revision (optional)</span><input class="input mono" bind:value={grant.revision} placeholder="commit SHA" /><small>Required to allow merge, publish or deploy.</small></label>
+            <label class="field"><span>Expires at (optional)</span><input class="input" type="datetime-local" value={grant.expires_ms ? new Date(grant.expires_ms).toISOString().slice(0, 16) : ''} onchange={(event) => grant.expires_ms = event.currentTarget.value ? Date.parse(event.currentTarget.value) : null} /></label>
           </div>
         </details>
         {#if grant.action === 'terminal'}
@@ -1144,7 +1182,7 @@
         {#if grant.action === 'fetch'}
           <p class="why">Target: a URL pattern (<code>https://docs.rs/*</code>) or a host (<code>*.python.org</code>), with <code>*</code> the only wildcard. <Help label="About fetch grants">The channel's fetch allow list: an allowed pattern lets web_fetch fetch what it covers without asking, a denied one refuses it. A signed policy denial still wins.</Help></p>
         {/if}
-        <div class="acts"><button class="btn p" onclick={reviewGrant} disabled={busy !== ''}>Review grant</button><small>Empty channel: node default.</small></div>
+        <div class="form-acts"><button class="btn p" onclick={reviewGrant} disabled={busy !== ''}>Review grant</button></div>
       {/if}
     </Card>
   {/if}  {#if settingsNode.node}
@@ -1156,14 +1194,16 @@
     </Card>
   {:else}
   <Card title="Operator access" note="For reaching this node from another device. Rotating it signs out every other client.">
-    <label class="entry">
-      <span>Address other devices use</span>
-      <input bind:value={publicUrl} placeholder="https://node.tailnet.ts.net" spellcheck="false" />
-    </label>
+    <div class="fgrid">
+      <label class="field s2">
+        <span>Address other devices use</span>
+        <input class="input mono" bind:value={publicUrl} placeholder="https://node.tailnet.ts.net" spellcheck="false" />
+      </label>
+    </div>
     {#if rotatingToken}
-      <div class="grant-confirmation"><b>Create or replace operator access?</b><span>Other signed-in browsers and desktop clients lose access. The replacement is shown only here; save it immediately.</span><div class="acts"><button class="btn d" onclick={confirmIssueToken} disabled={busy !== ''}>{busy === 'token' ? 'Creating…' : 'Confirm new token'}</button><button class="lnk" onclick={() => (rotatingToken = false)} disabled={busy !== ''}>Cancel</button></div></div>
+      <div class="srow tone-crit"><div class="grow"><div class="nm">Create or replace operator access?</div><div class="body">Other signed-in browsers and desktop clients lose access. The replacement is shown only here; save it immediately.</div></div><div class="ra"><button class="btn d" onclick={confirmIssueToken} disabled={busy !== ''}>{busy === 'token' ? 'Creating…' : 'Confirm new token'}</button><button class="lnk" onclick={() => (rotatingToken = false)} disabled={busy !== ''}>Cancel</button></div></div>
     {:else}
-      <div class="acts"><button class="btn" onclick={() => (rotatingToken = true)} disabled={busy !== ''}>Create or rotate token</button></div>
+      <div class="form-acts"><button class="btn" onclick={() => (rotatingToken = true)} disabled={busy !== ''}>Create or rotate token</button></div>
     {/if}
     {#if issued}
       <div class="issued"><p>{issued.applied ? 'Token created. Save it before leaving this page.' : 'Replacement prepared; activation is not confirmed. Keep this token until access is verified.'}</p><div class="qr">{@html issued.svg}</div><code>{issued.token}</code></div>
@@ -1180,16 +1220,21 @@
     {:else if externalChannels.length === 0}
       <small>Create a shared channel first.</small>
     {:else}
-      <div class="mcp">
+      <div class="srows">
         {#each externalChannels as name (name)}
-          <div class="ext">
-            <code>claude mcp add-json --scope user tracon-{name} '{JSON.stringify({ type: 'http', url: `${origin}/mcp/external/${name}`, headersHelper: 'tracon external lane' })}'</code>
-            <div class="acts">
+          {@const command = `claude mcp add-json --scope user tracon-${name} '${JSON.stringify({ type: 'http', url: `${origin}/mcp/external/${name}`, headersHelper: 'tracon external lane' })}'`}
+          <div class="srow ext" class:tone-crit={externalStopped.has(name)}>
+            <div class="grow">
+              <div class="nm">{name}{#if externalStopped.has(name)}{' '}<span class="chip bad">broker access stopped</span>{/if}</div>
+              <code class="cmd">{command}</code>
+              {#if copied[name]}<div class="body note" class:ok={copied[name] === 'copied'} role="status">{copied[name] === 'copied' ? 'Copied the command.' : 'Copying was refused; select the command above.'}</div>{/if}
+              {#if stoppingExternal === name}<div class="body note crit">Refuse all external calls on {name}?</div>{/if}
+            </div>
+            <div class="ra">
+              <button class="lnk" onclick={() => copyCommand(name, command)}>Copy</button>
               {#if externalStopped.has(name)}
-                <span class="chip bad">broker access stopped</span>
                 <button class="lnk" onclick={() => setExternalStopped(name, false)} disabled={busy !== ''}>Start broker access</button>
               {:else if stoppingExternal === name}
-                <small>Refuse all external calls on {name}?</small>
                 <button class="btn d" onclick={() => setExternalStopped(name, true)} disabled={busy !== ''}>Stop broker access</button>
                 <button class="lnk" onclick={() => (stoppingExternal = '')} disabled={busy !== ''}>Cancel</button>
               {:else}
@@ -1242,16 +1287,21 @@
       {/each}
       {#if store.node && nodeHarnesses(store.node).length}
         <p class="dim">Harnesses <Help label="About harnesses">A session runs the harness its model's credential allows. The default breaks ties. Each version is the one the node's verified harness bundle names; every sandbox checks it again as it starts.</Help></p>
-        <ul class="checks">
-          {#each nodeHarnesses(store.node) as h (h.id)}
-            <li>
-              <span class="chip" class:bad={h.mismatch} class:warn={h.image_state === 'stale' || h.image_state === 'missing'} class:off={!h.mismatch && h.image_state === 'unknown'}>{h.id}</span>
-              {#if h.default}<em class="tag">default</em>{/if}
-              <small>pinned {h.pinned || 'image default'} · bundle {h.found ?? 'not installed yet'} · {imageNote(h)}</small>
-              {#if h.mismatch}<small class="crit">Sessions on {h.id} are refused until the harness bundle carries {h.pinned}.</small>{/if}
-            </li>
-          {/each}
-        </ul>
+        <div class="tablewrap">
+          <table class="dt harnesses">
+            <thead><tr><th>Harness</th><th>Pinned</th><th>Bundle</th><th>Image</th></tr></thead>
+            <tbody>
+              {#each nodeHarnesses(store.node) as h (h.id)}
+                <tr>
+                  <td>{h.id}{#if h.default}{' '}<span class="tag">default</span>{/if}</td>
+                  <td>{h.pinned || 'image default'}</td>
+                  <td>{#if h.mismatch}<span class="chip bad">{h.found ?? 'not installed yet'}</span>{:else}{h.found ?? 'not installed yet'}{/if}</td>
+                  <td class="wrap">{imageNote(h)}{#if h.mismatch}<br /><span class="note crit">Sessions on {h.id} are refused until the harness bundle carries {h.pinned}.</span>{/if}</td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
       {/if}
     {/snippet}
   </Maintenance>
@@ -1295,10 +1345,9 @@
 
   {#if desktopUpdate || desktopSetup}
     <Card title="Version &amp; updates" note="The desktop app, the node it runs, and the tracon command line on this machine.">
-      <dl class="facts">
+      <dl class="kv">
         {#if desktopUpdate}
-          <div>
-            <dt>App</dt>
+          <dt>App</dt>
             <dd>
               v{desktopUpdate.current_version} ·
               {#if desktopUpdate.state === 'current'}
@@ -1317,20 +1366,19 @@
                 not checked yet
               {/if}
             </dd>
-          </div>
         {/if}
         {#if desktopSetup}
-          <div><dt>Node</dt><dd>{desktopSetup.node_version ? `v${desktopSetup.node_version} · ` : ''}{nodeOwnerSummary(desktopSetup)}</dd></div>
-          <div><dt>CLI</dt><dd>{desktopSetup.cli_version ? `v${desktopSetup.cli_version}` : 'not installed'}</dd></div>
+          <dt>Node</dt><dd>{desktopSetup.node_version ? `v${desktopSetup.node_version} · ` : ''}{nodeOwnerSummary(desktopSetup)}</dd>
+          <dt>CLI</dt><dd>{desktopSetup.cli_version ? `v${desktopSetup.cli_version}` : 'not installed'}</dd>
         {/if}
       </dl>
       {#if desktopSetup?.service_failing}
         <p class="why"><b>The node keeps exiting under the service</b><i>{desktopSetup.service_error ?? 'It left no reason in its log; `tracon service status` shows what the supervisor saw.'}</i></p>
       {/if}
       {#if desktopSetupError}<small class="bad">{desktopSetupError}</small>{/if}
-      <div class="acts">
+      <div class="form-acts">
         {#if desktopAction}<button class="btn p" onclick={runDesktopUpdate} disabled={desktopAction.disabled}>{desktopAction.label}</button>{/if}
-        {#if desktopSetup && offersRecoveryRestart(desktopSetup)}<button class="btn" class:p={desktopSetup.service_failing} disabled={desktopBusy} onclick={() => runDesktop(restartDesktopNode)}>{desktopBusy ? 'Working…' : 'Restart node'}</button>{/if}
+        {#if desktopSetup && offersRecoveryRestart(desktopSetup)}<button class="btn" class:p={desktopSetup.service_failing && !desktopAction} disabled={desktopBusy} onclick={() => runDesktop(restartDesktopNode)}>{desktopBusy ? 'Working…' : 'Restart node'}</button>{/if}
         {#if desktopSetup?.sidecar_version && desktopSetup.cli_version !== desktopSetup.sidecar_version}<button class="btn" disabled={desktopBusy} onclick={() => runDesktop(installDesktopCli)}>Install CLI v{desktopSetup.sidecar_version}</button>{/if}
       </div>
     </Card>
@@ -1341,9 +1389,44 @@
 {/key}
 
 <style>
-  .scan {
-    margin-left: auto;
-    align-self: center;
+  .grant.off .nm {
+    color: var(--dim);
+  }
+  .tablewrap {
+    overflow-x: auto;
+  }
+  .harnesses .wrap {
+    white-space: normal;
+  }
+  .cmd {
+    display: block;
+    margin-top: 6px;
+    font: 12px var(--mono);
+    color: var(--ink2);
+    overflow-wrap: anywhere;
+    user-select: all;
+  }
+  .kind {
+    font: 400 11.5px var(--mono);
+    color: var(--dim);
+    margin-left: 6px;
+  }
+  .mesh-result .grow {
+    display: grid;
+    gap: 8px;
+  }
+  .mesh-result ol {
+    margin: 0;
+    padding-left: 18px;
+    font-size: 13px;
+    color: var(--ink2);
+  }
+  .new-channel {
+    flex: 1;
+    max-width: 320px;
+  }
+  .channel-fields :global(.mp) {
+    min-width: 0;
   }
   .panel {
     display: grid;
@@ -1355,33 +1438,15 @@
     outline: none;
   }
 
-  .section-nav {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px;
+  .setnav {
     position: sticky;
     top: 0;
     z-index: 3;
     background: var(--bg);
     padding: 2px 0 8px;
-    border-bottom: 1px solid var(--rule);
   }
-  .section-nav a {
-    flex: 0 0 auto;
-    min-height: 36px;
-    display: inline-flex;
-    align-items: center;
-    padding: 0 12px;
-    border-radius: 4px;
-    color: var(--ink2);
-    font: 500 13px var(--sans);
-    text-decoration: none;
-  }
-  .section-nav a:hover,
-  .section-nav a.on,
-  .section-nav a:focus-visible {
-    color: var(--ink);
-    background: var(--s2);
+  .spacer {
+    flex: 1;
   }
   .rows {
     display: grid;
@@ -1396,48 +1461,6 @@
     margin: 0;
     max-width: 46ch;
   }
-  .grid {
-    display: grid;
-    gap: 14px 16px;
-    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-    align-items: start;
-  }
-  .grid .wide {
-    grid-column: 1 / -1;
-  }
-  /* A .toggle is @tracon/ui's switch, laid out by base.css. */
-  label:not(.toggle),
-  .entry {
-    display: grid;
-    gap: 5px;
-    align-content: start;
-    min-width: 0;
-  }
-  .entry {
-    max-width: 560px;
-  }
-  label:not(.toggle) > span,
-  .entry > span {
-    font: 500 11px var(--mono);
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--ink2);
-  }
-  input:not([type='checkbox']),
-  select {
-    background: var(--s2);
-    border: 0;
-    border-radius: 4px;
-    color: var(--ink);
-    padding: 8px 10px;
-    font: 13.5px var(--sans);
-    min-width: 0;
-    min-height: 36px;
-  }
-  input:disabled,
-  select:disabled {
-    opacity: 0.5;
-  }
   small {
     font-size: 12.5px;
     color: var(--dim);
@@ -1448,20 +1471,9 @@
     align-items: center;
     flex-wrap: wrap;
   }
-  .inline-form {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px 12px;
-  }
-  .inline-form input {
-    flex: 0 1 280px;
-  }
 
-  .scope-line {
-    margin: -4px 0 12px;
-    font-size: 12.5px;
-    color: var(--dim);
+  .scope-note {
+    margin: 0 0 12px;
   }
 
   /* This device: .segmented, .toggles and .toggle are @tracon/ui's (base.css). */
@@ -1469,122 +1481,6 @@
     margin: 0;
     font-size: 12.5px;
     color: var(--dim);
-  }
-  .facts {
-    margin: 0;
-    display: grid;
-    gap: 6px;
-  }
-  .facts div {
-    display: grid;
-    grid-template-columns: 80px minmax(0, 1fr);
-    gap: 12px;
-  }
-  .facts dt {
-    font: 12px var(--mono);
-    color: var(--dim);
-  }
-  .facts dd {
-    margin: 0;
-    color: var(--ink2);
-    overflow-wrap: anywhere;
-  }
-
-  /* Channels */
-  .channel-table {
-    display: grid;
-  }
-  .ch {
-    display: grid;
-    grid-template-columns: minmax(100px, 180px) repeat(3, minmax(0, 1fr)) minmax(110px, auto);
-    gap: 12px 16px;
-    align-items: center;
-    padding: 10px 0;
-    border-top: 1px solid var(--rule);
-  }
-  .ch.head {
-    padding: 0 0 6px;
-    border-top: 0;
-    font: 500 11px var(--mono);
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--ink2);
-  }
-  .ch .phase {
-    display: none;
-  }
-  .ch :global(.mp input) {
-    background: var(--s2);
-  }
-  .ch .nm {
-    font: 500 13.5px var(--sans);
-    color: var(--ink);
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .ch .end {
-    display: flex;
-    gap: 12px;
-    align-items: baseline;
-    justify-content: flex-end;
-    flex-wrap: wrap;
-  }
-  .ch .end small {
-    color: var(--ok);
-    font: 11.5px var(--mono);
-  }
-  .ch .exh {
-    grid-column: 2 / -1;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px 16px;
-    align-items: end;
-  }
-  .ch .exh label {
-    display: grid;
-    gap: 4px;
-    min-width: 0;
-    flex: 1 1 220px;
-  }
-  .ch .exh label > span {
-    font: 11px var(--mono);
-    color: var(--ink2);
-  }
-  .ch .exh select {
-    background: var(--s2);
-    color: var(--ink);
-    border: 1px solid var(--rule);
-    border-radius: 6px;
-    padding: 6px 8px;
-    font: 13px var(--sans);
-    max-width: 100%;
-  }
-  .ch .exh .note {
-    color: var(--dim);
-    font: 11.5px var(--mono);
-  }
-  .ch.off {
-    grid-template-columns: minmax(100px, 180px) minmax(0, 1fr) auto;
-    color: var(--dim);
-  }
-  .ch .note {
-    font: 12px var(--mono);
-    color: var(--dim);
-  }
-  .ch .note.crit {
-    color: var(--crit);
-  }
-
-  /* Policies */
-  .grant-confirmation {
-    display: grid;
-    gap: 6px;
-    border-left: 3px solid var(--wait);
-    border-radius: 4px;
-    background: var(--s2);
-    padding: 10px 12px;
-    color: var(--ink2);
-    font: 12.5px var(--mono);
   }
   .advanced-grant {
     display: grid;
@@ -1597,40 +1493,6 @@
   }
   .advanced-grant[open] summary {
     margin-bottom: 10px;
-  }
-  .grant {
-    display: grid;
-    gap: 3px;
-    background: var(--s2);
-    border-radius: 4px;
-    padding: 10px 12px;
-    font: 12.5px var(--mono);
-    color: var(--ink2);
-  }
-  .grant b {
-    color: var(--ink);
-    font: 500 13.5px var(--sans);
-  }
-  .grant.dim {
-    opacity: 0.6;
-  }
-
-  /* Maintenance */
-  .mcp {
-    display: grid;
-    gap: 6px;
-  }
-  .ext {
-    display: grid;
-    gap: 4px;
-  }
-  .mcp code {
-    font: 12px var(--mono);
-    color: var(--ink);
-    background: var(--s2);
-    padding: 6px 8px;
-    border-radius: 4px;
-    word-break: break-all;
   }
   .why {
     margin: 0;
@@ -1662,11 +1524,6 @@
   .log li.bad {
     color: var(--crit);
   }
-  /* What the mismatch stops, on its own line under the harness. */
-  .checks small.crit {
-    display: block;
-    color: var(--crit);
-  }
   .issued {
     display: grid;
     gap: 8px;
@@ -1692,190 +1549,8 @@
     border-radius: 4px;
     word-break: break-all;
   }
-  /* Mesh */
-  .hub {
-    display: grid;
-    grid-template-columns: 3px minmax(120px, 200px) minmax(0, 1fr) auto;
-    gap: 0 14px;
-    background: var(--s2);
-    border-radius: 4px;
-    padding: 11px 14px 11px 0;
-    overflow: hidden;
-  }
-  .hub .bar {
-    align-self: stretch;
-    border-radius: 2px 0 0 2px;
-    background: var(--ok);
-  }
-  .hub.off .bar {
-    background: var(--dim);
-  }
-  .hub .nm {
-    font-weight: 600;
-    min-width: 0;
-  }
-  .hub .nm small {
-    display: block;
-    font: 11.5px var(--mono);
-    color: var(--dim);
-    font-weight: 400;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .hub .st {
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    font: 12.5px var(--mono);
-    color: var(--ink2);
-    min-width: 0;
-  }
-  .hub .st span {
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    max-width: 100%;
-  }
-  .hub .st .l.off {
-    color: var(--dim);
-  }
-  .hub .st .l.bad {
-    color: var(--crit);
-    white-space: normal;
-  }
-  .hub .end {
-    align-self: center;
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    align-items: flex-end;
-    text-align: right;
-    max-width: 260px;
-  }
-  .hub .end .note {
-    font: 11.5px var(--mono);
-  }
-  .hub .end .note.crit {
-    color: var(--crit);
-  }
-  .pairing,
-  .first-node-body,
-  .mesh-result {
-    display: grid;
-    gap: 8px;
-  }
-  .first-node {
-    border-top: 1px solid var(--rule);
-    padding-top: 10px;
-    margin-top: 4px;
-  }
-  .first-node summary {
-    cursor: pointer;
-    color: var(--acc);
-    font: 500 13px var(--sans);
-  }
-  .first-node-body {
-    margin-top: 10px;
-  }
-  .mesh-result {
-    background: var(--s2);
-    border-radius: 4px;
-    padding: 10px;
-    color: var(--ink2);
-    font-size: 12.5px;
-  }
-  .mesh-result b {
-    color: var(--ok);
-    font-weight: 500;
-  }
-  .mesh-result ol {
-    margin: 0;
-    padding-left: 20px;
-  }
-  .copy-value {
-    display: flex;
-    gap: 10px;
-    align-items: baseline;
-  }
-  small.good {
-    color: var(--ok);
-  }
   .bad,
   small.bad {
     color: var(--crit);
-  }
-
-  /* Three model pickers don't fit beside the name below this width: the
-     name and its actions take the first row, the pickers the second. */
-  @media (max-width: 1000px) {
-    .ch:not(.off) {
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-    }
-    .ch:not(.off) .nm {
-      grid-column: 1 / 3;
-    }
-    .ch:not(.off) .end {
-      grid-row: 1;
-      grid-column: 3;
-    }
-    .ch.head {
-      display: none;
-    }
-    .ch .phase {
-      display: block;
-    }
-    .ch .exh {
-      grid-column: 1 / -1;
-    }
-  }
-  @media (max-width: 700px) {
-    .section-nav {
-      flex-wrap: nowrap;
-      overflow-x: auto;
-      scrollbar-width: none;
-    }
-    .section-nav::-webkit-scrollbar {
-      display: none;
-    }
-    .section-nav a {
-      min-height: 44px;
-    }
-    .grid .wide {
-      grid-column: auto;
-    }
-    .ch,
-    .ch:not(.off),
-    .ch.off {
-      grid-template-columns: minmax(0, 1fr);
-      gap: 8px;
-    }
-    .ch:not(.off) .nm,
-    .ch:not(.off) .end {
-      grid-row: auto;
-      grid-column: auto;
-    }
-    .ch.head {
-      display: none;
-    }
-    .ch .phase {
-      display: block;
-    }
-    .ch .end {
-      justify-content: flex-start;
-    }
-    .ch .exh {
-      grid-column: auto;
-    }
-    .hub {
-      grid-template-columns: 3px minmax(0, 1fr);
-      gap: 4px 12px;
-    }
-    .hub .st,
-    .hub .end {
-      grid-column: 2;
-      align-items: flex-start;
-      text-align: left;
-    }
   }
 </style>

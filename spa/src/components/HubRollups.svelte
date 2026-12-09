@@ -70,41 +70,35 @@
 {#if enabled && (Object.keys(summaries).length || unavailable)}
   <Card title="Hub summaries" note="Aggregates the hub computes for shared channels.">
     {#if unavailable}
-      <p class="off">Hub summary unavailable · {unavailable}</p>
+      <p class="note">Hub summary unavailable · {unavailable}</p>
     {/if}
-    {#each Object.values(summaries) as rollup (rollup.channel)}
-      <article class:complete={rollup.state === 'current_complete'} class:warn={rollup.state !== 'current_complete'}>
-        <div class="head">
-          <b>{rollup.channel}</b>
-          <span class="chip" class:off={rollup.state === 'stale'} class:warn={rollup.state !== 'stale' && rollup.state !== 'current_complete'}>{rollup.state.replace('_', ' ')}</span>
-          <small>
-            {rollup.coverage.current_complete
-              ? 'all members current'
-              : `${rollup.coverage.missing_nodes.length} missing · ${rollup.coverage.stale_nodes.length} stale · ${rollup.coverage.partial_nodes.length} partial`}
-          </small>
+    <div class="srows">
+      {#each Object.values(summaries) as rollup (rollup.channel)}
+        <div class="srow" class:tone-ok={rollup.state === 'current_complete'} class:tone-dim={rollup.state !== 'current_complete'}>
+          <div class="grow">
+            <div class="nm">{rollup.channel} <span class="chip" class:off={rollup.state !== 'current_complete'}>{rollup.state.replace('_', ' ')}</span></div>
+            <div class="qrow-meta">
+              <span
+                >{rollup.coverage.current_complete
+                  ? 'all members current'
+                  : `${rollup.coverage.missing_nodes.length} missing · ${rollup.coverage.stale_nodes.length} stale · ${rollup.coverage.partial_nodes.length} partial`}</span
+              >
+            </div>
+            {#each rollup.summaries as summary (summary.node_id)}
+              <div class="qrow-meta">
+                <span><Name id={summary.node_id} label={nodeDisplayName(store.nodes, summary.node_id)} /></span>
+                <span>{summary.freshness}{summary.complete ? '' : ' · partial'}</span>
+                <span>{summary.session_counts.running ?? 0} running</span>
+                <span>{summary.queued_permissions} waiting</span>
+                <span>{summary.work_items} work</span>
+                <span>{summary.documents} docs</span>
+                <span>captured {formatAge(summary.captured_ms, clock.now)}</span>
+              </div>
+            {/each}
+          </div>
         </div>
-        {#each rollup.summaries as summary (summary.node_id)}
-          <p>
-            <Name id={summary.node_id} label={nodeDisplayName(store.nodes, summary.node_id)} />
-            · {summary.freshness}{summary.complete ? '' : ' · partial'}
-            · {summary.session_counts.running ?? 0} running
-            · {summary.queued_permissions} waiting
-            · {summary.work_items} work
-            · {summary.documents} docs
-            · captured {formatAge(summary.captured_ms, clock.now)}
-          </p>
-        {/each}
-      </article>
-    {/each}
+      {/each}
+    </div>
   </Card>
 {/if}
 
-<style>
-  p { font: 12px var(--mono); color: var(--ink2); }
-  article { border-left: 3px solid var(--wait); border-radius: 4px; background: var(--s2); padding: 10px 12px; }
-  article.complete { border-left-color: var(--ok); }
-  .head { display: flex; gap: 8px; align-items: baseline; }
-  .head small { margin-left: auto; color: var(--dim); }
-  p { margin: 5px 0 0; }
-  .off { color: var(--dim); }
-</style>

@@ -134,12 +134,12 @@
       <p class="blocked">Recovery and runtime checks need the node itself.</p>
     {/if}
     {#if !desktop}<p class="source">Service changes can disconnect this page.</p>{/if}
-    <dl>
-      <div><dt>Platform</dt><dd>{data.service.platform} · {data.service.supervisor}</dd></div>
-      <div><dt>Unit</dt><dd>{data.service.unit_installed ? data.service.unit_path ?? 'installed at an unknown path' : 'not installed'}</dd></div>
-      <div><dt>State</dt><dd class:unknown={data.service.state.state === 'unknown'}>{data.service.state.state} · {data.service.state.detail}</dd></div>
-      <div><dt>Active sessions</dt><dd>{data.active_sessions}</dd></div>
-      {#if data.service.container}<div><dt>Runtime</dt><dd>{data.service.container}</dd></div>{/if}
+    <dl class="kv">
+      <dt>platform</dt><dd>{data.service.platform} · {data.service.supervisor}</dd>
+      <dt>unit</dt><dd>{data.service.unit_installed ? data.service.unit_path ?? 'installed at an unknown path' : 'not installed'}</dd>
+      <dt>state</dt><dd><span class="chip" class:off={data.service.state.state !== 'running'}>{data.service.state.state}</span> · {data.service.state.detail}</dd>
+      <dt>active sessions</dt><dd>{data.active_sessions}</dd>
+      {#if data.service.container}<dt>runtime</dt><dd>{data.service.container}</dd>{/if}
     </dl>
     {#if install}
       <div class="cap">
@@ -190,13 +190,8 @@
   .recheck { display: grid; gap: 8px; justify-items: start; padding-top: 12px; border-top: 1px solid var(--rule); }
   .recheck p { margin: 0; color: var(--ink2); }
   .recheck p.setup-failed { color: var(--crit); }
-  dl { margin: 0; display: grid; gap: 5px; }
-  dl div { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 12px; align-items: baseline; }
-  dt { color: var(--dim); font: 12px var(--mono); }
-  dd { margin: 0; color: var(--ink2); font-size: 13px; overflow-wrap: anywhere; }
-  dd.unknown { color: var(--wait); }
-  .cap { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 8px 12px; border-left: 3px solid var(--ok); border-radius: 4px; background: var(--s2); padding: 9px 12px; }
-  .cap:has(.capability.unavailable) { border-left-color: var(--dim); }
+  .cap { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 8px 12px; box-shadow: inset 3px 0 0 var(--ok); border-radius: 4px; background: var(--s2); padding: 9px 12px; }
+  .cap:has(.capability.unavailable) { box-shadow: inset 3px 0 0 var(--dim); }
   .cap > .btn, .cap > .lnk { align-self: center; }
   .cap .restart-confirm { grid-column: 1 / -1; }
   .capability { display: grid; gap: 3px; }
@@ -209,6 +204,5 @@
   .source, .dim { color: var(--dim); }
   .note { color: var(--ok); }
   .error, .blocked { color: var(--crit); }
-  .blocked { margin: 0; background: var(--wash-crit); border-left: 3px solid var(--crit); padding: 8px 10px; }
-  @media (max-width: 700px) { dl div { grid-template-columns: 1fr; gap: 2px; } }
+  .blocked { margin: 0; background: var(--wash-crit); box-shadow: inset 3px 0 0 var(--crit); padding: 8px 10px; }
 </style>

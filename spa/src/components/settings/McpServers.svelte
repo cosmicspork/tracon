@@ -43,30 +43,27 @@
   note="Other MCP servers whose tools sessions reach through this node, as <server>__<tool>. Only the node speaks to them. Each tool runs, is asked or is refused by the allow, ask and deny lists of its entry, under a signed policy denial."
 >
   {#snippet actions()}
-    <button class="btn" onclick={() => void load(true)} disabled={busy}>{busy ? 'Listing…' : 'List again'}</button>
+    <button class="lnk" onclick={() => void load(true)} disabled={busy}>{busy ? 'Listing…' : 'List again'}</button>
   {/snippet}
   {#if error}
     <p class="crit">{error}</p>
   {:else if !servers}
     <p class="dim">Listing…</p>
   {:else}
-    <ul class="servers">
+    <ul class="srows servers">
       {#each servers as server (server.name)}
-        <li>
-          <div class="line">
-            <span class="name">{server.name}</span>
-            <span class="where">{server.url}</span>
+        <li class="srow" class:tone-crit={Boolean(server.error)}>
+          <div class="grow">
+          <div class="nm">{server.name} <span class="where">{server.url}</span></div>
+          <div class="qrow-meta">
+            <span>{server.channels.length ? `channels: ${server.channels.join(', ')}` : 'serves no channel'}</span>
+            {#if server.credential}<span>credential {server.credential}</span>{/if}
+            {#if server.listed}<span>{server.tools.length} tool{server.tools.length === 1 ? '' : 's'}, listed {age(server.listed_secs_ago)}</span>{/if}
           </div>
-          <p class="meta">
-            {server.channels.length ? `Channels: ${server.channels.join(', ')}` : 'Serves no channel'}
-            {#if server.credential} · credential {server.credential}{/if}
-            · <a href="#nodes">Edit</a>
-          </p>
           {#if server.error}
             <p class="crit">{server.listed ? 'Last listing failed: ' : ''}{server.error}</p>
           {/if}
           {#if server.listed}
-            <p class="meta">{server.tools.length} tool{server.tools.length === 1 ? '' : 's'}, listed {age(server.listed_secs_ago)}</p>
             <ul class="tools">
               {#each server.tools as tool (tool.name)}
                 <li title={tool.description}>
@@ -76,6 +73,8 @@
               {/each}
             </ul>
           {/if}
+          </div>
+          <div class="ra"><a class="lnk" href="#nodes">Edit</a></div>
         </li>
       {/each}
     </ul>
@@ -84,29 +83,11 @@
 {/if}
 
 <style>
+  .where { font: 12px var(--mono); color: var(--dim); margin-left: 6px; overflow-wrap: anywhere; }
   ul {
     list-style: none;
     margin: 0;
     padding: 0;
-  }
-  .servers {
-    display: grid;
-    gap: 14px;
-  }
-  .line {
-    display: flex;
-    justify-content: space-between;
-    gap: 12px;
-    flex-wrap: wrap;
-    min-width: 0;
-  }
-  .name {
-    font-weight: 600;
-  }
-  .where {
-    color: var(--ink2);
-    overflow-wrap: anywhere;
-    min-width: 0;
   }
   .meta {
     margin: 2px 0 0;

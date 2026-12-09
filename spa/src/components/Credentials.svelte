@@ -86,80 +86,81 @@
       importing = false
     }
   }
+  let importOpen = $state(false)
 </script>
 
 <Card title="Credentials" {scope} note="Credentials on the serving node, by name. Sharing seals a copy to one peer.">
-  {#snippet actions()}<span class="count">{creds.length} held</span>{/snippet}
-  <details class="import">
-    <summary>Import credential</summary>
-    <label>
-      <span>Credential TOML</span>
-      <textarea
-        class="grow"
-        bind:value={toml}
-        use:autogrow={toml}
-        rows="6"
-        spellcheck="false"
-        placeholder={'[credentials.name]\nchannels = ["personal"]\n[credentials.name.env]\nTOKEN = "…"'}
-      ></textarea>
-      <small>Sealed on arrival. Share to a peer from its row.</small>
-    </label>
-    <div class="import-actions">
-      <button class="btn" onclick={importCredential} disabled={!toml.trim() || importing}>
-        {importing ? 'Sealing…' : 'Import credential'}
-      </button>
-      {#if imported.length}<small class="ok">Sealed {imported.join(', ')}.</small>{/if}
+  {#snippet actions()}
+    <span class="count">{creds.length} held</span>
+    <button class="lnk" aria-expanded={importOpen} onclick={() => (importOpen = !importOpen)}>Import credential</button>
+  {/snippet}
+  {#if importOpen}
+    <div class="sub import">
+      <label class="field">
+        <span>Credential TOML</span>
+        <textarea
+          class="input mono grow"
+          bind:value={toml}
+          use:autogrow={toml}
+          rows="6"
+          spellcheck="false"
+          placeholder={'[credentials.name]\nchannels = ["personal"]\n[credentials.name.env]\nTOKEN = "…"'}
+        ></textarea>
+        <small>Sealed on arrival. Share to a peer from its row.</small>
+      </label>
+      <div class="form-acts">
+        <button class="btn" onclick={importCredential} disabled={!toml.trim() || importing}>
+          {importing ? 'Sealing…' : 'Import credential'}
+        </button>
+        {#if imported.length}<small class="note ok">Sealed {imported.join(', ')}.</small>{/if}
+      </div>
+      {#if importError}<small class="note crit" role="alert">{importError}</small>{/if}
     </div>
-    {#if importError}<small class="err" role="alert">{importError}</small>{/if}
-  </details>
+  {/if}
   {#if creds.length > 0}
-  <div class="rows">
+  <div class="srows">
     {#each creds as c (c.name)}
-      <div class="cred">
-        <span class="bar"></span>
-        <span class="nm">
-          {c.name}
-          <small>{c.kind}{c.provider ? ` · ${c.provider}` : ''}{c.identity ? ` · ${c.identity}` : ''}</small>
-        </span>
-        <span class="st">
-          <span>
-            {c.channels.length ? c.channels.join(', ') : 'no channel — unusable until bound'} ·
-            {c.nodes.length === 0 ? 'serving node only' : `${c.nodes.length} peer cop${c.nodes.length === 1 ? 'y' : 'ies'}`} ·
-            {c.env_keys.join(', ')}
-          </span>
-          {#if credentialReach(c)}
-            {@const reach = credentialReach(c)}
-            <span title={reach}>{reach}</span>
+      {@const target = to[c.name]}
+      {@const targetName = peers.find((node) => node.id === target)?.name ?? target}
+      {@const reach = credentialReach(c)}
+      <div class="srow cred" class:tone-wait={confirming?.name === c.name}>
+        <div class="grow">
+          <div class="nm">{c.name} <span class="kind">{c.kind}{c.provider ? ` · ${c.provider}` : ''}{c.identity ? ` · ${c.identity}` : ''}</span></div>
+          <div class="qrow-meta">
+            {#if c.channels.length}<span>{c.channels.join(', ')}</span>{:else}<span class="chip off">no channel · unusable until bound</span>{/if}
+            <span>{c.nodes.length === 0 ? 'serving node only' : `${c.nodes.length} peer cop${c.nodes.length === 1 ? 'y' : 'ies'}`}</span>
+            {#if c.env_keys.length}<span>{c.env_keys.join(', ')}</span>{/if}
+            {#if reach}<span title={reach}>{reach}</span>{/if}
+          </div>
+          {#if confirming?.name === c.name}
+            <div class="body">
+              Send {c.name} sealed to {targetName}? {c.nodes.includes(target) ? 'It replaces that peer’s saved copy.' : 'It creates a new saved copy there.'} The serving-node source remains unchanged.
+            </div>
           {/if}
-          {#if peers.length > 0}
-            {@const target = to[c.name]}
-            {@const targetName = peers.find((node) => node.id === target)?.name ?? target}
-            <span class="share">
-              <select bind:value={to[c.name]}>
+          {#if shared[c.name]}<div class="body note ok">{shared[c.name]}</div>{/if}
+          {#if errors[c.name]}<div class="body note crit">{errors[c.name]}</div>{/if}
+        </div>
+        {#if peers.length > 0}
+          <div class="ra">
+            {#if confirming?.name === c.name}
+              <button class="btn p" onclick={() => share(c)} disabled={busy === c.name}>{busy === c.name ? 'Sending…' : 'Confirm sealed share'}</button>
+              <button class="lnk" onclick={() => (confirming = null)} disabled={busy === c.name}>Cancel</button>
+            {:else}
+              <select class="select" aria-label="Share {c.name} to" bind:value={to[c.name]}>
                 <option value="" disabled selected>Share sealed copy to…</option>
                 {#each peers as p (p.id)}
                   <option value={p.id}>{p.name}{c.nodes.includes(p.id) ? ' · has a copy' : ''}</option>
                 {/each}
               </select>
-              {#if confirming?.name === c.name}
-                <span class="confirm">
-                  Send {c.name} sealed to {targetName}? {c.nodes.includes(target) ? 'It replaces that peer’s saved copy.' : 'It creates a new saved copy there.'} The serving-node source remains unchanged.
-                  <button class="btn p" onclick={() => share(c)} disabled={busy === c.name}>{busy === c.name ? 'Sending…' : 'Confirm sealed share'}</button>
-                  <button class="lnk" onclick={() => (confirming = null)} disabled={busy === c.name}>Cancel</button>
-                </span>
-              {:else}
-                <button class="lnk" onclick={() => reviewShare(c)} disabled={busy === c.name || !target}>Review share</button>
-              {/if}
-              {#if shared[c.name]}<small class="ok">{shared[c.name]}</small>{/if}
-            </span>
-          {/if}
-          {#if errors[c.name]}<span class="err">{errors[c.name]}</span>{/if}
-        </span>
+              <button class="lnk" onclick={() => reviewShare(c)} disabled={busy === c.name || !target}>Review share</button>
+            {/if}
+          </div>
+        {/if}
       </div>
     {/each}
   </div>
   {:else if loaded}
-  <p class="empty">No credentials held yet.</p>
+  <p class="note">No credentials held yet.</p>
   {/if}
 </Card>
 
@@ -168,125 +169,9 @@
     font: 12px var(--mono);
     color: var(--dim);
   }
-  .import summary {
-    cursor: pointer;
-    color: var(--acc);
-  }
-  .import > label {
-    margin-top: 10px;
-  }
-  .import textarea {
-    width: 100%;
-  }
-  .import-actions {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 8px 12px;
-    margin-top: 8px;
-  }
-  .empty {
-    margin: 10px 0 0;
-    font-size: 12.5px;
+  .kind {
+    font: 400 11.5px var(--mono);
     color: var(--dim);
-  }
-  .rows {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-  }
-  .cred {
-    display: grid;
-    grid-template-columns: 3px 140px minmax(0, 1fr);
-    gap: 0 14px;
-    background: var(--s2);
-    border-radius: 4px;
-    padding: 10px 14px 10px 0;
-    overflow: hidden;
-  }
-  .bar {
-    align-self: stretch;
-    border-radius: 2px 0 0 2px;
-    background: var(--s3);
-  }
-  .nm {
-    font-weight: 600;
-    min-width: 0;
-  }
-  .nm small {
-    display: block;
-    font: 11.5px var(--mono);
-    color: var(--dim);
-    font-weight: 400;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .st {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    font: 12.5px var(--mono);
-    color: var(--ink2);
-    min-width: 0;
-  }
-  .confirm {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px 10px;
-    color: var(--ink2);
-    white-space: normal;
-  }
-  .st > span {
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .share {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    align-items: center;
-    white-space: normal;
-  }
-  .share select {
-    background: var(--s1);
-    border: 0;
-    border-radius: 3px;
-    color: var(--ink);
-    padding: 4px 8px;
-    font: 12.5px var(--sans);
-  }
-  .lnk {
-    background: none;
-    border: 0;
-    padding: 0;
-    font: 12.5px var(--sans);
-    color: var(--acc);
-    cursor: pointer;
-  }
-  .lnk:disabled {
-    color: var(--dim);
-    cursor: default;
-  }
-  .ok {
-    color: var(--ok);
-    font: 11.5px var(--mono);
-  }
-  .err {
-    color: var(--crit);
-  }
-  @media (max-width: 700px) {
-    .cred {
-      grid-template-columns: 3px minmax(0, 1fr);
-      gap: 4px 12px;
-    }
-    .st {
-      grid-column: 2;
-    }
-    .share {
-      flex-wrap: wrap;
-    }
+    margin-left: 6px;
   }
 </style>

@@ -8,6 +8,7 @@
   import { nodeDisplayName } from '../../lib/names'
   import { settingsNode } from '../../lib/settingsNode.svelte'
   import { store } from '../../lib/store.svelte'
+  import { ICON } from '../../lib/icons'
 
   const choices = $derived(nodeChoices(store.nodes))
   const self = $derived(store.node?.id ?? '')
@@ -21,43 +22,28 @@
 </script>
 
 {#if choices.length > 1}
-  <div class="switcher">
-    <label class="node" title="A change on a peer carries the operator's word, signed by the operator key">
-      Node
-      <select
-        aria-label="Node to administer"
-        value={settingsNode.node}
-        onchange={(event) => settingsNode.pick(event.currentTarget.value)}
-      >
-        {#each choices as choice (choice.id)}<option value={choice.id}>{choice.label}</option>{/each}
-      </select>
-    </label>
-    {#if target}
-      <span class="from">
-        editing {nodeDisplayName(store.nodes, target.id)} from {nodeDisplayName(store.nodes, self)}{#if !target.reachable}{' · '}<span
-            title="Nothing here reaches it until it returns.">unreachable</span
-          >{/if}
-      </span>
-    {/if}
-  </div>
+  {#if target}
+    <span class="held">
+      editing {nodeDisplayName(store.nodes, target.id)} from {nodeDisplayName(store.nodes, self)}{#if !target.reachable}{' · '}<span
+          title="Nothing here reaches it until it returns.">unreachable</span
+        >{/if}
+    </span>
+  {/if}
+  <label class="pick" title="A change on a peer carries the operator's word, signed by the operator key">
+    <span aria-hidden="true">{ICON.runner}</span>
+    <select
+      class="select"
+      aria-label="Node to administer"
+      value={settingsNode.node}
+      onchange={(event) => settingsNode.pick(event.currentTarget.value)}
+    >
+      {#each choices as choice (choice.id)}<option value={choice.id}>{choice.label}</option>{/each}
+    </select>
+  </label>
 {/if}
 
 <style>
-  .switcher {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px 12px;
-    margin: 0 0 12px;
-  }
-  .node {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 12.5px;
-    color: var(--dim);
-  }
-  .from {
+  .held {
     font: 12px var(--mono);
     color: var(--ink2);
     min-width: 0;

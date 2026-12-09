@@ -73,18 +73,22 @@
     title="Plugins"
     note="Where each plugin's data lives on this channel. A plugin that opts in has one owner node, named by the operator key, which sends the channel's other nodes a read copy after each change; moving its data to another node waits for the owner to stop taking writes and send a last copy. Any other plugin keeps its own data on every node."
   >
-    {#if error}<p class="crit" role="alert">{error}</p>{/if}
-    <ul class="plugins">
+    {#if error}<p class="note crit" role="alert">{error}</p>{/if}
+    <div class="srows plugins">
       {#each rows as { plugin, row } (plugin.name)}
-        <li>
-          <span class="name">{row.name}</span>
-          <span class="owner">
-            {#if row.owner}<span class="chip">{row.owner}</span>{/if}<span>{row.ownerText}</span>
-          </span>
-          <span class="where">{row.elsewhere}</span>
+        <div class="srow" class:tone-run={Boolean(plugin.moving)}>
+          <div class="grow">
+            <div class="nm">{row.name}</div>
+            <div class="qrow-meta">
+              {#if row.owner}<span class="chip solid">{row.owner}</span>{/if}
+              <span>{row.ownerText}</span>
+              {#if row.elsewhere}<span>{row.elsewhere}</span>{/if}
+            </div>
+          </div>
           {#if row.settable && listing}
-            <span class="acts">
+            <div class="ra">
               <select
+                class="select"
                 aria-label={row.action === 'Move data' ? `Move ${row.name}'s data to` : `Owner of ${row.name}'s data`}
                 value={picked[plugin.name] ?? row.choices[0]}
                 onchange={(e) => (picked[plugin.name] = e.currentTarget.value)}
@@ -92,78 +96,18 @@
                 {#each row.choices as id (id)}<option value={id}>{nodeName(id)}</option>{/each}
               </select>
               <button
-                class="btn"
+                class="lnk"
                 type="button"
                 disabled={busy !== ''}
                 onclick={() => void setOwner(plugin.name, row.choices)}
               >
                 {busy === plugin.name ? (row.action === 'Move data' ? 'Moving…' : 'Setting…') : row.action}
               </button>
-            </span>
+            </div>
           {/if}
-        </li>
+        </div>
       {/each}
-    </ul>
+    </div>
   </Card>
 {/if}
 
-<style>
-  ul {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1.6fr) auto;
-    gap: 10px 12px;
-  }
-  li {
-    display: grid;
-    grid-column: 1 / -1;
-    grid-template-columns: subgrid;
-    align-items: center;
-    min-width: 0;
-  }
-  @media (max-width: 640px) {
-    ul {
-      grid-template-columns: minmax(0, 1fr);
-      gap: 14px;
-    }
-    li {
-      gap: 2px;
-    }
-  }
-  .name {
-    font-weight: 600;
-    overflow-wrap: anywhere;
-  }
-  .owner {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px;
-  }
-  .owner,
-  .where {
-    color: var(--ink2);
-    overflow-wrap: anywhere;
-    min-width: 0;
-  }
-  .acts {
-    display: flex;
-    gap: 6px;
-    align-items: center;
-    flex-wrap: wrap;
-  }
-  .chip {
-    font-size: 0.85em;
-    padding: 0 6px;
-    border-radius: 4px;
-    background: var(--s2);
-    color: var(--ink);
-  }
-  .crit {
-    color: var(--crit);
-    margin: 0 0 6px;
-    overflow-wrap: anywhere;
-  }
-</style>

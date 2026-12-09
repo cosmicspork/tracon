@@ -44,7 +44,7 @@
   }
 </script>
 
-<div class="entry" class:wide={field.control === 'lines'} class:dirty data-key={field.key}>
+<div class="entry on-s2" class:wide={field.control === 'lines'} class:dirty data-key={field.key}>
   <div class="head">
     {#if field.control === 'bool'}
       <span class="name" id="{id}-label">{field.label}</span>
@@ -60,6 +60,7 @@
   {#if field.control === 'bool'}
     <label class="opt-check">
       <input
+        class="ck"
         {id}
         type="checkbox"
         checked={current.v === true}
@@ -72,6 +73,7 @@
     </label>
   {:else if field.control === 'select'}
     <select
+      class="select"
       {id}
       value={String(current.v)}
       disabled={off || current.reset}
@@ -88,7 +90,7 @@
     </select>
   {:else if field.control === 'lines'}
     <textarea
-      class="grow"
+      class="input mono grow"
       {id}
       use:autogrow={String(current.v)}
       value={String(current.v)}
@@ -103,6 +105,7 @@
       <span class="chip" class:off={!field.secretSet || current.reset}>{current.reset ? 'removed on save' : field.secretSet ? 'set' : 'not set'}</span>
     </span>
     <input
+      class="input mono"
       {id}
       type="password"
       autocomplete="new-password"
@@ -115,6 +118,7 @@
   {:else}
     <span class="with-unit">
       <input
+        class="input mono"
         {id}
         type="text"
         inputmode={field.control === 'number' ? (field.integer ? 'numeric' : 'decimal') : undefined}
@@ -203,32 +207,11 @@
   .badge.live {
     color: var(--ok);
   }
-  input:not([type='checkbox']),
-  select,
-  textarea {
-    background: var(--s1);
-    border: 0;
-    border-radius: 4px;
-    color: var(--ink);
-    padding: 8px 10px;
-    font: 13px var(--mono);
-    min-width: 0;
+  .entry .input,
+  .entry .select {
     width: 100%;
-    box-sizing: border-box;
   }
-  input:not([type='checkbox']),
-  select {
-    min-height: 36px;
-  }
-  select {
-    font-family: var(--sans);
-  }
-  input:disabled,
-  select:disabled,
-  textarea:disabled {
-    opacity: 0.55;
-  }
-  input[aria-invalid='true'] {
+  .entry .input[aria-invalid='true'] {
     box-shadow: inset 0 0 0 1px var(--crit);
   }
   .with-unit {
@@ -249,11 +232,6 @@
     min-height: 36px;
     color: var(--ink);
     font-size: 13.5px;
-  }
-  .opt-check input {
-    width: 18px;
-    height: 18px;
-    margin: 0;
   }
   .secret {
     display: flex;

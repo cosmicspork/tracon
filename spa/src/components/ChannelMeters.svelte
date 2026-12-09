@@ -37,7 +37,7 @@
   {#each channels as c (c.name)}
     <div class="meter {c.ceiling.state}">
       <span>{c.name}</span>
-      <div class="track"><div class="fill" style="width:{width(c)}%"></div></div>
+      <span class="meter-bar" style:--meter-fill="{width(c)}%" style:--meter-width="100%"><i></i></span>
       <span class="v"
         >{formatTokens(c.ceiling.usage_today)}
         {#if c.ceiling.ceiling}<em>of {formatTokens(c.ceiling.ceiling)}{c.ceiling.state === 'near' ? ' · near' : c.ceiling.state === 'at' ? ' · at ceiling' : ''}</em
@@ -90,23 +90,11 @@
   .plan .crit {
     color: var(--crit);
   }
-  .track {
+  .meter .meter-bar {
     height: 6px;
     border-radius: 3px;
-    background: var(--s3);
-    overflow: hidden;
   }
-  .fill {
-    height: 100%;
-    background: var(--acc);
-  }
-  .meter.near .fill {
-    background: var(--wait);
-  }
-  .meter.near .v {
-    color: var(--wait);
-  }
-  .meter.at .fill {
+  .meter.at .meter-bar > i {
     background: var(--crit);
   }
   .meter.at .v {
@@ -118,9 +106,6 @@
   .v em {
     font-style: normal;
     color: var(--dim);
-  }
-  .v em.unsure {
-    color: var(--wait);
   }
   @media (max-width: 700px) {
     .meter {
