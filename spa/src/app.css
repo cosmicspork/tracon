@@ -50,7 +50,7 @@ textarea.grow.compact { max-height: 40dvh; }
 .srow .nm .tag, .srow .nm .chip { margin-right: 6px; vertical-align: 1px; }
 .srow .body { font-size: 13px; color: var(--ink2); margin-top: 4px; overflow-wrap: anywhere; }
 .srow > .ra { display: flex; gap: 6px 14px; align-items: center; flex-wrap: wrap; }
-.srow .select, .srow .input { background-color: var(--s3); }
+.srow .select, .srow .input, .on-s2 .select, .on-s2 .input, .on-s2 .pick { background-color: var(--s3); }
 /* A form's buttons, after its fields. A field that spans two columns, or all. */
 .form-acts { display: flex; gap: 8px 14px; align-items: center; flex-wrap: wrap; }
 .fgrid > .s2 { grid-column: span 2; }

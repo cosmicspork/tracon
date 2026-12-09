@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Card } from '@tracon/ui/svelte'
+  import { Card, Toggle } from '@tracon/ui/svelte'
   // A subscription belongs to this browser and the node serving this interface.
   // Shared channel delivery belongs in Settings > Channels, never in this device list.
   import { onMount } from 'svelte'
@@ -50,13 +50,18 @@
     }
   }
 
-  async function toggle(event: Event) {
-    const box = event.currentTarget as HTMLInputElement
+  // `checked={on}` only writes to the box when `on` changes. A failed
+  // enrolment leaves `on` false, so the tick the click put there would stay;
+  // drawing the switch again takes it back, and the note says why.
+  let drawn = $state(0)
+  async function toggle() {
     await act(() => (on ? push.disable() : push.enable()), on ? '' : 'On. Tests confirm the push service accepted it.')
-    // `checked={on}` only writes to the box when `on` changes. A failed
-    // enrolment leaves `on` false, so the tick the click put there stays
-    // unless it is taken back here; the note says why.
-    box.checked = on
+    drawn++
+  }
+  function deviceTone(d: PushDevice) {
+    if (d.fail_count > 0) return 'crit'
+    if (!d.last_ok_ms) return 'wait'
+    return 'ok'
   }
   const test = () =>
     act(async () => {
@@ -78,103 +83,70 @@
 </script>
 
 <Card title="This device" note="This browser only.">
-  <div class="v">
-    {#if desktop}
-      <span class="dim">The desktop app uses this device’s tray. Browser push subscriptions are managed by the serving node.</span>
-    {:else if !supported}
-      <span class="dim">Push is not available in this browser.{#if needsInstall} On iOS, add tracon to the Home Screen first.{/if}</span>
-    {:else}
-      <label class="tgl">
-        <input type="checkbox" checked={on} disabled={busy} onchange={toggle} />
-        Push from {servingNode} to this device
-      </label>
-      {#if on}
-        <button class="lnk" onclick={test} disabled={busy}>Send a test</button>
-      {/if}
+  {#if desktop}
+    <p class="dim">The desktop app uses this device’s tray. Browser push subscriptions are managed by the serving node.</p>
+  {:else if !supported}
+    <p class="dim">Push is not available in this browser.{#if needsInstall} On iOS, add tracon to the Home Screen first.{/if}</p>
+  {:else}
+    <div class="toggles">
+      {#key drawn}
+        <Toggle checked={on} disabled={busy} title={`Push from ${servingNode} to this device`} onchange={toggle} />
+      {/key}
+    </div>
+    {#if on}
+      <div class="form-acts"><button class="lnk" onclick={test} disabled={busy}>Send a test</button></div>
     {/if}
-  </div>
-  {#if notSending}<span class="note crit">{servingNode} sends no pushes: {notSending}</span>{/if}
-  {#if note}<span class="note" class:crit={failed}>{note}</span>{/if}
+  {/if}
+  {#if notSending}<p class="note crit">{servingNode} sends no pushes: {notSending}</p>{/if}
+  {#if note}<p class="note" class:crit={failed}>{note}</p>{/if}
 </Card>
 
 <Card title="Registered devices" scope={servingNode} note={`Push subscriptions on ${servingNode}. Forgetting one stops only that device.`}>
   {#if devices.length}
-    <div class="devs">
+    <ul class="srows devs">
       {#each devices as d (d.id)}
-        <div class="dev" class:mine={d.mine}>
-          <span class="ua">{d.user_agent ?? 'unknown browser'}{#if d.mine}{' · '}this browser{:else if d.local} · this machine{/if}</span>
+        <li class="srow tone-{deviceTone(d)}" class:mine={d.mine}>
+          <span class="grow nm ua">{d.user_agent ?? 'unknown browser'}{#if d.mine}{' '}<span class="tag">this browser</span>{:else if d.local}{' '}<span class="tag">this machine</span>{/if}</span>
           <span class="dim">
             {#if d.last_ok_ms}service accepted {formatAge(d.last_ok_ms, clock.now)} ago{:else}no accepted push yet{/if}{#if d.fail_count}{' · '}{d.fail_count} failing{/if}
           </span>
-          <button class="lnk d" onclick={() => forget(d)} disabled={busy}>Forget</button>
+          <span class="ra"><button class="lnk d" onclick={() => forget(d)} disabled={busy}>Forget</button></span>
           {#if d.last_error}
-            <span class="err">last failed{#if d.last_error_ms}{' '}{formatAge(d.last_error_ms, clock.now)} ago{/if}: {d.last_error}</span>
+            <span class="body err">last failed{#if d.last_error_ms}{' '}{formatAge(d.last_error_ms, clock.now)} ago{/if}: {d.last_error}</span>
           {/if}
-        </div>
+        </li>
       {/each}
-    </div>
+    </ul>
   {:else}
     <div class="empty">No devices are registered.</div>
   {/if}
 </Card>
 
 <style>
-  .v {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px 16px;
-    min-width: 0;
-  }
-  .tgl {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    cursor: pointer;
-    color: var(--ink);
-  }
   .devs {
-    display: grid;
-    gap: 6px;
+    list-style: none;
+    margin: 0;
+    padding: 0;
   }
-  .dev {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto auto;
-    gap: 4px 16px;
-    align-items: center;
-    background: var(--s2);
-    border-radius: 4px;
-    padding: 9px 12px;
+  .devs .ua {
     font: 12.5px var(--mono);
     color: var(--ink2);
-  }
-  .ua {
-    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .err {
-    grid-column: 1 / -1;
+  .devs .mine .ua {
+    color: var(--ink);
+  }
+  .devs .err {
+    flex-basis: 100%;
+    font: 12.5px var(--mono);
     color: var(--crit);
     overflow-wrap: anywhere;
   }
-  .dev.mine .ua {
-    color: var(--ink);
-  }
   .dim {
-    color: var(--dim);
-  }
-  .note {
+    margin: 0;
     font: 12.5px var(--mono);
-    color: var(--wait);
-  }
-  .note.crit {
-    color: var(--crit);
-  }
-  @media (max-width: 700px) {
-    .dev {
-      grid-template-columns: minmax(0, 1fr);
-    }
+    color: var(--dim);
   }
 </style>

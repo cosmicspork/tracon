@@ -111,6 +111,20 @@
     device: 'This browser and the app it runs in, on no other device.',
   }
   const activeSection = $derived(settingsSection(router.hash))
+  /** When a grant runs out, as an age: "expires in 3d", or "expired 2h ago". */
+  function expiresIn(ms: number) {
+    return ms > clock.now ? `expires in ${formatAge(clock.now - (ms - clock.now), clock.now)}` : `expired ${formatAge(ms, clock.now)} ago`
+  }
+  /** Each external channel's Copy: copied, or refused (the command stays selectable). */
+  let copied = $state<Record<string, 'copied' | 'refused'>>({})
+  async function copyCommand(name: string, command: string) {
+    try {
+      await navigator.clipboard.writeText(command)
+      copied = { ...copied, [name]: 'copied' }
+    } catch {
+      copied = { ...copied, [name]: 'refused' }
+    }
+  }
   // A phone scrolls the tabs sideways; the open one must not be off-screen.
   $effect(() => {
     void activeSection
@@ -1098,18 +1112,30 @@
         <div class="banner crit">No verified policy is active. Install a signed policy before granting consequential actions.</div>
       {/if}
       {#if authority.grants.length}
-        <div class="rows">
+        <div class="srows">
           {#each authority.grants as item (item.id)}
-            <div class:dim={item.revoked_ms !== null} class="grant">
-              <b>{item.verdict} {item.action}</b>
-              <span>{item.target} · {item.channel}{#if item.session_id}{' · '}<Name kind="session" id={item.session_id} href="/sessions/{item.session_id}" />{/if}{item.revision ? ` · revision ${item.revision}` : ''}{item.expires_ms ? ` · expires ${new Date(item.expires_ms).toLocaleString()}` : ''}</span>
-              <small>{item.reason}</small>
-              {#if item.revoked_ms !== null}
-                <small>revoked</small>
-              {:else if revoking === item.id}
-                <div class="acts"><small>Revoke this local grant immediately? Future actions will be evaluated again.</small><button class="btn d" onclick={() => revokeGrant(item.id)} disabled={busy !== ''}>Confirm revoke</button><button class="lnk" onclick={() => (revoking = '')} disabled={busy !== ''}>Keep grant</button></div>
-              {:else}
-                <div class="acts"><button class="lnk d" onclick={() => (revoking = item.id)} disabled={busy !== ''}>Revoke</button></div>
+            <div class="srow grant" class:tone-crit={revoking === item.id} class:off={item.revoked_ms !== null}>
+              <div class="grow">
+                <div class="nm">{item.verdict} {item.action}{#if item.revoked_ms !== null}{' '}<span class="chip off">revoked</span>{/if}</div>
+                <div class="qrow-meta">
+                  <span>{item.target}</span>
+                  <span>{item.channel}</span>
+                  {#if item.session_id}<span><Name kind="session" id={item.session_id} href="/sessions/{item.session_id}" /></span>{/if}
+                  {#if item.revision}<span>revision {item.revision}</span>{/if}
+                  {#if item.expires_ms}<span>{expiresIn(item.expires_ms)}</span>{/if}
+                </div>
+                <div class="body">{item.reason}</div>
+                {#if revoking === item.id}<div class="body note crit">Revoke this local grant immediately? Future actions will be evaluated again.</div>{/if}
+              </div>
+              {#if item.revoked_ms === null}
+                <div class="ra">
+                  {#if revoking === item.id}
+                    <button class="btn d" onclick={() => revokeGrant(item.id)} disabled={busy !== ''}>Confirm revoke</button>
+                    <button class="lnk" onclick={() => (revoking = '')} disabled={busy !== ''}>Keep grant</button>
+                  {:else}
+                    <button class="lnk d" onclick={() => (revoking = item.id)} disabled={busy !== ''}>Revoke</button>
+                  {/if}
+                </div>
               {/if}
             </div>
           {/each}
@@ -1122,30 +1148,32 @@
   {#if authority}
     <Card title="New local grant" note={authority.policy.trusted ? `Signed policy v${authority.policy.version} is trusted. A local grant can't change signing keys, trust roots or a signed denial.` : undefined}>
       {#if grantConfirmation}
-        <div class="grant-confirmation">
-          <b>Confirm this exact local grant</b>
-          <span>{grantConfirmation.verdict} {grantConfirmation.action} · {grantConfirmation.target} · channel {grantConfirmation.channel}{#if grantConfirmation.session_id}{' · '}<Name kind="session" id={grantConfirmation.session_id} />{/if}{grantConfirmation.revision ? ` · immutable revision ${grantConfirmation.revision}` : ''}{grantConfirmation.expires_ms ? ` · expires ${new Date(grantConfirmation.expires_ms).toLocaleString()}` : ''}</span>
-          <small>{grantConfirmation.reason}</small>
-          <div class="acts">
+        <div class="srow tone-wait grant-confirmation">
+          <div class="grow">
+          <div class="nm">Confirm this exact local grant</div>
+          <span>{grantConfirmation.verdict} {grantConfirmation.action} · {grantConfirmation.target} · channel {grantConfirmation.channel}{#if grantConfirmation.session_id}{' · '}<Name kind="session" id={grantConfirmation.session_id} />{/if}{grantConfirmation.revision ? ` · immutable revision ${grantConfirmation.revision}` : ''}{grantConfirmation.expires_ms ? ` · ${expiresIn(grantConfirmation.expires_ms)}` : ''}</span>
+          <div class="body">{grantConfirmation.reason}</div>
+          </div>
+          <div class="ra">
             <button class="btn p" onclick={saveGrant} disabled={busy !== ''}>{busy === 'authority' ? 'Saving…' : 'Confirm local grant'}</button>
             <button class="lnk" onclick={() => (grantConfirmation = null)} disabled={busy !== ''}>Edit grant</button>
           </div>
         </div>
       {:else}
-        <div class="grid">
-          <label><span>Action</span><select bind:value={grant.action}><option value="merge">merge</option><option value="publish">publish</option><option value="plugin_call">plugin call</option><option value="deploy">deploy</option><option value="terminal">terminal</option><option value="fetch">fetch</option></select></label>
-          <label><span>Decision</span><select bind:value={grant.verdict}><option value="ask">ask · safe default</option><option value="allow">allow</option><option value="deny">deny</option></select></label>
-          <label><span>Resource type</span><select bind:value={grantResource}><option value="repository">pull or merge request</option><option value="deployment">GitLab deployment</option><option value="plugin">consequential plugin call</option><option value="advanced">advanced canonical target</option></select></label>
-          <label><span>Channel scope</span><input bind:value={grant.channel} placeholder={store.node?.default_channel ?? 'personal'} /></label>
-          <label class="wide"><span>Exact target</span><input bind:value={grant.target} placeholder={grantTargetHint} spellcheck="false" /><small>One identifier; the grant matches only this.</small></label>
-          <label class="wide"><span>Reason</span><input bind:value={grant.reason} placeholder="why this exact scoped action is needed" /></label>
+        <div class="fgrid three">
+          <label class="field"><span>Action</span><select class="select" bind:value={grant.action}><option value="merge">merge</option><option value="publish">publish</option><option value="plugin_call">plugin call</option><option value="deploy">deploy</option><option value="terminal">terminal</option><option value="fetch">fetch</option></select></label>
+          <label class="field"><span>Decision</span><select class="select" bind:value={grant.verdict}><option value="ask">ask · safe default</option><option value="allow">allow</option><option value="deny">deny</option></select></label>
+          <label class="field"><span>Resource type</span><select class="select" bind:value={grantResource}><option value="repository">pull or merge request</option><option value="deployment">GitLab deployment</option><option value="plugin">consequential plugin call</option><option value="advanced">advanced canonical target</option></select></label>
+          <label class="field"><span>Channel scope</span><input class="input mono" bind:value={grant.channel} placeholder={store.node?.default_channel ?? 'personal'} /><small>Empty: node default.</small></label>
+          <label class="field s2"><span>Exact target</span><input class="input mono" bind:value={grant.target} placeholder={grantTargetHint} spellcheck="false" /><small>One identifier; the grant matches only this.</small></label>
+          <label class="field s3"><span>Reason</span><input class="input" bind:value={grant.reason} placeholder="why this exact scoped action is needed" /></label>
         </div>
         <details class="advanced-grant">
           <summary>Advanced scope and expiry</summary>
-          <div class="grid">
-            <label><span>Session (optional)</span><input bind:value={grant.session_id} placeholder="limit to one session id" /></label>
-            <label><span>Immutable revision (optional)</span><input bind:value={grant.revision} placeholder="commit SHA" /><small>Required to allow merge, publish or deploy.</small></label>
-            <label><span>Expires at (optional)</span><input type="datetime-local" value={grant.expires_ms ? new Date(grant.expires_ms).toISOString().slice(0, 16) : ''} onchange={(event) => grant.expires_ms = event.currentTarget.value ? Date.parse(event.currentTarget.value) : null} /></label>
+          <div class="fgrid three">
+            <label class="field"><span>Session (optional)</span><input class="input mono" bind:value={grant.session_id} placeholder="limit to one session id" /></label>
+            <label class="field"><span>Immutable revision (optional)</span><input class="input mono" bind:value={grant.revision} placeholder="commit SHA" /><small>Required to allow merge, publish or deploy.</small></label>
+            <label class="field"><span>Expires at (optional)</span><input class="input" type="datetime-local" value={grant.expires_ms ? new Date(grant.expires_ms).toISOString().slice(0, 16) : ''} onchange={(event) => grant.expires_ms = event.currentTarget.value ? Date.parse(event.currentTarget.value) : null} /></label>
           </div>
         </details>
         {#if grant.action === 'terminal'}
@@ -1154,7 +1182,7 @@
         {#if grant.action === 'fetch'}
           <p class="why">Target: a URL pattern (<code>https://docs.rs/*</code>) or a host (<code>*.python.org</code>), with <code>*</code> the only wildcard. <Help label="About fetch grants">The channel's fetch allow list: an allowed pattern lets web_fetch fetch what it covers without asking, a denied one refuses it. A signed policy denial still wins.</Help></p>
         {/if}
-        <div class="acts"><button class="btn p" onclick={reviewGrant} disabled={busy !== ''}>Review grant</button><small>Empty channel: node default.</small></div>
+        <div class="form-acts"><button class="btn p" onclick={reviewGrant} disabled={busy !== ''}>Review grant</button></div>
       {/if}
     </Card>
   {/if}  {#if settingsNode.node}
@@ -1166,14 +1194,16 @@
     </Card>
   {:else}
   <Card title="Operator access" note="For reaching this node from another device. Rotating it signs out every other client.">
-    <label class="entry">
-      <span>Address other devices use</span>
-      <input bind:value={publicUrl} placeholder="https://node.tailnet.ts.net" spellcheck="false" />
-    </label>
+    <div class="fgrid">
+      <label class="field s2">
+        <span>Address other devices use</span>
+        <input class="input mono" bind:value={publicUrl} placeholder="https://node.tailnet.ts.net" spellcheck="false" />
+      </label>
+    </div>
     {#if rotatingToken}
-      <div class="grant-confirmation"><b>Create or replace operator access?</b><span>Other signed-in browsers and desktop clients lose access. The replacement is shown only here; save it immediately.</span><div class="acts"><button class="btn d" onclick={confirmIssueToken} disabled={busy !== ''}>{busy === 'token' ? 'Creating…' : 'Confirm new token'}</button><button class="lnk" onclick={() => (rotatingToken = false)} disabled={busy !== ''}>Cancel</button></div></div>
+      <div class="srow tone-crit"><div class="grow"><div class="nm">Create or replace operator access?</div><div class="body">Other signed-in browsers and desktop clients lose access. The replacement is shown only here; save it immediately.</div></div><div class="ra"><button class="btn d" onclick={confirmIssueToken} disabled={busy !== ''}>{busy === 'token' ? 'Creating…' : 'Confirm new token'}</button><button class="lnk" onclick={() => (rotatingToken = false)} disabled={busy !== ''}>Cancel</button></div></div>
     {:else}
-      <div class="acts"><button class="btn" onclick={() => (rotatingToken = true)} disabled={busy !== ''}>Create or rotate token</button></div>
+      <div class="form-acts"><button class="btn" onclick={() => (rotatingToken = true)} disabled={busy !== ''}>Create or rotate token</button></div>
     {/if}
     {#if issued}
       <div class="issued"><p>{issued.applied ? 'Token created. Save it before leaving this page.' : 'Replacement prepared; activation is not confirmed. Keep this token until access is verified.'}</p><div class="qr">{@html issued.svg}</div><code>{issued.token}</code></div>
@@ -1190,16 +1220,21 @@
     {:else if externalChannels.length === 0}
       <small>Create a shared channel first.</small>
     {:else}
-      <div class="mcp">
+      <div class="srows">
         {#each externalChannels as name (name)}
-          <div class="ext">
-            <code>claude mcp add-json --scope user tracon-{name} '{JSON.stringify({ type: 'http', url: `${origin}/mcp/external/${name}`, headersHelper: 'tracon external lane' })}'</code>
-            <div class="acts">
+          {@const command = `claude mcp add-json --scope user tracon-${name} '${JSON.stringify({ type: 'http', url: `${origin}/mcp/external/${name}`, headersHelper: 'tracon external lane' })}'`}
+          <div class="srow ext" class:tone-crit={externalStopped.has(name)}>
+            <div class="grow">
+              <div class="nm">{name}{#if externalStopped.has(name)}{' '}<span class="chip bad">broker access stopped</span>{/if}</div>
+              <code class="cmd">{command}</code>
+              {#if copied[name]}<div class="body note" class:ok={copied[name] === 'copied'} role="status">{copied[name] === 'copied' ? 'Copied the command.' : 'Copying was refused; select the command above.'}</div>{/if}
+              {#if stoppingExternal === name}<div class="body note crit">Refuse all external calls on {name}?</div>{/if}
+            </div>
+            <div class="ra">
+              <button class="lnk" onclick={() => copyCommand(name, command)}>Copy</button>
               {#if externalStopped.has(name)}
-                <span class="chip bad">broker access stopped</span>
                 <button class="lnk" onclick={() => setExternalStopped(name, false)} disabled={busy !== ''}>Start broker access</button>
               {:else if stoppingExternal === name}
-                <small>Refuse all external calls on {name}?</small>
                 <button class="btn d" onclick={() => setExternalStopped(name, true)} disabled={busy !== ''}>Stop broker access</button>
                 <button class="lnk" onclick={() => (stoppingExternal = '')} disabled={busy !== ''}>Cancel</button>
               {:else}
@@ -1252,16 +1287,21 @@
       {/each}
       {#if store.node && nodeHarnesses(store.node).length}
         <p class="dim">Harnesses <Help label="About harnesses">A session runs the harness its model's credential allows. The default breaks ties. Each version is the one the node's verified harness bundle names; every sandbox checks it again as it starts.</Help></p>
-        <ul class="checks">
-          {#each nodeHarnesses(store.node) as h (h.id)}
-            <li>
-              <span class="chip" class:bad={h.mismatch} class:warn={h.image_state === 'stale' || h.image_state === 'missing'} class:off={!h.mismatch && h.image_state === 'unknown'}>{h.id}</span>
-              {#if h.default}<em class="tag">default</em>{/if}
-              <small>pinned {h.pinned || 'image default'} · bundle {h.found ?? 'not installed yet'} · {imageNote(h)}</small>
-              {#if h.mismatch}<small class="crit">Sessions on {h.id} are refused until the harness bundle carries {h.pinned}.</small>{/if}
-            </li>
-          {/each}
-        </ul>
+        <div class="tablewrap">
+          <table class="dt harnesses">
+            <thead><tr><th>Harness</th><th>Pinned</th><th>Bundle</th><th>Image</th></tr></thead>
+            <tbody>
+              {#each nodeHarnesses(store.node) as h (h.id)}
+                <tr>
+                  <td>{h.id}{#if h.default}{' '}<span class="tag">default</span>{/if}</td>
+                  <td>{h.pinned || 'image default'}</td>
+                  <td>{#if h.mismatch}<span class="chip bad">{h.found ?? 'not installed yet'}</span>{:else}{h.found ?? 'not installed yet'}{/if}</td>
+                  <td class="wrap">{imageNote(h)}{#if h.mismatch}<br /><span class="note crit">Sessions on {h.id} are refused until the harness bundle carries {h.pinned}.</span>{/if}</td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
       {/if}
     {/snippet}
   </Maintenance>
@@ -1305,10 +1345,9 @@
 
   {#if desktopUpdate || desktopSetup}
     <Card title="Version &amp; updates" note="The desktop app, the node it runs, and the tracon command line on this machine.">
-      <dl class="facts">
+      <dl class="kv">
         {#if desktopUpdate}
-          <div>
-            <dt>App</dt>
+          <dt>App</dt>
             <dd>
               v{desktopUpdate.current_version} ·
               {#if desktopUpdate.state === 'current'}
@@ -1327,20 +1366,19 @@
                 not checked yet
               {/if}
             </dd>
-          </div>
         {/if}
         {#if desktopSetup}
-          <div><dt>Node</dt><dd>{desktopSetup.node_version ? `v${desktopSetup.node_version} · ` : ''}{nodeOwnerSummary(desktopSetup)}</dd></div>
-          <div><dt>CLI</dt><dd>{desktopSetup.cli_version ? `v${desktopSetup.cli_version}` : 'not installed'}</dd></div>
+          <dt>Node</dt><dd>{desktopSetup.node_version ? `v${desktopSetup.node_version} · ` : ''}{nodeOwnerSummary(desktopSetup)}</dd>
+          <dt>CLI</dt><dd>{desktopSetup.cli_version ? `v${desktopSetup.cli_version}` : 'not installed'}</dd>
         {/if}
       </dl>
       {#if desktopSetup?.service_failing}
         <p class="why"><b>The node keeps exiting under the service</b><i>{desktopSetup.service_error ?? 'It left no reason in its log; `tracon service status` shows what the supervisor saw.'}</i></p>
       {/if}
       {#if desktopSetupError}<small class="bad">{desktopSetupError}</small>{/if}
-      <div class="acts">
+      <div class="form-acts">
         {#if desktopAction}<button class="btn p" onclick={runDesktopUpdate} disabled={desktopAction.disabled}>{desktopAction.label}</button>{/if}
-        {#if desktopSetup && offersRecoveryRestart(desktopSetup)}<button class="btn" class:p={desktopSetup.service_failing} disabled={desktopBusy} onclick={() => runDesktop(restartDesktopNode)}>{desktopBusy ? 'Working…' : 'Restart node'}</button>{/if}
+        {#if desktopSetup && offersRecoveryRestart(desktopSetup)}<button class="btn" class:p={desktopSetup.service_failing && !desktopAction} disabled={desktopBusy} onclick={() => runDesktop(restartDesktopNode)}>{desktopBusy ? 'Working…' : 'Restart node'}</button>{/if}
         {#if desktopSetup?.sidecar_version && desktopSetup.cli_version !== desktopSetup.sidecar_version}<button class="btn" disabled={desktopBusy} onclick={() => runDesktop(installDesktopCli)}>Install CLI v{desktopSetup.sidecar_version}</button>{/if}
       </div>
     </Card>
@@ -1351,6 +1389,23 @@
 {/key}
 
 <style>
+  .grant.off .nm {
+    color: var(--dim);
+  }
+  .tablewrap {
+    overflow-x: auto;
+  }
+  .harnesses .wrap {
+    white-space: normal;
+  }
+  .cmd {
+    display: block;
+    margin-top: 6px;
+    font: 12px var(--mono);
+    color: var(--ink2);
+    overflow-wrap: anywhere;
+    user-select: all;
+  }
   .kind {
     font: 400 11.5px var(--mono);
     color: var(--dim);
@@ -1406,48 +1461,6 @@
     margin: 0;
     max-width: 46ch;
   }
-  .grid {
-    display: grid;
-    gap: 14px 16px;
-    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-    align-items: start;
-  }
-  .grid .wide {
-    grid-column: 1 / -1;
-  }
-  /* A .toggle is @tracon/ui's switch, laid out by base.css. */
-  label:not(.toggle),
-  .entry {
-    display: grid;
-    gap: 5px;
-    align-content: start;
-    min-width: 0;
-  }
-  .entry {
-    max-width: 560px;
-  }
-  label:not(.toggle) > span,
-  .entry > span {
-    font: 500 11px var(--mono);
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--ink2);
-  }
-  input:not([type='checkbox']),
-  select {
-    background: var(--s2);
-    border: 0;
-    border-radius: 4px;
-    color: var(--ink);
-    padding: 8px 10px;
-    font: 13.5px var(--sans);
-    min-width: 0;
-    min-height: 36px;
-  }
-  input:disabled,
-  select:disabled {
-    opacity: 0.5;
-  }
   small {
     font-size: 12.5px;
     color: var(--dim);
@@ -1469,37 +1482,6 @@
     font-size: 12.5px;
     color: var(--dim);
   }
-  .facts {
-    margin: 0;
-    display: grid;
-    gap: 6px;
-  }
-  .facts div {
-    display: grid;
-    grid-template-columns: 80px minmax(0, 1fr);
-    gap: 12px;
-  }
-  .facts dt {
-    font: 12px var(--mono);
-    color: var(--dim);
-  }
-  .facts dd {
-    margin: 0;
-    color: var(--ink2);
-    overflow-wrap: anywhere;
-  }
-
-  /* Policies */
-  .grant-confirmation {
-    display: grid;
-    gap: 6px;
-    border-left: 3px solid var(--wait);
-    border-radius: 4px;
-    background: var(--s2);
-    padding: 10px 12px;
-    color: var(--ink2);
-    font: 12.5px var(--mono);
-  }
   .advanced-grant {
     display: grid;
     gap: 10px;
@@ -1511,40 +1493,6 @@
   }
   .advanced-grant[open] summary {
     margin-bottom: 10px;
-  }
-  .grant {
-    display: grid;
-    gap: 3px;
-    background: var(--s2);
-    border-radius: 4px;
-    padding: 10px 12px;
-    font: 12.5px var(--mono);
-    color: var(--ink2);
-  }
-  .grant b {
-    color: var(--ink);
-    font: 500 13.5px var(--sans);
-  }
-  .grant.dim {
-    opacity: 0.6;
-  }
-
-  /* Maintenance */
-  .mcp {
-    display: grid;
-    gap: 6px;
-  }
-  .ext {
-    display: grid;
-    gap: 4px;
-  }
-  .mcp code {
-    font: 12px var(--mono);
-    color: var(--ink);
-    background: var(--s2);
-    padding: 6px 8px;
-    border-radius: 4px;
-    word-break: break-all;
   }
   .why {
     margin: 0;
@@ -1612,10 +1560,5 @@
   .bad,
   small.bad {
     color: var(--crit);
-  }
-  @media (max-width: 700px) {
-    .grid .wide {
-      grid-column: auto;
-    }
   }
 </style>

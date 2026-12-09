@@ -129,5 +129,5 @@
   .dim { color: var(--dim); }
   .note { color: var(--ok); }
   .error, .blocked { color: var(--crit); }
-  .blocked { margin: 0; background: var(--wash-crit); border-left: 3px solid var(--crit); padding: 8px 10px; }
+  .blocked { margin: 0; background: var(--wash-crit); box-shadow: inset 3px 0 0 var(--crit); padding: 8px 10px; }
 </style>
