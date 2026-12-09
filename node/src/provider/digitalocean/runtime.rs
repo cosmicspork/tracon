@@ -1259,6 +1259,8 @@ impl DoRuntime {
                     memory_bytes: requirements.memory_bytes(),
                     ..Default::default()
                 })
+                // A repository's own figure raises a droplet past the floor.
+                .with_figures(cfg.clone(), ProviderKind::DigitalOcean)
                 .with_requirements(requirements)
                 .with_token_window(TOKEN_WINDOW),
         )
@@ -1331,6 +1333,24 @@ impl DoRuntime {
         repo: Option<String>,
     ) -> Result<crate::review::forked::Forks, String> {
         let server = crate::runner::protocol::node_server().map_err(|e| e.to_string())?;
+        // A repository's own figure (`[[repo]] memory`) raises each fork
+        // past the floor.
+        let memory_bytes = match repo
+            .as_deref()
+            .and_then(|repo| crate::provider::memory::repo_figure_named(cfg, repo))
+        {
+            Some(figure) => {
+                crate::provider::memory::limit(
+                    cfg,
+                    ProviderKind::DigitalOcean,
+                    Some(figure),
+                    requirements.memory_bytes(),
+                    true,
+                )
+                .bytes
+            }
+            None => requirements.memory_bytes(),
+        };
         Ok(crate::review::forked::Forks {
             kind: ProviderKind::DigitalOcean,
             provider: self.provider.clone(),
@@ -1344,7 +1364,7 @@ impl DoRuntime {
                     ..crate::runner::RunLabels::of(crate::runner::RunKind::Check)
                 },
                 resources: crate::provider::Resources {
-                    memory_bytes: requirements.memory_bytes(),
+                    memory_bytes,
                     ..Default::default()
                 },
                 token_window: Some(TOKEN_WINDOW),

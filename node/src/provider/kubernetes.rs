@@ -810,6 +810,26 @@ fn sizing(shape: Shape) -> Sizing {
     }
 }
 
+/// A pod's sizing with its memory limit set to `memory` (a repository's own
+/// figure, as `provider::memory::limit` gives it), and its request held to
+/// no more than that. A probe, or a sandbox with no figure, keeps the pod
+/// spec's.
+fn figure_sized(
+    mut pod: crate::config::PodSizing,
+    memory: Option<u64>,
+    shape: Shape,
+) -> crate::config::PodSizing {
+    let Some(bytes) = memory.filter(|_| shape != Shape::Probe) else {
+        return pod;
+    };
+    pod.memory_limit = bytes.to_string();
+    let request = self::room::bytes(&pod.memory_request);
+    if request > bytes {
+        pod.memory_request = bytes.to_string();
+    }
+    pod
+}
+
 /// `[runtime.kubernetes.pool] tolerations` entry as the pod spells it.
 fn toleration(t: &crate::config::KubeToleration) -> Toleration {
     let set = |value: &str| (!value.is_empty()).then(|| value.to_string());
@@ -1082,7 +1102,11 @@ impl KubeSandboxProvider {
             mounts.push(mount(&name, target, None));
         }
 
-        let requirements = KubeSpec::requirements(&sizing.sized(&k.resources));
+        let requirements = KubeSpec::requirements(&figure_sized(
+            sizing.sized(&k.resources),
+            spec.resources.memory_bytes,
+            spec.shape,
+        ));
         let gate = SecurityContext {
             privileged: Some(false),
             allow_privilege_escalation: Some(false),

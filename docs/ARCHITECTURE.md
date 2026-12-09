@@ -1448,7 +1448,9 @@ room is the machine's available memory (`provider::room`), and what a sandbox ne
 comes from its repository: `[[repo]] memory` is one run of its own suite, so a check is
 given that figure and a session that plus `[runtime] harness_memory`
 (`provider::memory::limit`). A session starts only with room for itself, one check and
-`reserve_memory`, and a refusal names each part and the key behind it. A
+`reserve_memory`, and a refusal names each part and the key behind it. On Kubernetes
+the same figure is a check pod's memory limit and, with the harness's, a session pod's,
+capped by the session pod's own; a DigitalOcean sandbox is sized at least that big. A
 restart interrupts whatever was still `running` and closes the sessions that asked for
 it, like every other live session. Sandboxes run on the stock base on every runtime, so
 an entry gives root `build` steps: the node layers them on the pinned
