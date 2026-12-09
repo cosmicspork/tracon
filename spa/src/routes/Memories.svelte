@@ -1,10 +1,13 @@
 <script lang="ts">
+  import { Banner, Empty, SectionHeader } from '@tracon/ui/svelte'
   import { api } from '../lib/api'
   import ScopeRef from '../components/ScopeRef.svelte'
   import { autogrow } from '../lib/autogrow'
   import { clock } from '../lib/clock.svelte'
   import { formatAge } from '../lib/format'
   import { defaultChannel, rememberChannel, rememberedChannel } from '../lib/channel'
+  import { ICON } from '../lib/icons'
+  import { memoryIcon } from '../lib/memories'
   import { store } from '../lib/store.svelte'
   import type { Memory } from '../lib/types'
 
@@ -102,184 +105,133 @@
   }
 </script>
 
-<div class="h4">
-  Memories
-  <b>{loaded ? memories.length : '…'} active on {channel || '…'}</b>
-</div>
+<div class="page">
+  <div class="phead">
+    <h1 class="h4">Memories <b>{loaded ? memories.length : '…'} active on {channel || '…'}</b></h1>
+    <span class="grow"></span>
+    {#if channels.length > 1}
+      <label class="pick"><span aria-hidden="true">{ICON.node_tool}</span>
+        <select class="select" aria-label="Channel" bind:value={channel} onchange={() => rememberChannel(channel)}>
+          {#each channels as c (c)}<option value={c}>{c}</option>{/each}
+        </select>
+      </label>
+    {/if}
+  </div>
 
-<div class="bar">
-  {#if channels.length > 1}
-    <label class="channel">
-      <span>Channel</span>
-      <select bind:value={channel} onchange={() => rememberChannel(channel)}>
-        {#each channels as c (c)}<option value={c}>{c}</option>{/each}
-      </select>
-    </label>
+  {#if error}
+    <Banner tone="crit" icon={ICON.failed} role="alert"><strong>memories</strong> · {error}</Banner>
   {/if}
-</div>
 
-{#if error}
-  <div class="banner crit">memories <b>· {error}</b></div>
-{/if}
-
-{#if !loaded}
-  <div class="empty">Loading…</div>
-{:else if memories.length === 0}
-  <div class="empty">No active memories on {channel || 'this channel'}.</div>
-{:else}
-  <div class="rows">
-    {#each memories as m (m.id)}
-      <div class="row" class:editing={editingId === m.id}>
-        <span class="bar-mark"></span>
-        {#if editingId === m.id}
-          <span class="t">
-            <textarea class="grow" bind:value={draft} use:autogrow={draft} spellcheck="false"></textarea>
-            <div class="edit-act">
-              <button class="btn p" disabled={busy || !draft.trim()} onclick={() => save(m.id)}>Save</button>
-              <button class="lnk" disabled={busy} onclick={cancel}>Cancel</button>
-            </div>
-          </span>
-        {:else}
-          <span class="t">
-            <em>{m.kind}</em>
-            {m.body}
-            <small
-              >{m.scope}{#if m.scope_ref}{' · '}<ScopeRef channel={m.channel} scope={m.scope} ref={m.scope_ref} />{/if} · {Math.round(m.confidence * 100)}% ·
-              {formatAge(m.updated_ms, clock.now)}</small
-            >
-          </span>
-          {#if confirmingId === m.id}
-            <span class="act confirm">
+  <section class="lane">
+    <SectionHeader variant="pill" detail={loaded ? memories.length : undefined} hint={`active and promoted · recalled by sessions on ${channel || '…'}`}>live</SectionHeader>
+    {#if !loaded}
+      <Empty>Loading…</Empty>
+    {:else if memories.length === 0}
+      <Empty>No active memories on {channel || 'this channel'}. Agents propose them in memory batches; promoted ones show here.</Empty>
+    {:else}
+      {#each memories as m (m.id)}
+        {@const editing = editingId === m.id}
+        <div class="qrow gutter tone-{editing ? 'run' : 'none'} mem">
+          <span class="age">{formatAge(m.updated_ms, clock.now)}</span>
+          <span class="gi" aria-hidden="true" title={m.kind}>{editing ? ICON.edit : memoryIcon(m.kind)}</span>
+          <div>
+            {#if editing}
+              <form class="editor" onsubmit={(event) => { event.preventDefault(); void save(m.id) }}>
+                <textarea class="input on-s1" bind:value={draft} use:autogrow={draft} spellcheck="false" aria-label="Memory body"></textarea>
+                <div class="edit-acts">
+                  <button class="btn" type="submit" disabled={busy || !draft.trim()}>Save</button>
+                  <button class="lnk" type="button" disabled={busy} onclick={cancel}>Cancel</button>
+                  <span class="note">{m.kind} · {m.scope} · saving reaches every node on {channel}</span>
+                </div>
+              </form>
+            {:else}
+              <div class="ti"><span class="tag">{m.kind}</span>{m.body}</div>
+              <div class="qrow-meta">
+                <span>{m.scope}</span>
+                {#if m.scope_ref}<span>{#if m.scope === 'project'}<span class="i" aria-hidden="true">{ICON.repo}</span>{/if}<ScopeRef channel={m.channel} scope={m.scope} ref={m.scope_ref} /></span>{/if}
+                <span>confidence {Math.round(m.confidence * 100)}%</span>
+              </div>
+            {/if}
+          </div>
+          {#if editing}
+            <span class="side"></span>
+          {:else if confirmingId === m.id}
+            <span class="side confirm">
               <span>Delete this memory from {channel}? There is no undo.</span>
-              <button class="btn d" disabled={busy} onclick={() => remove(m.id)}>{busy ? 'Deleting…' : 'Delete'}</button>
-              <button class="lnk" disabled={busy} onclick={() => (confirmingId = null)}>Cancel</button>
+              <button class="btn d" type="button" disabled={busy} onclick={() => remove(m.id)}>{busy ? 'Deleting…' : 'Delete'}</button>
+              <button class="lnk" type="button" disabled={busy} onclick={() => (confirmingId = null)}>Cancel</button>
             </span>
           {:else}
-            <span class="act">
-              <button class="lnk" disabled={busy} onclick={() => edit(m)}>Edit</button>
-              <button class="lnk d" disabled={busy} onclick={() => (confirmingId = m.id)}>Delete</button>
+            <span class="side">
+              <button class="lnk" type="button" disabled={busy || editingId !== null} onclick={() => edit(m)}>Edit</button>
+              <button class="lnk d" type="button" disabled={busy || editingId !== null} onclick={() => (confirmingId = m.id)}>Delete</button>
             </span>
           {/if}
-        {/if}
-      </div>
-    {/each}
-  </div>
-{/if}
+        </div>
+      {/each}
+    {/if}
+  </section>
+</div>
 
 <style>
-  .bar {
-    display: flex;
-    align-items: end;
-    gap: 8px;
-    margin-bottom: 10px;
-  }
-  .bar .channel {
+  .page {
     display: grid;
-    gap: 3px;
+    gap: 14px;
+    min-width: 0;
   }
-  .bar .channel span {
-    font: 11px var(--mono);
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--ink2);
-  }
-  .bar select {
-    font: 13px var(--sans);
-    background: var(--s1);
-    color: var(--ink);
-    border: 0;
-    border-radius: 4px;
-    padding: 8px 10px;
-  }
-  .rows {
-    display: flex;
-    flex-direction: column;
+  .lane {
+    display: grid;
     gap: 4px;
   }
-  .row {
-    display: grid;
-    grid-template-columns: 3px minmax(0, 1fr) auto;
-    gap: 0 14px;
-    align-items: center;
-    background: var(--s1);
-    border-radius: 4px;
-    padding: 11px 14px 11px 0;
-  }
-  .row.editing {
-    grid-template-columns: 3px minmax(0, 1fr);
-    align-items: start;
-  }
-  .bar-mark {
-    align-self: stretch;
-    border-radius: 2px 0 0 2px;
-    background: var(--s3);
-  }
-  .t {
-    min-width: 0;
+  /* A memory body is prose and may carry newlines, paths and hashes: it
+     wraps instead of the one-line ellipsis of a queue row. */
+  .mem .ti {
     white-space: pre-wrap;
-    /* A path or hash with nowhere to break would widen the page. */
     overflow-wrap: anywhere;
+    overflow: visible;
   }
-  .t em {
-    font: 11.5px var(--mono);
-    font-style: normal;
-    color: var(--wait);
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
+  .mem .ti > .tag {
     margin-right: 8px;
+    vertical-align: 1px;
   }
-  .t small {
-    display: block;
-    font: 11.5px var(--mono);
-    color: var(--dim);
-    margin-top: 3px;
-    white-space: normal;
+  .editor {
+    display: grid;
+    gap: 8px;
+    margin-top: 2px;
   }
-  .t textarea {
-    display: block;
+  .editor textarea {
     width: 100%;
-    font: 13px var(--sans);
-    color: var(--ink);
-    background: var(--s2);
-    border: 0;
-    border-radius: 3px;
-    padding: 8px 10px;
-    box-sizing: border-box;
+    min-height: 64px;
+    line-height: 1.5;
   }
-  .edit-act {
+  .edit-acts {
     display: flex;
-    gap: 12px;
-    margin-top: 8px;
-  }
-  .act {
-    display: flex;
-    gap: 10px;
+    gap: 14px;
     align-items: center;
-    white-space: nowrap;
-  }
-  .act.confirm {
-    white-space: normal;
     flex-wrap: wrap;
-    justify-content: flex-end;
+  }
+  .edit-acts .note {
+    font: 11.5px var(--mono);
+  }
+  .side.confirm {
+    white-space: normal;
     font: 12.5px var(--sans);
     color: var(--ink2);
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    max-width: 64ch;
   }
-  .empty {
-    color: var(--ink2);
+  .side.confirm > span {
+    flex: 1 1 24ch;
+    text-align: right;
   }
   @media (max-width: 700px) {
-    .row {
-      grid-template-columns: 3px minmax(0, 1fr);
-      gap: 6px 12px;
-    }
-    .act {
-      grid-column: 2;
-    }
-    .bar-mark {
-      grid-row: 1 / span 2;
-    }
-    .act.confirm {
+    .side.confirm {
       justify-content: flex-start;
+    }
+    .side.confirm > span {
+      text-align: left;
+      flex-basis: 100%;
     }
   }
 </style>

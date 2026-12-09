@@ -793,7 +793,7 @@ export default [
     title: 'Memories: switched to another channel',
     api: memoriesApi({ personal: typicalMemories, work: workMemories }),
     act: async (page) => {
-      await page.locator('.bar select').selectOption('work')
+      await page.locator('.phead select[aria-label=Channel]').selectOption('work')
     },
   },
   {
@@ -867,7 +867,7 @@ export default [
     },
     act: async (page) => {
       await page.getByRole('button', { name: 'Delete' }).first().click()
-      await page.locator('.act.confirm .btn').click()
+      await page.locator('.side.confirm .btn').click()
     },
   },
   {
@@ -888,7 +888,7 @@ export default [
         }),
       )
       await page.getByRole('button', { name: 'Delete' }).first().click()
-      await page.locator('.act.confirm .btn').click()
+      await page.locator('.side.confirm .btn').click()
     },
   },
 ]
