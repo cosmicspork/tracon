@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { Banner } from '@tracon/ui/svelte'
+  import { ICON } from '../lib/icons'
   // One piece of work, whatever shape it took, at the top of its page: one
   // bar of everything linked to it (task, plan, sessions, review, request,
   // branch), the one thing to do next, what is in the way, and what the
@@ -117,6 +119,20 @@
       onchange?.()
     })
   }
+
+  /** A link chip's glyph: what it leads to. */
+  function linkIcon(group: string | null, l: { text: string; external?: boolean }): string {
+    if (group === 'Sessions') return ICON.execute
+    if (group === 'Branch') return ICON.branch
+    if (l.text === 'Task') return ICON.plan_update
+    if (l.text === 'Plan doc') return ICON.read
+    if (l.text === 'Review') return ICON.pull_request
+    if (l.external) return ICON.merged
+    return ICON.read
+  }
+  /** Next as an icon banner: done is ok, the rest is news. */
+  const nextTone = $derived(view?.next.kind === 'done' ? 'ok' : 'info')
+  const nextIcon = $derived(view?.next.kind === 'done' ? ICON.check_mark : ICON.report_message)
 </script>
 
 {#if view}
@@ -124,33 +140,31 @@
     {#if links.length}
       <nav class="links" aria-label="Linked to this work">
         {#each links as g, i (i)}
-          <span class="grp">
-            {#if g.label}<span class="h5">{g.label}</span>{/if}
-            {#each g.links as l, j (j)}
-              <span class="ln">
-                {#if !l.href}<span class="m" title={l.title}>{l.text}</span>
-                {:else if l.here}<b title={l.id ? `${l.title ?? ''} · ${l.id}` : l.title}>{l.text}</b>
-                {:else if l.id}<Name id={l.id} label={l.text} href={l.href} hint={l.title} />
-                {:else if l.external}<a href={l.href} title={l.title} target="_blank" rel="noopener">{l.text}</a>
-                {:else}<a href={l.href} title={l.title}>{l.text}</a>{/if}
-                {#if l.note}<span class="st">{l.note}</span>{/if}
-              </span>
-            {/each}
-          </span>
+          {#each g.links as l, j (j)}
+            <span class="chip solid">
+              <span class="i" aria-hidden="true">{linkIcon(g.label, l)}</span>
+              {#if !l.href}<span class="m" title={l.title}>{l.text}</span>
+              {:else if l.here}<b title={l.id ? `${l.title ?? ''} · ${l.id}` : l.title}>{l.text}</b>
+              {:else if l.id}<Name id={l.id} label={l.text} href={l.href} hint={l.title} />
+              {:else if l.external}<a href={l.href} title={l.title} target="_blank" rel="noopener">{l.text}</a>
+              {:else}<a href={l.href} title={l.title}>{l.text}</a>{/if}
+              {#if l.note}<span class="st">{l.note}</span>{/if}
+            </span>
+          {/each}
         {/each}
       </nav>
     {/if}
 
     {#if actions || closing || accepting?.prominent}
-      <div class="next {view.next.kind}">
-        <span class="h5">Next</span>
-        <span class="t">{view.next.text}</span>
-        {#if view.next.session_id && ['watch', 'answer', 'resume'].includes(view.next.kind) && view.next.session_id !== sessionId}
-          <a class="lnk" href="/sessions/{view.next.session_id}">Open</a>
-        {/if}
-      </div>
+      <Banner tone={nextTone} icon={nextIcon} class="next {view.next.kind}">
+        <strong>Next</strong> {view.next.text}
+        {#snippet action()}
+          {#if view?.next.session_id && ['watch', 'answer', 'resume'].includes(view?.next.kind) && view?.next.session_id !== sessionId}
+            <a class="lnk" href="/sessions/{view?.next.session_id}">Open</a>
+          {/if}
+        {/snippet}
+      </Banner>
     {/if}
-
     {#if view.blockers.length}
       <div class="row"><span class="h5">In the way</span><span>{view.blockers.join(' · ')}</span></div>
     {/if}
@@ -209,7 +223,7 @@
       </details>
     {/if}
 
-    {#if error}<div class="banner crit">refused <b>· {error}</b></div>{/if}
+    {#if error}<Banner tone="crit" icon={ICON.failed} role="alert"><strong>refused</strong> {error}</Banner>{/if}
   </section>
 {:else if error}
   <div class="banner crit">work view unavailable <b>· {error}</b></div>
@@ -238,27 +252,30 @@
   .links {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px 18px;
-    align-items: baseline;
-    font: 12.5px var(--mono);
+    gap: 6px;
+    align-items: center;
     min-width: 0;
   }
-  .grp,
-  .ln {
-    display: inline-flex;
-    flex-wrap: wrap;
-    gap: 4px 8px;
-    align-items: baseline;
-    min-width: 0;
-  }
-  .ln a,
-  .ln b,
-  .ln .m {
+  .links .chip {
+    font-size: 11.5px;
+    padding: 2px 7px;
+    gap: 5px;
     overflow-wrap: anywhere;
   }
-  .ln b {
+  .links .chip a {
+    color: var(--ink);
+    text-decoration: none;
+  }
+  .links .chip a:hover {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+  .links .chip b {
     font-weight: 600;
     color: var(--ink);
+  }
+  .links .chip .i {
+    color: var(--dim);
   }
   .decided-fold summary {
     cursor: pointer;
@@ -266,31 +283,12 @@
   .decided-fold .decided {
     margin-top: 6px;
   }
-  .row,
-  .next {
+  .row {
     display: flex;
     gap: 10px;
     align-items: baseline;
     flex-wrap: wrap;
     min-width: 0;
-  }
-  .next {
-    background: var(--s1);
-    border-radius: 4px;
-    padding: 8px 12px;
-  }
-  .next .t {
-    color: var(--ink);
-    flex: 1 1 24ch;
-    min-width: 0;
-    overflow-wrap: anywhere;
-  }
-  .next.change_approach,
-  .next.answer {
-    box-shadow: inset 3px 0 0 var(--wait);
-  }
-  .next.done {
-    color: var(--dim);
   }
   .verbs {
     display: flex;

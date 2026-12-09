@@ -1,7 +1,7 @@
 <script lang="ts">
   // Every session this node knows about, including the ones put away. The home
   // shows what landed lately; this is where the rest of it lives.
-  import { LoadGate } from '@tracon/ui/svelte'
+  import { Empty, LoadGate, SectionHeader } from '@tracon/ui/svelte'
   import SessionRow from '../components/SessionRow.svelte'
   import SignInBanner from '../components/SignInBanner.svelte'
   import TransferInbox from '../components/TransferInbox.svelte'
@@ -12,6 +12,8 @@
 
   let showArchived = $state(false)
   let showLegacy = $state(false)
+  // The import card opens under the head; the #import anchor opens it too.
+  let importing = $state(typeof location !== 'undefined' && location.hash === '#import')
   // `store.sessions` is the whole table, kept current by the stream — the same
   // source the home's short list is derived from.
   const all = $derived([...store.sessions.values()].sort((a, b) => b.created_ms - a.created_ms))
@@ -29,104 +31,111 @@
   const archived = $derived(all.filter((s) => s.archived_ms && !s.legacy_ms))
   const legacy = $derived(all.filter((s) => s.legacy_ms))
 
+  const counts = $derived(
+    [
+      `${running.length} running`,
+      suspended.length ? `${suspended.length} suspended` : '',
+      `${ended.length} ended`,
+      archived.length ? `${archived.length} archived` : '',
+    ]
+      .filter(Boolean)
+      .join(' · '),
+  )
+
   function toggle(s: Session) {
     const call = s.archived_ms ? api.unarchiveSession(s.id) : api.archiveSession(s.id)
     void call.then(() => store.refetch()).catch(() => store.refetch())
   }
 </script>
 
-<SignInBanner />
+<div class="page">
+  <div class="phead">
+    <h1 class="h4">Sessions{#if store.loads.sessions.loaded}{' '}<b>{counts}</b>{/if}</h1>
+    <span class="grow"></span>
+    <button class="btn" type="button" aria-expanded={importing} onclick={() => (importing = !importing)}>Import a session</button>
+  </div>
 
-<!-- A session exported from another node arrives here: it becomes a session
-     of this node's own, so it is started where sessions are listed. -->
-<section class="import" id="import">
-  <TransferInbox />
-</section>
+  <SignInBanner />
 
-<LoadGate status={store.loads.sessions} what="sessions" onretry={() => void store.refetch()} retrying={store.refetching}>
-  <div class="h4">Running <b>{running.length}</b></div>
-  {#if running.length === 0}
-    <div class="empty">No sessions running. <a href="/">Start one.</a></div>
-  {:else}
-    <div class="rows">
-      {#each running as s (s.id)}
-        <SessionRow session={s} />
-      {/each}
-    </div>
-  {/if}
+  <!-- A session exported from another node arrives here: it becomes a session
+       of this node's own, so it is started where sessions are listed. -->
+  {#if importing}<TransferInbox onclose={() => (importing = false)} />{/if}
 
-  {#if suspended.length > 0}
-    <div class="h4">Suspended <b>{suspended.length}</b></div>
-    <div class="rows">
-      {#each suspended as s (s.id)}
-        <SessionRow session={s} />
-      {/each}
-    </div>
-  {/if}
+  <LoadGate status={store.loads.sessions} what="sessions" onretry={() => void store.refetch()} retrying={store.refetching}>
+    <div class="lanes">
+      <section class="lane">
+        <SectionHeader variant="pill" detail={running.length} hint="newest first">running</SectionHeader>
+        {#if running.length === 0}
+          <Empty>No sessions running. <a href="/">Start one.</a></Empty>
+        {:else}
+          {#each running as s (s.id)}<SessionRow session={s} />{/each}
+        {/if}
+      </section>
 
-  <div class="h4">Ended <b>{ended.length}</b></div>
-  {#if ended.length === 0}
-    <div class="empty">Nothing has ended yet.</div>
-  {:else}
-    <div class="rows">
-      {#each ended as s (s.id)}
-        <SessionRow session={s} onarchive={toggle} />
-      {/each}
-    </div>
-  {/if}
+      {#if suspended.length > 0}
+        <section class="lane">
+          <SectionHeader variant="pill" detail={suspended.length} hint="holds no harness or sandbox · says what brings it back">suspended</SectionHeader>
+          {#each suspended as s (s.id)}<SessionRow session={s} />{/each}
+        </section>
+      {/if}
 
-  {#if archived.length}
-    <div class="h4">
-      Archived <b>{archived.length}</b>
-      <button class="lnk r" onclick={() => (showArchived = !showArchived)}
-        >{showArchived ? 'hide' : 'show'}</button
-      >
-    </div>
-    {#if showArchived}
-      <div class="rows">
-        {#each archived as s (s.id)}
-          <SessionRow session={s} onarchive={toggle} />
-        {/each}
-      </div>
-    {/if}
-  {/if}
+      <section class="lane">
+        <SectionHeader variant="pill" detail={ended.length} hint="newest first · archive puts one away">ended</SectionHeader>
+        {#if ended.length === 0}
+          <Empty>Nothing has ended yet.</Empty>
+        {:else}
+          {#each ended as s (s.id)}<SessionRow session={s} onarchive={toggle} />{/each}
+        {/if}
+      </section>
 
-  {#if legacy.length}
-    <div class="h4">
-      Legacy <b>{legacy.length}</b>
-      <button class="lnk r" onclick={() => (showLegacy = !showLegacy)}
-        >{showLegacy ? 'hide' : 'show'}</button
-      >
+      {#if archived.length}
+        <section class="lane">
+          <SectionHeader variant="pill" detail={archived.length} hint="put away · unarchive brings one back">
+            archived
+            {#snippet aside()}<button class="lnk" type="button" aria-expanded={showArchived} onclick={() => (showArchived = !showArchived)}>{showArchived ? 'hide' : 'show'}</button>{/snippet}
+          </SectionHeader>
+          {#if showArchived}
+            {#each archived as s (s.id)}<SessionRow session={s} onarchive={toggle} />{/each}
+          {/if}
+        </section>
+      {/if}
+
+      {#if legacy.length}
+        <section class="lane">
+          <SectionHeader variant="pill" detail={legacy.length} hint="harness gone · read-only">
+            legacy
+            {#snippet aside()}<button class="lnk" type="button" aria-expanded={showLegacy} onclick={() => (showLegacy = !showLegacy)}>{showLegacy ? 'hide' : 'show'}</button>{/snippet}
+          </SectionHeader>
+          <p class="legacy-note">Their harness is gone; read-only. To carry one forward: <code>tracon session reopen &lt;id&gt; --harness claude</code>.</p>
+          {#if showLegacy}
+            {#each legacy as s (s.id)}<SessionRow session={s} />{/each}
+          {/if}
+        </section>
+      {/if}
     </div>
-    <div class="empty">
-      Their harness is gone; read-only. To carry one forward:
-      <code>tracon session reopen &lt;id&gt; --harness claude</code>.
-    </div>
-    {#if showLegacy}
-      <div class="rows">
-        {#each legacy as s (s.id)}
-          <SessionRow session={s} />
-        {/each}
-      </div>
-    {/if}
-  {/if}
-</LoadGate>
+  </LoadGate>
+</div>
 
 <style>
-  .import {
-    background: var(--s1);
-    border-radius: 4px;
-    padding: 10px 14px;
+  .page {
+    display: grid;
+    gap: 14px;
+    min-width: 0;
   }
-  .rows {
-    display: flex;
-    flex-direction: column;
+  .lanes {
+    display: grid;
+    gap: 14px;
+  }
+  .lane {
+    display: grid;
     gap: 4px;
   }
-  .h4 .r {
-    margin-left: auto;
-    font-size: 12.5px;
-    letter-spacing: 0;
-    text-transform: none;
+  .legacy-note {
+    font: 12px var(--mono);
+    color: var(--dim);
+    margin: 0 0 2px;
+  }
+  .legacy-note code {
+    color: var(--ink2);
   }
 </style>

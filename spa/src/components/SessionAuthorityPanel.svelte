@@ -76,8 +76,8 @@
   }
 </script>
 
-<details id="authority" class="authority" open={expanded} ontoggle={(e) => (toggled = e.currentTarget.open)}>
-  <summary>What this session may do</summary>
+<details id="authority" class="card authority" open={expanded} ontoggle={(e) => (toggled = e.currentTarget.open)}>
+  <summary class="chead"><b>What this session may do</b><span class="scope">grants, policy and limits</span></summary>
   {#if error}
     <p class="err">{error}</p>
   {:else if !view}
@@ -207,19 +207,6 @@
 <style>
   .stale {
     color: var(--crit);
-  }
-  .authority {
-    background: var(--s1);
-    border-radius: 4px;
-    padding: 10px 14px;
-    margin-top: 10px;
-  }
-  summary {
-    cursor: pointer;
-    font: 12px var(--mono);
-    color: var(--dim);
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
   }
   dl {
     display: grid;

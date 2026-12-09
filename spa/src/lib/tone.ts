@@ -66,3 +66,46 @@ export function meterShare(used: number, budget: number): number | null {
   if (budget <= 0) return null
   return Math.max(0, Math.min(100, Math.round((used / budget) * 100)))
 }
+
+/** What a session's row and its page call its state, as the list says it. */
+export function sessionLabel(session: Session): string {
+  const external = session.harness_id === 'external'
+  const legacy = session.legacy_ms != null
+  return (
+    legacy
+      ? `Archived · ${session.harness_id} ${session.harness_version}`
+      : {
+      starting: 'Starting',
+      running: external ? 'Attached' : session.turn_active ? 'Working' : 'Running',
+      paused: external ? 'Broker access paused' : 'Paused',
+      waiting_on_you: 'Waiting on you',
+      waiting_on_check: 'Waiting on a check',
+      queued_for_check: 'Queued for room to check',
+      suspended: session.held_on?.length ? 'Suspended · waiting on you' : 'Suspended · published',
+      closed:
+        session.end_reason === 'detached'
+          ? 'Detached'
+          : session.end_reason === 'killed_user'
+            ? external
+              ? 'Broker access stopped'
+              : 'Killed'
+            : session.end_reason === 'node_restart'
+              ? 'Ended · node restarted'
+            : session.end_reason === 'provider_exhausted'
+              ? 'Ended · provider exhausted'
+            : session.end_reason === 'harness_died'
+              ? 'Ended · harness died'
+              : session.end_reason === 'continued'
+                ? 'Continued'
+            : session.end_reason === 'item_close'
+              ? 'Ended · task closed'
+              : session.end_reason === 'phase_done'
+                ? session.phase === 'plan'
+                  ? 'Planned'
+                  : 'Reviewed'
+                : 'Closed',
+      killed_budget: 'Killed · budget',
+      failed: 'Failed',
+    }[session.state]
+  )
+}

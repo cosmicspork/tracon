@@ -387,11 +387,9 @@ const openTransferExport = async (page) => {
   await details.scrollIntoViewIfNeeded()
 }
 const openTransferInbox = async (page) => {
-  const details = page.locator('details.inbox')
-  await details.locator('summary').click()
+  await page.locator('.phead').getByRole('button', { name: 'Import a session' }).click()
+  await page.locator('section.inbox').waitFor()
   await page.waitForTimeout(200)
-  // Below the sticky section nav, so the summary stays in view.
-  await details.evaluate((el) => window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 140))
 }
 
 const transfers = [

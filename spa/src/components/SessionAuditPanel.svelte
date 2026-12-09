@@ -38,8 +38,8 @@
   const newestFirst = $derived([...(calls ?? [])].reverse())
 </script>
 
-<details id="audit" class="audit" open={expanded} ontoggle={(e) => (toggled = e.currentTarget.open)}>
-  <summary>Calls to the node</summary>
+<details id="audit" class="card audit" open={expanded} ontoggle={(e) => (toggled = e.currentTarget.open)}>
+  <summary class="chead"><b>Calls to the node</b><span class="scope">every brokered call and who decided it</span></summary>
   {#if error}
     <p class="err">{error}</p>
   {:else if calls === null}
@@ -86,19 +86,6 @@
 </details>
 
 <style>
-  .audit {
-    background: var(--s1);
-    border-radius: 4px;
-    padding: 10px 14px;
-    margin-top: 10px;
-  }
-  .audit > summary {
-    cursor: pointer;
-    font: 12px var(--mono);
-    color: var(--dim);
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-  }
   .head {
     margin: 10px 0 6px;
   }

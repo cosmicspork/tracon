@@ -8,7 +8,7 @@
   import { sessionRunsOn } from '../lib/runtimes'
   import { repoLabel } from '../lib/repo'
   import { store } from '../lib/store.svelte'
-  import { meterShare, sessionIcon, sessionTone } from '../lib/tone'
+  import { meterShare, sessionIcon, sessionLabel, sessionTone } from '../lib/tone'
   import { ICON } from '../lib/icons'
   import type { Session } from '../lib/types'
 
@@ -27,44 +27,7 @@
   // launchable: saying "Closed" of it would leave the operator to work out
   // why it cannot be resumed.
   const legacy = $derived(session.legacy_ms != null)
-  const kind = $derived(
-    legacy
-      ? `Archived · ${session.harness_id} ${session.harness_version}`
-      : {
-      starting: 'Starting',
-      running: external ? 'Attached' : session.turn_active ? 'Working' : 'Running',
-      paused: external ? 'Broker access paused' : 'Paused',
-      waiting_on_you: 'Waiting on you',
-      waiting_on_check: 'Waiting on a check',
-      queued_for_check: 'Queued for room to check',
-      suspended: session.held_on?.length ? 'Suspended · waiting on you' : 'Suspended · published',
-      closed:
-        session.end_reason === 'detached'
-          ? 'Detached'
-          : session.end_reason === 'killed_user'
-            ? external
-              ? 'Broker access stopped'
-              : 'Killed'
-            : session.end_reason === 'node_restart'
-              ? 'Ended · node restarted'
-            : session.end_reason === 'provider_exhausted'
-              ? 'Ended · provider exhausted'
-            : session.end_reason === 'harness_died'
-              ? 'Ended · harness died'
-              : session.end_reason === 'continued'
-                ? 'Continued'
-            : session.end_reason === 'item_close'
-              ? 'Ended · task closed'
-              : session.end_reason === 'phase_done'
-                ? session.phase === 'plan'
-                  ? 'Planned'
-                  : 'Reviewed'
-                : 'Closed',
-      killed_budget: 'Killed · budget',
-      failed: 'Failed',
-    }[session.state],
-  )
-  // A managed clone's last segment is `repo`; the one above it is its name.
+  const kind = $derived(sessionLabel(session))
   const repo = $derived(repoLabel(session.repo_path))
   const owner = $derived(nodeById(store.nodes, session.node_id))
   const stale = $derived(owner !== undefined && !owner.is_self && !owner.reachable)

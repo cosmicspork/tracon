@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte'
+  import { SectionHeader } from '@tracon/ui/svelte'
   import Log from '../components/Log.svelte'
   import OutcomePanel from '../components/OutcomePanel.svelte'
   import DecisionCard from '../components/DecisionCard.svelte'
@@ -32,6 +33,7 @@
   import { chipLabel, nodeById, unreachableReason } from '../lib/nodes'
   import { outOfMemory, roomierRuntimes, sessionRunsOn, sessionRunsOnDetail, tierName } from '../lib/runtimes'
   import { ICON } from '../lib/icons'
+  import { meterShare, sessionIcon, sessionLabel, sessionTone } from '../lib/tone'
   import {
     isTerminal,
     type AlsoRead,
@@ -120,6 +122,9 @@
   // Where it executes, beside the node that supervises it; absent until placed.
   const runsOn = $derived(session ? sessionRunsOn(session, store.nodes) : null)
   const remote = $derived(owner !== undefined && !owner.is_self)
+  // The head is the session's row: toned as the list tones it.
+  const headTone = $derived(session ? sessionTone(session) : 'none')
+  const budgetShare = $derived(session && session.harness_id !== 'external' ? meterShare(spent(session), session.budget_tokens) : null)
   // A hint, deliberately not a banner state: the session is still running and
   // nothing has been decided for the operator.
   const repeating = $derived(repetitionHint(store.events))
@@ -524,111 +529,122 @@
 {:else if !session}
   <div class="empty">Loading session…</div>
 {:else}
-  <header class="sess">
-    <a class="lnk" href="/">‹ Queue</a>
-    <Name kind="session" id={session.id} renamable />
-    <!-- The harness and its protocol are the node's business: on hover only. -->
-    <span
-      class="model"
-      title={session.harness_found
-        ? `${session.harness_agent ?? session.harness_id} ${session.harness_found} · ${session.harness_protocol}`
-        : undefined}
-      >{session.harness_id === 'external' ? ['External agent', externalAgent(session.harness_session_id, session.harness_agent)].filter(Boolean).join(' · ') : session.model}</span
-    >
-    <KindChip id={session.id} phase={session.phase} />
-    <span class="chip" class:self={owner?.is_self} class:off={unreachable !== null}
-      >{chipLabel(store.nodes, session.node_id)}{unreachable !== null && owner?.last_seen_ms
-        ? ` · last seen ${formatAge(owner.last_seen_ms, clock.now)}`
-        : ''}</span
-    >
-    {#if runsOn}<span class="chip" title="where it executes{session.runs_on_tier ? ` · ${tierName(session.runs_on_tier)}` : ''}"><span aria-hidden="true">{ICON.runner}</span> {runsOn}</span>{/if}
-    {#if alsoRead.length}
-      <span
-        class="chip"
-        title={alsoRead
-          .map((r) => `/repos/${r.name} · ${r.repository}${r.reference ? ` at ${r.reference}` : ''}${r.commit_sha ? ` (${r.commit_sha.slice(0, 7)})` : ''}`)
-          .join('\n')}>also reads {alsoRead.map((r) => r.name).join(', ')}</span
-      >
-    {/if}
-    {#if session.harness_id === 'external'}
-      <span class="mono" title="The external host and its repository stay outside Tracon's supervision.">brokered external attachment</span>
-    {/if}
-    <span class="sp"></span>
-    {#if session.harness_id === 'external'}
-      <span class="mono" title="External-agent model use happens outside Tracon's metered runtime.">usage outside Tracon · unknown</span>
+  <a class="lnk back" href="/">‹ Queue</a>
+  <header class="qrow gutter tone-{headTone} shead sess">
+    {#if isTerminal(session.state)}
+      <span class="age" title="ended {new Date(session.updated_ms).toLocaleString()}">ran {formatDuration(session.updated_ms - session.created_ms)}</span>
     {:else}
-      {#if isTerminal(session.state) || atBudget}
-        <span class="mono">{formatBudget(spent(session), session.budget_tokens)} tok</span>
-      {:else}
+      <span class="age" title="started {new Date(session.created_ms).toLocaleString()}">{formatAge(session.created_ms, clock.now)}</span>
+    {/if}
+    <span class="gi" aria-hidden="true">{sessionIcon(session)}</span>
+    <div>
+      <div class="ti"><em>{sessionLabel(session)}</em>{#if session.branch}<span class="br">{session.branch}</span>{/if}</div>
+      <div class="qrow-meta">
+        <span><Name kind="session" id={session.id} renamable /></span>
+        <!-- The harness and its protocol are the node's business: on hover only. -->
+        <span
+          class="model"
+          title={session.harness_found
+            ? `${session.harness_agent ?? session.harness_id} ${session.harness_found} · ${session.harness_protocol}`
+            : undefined}
+          ><span class="i" aria-hidden="true">{ICON.thought_or_model}</span>{session.harness_id === 'external' ? ['External agent', externalAgent(session.harness_session_id, session.harness_agent)].filter(Boolean).join(' · ') : session.model}</span
+        >
+        <KindChip id={session.id} phase={session.phase} />
+        <span class="chip" class:self={owner?.is_self} class:off={unreachable !== null}
+          >{chipLabel(store.nodes, session.node_id)}{unreachable !== null && owner?.last_seen_ms
+            ? ` · last seen ${formatAge(owner.last_seen_ms, clock.now)}`
+            : ''}</span
+        >
+        {#if runsOn}<span class="chip" title="where it executes{session.runs_on_tier ? ` · ${tierName(session.runs_on_tier)}` : ''}"><span aria-hidden="true">{ICON.runner}</span> {runsOn}</span>{/if}
+        {#if alsoRead.length}
+          <span
+            class="chip"
+            title={alsoRead
+              .map((r) => `/repos/${r.name} · ${r.repository}${r.reference ? ` at ${r.reference}` : ''}${r.commit_sha ? ` (${r.commit_sha.slice(0, 7)})` : ''}`)
+              .join('\n')}>also reads {alsoRead.map((r) => r.name).join(', ')}</span
+          >
+        {/if}
+        {#if session.harness_id === 'external'}
+          <span title="The external host and its repository stay outside Tracon's supervision.">brokered external attachment</span>
+        {/if}
+      </div>
+    </div>
+    <span class="side">
+      {#if canCompact || compactRunning}
         <button
-          class="lnk mono"
-          onclick={() => (editingBudget = !editingBudget)}
-          disabled={unreachable !== null || remote}
-          title={remote ? 'the budget is changed on the node that runs the session' : 'change the token budget'}
-          >{formatBudget(spent(session), session.budget_tokens)} tok</button
+          class="lnk"
+          onclick={() => void compact()}
+          disabled={unreachable !== null || compacting || compactRunning || busy}
+          title={isTerminal(session.state) || session.state === 'suspended'
+            ? 'start its harness again in its own conversation and compact it, so asking it costs less'
+            : "shrink its conversation with the harness's own compaction"}>Compact</button
         >
       {/if}
-      {#if usageNote}
-        <span class="mono" class:unsure={usageNote.warn} title={usageNote.title}>{usageNote.text}</span>
-      {/if}
-      {#if sessionsShared}
-        <span class="mono" title="what its sessions hold of the budget they share: what ended ones spent, and a running one's budget"
-          >sessions {sessionsShared.budget ? formatBudget(sessionsShared.held, sessionsShared.budget) : `${formatTokens(sessionsShared.held)} · channel limit`} tok</span
+      {#if controls?.resume}
+        <button class="lnk" onclick={() => void control('resume')} disabled={unreachable !== null || controlling}
+          >{session.harness_id === 'external' ? 'Resume broker access' : 'Resume'}</button
+        >
+      {:else if controls?.pause}
+        <button class="lnk" onclick={() => void control('pause')} disabled={unreachable !== null || controlling}
+          >{session.harness_id === 'external' ? 'Pause broker access' : 'Pause'}</button
         >
       {/if}
-    {/if}
-    {#if session.harness_id !== 'external' && session.context_used != null && session.context_size != null}
-      <span class="mono"
-        >ctx {formatTokens(session.context_used)}/{formatTokens(session.context_size)}</span
-      >
-    {/if}
-    {#if session.harness_id !== 'external' && session.cost_usd != null}
-      <span class="mono" title="Model cost, as the harness reported it">{runtimeNote ? 'model ' : ''}${session.cost_usd.toFixed(2)}</span>
-    {/if}
-    {#if runtimeNote}
-      <span class="mono" title={runtimeNote.title}>{runtimeNote.text}</span>
-    {/if}
-    {#if syncNote}
-      <span class="mono files-sync" class:stale={syncNote.warn} title={syncNote.title}>{syncNote.text}</span>
-    {/if}
-    {#if session.manifest_digest}
-      <span class="mono" title="Launch manifest: skills, instructions and agents"
-        ><Name kind="manifest" id={session.manifest_digest} /></span
-      >
-    {/if}
-    {#if canCompact || compactRunning}
-      <button
-        class="lnk"
-        onclick={() => void compact()}
-        disabled={unreachable !== null || compacting || compactRunning || busy}
-        title={isTerminal(session.state) || session.state === 'suspended'
-          ? 'start its harness again in its own conversation and compact it, so asking it costs less'
-          : "shrink its conversation with the harness's own compaction"}>Compact</button
-      >
-    {/if}
-    {#if controls?.resume}
-      <button class="lnk" onclick={() => void control('resume')} disabled={unreachable !== null || controlling}
-        >{session.harness_id === 'external' ? 'Resume broker access' : 'Resume'}</button
-      >
-    {:else if controls?.pause}
-      <button class="lnk" onclick={() => void control('pause')} disabled={unreachable !== null || controlling}
-        >{session.harness_id === 'external' ? 'Pause broker access' : 'Pause'}</button
-      >
-    {/if}
-    {#if controls?.stop}
-      <button class="lnk d" onclick={stop} disabled={unreachable !== null}
-        >{confirmingKill
-          ? 'Stop — tap again'
-          : session.harness_id === 'external'
-            ? `Stop broker access on ${session.channel}`
-            : session.phase === 'coordinator'
-              ? 'Stop it and its sessions'
-              : 'Stop'}</button
-      >
-      {#if confirmingKill}
-        <button class="lnk" onclick={() => (confirmingKill = false)}>Cancel</button>
+      {#if controls?.stop}
+        <button class="lnk d" onclick={stop} disabled={unreachable !== null}
+          >{confirmingKill
+            ? 'Stop — tap again'
+            : session.harness_id === 'external'
+              ? `Stop broker access on ${session.channel}`
+              : session.phase === 'coordinator'
+                ? 'Stop it and its sessions'
+                : 'Stop'}</button
+        >
+        {#if confirmingKill}
+          <button class="lnk" onclick={() => (confirmingKill = false)}>Cancel</button>
+        {/if}
       {/if}
-    {/if}
+    </span>
+    <div class="facts">
+      {#if session.harness_id === 'external'}
+        <span class="fig dim" title="External-agent model use happens outside Tracon's metered runtime.">usage outside Tracon · unknown</span>
+      {:else}
+        {#if isTerminal(session.state) || atBudget}
+          <span class="fig">{#if budgetShare !== null}<span class="meter-bar" style:--meter-fill="{budgetShare}%" aria-hidden="true"><i></i></span>{/if}{formatBudget(spent(session), session.budget_tokens)} tok</span>
+        {:else}
+          <button
+            class="fig budget-fig"
+            type="button"
+            onclick={() => (editingBudget = !editingBudget)}
+            disabled={unreachable !== null || remote}
+            title={remote ? 'the budget is changed on the node that runs the session' : 'change the token budget'}
+            >{#if budgetShare !== null}<span class="meter-bar" style:--meter-fill="{budgetShare}%" aria-hidden="true"><i></i></span>{/if}<span>{formatBudget(spent(session), session.budget_tokens)} tok</span></button
+          >
+        {/if}
+        {#if session.context_used != null && session.context_size != null}
+          <span class="fig" title="context window"><span class="meter-bar" style:--meter-fill="{meterShare(session.context_used, session.context_size) ?? 0}%" aria-hidden="true"><i></i></span>ctx {formatTokens(session.context_used)}/{formatTokens(session.context_size)}</span>
+        {/if}
+        {#if session.cost_usd != null}
+          <span class="fig" title="Model cost, as the harness reported it">{runtimeNote ? 'model ' : ''}${session.cost_usd.toFixed(2)}</span>
+        {/if}
+        {#if usageNote}
+          <span class="fig dim" class:unsure={usageNote.warn} title={usageNote.title}>{usageNote.text}</span>
+        {/if}
+        {#if sessionsShared}
+          <span class="fig" title="what its sessions hold of the budget they share: what ended ones spent, and a running one's budget"
+            >sessions {sessionsShared.budget ? formatBudget(sessionsShared.held, sessionsShared.budget) : `${formatTokens(sessionsShared.held)} · channel limit`} tok</span
+          >
+        {/if}
+      {/if}
+      {#if runtimeNote}
+        <span class="fig" title={runtimeNote.title}>{runtimeNote.text}</span>
+      {/if}
+      {#if syncNote}
+        <span class="fig files-sync" class:stale={syncNote.warn} title={syncNote.title}>{syncNote.text}</span>
+      {/if}
+      {#if session.manifest_digest}
+        <span class="fig dim" title="Launch manifest: skills, instructions and agents"><Name kind="manifest" id={session.manifest_digest} /></span>
+      {/if}
+    </div>
   </header>
 
   <!-- Everything linked to the work under the title: its task, plan,
@@ -907,10 +923,13 @@
   {/if}
   <!-- Open by default once the session has ended: that is when what it came
        to is the question. -->
-  <OutcomePanel {id} open={isTerminal(session.state) || router.hash === '#outcome'} />
-  <SessionAuditPanel {id} open={router.hash === '#audit'} />
-  <ShownWork items={shownWork} />
-  <TransferExport channel={session.channel} {session} />
+  <section class="panels" aria-label="About this session">
+    <SectionHeader variant="pill" hint="folded until opened · open when it has ended">about this session</SectionHeader>
+    <OutcomePanel {id} open={isTerminal(session.state) || router.hash === '#outcome'} />
+    <SessionAuditPanel {id} open={router.hash === '#audit'} />
+    <ShownWork items={shownWork} />
+    <TransferExport channel={session.channel} {session} />
+  </section>
 
   {#each questions as question (question.id)}
     <DecisionCard thread={{ kind: 'question', question }} inline done={refreshQuestions} />
@@ -1061,19 +1080,77 @@
     font-size: 12.5px;
     color: var(--dim);
   }
-  .sess {
+  /* The head is the session's own row (SessionRow's gutter): the state as
+     the title, figures on a second line, what the work links to under it. */
+  .panels {
+    display: grid;
+    gap: 6px;
+    margin-top: 14px;
+  }
+  .back {
+    font: 12.5px var(--sans);
+    margin-bottom: -6px;
+    align-self: flex-start;
+  }
+  .shead {
+    padding: 12px 14px;
+    row-gap: 8px;
+  }
+  .shead > .age {
+    overflow: visible;
+    text-overflow: clip;
+  }
+  .shead .ti {
+    font: 500 15px/22px var(--sans);
+    white-space: normal;
+  }
+  .shead .ti :global(.br) {
+    font: 500 15px var(--mono);
+  }
+  .shead > .side {
+    align-self: start;
+    padding-top: 2px;
+    gap: 16px;
+    font: 13px var(--sans);
+  }
+  .shead .chip {
+    font-size: 11.5px;
+  }
+  .facts {
+    grid-column: 3 / -1;
     display: flex;
     flex-wrap: wrap;
+    align-items: center;
     gap: 6px 16px;
-    align-items: baseline;
-    font: 12.5px var(--mono);
+    font: 12px var(--mono);
     color: var(--ink2);
-    padding-bottom: 12px;
-    border-bottom: 1px solid var(--rule);
   }
-  .model {
-    font: 600 15px var(--sans);
+  .fig {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    white-space: nowrap;
+  }
+  .budget-fig {
+    background: none;
+    border: 0;
+    padding: 0;
     color: var(--ink);
+    font: inherit;
+    cursor: pointer;
+  }
+  .budget-fig:hover:not(:disabled) span {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+  .budget-fig:disabled {
+    cursor: default;
+  }
+  .fig.dim {
+    color: var(--dim);
+  }
+  .facts .meter-bar {
+    --meter-width: 56px;
   }
   /* Usage that did not reconcile, or could not be counted at all. Marked, not
      alarmed: the number is unknown, which is a thing to look at, not a fault. */
@@ -1084,8 +1161,22 @@
   .files-sync.stale {
     color: var(--crit);
   }
-  .sp {
-    flex: 1;
+  @media (max-width: 700px) {
+    .shead {
+      grid-template-columns: 40px 18px minmax(0, 1fr);
+      padding: 10px;
+    }
+    .shead > .side {
+      grid-column: 3;
+      margin-top: 2px;
+    }
+    .facts {
+      grid-column: 1 / -1;
+    }
+    .fig {
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
   }
   .prompt {
     display: flex;

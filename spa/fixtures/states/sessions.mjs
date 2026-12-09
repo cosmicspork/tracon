@@ -665,7 +665,7 @@ export default [
     init: flaky('/api/sessions', [1, 2]),
     act: async (page) => {
       await page.getByRole('button', { name: 'Retry' }).click()
-      await page.locator('.h4', { hasText: 'Ended' }).first().waitFor()
+      await page.locator('.tr-pill', { hasText: 'ended' }).first().waitFor()
     },
   },
   {
@@ -677,7 +677,7 @@ export default [
     api: { 'GET /api/sessions': ROWS.slice(0, 6), 'GET /api/queue': NO_QUEUE },
     init: flaky('/api/sessions', [2]),
     act: async (page) => {
-      await page.locator('.h4', { hasText: 'Ended' }).first().waitFor()
+      await page.locator('.tr-pill', { hasText: 'ended' }).first().waitFor()
       await streamEvent(page, 'open')
       await page.getByText('Could not refresh sessions').waitFor()
     },
