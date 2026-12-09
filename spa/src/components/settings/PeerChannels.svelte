@@ -1,11 +1,11 @@
 <script lang="ts">
+  import { Card } from '@tracon/ui/svelte'
   // A peer's own hold on its channels, changed from here: whether external
   // harnesses may use its broker on each channel, and whether it pushes each
   // channel's events to its devices. These bindings are each node's own (a
   // key handoff never carries them), so a member's are changed on that
   // member. The peer runs a change only with the operator's word for it, signed by the operator key,
   // confirmed here or at the mesh's home with a prompt naming the peer.
-  import Card from './Card.svelte'
   import { settingsNode } from '../../lib/settingsNode.svelte'
   import { untrack } from 'svelte'
   import { api } from '../../lib/api'

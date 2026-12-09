@@ -59,9 +59,29 @@ connectChrome() // only once nothing sits in a bottom corner (see below)
   - `.banner.info`, and a banner with an icon: a status line (a `.gi` child, then
     `.txt` with an optional `<strong>` lead, `.act` and `.more`);
   - `kbd.outline`, a key named in passing, and `.segmented.compact`, the small
-    mono choice.
+    mono choice (on a `.card` or under `.on-s1` its track steps up to `--s2`);
+  - `.qrow` (with `.qrow-meta`): Home's queue row, `class="qrow gutter
+    tone-<state>"` with `.age`, `.gi`, the content (`.ti`, `.qrow-meta`) and
+    `.side`; an `<a class="qrow">` is one link and lightens on hover;
+  - `.slots`: a decision row's answers in three fixed-width `.slot`s on the
+    right (open, no, yes), so the yes answer lines up down a list, and `.extra`
+    under them;
+  - `.phead`, `.toolbar` and `.crumb`: a page's head, its filter line and the
+    way back; `a.btn` has no underline;
+  - `.input`, `.select` (with `.mono`), `.field`, `.fgrid` (`.three`, `.wide`),
+    `.pick`, `.ck` and `.lbl-caps`: the controls, one look everywhere; on an
+    `--s1` surface (`.on-s1`, or in a `.card`) the fill is `--s2`;
+  - `.card` with `.chead` (`b`, `.scope`, `.acts`), `details.card` with a
+    `summary.chead` that folds, and `.sub`, a ruled part inside a card;
+  - `.kv` (`.two`), `.dt` (`.num`), `.steps` (`.step`, `.si`, `.tx`; `.done`,
+    `.now`, `.bad`) and `.codebox`;
+  - `.secnav`, the line `SectionNav` draws, with a count (`.n`, `.n.wait`) in a
+    segmented option;
+  - `.decision-page`: an approval's or an issue draft's page, `.head` (`.bar`,
+    the age, `.t`), `.kv`, `.doc` (`.dochead`, `.src`), `.request` and `.decide`.
 - `theme`: `applyTheme(theme)`, `connectTheme()` and `THEME_MESSAGE`;
-  `connectChrome()`, `CHROME_MESSAGE`, `CHROME_READY` and `MARK_PARAM`.
+  `connectChrome()`, `CHROME_MESSAGE`, `CHROME_READY` and `MARK_PARAM`;
+  `framed` (and `isFramed(win)`), whether the page is inside Tracon's frame.
 - `icons`: `ICON`, the glyphs `fonts/` keeps, by name (`ICON.repo`,
   `ICON.failed`, ...), and `CALL_ICON` for the kinds of tool call. Draw one in
   `var(--mono)`. `scripts/subset-fonts.sh` reads the codepoints from `icons.ts`.
@@ -71,11 +91,15 @@ connectChrome() // only once nothing sits in a bottom corner (see below)
   `bloomRelease`).
 - `svelte` (needs `svelte` ^5): the interface's own `Row` (with an optional
   `tone`), `SideButton`, `Banner`, `Empty`, `SectionHeader`, `Segmented`,
-  `Toggle`, `LoadGate`, `WordDiff` and `Bloom`. The interface uses these same
+  `Toggle`, `LoadGate`, `WordDiff`, `Bloom`, `Card`, `Help` and `SectionNav`. The interface uses these same
   files, so a plugin page built with them matches it. `Banner` takes an `icon`
   (the status line), the `info` tone and a `more` snippet; `SectionHeader` a
   `variant="pill"` (Home's lanes and the transcript's turns, with `rule`, `hint`
-  and `tag`); `Segmented` `compact`.
+  and `tag`); `Segmented` `compact`, and a `count` (amber with `wait`) on an
+  option. `Card` is a `.card` with its head (`title`, `note`, `scope`,
+  `actions`, `tone`; a page sets every card's scope through the `CARD_SCOPE`
+  context), `Help` the circled "?" that opens an explanation, and
+  `SectionNav` a page's sections as one compact line that scrolls sideways.
 - `Bloom` is the phone's navigation: a 56px round mark in the thumb corner
   (`side` `right` or `left`) that fans its `items` (`key`, `label`, `href`,
   `current`, `dot`, `more`) out on a 90° arc. Press, slide toward one and let go,

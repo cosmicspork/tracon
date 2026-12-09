@@ -2,7 +2,8 @@
   // `.segmented`: a choice of a few, as a radiogroup. Arrow keys move the
   // choice (and focus) and wrap; Home and End go to the ends. Only the
   // chosen one is in the tab order. `compact` is the small mono one, as the
-  // transcript's density.
+  // transcript's density. An option's `count` follows its label, amber
+  // (`wait`) only when what it counts waits on the operator.
   import { segmentedKey } from '../segmented'
 
   let {
@@ -12,7 +13,7 @@
     onchange,
     compact = false,
   }: {
-    options: { value: T; label: string }[]
+    options: { value: T; label: string; count?: number; wait?: boolean }[]
     value: T
     /** What is being chosen, for the radiogroup's aria-label. */
     label: string
@@ -41,7 +42,7 @@
       class:on={o.value === value}
       tabindex={o.value === value || (current < 0 && i === 0) ? 0 : -1}
       onclick={() => onchange(o.value)}
-      onkeydown={keydown}>{o.label}</button
+      onkeydown={keydown}>{o.label}{#if o.count !== undefined}<span class="n" class:wait={o.wait}>{o.count}</span>{/if}</button
     >
   {/each}
 </div>

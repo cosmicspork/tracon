@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Card } from '@tracon/ui/svelte'
   // What a channel's sessions launch with, beyond what the node decides for
   // them: the operator's standing notes, skills and agents.
   //
@@ -19,7 +20,6 @@
   import { autogrow } from '../lib/autogrow'
   import { store } from '../lib/store.svelte'
   import type { ManifestView } from '../lib/types'
-  import Card from './settings/Card.svelte'
 
   const INSTRUCTION = 'instruction'
 
@@ -109,7 +109,7 @@
 <Card title="Skills and instructions" note="Operator notes, skills and agents a channel's sessions launch with. Changes apply at the next launch.">
 
   {#if !given}
-    <label class="pick">
+    <label class="picker">
       <span>Channel</span>
       <select value={current} onchange={(event) => (channel = event.currentTarget.value)}>
         {#each channels as c (c.name)}<option value={c.name}>{c.name}</option>{/each}
@@ -233,7 +233,7 @@
     min-width: 0;
     max-width: 560px;
   }
-  .pick {
+  .picker {
     max-width: 320px;
   }
   label > span {

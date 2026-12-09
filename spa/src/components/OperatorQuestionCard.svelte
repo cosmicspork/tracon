@@ -46,7 +46,7 @@
   }
 </script>
 
-<article class="card">
+<article class="qcard">
   <span class="age">{formatAge(question.created_ms, clock.now)}</span>
   <span class="gi" aria-hidden="true">{ICON.report_message}</span>
   <div class="col">
@@ -77,7 +77,7 @@
 
 <style>
   /* Waiting on you, like the rows beside it: the amber bar and wash. */
-  .card {
+  .qcard {
     background: linear-gradient(90deg, var(--wash-wait), transparent 38%), var(--s1);
     box-shadow: inset 3px 0 0 var(--wait);
     border-radius: 0 6px 6px 0;
@@ -91,7 +91,7 @@
   .age { font: 12px var(--mono); color: var(--dim); padding-top: 2px; white-space: nowrap; }
   .gi { font: 14px/20px var(--mono); text-align: center; color: var(--wait); }
   @media (max-width: 700px) {
-    .card { grid-template-columns: 40px 18px minmax(0, 1fr); padding: 10px; }
+    .qcard { grid-template-columns: 40px 18px minmax(0, 1fr); padding: 10px; }
   }
   .col { min-width: 0; }
   .label { font: 12px var(--mono); color: var(--dim); }

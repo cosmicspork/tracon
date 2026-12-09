@@ -1,7 +1,6 @@
 <script lang="ts">
+  import { Card, Help } from '@tracon/ui/svelte'
   import { dock } from '../../lib/dock'
-  import Help from '../Help.svelte'
-  import Card from './Card.svelte'
   import { onDestroy, tick } from 'svelte'
   import { api } from '../../lib/api'
   import { autogrow } from '../../lib/autogrow'
@@ -371,7 +370,6 @@
       </div>
     </div>
   {/if}
-
 
   {#if loaded?.waiting?.length}
     <div class="waiting">

@@ -54,8 +54,8 @@ test('one status line sits under the title, before the publish line and the verd
   const verdict = markup.indexOf('<div class="verdict"')
   const shown = markup.indexOf('<ShownWork ')
   expect(status).toBeGreaterThan(head)
-  expect(status).toBeLessThan(markup.indexOf('<dl class="kv">'))
-  expect(markup.indexOf('<dl class="kv">')).toBeLessThan(verdict)
+  expect(status).toBeLessThan(markup.indexOf('<dl class="facts">'))
+  expect(markup.indexOf('<dl class="facts">')).toBeLessThan(verdict)
   expect(verdict).toBeLessThan(shown)
   const line = markup.slice(status, markup.indexOf('</div>', markup.indexOf('{/if}\n  </div>', status)))
   // Checks, reviewer, task, docs, model and who submitted it, each on the line.
@@ -63,7 +63,7 @@ test('one status line sits under the title, before the publish line and the verd
     expect(line).toContain(item)
   }
   // The Publishes line no longer repeats the session.
-  const kv = markup.slice(markup.indexOf('<dl class="kv">'), markup.indexOf('</dl>'))
+  const kv = markup.slice(markup.indexOf('<dl class="facts">'), markup.indexOf('</dl>'))
   expect(kv).not.toContain('Submitted by')
 })
 

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Card } from '@tracon/ui/svelte'
   // Which node renews each subscription sign-in several nodes hold. A
   // refresh revokes every other copy, so one node renews each version; the
   // one set to renew (`[mesh] renew_credentials`), or else the only one on
@@ -6,7 +7,6 @@
   // for the hub's claim, and this offers to set one: the same node.toml
   // edit Configuration makes, here or on the peer (with the operator's word
   // for it).
-  import Card from './Card.svelte'
   import { nodeDisplayName } from '../../lib/names'
   import { api, ApiError } from '../../lib/api'
   import { providerLabel, sharedSignIns } from '../../lib/providers'

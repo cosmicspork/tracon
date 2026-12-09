@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Help } from '@tracon/ui/svelte'
   // The operator's review threads, and the composer that opens one. A thread
   // is general, on a file, or on a line or range of the revision on screen;
   // a line number picked in the diff fills the composer's anchor. Each
@@ -7,7 +8,6 @@
   // Unused, the section is one line; with threads it folds to a count, open
   // while any of them asks for something.
   import { api } from '../lib/api'
-  import Help from './Help.svelte'
   import {
     STATE_LABEL,
     anchorProblem,

@@ -36,48 +36,4 @@ textarea.grow {
 /* A message box under a transcript: the transcript stays in view above it. */
 textarea.grow.compact { max-height: 40dvh; }
 
-/* The node that served this interface. Named "you" by chipLabel where the
-   chip stands for another thing's owner; the node pickers keep real names. */
-
-/* Home's queue rows, in the session transcript's gutter (@tracon/ui's
-   .gutter): age | icon | content | actions. State is a 3px bar plus a wash
-   (.tone-*). Every lane's rows use it (sessions, requests, reviews, batches,
-   your own agents): class="qrow gutter tone-<state>". */
-.qrow {
-  --gutter-lead: 52px;
-  --gutter-icon: 22px;
-  align-items: start;
-  padding: 10px 14px;
-  border-radius: 0 6px 6px 0;
-  color: inherit;
-  text-decoration: none;
-  min-width: 0;
-}
-.qrow > .age { font: 12px var(--mono); color: var(--dim); padding-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.qrow > .gi { font: 14px/20px var(--mono); text-align: center; color: var(--ink2); }
-.qrow.tone-wait > .gi { color: var(--wait); }
-.qrow.tone-run > .gi { color: var(--acc); }
-.qrow.tone-ok > .gi { color: var(--ok); }
-.qrow.tone-crit > .gi { color: var(--crit); }
-.qrow.tone-dim > .gi { color: var(--dim); }
-.qrow .ti { font-size: 14px; line-height: 20px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.qrow .ti > em { font-style: normal; margin-right: 6px; color: var(--ink2); }
-.qrow.tone-wait .ti > em { color: var(--wait); }
-.qrow.tone-run .ti > em { color: var(--acc); }
-.qrow.tone-ok .ti > em { color: var(--ok); }
-.qrow.tone-crit .ti > em { color: var(--crit); }
-.qrow .ti .br { font: 13px var(--mono); }
-.qrow .ti .sid { font: 11.5px var(--mono); color: var(--dim); margin-left: 8px; }
-.qrow > .side { display: flex; align-items: center; gap: 10px; align-self: center; font: 12px var(--mono); color: var(--ink2); white-space: nowrap; }
-/* The facts under a row's title: icon-prefixed mono items, a middot apart. */
-.qrow-meta { font: 11.5px var(--mono); color: var(--ink2); margin-top: 3px; display: flex; gap: 3px 6px; flex-wrap: wrap; align-items: center; min-width: 0; }
-.qrow-meta > * + :not(.chip)::before, .qrow-meta > .chip + :not(.chip)::before { content: '·'; color: var(--dim); margin-right: 6px; }
-.qrow-meta a { color: var(--ink2); text-decoration: underline; text-underline-offset: 2px; }
-.qrow-meta .i { margin-right: 4px; }
-/* Counts (files, lines, checks, calls) are @tracon/ui's .chip.solid, and
-   tokens spent against the budget its .meter-bar. */
-@media (max-width: 700px) {
-  .qrow { --gutter-lead: 40px; --gutter-icon: 18px; grid-template-columns: var(--gutter-lead) var(--gutter-icon) minmax(0, 1fr); padding: 10px; }
-  .qrow > .side { grid-column: 3; justify-content: flex-start; margin-top: 8px; flex-wrap: wrap; white-space: normal; }
-  .qrow .ti { white-space: normal; overflow-wrap: anywhere; }
-}
+/* Home's queue rows (.qrow, .qrow-meta) are @tracon/ui's: base.css. */

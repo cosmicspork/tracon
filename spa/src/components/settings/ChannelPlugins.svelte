@@ -1,10 +1,10 @@
 <script lang="ts">
+  import { Card } from '@tracon/ui/svelte'
   // Where each plugin's data lives on the shown channel (#1303): the node
   // the channel's record names as its owner, for a plugin whose manifest
   // opts in (`replica = "snapshot"`). A plugin that does not keeps its data
   // on each node. Only a node that holds the operator key names an owner,
   // or moves the data to another node.
-  import Card from './Card.svelte'
   import { api } from '../../lib/api'
   import { nodeDisplayName } from '../../lib/names'
   import { store } from '../../lib/store.svelte'

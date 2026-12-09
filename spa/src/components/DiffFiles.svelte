@@ -1,4 +1,5 @@
 <script lang="ts" module>
+  import { Help } from '@tracon/ui/svelte'
   /** One file as its header reads it. */
   export interface DiffFilesItem {
     path: string
@@ -25,7 +26,6 @@
   import { tick, untrack } from 'svelte'
 
   import { scrollParent } from '../lib/diffview'
-  import Help from './Help.svelte'
   import type { ViewedFiles } from '../lib/viewedFiles.svelte'
 
   let {
@@ -258,7 +258,7 @@
         <Help label="About viewed">Viewed marks are your own reading progress. They approve nothing.</Help>
       </span>
     {/if}
-    <div class="steps">
+    <div class="stepper">
       <button type="button" title="Previous change (p)" aria-label="Previous change" onclick={() => step(-1)}>↑</button>
       <button type="button" title="Next change (n)" aria-label="Next change" onclick={() => step(1)}>↓</button>
       <button type="button" title="Fold every file shown" onclick={() => foldAll(true)}>Fold all</button>
@@ -352,11 +352,11 @@
     color: var(--dim);
     white-space: nowrap;
   }
-  .steps {
+  .stepper {
     display: inline-flex;
     gap: 4px;
   }
-  .steps button {
+  .stepper button {
     font: 12px var(--mono);
     padding: 4px 8px;
     border: 1px solid var(--rule);

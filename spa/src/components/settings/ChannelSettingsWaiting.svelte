@@ -1,11 +1,11 @@
 <script lang="ts">
+  import { Card } from '@tracon/ui/svelte'
   // Skills, instructions, agents and grants a channel owns that its nodes
   // held differently before the operator key signed them: each waits here,
   // beside what the channel holds, until the operator picks the one the
   // channel keeps (`crate::channel_settings::waiting`). Kept on the nodes
   // that hold the operator key; shown nowhere else.
   import { onMount } from 'svelte'
-  import Card from './Card.svelte'
   import { nodeDisplayName } from '../../lib/names'
   import { api } from '../../lib/api'
   import { store } from '../../lib/store.svelte'

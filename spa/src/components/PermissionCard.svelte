@@ -105,7 +105,7 @@
   }
 </script>
 
-<div class="card {inline ? '' : held !== null || lapsed || stale !== null ? 'tone-dim' : 'tone-wait'}" class:inline class:held={held !== null || lapsed}>
+<div class="perm {inline ? '' : held !== null || lapsed || stale !== null ? 'tone-dim' : 'tone-wait'}" class:inline class:held={held !== null || lapsed}>
   <span class="bar"></span>
   {#if !inline}
     <span class="mono head">{formatAge(permission.created_ms, clock.now)}</span>
@@ -257,21 +257,21 @@
 <style>
   /* On Home: the transcript's gutter (age | icon | request | answers), the
      state a 3px bar plus wash. Inline in a session it keeps its own bar. */
-  .card:not(.inline) {
+  .perm:not(.inline) {
     grid-template-columns: 52px 22px minmax(0, 1fr) auto;
     column-gap: 10px;
     align-items: start;
     padding: 10px 14px;
     border-radius: 0 6px 6px 0;
   }
-  .card:not(.inline) > .bar {
+  .perm:not(.inline) > .bar {
     display: none;
   }
-  .card:not(.inline) > .head {
+  .perm:not(.inline) > .head {
     font-size: 12px;
     padding-top: 2px;
   }
-  .card:not(.inline) > .act {
+  .perm:not(.inline) > .act {
     align-self: center;
   }
   .gi {
@@ -282,10 +282,10 @@
   .i {
     margin-right: 4px;
   }
-  .card.held .gi {
+  .perm.held .gi {
     color: var(--dim);
   }
-  .card {
+  .perm {
     display: grid;
     grid-template-columns: 3px 72px minmax(0, 1fr) auto;
     gap: 0 14px;
@@ -296,10 +296,10 @@
   }
   /* Inline in a session: its own bar column and wash. On Home the row's
      tone class draws them. */
-  .card.inline {
+  .perm.inline {
     background: linear-gradient(90deg, var(--wash-wait), var(--s1) 42%);
   }
-  .card.inline {
+  .perm.inline {
     grid-template-columns: 3px minmax(0, 1fr) auto;
     border-radius: 0 4px 4px 0;
   }
@@ -425,13 +425,13 @@
     color: var(--dim);
   }
   /* Held: the owner cannot be reached, so nothing here is on you yet. */
-  .card.inline.held {
+  .perm.inline.held {
     background: linear-gradient(90deg, var(--wash-dim), var(--s1) 42%);
   }
-  .card.held .bar {
+  .perm.held .bar {
     background: var(--dim);
   }
-  .card.held .t em {
+  .perm.held .t em {
     color: var(--dim);
   }
   .t small .chip {
@@ -440,21 +440,21 @@
   /* A phone has no room for the title beside up to four answers: the answers
      take their own row and wrap. */
   @media (max-width: 700px) {
-    .card.inline {
+    .perm.inline {
       grid-template-columns: 3px minmax(0, 1fr);
     }
-    .card:not(.inline) {
+    .perm:not(.inline) {
       grid-template-columns: 40px 18px minmax(0, 1fr);
       padding: 10px;
     }
     .inline .head {
       display: none;
     }
-    .card:not(.inline) .act {
+    .perm:not(.inline) .act {
       grid-column: 3;
     }
-    .card:not(.inline) .request,
-    .card:not(.inline) .fields {
+    .perm:not(.inline) .request,
+    .perm:not(.inline) .fields {
       grid-column: 3 / -1;
     }
     /* Wrapped, not cut: the expiry, an answer's error and the links into the

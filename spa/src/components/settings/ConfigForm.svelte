@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Help from '../Help.svelte'
+  import { Help } from '@tracon/ui/svelte'
   import Name from '../Name.svelte'
   import { shortHash } from '../../lib/names'
   // Every node.toml table the bespoke screens do not edit, as a form built

@@ -1,6 +1,6 @@
 <script lang="ts">
+  import { Card } from '@tracon/ui/svelte'
   import { onMount } from 'svelte'
-  import Card from './Card.svelte'
   import { api } from '../../lib/api'
   import { resetRefusal, serviceVolumeLine } from '../../lib/data'
   import { store } from '../../lib/store.svelte'

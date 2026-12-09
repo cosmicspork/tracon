@@ -1,7 +1,20 @@
+<script lang="ts" module>
+  /**
+   * The context key a page sets (to a function returning a label) to say
+   * what the cards inside it apply to: every node, a channel, a node, this
+   * device. A card's own `scope` wins.
+   */
+  export const CARD_SCOPE = Symbol('tracon-card-scope')
+</script>
+
 <script lang="ts">
+  // A titled group of settings or facts, one per concern: base.css's .card
+  // with its head. `note` is the title's help, `scope` what it applies to,
+  // `actions` the head's right-hand side. `tone` marks its state as a Row's
+  // does, with the bar and the wash, never a coloured border.
   import { getContext, type Snippet } from 'svelte'
-  import Help from '../Help.svelte'
-  import { SCOPE_KEY } from './Scope.svelte'
+  import Help from './Help.svelte'
+  import type { RowTone } from './index.js'
 
   let {
     title,
@@ -13,18 +26,17 @@
   }: {
     title: string
     note?: string
-    /** What the card applies to, when not its tab's (`Scope`). */
+    /** What the card applies to, when not the page's (`CARD_SCOPE`). */
     scope?: string
-    tone?: 'acc' | 'crit'
+    tone?: RowTone
     actions?: Snippet
     children?: Snippet
   } = $props()
-  const tabScope = getContext<(() => string) | undefined>(SCOPE_KEY)
-  /** What this card applies to: every node, a channel's nodes, a node, this device. */
-  const applies = $derived(scope ?? tabScope?.() ?? null)
+  const pageScope = getContext<(() => string) | undefined>(CARD_SCOPE)
+  const applies = $derived(scope ?? pageScope?.() ?? null)
 </script>
 
-<section class="card" class:acc={tone === 'acc'} class:crit={tone === 'crit'}>
+<section class="card tcard {tone ? `tone-${tone}` : ''}">
   <header>
     <h3>{title}{#if note}{' '}<Help label="About {title}">{note}</Help>{/if}{#if applies}<small class="applies">{applies}</small>{/if}</h3>
     {#if actions}<div class="actions">{@render actions()}</div>{/if}
@@ -33,20 +45,10 @@
 </section>
 
 <style>
-  .card {
-    display: grid;
+  .tcard {
     gap: 12px;
     align-content: start;
-    min-width: 0;
-    background: var(--s1);
-    border-radius: 6px;
     padding: 16px 18px;
-  }
-  .card.acc {
-    box-shadow: inset 3px 0 0 var(--acc);
-  }
-  .card.crit {
-    box-shadow: inset 3px 0 0 var(--crit);
   }
   header {
     display: grid;
@@ -71,14 +73,14 @@
     align-items: baseline;
     gap: 6px 12px;
   }
-  .card > :global(:is(button, .btn, .lnk)) {
+  .tcard > :global(:is(button, .btn, .lnk)) {
     justify-self: start;
   }
-  .card :global(.empty) {
+  .tcard :global(.empty) {
     background: var(--s2);
   }
   @media (max-width: 700px) {
-    .card {
+    .tcard {
       padding: 14px;
     }
   }

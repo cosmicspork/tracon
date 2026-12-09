@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Card } from '@tracon/ui/svelte'
   import { onMount } from 'svelte'
   import { nodeDisplayName } from '../lib/names'
   import Name from './Name.svelte'
@@ -7,7 +8,6 @@
   import { formatAge } from '../lib/format'
   import { store } from '../lib/store.svelte'
   import type { HubRollups } from '../lib/types'
-  import Card from './settings/Card.svelte'
 
   let summaries = $state<Record<string, HubRollups>>({})
   let unavailable = $state<string | null>(null)

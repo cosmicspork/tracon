@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Card } from '@tracon/ui/svelte'
   // A subscription belongs to this browser and the node serving this interface.
   // Shared channel delivery belongs in Settings > Channels, never in this device list.
   import { onMount } from 'svelte'
@@ -9,8 +10,6 @@
   import * as push from '../lib/push'
   import { store } from '../lib/store.svelte'
   import type { PushDevice } from '../lib/types'
-  import Card from './settings/Card.svelte'
-
 
   let devices = $state<PushDevice[]>([])
   let notSending = $state<string | null>(null)

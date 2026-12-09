@@ -1,8 +1,8 @@
 <script lang="ts">
+  import { Card } from '@tracon/ui/svelte'
   import { onMount } from 'svelte'
   import { generatedName } from '../../lib/names'
   import Name from '../Name.svelte'
-  import Card from './Card.svelte'
   import {
     admin,
     type CompatibilityFact,

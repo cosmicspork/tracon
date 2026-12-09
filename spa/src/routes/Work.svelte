@@ -162,16 +162,16 @@
 
 {#if adding}
   <form class="new" onsubmit={add}>
-    <label class="field">
+    <label class="entry">
       <span>Title</span>
       <input placeholder="What needs doing" bind:value={title} />
     </label>
-    <label class="field">
+    <label class="entry">
       <span>Requirements</span>
       <textarea class="grow" placeholder="What done looks like and what it must not touch" bind:value={body} use:autogrow={body}></textarea>
     </label>
     <div class="row2">
-      <label class="pick">
+      <label class="picker">
         <span>Priority</span>
         {#if levels.length}
           <select class="pri" value={priority ?? String(defaultPriority)} onchange={(e) => (priority = e.currentTarget.value)}>
@@ -182,7 +182,7 @@
         {/if}
       </label>
       {#if pickable.length}
-        <label class="pick">
+        <label class="picker">
           <span>Project</span>
           <select class="proj" bind:value={newProject}>
             <option value="">No project</option>
@@ -334,8 +334,8 @@
     gap: 3px;
   }
   .bar .channel span,
-  .field > span,
-  .pick > span,
+  .entry > span,
+  .picker > span,
   .projsel > span {
     color: var(--ink2);
     font: 11px var(--mono);
@@ -347,7 +347,7 @@
     gap: 8px;
     max-width: 640px;
   }
-  .field {
+  .entry {
     display: grid;
     gap: 3px;
   }
@@ -356,7 +356,7 @@
     gap: 12px;
     align-items: center;
   }
-  .pick,
+  .picker,
   .projsel {
     display: flex;
     gap: 8px;

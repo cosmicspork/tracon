@@ -859,7 +859,7 @@
             {@const info = store.channels.find((c) => c.name === name)}
             {@const full = info?.ceiling.state === 'at'}
             <button type="button" class="opt" class:sel={name === channel} disabled={item !== null && name !== channel} onclick={() => pickChannel(name)}>
-              <span class="ck">{name === channel ? ICON.check_mark : ''}</span>
+              <span class="tick">{name === channel ? ICON.check_mark : ''}</span>
               <span
                 ><span class="nm">{name}</span>{#if full}<span class="sub crit">at its ceiling: refused until {CEILING_RESETS}</span>{:else if !info?.ceiling.ceiling}<span class="sub">no daily ceiling</span>{/if}</span
               >
@@ -873,7 +873,7 @@
             {@const reason = nodeBlock(n)}
             {@const fit = nodeFit(n, needs, needsName)}
             <button type="button" class="opt" class:sel={selectedNode?.id === n.id} class:no={reason !== null} disabled={reason !== null} onclick={() => pickRunner(n.id)}>
-              <span class="ck">{selectedNode?.id === n.id ? ICON.check_mark : ''}</span>
+              <span class="tick">{selectedNode?.id === n.id ? ICON.check_mark : ''}</span>
               <span
                 ><span class="nm">{n.name}</span><span class="sub" class:crit={reason !== null || fit.blocked !== null} class:wait={fit.redirect !== null}
                   >{reason ??
@@ -892,7 +892,7 @@
           <div class="hd">Where {selectedNode.name} runs this session</div>
           <p class="note">{selectedNode.name} supervises it: it holds the session, brokers its credentials and gates its calls. This chooses the sandbox the agent works in.</p>
           <button type="button" class="opt" class:sel={runtime === ''} class:no={fit.blocked !== null} disabled={fit.blocked !== null} onclick={() => pickRuntime('')}>
-            <span class="ck">{runtime === '' ? ICON.check_mark : ''}</span>
+            <span class="tick">{runtime === '' ? ICON.check_mark : ''}</span>
             <span
               ><span class="nm">Let {selectedNode.name} decide</span><span class="sub" class:wait={fit.redirect !== null} class:crit={fit.blocked !== null}
                 >{fit.redirect
@@ -907,7 +907,7 @@
             {@const short = shortOf(r, needs, selectedNode.name, needsName)}
             {@const down = r.ready === false ? (r.not_ready ?? 'not ready') : null}
             <button type="button" class="opt" class:sel={runtime === r.runtime} class:no={short !== null} disabled={short !== null} onclick={() => pickRuntime(r.runtime)}>
-              <span class="ck">{runtime === r.runtime ? ICON.check_mark : ''}</span>
+              <span class="tick">{runtime === r.runtime ? ICON.check_mark : ''}</span>
               <span
                 ><span class="nm">{runsOnLabel(r.runtime, selectedNode.is_self)}</span><span class="sub" class:crit={short !== null} class:wait={short === null && down !== null}
                   >{short ??
@@ -933,7 +933,7 @@
           {:else}
             {#if modelQuery.trim() === ''}
               <button type="button" class="opt" class:sel={model === ''} onclick={() => pickModel('')}>
-                <span class="ck">{model === '' ? ICON.check_mark : ''}</span>
+                <span class="tick">{model === '' ? ICON.check_mark : ''}</span>
                 <span><span class="nm">automatic</span><span class="sub">{bindingLine(channel, channelInfo?.bindings, models)}</span></span>
                 <span class="mt">→ {autoModel.label ?? 'node default'}</span>
               </button>
@@ -941,7 +941,7 @@
             {#each modelRows as m (m.value)}
               {@const tag = harnessTag(m)}
               <button type="button" class="opt" class:sel={model === m.value} onclick={() => pickModel(m.value)}>
-                <span class="ck">{model === m.value ? ICON.check_mark : ''}</span>
+                <span class="tick">{model === m.value ? ICON.check_mark : ''}</span>
                 <span><span class="nm">{m.name}</span>{#if m.name.toLowerCase() !== m.value.toLowerCase()}<span class="sub">{m.value}</span>{/if}</span>
                 <span class="mt">{[m.recent ? 'recent' : '', tag ?? ''].filter(Boolean).join(' · ')}</span>
               </button>
@@ -963,29 +963,29 @@
           <div class="hd">Mode</div>
           {#if item}
             <button type="button" class="opt" class:sel={phase === 'plan'} onclick={() => pickMode('plan')}>
-              <span class="ck">{phase === 'plan' ? ICON.check_mark : ''}</span>
+              <span class="tick">{phase === 'plan' ? ICON.check_mark : ''}</span>
               <span><span class="nm">plan</span><span class="sub">Writes the plan.</span></span>
               <span class="mt"></span>
             </button>
             <button type="button" class="opt" class:sel={phase === 'execute'} onclick={() => pickMode('execute')}>
-              <span class="ck">{phase === 'execute' ? ICON.check_mark : ''}</span>
+              <span class="tick">{phase === 'execute' ? ICON.check_mark : ''}</span>
               <span><span class="nm">execute</span><span class="sub">Follows the plan, then submits for review.</span></span>
               <span class="mt"></span>
             </button>
             {#if needsPlan}<p class="note crit">This task has no plan yet: run a plan session first.</p>{/if}
           {:else}
             <button type="button" class="opt" class:sel={!structured && !coordinator} onclick={() => pickMode('session')}>
-              <span class="ck">{!structured && !coordinator ? ICON.check_mark : ''}</span>
+              <span class="tick">{!structured && !coordinator ? ICON.check_mark : ''}</span>
               <span><span class="nm">session</span><span class="sub">Start on it now. No task or plan.</span></span>
               <span class="mt"></span>
             </button>
             <button type="button" class="opt" class:sel={structured} onclick={() => pickMode('plan')}>
-              <span class="ck">{structured ? ICON.check_mark : ''}</span>
+              <span class="tick">{structured ? ICON.check_mark : ''}</span>
               <span><span class="nm">plan first</span><span class="sub">Creates a task, then plans it.</span></span>
               <span class="mt"></span>
             </button>
             <button type="button" class="opt" class:sel={coordinator} onclick={() => pickMode('coordinator')}>
-              <span class="ck">{coordinator ? ICON.check_mark : ''}</span>
+              <span class="tick">{coordinator ? ICON.check_mark : ''}</span>
               <span
                 ><span class="nm">coordinator</span><span class="sub"
                   >Starts and directs sessions for you. No repository; a scratch folder with no network.</span
@@ -1018,7 +1018,7 @@
           <div class="hd">Also reads</div>
           {#each reads as read (read)}
             <div class="opt sel">
-              <span class="ck">{ICON.repo}</span>
+              <span class="tick">{ICON.repo}</span>
               <span><span class="nm">{readName(read)}</span><span class="sub">{read} · read-only at /repos/{readName(read)}</span></span>
               <button type="button" class="lnk" aria-label="Stop reading {read}" onclick={() => dropRead(read)}>×</button>
             </div>
@@ -1496,7 +1496,7 @@
   .opt > span:nth-child(2) {
     min-width: 0;
   }
-  .ck {
+  .tick {
     color: var(--acc);
     font: 12px var(--mono);
   }

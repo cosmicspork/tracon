@@ -29,16 +29,25 @@ function leadingClasses(css: string): Set<string> {
   return out
 }
 
+// The rows, page parts and controls @tracon/ui's base.css shares with plugin
+// pages (#1453) are global names too.
+const SHARED = [
+  'qrow', 'qrow-meta', 'slots', 'phead', 'toolbar', 'crumb', 'input', 'select', 'field', 'fgrid', 'pick', 'ck',
+  'card', 'kv', 'dt', 'steps', 'codebox', 'secnav', 'lbl-caps', 'decision-page',
+]
+
 // Components that style a global class to extend that same element (a
-// variant of the queue row), not a different one.
+// variant of the queue row, a decision page's facts), not a different one.
 const EXTENDS: Record<string, string[]> = {
   'src/components/ExternalAgents.svelte': ['qrow'],
+  'src/routes/IssueDraft.svelte': ['kv'],
 }
 
-test("no component styles one of app.css's global classes for a different element", () => {
+test("no component styles one of app.css's or base.css's shared classes for a different element", () => {
   const spa = new URL('../../', import.meta.url).pathname
-  const global = leadingClasses(readFileSync(new URL('../app.css', import.meta.url), 'utf8'))
-  expect([...global]).toEqual(expect.arrayContaining(['qrow', 'qrow-meta']))
+  const base = leadingClasses(readFileSync(new URL('../../../packages/ui/base.css', import.meta.url), 'utf8'))
+  expect([...base]).toEqual(expect.arrayContaining(SHARED))
+  const global = new Set([...leadingClasses(readFileSync(new URL('../app.css', import.meta.url), 'utf8')), ...SHARED])
   const clashes: string[] = []
   for (const file of new Glob('src/**/*.svelte').scanSync(spa)) {
     const source = readFileSync(spa + file, 'utf8')

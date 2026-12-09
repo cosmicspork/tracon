@@ -1,10 +1,10 @@
 <script lang="ts">
+  import { Card } from '@tracon/ui/svelte'
   // A channel binding is shared with its members; it is never a per-device filter.
   import { api } from '../lib/api'
   import { nodeDisplayName } from '../lib/names'
   import { notifyEnabled } from '../lib/peer-admin'
   import { store } from '../lib/store.svelte'
-  import Card from './settings/Card.svelte'
 
   type Delivery = Awaited<ReturnType<typeof api.putChannelBindings>>['delivery']
 

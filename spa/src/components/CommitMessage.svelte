@@ -62,7 +62,7 @@
       <span class:long={i === 0 && subject !== null} style:top="{top - scroll}px">{i + 1}</span>
     {/each}
   </div>
-  <div class="field">
+  <div class="entry">
     <span class="ch" aria-hidden="true" bind:this={ch}>0</span>
     <!-- On one line: the mirror keeps white space, so any between its lines would be a line too. -->
     <div class="mirror" aria-hidden="true" bind:this={mirror}>{#each lines as line, i (i)}<div class="ln">{line || ' '}</div>{/each}</div>
@@ -108,7 +108,7 @@
     color: var(--wait);
     opacity: 1;
   }
-  .field {
+  .entry {
     position: relative;
     min-width: 0;
   }

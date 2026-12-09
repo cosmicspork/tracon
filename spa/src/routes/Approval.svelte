@@ -555,12 +555,13 @@
   </div>
 {:else}
   {@const a = details.approval}
+  <div class="decision-page">
   {#if stack}
     <nav class="stack" aria-label="Waiting from {stack.agent} through {stack.plugin}">
       {#if surface.phone}
-        <a class="step" href="/approvals/{prev}" aria-label="Previous">‹</a>
+        <a class="prevnext" href="/approvals/{prev}" aria-label="Previous">‹</a>
         <span class="where">{stack.index + 1} of {stack.items.length} · {stack.agent} · {stack.plugin}</span>
-        <a class="step" href="/approvals/{next}" aria-label="Next">›</a>
+        <a class="prevnext" href="/approvals/{next}" aria-label="Next">›</a>
       {:else}
         <span class="where">{stack.items.length} from {stack.agent} · {stack.plugin}</span>
         {#each pills as it (it.id)}
@@ -569,7 +570,7 @@
           >
         {/each}
         {#if stack.items.length > pills.length}<span class="more">+{stack.items.length - pills.length} more</span>{/if}
-        <span class="steps">
+        <span class="stepper">
           <a class="lnk" href="/approvals/{prev}">‹ prev</a>
           <a class="lnk" href="/approvals/{next}">next ›</a>
         </span>
@@ -577,7 +578,7 @@
     </nav>
   {/if}
   {#if pluginPage && title}
-    <header class="phead tone-{staleCard ? 'crit' : open ? 'wait' : 'dim'}">
+    <header class="dhead tone-{staleCard ? 'crit' : open ? 'wait' : 'dim'}">
       <span class="age">{formatAge(a.created_ms, clock.now)}</span>
       <div class="pmain">
         <div class="line">
@@ -992,7 +993,6 @@
       </section>
     {/each}
 
-
     {#each sections as item (item.index)}
       {@const list = details.item_list ?? ''}
       <section class="doc item">
@@ -1045,7 +1045,7 @@
           {@const msgs = [...(problems[f.key] ?? []), ...(refused[f.key] ?? [])]}
           {#if f.key === replacing?.key && !f.locked}
             <!-- The diff above is how it reads; the text is here to edit, and the diff follows it. -->
-            <div class="field" class:bad={msgs.length > 0}>
+            <div class="afield" class:bad={msgs.length > 0}>
               <details class="fulltext">
                 <summary class="name">Full text · {f.key}</summary>
                 <textarea
@@ -1061,7 +1061,7 @@
               {#each msgs as m, i (i)}<small class="err">{m}</small>{/each}
             </div>
           {:else}
-            <label class="field" class:bad={msgs.length > 0}>
+            <label class="afield" class:bad={msgs.length > 0}>
               <span class="name"
                 >{f.key}{f.required ? '' : ' · optional'}{#if f.locked}<span
                     class="chip"
@@ -1117,7 +1117,7 @@
           {/if}
         {/each}
         {#each unnamed as key (key)}
-          <div class="field">
+          <div class="afield">
             <span class="name"
               >{key}<span class="chip" title="Not in the tool's schema; sent as written"
                 >not in the schema</span
@@ -1134,7 +1134,7 @@
       <div class="changes">
         {#each open ? changes : settledChanges as c (c.key)}
           <div class="change">
-            <div class="ck">{c.key} · {c.kind}</div>
+            <div class="ckey">{c.key} · {c.kind}</div>
             <div class="lines">
               {#each c.lines as l, i (i)}
                 <div class={l.kind}>{l.kind === 'add' ? '+' : l.kind === 'del' ? '−' : ' '} {l.text}</div>
@@ -1240,107 +1240,15 @@
       {/each}
     </div>
   {/if}
+</div>
 {/if}
 
 <style>
-  .head {
-    display: grid;
-    grid-template-columns: 3px 72px minmax(0, 1fr);
-    gap: 0 14px;
-    align-items: center;
-    background: linear-gradient(90deg, var(--wash-wait), var(--s1) 42%);
-    border-radius: 4px;
-    padding: 10px 14px 10px 0;
-    overflow: hidden;
-  }
-  .head .bar {
-    align-self: stretch;
-    background: var(--wait);
-    border-radius: 2px 0 0 2px;
-  }
-  .head.done {
-    background: linear-gradient(90deg, var(--wash-dim), var(--s1) 42%);
-  }
-  .head.done .bar {
-    background: var(--dim);
-  }
-  .t {
-    font-weight: 500;
-    min-width: 0;
-    overflow-wrap: anywhere;
-  }
-  .t em {
-    font-style: normal;
-    font-weight: 400;
-    color: var(--wait);
-  }
-  .head.done .t em {
-    color: var(--dim);
-  }
-  .t small {
-    display: block;
-    font: 12px var(--mono);
-    color: var(--dim);
-    margin-top: 2px;
-  }
-  .kv {
-    display: grid;
-    grid-template-columns: max-content 1fr;
-    gap: 5px 16px;
-    font-size: 13.5px;
-    margin: 0;
-  }
-  .kv dt {
-    font: 11px var(--mono);
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--dim);
-    padding-top: 3px;
-  }
-  .kv dd {
-    margin: 0;
-    min-width: 0;
-    overflow-wrap: anywhere;
-  }
-  .kv dd.m {
-    font: 12.5px var(--mono);
-    color: var(--ink2);
-  }
-  .doc {
-    background: var(--s1);
-    border-radius: 4px;
-    padding: 10px 14px 4px;
-    min-width: 0;
-  }
-  .dochead {
-    display: flex;
-    justify-content: space-between;
-    align-items: baseline;
-    gap: 10px;
-    font: 11px var(--mono);
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--dim);
-    margin-bottom: 6px;
-  }
   .item .kv {
     margin-bottom: 10px;
   }
   .dochead.sub {
     margin-top: 4px;
-  }
-  .dochead .lnk {
-    text-transform: none;
-    letter-spacing: 0;
-    font-size: 12px;
-  }
-  .src,
-  .request pre {
-    margin: 0 0 10px;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-    font: 12px/1.5 var(--mono);
-    color: var(--ink);
   }
   .md {
     max-width: 72ch;
@@ -1441,25 +1349,25 @@
     gap: 12px;
     min-width: 0;
   }
-  .field {
+  .afield {
     display: grid;
     gap: 4px;
     min-width: 0;
   }
-  .field .name {
+  .afield .name {
     font: 11.5px var(--mono);
     color: var(--ink2);
     display: flex;
     gap: 8px;
     align-items: baseline;
   }
-  .field small {
+  .afield small {
     font-size: 12px;
     color: var(--dim);
   }
-  .field input:not([type='checkbox']),
-  .field select,
-  .field textarea,
+  .afield input:not([type='checkbox']),
+  .afield select,
+  .afield textarea,
   .decide input {
     width: 100%;
     box-sizing: border-box;
@@ -1470,22 +1378,22 @@
     padding: 8px 10px;
     font: 13.5px var(--sans);
   }
-  .field input[type='checkbox'] {
+  .afield input[type='checkbox'] {
     justify-self: start;
   }
-  .field textarea {
+  .afield textarea {
     line-height: 1.5;
   }
-  .field textarea.mono {
+  .afield textarea.mono {
     font: 12.5px/1.45 var(--mono);
   }
-  .field textarea.list {
+  .afield textarea.list {
     white-space: pre;
     overflow-x: auto;
   }
-  .field.bad input,
-  .field.bad textarea,
-  .field.bad select,
+  .afield.bad input,
+  .afield.bad textarea,
+  .afield.bad select,
   .decide input.bad {
     border-color: var(--crit);
   }
@@ -1510,7 +1418,7 @@
     border-radius: 4px;
     overflow: hidden;
   }
-  .ck {
+  .ckey {
     font: 11.5px var(--mono);
     color: var(--dim);
     padding: 6px 12px 2px;
@@ -1542,35 +1450,6 @@
   }
   .fulltext textarea {
     display: block;
-  }
-  .request {
-    color: var(--dim);
-  }
-  .request summary {
-    cursor: pointer;
-    font: 11.5px var(--mono);
-  }
-  .request pre {
-    background: var(--s1);
-    border-radius: 4px;
-    padding: 8px 10px;
-    margin-top: 6px;
-    max-height: 360px;
-    overflow: auto;
-  }
-  .decide {
-    display: flex;
-    gap: 10px;
-    flex-wrap: wrap;
-    align-items: center;
-    border-top: 1px solid var(--rule);
-    padding-top: 14px;
-  }
-  .decide input {
-    flex: 1;
-    min-width: 200px;
-    width: auto;
-    font-size: 13px;
   }
   .decide small.err {
     flex-basis: 100%;
@@ -1604,26 +1483,26 @@
     color: var(--ink);
     box-shadow: inset 0 0 0 1px var(--wait);
   }
-  .stack .steps {
+  .stack .stepper {
     margin-left: auto;
     display: flex;
     gap: 12px;
   }
-  .stack .step {
+  .stack .prevnext {
     font-size: 18px;
     line-height: 1;
     padding: 4px 10px;
     color: var(--ink2);
     text-decoration: none;
   }
-  .phead {
+  .dhead {
     display: grid;
     grid-template-columns: 56px minmax(0, 1fr);
     gap: 0 12px;
     border-radius: 4px;
     padding: 12px 16px 12px 14px;
   }
-  .phead .age {
+  .dhead .age {
     font: 12px var(--mono);
     color: var(--dim);
     padding-top: 4px;
@@ -1651,7 +1530,7 @@
     padding: 1px 6px;
     color: var(--ink);
   }
-  .phead h1 {
+  .dhead h1 {
     margin: 0;
     font-size: 16px;
     font-weight: 600;
@@ -1778,11 +1657,11 @@
     box-shadow: inset 0 0 0 1px var(--acc);
   }
   @media (max-width: 700px) {
-    .phead {
+    .dhead {
       grid-template-columns: minmax(0, 1fr);
       padding: 10px 12px;
     }
-    .phead .age {
+    .dhead .age {
       display: none;
     }
     .exp {
@@ -1800,28 +1679,6 @@
       text-overflow: ellipsis;
       white-space: nowrap;
       margin: 0;
-    }
-    .decide {
-      position: sticky;
-      bottom: var(--tabbar, 0px);
-      z-index: 5;
-      background: var(--bg);
-      padding: 10px 0;
-      gap: 8px;
-    }
-    .decide input {
-      order: -1;
-      flex-basis: 100%;
-      min-width: 0;
-    }
-    .decide .btn {
-      flex: 1 1 auto;
-      padding-inline: 10px;
-    }
-    .head {
-      grid-template-columns: 3px auto minmax(0, 1fr);
-      gap: 0 10px;
-      padding-right: 10px;
     }
     .doc {
       padding: 10px 10px 4px;

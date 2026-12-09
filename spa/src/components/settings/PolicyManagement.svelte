@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Card } from '@tracon/ui/svelte'
   import { onMount, type Component } from 'svelte'
   import { ApiError } from '../../lib/api'
   import {
@@ -16,7 +17,6 @@
     type PolicyStatus,
   } from '../../lib/policy-admin'
   import { store } from '../../lib/store.svelte'
-  import Card from './Card.svelte'
   import Name from '../Name.svelte'
   import { generatedName, nodeDisplayName } from '../../lib/names'
 
@@ -396,7 +396,7 @@
                 {/if}
                 <span class="pill {p.tone}">{p.text}</span>
                 {#if peerOpen[node.node_id]}
-                  <div class="sub">
+                  <div class="subpart">
                     {#if read === 'loading' || !read}
                       <p class="dim">Reading its policy…</p>
                     {:else if 'error' in read}
@@ -497,7 +497,7 @@
   .nodes li { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 4px 12px; padding: .4rem .6rem; border-radius: 4px; background: var(--s2); }
   .nodes .name { display: grid; font-weight: 600; }
   .nodes .name small { font-weight: 400; }
-  .nodes .sub { grid-column: 1 / -1; display: grid; gap: 6px; }
+  .nodes .subpart { grid-column: 1 / -1; display: grid; gap: 6px; }
   .details-body { display: grid; gap: 12px; margin-top: 12px; }
   .details-body > .btn { justify-self: start; }
   details { border-radius: 4px; background: var(--s2); padding: 10px 14px; }

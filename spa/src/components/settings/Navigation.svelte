@@ -3,14 +3,13 @@
   // mark's petals, which side of a phone the mark sits on, what is shown, and which plugin pages are in it (lib/nav.ts). Every
   // change applies at once and is kept on this device for this node.
   // Reordering is by buttons, so it works by keyboard and on a phone.
-  import Card from './Card.svelte'
   import NavIcon from '../NavIcon.svelte'
   import PluginIcon from '../PluginIcon.svelte'
   import { addable, BUILT_IN_INFO, entryKey, isDefaultNav, pluginIconUrl, type NavEntry } from '../../lib/nav'
   import { navigation } from '../../lib/navigation.svelte'
   import { markSide } from '../../lib/markSide.svelte'
   import { surface } from '../../lib/surface.svelte'
-  import { Segmented } from '@tracon/ui/svelte'
+  import { Card, Segmented } from '@tracon/ui/svelte'
 
   /** What Add offers. Plugin pages today; built so other kinds can join. */
   const offers = $derived(

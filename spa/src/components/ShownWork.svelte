@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Help } from '@tracon/ui/svelte'
   // What an agent showed of its work (`show_work`): a written account, its own
   // page, or plain files. The account is the agent's; the commit, the stale
   // mark and the checks beside it are the node's. A page only ever renders on
@@ -8,7 +9,6 @@
   import { api } from '../lib/api'
   import { clock } from '../lib/clock.svelte'
   import { formatAge } from '../lib/format'
-  import Help from './Help.svelte'
   import { renderWithoutFetching } from '../lib/markdown'
   import { router } from '../lib/router.svelte'
   import { formatTag, orderForReview, splitShown } from '../lib/shown'

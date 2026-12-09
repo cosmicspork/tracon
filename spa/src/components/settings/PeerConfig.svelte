@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Card } from '@tracon/ui/svelte'
   // Another node's node.toml, read and edited from here over the mesh. Any
   // mesh member reads it; a refusal is shown as it came, with nothing to
   // edit. Otherwise the Configuration form edits it, offering only the keys
@@ -6,7 +7,6 @@
   // confirmed here (a passkey off this machine) or at the mesh's home, with
   // a prompt naming the peer and what changes. `only` shows one table read-only, as Repositories shows
   // `[[repo]]`.
-  import Card from './Card.svelte'
   import { settingsNode } from '../../lib/settingsNode.svelte'
   import { untrack } from 'svelte'
   import ConfigForm from './ConfigForm.svelte'
@@ -39,7 +39,6 @@
       busy = ''
     }
   }
-
 
   $effect(() => {
     const id = selected

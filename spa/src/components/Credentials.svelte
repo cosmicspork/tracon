@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Card } from '@tracon/ui/svelte'
   // What the broker holds — names, kinds, bindings, key names, never a value —
   // and a Share that hands one to another member, sealed to it over the hub.
   // The step that used to need a terminal on the sharing node. Importing one
@@ -9,7 +10,6 @@
   import { store } from '../lib/store.svelte'
   import { credentialReach } from '../lib/credentials'
   import type { CredentialSummary } from '../lib/types'
-  import Card from './settings/Card.svelte'
 
   let creds = $state<CredentialSummary[]>([])
   let loaded = $state(false)
