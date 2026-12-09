@@ -779,6 +779,7 @@ mod tests {
                 runtime: crate::provider::ProviderKind::Kubernetes,
                 bytes: Some(2 << 30),
                 key: "runtime.kubernetes.memory",
+                harness: 0,
             },
             "home".into(),
         ));

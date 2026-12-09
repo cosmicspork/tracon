@@ -326,6 +326,11 @@ enum RepoCommand {
         /// that gives less is refused for it. An empty value clears it.
         #[arg(long)]
         needs_memory: Option<String>,
+        /// The memory one run of this repository's suite needs (`2G`): on
+        /// Apple and Podman its checks get this, and its sessions this plus
+        /// `[runtime] harness_memory`. An empty value clears it.
+        #[arg(long)]
+        memory: Option<String>,
         /// The CPUs a session on this repository needs (`2`, `0.5`). An
         /// empty value clears it.
         #[arg(long)]
@@ -2390,6 +2395,7 @@ async fn repo_command(command: RepoCommand) -> Result<()> {
             service_volumes,
             also_read,
             needs_memory,
+            memory,
             needs_cpu,
         } => {
             // What the loader cannot be asked before the save: each name a
@@ -2473,6 +2479,15 @@ async fn repo_command(command: RepoCommand) -> Result<()> {
                 }
                 Some(size) => {
                     fields.insert("needs_memory".into(), size.into());
+                }
+                None => {}
+            }
+            match memory.as_deref().map(str::trim) {
+                Some("") => {
+                    fields.remove("memory");
+                }
+                Some(size) => {
+                    fields.insert("memory".into(), size.into());
                 }
                 None => {}
             }

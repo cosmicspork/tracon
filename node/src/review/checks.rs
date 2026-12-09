@@ -588,7 +588,13 @@ pub async fn run_required_for(
         // How a killed check is said: for memory, when its sandbox reported
         // that; otherwise a SIGKILL whose cause is not guessed at.
         let killed = match &finished {
-            Ok(Ok(output)) => killed_line(cfg, store, backend.kind(), output),
+            Ok(Ok(output)) => killed_line(
+                cfg,
+                store,
+                backend.kind(),
+                environment.repo.as_deref(),
+                output,
+            ),
             _ => None,
         };
         let (outcome, exit, mut tail_text, mut metadata) = match finished {
@@ -907,6 +913,7 @@ fn killed_line(
     cfg: &crate::config::Config,
     store: &crate::store::Store,
     backend: &str,
+    repo: Option<&str>,
     output: &std::process::Output,
 ) -> Option<Killed> {
     use crate::provider::memory;
@@ -926,7 +933,8 @@ fn killed_line(
                 limit: None,
             });
         };
-        let limit = memory::limit(cfg, runtime, None, true);
+        let figure = repo.and_then(|repo| memory::repo_figure_named(cfg, repo));
+        let limit = memory::limit(cfg, runtime, figure, None, true);
         return Some(Killed {
             line: memory::out_of_memory(&limit, &node),
             limit: Some(json!({
@@ -1825,20 +1833,21 @@ pub(crate) mod tests {
             stderr: stderr.as_bytes().to_vec(),
         };
         let oom = output(137, &format!("building\n{}\n", crate::runner::OOM_NOTE));
-        let killed = killed_line(&cfg, &store, "kubernetes", &oom).expect("said");
+        let killed = killed_line(&cfg, &store, "kubernetes", None, &oom).expect("said");
         assert_eq!(
             killed.line,
             "killed: out of memory at 2 GB on this node's Kubernetes runtime \
              (`runtime.kubernetes.resources.command.memory_limit`)"
         );
         assert_eq!(killed.limit.unwrap()["bytes"], json!(2u64 << 30));
-        let unknown = killed_line(&cfg, &store, "kubernetes", &output(137, "")).expect("said");
+        let unknown =
+            killed_line(&cfg, &store, "kubernetes", None, &output(137, "")).expect("said");
         assert_eq!(
             unknown.line,
             "killed by SIGKILL (exit 137); the runtime did not report it as out of memory, \
              so the cause is unknown"
         );
-        assert!(killed_line(&cfg, &store, "kubernetes", &output(1, "")).is_none());
+        assert!(killed_line(&cfg, &store, "kubernetes", None, &output(1, "")).is_none());
     }
 
     /// A store with the one node every test session belongs to.

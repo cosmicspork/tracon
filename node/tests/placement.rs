@@ -70,7 +70,7 @@ impl Backend for PodmanLike {
     fn kind(&self) -> &'static str {
         "podman"
     }
-    async fn room(&self) -> Option<Result<Fit, String>> {
+    async fn room(&self, _figure: Option<u64>) -> Option<Result<Fit, String>> {
         self.1.map(Ok)
     }
     fn holds_every_start_to_room(&self) -> bool {
