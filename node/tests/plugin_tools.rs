@@ -2132,3 +2132,120 @@ async fn a_card_held_when_its_plugins_channels_narrow_previews_and_runs_nothing(
     assert_eq!((fake.state, fake.pid), (State::Stopped, None));
     rig.manager.plugins().shutdown().await;
 }
+
+/// Plugin contract v1's calls to a plugin (`docs/reference/plugins.md`), as
+/// the plugin receives them: `tools/call` and `tracon/preview` with the
+/// tool's `name`, its `arguments` and the caller context at
+/// `params._meta.tracon`; `tracon/format/convert` with `format`, `to` and
+/// `text` and no context. What `tracon/preview` answers with is pinned by
+/// `preview_shapes.json`; this is the request side. A param dropped,
+/// renamed or moved fails here; one added passes.
+#[tokio::test]
+async fn what_the_node_sends_a_plugin_keeps_its_shape() {
+    fn type_of(value: &Value) -> &'static str {
+        match value {
+            Value::Null => "null",
+            Value::Bool(_) => "boolean",
+            Value::Number(_) => "number",
+            Value::String(_) => "string",
+            Value::Array(_) => "array",
+            Value::Object(_) => "object",
+        }
+    }
+    fn has(what: &str, value: &Value, fields: &[(&str, &[&str])]) {
+        for (field, types) in fields {
+            let Some(got) = value.get(*field) else {
+                panic!("{what}: `{field}` is missing: {value}");
+            };
+            assert!(
+                types.contains(&type_of(got)),
+                "{what}: `{field}` is {} where the guide says {types:?}: {value}",
+                type_of(got)
+            );
+        }
+    }
+    // The caller context, as every plugin verifies it.
+    const CONTEXT: &[(&str, &[&str])] = &[
+        ("v", &["number"]),
+        ("plugin", &["string"]),
+        ("instance", &["string"]),
+        ("tool", &["string"]),
+        ("arguments_sha256", &["string"]),
+        ("caller", &["object"]),
+        ("channel", &["string"]),
+        ("approval_id", &["string", "null"]),
+        ("issued_ms", &["number"]),
+        ("expires_ms", &["number"]),
+        ("nonce", &["string"]),
+        ("signature", &["string"]),
+    ];
+
+    let rig = rig("shapes", vec![allow("fake", &["query"])], Policy::shipped());
+    rig.listed(&rig.ctx).await;
+    rig.knob("shapes", "preview", "on");
+    // tools/call, allowed.
+    let ran = rig.call("fake__query", json!({ "sql": "SELECT 1" })).await;
+    assert!(ran["isError"] != true, "{ran}");
+    // tracon/preview, as a held call's card opens.
+    let id = asked(&rig.call("fake__describe", json!({ "sql": "x" })).await);
+    let row = rig.store.get_approval(&id).unwrap().unwrap();
+    assert!(rig
+        .tools
+        .approval_preview(&row, &json!({ "sql": "x" }))
+        .await
+        .is_some());
+    // tracon/format/convert, as a card renders prose in the plugin's format.
+    rig.tools
+        .convert("shapes", "fake_wiki", "markdown", "h1. T")
+        .await
+        .unwrap();
+
+    let sent = rig.records("shapes", "requests.jsonl");
+    let of = |method: &str| {
+        sent.iter()
+            .find(|r| r["method"] == method)
+            .unwrap_or_else(|| panic!("no {method} was sent: {sent:?}"))
+            .clone()
+    };
+    for method in ["tools/call", "tracon/preview"] {
+        let request = of(method);
+        let params = &request["params"];
+        has(
+            method,
+            params,
+            &[
+                ("name", &["string"]),
+                ("arguments", &["object"]),
+                ("_meta", &["object"]),
+            ],
+        );
+        has(
+            &format!("{method} _meta.tracon"),
+            &params["_meta"]["tracon"],
+            CONTEXT,
+        );
+        assert_eq!(params["_meta"]["tracon"]["v"], 1, "{request}");
+        assert_eq!(params["_meta"]["tracon"]["plugin"], "fake", "{request}");
+        // The tool's own name, which the context names too.
+        assert_eq!(
+            params["name"], params["_meta"]["tracon"]["tool"],
+            "{request}"
+        );
+    }
+    let convert = of("tracon/format/convert");
+    has(
+        "tracon/format/convert",
+        &convert["params"],
+        &[
+            ("format", &["string"]),
+            ("to", &["string"]),
+            ("text", &["string"]),
+        ],
+    );
+    assert_eq!(
+        convert["params"],
+        json!({ "format": "fake_wiki", "to": "markdown", "text": "h1. T" }),
+        "a conversion carries no caller context"
+    );
+    rig.manager.plugins().shutdown().await;
+}

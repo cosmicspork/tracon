@@ -63,6 +63,11 @@ hint = "read"
 name = "transition"
 hint = "write"
 consequential = true
+
+# Answers as an error: what a callee's failing looks like (`-32000`).
+[[tool]]
+name = "fail"
+hint = "read"
 "#;
 
 /// One that declares a credential, so it is offered only on a channel that
@@ -131,7 +136,7 @@ fn rig(channel: &str, entries: Vec<PluginEntry>, policy: Policy) -> Rig {
     }
     let data = install::data_dir(&state, "open").join(channel);
     std::fs::create_dir_all(&data).unwrap();
-    std::fs::write(data.join("tools"), "query\ntransition\n").unwrap();
+    std::fs::write(data.join("tools"), "query\ntransition\nfail\n").unwrap();
     let cfg = Arc::new(Config {
         plugin: entries,
         ..Default::default()
@@ -1608,5 +1613,234 @@ async fn a_grant_naming_a_held_consequential_call_runs_it_without_a_card() {
         )
         .await;
     assert_eq!(result(&out)["state"], "pending", "{out}");
+    rig.manager.plugins().shutdown().await;
+}
+
+/// Plugin contract v1's node-socket calls (`docs/reference/plugins.md`,
+/// "Calling the node back"), held as a contract: the list of methods a
+/// plugin may declare, each sent only the params the guide documents as
+/// required and answering with the documented result fields and their JSON
+/// types, and the guide's error codes by number. A method removed or
+/// renamed, a param made required, or a result field dropped or retyped
+/// fails here; an added method, optional param or result field passes.
+#[tokio::test]
+async fn the_node_socket_methods_keep_their_params_results_and_error_codes() {
+    const METHODS: &[&str] = &[
+        "approval/request",
+        "approval/status",
+        "approval/withdraw",
+        "notify",
+        "tools/call",
+        "work/create",
+        "work/show",
+        "work/list",
+        "events/subscribe",
+    ];
+    let offered: Vec<&str> = tracon::plugin::manifest::NODE_METHODS
+        .iter()
+        .map(|(name, _)| *name)
+        .collect();
+    for method in METHODS {
+        assert!(
+            offered.contains(method),
+            "{method} is no longer a node method a plugin may declare"
+        );
+    }
+
+    fn type_of(value: &Value) -> &'static str {
+        match value {
+            Value::Null => "null",
+            Value::Bool(_) => "boolean",
+            Value::Number(_) => "number",
+            Value::String(_) => "string",
+            Value::Array(_) => "array",
+            Value::Object(_) => "object",
+        }
+    }
+    fn has(method: &str, result: &Value, fields: &[(&str, &[&str])]) {
+        for (field, types) in fields {
+            let Some(value) = result.get(*field) else {
+                panic!("{method}: `{field}` is missing from the result: {result}");
+            };
+            assert!(
+                types.contains(&type_of(value)),
+                "{method}: `{field}` is {} where the guide says {types:?}: {result}",
+                type_of(value)
+            );
+        }
+    }
+
+    let rig = rig(
+        "contract",
+        vec![],
+        shipped_with(
+            "[[rule]]\nid = \"test-callee\"\nverdict = \"allow\"\nreason = \"Under test.\"\nkinds = [\"tool\"]\nmatches = [\"open__query\", \"open__fail\"]\n",
+        ),
+    );
+
+    // approval/request: title and content.
+    let out = rig
+        .node(
+            "approval/request",
+            json!({ "title": "t", "content": [{ "format": "markdown", "text": "x" }] }),
+        )
+        .await;
+    let raised = result(&out).clone();
+    has(
+        "approval/request",
+        &raised,
+        &[
+            ("approval_id", &["string"]),
+            ("state", &["string"]),
+            ("new", &["boolean"]),
+        ],
+    );
+    let id = raised["approval_id"].as_str().unwrap().to_string();
+
+    // approval/status: an id.
+    let out = rig
+        .node(
+            "approval/status",
+            json!({ "approval_id": id, "wait_secs": 0 }),
+        )
+        .await;
+    has(
+        "approval/status",
+        result(&out),
+        &[
+            ("approval_id", &["string"]),
+            ("state", &["string"]),
+            ("notes", &["string", "null"]),
+            ("reason", &["string", "null"]),
+            ("decided_ms", &["number", "null"]),
+        ],
+    );
+
+    // approval/withdraw: an id and a reason.
+    let out = rig
+        .node(
+            "approval/withdraw",
+            json!({ "approval_id": id, "reason": "moot" }),
+        )
+        .await;
+    has(
+        "approval/withdraw",
+        result(&out),
+        &[
+            ("approval_id", &["string"]),
+            ("state", &["string"]),
+            ("withdrew", &["boolean"]),
+        ],
+    );
+
+    // notify: a title and a message.
+    let out = rig
+        .node("notify", json!({ "title": "t", "message": "m" }))
+        .await;
+    assert!(result(&out).is_object(), "{out}");
+
+    // tools/call: a name and arguments.
+    let out = rig
+        .node(
+            "tools/call",
+            json!({ "name": "open__query", "arguments": {} }),
+        )
+        .await;
+    has("tools/call", result(&out), &[("content", &["array"])]);
+
+    // work/create: a title.
+    let out = rig.node("work/create", json!({ "title": "t" })).await;
+    let item = result(&out).clone();
+    has(
+        "work/create",
+        &item,
+        &[
+            ("id", &["string"]),
+            ("title", &["string"]),
+            ("origin", &["object"]),
+        ],
+    );
+    // work/show: an id.
+    let out = rig.node("work/show", json!({ "id": item["id"] })).await;
+    has(
+        "work/show",
+        result(&out),
+        &[("id", &["string"]), ("title", &["string"])],
+    );
+    // work/list: nothing required.
+    let out = rig.node("work/list", json!({})).await;
+    has(
+        "work/list",
+        result(&out),
+        &[("items", &["array"]), ("total", &["number"])],
+    );
+    // events/subscribe: topics.
+    let out = rig
+        .node(
+            "events/subscribe",
+            json!({ "topics": ["work"], "cursor": null, "wait_secs": 0 }),
+        )
+        .await;
+    has(
+        "events/subscribe",
+        result(&out),
+        &[
+            ("events", &["array"]),
+            ("cursor", &["string"]),
+            ("still_waiting", &["boolean"]),
+        ],
+    );
+
+    // The guide's error codes, one case each.
+    let out = rig
+        .node_as(
+            "caller",
+            "notify",
+            json!({ "title": "t", "message": "m" }),
+            json!({ "token": "not-the-token" }),
+        )
+        .await;
+    assert_eq!(out["status"], 401, "{out}");
+    assert_eq!(error(&out)["code"], -32001, "wrong token: {out}");
+    let out = rig
+        .node_as(
+            "modest",
+            "notify",
+            json!({ "title": "t", "message": "m" }),
+            json!({}),
+        )
+        .await;
+    assert_eq!(error(&out)["code"], -32601, "a method not named: {out}");
+    let out = rig
+        .node(
+            "work/create",
+            json!({ "title": "t", "origin_plugin": "other" }),
+        )
+        .await;
+    assert_eq!(
+        error(&out)["code"],
+        -32602,
+        "params it does not take: {out}"
+    );
+    let out = rig
+        .node(
+            "tools/call",
+            json!({ "name": "open__transition", "arguments": {} }),
+        )
+        .await;
+    assert_eq!(error(&out)["code"], -32003, "refused: {out}");
+    assert_eq!(error(&out)["data"]["decision"], "asked", "{out}");
+    let out = rig
+        .node(
+            "tools/call",
+            json!({ "name": "open__fail", "arguments": {} }),
+        )
+        .await;
+    assert_eq!(
+        error(&out)["code"],
+        -32000,
+        "the called tool errored: {out}"
+    );
+    assert_eq!(error(&out)["data"]["tool_error"], true, "{out}");
     rig.manager.plugins().shutdown().await;
 }

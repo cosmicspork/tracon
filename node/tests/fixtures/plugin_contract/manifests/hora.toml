@@ -1,0 +1,344 @@
+# hora as a Tracon plugin (contract 1). The node serves the page from ui/ and
+# forwards its api/ requests to `hora serve --socket <path> --data <dir>`,
+# signed as the operator's. hora takes no credentials and reaches no network.
+#
+# The tools are the operations an agent may run, and hora records the harness
+# the node names as their author. An agent's entry is a draft until the
+# operator confirms it in hora's page, and its change to a confirmed entry is
+# a proposal the operator accepts or rejects there, so none of the writes is
+# consequential. Operator-only operations (confirming, deciding proposals,
+# projects) are not tools. tests/package.rs holds this list to tools/list, and
+# tests/parity.rs holds the tools to the HTTP API.
+name = "hora"
+version = "0.8.0"
+contract = 1
+exec = ["bin/hora", "serve"]
+
+# One node of each channel owns hora's data; the channel's other nodes hold a
+# read copy and send writes to the owner (Tracon 0.69). The owner runs
+# `hora export --data <dir> --out <dir>`, which copies the database (after
+# plugin.toml's data_dir) and prints {"schema": N}; elsewhere the node starts
+# `serve --read-only` on the copy, which refuses every write. data_schema is
+# the database's PRAGMA user_version this build reads (store::DATA_SCHEMA);
+# tests/package.rs holds it there.
+#
+# How each [[tool]] is answered off the owner (its `replica`): every read
+# tool from the read copy, every write tool queued for the owner. None needs
+# the owner's answer before the caller can go on, and holding a write keeps
+# an agent's time when the owner is away instead of losing it:
+# - time_log: the entry is a draft the operator confirms later, so nothing
+#   waits on it, and a log with no date takes the day the call was made.
+# - time_edit, time_delete, time_propose: each names the version it was made
+#   against, so a write that waited applies only if the entry is unchanged and
+#   is refused otherwise (the operator is told). A stale proposal can only be
+#   rejected.
+# - time_start, time_stop: hora takes the start or end from caller.called_ms,
+#   when the call was made, so a timer queued for an hour still starts or
+#   stops when the agent asked.
+# - time_withdraw: withdrawing late is harmless; if the operator decided the
+#   proposal first, the withdrawal is refused.
+replica = "snapshot"
+export = ["bin/hora", "export"]
+data_schema = 3
+
+# Each [[tool]] declares the description and input_schema `serve` lists
+# (tests/declared_tools.rs holds them to it), so the node offers the tools
+# without starting the plugin and starts it on the first call. Nodes before
+# Tracon 0.69 refuse both keys.
+[[tool]]
+name = "time_overview"
+hint = "read"
+replica = "read"
+description = "Today's local date and UTC offset, the projects, the running timer, and how many drafts and pending proposals wait on the operator."
+
+[tool.input_schema]
+type = "object"
+additionalProperties = false
+description = "No arguments."
+title = "Empty"
+
+[[tool]]
+name = "time_projects"
+hint = "read"
+replica = "read"
+description = "List projects. Log time against a project by its slug."
+
+[tool.input_schema]
+type = "object"
+additionalProperties = false
+description = "No arguments."
+title = "Empty"
+
+[[tool]]
+name = "time_list"
+hint = "read"
+replica = "read"
+description = "List entries by local date range, project and state. Defaults to the last seven days."
+
+[tool.input_schema]
+type = "object"
+"$defs" = { EntryState = { enum = ["draft", "confirmed"], type = "string" } }
+additionalProperties = false
+description = "List entries by local date, oldest first. Defaults to the last seven days."
+title = "ListEntries"
+
+[tool.input_schema.properties]
+from = { description = "First date, inclusive, `YYYY-MM-DD`.", type = ["string", "null"] }
+project = { description = "Project slug.", type = ["string", "null"] }
+state = { anyOf = [{ "$ref" = "#/$defs/EntryState" }, { type = "null" }] }
+to = { description = "Last date, inclusive, `YYYY-MM-DD`.", type = ["string", "null"] }
+
+[[tool]]
+name = "time_show"
+hint = "read"
+replica = "read"
+description = "Read one entry with its warnings."
+
+[tool.input_schema]
+type = "object"
+required = ["id"]
+additionalProperties = false
+description = "Read one entry, including a deleted one."
+title = "ShowEntry"
+
+[tool.input_schema.properties]
+id = { type = "string" }
+
+[[tool]]
+name = "time_history"
+hint = "read"
+replica = "read"
+description = "Read an entry's revisions: who changed what, when, and why."
+
+[tool.input_schema]
+type = "object"
+required = ["id"]
+additionalProperties = false
+description = "Read one entry, including a deleted one."
+title = "ShowEntry"
+
+[tool.input_schema.properties]
+id = { type = "string" }
+
+[[tool]]
+name = "time_status"
+hint = "read"
+replica = "read"
+description = "The running timer, if any."
+
+[tool.input_schema]
+type = "object"
+additionalProperties = false
+description = "No arguments."
+title = "Empty"
+
+[[tool]]
+name = "time_summary"
+hint = "read"
+replica = "read"
+description = "Minutes by day, week or month and project, split into confirmed billable, confirmed non-billable, and drafts."
+
+[tool.input_schema]
+type = "object"
+required = ["from", "to"]
+"$defs" = { Grouping = { enum = ["day", "week", "month"], type = "string" } }
+additionalProperties = false
+description = "Minutes by period and project: confirmed billable, confirmed non-billable,\nand drafts. Running timers are not counted."
+title = "SummaryQuery"
+
+[tool.input_schema.properties]
+by = { "$ref" = "#/$defs/Grouping", default = "day" }
+from = { type = "string" }
+project = { type = ["string", "null"] }
+to = { type = "string" }
+
+[[tool]]
+name = "time_export"
+hint = "read"
+replica = "read"
+description = "Export entries by local date range and project as CSV or JSONL, without a running timer. Returns the file name, media type and text."
+
+[tool.input_schema]
+type = "object"
+"$defs" = { ExportFormat = { enum = ["csv", "jsonl"], type = "string" } }
+additionalProperties = false
+description = "Export entries by local date, oldest first, as CSV or JSONL. A running\ntimer is left out. Defaults to the last seven days."
+title = "ExportQuery"
+
+[tool.input_schema.properties]
+format = { "$ref" = "#/$defs/ExportFormat", default = "csv" }
+from = { description = "First date, inclusive, `YYYY-MM-DD`.", type = ["string", "null"] }
+project = { description = "Project slug.", type = ["string", "null"] }
+to = { description = "Last date, inclusive, `YYYY-MM-DD`.", type = ["string", "null"] }
+
+[[tool]]
+name = "time_log"
+hint = "write"
+replica = "queue"
+description = "Record time. An agent's entry is a draft until the operator confirms it. Cite evidence in refs."
+
+[tool.input_schema]
+type = "object"
+required = ["project", "description"]
+additionalProperties = false
+description = "Record time against a project. Agents create drafts; the operator confirms."
+title = "LogEntry"
+
+[tool.input_schema.properties]
+billable = { description = "Defaults to the project's setting.", type = ["boolean", "null"] }
+date = { description = "Local date, `YYYY-MM-DD`. Defaults to the start's date, else today.", type = ["string", "null"] }
+description = { type = "string" }
+ended_at = { description = "End, same formats as `started_at`. Requires `started_at`.", type = ["string", "null"] }
+import_key = { description = "A caller-chosen unique key; logging the same key twice is refused as a\nduplicate, so an import or backfill can be re-run safely.", type = ["string", "null"] }
+minutes = { description = "Minutes worked, 1 to 1440. Defaults to the span between start and end;\nmay be less than the span (breaks), never more.", format = "int64", type = ["integer", "null"] }
+project = { description = "Project slug, such as `acme`.", type = "string" }
+reason = { description = "Why, recorded on the revision.", type = ["string", "null"] }
+refs = { default = [], description = "Evidence and links: `workboard:<id>`, `jira:<KEY>`, `pr:<repo>#<n>`,\n`commit:<repo>@<sha>`, `kritee:<id>`, `tracon:<id>`, or an http(s) URL.", items = { type = "string" }, type = "array" }
+started_at = { description = "Start, RFC 3339 with offset, or `YYYY-MM-DD HH:MM` in the server's local time.", type = ["string", "null"] }
+
+[[tool]]
+name = "time_edit"
+hint = "write"
+replica = "queue"
+description = "Change an entry's fields. Agents may change drafts only; for a confirmed entry, use time_propose."
+
+[tool.input_schema]
+type = "object"
+required = ["id", "version"]
+additionalProperties = false
+description = "Change an entry. Only the fields given change. Agents may change drafts only."
+title = "EditEntry"
+
+[tool.input_schema.properties]
+billable = { type = ["boolean", "null"] }
+clear_times = { description = "Remove the start and end, keeping the minutes.", type = "boolean" }
+date = { type = ["string", "null"] }
+description = { type = ["string", "null"] }
+ended_at = { type = ["string", "null"] }
+id = { type = "string" }
+minutes = { format = "int64", type = ["integer", "null"] }
+project = { type = ["string", "null"] }
+reason = { type = ["string", "null"] }
+refs = { description = "Replaces the refs.", items = { type = "string" }, type = ["array", "null"] }
+started_at = { type = ["string", "null"] }
+version = { description = "The version you read; a stale version is refused.", format = "int64", type = "integer" }
+
+[[tool]]
+name = "time_delete"
+hint = "write"
+replica = "queue"
+description = "Delete an entry; history is kept. Agents may delete drafts only."
+
+[tool.input_schema]
+type = "object"
+required = ["id", "version"]
+additionalProperties = false
+description = "Delete an entry (kept in history). Agents may delete drafts only."
+title = "DeleteEntry"
+
+[tool.input_schema.properties]
+id = { type = "string" }
+reason = { type = ["string", "null"] }
+version = { format = "int64", type = "integer" }
+
+[[tool]]
+name = "time_start"
+hint = "write"
+replica = "queue"
+description = "Start a timer. One runs at a time; an agent's timer is a draft."
+
+[tool.input_schema]
+type = "object"
+required = ["project", "description"]
+additionalProperties = false
+description = "Start a timer. One timer runs at a time."
+title = "StartTimer"
+
+[tool.input_schema.properties]
+billable = { type = ["boolean", "null"] }
+description = { type = "string" }
+project = { type = "string" }
+refs = { default = [], items = { type = "string" }, type = "array" }
+started_at = { description = "Backdate the start (forgot to start it). Defaults to now.", type = ["string", "null"] }
+
+[[tool]]
+name = "time_stop"
+hint = "write"
+replica = "queue"
+description = "Stop the running timer. Agents may stop only an agent's timer."
+
+[tool.input_schema]
+type = "object"
+additionalProperties = false
+description = "Stop the running timer. Agents may stop only a timer an agent started."
+title = "StopTimer"
+
+[tool.input_schema.properties]
+description = { description = "Replace the description.", type = ["string", "null"] }
+ended_at = { description = "Correct the end (forgot to stop it). Defaults to now.", type = ["string", "null"] }
+
+[[tool]]
+name = "time_propose"
+hint = "write"
+replica = "queue"
+description = "Propose a change to, or the deletion of, a confirmed entry. The operator accepts or rejects it. One pending proposal per entry per agent."
+
+[tool.input_schema]
+type = "object"
+required = ["id", "version", "reason"]
+additionalProperties = false
+description = "Propose a change to a confirmed entry, which agents can't edit. The\noperator accepts or rejects it; accepting applies it as an operator edit.\nGive the fields to change, or `delete`. Drafts are edited directly instead."
+title = "ProposeChange"
+
+[tool.input_schema.properties]
+billable = { type = ["boolean", "null"] }
+clear_times = { default = false, description = "Remove the start and end, keeping the minutes.", type = "boolean" }
+date = { type = ["string", "null"] }
+delete = { default = false, description = "Propose deleting the entry instead of changing it.", type = "boolean" }
+description = { type = ["string", "null"] }
+ended_at = { type = ["string", "null"] }
+id = { type = "string" }
+minutes = { format = "int64", type = ["integer", "null"] }
+project = { type = ["string", "null"] }
+reason = { description = "Why, for the operator. Required.", type = "string" }
+refs = { description = "Replaces the refs.", items = { type = "string" }, type = ["array", "null"] }
+started_at = { type = ["string", "null"] }
+version = { description = "The version you read; the proposal goes stale if the entry changes.", format = "int64", type = "integer" }
+
+[[tool]]
+name = "time_proposals"
+hint = "read"
+replica = "read"
+description = "List proposals, newest first, with the entry as it is now. `stale` means the entry changed since, so it can't be accepted."
+
+[tool.input_schema]
+type = "object"
+"$defs" = { ProposalState = { enum = ["pending", "accepted", "rejected", "withdrawn"], type = "string" } }
+additionalProperties = false
+description = "List proposals, newest first. Without `state`, every state."
+title = "ListProposals"
+
+[tool.input_schema.properties]
+entry = { description = "Only proposals for this entry id.", type = ["string", "null"] }
+state = { anyOf = [{ "$ref" = "#/$defs/ProposalState" }, { type = "null" }] }
+
+[[tool]]
+name = "time_withdraw"
+hint = "write"
+replica = "queue"
+description = "Withdraw your own pending proposal."
+
+[tool.input_schema]
+type = "object"
+required = ["id"]
+additionalProperties = false
+description = "Withdraw your own pending proposal."
+title = "WithdrawProposal"
+
+[tool.input_schema.properties]
+id = { type = "string" }
+
+[ui]
+entry = "ui/index.html"
+title = "hora"
+icon = "ui/plugin-icon.svg"

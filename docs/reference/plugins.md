@@ -8,6 +8,15 @@ caller context), `node/src/mcp/upstream.rs` (the transport) and the plugin paths
 `node/src/mcp/mod.rs`. Where this guide and the code disagree, the code wins and this
 guide is the bug.
 
+Contract v1 carries [a promise](stability.md): a plugin that worked against an earlier release of
+it keeps working, even if the contract number does not move. That covers the manifest,
+the caller context, the calls the node makes to a plugin and the calls a plugin makes
+to the node. An added method, field, optional param or result field is not a break.
+Anything that would stop a released plugin working is, and tests pin it: the six
+released plugins' manifests, the node-socket methods with their required params,
+results and error codes, and the shape of each call the node sends (see
+`node/tests/fixtures/plugin_contract/README.md`).
+
 Two real plugins are the worked examples throughout:
 [`sql-review`](https://github.com/cosmicspork/sql-review) and
 [`jira-review`](https://github.com/cosmicspork/jira-review). Both are single Rust
