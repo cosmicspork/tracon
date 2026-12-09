@@ -169,7 +169,9 @@ pub fn definitions() -> Vec<Value> {
                  and, once it has given one, its `verdict`, `summary` and `findings`; a \
                  verdict arriving ends the wait early. Its summary and findings are sent \
                  once: later calls carry only `findings_count`, unless you pass \
-                 `include_findings: true` to have them again. For a harness outside the node, \
+                 `include_findings: true` to have them again. Changes requested carries \
+                 `reviewer` the same way, so notes that point at the reviewer's can be read \
+                 beside them. For a harness outside the node, \
                  every answer also carries `checks`: the node's checks on the latest revision's \
                  commit (`head_sha`), with `state` running, passed, failed, could_not_run or \
                  none (with `why`) and each check's `command`, `outcome`, `exit` and `ms`; their \
@@ -5541,6 +5543,32 @@ async fn status(
             if let Some(checks) = &checks {
                 let full = include || !manager.waits().was_told(&caller, &checks_key(checks));
                 view["checks"] = checks.view(full);
+            }
+            // Changes requested: the operator's notes often lean on what the
+            // AI reviewer found ("see reviewer notes"), so its verdict comes
+            // with them, in full once and again when asked for, as it does
+            // while the review waits.
+            if r.state == "revising" {
+                let verdict = current_verdict(store, &r);
+                let full = include
+                    || verdict.as_ref().is_some_and(|verdict| {
+                        !manager.waits().was_told(
+                            &caller,
+                            &crate::session::waits::findings_key(&r.id, verdict),
+                        )
+                    });
+                if let Some(verdict) = &verdict {
+                    manager.waits().tell(
+                        &caller,
+                        &crate::session::waits::findings_key(&r.id, verdict),
+                    );
+                }
+                let reviewer = reviewer_view(store, manager, &r);
+                view["reviewer"] = if full {
+                    reviewer
+                } else {
+                    compact_reviewer(reviewer)
+                };
             }
             told_review(manager, ctx, &r);
             review_decided(manager, &r.id);
