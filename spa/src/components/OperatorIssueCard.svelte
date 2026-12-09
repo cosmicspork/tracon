@@ -8,7 +8,7 @@
   import { ICON } from '../lib/icons'
   import { draftHref, draftSummary } from '../lib/issue-draft'
   import type { OperatorIssue } from '../lib/types'
-  import { cannotReach, HELD_TITLE, nodeLabel } from '../lib/nodes'
+  import { cannotReach, HELD_TITLE, nodeLabel, STALE_TITLE, staleReason } from '../lib/nodes'
   import { store } from '../lib/store.svelte'
   let { issue, done }: { issue: OperatorIssue; done?: () => void } = $props()
   let busy = $state(false)
@@ -16,7 +16,9 @@
   // A peer's draft is decided on that peer, so only while it can be reached.
   const held = $derived(cannotReach(store.nodes, store.mesh, issue.held_by))
   const waiting = $derived(issue.state === 'draft' || issue.state === 'uncertain')
-  const tone = $derived(held !== null || !waiting ? 'tone-dim' : 'tone-wait')
+  // Its node's frames reach this one minutes late: it may be decided there.
+  const stale = $derived(held === null ? staleReason(store.nodes, issue.held_by) : null)
+  const tone = $derived(held !== null || !waiting || stale !== null ? 'tone-dim' : 'tone-wait')
   const summary = $derived(draftSummary(issue))
 
   async function publish() {
@@ -45,6 +47,7 @@
           ><span class="i">{ICON.runner}</span>{nodeLabel(store.nodes, issue.held_by)}</span
         >{/if}{#if issue.session_id}<a href="/sessions/{issue.session_id}">session</a>{/if}</span
     >
+    {#if stale}<span class="stale" title={STALE_TITLE}>{stale}</span>{/if}
     {#if issue.publish_error}<span class="err">Last publication failed: {issue.publish_error}</span>{/if}
     {#if error}<span class="err" role="alert">{error}</span>{/if}
   </span>
@@ -76,6 +79,12 @@
   }
   .title:hover {
     text-decoration: underline;
+  }
+  .stale {
+    display: block;
+    color: var(--ink2);
+    font-size: 12.5px;
+    margin-top: 3px;
   }
   .err {
     display: block;

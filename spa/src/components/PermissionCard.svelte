@@ -4,7 +4,7 @@
   import { autogrow } from '../lib/autogrow'
   import { clock } from '../lib/clock.svelte'
   import { formatAge, formatExpiry } from '../lib/format'
-  import { chipLabel, HELD_TITLE, nodeById, nodeLabel, unreachableReason } from '../lib/nodes'
+  import { chipLabel, HELD_TITLE, nodeById, nodeLabel, STALE_TITLE, staleReason, unreachableReason } from '../lib/nodes'
   import { argumentsHash, cardRequest, editableFields, editedArguments, isApproval, isEgress, isWarmUpEgress, peerAdminCard, peerPreviewFirst, policyNote, policyNoteLine, withheldOptions } from '../lib/permission'
   import { permissionOptions, type Permission } from '../lib/types'
   import { store } from '../lib/store.svelte'
@@ -38,6 +38,8 @@
   const warmUp = $derived(isWarmUpEgress(permission))
   const fields = $derived(egress || allowElsewhere ? [] : editableFields(permission, peer))
   const held = $derived(unreachableReason(store.nodes, store.mesh, permission.node_id))
+  // Its node's frames reach this one minutes late: it may be decided there.
+  const stale = $derived(held === null ? staleReason(store.nodes, permission.node_id) : null)
   // What the session was started to do. Answering "may I run this" without it
   // means opening the session to find out, which is most of the interruption.
   const intent = $derived(intentLabel(permission))
@@ -100,7 +102,7 @@
   }
 </script>
 
-<div class="card {inline ? '' : held !== null || lapsed ? 'tone-dim' : 'tone-wait'}" class:inline class:held={held !== null || lapsed}>
+<div class="card {inline ? '' : held !== null || lapsed || stale !== null ? 'tone-dim' : 'tone-wait'}" class:inline class:held={held !== null || lapsed}>
   <span class="bar"></span>
   {#if !inline}
     <span class="mono head">{formatAge(permission.created_ms, clock.now)}</span>
@@ -128,6 +130,7 @@
         ? ` · ${command}`
         : ''}</small
     >
+    {#if stale}<small class="stale" title={STALE_TITLE}>{stale}</small>{/if}
     {#if error}<small class="err" role="alert">{error}</small>{/if}
     {#if note}
       <small class="policy-note"
@@ -398,6 +401,11 @@
   }
   .t small.policy-note a {
     color: var(--acc);
+  }
+  /* Possibly decided on a node whose frames arrive late: a fact, not an ask. */
+  .t small.stale {
+    color: var(--ink2);
+    white-space: normal;
   }
   .t small.err {
     color: var(--crit);

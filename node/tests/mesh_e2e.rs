@@ -1063,6 +1063,97 @@ async fn a_peers_card_decided_unheard_leaves_the_queue_when_refused_or_relisted(
     wait_for("A to close Y from B's listing", || !open_on_a("y")()).await;
 }
 
+/// #1471: a peer whose outbox falls minutes behind while its hellos keep
+/// coming says so in its hello. Its copies here are shown as possibly stale
+/// (`/api/nodes` carries the delay), and once it drains they settle without
+/// another decision there: its delayed listing lands, and the drained hello
+/// reads its listings again.
+#[tokio::test]
+async fn a_peer_behind_on_its_outbox_says_so_and_its_copies_settle_once_it_drains() {
+    state::isolate();
+    let (a, b) = pair().await;
+    let bi = b.id.node_id();
+    b.store
+        .insert_approval(&tracon::store::approvals::ApprovalRow {
+            id: "late".into(),
+            channel: "personal".into(),
+            session_id: None,
+            node_id: bi.clone(),
+            lane: Some("laptop".into()),
+            tool: "issue_create".into(),
+            arguments: r#"{"repo":"o/r","title":"t","body":"b"}"#.into(),
+            request_key: "late".into(),
+            title: "issue_create o/r".into(),
+            state: tracon::store::approvals::PENDING.into(),
+            answer_option_id: None,
+            edited_arguments: None,
+            result: None,
+            reason: None,
+            operator_note: None,
+            claimed_ms: None,
+            created_ms: tracon::store::now_ms(),
+            decided_ms: None,
+            finished_ms: None,
+            expires_ms: tracon::store::now_ms() + 600_000,
+        })
+        .unwrap();
+    b.bus.publish(tracon::stream::Frame::Queue {
+        waiting: b.store.open_permission_views().unwrap(),
+    });
+    let open_on_a = || {
+        a.store
+            .open_permission_views()
+            .is_ok_and(|open| open.iter().any(|p| p.id == "late"))
+    };
+    wait_for("A to show B's card", open_on_a).await;
+
+    // B's posts stall while its presence stays up, and it decides the card:
+    // the listing that would close A's copy waits in B's outbox.
+    b.client.stall_outbox(true);
+    assert!(b.store.expire_approval("late", "decided on beta").unwrap());
+    b.bus.publish(tracon::stream::Frame::Queue {
+        waiting: b.store.open_permission_views().unwrap(),
+    });
+    wait_for("B to queue its listing", || {
+        b.store.outbox_depth().is_ok_and(|(depth, _)| depth > 0)
+    })
+    .await;
+    // Three minutes on, its hello says how far behind it is.
+    assert!(b
+        .client
+        .hello_at(tracon::store::now_ms() + 3 * 60_000)
+        .await
+        .unwrap());
+    let behind = || tracon::mesh::lag::of(&bi).is_some_and(|lag| lag.behind);
+    wait_for("A to hear B is behind", behind).await;
+    let (st, nodes) = call(&a.app, "GET", "/api/nodes", None).await;
+    assert_eq!(st, StatusCode::OK, "{nodes}");
+    let peer = nodes
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["id"] == json!(bi))
+        .unwrap_or_else(|| panic!("{nodes}"));
+    assert_eq!(peer["outbox"]["behind"], true, "{peer}");
+    assert!(peer["outbox"]["depth"].as_u64().unwrap() > 0, "{peer}");
+    assert!(
+        peer["outbox"]["oldest_age_ms"].as_i64().unwrap() >= 3 * 60_000 - 1_000,
+        "{peer}"
+    );
+    // Still open here: nothing has reached A yet.
+    assert!(open_on_a(), "the copy closed before B's frames arrived");
+
+    // B drains: its delayed listing lands, and its drained hello reads its
+    // listings again. Either closes the copy, with no new decision on B.
+    b.client.stall_outbox(false);
+    assert!(b.client.hello().await.unwrap());
+    wait_for("A to close the copy", || !open_on_a()).await;
+    wait_for("A to hear B caught up", || {
+        tracon::mesh::lag::of(&bi).is_some_and(|lag| !lag.behind)
+    })
+    .await;
+}
+
 /// A card A closed because B left its channel is not relayed when answered
 /// late: B would refuse an answer from a node no longer beside it, and the
 /// operator would be told nothing useful (#610).

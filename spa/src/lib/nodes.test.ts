@@ -13,6 +13,8 @@ import {
   servingBanner,
   unreachableReason,
   cannotReach,
+  outboxLine,
+  staleReason,
   upsertNode,
 } from './nodes'
 import type { MeshState, NodeInfo } from './types'
@@ -203,4 +205,22 @@ test('a serving node that cannot run says so, unless a ready peer runs instead',
   const bare = { ...self, models: [] }
   expect(servingBanner([bare])?.href).toBe('/settings#nodes')
   expect(servingBanner([bare, node({ id: 'p', models: [model] })])).toBeNull()
+})
+
+test("a peer behind on its outbox makes what is mirrored from it possibly stale", () => {
+  const self = node({ id: 'me', is_self: true })
+  const keeping = node({ id: 'up', is_self: false, outbox: { depth: 3, oldest_age_ms: 4_000, at_ms: 0, behind: false } })
+  const behind = node({ id: 'mac', is_self: false, outbox: { depth: 41, oldest_age_ms: 881_000, at_ms: 0, behind: true } })
+  const older = node({ id: 'old', is_self: false })
+  const nodes = [self, keeping, behind, older]
+  expect(staleReason(nodes, 'mac')).toBe('may be decided · 14m behind')
+  expect(staleReason(nodes, 'up')).toBeNull()
+  expect(staleReason(nodes, 'old')).toBeNull()
+  expect(staleReason(nodes, 'me')).toBeNull()
+  expect(staleReason(nodes, 'gone')).toBeNull()
+  expect(staleReason(nodes, null)).toBeNull()
+  expect(outboxLine(behind)).toBe('outbox 41 queued · oldest 14m')
+  expect(outboxLine({ is_self: false, outbox: { depth: 0, oldest_age_ms: 0, at_ms: 0, behind: false } })).toBe('outbox empty')
+  expect(outboxLine(older)).toBeNull()
+  expect(outboxLine(self)).toBeNull()
 })

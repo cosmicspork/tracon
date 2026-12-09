@@ -10,6 +10,7 @@ pub mod forward;
 pub mod frames;
 pub mod hub_headers;
 pub mod identity;
+pub mod lag;
 pub mod mirror;
 pub mod move_home;
 pub mod review_events;

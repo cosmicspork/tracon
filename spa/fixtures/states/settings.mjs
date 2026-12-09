@@ -908,6 +908,16 @@ export default [
     }),
   }),
 
+  S('nodes-peer-behind', '/settings#everywhere', 'Nodes: a peer whose outbox is behind', {
+    note: "work-pod's last hello says 41 frames are queued, the oldest 14 minutes old: its row reads \"outbox 41 queued · oldest 14m\", and what is mirrored from it may be stale until they arrive.",
+    since: '#1471',
+    over: { '/api/nodes': [selfNode(), peerNode({ outbox: { depth: 41, oldest_age_ms: 881000, at_ms: -5000, behind: true } }), goneNode()] },
+    act: async (page) => {
+      await scrollTo(page, 'outbox 41 queued')
+    },
+    full: false,
+  }),
+
   // --- Connections -----------------------------------------------------------
   S('connections', '/settings#nodes', 'Connections: providers, credentials, forge tokens', {
     note: 'One provider of each state: subscription connected (declared models open), device-code sign-in pending, API key connected (5 models, collapsed), API key failed. Node selector with an unavailable peer.',

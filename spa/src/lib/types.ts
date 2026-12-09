@@ -46,6 +46,13 @@ export interface NodeInfo {
   /** False once the hub has not heard from a peer within the presence window. */
   reachable: boolean
   last_seen_ms: number | null
+  /**
+   * How far behind a peer's outbox is, as its last hello said (#1471):
+   * frames queued, how long the oldest had waited, the hello's time, and
+   * whether that is past two minutes. Absent for this node and for a peer
+   * on an older build.
+   */
+  outbox?: { depth: number; oldest_age_ms: number; at_ms: number; behind: boolean }
   x25519_pub?: string | null
   /** The node's provider summary, carried in its hello. Absent from older builds. */
   providers?: ProviderInfo[] | null
