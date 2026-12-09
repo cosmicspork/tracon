@@ -319,6 +319,13 @@ function state(id, title, o = {}) {
       [`/api/reviews/${rid}/file`]: file,
       'PUT /api/reviews/*/draft': { version: 2, updated_ms: 0 },
       'POST /api/reviews/*/release': null,
+      // What approval would publish, as the node composes it from what the
+      // screen sends: the edited description, else the title and body.
+      'POST /api/reviews/*/outgoing': (req) => ({
+        description: req.body?.outputs?.description ?? (req.body?.title ? { title: req.body.title, body: req.body.body ?? '' } : null),
+        comment: req.body?.outputs?.comment ?? null,
+        refusal: null,
+      }),
       ...o.api,
     },
   }
@@ -1098,7 +1105,7 @@ export default [
     sizes: ['phone'],
     full: false,
     act: async (page) => {
-      await page.getByText('Title and body').first().evaluate((el) => el.scrollIntoView({ block: 'start' }))
+      await page.getByText('What the pull request gets').first().evaluate((el) => el.scrollIntoView({ block: 'start' }))
     },
   }),
 
@@ -1108,7 +1115,7 @@ export default [
     sizes: ['phone'],
     full: false,
     act: async (page) => {
-      await page.getByText('Title and body').first().evaluate((el) => el.scrollIntoView({ block: 'start' }))
+      await page.getByText('What the pull request gets').first().evaluate((el) => el.scrollIntoView({ block: 'start' }))
       await click(page, /^Request changes…$/)
     },
   }),
@@ -1124,7 +1131,7 @@ export default [
       },
     },
     act: async (page) => {
-      await page.getByText('Title and body').first().evaluate((el) => el.scrollIntoView({ block: 'start' }))
+      await page.getByText('What the pull request gets').first().evaluate((el) => el.scrollIntoView({ block: 'start' }))
       await click(page, 'Approve and publish')
       await settle(page, 800)
     },
@@ -1136,7 +1143,7 @@ export default [
     full: false,
     api: { 'PUT /api/reviews/*/draft': { status: 500, body: { error: { code: 500, message: 'database is locked' } } } },
     act: async (page) => {
-      await page.getByText('Title and body').first().evaluate((el) => el.scrollIntoView({ block: 'start' }))
+      await page.getByText('What the pull request gets').first().evaluate((el) => el.scrollIntoView({ block: 'start' }))
       await click(page, /^Request changes…$/)
       await page.locator('.decide textarea').fill('The refill needs clamping at capacity.')
       await settle(page, 1200)
@@ -1295,18 +1302,23 @@ export default [
       }),
     ),
     act: async (page) => {
+      await page.getByRole('button', { name: /^checks/ }).click()
       await page.locator('.runs .line').nth(1).click()
       await settle(page, 400)
     },
   }),
 
-  state('files-scroll', 'A file in the list, scrolled to in the diff', {
-    note: 'Clicking an entry under Files brings that file to the top of the diff.',
+  state('files-scroll', 'A file of the diff, scrolled to', {
+    note: 'The diff is the file list: the third file, opened, at the top of the view.',
     since: '#671',
     sizes: ['desktop'],
     full: false,
     act: async (page) => {
-      await page.locator('.files button').nth(2).click()
+      const file = page.locator('details.file').nth(2)
+      await file.evaluate((el) => {
+        el.open = true
+        el.scrollIntoView({ block: 'start' })
+      })
       await settle(page, 900)
     },
   }),
@@ -1322,8 +1334,9 @@ export default [
     full: false,
     act: async (page) => {
       await click(page, 'Edit the diff')
+      await click(page, 'Open all')
       await page.locator('.cm-editor').first().waitFor({ timeout: 8000 })
-      await page.locator('.filehead').nth(2).evaluate((el) => el.scrollIntoView({ block: 'start' }))
+      await page.locator('details.file').nth(2).evaluate((el) => el.scrollIntoView({ block: 'start' }))
       await settle(page, 500)
     },
   }),
@@ -1335,8 +1348,9 @@ export default [
     detail: raw(details({ stale: ['tests/rate_limit.rs'] })),
     act: async (page) => {
       await click(page, 'Edit the diff')
+      await click(page, 'Open all')
       await page.locator('.cm-editor').first().waitFor({ timeout: 8000 })
-      await page.locator('.files button', { hasText: 'tests/rate_limit.rs' }).click()
+      await page.locator('details.file', { hasText: 'tests/rate_limit.rs' }).evaluate((el) => el.scrollIntoView({ block: 'start' }))
       await settle(page, 900)
     },
   }),
@@ -1347,6 +1361,7 @@ export default [
     full: false,
     act: async (page) => {
       await click(page, 'Edit the diff')
+      await click(page, 'Open all')
       const line = page.locator('.cm-content').first().locator('.cm-line').first()
       await line.waitFor({ timeout: 8000 })
       await line.click()
@@ -1354,7 +1369,7 @@ export default [
       await page.keyboard.type(' for orbit')
       await click(page, /^Send edits and request changes…$/)
       await settle(page, 900)
-      await page.locator('.filehead').first().evaluate((el) => el.scrollIntoView({ block: 'start' }))
+      await page.locator('details.file').first().evaluate((el) => el.scrollIntoView({ block: 'start' }))
       await settle(page, 200)
     },
   }),

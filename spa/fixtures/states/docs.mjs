@@ -10,6 +10,9 @@ import { readFileSync } from 'node:fs'
 import { flaky, streamEvent } from '../flaky.mjs'
 
 const area = 'docs'
+/** The running session the transfer states open, by id as the node mints one: a
+ *  name in the address would be resolved first. */
+const RUN_ID = '019a3c5e-7f20-7a3b-8c1d-2e3f4a5b6c7d'
 
 // A stable 64-hex stand-in for a content hash: FNV-1a over the whole seed,
 // once per 8-hex chunk.
@@ -27,6 +30,13 @@ const hex = (seed) => {
 // a node whose operator added a runbook kind to them.
 const baseline = JSON.parse(readFileSync(new URL('../api.json', import.meta.url), 'utf8'))
 const defaultKinds = baseline['/api/docs/kinds'].kinds
+// The baseline's running session (`s-run`) under RUN_ID, in the list and on its page.
+const runSession = { ...baseline['/api/sessions'].find((s) => s.id === 's-run'), id: RUN_ID }
+const RUN_API = {
+  'GET /api/sessions': [runSession, ...baseline['/api/sessions'].filter((s) => s.id !== 's-run')],
+  [`GET /api/sessions/${RUN_ID}`]: { ...baseline['/api/sessions/*'], session: { ...baseline['/api/sessions/*'].session, id: RUN_ID } },
+  [`GET /api/sessions/${RUN_ID}/continuation`]: baseline['/api/sessions/s-run/continuation'],
+}
 const runbook = { kind: 'runbook', label: 'Runbook', description: 'how to run something here', working_note: false, reserved: false }
 const runbookKinds = [...defaultKinds.filter((k) => !k.reserved), runbook, ...defaultKinds.filter((k) => k.reserved)]
 
@@ -941,10 +951,10 @@ export default [
   {
     id: 'docs-transfer-export',
     area,
-    route: '/sessions/s-run',
+    route: `/sessions/${RUN_ID}`,
     title: 'Continue on another node, filled in',
     note: 'TransferExport on a session page: destination select, document slugs, handoff note. Inputs keep browser default styling.',
-    api: { '/api/sessions/s-run/draft': noDraft },
+    api: { ...RUN_API, '/api/sessions/*/draft': noDraft },
     full: false,
     act: async (page) => {
       await openTransferExport(page)
@@ -959,11 +969,12 @@ export default [
   {
     id: 'docs-transfer-export-failed',
     area,
-    route: '/sessions/s-run',
+    route: `/sessions/${RUN_ID}`,
     title: 'Continue on another node, refused',
     note: 'The refusal reads as an error, in crit red.',
     api: {
-      '/api/sessions/s-run/draft': noDraft,
+      ...RUN_API,
+      '/api/sessions/*/draft': noDraft,
       'POST /api/transfers': {
         status: 500,
         body: { error: { code: 500, message: 'selected document guide-release-notes is not a live Markdown document on the candidate channel' } },
