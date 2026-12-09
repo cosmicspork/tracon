@@ -45,6 +45,7 @@ pub(crate) const ENTRY_FIELDS: &[&str] = &[
     "prepare",
     "egress",
     "timeout_secs",
+    "memory",
 ];
 
 /// The arguments of `repo_setup_try` and `repo_setup_propose` beside the
@@ -118,6 +119,10 @@ fn entry_properties() -> Value {
             "type": "integer",
             "minimum": 1,
             "description": "How long preparation, and each check, may take.",
+        },
+        "memory": {
+            "type": "string",
+            "description": "The memory one run of the checks needs (`\"2G\"`, `\"512M\"`): checks run in a sandbox this size, and sessions in the harness's memory plus it. A passed repo_setup_try that measured every check gives `suggested_memory`; propose that. Left out, the entry keeps the figure it has, or the runtime's default.",
         },
     })
 }
@@ -353,6 +358,10 @@ pub fn entry_from(args: &Value, repo: &std::path::Path) -> Result<Option<Repo>, 
     entry.path = repo.to_path_buf();
     // A proposal never opens the repository's egress to its sessions.
     entry.session_egress = false;
+    if !entry.memory.trim().is_empty() {
+        crate::config::limits::parse_size(&entry.memory)
+            .map_err(|error| format!("`memory`: {error}"))?;
+    }
     crate::config::validate_repos(std::slice::from_ref(&entry))?;
     Ok(Some(entry))
 }
@@ -368,7 +377,8 @@ pub async fn call(
     match name {
         DRAFT => {
             let approved = approved_hosts(access, &session_id);
-            let draft = repo_setup::draft(cfg, &repo, &approved).await?;
+            let mut draft = repo_setup::draft(cfg, &repo, &approved).await?;
+            repo_setup::suggest_from_trials(&mut draft, &session_id);
             let mut out = serde_json::to_value(&draft).map_err(|e| e.to_string())?;
             out["next"] = json!(format!(
                 "Try it with {TRY} (no arguments tries this draft), fix what fails, then propose \
