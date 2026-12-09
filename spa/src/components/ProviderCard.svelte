@@ -452,12 +452,9 @@
 {/snippet}
 
 <div
-  class="prov"
-  class:pending={shownState === 'pending'}
-  class:bad={p.state === 'failed'}
-  class:off={shownState === 'disconnected'}
+  class="prov on-s2 tone-{p.state === 'failed' ? 'crit' : shownState === 'pending' ? 'wait' : shownState === 'disconnected' ? 'dim' : 'ok'}"
 >
-  <span class="pbar"></span>
+  <span class="pbar" aria-hidden="true"></span>
   <!-- What kind of connection this is; the state is the chip beside it. -->
   <span class="pnm">
     {providerLabel(p.name)}
@@ -589,15 +586,15 @@
               {#each models as m, i (i)}
                 {@const efforts = effortsOf(m.id.trim())}
                 <div class="mrow">
-                  <input bind:value={m.id} placeholder="the provider's model id" aria-label="Model id" disabled={!editable} spellcheck="false" />
-                  <input bind:value={m.name} placeholder="shown in the picker" aria-label="Model name" disabled={!editable} spellcheck="false" />
-                  <input type="number" min="0" bind:value={m.context} placeholder="default" aria-label="Context tokens" disabled={!editable} />
-                  <input type="checkbox" checked={m.parallel_tools !== false} onchange={(e) => (m.parallel_tools = e.currentTarget.checked)} aria-label="Parallel tool calls" disabled={!editable} />
-                  <select bind:value={m.reasoning_effort} aria-label="Reasoning effort" disabled={!editable}>
+                  <input class="input mono" bind:value={m.id} placeholder="the provider's model id" aria-label="Model id" disabled={!editable} spellcheck="false" />
+                  <input class="input" bind:value={m.name} placeholder="shown in the picker" aria-label="Model name" disabled={!editable} spellcheck="false" />
+                  <input class="input mono" type="number" min="0" bind:value={m.context} placeholder="default" aria-label="Context tokens" disabled={!editable} />
+                  <input class="ck" type="checkbox" checked={m.parallel_tools !== false} onchange={(e) => (m.parallel_tools = e.currentTarget.checked)} aria-label="Parallel tool calls" disabled={!editable} />
+                  <select class="select" bind:value={m.reasoning_effort} aria-label="Reasoning effort" disabled={!editable}>
                     <option value="">default</option>
                     {#each efforts.length ? efforts : REASONING_EFFORTS as effort (effort)}<option value={effort}>{effort}</option>{/each}
                   </select>
-                  <input type="checkbox" bind:checked={m.hidden} aria-label="Hide from the picker" disabled={!editable} />
+                  <input class="ck" type="checkbox" bind:checked={m.hidden} aria-label="Hide from the picker" disabled={!editable} />
                   <button class="lnk" type="button" onclick={() => removeModel(i)} disabled={!editable} aria-label={`Remove ${m.id || 'model'}`}>Remove</button>
                 </div>
               {/each}
@@ -676,7 +673,7 @@
           <details class="alternate">
             <summary>Paste the redirect instead</summary>
             <span class="paste">
-              <input
+              <input class="input mono"
                 aria-label="Redirect URL or code"
                 placeholder="redirect URL or code"
                 bind:value={code}
@@ -687,7 +684,7 @@
           </details>
         {:else if completion !== 'device_code'}
           <span class="paste">
-            <input
+            <input class="input mono"
               aria-label="Redirect URL or code"
               placeholder="redirect URL or code"
               bind:value={code}
@@ -718,7 +715,7 @@
           />
         {/if}
         <span class="paste">
-          <input
+          <input class="input mono"
             type="password"
             autocomplete="off"
             aria-label={`API key for ${providerLabel(p.name)}`}
@@ -759,30 +756,13 @@
 
 <style>
   .prov {
+    --tone-ground: var(--s2);
     display: grid;
-    grid-template-columns: 3px 140px minmax(0, 1fr);
+    grid-template-columns: 0 140px minmax(0, 1fr);
     gap: 0 14px;
-    background: var(--s2);
     border-radius: 4px;
     padding: 10px 14px 10px 0;
     overflow: hidden;
-  }
-  .pbar {
-    align-self: stretch;
-    border-radius: 2px 0 0 2px;
-    background: var(--ok);
-  }
-  .prov.pending .pbar {
-    background: var(--wait);
-  }
-  .prov.pending {
-    background: linear-gradient(90deg, var(--wash-wait), var(--s2) 42%);
-  }
-  .prov.bad .pbar {
-    background: var(--crit);
-  }
-  .prov.off .pbar {
-    background: var(--dim);
   }
   .pnm {
     font-weight: 600;
@@ -839,15 +819,9 @@
     align-items: center;
     flex-wrap: wrap;
   }
-  .paste input {
+  .paste .input {
     flex: 1;
     min-width: 12rem;
-    font: 12.5px var(--mono);
-    background: var(--s1);
-    color: var(--ink);
-    border: 0;
-    border-radius: 3px;
-    padding: 6px 8px;
   }
   .alternate {
     color: var(--dim);
@@ -933,7 +907,7 @@
     font-size: 0.8em;
     opacity: 0.7;
   }
-  .mrow input[type='checkbox'] {
+  .mrow .ck {
     justify-self: start;
   }
   .clash {
@@ -942,7 +916,7 @@
     margin-top: 6px;
     padding: 6px 10px;
     background: var(--wash-wait);
-    border-left: 3px solid var(--wait);
+    box-shadow: inset 3px 0 0 var(--wait);
     overflow-wrap: anywhere;
   }
   .endpoint {
@@ -972,7 +946,7 @@
     .pst {
       grid-column: 2;
     }
-    .paste input {
+    .paste .input {
       flex-basis: 100%;
       min-width: 0;
       font-size: 16px;
@@ -980,7 +954,8 @@
     .mrow {
       grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     }
-    .mrow input:not([type='checkbox']) {
+    .mrow .input,
+    .mrow .select {
       min-width: 0;
     }
     .mrow.mhead,

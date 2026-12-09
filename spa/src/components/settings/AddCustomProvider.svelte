@@ -72,18 +72,18 @@
   }
 </script>
 
-<div class="form">
+<div class="form on-s2">
   <p class="note">Sealed on arrival; never shown again or passed to the harness.</p>
-  <div class="form-grid">
-    <label class="entry">
+  <div class="fgrid">
+    <label class="field">
       <span>Name</span>
-      <input bind:value={name} placeholder="openrouter" spellcheck="false" disabled={busy} />
+      <input class="input mono" bind:value={name} placeholder="openrouter" spellcheck="false" disabled={busy} />
       <small>Lowercase · shown as {cleanName || '<name>'}/&lt;model&gt;</small>
       {#each refusedAt('name') as message (message)}<small class="bad" role="alert">{message}</small>{/each}
     </label>
-    <label class="entry">
+    <label class="field">
       <span>Shape</span>
-      <select bind:value={shape} disabled={busy}>
+      <select class="select" bind:value={shape} disabled={busy}>
         {#each PROVIDER_SHAPES as s (s.value)}
           <option value={s.value}>{s.label}</option>
         {/each}
@@ -92,16 +92,16 @@
       {#each refusedAt('shape') as message (message)}<small class="bad" role="alert">{message}</small>{/each}
     </label>
   </div>
-  <label class="entry">
+  <div class="fgrid"><label class="field s2">
     <span>Upstream</span>
-    <input bind:value={upstream} placeholder="https://openrouter.ai/api/v1" spellcheck="false" disabled={busy} />
+    <input class="input mono" bind:value={upstream} placeholder="https://openrouter.ai/api/v1" spellcheck="false" disabled={busy} />
     <small>Added to the egress allowlist.</small>
     {#each refusedAt('upstream') as message (message)}<small class="bad" role="alert">{message}</small>{/each}
   </label>
-  <label class="entry">
+  <label class="field">
     <span>API key</span>
-    <input type="password" bind:value={apiKey} disabled={busy} autocomplete="off" />
-  </label>
+    <input class="input mono" type="password" bind:value={apiKey} disabled={busy} autocomplete="off" />
+  </label></div>
   {#if error}<small class="bad">{error}</small>{/if}
   <div class="custom-acts">
     <button class="lnk" type="button" onclick={onCancel} disabled={busy}>Cancel</button>
@@ -115,7 +115,7 @@
   .form {
     display: grid;
     gap: 12px;
-    background: var(--wash-dim);
+    background: var(--s2);
     border-radius: 4px;
     padding: 16px;
   }
@@ -125,35 +125,6 @@
     color: var(--ink2);
     font-size: 13px;
   }
-  .form-grid {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 12px;
-  }
-  .entry {
-    display: grid;
-    gap: 5px;
-    min-width: 0;
-  }
-  .entry > span {
-    font: 500 12px var(--sans);
-    color: var(--ink2);
-  }
-  .entry input,
-  .entry select {
-    background: var(--s3);
-    border: 1px solid var(--rule);
-    border-radius: 4px;
-    color: var(--ink);
-    padding: 0 10px;
-    font: 400 13px var(--sans);
-    height: 34px;
-    box-sizing: border-box;
-  }
-  .entry small {
-    color: var(--dim);
-    font-size: 11.5px;
-  }
   .bad {
     color: var(--crit);
   }
@@ -162,10 +133,5 @@
     align-items: center;
     gap: 14px;
     justify-content: flex-end;
-  }
-  @media (max-width: 700px) {
-    .form-grid {
-      grid-template-columns: 1fr;
-    }
   }
 </style>

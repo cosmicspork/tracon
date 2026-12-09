@@ -168,15 +168,15 @@
 >
   {#snippet actions()}
     {#if plugins?.length && (nodeDefault || channels.length)}
-      <label class="to">
-        Cards to
-        <select bind:value={channel} aria-label="Channel update cards go to">
+      <label class="pick to">
+        cards to
+        <select class="select" bind:value={channel} aria-label="Channel update cards go to">
           {#if nodeDefault}<option value="">the default channel ({nodeDefault})</option>{/if}
           {#each channels as c (c)}<option value={c}>{c}</option>{/each}
         </select>
       </label>
     {/if}
-    <button class="btn" onclick={() => void load()} disabled={busy}>{busy ? 'Loading…' : 'Refresh'}</button>
+    <button class="lnk" onclick={() => void load()} disabled={busy}>{busy ? 'Loading…' : 'Refresh'}</button>
   {/snippet}
   {#if error}
     <p class="crit">{error}</p>
@@ -196,8 +196,7 @@
         {@const inFlight = acting[plugin.name]}
         <li data-plugin={plugin.name}>
           <div class="line">
-            <span class="name">{plugin.name}</span>
-            <span class="where">{plugin.active ? plugin.active.version : 'not active'} · {plugin.repo}</span>
+            <span class="name">{plugin.name} <span class="where">{plugin.active ? plugin.active.version : 'not active'} · {plugin.repo}</span></span>
           </div>
           <p class="meta">
             {#if plugin.previous}previous {plugin.previous.version}{:else}no previous version{/if}
@@ -282,9 +281,9 @@
           {#if plugin.instances.length === 0}
             <p class="meta">Not running on any channel.</p>
           {:else}
-            <ul class="instances">
+            <ul class="srows instances">
               {#each plugin.instances as instance (key(instance))}
-                <li>
+                <li class="srow tone-{instance.state === 'ready' ? 'ok' : instance.state === 'unhealthy' ? 'crit' : instance.state === 'stopped' ? 'dim' : 'run'}">
                   <div class="line">
                     <span>
                       <span class="chip {instance.state}">{word[instance.state]}</span>
@@ -292,11 +291,11 @@
                     </span>
                     <span class="acts">
                       {#if !node}
-                        <button class="btn small" onclick={() => void toggleLogs(instance)}>
+                        <button class="lnk" onclick={() => void toggleLogs(instance)}>
                           {key(instance) in logs ? 'Hide logs' : 'Logs'}
                         </button>
                       {/if}
-                      <button class="btn small" onclick={() => void restart(instance)} disabled={restarting[key(instance)]}>
+                      <button class="lnk" onclick={() => void restart(instance)} disabled={restarting[key(instance)]}>
                         {restarting[key(instance)] ? 'Restarting…' : 'Restart'}
                       </button>
                     </span>
@@ -337,10 +336,15 @@
     display: grid;
     gap: 14px;
   }
+  .plugins > li + li {
+    border-top: 1px solid var(--rule);
+    padding-top: 14px;
+  }
   .instances {
-    display: grid;
-    gap: 10px;
     margin-top: 6px;
+  }
+  .instances > li {
+    display: block;
   }
   .line {
     display: flex;
@@ -354,7 +358,9 @@
     font-weight: 600;
   }
   .where {
-    color: var(--ink2);
+    font: 400 12px var(--mono);
+    margin-left: 6px;
+    color: var(--dim);
     overflow-wrap: anywhere;
     min-width: 0;
   }
@@ -373,13 +379,6 @@
     padding: 8px;
     border-radius: 4px;
     background: var(--s2);
-  }
-  .to {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    color: var(--ink2);
-    font-size: 0.9em;
   }
   .meta {
     margin: 2px 0 0;

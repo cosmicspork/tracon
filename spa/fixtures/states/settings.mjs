@@ -895,6 +895,9 @@ export default [
   S('general-desktop', '/settings#device', 'General in the desktop app', {
     note: 'Desktop-only cards: app preferences (macOS toggles), version and updates with an update ready and an older CLI to replace.',
     init: tauriStub({ update: { state: 'available', current_version: '0.28.0', available_version: '0.29.0' }, setup: SETUP, prefs: { open_window_at_launch: false, cmd_q_quits: true, hide_dock_when_closed: true } }),
+    act: async (page) => {
+      await scrollTo(page, 'Version & updates')
+    },
   }),
   S('general-desktop-failing', '/settings#device', 'Desktop app: service keeps exiting, update failed', {
     note: 'Linux hides the ⌘Q and dock toggles; the service-failing reason and a long update failure message.',
@@ -904,6 +907,9 @@ export default [
       setup: { ...SETUP, platform: 'linux', owner: 'none', node_version: null, service_running: false, service_failing: true, service_error: 'Error: bind 127.0.0.1:7420: address already in use (os error 98) — another process holds the node port' },
       prefs: { open_window_at_launch: true, cmd_q_quits: false, hide_dock_when_closed: false },
     }),
+    act: async (page) => {
+      await scrollTo(page, 'The node keeps exiting under the service')
+    },
   }),
 
   S('nodes-peer-behind', '/settings#everywhere', 'Nodes: a peer whose outbox is behind', {
@@ -1214,6 +1220,9 @@ export default [
   S('devices', '/settings#device', 'Devices: push off, three registered devices', {
     note: 'One device is this browser, one fails, one has a long user agent.',
     init: pushStub(),
+    act: async (page) => {
+      await scrollTo(page, 'Registered devices')
+    },
   }),
   S('devices-on', '/settings#device', 'Devices: push on, test accepted', {
     init: pushStub({ subscribed: true }),

@@ -30,8 +30,8 @@
   note={`What ${store.node?.name ?? 'the serving node'} holds. Nothing is removed until you delete it.`}
 >
   {#snippet actions()}
-    <a class="btn" href="/api/maintenance/export" download>Export everything</a>
-    <button class="btn" onclick={() => void load()} disabled={busy}>{busy ? 'Counting…' : 'Count again'}</button>
+    <a class="lnk" href="/api/maintenance/export" download>Export everything</a>
+    <button class="lnk" onclick={() => void load()} disabled={busy}>{busy ? 'Counting…' : 'Count again'}</button>
   {/snippet}
   <p class="how">
     Export writes every record kind to one signed JSONL file (data contract v1) that
@@ -46,48 +46,28 @@
     <p class="total">
       <b>{formatBytes(data.total_bytes)}</b> in all · the database is {formatBytes(data.database_bytes)}, free pages included
     </p>
-    <ul>
-      {#each data.holdings as h (h.kind)}
-        <li>
-          <div class="line">
-            <span class="kind">{h.label}</span>
-            <span class="weight">{countLabel(h.count, h.unit)} · {formatBytes(h.bytes)}</span>
-          </div>
-          <p class="how">
-            {#if h.delete}
-              Delete in <a href={h.delete.path}>{h.delete.label}</a>.
-            {:else}
-              No delete.
-            {/if}
-            {h.propagation}
-          </p>
-        </li>
-      {/each}
-    </ul>
+    <div class="tablewrap">
+      <table class="dt">
+        <thead><tr><th>Kind</th><th class="num">Count</th><th class="num">Size</th><th>Delete</th><th>Across the mesh</th></tr></thead>
+        <tbody>
+          {#each data.holdings as h (h.kind)}
+            <tr>
+              <td>{h.label}</td>
+              <td class="num">{countLabel(h.count, h.unit)}</td>
+              <td class="num">{formatBytes(h.bytes)}</td>
+              <td>{#if h.delete}<a class="lnk" href={h.delete.path}>{h.delete.label}</a>{:else}<span class="dim">no delete</span>{/if}</td>
+              <td class="wrap">{h.propagation}</td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    </div>
   {/if}
 </Card>
 
 <style>
-  ul {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: grid;
-    gap: 10px;
-  }
-  .line {
-    display: flex;
-    justify-content: space-between;
-    gap: 12px;
-    flex-wrap: wrap;
-  }
-  .kind {
-    font-weight: 600;
-  }
-  .weight {
-    color: var(--ink2);
-    font-variant-numeric: tabular-nums;
-  }
+  .tablewrap { overflow-x: auto; }
+  .wrap { white-space: normal; min-width: 18ch; }
   .how {
     margin: 2px 0 0;
     color: var(--ink2);

@@ -62,11 +62,11 @@
       />
     </div>
   {/if}
-  <ol class="entries" aria-label="Navigation entries">
+  <ol class="srows entries" aria-label="Navigation entries">
     {#each navigation.list as e, i (entryKey(e))}
       {@const name = label(e)}
       {@const why = missing(e)}
-      <li class:hidden={e.hidden}>
+      <li class="srow" class:hidden={e.hidden}>
         <span class="ic"><NavIcon entry={icon(e)} /></span>
         <span class="name"><b>{name}</b>{#if why}<small class="note">{why}</small>{/if}</span>
         <span class="acts">
@@ -76,7 +76,7 @@
             <span class="fixed">always shown</span>
           {:else}
             <label class="shown">
-              <input type="checkbox" checked={!e.hidden} onchange={(ev) => navigation.hide(i, !ev.currentTarget.checked)} />
+              <input class="ck" type="checkbox" checked={!e.hidden} onchange={(ev) => navigation.hide(i, !ev.currentTarget.checked)} />
               <span>Shown</span>
             </label>
           {/if}
@@ -86,7 +86,7 @@
         </span>
       </li>
     {/each}
-    <li class="settings">
+    <li class="srow settings">
       <span class="ic"><NavIcon entry={{ builtin: 'settings', icon: null }} /></span>
       <span class="name"><b>Settings</b><small class="note">fixed: always last</small></span>
     </li>
@@ -135,17 +135,12 @@
     list-style: none;
     margin: 0;
     padding: 0;
-    display: grid;
-    gap: 2px;
   }
-  li {
+  .entries > li {
     display: grid;
     grid-template-columns: 20px minmax(0, 1fr) auto;
     gap: 12px;
-    align-items: center;
-    padding: 6px 10px;
-    background: var(--s1);
-    border-radius: 4px;
+    padding: 8px 12px;
   }
   li.hidden .name b,
   li.hidden .ic {

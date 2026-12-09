@@ -357,9 +357,9 @@
   {:else if !cfg}
     <div class="empty">Reading node.toml…</div>
   {:else}
-    <label class="find">
+    <label class="field find">
       <span>Find a key</span>
-      <input type="search" bind:value={filter} placeholder="budget, gh, kubernetes…" spellcheck="false" autocomplete="off" />
+      <input class="input mono" type="search" bind:value={filter} placeholder="budget, gh, kubernetes…" spellcheck="false" autocomplete="off" />
     </label>
 
     {#each all as sec (sec.id)}
@@ -424,6 +424,7 @@
               {#each list as row, i (i)}
                 <div class="map-row">
                   <input
+                    class="input mono"
                     aria-label="{map.label}: name"
                     value={row.name}
                     disabled={!map.editable || busy !== ''}
@@ -433,7 +434,7 @@
                   />
                   {#if map.control === 'lines'}
                     <textarea
-                      class="grow"
+                      class="input mono grow"
                       aria-label="{map.label}: {row.name || 'value'}"
                       use:autogrow={row.v}
                       rows="2"
@@ -445,6 +446,7 @@
                     ></textarea>
                   {:else}
                     <input
+                      class="input mono"
                       aria-label="{map.label}: {row.name || 'value'}"
                       value={row.v}
                       disabled={!map.editable || busy !== ''}
@@ -549,30 +551,11 @@
     gap: 5px;
     max-width: 420px;
   }
-  .find > span,
   .facts dt {
     font: 500 11px var(--mono);
     letter-spacing: 0.08em;
     text-transform: uppercase;
     color: var(--ink2);
-  }
-  input,
-  textarea {
-    background: var(--s2);
-    border: 0;
-    border-radius: 4px;
-    color: var(--ink);
-    padding: 8px 10px;
-    font: 13px var(--mono);
-    min-width: 0;
-    box-sizing: border-box;
-  }
-  input {
-    min-height: 36px;
-  }
-  input:disabled,
-  textarea:disabled {
-    opacity: 0.55;
   }
   .section {
     background: var(--s1);
@@ -661,7 +644,7 @@
     margin-bottom: 10px;
     padding: 8px 10px;
     background: var(--wash-wait);
-    border-left: 3px solid var(--wait);
+    box-shadow: inset 3px 0 0 var(--wait);
     font-size: 13px;
   }
   .clash ul {
@@ -708,9 +691,8 @@
     gap: 6px;
     align-items: start;
   }
-  .map-row input,
-  .map-row textarea {
-    background: var(--s1);
+  .map-row .input {
+    background-color: var(--s3);
   }
   .entries {
     background: transparent;
@@ -718,7 +700,8 @@
   }
   .entry {
     margin: 0;
-    border: 1px solid var(--rule);
+    border: 0;
+    background: var(--s2);
     border-radius: 4px;
     padding: 8px 10px 10px;
     display: grid;
@@ -763,7 +746,7 @@
       grid-template-columns: minmax(0, 1fr) auto;
     }
     .map-row textarea,
-    .map-row input:nth-child(2) {
+    .map-row .input:nth-child(2) {
       grid-column: 1 / -1;
       grid-row: 2;
     }
