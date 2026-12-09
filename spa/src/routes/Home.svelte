@@ -10,9 +10,7 @@
   import ExternalAgents from '../components/ExternalAgents.svelte'
   import FirstTaskGuide from '../components/FirstTaskGuide.svelte'
   import { LoadGate } from '@tracon/ui/svelte'
-  import OperatorIssueCard from '../components/OperatorIssueCard.svelte'
-  import OperatorQuestionCard from '../components/OperatorQuestionCard.svelte'
-  import PermissionCard from '../components/PermissionCard.svelte'
+  import DecisionCard from '../components/DecisionCard.svelte'
   import PromotionCard from '../components/PromotionCard.svelte'
   import ScheduleRow from '../components/ScheduleRow.svelte'
   import ReviewCard from '../components/ReviewCard.svelte'
@@ -219,14 +217,10 @@
 {/if}
 
 {#snippet card(thread: Thread)}
-  {#if thread.kind === 'question'}
-    <OperatorQuestionCard question={thread.question} done={refreshInterventions} />
-  {:else if thread.kind === 'permission'}
-    <PermissionCard permission={thread.permission} />
+  {#if thread.kind === 'question' || thread.kind === 'permission' || thread.kind === 'issue'}
+    <DecisionCard {thread} done={refreshInterventions} />
   {:else if thread.kind === 'review'}
     <ReviewCard review={thread.review} />
-  {:else if thread.kind === 'issue'}
-    <OperatorIssueCard issue={thread.issue} done={refreshInterventions} />
   {:else if thread.kind === 'schedule'}
     <ScheduleRow schedule={thread.schedule} runs={false} />
   {:else}

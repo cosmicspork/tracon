@@ -57,47 +57,13 @@ export function isWarmUpEgress(p: Pick<Permission, 'raw_input'>): boolean {
   return rawTool(p) === 'prepare_egress'
 }
 
-export interface EditableField {
-  key: string
-  value: string
-}
-
-function toolArguments(p: Pick<Permission, 'kind' | 'raw_input'>): Record<string, unknown> | null {
-  if (p.kind !== 'tool' || !p.raw_input) return null
-  try {
-    const args = JSON.parse(p.raw_input)?.arguments
-    return args && typeof args === 'object' && !Array.isArray(args) ? args : null
-  } catch {
-    return null
-  }
-}
-
-function isProse(value: unknown): value is string {
-  return typeof value === 'string' && (value.length > 40 || value.includes('\n'))
-}
-
-// Only the prose arguments of a brokered call are offered for editing; keys,
-// slugs and ids stay as the agent sent them and show in the full request.
-// A held call is edited on its own page, against what it would change, so
-// its card offers nothing to edit. A peer's opens that page too, read from its
-// owner; only a card whose owner is not known here has no page to open, so it
-// keeps them.
-export function editableFields(p: Pick<Permission, 'kind' | 'raw_input'>, noPage = false): EditableField[] {
-  if (isApproval(p) && !noPage) return []
-  const args = toolArguments(p)
-  if (!args) return []
-  return Object.entries(args)
-    .filter((e): e is [string, string] => isProse(e[1]))
-    .map(([key, value]) => ({ key, value }))
-}
-
 /**
  * The request a card shows under "Full request", or null for none. A held
- * call's page shows it in full, so its card shows none, a known peer's too
- * (its page is read from the owner). A card whose owner is not known here has
- * no page to open, so it shows the whole request, since nowhere else does.
+ * call (an approval, an egress ask) is read on its own page, from its owner
+ * when that is a peer, so its card shows none; a harness's own permission
+ * has no page, so its card shows the whole request.
  */
-export function cardRequest(p: Pick<Permission, 'kind' | 'raw_input'>, noPage: boolean): string | null {
+export function cardRequest(p: Pick<Permission, 'raw_input'>): string | null {
   if (!p.raw_input) return null
   let input: unknown
   try {
@@ -105,18 +71,8 @@ export function cardRequest(p: Pick<Permission, 'kind' | 'raw_input'>, noPage: b
   } catch {
     return p.raw_input
   }
-  if (isApproval(p) && !noPage) return null
+  if (isApproval(p)) return null
   return JSON.stringify(input, null, 2)
-}
-
-export function editedArguments(
-  p: Pick<Permission, 'kind' | 'raw_input'>,
-  drafts: Record<string, string>,
-): Record<string, unknown> | undefined {
-  const args = toolArguments(p)
-  if (!args) return undefined
-  const changed = Object.entries(drafts).filter(([k, v]) => args[k] !== v)
-  return changed.length ? { ...args, ...Object.fromEntries(changed) } : undefined
 }
 
 /**
