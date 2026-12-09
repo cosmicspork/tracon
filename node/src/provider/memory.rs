@@ -88,7 +88,10 @@ pub fn repo_figure_named(cfg: &Config, name: &str) -> Option<u64> {
 /// `max_memory`); a check gets the figure, a session the figure plus
 /// `[runtime] harness_memory`. A repository with no figure gets the
 /// runtime's `memory` for both, as before. `require.memory` raises either.
-/// Kubernetes and DigitalOcean size as before.
+/// On Kubernetes a check's pod is held to the figure and a session's to the
+/// figure plus the harness's, capped by the session pod's limit; on
+/// DigitalOcean the droplet is at least that big. Without a figure both size
+/// as before.
 pub fn limit(
     cfg: &Config,
     runtime: ProviderKind,
@@ -163,6 +166,39 @@ pub fn limit(
         if !check {
             sized.bytes = sized.bytes.map(|bytes| bytes + harness);
             sized.harness = harness;
+        }
+    }
+    // Kubernetes: a check's pod is held to the repository's figure; a
+    // session's pod gets the figure and the harness's, capped by the session
+    // pod's own limit (`resources.session`), which placement holds a
+    // requirement to as well.
+    if let (ProviderKind::Kubernetes, Some(figure)) = (runtime, figure) {
+        match check {
+            true => {
+                sized.bytes = Some(figure);
+                sized.key = "repo.memory";
+            }
+            false => {
+                let wanted = figure + harness;
+                if sized.bytes.is_none_or(|cap| wanted <= cap) {
+                    sized.bytes = Some(wanted);
+                    sized.key = "repo.memory";
+                    sized.harness = harness;
+                }
+            }
+        }
+    }
+    // DigitalOcean: a droplet at least as big as the figure (a session's
+    // plus the harness's); `[digitalocean] memory` still raises it.
+    if let (ProviderKind::DigitalOcean, Some(figure)) = (runtime, figure) {
+        let wanted = match check {
+            true => figure,
+            false => figure + harness,
+        };
+        if sized.bytes.is_none_or(|own| wanted > own) {
+            sized.bytes = Some(wanted);
+            sized.key = "repo.memory";
+            sized.harness = if check { 0 } else { harness };
         }
     }
     // A pod's limit is the pod spec's; a requirement above it is refused by
@@ -350,8 +386,69 @@ mod tests {
             at(&cfg, Some(16 * GI), None, true),
             (Some(8), "runtime.apple.max_memory", 0)
         );
-        // Kubernetes sizes by its pod spec, whatever the figure.
-        let pod = limit(&cfg, ProviderKind::Kubernetes, Some(2 * GI), None, false);
-        assert_eq!(pod.key, "runtime.kubernetes.memory");
+    }
+
+    #[test]
+    fn on_kubernetes_a_figure_sizes_the_check_pod_and_the_session_pod_within_its_spec() {
+        const GI: u64 = 1 << 30;
+        let cfg = Config::default();
+        let at = |figure: Option<u64>, check: bool| {
+            let l = limit(&cfg, ProviderKind::Kubernetes, figure, None, check);
+            (l.bytes.map(|b| b / GI), l.key, l.harness / GI)
+        };
+        // No figure: the pod spec's, as before (a 4Gi session pod).
+        assert_eq!(at(None, false), (Some(4), "runtime.kubernetes.memory", 0));
+        // A check's pod is held to the figure, whatever the command pod's limit.
+        assert_eq!(at(Some(2 * GI), true), (Some(2), "repo.memory", 0));
+        assert_eq!(at(Some(8 * GI), true), (Some(8), "repo.memory", 0));
+        // A session's pod: the figure and the harness's, within its own limit.
+        assert_eq!(at(Some(2 * GI), false), (Some(3), "repo.memory", 1));
+        assert_eq!(
+            at(Some(8 * GI), false),
+            (Some(4), "runtime.kubernetes.memory", 0)
+        );
+        // A requirement does not raise a pod past its spec.
+        let pod = limit(
+            &cfg,
+            ProviderKind::Kubernetes,
+            Some(2 * GI),
+            Some(64 * GI),
+            false,
+        );
+        assert_eq!((pod.bytes, pod.key), (Some(3 * GI), "repo.memory"));
+    }
+
+    #[test]
+    fn on_digitalocean_the_droplet_is_at_least_the_figure() {
+        const GI: u64 = 1 << 30;
+        let mut cfg = Config::default();
+        let at = |cfg: &Config, figure: Option<u64>, required: Option<u64>, check: bool| {
+            let l = limit(cfg, ProviderKind::DigitalOcean, figure, required, check);
+            (l.bytes.map(|b| b / GI), l.key, l.harness / GI)
+        };
+        assert_eq!(
+            at(&cfg, None, None, false),
+            (None, "digitalocean.memory", 0)
+        );
+        assert_eq!(
+            at(&cfg, Some(2 * GI), None, false),
+            (Some(3), "repo.memory", 1)
+        );
+        assert_eq!(
+            at(&cfg, Some(2 * GI), None, true),
+            (Some(2), "repo.memory", 0)
+        );
+        // `[digitalocean] memory` above it still sizes the droplet.
+        cfg.digitalocean.memory = "8G".into();
+        assert_eq!(
+            at(&cfg, Some(2 * GI), None, false),
+            (Some(8), "digitalocean.memory", 0)
+        );
+        // So does a requirement.
+        cfg.digitalocean.memory = String::new();
+        assert_eq!(
+            at(&cfg, Some(2 * GI), Some(16 * GI), false),
+            (Some(16), "placement.require.memory", 0)
+        );
     }
 }

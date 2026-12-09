@@ -320,7 +320,9 @@ impl KubeBackend {
                 .with_files(self.files_store())
                 .with_tunnels(crate::runner::tunnels::kube_tunnels(&self.cfg))
                 .with_bundled_harness(true)
-                .with_sandbox_services(true),
+                .with_sandbox_services(true)
+                // A repository's own figure sizes its check and session pods.
+                .with_figures(self.cfg.clone(), crate::provider::ProviderKind::Kubernetes),
         )
     }
 
