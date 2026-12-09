@@ -1572,6 +1572,8 @@ export default [
     api: {
       '/api/*': { status: 401, body: { error: { code: 401, message: 'log in' } } },
       '/api/operator/*': { status: 401, body: { error: { code: 401, message: 'log in' } } },
+      // Asked before signing in, as the login form does: answered, not refused.
+      '/api/admin/access': { authenticated: false, token_configured: true, local: false },
     },
   },
   {
@@ -1584,6 +1586,8 @@ export default [
     api: {
       '/api/*': { status: 401, body: { error: { code: 401, message: 'log in' } } },
       '/api/operator/*': { status: 401, body: { error: { code: 401, message: 'log in' } } },
+      // Asked before signing in, as the login form does: answered, not refused.
+      '/api/admin/access': { authenticated: false, token_configured: true, local: false },
       'POST /api/login': { status: 401, body: { error: { code: 401, message: 'token not accepted' } } },
     },
     act: async (page) => {
@@ -1601,12 +1605,35 @@ export default [
     api: {
       '/api/*': { status: 401, body: { error: { code: 401, message: 'log in' } } },
       '/api/operator/*': { status: 401, body: { error: { code: 401, message: 'log in' } } },
+      // Asked before signing in, as the login form does: answered, not refused.
+      '/api/admin/access': { authenticated: false, token_configured: true, local: false },
       'POST /api/login': never,
     },
     act: async (page) => {
       await page.getByPlaceholder('trc1.…').fill('trc1.9f31c6a870d24b5e.0123456789abcdef')
       await page.getByRole('button', { name: 'Log in' }).click()
     },
+  },
+
+  // --- Confirm at home -----------------------------------------------------------
+  // Opened by another node's window (`#home-confirm=1&target&op`): home asks for
+  // a passkey here and hands the proof back to the window that opened it.
+  {
+    id: 'home-confirm',
+    area: 'home',
+    route: `/#home-confirm=1&target=${PEER}&op=${'5e'.repeat(32)}&action=POST+%2Fapi%2Fadmin%2Frestart&summary=Restart+work-pod+now%2C+ending+its+2+running+sessions`,
+    title: 'Confirm at home: an admin action another node asked for',
+    since: '#1298',
+    note: "The sheet replaces the shell: the asking node's name, its account of the action, the route, and Confirm with passkey.",
+    // Opened from that node's window: there is one to hand the proof to.
+    init: () => Object.defineProperty(window, 'opener', { value: { postMessage() {} } }),
+  },
+  {
+    id: 'home-confirm-no-opener',
+    area: 'home',
+    route: `/#home-confirm=1&target=${PEER}&op=${'5e'.repeat(32)}&action=POST+%2Fapi%2Fadmin%2Frestart`,
+    title: 'Confirm at home, opened on its own',
+    note: 'No window opened it: the sheet says so and Confirm is disabled.',
   },
 
   // --- Device approval ---------------------------------------------------------

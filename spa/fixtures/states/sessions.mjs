@@ -661,7 +661,8 @@ export default [
     title: 'Session list failed once, then Retry',
     note: 'The first snapshot fails; Retry refetches and the rows replace the error.',
     api: { 'GET /api/sessions': ROWS.slice(0, 6), 'GET /api/queue': NO_QUEUE },
-    init: flaky('/api/sessions', [1]),
+    // The first load and the stream's opening refetch both fail.
+    init: flaky('/api/sessions', [1, 2]),
     act: async (page) => {
       await page.getByRole('button', { name: 'Retry' }).click()
       await page.locator('.h4', { hasText: 'Ended' }).first().waitFor()
@@ -1435,6 +1436,23 @@ export default [
         ev(S.plan.id, 'plan_artifact', { channel: 'personal', slug: 'plan-repo-entry-from-session' }, -99000000),
       ],
       outcome: outcome(S.plan),
+      api: {
+        'GET /api/docs/personal/plan-repo-entry-from-session': {
+          id: 'doc-plan-repo-entry',
+          channel: 'personal',
+          slug: 'plan-repo-entry-from-session',
+          kind: 'plan',
+          title: 'Plan: draft, try and propose a repository entry from a session',
+          body: '# Plan\n\n1. `repo_setup_draft` reads the checkout.\n2. `repo_setup_try` runs it.\n3. `repo_setup_propose` asks the operator.\n',
+          hash: 'e1'.repeat(32),
+          format: 'markdown',
+          hlc_ms: -99000000,
+          deleted: 0,
+          archived: 0,
+          created_ms: -99000000,
+          updated_ms: -99000000,
+        },
+      },
       continuation: continuation(S.plan, { next: { kind: 'execute', text: 'The plan is written. Start an execute session on it.', session_id: null }, actions: { continue_from: null, abandon: true } }),
     }),
   },
@@ -1522,7 +1540,7 @@ export default [
     act: async (page) => {
       await page.locator('header.sess .kind .chip').focus()
       await page.getByRole('link', { name: 'Grants, policy and limits in full' }).click()
-      await page.getByText('Runs on').waitFor()
+      await page.getByText('Supervised by').waitFor()
     },
   },
   {

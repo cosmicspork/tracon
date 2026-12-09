@@ -520,7 +520,21 @@ export default [
     api: {
       '/api/metrics': (req) =>
         metricsBody(Number(req.query.since_ms) > Date.now() - 8 * 86_400_000 ? [metric('personal', { ...typicalMetrics[0], accepted_changes: 5, sessions: 9, tokens: 6_900_000, cost_usd: 18.02 })] : typicalMetrics),
-      '/api/usage': usageBody(usageByModel),
+      // The breakdown follows the window too: a week is about a quarter of the month.
+      '/api/usage': (req) =>
+        usageBody(
+          Number(req.query.since_ms) > Date.now() - 8 * 86_400_000
+            ? usageByModel.map((t) => ({
+                ...t,
+                requests: Math.round(t.requests / 4),
+                input_tokens: Math.round(t.input_tokens / 4),
+                output_tokens: Math.round(t.output_tokens / 4),
+                cache_read_tokens: Math.round(t.cache_read_tokens / 4),
+                sessions: Math.ceil(t.sessions / 4),
+                cost_usd: t.cost_usd === null ? null : Math.round(t.cost_usd * 25) / 100,
+              }))
+            : usageByModel,
+        )(req),
       '/api/usage/infra': infraBody(spendUnder),
     },
     act: async (page) => {

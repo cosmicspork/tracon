@@ -4,12 +4,29 @@ import { fileURLToPath } from 'node:url'
 
 import { svelte } from '@sveltejs/vite-plugin-svelte'
 import { defineConfig, searchForWorkspaceRoot, type Plugin, type PluginOption } from 'vite'
+import { durations } from './fixtures/durations.mjs'
 
 // `TRACON_FIXTURES=1 bun run dev` serves the interface against canned state
 // instead of a node: fixtures/api.json keyed by path, `*` matching one
 // segment, and every small *_ms value applied as an offset from now. This is
 // how the README's screenshots are taken (scripts/screenshots.mjs) — no
 // boundary, no hub, no credentials.
+/** A request's fixture: `METHOD /path`, or `/path` for any method, exact
+ *  first, then with `*` matching one segment. */
+function lookup(table: Record<string, unknown>, method: string, url: string): unknown {
+  const segs = url.split('/')
+  let wild: unknown
+  for (const [key, body] of Object.entries(table)) {
+    const m = /^([A-Z]+) (.*)$/.exec(key)
+    const [keyMethod, path] = m ? [m[1], m[2]] : [method, key]
+    if (keyMethod !== method) continue
+    if (path === url) return body
+    const ps = path.split('/')
+    if (wild === undefined && ps.length === segs.length && ps.every((p, i) => p === '*' || p === segs[i])) wild = body
+  }
+  return wild
+}
+
 const fixtures = (): Plugin => ({
   name: 'tracon-fixtures',
   apply: 'serve',
@@ -23,7 +40,7 @@ const fixtures = (): Plugin => ({
         return Object.fromEntries(
           Object.entries(v as Record<string, unknown>).map(([k, val]) => [
             k,
-            k.endsWith('_ms') && typeof val === 'number' && Math.abs(val) < 1e12
+            k.endsWith('_ms') && !durations.has(k) && typeof val === 'number' && Math.abs(val) < 1e12
               ? Date.now() + val
               : stamp(val),
           ]),
@@ -39,8 +56,7 @@ const fixtures = (): Plugin => ({
         res.write(':\n\n')
         return // held open; the store needs the connection, not events
       }
-      const wild = url.split('/').map((p, i) => (i === 3 && url.startsWith('/api/sessions/') ? '*' : p)).join('/')
-      const body = table[url] ?? table[wild]
+      const body = lookup(table, req.method ?? 'GET', url)
       if (body === undefined) {
         res.writeHead(404, { 'content-type': 'application/json' })
         res.end(JSON.stringify({ error: { code: 404, message: `no fixture for ${url}` } }))

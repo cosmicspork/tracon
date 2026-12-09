@@ -1149,7 +1149,72 @@
     "closing": [],
     "last_error": null
   },
-  "/api/repos/offers": {
-    "offers": []
+  "/api/names": {
+    "names": []
+  },
+  "/api/nodes/*/admin/operator/issues": {
+    "issues": []
+  },
+  "/api/nodes/*/admin/operator/questions": {
+    "questions": []
+  },
+  "/api/nodes/*/admin/transfers": {
+    "transfers": []
+  },
+  "/api/plugins": {
+    "plugins": []
+  },
+  "/api/repos/branches": {
+    "default": "main",
+    "branches": [
+      "main"
+    ]
+  },
+  "/api/repos/also-read": {
+    "also_read": []
+  },
+  "/api/repos/needs": {
+    "memory_bytes": null,
+    "cpu": null
+  },
+  "/api/maintenance/service-volumes": {
+    "volumes": []
+  },
+  "/api/maintenance/storage": {
+    "scheduled": {
+      "every_secs": 86400,
+      "next_ms": 14400000,
+      "last": null
+    },
+    "scheduled_line": "automatic sweep: none since the node started; next in 4h, every 1d"
+  },
+  "/api/node/catalogue": {
+    "providers": {}
+  },
+  "/api/channels/waiting": {
+    "waiting": []
+  },
+  "/api/sessions/*/ask": {
+    "restorable": true,
+    "reason": null,
+    "compacts": false
+  },
+  "/api/admin/access": {
+    "authenticated": true,
+    "token_configured": true,
+    "local": true
+  },
+  "/api/admin/policy": {
+    "installed": null,
+    "installed_error": null,
+    "running": {
+      "version": 12,
+      "rule_count": 5,
+      "trusted": true
+    },
+    "trust_identity": null,
+    "installation": null,
+    "rollouts": [],
+    "signing_key_present": true
   }
 }
