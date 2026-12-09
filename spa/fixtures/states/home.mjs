@@ -1164,6 +1164,52 @@ export default [
     }),
   },
   {
+    id: 'home-peer-approval',
+    area: 'home',
+    route: '/',
+    title: "A peer's approval: one line and Open, as this node's own",
+    note: "work-pod raised a session-less issue_create with a long body. Its owner is known, so the card is a one-line summary with Open (the page is read from work-pod): no argument fields, no Full request. The second card's node is not known here, so it has no page to open: it waits outside this node and keeps the whole request.",
+    since: '#1470',
+    api: base({
+      '/api/queue': queue({
+        waiting: [
+          approval({
+            id: 'ap-peer-issue',
+            node_id: PEER,
+            session_id: null,
+            title: 'issue_create on op/orbit: Export writes each row twice',
+            raw_input: JSON.stringify({
+              tool: 'issue_create',
+              arguments: {
+                repo: 'op/orbit',
+                title: 'Export writes each row twice',
+                body: '## Expected behavior\n\nA retry that overlaps a running export writes each row once.\n\n## Actual behavior\n\nEach row is written twice.\n\n## Reproduction\n\n1. Start an export.\n2. Retry it while it runs.\n',
+              },
+              approval_id: 'ap-peer-issue',
+              lane: 'laptop',
+            }),
+            intent: { channel: 'work' },
+          }),
+          approval({
+            id: 'ap-gone-issue',
+            node_id: 'e0f1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f',
+            session_id: null,
+            title: 'issue_comment on op/orbit#212',
+            raw_input: JSON.stringify({
+              tool: 'issue_comment',
+              arguments: { repo: 'op/orbit', number: 212, body: 'Confirmed on the nightly run: the retry overlapped the export and every row was written twice.' },
+              approval_id: 'ap-gone-issue',
+              lane: 'laptop',
+            }),
+            intent: { channel: 'work' },
+            created_ms: -120000,
+          }),
+        ],
+        running: [S_RUN],
+      }),
+    }),
+  },
+  {
     id: 'home-issue-long',
     area: 'home',
     route: '/',

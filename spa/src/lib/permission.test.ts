@@ -28,10 +28,13 @@ test('an approval card offers no field to edit: its page edits it, against what 
   expect(editableFields(approvalCard('pr_comment', { repo: 'o/r', number: 1, body: 'x'.repeat(80) }))).toEqual([])
 })
 
-test('an approval card shows no request; a peer’s, which cannot open its page, shows all of it', () => {
+test('an approval card shows no request, a known peer’s too; one whose owner is unknown shows all of it', () => {
   const body = '# Plan: foo\n\nOne line changed.\n'
   const write = approvalCard('doc_write', { slug: 'plan-foo', body, if_hash: 'abc' })
+  // This node's own, and a peer's whose owner is known: both open their page.
   expect(cardRequest(write, false)).toBeNull()
+  expect(editableFields(write, false)).toEqual([])
+  // A peer's whose owner is not known here has no page to open.
   expect(JSON.parse(cardRequest(write, true)!).arguments).toEqual({ slug: 'plan-foo', body, if_hash: 'abc' })
   expect(editableFields(write, true)).toEqual([{ key: 'body', value: body }])
   // A harness's own permission keeps its full request.
