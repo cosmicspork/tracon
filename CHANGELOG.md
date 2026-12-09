@@ -1,5 +1,32 @@
 # Changelog
 
+## [0.72.0](https://github.com/cosmicspork/tracon/compare/v0.71.1...v0.72.0) (2026-12-09)
+
+
+### Features
+
+* **runtime:** size Apple and Podman sandboxes by a repository's own memory figure ([#1479](https://github.com/cosmicspork/tracon/issues/1479)) ([934b4c5](https://github.com/cosmicspork/tracon/commit/934b4c5aaa693a060c434525c71526d4506e50c6))
+* **runtime:** size Kubernetes and DigitalOcean sandboxes by a repository's memory figure ([#1484](https://github.com/cosmicspork/tracon/issues/1484)) ([711c408](https://github.com/cosmicspork/tracon/commit/711c408f1ecb5c042c82887f4eadcc0a8b3f9b14))
+* **spa:** Documents list and page on the shared parts ([#1485](https://github.com/cosmicspork/tracon/issues/1485)) ([b85184a](https://github.com/cosmicspork/tracon/commit/b85184a82072b476fc75e4d10517e909eec90e12))
+* **spa:** Memories and the memory batch on the shared parts ([#1486](https://github.com/cosmicspork/tracon/issues/1486)) ([b047c23](https://github.com/cosmicspork/tracon/commit/b047c237d60dfa5a0720686969817b8245fe6b5b))
+* **spa:** one DecisionCard for questions, permissions and issue drafts ([#1493](https://github.com/cosmicspork/tracon/issues/1493)) ([eac1391](https://github.com/cosmicspork/tracon/commit/eac1391c1edd9cc5937b84598c4c31d54dd2f543))
+* **spa:** Review on the shared parts ([#1489](https://github.com/cosmicspork/tracon/issues/1489)) ([63207ec](https://github.com/cosmicspork/tracon/commit/63207ecc5407fb24f505e7242f3933bca87d401d))
+* **spa:** Sessions list and session page on the shared parts ([#1488](https://github.com/cosmicspork/tracon/issues/1488)) ([19b6a07](https://github.com/cosmicspork/tracon/commit/19b6a077d2aaf18114d1e81c7dbf291a73bfbd4b))
+* **spa:** Settings frame, Channels and Everywhere on the shared parts ([#1490](https://github.com/cosmicspork/tracon/issues/1490)) ([6145de8](https://github.com/cosmicspork/tracon/commit/6145de8c17e6743690e1bd686cb1325bd81830c7))
+* **spa:** sign-in, approval, enrolment and setup gates on the shared parts ([#1492](https://github.com/cosmicspork/tracon/issues/1492)) ([7c2ea6f](https://github.com/cosmicspork/tracon/commit/7c2ea6f8f024acf6dd1a53feb4d1baddb4bb7be6))
+* **spa:** Tasks list and Task page on the shared look ([#1483](https://github.com/cosmicspork/tracon/issues/1483)) ([f8b8c35](https://github.com/cosmicspork/tracon/commit/f8b8c359c6a740286edbafdedbd3b80f3939d9b5))
+* **spa:** Usage on the shared parts ([#1487](https://github.com/cosmicspork/tracon/issues/1487)) ([15c5b7b](https://github.com/cosmicspork/tracon/commit/15c5b7b177b83a4578c7809d79d8f3804b7d19e5))
+* **ui:** share the queue row, decision-page parts, Card and Help; add controls, page parts, a table and section nav ([#1482](https://github.com/cosmicspork/tracon/issues/1482)) ([4ed87f7](https://github.com/cosmicspork/tracon/commit/4ed87f7102b697004dfac6604f5e4fd3eacf81eb))
+
+
+### Bug Fixes
+
+* **mcp:** a wait_secs sent as a float or a string is that many seconds, not the whole cap ([#1474](https://github.com/cosmicspork/tracon/issues/1474)) ([b4e7fbd](https://github.com/cosmicspork/tracon/commit/b4e7fbd4858307080aeddd019da4001e5e84a492))
+* **mesh:** a peer behind on its outbox says so in its hello, and its mirrored cards show they may be decided ([#1476](https://github.com/cosmicspork/tracon/issues/1476)) ([153d8b1](https://github.com/cosmicspork/tracon/commit/153d8b1ab66c5a0ba7b772647ef49e74d5d9c798))
+* **review:** checks this node has no room for wait in line, and each revision's reviewer has its own workspace ([#1475](https://github.com/cosmicspork/tracon/issues/1475)) ([3ed3b4e](https://github.com/cosmicspork/tracon/commit/3ed3b4e20002449f3359f9ff0c8479718f8dfb82))
+* **review:** review_status carries the reviewer's verdict with changes requested ([#1473](https://github.com/cosmicspork/tracon/issues/1473)) ([4c1670e](https://github.com/cosmicspork/tracon/commit/4c1670eb6f41dd74a290c04eaf80aa5fa8b8cc86))
+* **spa:** a known peer's approval on Home is one line with Open, as this node's own ([#1472](https://github.com/cosmicspork/tracon/issues/1472)) ([159831a](https://github.com/cosmicspork/tracon/commit/159831a0b1aec02c2a562447e24327d343cb80db))
+
 ## [0.71.1](https://github.com/cosmicspork/tracon/compare/v0.71.0...v0.71.1) (2026-12-08)
 
 
