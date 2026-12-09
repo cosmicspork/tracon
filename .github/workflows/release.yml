@@ -79,7 +79,8 @@ jobs:
       # the newest main. A merge landing seconds earlier can be in that tree but
       # not in the read, and its edits to the file are silently reverted (#644's
       # zbus dependency vanished from the 0.38.0 PR). Rebuild each file from the
-      # main commit under the release commit, changing only its version line.
+      # main commit under the release commit, changing only its version line and
+      # (in Cargo.toml) the `{ path = ..., version = ... }` pins on workspace crates.
       - name: Rebuild the version-bumped files from main
         if: steps.rp.outputs.prs_created == 'true'
         run: |
@@ -89,7 +90,7 @@ jobs:
           jq -r '.packages."."."extra-files"[] | "\(.type) \(.path)"' release-please-config.json |
             while read -r type path; do
               case "$type" in
-                toml) script="0,/^version = \"$old_re\"\$/s//version = \"$new\"/" ;;
+                toml) script="0,/^version = \"$old_re\"\$/s//version = \"$new\"/; /^[a-z0-9_-]* = { *path = /s/\(, *version = \)\"$old_re\"/\1\"$new\"/" ;;
                 json) script="0,/^\( *\)\"version\": \"$old_re\"/s//\1\"version\": \"$new\"/" ;;
                 *) echo "::error::No rebuild rule for $type file $path"; exit 1 ;;
               esac
