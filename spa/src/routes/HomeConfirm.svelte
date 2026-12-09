@@ -5,7 +5,9 @@
   // that one request on that one node. The proof goes back to the window
   // that opened this one, at the origin of the node that asked (the target,
   // or `via` for an action on a peer), and nowhere else.
+  import { Banner } from '@tracon/ui/svelte'
   import { api, ApiError } from '../lib/api'
+  import { ICON } from '../lib/icons'
   import { HOME_CONFIRM_KIND, type HomeConfirmAsk } from '../lib/homeConfirm'
   import { StepUpCancelled } from '../lib/stepup.svelte'
   import { store } from '../lib/store.svelte'
@@ -48,87 +50,35 @@
   }
 </script>
 
-<main>
-  <section class="sheet" data-testid="home-confirm">
-    <h1>Confirm on {name}</h1>
-    {#if ask.summary}<p class="what" data-testid="home-confirm-summary">{ask.summary}</p>{/if}
-    {#if ask.action}<code class="action">{ask.action}</code>{/if}
-    <p class="dim">
-      This is what {name} says it is asking. Confirm only if you just asked for it there.
-    </p>
-    {#if !opener}
-      <p class="err">Open this from the node's window: there is nothing here to hand the confirmation to.</p>
-    {/if}
+<main class="gate">
+  <div class="col" data-testid="home-confirm">
     {#if done}
-      <p class="done" data-testid="home-confirm-done">Confirmed. {name} carries on; this window closes.</p>
+      <Banner tone="ok" icon={ICON.check_mark} data-testid="home-confirm-done"><strong>Confirmed</strong> {name} carries on; this window closes.</Banner>
     {:else}
-      {#if error}<p class="err" data-testid="home-confirm-problem">{error}</p>{/if}
-      <div class="acts">
-        <button class="btn p" type="button" onclick={() => void confirm()} disabled={busy || !opener} data-testid="home-confirm-go">
-          {busy ? 'Working…' : 'Confirm with passkey'}
-        </button>
-        <button class="lnk" type="button" onclick={close} disabled={busy}>Cancel</button>
+      <div class="qrow gutter tone-wait">
+        <span class="age"></span>
+        <span class="gi" aria-hidden="true">{ICON.ask}</span>
+        <div><div class="ti"><em>Confirm on</em>{' '}{name}</div></div>
       </div>
+      {#if !opener}
+        <Banner tone="crit" icon={ICON.failed}>Open this from the node's window: there is nothing here to hand the confirmation to.</Banner>
+      {/if}
+      <section class="card on-s1">
+        {#if ask.summary || ask.action}
+          <dl class="kv">
+            {#if ask.summary}<dt>Asks</dt><dd data-testid="home-confirm-summary">{ask.summary}</dd>{/if}
+            {#if ask.action}<dt>Action</dt><dd>{ask.action}</dd>{/if}
+          </dl>
+        {/if}
+        <p class="note">This is what {name} says it is asking. Confirm only if you just asked for it there.</p>
+        {#if error}<p class="note crit" data-testid="home-confirm-problem">{error}</p>{/if}
+        <div class="row">
+          <button class="btn p" type="button" onclick={() => void confirm()} disabled={busy || !opener} data-testid="home-confirm-go">
+            {busy ? 'Working…' : 'Confirm with passkey'}
+          </button>
+          <button class="lnk" type="button" onclick={close} disabled={busy}>Cancel</button>
+        </div>
+      </section>
     {/if}
-  </section>
+  </div>
 </main>
-
-<style>
-  main {
-    min-height: 100dvh;
-    display: grid;
-    place-items: center;
-    padding: 24px 16px;
-  }
-  .sheet {
-    display: grid;
-    gap: 12px;
-    width: min(440px, 100%);
-    background: var(--s1);
-    border-radius: 6px;
-    padding: 24px 20px;
-  }
-  h1 {
-    margin: 0;
-    font: 600 17px var(--sans);
-    color: var(--ink);
-    overflow-wrap: anywhere;
-  }
-  p {
-    margin: 0;
-    color: var(--ink2);
-    font-size: 13.5px;
-    line-height: 1.5;
-  }
-  .what {
-    color: var(--ink);
-    font: 500 14px var(--sans);
-    overflow-wrap: anywhere;
-  }
-  .action {
-    font: 12.5px var(--mono);
-    color: var(--ink);
-    background: var(--s2);
-    border-radius: 4px;
-    padding: 6px 8px;
-    overflow-wrap: anywhere;
-  }
-  .dim {
-    color: var(--dim);
-  }
-  .done {
-    color: var(--ink);
-    font-weight: 500;
-  }
-  .err {
-    color: var(--crit);
-    font: 12.5px var(--mono);
-    overflow-wrap: anywhere;
-  }
-  .acts {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px 16px;
-  }
-</style>

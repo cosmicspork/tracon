@@ -1,5 +1,6 @@
 <script lang="ts" module>
   import { Help } from '@tracon/ui/svelte'
+  import { ICON } from '../lib/icons'
   /** One file as its header reads it. */
   export interface DiffFilesItem {
     path: string
@@ -239,28 +240,31 @@
 <svelte:window onkeydown={onkey} />
 
 <div class="diff-files {klass}" bind:this={root} bind:clientWidth={width}>
-  <div class="bar" bind:this={bar}>
-    <div class="find">
-      <input
-        type="search"
-        class="filter"
-        placeholder="Filter files"
-        aria-label="Filter files by path"
-        bind:value={filter}
-      />
-      {#if filter.trim()}<span class="count">{shownCount} of {items.length}</span>{/if}
-      <span class="total" title="Lines added and removed in this diff">{stat(totals.added, totals.removed)}</span>
-    </div>
+  <div class="toolbar files-bar" bind:this={bar}>
+    <input
+      type="search"
+      class="input mono filter"
+      placeholder="Filter files"
+      aria-label="Filter files by path"
+      bind:value={filter}
+    />
+    {#if filter.trim()}<span class="count">{shownCount} of {items.length}</span>{/if}
+    <span class="total" title="Lines added and removed in this diff">{stat(totals.added, totals.removed)}</span>
     {#if viewed}
       {@const p = viewed.progress}
       <span class="progress">
+        <span class="meter-bar" style:--meter-fill={p.of ? `${Math.round((p.viewed / p.of) * 100)}%` : '0%'} style:--meter-width="48px"
+          ><i></i></span
+        >
         {p.viewed}/{p.of} viewed
         <Help label="About viewed">Viewed marks are your own reading progress. They approve nothing.</Help>
       </span>
     {/if}
-    <div class="stepper">
+    <div class="segmented compact btns" role="group" aria-label="Step through changes">
       <button type="button" title="Previous change (p)" aria-label="Previous change" onclick={() => step(-1)}>↑</button>
       <button type="button" title="Next change (n)" aria-label="Next change" onclick={() => step(1)}>↓</button>
+    </div>
+    <div class="segmented compact" role="group" aria-label="Fold files">
       <button type="button" title="Fold every file shown" onclick={() => foldAll(true)}>Fold all</button>
       <button type="button" title="Open every file shown" onclick={() => foldAll(false)}>Open all</button>
     </div>
@@ -283,9 +287,10 @@
       style:contain-intrinsic-block-size={intrinsic ? `auto ${intrinsic(path, open.has(path))}px` : undefined}
     >
       <summary>
+        <span class="chev" aria-hidden="true">{open.has(path) ? ICON.fold_open : ICON.fold_closed}</span>
         <span class="path">{path}</span>
         {@render chips?.(path)}
-        {#if seen === 'changed'}<span class="changed">changed since you viewed it</span>{/if}
+        {#if seen === 'changed'}<span class="chip warn">changed since you viewed it</span>{/if}
         {#if counted}<span class="stat"><span class="add">+{added}</span> <span class="del">−{removed}</span></span>{/if}
         {#if viewed?.tracks(path)}
           <!-- A click on the mark is the mark's, not the fold's. -->
@@ -315,55 +320,31 @@
     min-width: 0;
   }
   /* The controls stay in reach however far into the files the reader is. */
-  .bar {
+  .files-bar {
     position: sticky;
     top: 0;
     z-index: 2;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px 8px;
-    align-items: center;
-    justify-content: flex-end;
     padding: 4px 0;
     background: var(--bg);
   }
-  .find {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex: 1 1 220px;
-    min-width: 0;
-  }
   .filter {
-    flex: 1;
+    flex: 1 1 160px;
     min-width: 0;
-    max-width: 320px;
-    font: 12px var(--mono);
-    padding: 4px 8px;
-    border: 1px solid var(--rule);
-    border-radius: 4px;
-    background: var(--s1);
-    color: var(--ink);
   }
   .count,
   .total,
   .progress {
     font: 12px var(--mono);
-    color: var(--dim);
+    color: var(--ink2);
     white-space: nowrap;
   }
-  .stepper {
+  .progress {
     display: inline-flex;
-    gap: 4px;
+    gap: 6px;
+    align-items: center;
   }
-  .stepper button {
-    font: 12px var(--mono);
-    padding: 4px 8px;
-    border: 1px solid var(--rule);
-    border-radius: 4px;
-    background: var(--s1);
-    color: var(--ink);
-    cursor: pointer;
+  .btns button {
+    min-width: 32px;
   }
   .add {
     color: var(--ok);
@@ -371,8 +352,7 @@
   .del {
     color: var(--crit);
   }
-  .changed {
-    color: var(--wait);
+  .chip.warn {
     white-space: nowrap;
     font-size: 11.5px;
   }
@@ -414,12 +394,9 @@
   summary::-webkit-details-marker {
     display: none;
   }
-  summary::before {
-    content: '▸';
+  .chev {
+    flex: none;
     color: var(--dim);
-  }
-  details[open] summary::before {
-    content: '▾';
   }
   .path {
     flex: 1;

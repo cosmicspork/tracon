@@ -1524,11 +1524,6 @@
   .log li.bad {
     color: var(--crit);
   }
-  /* What the mismatch stops, on its own line under the harness. */
-  .checks small.crit {
-    display: block;
-    color: var(--crit);
-  }
   .issued {
     display: grid;
     gap: 8px;
@@ -1553,9 +1548,6 @@
     padding: 6px 8px;
     border-radius: 4px;
     word-break: break-all;
-  }
-  small.good {
-    color: var(--ok);
   }
   .bad,
   small.bad {

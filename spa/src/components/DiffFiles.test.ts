@@ -119,16 +119,16 @@ test.skipIf(!browser)('each file is a header with its counts and the caller\'s c
   expect(await page.locator('details[data-path="src/a.rs"] summary .chip').count()).toBe(0)
   expect(await page.getByText('body of src/b.rs').isVisible()).toBe(true)
   expect(await page.getByText('body of src/a.rs').count()).toBe(0)
-  expect(await page.locator('.bar .total').textContent()).toBe('+6 −2')
+  expect(await page.locator('.files-bar .total').textContent()).toBe('+6 −2')
   // No viewed marks without a reader's progress to keep.
-  expect(await page.locator('.bar .progress').count()).toBe(0)
+  expect(await page.locator('.files-bar .progress').count()).toBe(0)
   await page.close()
 })
 
 test.skipIf(!browser)('the filter narrows the files, and Fold all / Open all act on those it shows', async () => {
   const page = await open()
   await page.locator('.filter').fill('src/')
-  expect(await page.locator('.bar .count').textContent()).toBe('2 of 4')
+  expect(await page.locator('.files-bar .count').textContent()).toBe('2 of 4')
   await page.getByRole('button', { name: 'Open all' }).click()
   expect(await page.locator('details.file[open]').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.path))).toEqual(['src/a.rs', 'src/b.rs'])
   await page.locator('.filter').fill('nothing')

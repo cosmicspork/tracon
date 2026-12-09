@@ -953,7 +953,7 @@ export default [
     area: 'home',
     route: '/',
     title: 'Waiting on you: every card kind',
-    note: 'Question (choices), question (free text), permission, brokered approval with an editable prose field, egress request, review, narrative report, issue draft, memory batch. Compare the question/issue cards (bordered, unthemed) with the row cards.',
+    note: 'Question (choices), question (free text), permission, brokered approval, egress request, review, narrative report, issue draft, memory batch. Every question, permission and issue card is one DecisionCard row: Open · Reject/Deny/Discard · Allow/Publish in fixed slots, so Allow sits at the same x down the lane, and other answers on a line under them.',
     api: base({
       '/api/queue': queue({
         waiting: [permission(), approval(), egress()],
@@ -1127,7 +1127,7 @@ export default [
     area: 'home',
     route: '/',
     title: "Approvals an external harness raised on a peer",
-    note: "A harness work-pod's operator runs asked with no session. The comment is decided here and the answer goes to work-pod, which runs it; allowing the setup proposal writes work-pod's config, so it can be rejected or sent back with notes here but waits outside this node with \"allow on work-pod\".",
+    note: "A harness work-pod's operator runs asked with no session. Each card matches a local one: Open, Reject, Allow, with no fields and no Request changes form (that is on its page, read from work-pod). The setup proposal is an admin action there (\"admin action on work-pod\"). The plugin call's Allow is shown disabled: work-pod takes it only once its preview has been read on the page, and its title says so.",
     since: '#587',
     api: base({
       '/api/queue': queue({
@@ -1157,6 +1157,20 @@ export default [
             }),
             intent: { channel: 'work' },
             created_ms: -120000,
+          }),
+          approval({
+            id: 'ap-peer-plugin',
+            node_id: PEER,
+            session_id: null,
+            title: 'sql-review__run: SELECT count(*) FROM export_rows GROUP BY export_id',
+            raw_input: JSON.stringify({
+              tool: 'sql-review__run',
+              arguments: { sql: 'SELECT count(*) FROM export_rows GROUP BY export_id' },
+              approval_id: 'ap-peer-plugin',
+              lane: 'laptop',
+            }),
+            intent: { channel: 'work' },
+            created_ms: -180000,
           }),
         ],
         running: [S_RUN],
@@ -1197,7 +1211,7 @@ export default [
     area: 'home',
     route: '/',
     title: "A peer's approval: one line and Open, as this node's own",
-    note: "work-pod raised a session-less issue_create with a long body. Its owner is known, so the card is a one-line summary with Open (the page is read from work-pod): no argument fields, no Full request. The second card's node is not known here, so it has no page to open: it waits outside this node and keeps the whole request.",
+    note: "work-pod raised a session-less issue_create with a long body. Its owner is known, so the card is a one-line summary with Open (the page is read from work-pod): no argument fields, no Full request. The second card's node is not known here: it waits outside this node, dim, with \"node unknown\" and no answers.",
     since: '#1470',
     api: base({
       '/api/queue': queue({
@@ -1620,7 +1634,7 @@ export default [
       'POST /api/login': { status: 401, body: { error: { code: 401, message: 'token not accepted' } } },
     },
     act: async (page) => {
-      await page.getByPlaceholder('trc1.…').fill('trc1.9f31c6a870d24b5e.wrongwrongwrong')
+      await page.getByLabel('Operator token').fill('trc1.9f31c6a870d24b5e.wrongwrongwrong')
       await page.getByRole('button', { name: 'Log in' }).click()
     },
   },
@@ -1639,8 +1653,52 @@ export default [
       'POST /api/login': never,
     },
     act: async (page) => {
-      await page.getByPlaceholder('trc1.…').fill('trc1.9f31c6a870d24b5e.0123456789abcdef')
+      await page.getByLabel('Operator token').fill('trc1.9f31c6a870d24b5e.0123456789abcdef')
       await page.getByRole('button', { name: 'Log in' }).click()
+    },
+  },
+
+  {
+    id: 'home-login-home-unreachable',
+    area: 'home',
+    route: '/',
+    title: 'Login gate, home offered but unreachable',
+    since: '#1463',
+    screen: 'login',
+    note: "Sign in at home is the one primary button and Log in drops to a plain one; the unreachable home is a dim icon banner, not a red line.",
+    api: {
+      '/api/*': { status: 401, body: { error: { code: 401, message: 'log in' } } },
+      '/api/operator/*': { status: 401, body: { error: { code: 401, message: 'log in' } } },
+      '/api/admin/access': { authenticated: false, token_configured: true, local: false, home_sign_in: 'https://home.example/auth/mesh/sign-in?next=x', home_reachable: false },
+    },
+  },
+  {
+    id: 'home-login-device',
+    area: 'home',
+    route: '/',
+    title: 'Login gate, signing in from another browser',
+    since: '#1463',
+    screen: 'login',
+    note: 'After "Sign in from another browser": the code to compare in the shared code box, the link, its QR and the address, waiting with Cancel.',
+    api: {
+      '/api/*': { status: 401, body: { error: { code: 401, message: 'log in' } } },
+      '/api/operator/*': { status: 401, body: { error: { code: 401, message: 'log in' } } },
+      '/api/admin/access': { authenticated: false, token_configured: true, local: false },
+      'POST /api/auth/device': {
+        approval_id: APPROVAL,
+        kind: 'sign-in',
+        device_code: 'dc-0123456789abcdef',
+        user_code: 'BCDF-GHJK',
+        approve_url: `https://laptop.example/#approve=${APPROVAL}`,
+        interval: 5,
+        expires_in: 300,
+        expires_ms: 300000,
+      },
+      'POST /api/auth/device/token': never,
+    },
+    act: async (page) => {
+      await page.getByRole('button', { name: 'Sign in from another browser' }).click()
+      await page.getByTestId('device-code').waitFor()
     },
   },
 
@@ -1692,7 +1750,7 @@ export default [
         code_tries_left: 1,
       }),
     }),
-    act: async (page) => page.getByPlaceholder('BCDF-GHJK').fill('BCDF-GHJK'),
+    act: async (page) => page.getByLabel('Code from that window').fill('BCDF-GHJK'),
   },
   {
     id: 'home-device-approval-no-passkey',

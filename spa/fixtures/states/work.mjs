@@ -317,7 +317,7 @@ const states = [
     title: 'Switched to a channel with no work',
     note: 'channel select on "work", which has nothing',
     api: { '/api/work': (req) => ({ items: req.query.channel === 'work' ? [] : ledger }) },
-    act: async (page) => page.selectOption('.bar select', 'work'),
+    act: async (page) => page.selectOption('.toolbar select[aria-label=Channel]', 'work'),
   },
   {
     id: 'work-many',
@@ -384,7 +384,7 @@ const states = [
     init: flaky('/api/work', [1]),
     act: async (page) => {
       await page.getByRole('button', { name: 'Retry' }).click()
-      await page.locator('.h5', { hasText: 'Ready' }).first().waitFor()
+      await page.locator('.tr-pill', { hasText: 'ready' }).first().waitFor()
     },
   },
   {
@@ -396,7 +396,7 @@ const states = [
     api: { '/api/work': { items: ledger }, '/api/sessions': sessionsWithRun },
     init: flaky('/api/work', [2]),
     act: async (page) => {
-      await page.locator('.h5', { hasText: 'Ready' }).first().waitFor()
+      await page.locator('.tr-pill', { hasText: 'ready' }).first().waitFor()
       await streamEvent(page, 'changes', { type: 'changes', changes: [{ table: 'work_item' }] })
       await page.getByText('Could not refresh work').waitFor()
     },
@@ -411,7 +411,7 @@ const states = [
       await page.getByRole('button', { name: 'New task' }).click()
       await page.fill('.new input', 'Cap the retry queue at the same window')
       await page.fill('.new textarea', 'Same token bucket as the gateway. Done when a stalled peer never holds more than 500 pushes.')
-      await page.selectOption('.new .pri', '3')
+      await page.selectOption('.new select', '3')
     },
   },
   {
@@ -831,14 +831,17 @@ const states = [
     area: 'work',
     route: `/tasks/${'0000deadbeef0000'.repeat(4)}`,
     title: 'No such item',
-    api: { [`/api/work/${'0000deadbeef0000'.repeat(4)}`]: err(404, `no work item ${'0000deadbeef0000'.repeat(4)}`) },
+    api: {
+      [`/api/work/${'0000deadbeef0000'.repeat(4)}`]: err(404, `no work item ${'0000deadbeef0000'.repeat(4)}`),
+      [`/api/work/${'0000deadbeef0000'.repeat(4)}/continuation`]: err(404, `no work item ${'0000deadbeef0000'.repeat(4)}`),
+    },
   },
   {
     id: 'work-item-loading',
     area: 'work',
     route: `/tasks/${ID.limits}`,
     title: 'Item loading',
-    api: { [`/api/work/${ID.limits}`]: never },
+    api: { [`/api/work/${ID.limits}`]: never, [`/api/work/${ID.limits}/continuation`]: never },
   },
   {
     id: 'work-item-close-refused',

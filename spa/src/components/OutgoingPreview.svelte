@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Help } from '@tracon/ui/svelte'
+  import { Help, Segmented } from '@tracon/ui/svelte'
   // What an approval publishes to the forge as text — the change's title
   // and description, and the comment — shown as the forge renders it, or as
   // the exact source it is sent as. The node composes it with the function
@@ -90,30 +90,21 @@
           ? 'composing…'
           : null,
   )
+  const views = $derived([
+    { value: 'preview' as const, label: 'Preview' },
+    { value: 'source' as const, label: 'Source' },
+    ...(changes ? [{ value: 'changes' as const, label: 'Changes' }] : []),
+  ])
 </script>
 
-<div class="out">
-  <div class="head">
-    <span class="h5"
-      >What the {noun} gets{#if how}{' '}<b>{how}</b>{/if}
-      <Help label="About what the {noun} gets">As the node will send it. Edit it in Source.</Help></span
-    >
-    <div class="side">
+<div class="card on-s1 out">
+  <div class="chead">
+    <b>What the {noun} gets</b>{#if how}<span class="scope">{how}</span>{/if}
+    <Help label="About what the {noun} gets">As the node will send it. Edit it in Source.</Help>
+    <span class="acts">
       {@render actions?.()}
-      <div class="tabs" role="tablist" aria-label="Show the outgoing text">
-        <button role="tab" class:on={view === 'preview'} aria-selected={view === 'preview'} onclick={() => (view = 'preview')}
-          >Preview</button
-        >
-        <button role="tab" class:on={view === 'source'} aria-selected={view === 'source'} onclick={() => (view = 'source')}
-          >Source</button
-        >
-        {#if changes}
-          <button role="tab" class:on={view === 'changes'} aria-selected={view === 'changes'} onclick={() => (view = 'changes')}
-            >Changes</button
-          >
-        {/if}
-      </div>
-    </div>
+      <Segmented compact label="Show the outgoing text" options={views} value={view} onchange={(v) => (view = v)} />
+    </span>
   </div>
   {#if view === 'changes' && changes}
     {@render changes()}
@@ -157,51 +148,11 @@
 
 <style>
   .out {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
+    gap: 6px;
     margin: 6px 0;
   }
-  .head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 6px;
-  }
-  .h5 {
-    font-size: 12.5px;
-    color: var(--ink);
-  }
-  .h5 b {
-    font-weight: 400;
-    color: var(--dim);
-  }
-  .side {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
-  }
-  .tabs {
-    display: flex;
-    gap: 6px;
-  }
-  .tabs button {
-    font: 12px var(--mono);
-    padding: 2px 10px;
-    border: 1px solid var(--rule);
-    border-radius: 4px;
-    background: var(--s1);
-    color: var(--dim);
-    cursor: pointer;
-  }
-  .tabs button.on {
-    color: inherit;
-    border-color: currentColor;
-  }
   .ocard {
-    border: 1px solid var(--rule);
+    background: var(--s2);
     border-radius: 4px;
     padding: 9px 11px;
     font-size: 13.5px;

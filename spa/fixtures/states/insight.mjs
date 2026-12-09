@@ -467,7 +467,7 @@ export default [
     area: 'insight',
     route: '/usage',
     title: 'Usage: infrastructure spend at its daily limit',
-    note: 'Infrastructure section per session, the spend line in the limit colour, a check run outside any session.',
+    note: 'Infrastructure section per session, the limit as a crit banner, a check run outside any session.',
     api: { '/api/metrics': metricsBody(typicalMetrics), '/api/usage': usageBody(usageByModel), '/api/usage/infra': infraBody(spendAt) },
     act: async (page) => {
       await page.getByRole('combobox').last().selectOption('session')
@@ -538,7 +538,7 @@ export default [
       '/api/usage/infra': infraBody(spendUnder),
     },
     act: async (page) => {
-      await page.getByRole('button', { name: '7d', exact: true }).click()
+      await page.getByRole('radio', { name: '7d', exact: true }).click()
       await page.getByText('How Usage is calculated').click()
     },
   },
@@ -793,7 +793,7 @@ export default [
     title: 'Memories: switched to another channel',
     api: memoriesApi({ personal: typicalMemories, work: workMemories }),
     act: async (page) => {
-      await page.locator('.bar select').selectOption('work')
+      await page.locator('.phead select[aria-label=Channel]').selectOption('work')
     },
   },
   {
@@ -867,7 +867,7 @@ export default [
     },
     act: async (page) => {
       await page.getByRole('button', { name: 'Delete' }).first().click()
-      await page.locator('.act.confirm .btn').click()
+      await page.locator('.side.confirm .btn').click()
     },
   },
   {
@@ -888,7 +888,7 @@ export default [
         }),
       )
       await page.getByRole('button', { name: 'Delete' }).first().click()
-      await page.locator('.act.confirm .btn').click()
+      await page.locator('.side.confirm .btn').click()
     },
   },
 ]

@@ -424,7 +424,7 @@
   {intrinsic}
 >
   {#snippet tools()}
-    <div class="modes" role="radiogroup" aria-label="Diff layout">
+    <div class="segmented compact" role="radiogroup" aria-label="Diff layout">
       <button
         type="button"
         role="radio"
@@ -440,14 +440,16 @@
         onclick={() => choose('unified')}>Unified</button
       >
     </div>
-    <button type="button" class="wrap" aria-pressed={wrap} class:on={wrap} onclick={toggleWrap}>Wrap lines</button>
+    <div class="segmented compact">
+      <button type="button" aria-pressed={wrap} class:on={wrap} onclick={toggleWrap}>Wrap lines</button>
+    </div>
   {/snippet}
 
   {#snippet chips(path: string)}
     {@const f = byPath.get(path)}
     {#if f}
-      {#each f.sides.notes as n (n)}<span class="note">{n === 'binary' ? 'binary file' : n}</span>{/each}
-      {#if f.heavy}<span class="heavy-note">{f.heavy.kind === 'generated' ? 'generated' : 'large'}</span>{/if}
+      {#each f.sides.notes as n (n)}<span class="tag">{n === 'binary' ? 'binary' : n}</span>{/each}
+      {#if f.heavy}<span class="tag">{f.heavy.kind === 'generated' ? 'generated' : 'large'}</span>{/if}
     {/if}
     {#if stale.includes(path)}
       <span class="chip warn" title="this file changed in the worktree after the review was submitted">changed since submit</span>
@@ -496,49 +498,6 @@
 </DiffFiles>
 
 <style>
-  .wrap {
-    font: 12px var(--mono);
-    padding: 4px 10px;
-    border: 1px solid var(--rule);
-    border-radius: 4px;
-    background: var(--s1);
-    color: var(--dim);
-    cursor: pointer;
-  }
-  .wrap.on {
-    color: var(--ink);
-    background: var(--s3);
-  }
-  .modes {
-    display: inline-flex;
-    border: 1px solid var(--rule);
-    border-radius: 4px;
-    overflow: hidden;
-  }
-  .modes button {
-    font: 12px var(--mono);
-    padding: 4px 10px;
-    border: none;
-    background: var(--s1);
-    color: var(--dim);
-    cursor: pointer;
-  }
-  .modes button + button {
-    border-left: 1px solid var(--rule);
-  }
-  .modes button.on {
-    color: var(--ink);
-    background: var(--s3);
-  }
-  .note {
-    color: var(--dim);
-    white-space: nowrap;
-  }
-  .heavy-note {
-    color: var(--wait);
-    white-space: nowrap;
-    font-size: 11.5px;
-  }
   .held {
     display: flex;
     flex-wrap: wrap;

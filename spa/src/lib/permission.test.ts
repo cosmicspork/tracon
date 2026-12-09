@@ -1,20 +1,9 @@
 import { describe, expect, test } from 'bun:test'
-import { cardRequest, editableFields, editedArguments, isEgress, isWarmUpEgress, peerAdminCard, peerPreviewFirst, policyNote, policyNoteLine, stepUpOptions, withheldOptions } from './permission'
+import { cardRequest, isEgress, isWarmUpEgress, peerAdminCard, peerPreviewFirst, policyNote, policyNoteLine, stepUpOptions, withheldOptions } from './permission'
 
 const card = (args: unknown, kind: string | null = 'tool') => ({
   kind,
   raw_input: JSON.stringify({ tool: 'issue_comment', arguments: args }),
-})
-
-test('the prose arguments of a brokered call are editable, identifiers are not', () => {
-  const body = 'A comment long enough that it is prose, not an identifier.'
-  expect(editableFields(card({ key: 'WRK-1', body }))).toEqual([{ key: 'body', value: body }])
-  expect(editableFields(card({ key: 'WRK-1', body: 'one\ntwo' })).map((f) => f.key)).toEqual(['body'])
-})
-
-test("a harness's own request is never editable", () => {
-  expect(editableFields(card({ body: 'x'.repeat(80) }, 'execute'))).toEqual([])
-  expect(editableFields({ kind: 'tool', raw_input: 'not json' })).toEqual([])
 })
 
 const approvalCard = (tool: string, args: unknown) => ({
@@ -22,31 +11,15 @@ const approvalCard = (tool: string, args: unknown) => ({
   raw_input: JSON.stringify({ tool, arguments: args, approval_id: 'a1' }),
 })
 
-test('an approval card offers no field to edit: its page edits it, against what it changes', () => {
-  const body = '# Plan: foo\n\nA body long enough to be prose on any other card.\n'
-  expect(editableFields(approvalCard('doc_write', { slug: 'plan-foo', body }))).toEqual([])
-  expect(editableFields(approvalCard('pr_comment', { repo: 'o/r', number: 1, body: 'x'.repeat(80) }))).toEqual([])
-})
-
-test('an approval card shows no request, a known peer’s too; one whose owner is unknown shows all of it', () => {
+test('an approval card shows no request, a peer’s too; a harness permission shows all of it', () => {
   const body = '# Plan: foo\n\nOne line changed.\n'
   const write = approvalCard('doc_write', { slug: 'plan-foo', body, if_hash: 'abc' })
-  // This node's own, and a peer's whose owner is known: both open their page.
-  expect(cardRequest(write, false)).toBeNull()
-  expect(editableFields(write, false)).toEqual([])
-  // A peer's whose owner is not known here has no page to open.
-  expect(JSON.parse(cardRequest(write, true)!).arguments).toEqual({ slug: 'plan-foo', body, if_hash: 'abc' })
-  expect(editableFields(write, true)).toEqual([{ key: 'body', value: body }])
-  // A harness's own permission keeps its full request.
-  expect(cardRequest(card({ body }), false)).toContain('One line changed')
-  expect(cardRequest({ kind: 'tool', raw_input: 'not json' }, false)).toBe('not json')
-})
-
-test('only a change is sent, merged over the original arguments', () => {
-  const c = card({ key: 'WRK-1', body: 'x'.repeat(50) })
-  expect(editedArguments(c, {})).toBeUndefined()
-  expect(editedArguments(c, { body: 'x'.repeat(50) })).toBeUndefined()
-  expect(editedArguments(c, { body: 'rewritten' })).toEqual({ key: 'WRK-1', body: 'rewritten' })
+  // A held call is read on its page, a peer's from its owner.
+  expect(cardRequest(write)).toBeNull()
+  // A harness's own permission has no page: its card keeps the full request.
+  expect(cardRequest(card({ body }, 'execute'))).toContain('One line changed')
+  expect(cardRequest({ raw_input: 'not json' })).toBe('not json')
+  expect(cardRequest({ raw_input: null })).toBeNull()
 })
 
 test('an egress ask is told apart from a held call', () => {

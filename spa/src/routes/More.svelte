@@ -1,6 +1,7 @@
 <script lang="ts">
   // The phone's last tab: every visible navigation entry its bottom bar has
   // no room for, in the operator's order (lib/nav.ts), then Settings.
+  import { Row } from '@tracon/ui/svelte'
   import NavIcon from '../components/NavIcon.svelte'
   import { BUILT_IN_INFO, drawNav, phoneNav } from '../lib/nav'
   import { navigation } from '../lib/navigation.svelte'
@@ -13,15 +14,15 @@
 
 <nav class="more" aria-label="More destinations">
   {#each rest as e (e.key)}
-    <a href={e.href}>
+    <Row href={e.href} gap={14} minHeight={56}>
       <NavIcon entry={e} size={20} />
       <span><b>{e.label}</b><small>{e.hint}</small></span>
-    </a>
+    </Row>
   {/each}
-  <a href="/settings">
+  <Row href="/settings" gap={14} minHeight={56}>
     <NavIcon entry={{ builtin: 'settings', icon: null }} size={20} />
     <span><b>Settings</b><small>{BUILT_IN_INFO.settings.hint}</small></span>
-  </a>
+  </Row>
 </nav>
 
 <style>
@@ -29,20 +30,6 @@
     display: flex;
     flex-direction: column;
     gap: 4px;
-  }
-  .more a {
-    display: flex;
-    align-items: center;
-    gap: 14px;
-    min-height: 56px;
-    padding: 10px 14px;
-    background: var(--s1);
-    border-radius: 4px;
-    color: var(--ink);
-    text-decoration: none;
-  }
-  .more a:hover {
-    background: var(--s2);
   }
   .more :global(svg),
   .more :global(img) {

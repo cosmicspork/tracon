@@ -277,8 +277,8 @@ kind = "podman"                     # Linux; or "kubernetes", for a pod-hosted n
                                     # when the registry refuses a delete; left out, the credential's own
 # approved_images = []              # digest-pinned project images preparation may use besides the stock base
 # harness_memory = "1G"            # (under [runtime]) what a session's harness takes beside its
-                                    # repository's figure: on Apple and Podman a session on a
-                                    # repository with [[repo]] memory gets this plus the figure. Empty: 1G
+                                    # repository's figure: a session on a repository with
+                                    # [[repo]] memory gets this plus the figure. Empty: 1G
 
 # [[repo]]                          # one repository's environment (also Settings → Channels → Repositories and
                                     # `tracon repo set`, which apply without a restart); everything but
@@ -351,8 +351,11 @@ kind = "podman"                     # Linux; or "kubernetes", for a pod-hosted n
                                     # (2G here: 3G + 2G + the reserve). Raised to the runtime's
                                     # min_memory, refused above its max_memory, raised again by
                                     # [placement] require.memory. Left out, the runtime's memory sizes
-                                    # both, as before. needs_memory stays a floor a runtime must meet;
-                                    # Kubernetes and DigitalOcean do not read this yet
+                                    # both, as before. needs_memory stays a floor a runtime must meet.
+                                    # On Kubernetes its check pods' memory limit is this, and its
+                                    # session pods' this plus harness_memory, capped by
+                                    # [runtime.kubernetes.resources.session] memory_limit; a
+                                    # DigitalOcean sandbox is at least that big
 
 # [upstreams]                       # credentials the node attaches to requests for one declared host,
                                     # so the client never holds them (see "Attaching a credential

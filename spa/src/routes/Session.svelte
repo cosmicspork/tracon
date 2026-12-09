@@ -1,9 +1,8 @@
 <script lang="ts">
   import { tick } from 'svelte'
   import Log from '../components/Log.svelte'
-  import OperatorQuestionCard from '../components/OperatorQuestionCard.svelte'
   import OutcomePanel from '../components/OutcomePanel.svelte'
-  import PermissionCard from '../components/PermissionCard.svelte'
+  import DecisionCard from '../components/DecisionCard.svelte'
   import SessionAuditPanel from '../components/SessionAuditPanel.svelte'
   import SessionAuthorityPanel from '../components/SessionAuthorityPanel.svelte'
   import KindChip from '../components/KindChip.svelte'
@@ -914,11 +913,11 @@
   <TransferExport channel={session.channel} {session} />
 
   {#each questions as question (question.id)}
-    <OperatorQuestionCard {question} done={refreshQuestions} />
+    <DecisionCard thread={{ kind: 'question', question }} inline done={refreshQuestions} />
   {/each}
 
   {#each waiting as p (p.id)}
-    <PermissionCard permission={p} inline />
+    <DecisionCard thread={{ kind: 'permission', permission: p }} inline />
   {/each}
 
   <!-- Not part of the page until asked for: the kind chip's popover or

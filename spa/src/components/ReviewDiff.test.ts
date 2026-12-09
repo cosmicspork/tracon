@@ -462,11 +462,11 @@ test.skipIf(!browser)('context that cannot be read, or does not match the diff, 
 test.skipIf(!browser)('a binary file and a pure rename say what they are instead of showing nothing', async () => {
   const page = await open({ diff: GAPS, contexts: CONTEXTS })
   await page.waitForSelector('details[data-path="logo.png"] .empty')
-  expect(await page.locator('details[data-path="logo.png"] summary .note').textContent()).toBe('binary file')
+  expect(await page.locator('details[data-path="logo.png"] summary .tag').textContent()).toBe('binary')
   expect(await page.locator('details[data-path="logo.png"] .empty').textContent()).toBe(
     'Binary file: its contents are not shown as text.',
   )
-  expect(await page.locator('details[data-path="renamed.rs"] summary .note').textContent()).toBe('renamed from old.rs')
+  expect(await page.locator('details[data-path="renamed.rs"] summary .tag').textContent()).toBe('renamed from old.rs')
   expect(await page.locator('details[data-path="renamed.rs"] .empty').textContent()).toBe(
     'Renamed from old.rs; the contents did not change.',
   )
@@ -479,7 +479,7 @@ test.skipIf(!browser)('a filter narrows the files to the paths that contain it',
   expect((await shown()).length).toBe(8)
   await page.getByLabel('Filter files by path').fill('SRC/G')
   expect(await shown()).toEqual(['src/gaps.rs', 'src/gone.rs'])
-  expect(await page.locator('.bar .count').textContent()).toBe('2 of 8')
+  expect(await page.locator('.files-bar .count').textContent()).toBe('2 of 8')
   await page.getByLabel('Filter files by path').fill('nowhere')
   expect(await shown()).toEqual([])
   expect(await page.locator('.review-diff > .empty').textContent()).toContain('No file path contains')
@@ -487,7 +487,7 @@ test.skipIf(!browser)('a filter narrows the files to the paths that contain it',
   expect((await shown()).length).toBe(8)
   // Each file has its own counts, and the bar the whole diff's.
   expect(await page.locator('details[data-path="README.md"] summary .stat').textContent()).toBe('+1 −1')
-  expect(await page.locator('.bar .total').textContent()).toBe('+54 −37')
+  expect(await page.locator('.files-bar .total').textContent()).toBe('+54 −37')
   await page.close()
 })
 
@@ -534,7 +534,7 @@ test.skipIf(!browser)('n and p step from change to change, and leave typing alon
   // Where the first row of the change nearest below the bar is.
   const atTop = () =>
     page.evaluate(() => {
-      const bar = document.querySelector('.bar')!.getBoundingClientRect().bottom
+      const bar = document.querySelector('.files-bar')!.getBoundingClientRect().bottom
       const rows = [...document.querySelectorAll('.cm-merge-b .cm-changedLine, .cm-merge-b .cm-changedLine ~ *')]
       const r = rows.map((e) => e.getBoundingClientRect().top - bar).filter((t) => t >= 0)
       return { scroll: Math.round(window.scrollY), first: Math.round(Math.min(...r)) }
@@ -577,15 +577,15 @@ test.skipIf(!browser)('past the last open change, n opens the next unviewed file
 test.skipIf(!browser)('a viewed file folds, counts toward progress whose help says it is not approval, and survives a reload', async () => {
   const page = await open({ revision: 'r1' })
   await ready(page, 'README.md')
-  expect((await page.locator('.bar .progress').textContent())?.trim()).toBe('0/3 viewed')
+  expect((await page.locator('.files-bar .progress').textContent())?.trim()).toBe('0/3 viewed')
   // What viewed means sits behind its help (#1198).
-  await page.locator('.bar .progress').getByRole('button', { name: 'About viewed' }).click()
-  expect(await page.locator('.bar .progress').innerText()).toContain('They approve nothing.')
+  await page.locator('.files-bar .progress').getByRole('button', { name: 'About viewed' }).click()
+  expect(await page.locator('.files-bar .progress').innerText()).toContain('They approve nothing.')
   await page.keyboard.press('Escape')
   expect(await page.locator('details[data-path="README.md"] .seen').getAttribute('title')).toContain('does not approve')
   await page.locator('details[data-path="README.md"] .seen input').check()
   expect(await page.locator('details[data-path="README.md"]').getAttribute('open')).toBeNull()
-  expect((await page.locator('.bar .progress').textContent())?.trim()).toBe('1/3 viewed')
+  expect((await page.locator('.files-bar .progress').textContent())?.trim()).toBe('1/3 viewed')
 
   // Reloaded on the same revision, it is still viewed, and starts folded.
   await open({ revision: 'r1' }, page)
@@ -600,9 +600,9 @@ test.skipIf(!browser)('a viewed file folds, counts toward progress whose help sa
   await open({ revision: 'r2', diff: changed }, page)
   await page.waitForSelector('details[data-path="README.md"][open]')
   expect(await page.locator('details[data-path="README.md"] .seen input').isChecked()).toBe(false)
-  expect(await page.locator('details[data-path="README.md"] .changed').textContent()).toBe('changed since you viewed it')
+  expect(await page.locator('details[data-path="README.md"] .chip.warn').textContent()).toBe('changed since you viewed it')
   expect(await page.locator('details[data-path="src/new.rs"] .seen input').isChecked()).toBe(true)
-  expect((await page.locator('.bar .progress').textContent())?.trim()).toBe('1/3 viewed')
+  expect((await page.locator('.files-bar .progress').textContent())?.trim()).toBe('1/3 viewed')
   await page.close()
 })
 
@@ -685,7 +685,7 @@ test.skipIf(!browser)('generated and oversized files start folded with the reaso
   ]) {
     const file = page.locator(`details[data-path="${path}"]`)
     expect(await file.getAttribute('open')).toBeNull()
-    expect(await file.locator('summary .heavy-note').textContent()).toBe(chip)
+    expect(await file.locator('summary .tag').textContent()).toBe(chip)
     await file.locator('summary').click()
     expect(await file.locator('.held span').textContent()).toBe(`${why}: folded so the rest of the review stays quick.`)
     expect(await file.locator('.cm-editor').count()).toBe(0)
@@ -705,7 +705,7 @@ test.skipIf(!browser)('stepping reaches changes in files not drawn yet', async (
     await page.waitForTimeout(60)
   }
   const at = await page.evaluate(() => {
-    const bar = document.querySelector('.bar')!.getBoundingClientRect().bottom
+    const bar = document.querySelector('.files-bar')!.getBoundingClientRect().bottom
     return [...document.querySelectorAll('details.file')].find((d) => d.getBoundingClientRect().bottom > bar + 60)!.getAttribute('data-path')
   })
   expect(Number(at!.slice(5, 7))).toBeGreaterThanOrEqual(8)

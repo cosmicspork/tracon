@@ -1,10 +1,13 @@
 <script lang="ts">
+  import { Banner, SectionHeader, Segmented } from '@tracon/ui/svelte'
   import { api } from '../lib/api'
   import Name from '../components/Name.svelte'
   import ScopeRef from '../components/ScopeRef.svelte'
   import { autogrow } from '../lib/autogrow'
   import { clock } from '../lib/clock.svelte'
   import { formatAge } from '../lib/format'
+  import { ICON } from '../lib/icons'
+  import { memoryIcon } from '../lib/memories'
   import { router } from '../lib/router.svelte'
   import { store } from '../lib/store.svelte'
   import type { Promotion, PromotionItem, PromotionVerdict } from '../lib/types'
@@ -45,6 +48,21 @@
 
   const pending = $derived(items.filter((i) => !saved[i.memory_id]))
   const chosen = $derived(Object.keys(verdicts).length)
+  const open = $derived(promotion?.state === 'open')
+  const promotedN = $derived(Object.values(saved).filter((v) => verdictOf(v) === 'promote').length)
+  const rejectedN = $derived(Object.values(saved).filter((v) => verdictOf(v) === 'reject').length)
+  /** A row's tone: what has been picked or decided for it; amber while it
+   *  still waits on a verdict. */
+  function toneOf(memoryId: string): 'ok' | 'dim' | 'wait' | 'none' {
+    const v = verdictOf(saved[memoryId]) ?? verdicts[memoryId]?.verdict
+    if (v === 'reject') return 'dim'
+    if (v === 'promote') return saved[memoryId] ? 'ok' : 'none'
+    return 'wait'
+  }
+  const VERDICTS = [
+    { value: 'reject' as const, label: 'Reject' },
+    { value: 'promote' as const, label: 'Promote' },
+  ]
 
   function pick(memoryId: string, v: 'promote' | 'reject', defaultBody: string) {
     const current = verdicts[memoryId]
@@ -86,181 +104,173 @@
 {#if !loaded}
   <div class="empty">Loading…</div>
 {:else if !promotion}
-  <div class="empty">{error ?? 'No such batch.'}</div>
+  <Banner tone="crit" icon={ICON.failed} role="alert">
+    <strong>not found</strong> · {error ?? 'no such batch'}
+    {#snippet action()}<a class="lnk" href="/">Home</a>{/snippet}
+  </Banner>
 {:else}
-  <div class="h4">
-    Memory batch
-    <b>{promotion.channel} · {formatAge(promotion.created_ms, clock.now)} · {items.length} proposed{promotion.state === 'decided' ? ' · decided' : ''}</b>
-  </div>
-  <p class="lede">
-    Lessons agents proposed. Promoted ones reach later sessions.
-  </p>
-  {#if promotion.state === 'open' && pending.length > 1}
-    <div class="bulk">
-      <button class="lnk" onclick={() => all('promote')}>Promote all</button>
-      <button class="lnk d" onclick={() => all('reject')}>Reject all</button>
+  <div class="page decision-page">
+    <div class="head" class:done={!open}>
+      <span class="bar"></span>
+      <span class="mono">{formatAge(promotion.created_ms, clock.now)}</span>
+      <span class="t">
+        <em>Memory batch</em>
+        {items.length} {items.length === 1 ? 'memory' : 'memories'} proposed on {promotion.channel}
+        <small
+          >{open ? `open · ${chosen} of ${pending.length} picked` : `decided · ${promotedN} promoted · ${rejectedN} rejected`} · <Name id={promotion.id} /> · proposed {formatAge(promotion.created_ms, clock.now)} ago</small
+        >
+      </span>
     </div>
-  {/if}
-  <div class="rows">
-    {#each items as it (it.memory_id)}
-      {@const done = saved[it.memory_id]}
-      {@const doneVerdict = verdictOf(done)}
-      {@const entry = verdicts[it.memory_id]}
-      {@const v = entry?.verdict}
-      <div class="item" class:promote={v === 'promote' || doneVerdict === 'promote'} class:reject={v === 'reject' || doneVerdict === 'reject'}>
-        <span class="bar"></span>
-        <span class="body">
-          {#if it.supersedes}
-            <span class="replaces">
-              replaces: <em>{it.replaces ? `${it.replaces.kind} · ${it.replaces.scope}` : 'memory'}</em>{#if it.replaces}{it.replaces.body}{:else}<Name id={it.supersedes} label="a memory" /> no longer held{/if}
-              {#if !done && it.replaces && ['active', 'promoted'].includes(it.replaces.state)}<small>Promoting this retires it; rejecting leaves it as it is.</small>{:else if !done}<small>Already {it.replaces?.state ?? 'gone'}.</small>{/if}
-            </span>
+    {#if open}
+      <p class="lede">Lessons agents proposed. <b>Promoted ones reach later sessions</b>; rejected ones are dropped.</p>
+    {/if}
+
+    <section class="lane">
+      <SectionHeader variant="pill" detail={items.length} hint={open ? 'pick each, edit a promoted body if you like, then send' : ''}>
+        proposed
+        {#snippet aside()}
+          {#if open && pending.length > 1}
+            <button class="lnk" type="button" onclick={() => all('promote')}>Promote all</button>
+            <button class="lnk d" type="button" onclick={() => all('reject')}>Reject all</button>
           {/if}
-          <em>{it.kind}</em>
-          {#if !done && v === 'promote'}
-            <textarea
-              class="grow"
-              value={entry?.body ?? it.body}
-              use:autogrow={entry?.body ?? it.body}
-              oninput={(e) => editBody(it.memory_id, (e.currentTarget as HTMLTextAreaElement).value)}
-              spellcheck="false"
-            ></textarea>
-          {:else}
-            {bodyOf(done) ?? it.body}
-          {/if}
-          <small
-            >{it.scope}{#if it.scope_ref}{' · '}<ScopeRef channel={promotion.channel} scope={it.scope} ref={it.scope_ref} />{/if} · {Math.round(it.confidence * 100)}% ·
-            {formatAge(it.created_ms, clock.now)}{#if it.source_session}{' · '}<Name kind="session" id={it.source_session} href="/sessions/{it.source_session}" />{/if}</small
-          >
-        </span>
-        <span class="act">
-          {#if done}
-            <span class="chip" class:bad={doneVerdict === 'reject'}>{doneVerdict === 'promote' ? 'promoted' : 'rejected'}</span>
-          {:else}
-            <button class="lnk d" class:on={v === 'reject'} onclick={() => pick(it.memory_id, 'reject', it.body)}>Reject</button>
-            <button class="btn" class:p={v === 'promote'} onclick={() => pick(it.memory_id, 'promote', it.body)}>Promote</button>
-          {/if}
-        </span>
+        {/snippet}
+      </SectionHeader>
+      {#each items as it (it.memory_id)}
+        {@const done = saved[it.memory_id]}
+        {@const doneVerdict = verdictOf(done)}
+        {@const entry = verdicts[it.memory_id]}
+        {@const v = entry?.verdict}
+        <div class="qrow gutter tone-{toneOf(it.memory_id)} mem">
+          <span class="age">{formatAge(it.created_ms, clock.now)}</span>
+          <span class="gi" aria-hidden="true" title={it.kind}>{it.supersedes ? ICON.edit : memoryIcon(it.kind)}</span>
+          <div>
+            {#if it.supersedes}
+              <div class="replaces">
+                <span class="tag">replaces</span>{#if it.replaces}<span class="tag">{it.replaces.kind} · {it.replaces.scope}</span>{it.replaces.body}{:else}<Name id={it.supersedes} label="a memory" /> no longer held{/if}
+                {#if !done && it.replaces && ['active', 'promoted'].includes(it.replaces.state)}<small>Promoting this retires it; rejecting leaves it as it is.</small>{:else if !done}<small>Already {it.replaces?.state ?? 'gone'}.</small>{/if}
+              </div>
+            {/if}
+            <div class="ti"><span class="tag">{it.kind}</span>{bodyOf(done) ?? it.body}</div>
+            {#if !done && v === 'promote'}
+              <textarea
+                class="input on-s1"
+                aria-label="Body to promote"
+                value={entry?.body ?? it.body}
+                use:autogrow={entry?.body ?? it.body}
+                oninput={(e) => editBody(it.memory_id, (e.currentTarget as HTMLTextAreaElement).value)}
+                spellcheck="false"
+              ></textarea>
+            {/if}
+            <div class="qrow-meta">
+              <span>{it.scope}</span>
+              {#if it.scope_ref}<span>{#if it.scope === 'project'}<span class="i" aria-hidden="true">{ICON.repo}</span>{/if}<ScopeRef channel={promotion.channel} scope={it.scope} ref={it.scope_ref} /></span>{/if}
+              <span>confidence {Math.round(it.confidence * 100)}%</span>
+              {#if it.source_session}<span><Name kind="session" id={it.source_session} href="/sessions/{it.source_session}" /></span>{/if}
+            </div>
+          </div>
+          <span class="side">
+            {#if done}
+              <span class="chip" class:off={doneVerdict === 'reject'}>{doneVerdict === 'promote' ? 'promoted' : 'rejected'}</span>
+            {:else}
+              <Segmented compact label="Verdict" options={VERDICTS} value={v ?? ('' as 'promote')} onchange={(next) => pick(it.memory_id, next, it.body)} />
+            {/if}
+          </span>
+        </div>
+      {/each}
+    </section>
+
+    {#if open}
+      <div class="decide">
+        <button class="btn p" type="button" disabled={busy || !chosen} onclick={send}
+          >Send {chosen ? `${chosen} verdict${chosen === 1 ? '' : 's'}` : 'verdicts'}</button
+        >
+        <span class="count">{chosen} of {pending.length} picked{chosen && chosen < pending.length ? ' · the rest stay open' : ''}</span>
+        <span class="spacer"></span>
+        <a class="lnk" href="/">Back</a>
+        {#if error}<small class="note crit">{error}</small>{/if}
       </div>
-    {/each}
+    {/if}
   </div>
-  {#if promotion.state === 'open'}
-    <div class="send">
-      <button class="btn p" disabled={busy || !chosen} onclick={send}
-        >Send {chosen ? `${chosen} verdict${chosen === 1 ? '' : 's'}` : 'verdicts'}</button
-      >
-      <a class="lnk" href="/">Back</a>
-      {#if error}<span class="err">{error}</span>{/if}
-    </div>
-  {/if}
 {/if}
 
 <style>
+  .page {
+    display: grid;
+    gap: 14px;
+    min-width: 0;
+  }
   .lede {
     color: var(--ink2);
     max-width: 62ch;
-    margin: 0 0 12px;
+    margin: 0;
+    font-size: 13.5px;
   }
-  .bulk {
-    display: flex;
-    gap: 14px;
-    margin-bottom: 8px;
+  .lede b {
+    color: var(--ink);
+    font-weight: 600;
   }
-  .rows {
-    display: flex;
-    flex-direction: column;
+  .lane {
+    display: grid;
     gap: 4px;
   }
-  .item {
-    display: grid;
-    grid-template-columns: 3px minmax(0, 1fr) auto;
-    gap: 0 14px;
-    align-items: center;
-    background: var(--s1);
-    border-radius: 4px;
-    padding: 11px 14px 11px 0;
+  /* A proposed memory's body is prose: it wraps. */
+  .mem .ti {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    overflow: visible;
   }
-  .bar {
-    align-self: stretch;
-    border-radius: 2px 0 0 2px;
-    background: var(--wait);
+  .mem .ti > .tag {
+    margin-right: 8px;
+    vertical-align: 1px;
   }
-  .item.promote .bar {
-    background: var(--ok);
-  }
-  .item.reject .bar {
-    background: var(--dim);
-  }
-  .item.reject .body {
+  .mem.tone-dim .ti {
     color: var(--dim);
   }
-  .body {
-    min-width: 0;
+  .mem textarea {
+    display: block;
+    width: 100%;
+    min-height: 56px;
+    margin-top: 6px;
+  }
+  /* On a row (already --s1) the compact track steps up one surface. */
+  .mem :global(.segmented.compact) {
+    background: var(--s2);
+  }
+  .replaces {
+    margin: 0 0 8px;
+    padding-left: 10px;
+    border-left: 2px solid var(--s3);
+    color: var(--ink2);
+    font-size: 13.5px;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
-  .body em {
-    font: 11.5px var(--mono);
-    font-style: normal;
-    color: var(--wait);
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-    margin-right: 8px;
+  .replaces .tag {
+    margin-right: 6px;
   }
-  .body small {
+  .replaces small {
     display: block;
     font: 11.5px var(--mono);
     color: var(--dim);
     margin-top: 3px;
-    white-space: normal;
   }
-  .replaces {
-    display: block;
-    color: var(--ink2);
-    border-left: 2px solid var(--dim);
-    padding-left: 8px;
-    margin-bottom: 8px;
-  }
-  .replaces em {
+  .count {
+    font: 12px var(--mono);
     color: var(--dim);
   }
-  .body textarea {
-    display: block;
-    width: 100%;
-    font: inherit;
-    color: inherit;
-    background: var(--s2);
-    border: 0;
-    border-radius: 3px;
-    padding: 6px 8px;
-    box-sizing: border-box;
+  .spacer {
+    flex: 1;
   }
-  .act {
-    display: flex;
-    gap: 10px;
-    align-items: center;
-    white-space: nowrap;
-  }
-  .lnk.on {
-    text-decoration: underline;
-  }
-  .send {
-    display: flex;
-    gap: 14px;
-    align-items: center;
-    margin-top: 14px;
-  }
-  .err {
-    color: var(--crit);
+  .note {
+    flex-basis: 100%;
     font: 12.5px var(--mono);
   }
   @media (max-width: 700px) {
-    .item {
-      grid-template-columns: 3px minmax(0, 1fr);
-      gap: 6px 12px;
+    .decide .btn.p {
+      flex: 1 1 100%;
     }
-    .act {
-      grid-column: 2;
+    .spacer {
+      display: none;
     }
   }
 </style>

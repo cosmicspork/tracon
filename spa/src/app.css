@@ -59,3 +59,17 @@ textarea.grow.compact { max-height: 40dvh; }
   .fgrid > .s2 { grid-column: auto; }
   .srow > .ra { width: 100%; }
 }
+
+/* A gate: a screen outside the shell (sign-in, device approval, confirm at
+   home), its column centred on the page. The column holds a toned head row
+   and one .card; --gate-w sets its width. */
+.gate { min-height: 100dvh; display: grid; place-items: center; padding: 24px 16px; }
+.gate > .col { width: min(var(--gate-w, 440px), 100%); display: grid; gap: 12px; align-content: start; }
+.gate .card { gap: 12px; }
+.gate .card p { margin: 0; font-size: 13.5px; line-height: 1.5; color: var(--ink2); }
+.gate .card p.ink { color: var(--ink); }
+.gate .card p.note { font: 12.5px var(--mono); color: var(--dim); }
+.gate .card p.note.crit { color: var(--crit); }
+.gate .card code { color: var(--ink); }
+.gate .col > .qrow .ti { white-space: normal; overflow-wrap: anywhere; font-weight: 500; }
+.gate .row { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }

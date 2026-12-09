@@ -370,6 +370,10 @@ pub struct ProtocolRunner {
     /// check or a preparation that does not fit is refused before it is
     /// made, and every sandbox made is counted while it settles.
     host_room: Option<crate::provider::room::HostRoom>,
+    /// Where sandboxes are not on this node's machine (Kubernetes,
+    /// DigitalOcean): the configuration and runtime a repository's own
+    /// figure (`[[repo]] memory`) sizes each sandbox by.
+    figures: Option<(crate::config::Config, crate::provider::ProviderKind)>,
 }
 
 impl ProtocolRunner {
@@ -392,7 +396,20 @@ impl ProtocolRunner {
             env: Vec::new(),
             service_refusal: None,
             host_room: None,
+            figures: None,
         }
+    }
+
+    /// Size each sandbox by its repository's own figure on `runtime`
+    /// (`provider::memory::limit`), where the run's labels name a repository
+    /// that states one; any other keeps this runner's `resources`.
+    pub fn with_figures(
+        mut self,
+        cfg: crate::config::Config,
+        runtime: crate::provider::ProviderKind,
+    ) -> Self {
+        self.figures = Some((cfg, runtime));
+        self
     }
 
     /// Hold the sandboxes this runner makes to `room` (`provider::room`).
@@ -696,6 +713,26 @@ impl ProtocolRunner {
                         memory_bytes: Some(bytes),
                         ..self.resources.clone()
                     });
+            }
+        }
+        if let (None, Some((cfg, runtime))) = (&self.host_room, &self.figures) {
+            let figure = cmd
+                .labels
+                .repo
+                .as_deref()
+                .and_then(|repo| crate::provider::memory::repo_figure_named(cfg, repo));
+            if figure.is_some() && shape != Shape::Probe {
+                let limit = crate::provider::memory::limit(
+                    cfg,
+                    *runtime,
+                    figure,
+                    self.resources.memory_bytes,
+                    shape == Shape::Command,
+                );
+                sized = Some(Resources {
+                    memory_bytes: limit.bytes,
+                    ..self.resources.clone()
+                });
             }
         }
         let resources = sized.as_ref().unwrap_or(&self.resources);

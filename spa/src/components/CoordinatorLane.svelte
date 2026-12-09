@@ -4,7 +4,7 @@
   // what the coordinator's sessions have spent and hold of the budget they
   // share. A card one of them waits on can be answered here.
   import Name from './Name.svelte'
-  import PermissionCard from './PermissionCard.svelte'
+  import DecisionCard from './DecisionCard.svelte'
   import { api } from '../lib/api'
   import { spent } from '../lib/budget'
   import { sharedUse } from '../lib/coordinator'
@@ -80,7 +80,7 @@
           <span class="use">{formatBudget(spent(s), s.budget_tokens)} tok</span>
         </div>
         {#each store.waitingFor(s.id) as p (p.id)}
-          <PermissionCard permission={p} inline />
+          <DecisionCard thread={{ kind: 'permission', permission: p }} inline />
         {/each}
       </li>
     {/each}

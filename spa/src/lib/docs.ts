@@ -1,3 +1,4 @@
+import { ICON } from './icons'
 import type { DocKindInfo, Document } from './types'
 
 /** A slug's kind under the node's list, as the node classifies it: the
@@ -34,4 +35,11 @@ export function groupDocs(docs: Document[], kinds: DocKindInfo[]): (readonly [st
     .sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b))
     .map(([kind, list]) => [kind, list] as const)
   return archived.length ? [...groups, ['archived', archived] as const] : groups
+}
+
+/** The glyph a document's row leads with: what it is, by format, with the
+ *  work a session showed (`shown-*`) as the eye it is everywhere else. */
+export function docIcon(d: { slug?: string | null; format?: string | null }): string {
+  if (d.slug?.startsWith('shown-')) return ICON.shown_work
+  return d.format === 'html' ? ICON.fetch : ICON.read
 }
