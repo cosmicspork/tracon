@@ -1376,3 +1376,24 @@ async fn image_identity_gives_up_when_no_digest_comes() {
     assert!(start.elapsed() <= IMAGE_ID_WAIT, "{:?}", start.elapsed());
     assert!(reads.load(std::sync::atomic::Ordering::SeqCst) > 2);
 }
+
+#[test]
+fn a_repositorys_figure_sets_the_pods_memory_limit_and_holds_its_request_under_it() {
+    let resources = crate::config::KubeResources::default();
+    // No figure: the pod spec's.
+    let pod = figure_sized(resources.command(), None, Shape::Command);
+    assert_eq!(
+        (pod.memory_limit.as_str(), pod.memory_request.as_str()),
+        ("4Gi", "2Gi")
+    );
+    // A check's pod held to 8 GiB keeps its 2Gi request.
+    let pod = figure_sized(resources.command(), Some(8 << 30), Shape::Command);
+    assert_eq!(pod.memory_limit, (8u64 << 30).to_string());
+    assert_eq!(pod.memory_request, "2Gi");
+    // Held to 1 GiB, its request is no more than its limit.
+    let pod = figure_sized(resources.command(), Some(1 << 30), Shape::Command);
+    assert_eq!(pod.memory_request, (1u64 << 30).to_string());
+    // A probe keeps its own.
+    let pod = figure_sized(resources.probe(), Some(8 << 30), Shape::Probe);
+    assert_eq!(pod.memory_limit, "512Mi");
+}
