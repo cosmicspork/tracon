@@ -1620,7 +1620,7 @@ export default [
       'POST /api/login': { status: 401, body: { error: { code: 401, message: 'token not accepted' } } },
     },
     act: async (page) => {
-      await page.getByPlaceholder('trc1.…').fill('trc1.9f31c6a870d24b5e.wrongwrongwrong')
+      await page.getByLabel('Operator token').fill('trc1.9f31c6a870d24b5e.wrongwrongwrong')
       await page.getByRole('button', { name: 'Log in' }).click()
     },
   },
@@ -1639,8 +1639,52 @@ export default [
       'POST /api/login': never,
     },
     act: async (page) => {
-      await page.getByPlaceholder('trc1.…').fill('trc1.9f31c6a870d24b5e.0123456789abcdef')
+      await page.getByLabel('Operator token').fill('trc1.9f31c6a870d24b5e.0123456789abcdef')
       await page.getByRole('button', { name: 'Log in' }).click()
+    },
+  },
+
+  {
+    id: 'home-login-home-unreachable',
+    area: 'home',
+    route: '/',
+    title: 'Login gate, home offered but unreachable',
+    since: '#1463',
+    screen: 'login',
+    note: "Sign in at home is the one primary button and Log in drops to a plain one; the unreachable home is a dim icon banner, not a red line.",
+    api: {
+      '/api/*': { status: 401, body: { error: { code: 401, message: 'log in' } } },
+      '/api/operator/*': { status: 401, body: { error: { code: 401, message: 'log in' } } },
+      '/api/admin/access': { authenticated: false, token_configured: true, local: false, home_sign_in: 'https://home.example/auth/mesh/sign-in?next=x', home_reachable: false },
+    },
+  },
+  {
+    id: 'home-login-device',
+    area: 'home',
+    route: '/',
+    title: 'Login gate, signing in from another browser',
+    since: '#1463',
+    screen: 'login',
+    note: 'After "Sign in from another browser": the code to compare in the shared code box, the link, its QR and the address, waiting with Cancel.',
+    api: {
+      '/api/*': { status: 401, body: { error: { code: 401, message: 'log in' } } },
+      '/api/operator/*': { status: 401, body: { error: { code: 401, message: 'log in' } } },
+      '/api/admin/access': { authenticated: false, token_configured: true, local: false },
+      'POST /api/auth/device': {
+        approval_id: APPROVAL,
+        kind: 'sign-in',
+        device_code: 'dc-0123456789abcdef',
+        user_code: 'BCDF-GHJK',
+        approve_url: `https://laptop.example/#approve=${APPROVAL}`,
+        interval: 5,
+        expires_in: 300,
+        expires_ms: 300000,
+      },
+      'POST /api/auth/device/token': never,
+    },
+    act: async (page) => {
+      await page.getByRole('button', { name: 'Sign in from another browser' }).click()
+      await page.getByTestId('device-code').waitFor()
     },
   },
 
@@ -1692,7 +1736,7 @@ export default [
         code_tries_left: 1,
       }),
     }),
-    act: async (page) => page.getByPlaceholder('BCDF-GHJK').fill('BCDF-GHJK'),
+    act: async (page) => page.getByLabel('Code from that window').fill('BCDF-GHJK'),
   },
   {
     id: 'home-device-approval-no-passkey',

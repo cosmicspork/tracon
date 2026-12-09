@@ -1,5 +1,7 @@
 <script lang="ts">
+  import { Banner, Empty } from '@tracon/ui/svelte'
   import { onMount } from 'svelte'
+  import { ICON } from '../lib/icons'
   import {
     blocked,
     canRestartNode,
@@ -18,6 +20,9 @@
 
   const steps = $derived(status ? setupSteps(status) : [])
   const stuck = $derived(blocked(steps))
+  // The first step not done is the one to do now; it alone carries the
+  // primary action, and Open tracon does once every step is done.
+  const current = $derived(steps.findIndex((s) => !s.done))
 
   const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
@@ -60,66 +65,64 @@
 </script>
 
 <main>
-  <h1>tracon</h1>
-  <p class="lede">
-    Installs, updates and opens the background node.
-  </p>
+  <h1 class="h4">tracon <b>Installs, updates and opens the background node.</b></h1>
 
   {#if status === null && !error}
-    <p class="dim">Looking at this machine…</p>
-  {:else if status === null}
-    <!-- the error below says why nothing was found -->
-  {:else}
-    <ol>
-      {#each steps as s (s.id)}
-        <li class:done={s.done}>
-          <span class="mark">{s.done ? '✓' : '·'}</span>
-          <div>
-            <strong>{s.title}</strong>
-            <small>{s.detail}</small>
-            {#if s.reason}
-              <code class="reason">{s.reason}</code>
-            {/if}
-            {#if s.command}
-              <code>{s.command}</code>
-            {/if}
-            {#if s.href}
-              <a href={s.href} target="_blank" rel="noreferrer">{s.hrefLabel ?? s.href}</a>
-            {/if}
-            {#if s.id === 'services' && !s.done}
-              <button class="btn" disabled={busy !== null} onclick={() => refresh()}>Retry detection</button>
-            {/if}
-            {#if s.id === 'service' && (canRestartNode(status) || (!s.done && status.owner !== 'foreign'))}
-              <div class="row">
-                {#if canRestartNode(status)}
-                  <button class="btn" class:p={!s.done} disabled={busy !== null} onclick={() => run('restart', restartNode)}>
-                    {busy === 'restart' ? 'Restarting…' : 'Restart node'}
-                  </button>
-                {/if}
-                {#if !s.done && status.owner !== 'foreign'}
-                  <button class="btn" class:p={!status.service_installed} disabled={busy !== null || stuck} onclick={() => run('service', installService)}>
-                    {busy === 'service' ? 'Installing…' : status.service_installed ? 'Reinstall and start' : 'Install and start'}
-                  </button>
-                {/if}
-              </div>
-            {:else if s.id === 'cli' && status.cli_version !== status.sidecar_version}
-              <button class="btn" disabled={busy !== null} onclick={() => run('cli', installCli)}>
-                {busy === 'cli' ? 'Installing…' : 'Install'}
-              </button>
-            {/if}
-          </div>
-        </li>
-      {/each}
-    </ol>
+    <Empty loading>Looking at this machine…</Empty>
+  {:else if status !== null}
+    <section class="card">
+      <ol class="steps">
+        {#each steps as s, i (s.id)}
+          {@const failing = !s.done && !!s.reason}
+          <li class="step" class:done={s.done} class:bad={failing} class:now={i === current && !failing}>
+            <span class="si" aria-hidden="true">{#if s.done}{ICON.passed}{:else if failing}{ICON.failed}{:else}<span class="sn">{i + 1}</span>{/if}</span>
+            <span class="tx">
+              <span class="st">{s.title}</span>
+              <span class="sd">{s.detail}</span>
+              {#if s.reason}
+                <code class="cmd reason">{s.reason}</code>
+              {/if}
+              {#if s.command}
+                <code class="cmd">{s.command}</code>
+              {/if}
+              {#if s.href}
+                <a class="lnk" href={s.href} target="_blank" rel="noreferrer">{s.hrefLabel ?? s.href}</a>
+              {/if}
+              {#if s.id === 'services' && !s.done}
+                <button class="btn" disabled={busy !== null} onclick={() => refresh()}>Retry detection</button>
+              {/if}
+              {#if s.id === 'service' && (canRestartNode(status) || (!s.done && status.owner !== 'foreign'))}
+                <span class="row">
+                  {#if canRestartNode(status)}
+                    <button class="btn" class:p={i === current} disabled={busy !== null} onclick={() => run('restart', restartNode)}>
+                      {busy === 'restart' ? 'Restarting…' : 'Restart node'}
+                    </button>
+                  {/if}
+                  {#if !s.done && status.owner !== 'foreign'}
+                    <button class="btn" class:p={i === current && !status.service_installed} disabled={busy !== null || stuck} onclick={() => run('service', installService)}>
+                      {busy === 'service' ? 'Installing…' : status.service_installed ? 'Reinstall and start' : 'Install and start'}
+                    </button>
+                  {/if}
+                </span>
+              {:else if s.id === 'cli' && status.cli_version !== status.sidecar_version}
+                <button class="btn" class:p={i === current} disabled={busy !== null} onclick={() => run('cli', installCli)}>
+                  {busy === 'cli' ? 'Installing…' : 'Install'}
+                </button>
+              {/if}
+            </span>
+          </li>
+        {/each}
+      </ol>
+    </section>
   {/if}
 
   {#if error}
-    <p class="err">{error}</p>
+    <Banner tone="crit" icon={ICON.failed}>{error}</Banner>
   {/if}
 
   {#if status && status.owner !== 'none'}
-    <div class="acts">
-      <button class="btn p" onclick={() => openNode()}>Open tracon</button>
+    <div class="row">
+      <button class="btn" class:p={current === -1} onclick={() => openNode()}>Open tracon</button>
     </div>
   {/if}
 </main>
@@ -132,62 +135,25 @@
     display: grid;
     gap: 16px;
   }
-  h1 {
+  main > .h4 {
     margin: 0;
-    font-size: 20px;
   }
-  .lede,
-  .dim {
-    margin: 0;
-    color: var(--dim);
+  .row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 14px;
+    align-items: center;
   }
-  ol {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: grid;
-    gap: 10px;
-  }
-  li {
-    display: grid;
-    grid-template-columns: 20px minmax(0, 1fr);
-    gap: 10px;
-    background: var(--s1);
-    border-radius: 4px;
-    padding: 12px 14px;
-  }
-  li > div {
-    display: grid;
-    gap: 6px;
-    justify-items: start;
-  }
-  .mark {
-    color: var(--dim);
-  }
-  li.done .mark {
-    color: var(--ink);
-  }
-  small {
-    color: var(--dim);
-  }
-  code {
+  .tx code.cmd {
     font: 12px var(--mono);
-    background: var(--bg);
+    background: var(--s2);
+    color: var(--ink);
     padding: 4px 6px;
     border-radius: 3px;
     user-select: all;
     overflow-wrap: anywhere;
   }
-  .row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-  code.reason {
-    color: var(--crit);
-  }
-  .err {
-    margin: 0;
+  .tx code.reason {
     color: var(--crit);
   }
 </style>

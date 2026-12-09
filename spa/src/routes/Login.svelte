@@ -1,9 +1,11 @@
 <script lang="ts">
   import { isTauri } from '@tauri-apps/api/core'
+  import { Banner } from '@tracon/ui/svelte'
 
   import DeviceCode from '../components/DeviceCode.svelte'
   import QrScanner from '../components/QrScanner.svelte'
   import { admin } from '../lib/admin'
+  import { ICON } from '../lib/icons'
   import { api, ApiError } from '../lib/api'
   import { approving as shown, openApproval } from '../lib/approving.svelte'
   import { insecureContext, meshSignInNext, takeToken } from '../lib/auth'
@@ -120,42 +122,44 @@
 </script>
 
 <main>
-  <form onsubmit={submit}>
-    <h1>tracon</h1>
+  <form class="card on-s1" onsubmit={submit}>
+    <h1 class="h4">tracon</h1>
     {#if approving}
-      <p class="note">Sign in to see the request you were sent here to approve.</p>
+      <p class="ink">Sign in to see the request you were sent here to approve.</p>
     {/if}
     {#if homeSignIn}
-      <a class="home" href={homeSignIn}>Sign in at home</a>
+      <a class="btn p" href={homeSignIn}>Sign in at home</a>
       {#if homeDown}
-        <p class="err" data-testid="home-unreachable">This node cannot reach the mesh's home right now, so signing in there may not work. A session you already have keeps working. Use this node's own sign-in below.</p>
+        <Banner tone="dim" icon={ICON.warning} data-testid="home-unreachable">This node cannot reach the mesh's home right now, so signing in there may not work. A session you already have keeps working. Use this node's own sign-in below.</Banner>
       {:else}
-        <p class="note">One sign-in at the mesh's home works on every node. Or use this node's own:</p>
+        <p class="ink">One sign-in at the mesh's home works on every node. Or use this node's own:</p>
       {/if}
     {/if}
     <p>
       Remote access needs the operator token: <code>tracon auth issue</code> on the node.
     </p>
-    <!-- svelte-ignore a11y_autofocus -->
-    <input
-      type="password"
-      bind:value={token}
-      placeholder="trc1.…"
-      autocomplete="current-password"
-      autocapitalize="off"
-      autocorrect="off"
-      spellcheck="false"
-      autofocus
-      disabled={busy}
-    />
     {#if insecure}
-      <p class="err">
-        Plain HTTP can't keep the login cookie. Use HTTPS.
-      </p>
+      <Banner tone="crit" icon={ICON.failed}>Plain HTTP can't keep the login cookie. Use HTTPS.</Banner>
     {/if}
-    {#if error}<p class="err">{error}</p>{/if}
-    <button type="submit" disabled={busy || !token.trim()}>{busy ? 'Checking…' : 'Log in'}</button>
-    <small>Exchanged for a cookie; the token isn't stored.</small>
+    <label class="field">
+      <span>Operator token</span>
+      <!-- svelte-ignore a11y_autofocus -->
+      <input
+        class="input mono"
+        type="password"
+        bind:value={token}
+        placeholder="trc1.…"
+        autocomplete="current-password"
+        autocapitalize="off"
+        autocorrect="off"
+        spellcheck="false"
+        autofocus
+        disabled={busy}
+      />
+      {#if error}<small class="note crit">{error}</small>{/if}
+      <small>Exchanged for a cookie; the token isn't stored.</small>
+    </label>
+    <button class="btn" class:p={!homeSignIn} type="submit" disabled={busy || !token.trim()}>{busy ? 'Checking…' : 'Log in'}</button>
     {#if scannable && !insecure}
       <QrScanner label="Scan a sign-in QR" accept={['login', 'approve']} onresult={scanned} />
     {/if}
@@ -165,15 +169,12 @@
           <DeviceCode start={device} {desktop} />
           <button class="lnk" type="button" onclick={stopAsking}>Cancel</button>
         {:else}
-          <p>
-            {desktop
-              ? 'Or approve from a signed-in browser.' : 'Or approve from a signed-in browser.'}
-          </p>
-          <button class="alt" type="button" onclick={() => void signInElsewhere()} disabled={asking} data-testid="device-sign-in">
+          <p>Or approve from a signed-in browser.</p>
+          <button class="btn" type="button" onclick={() => void signInElsewhere()} disabled={asking} data-testid="device-sign-in">
             {asking ? 'Asking…' : 'Sign in from another browser'}
           </button>
         {/if}
-        {#if deviceError}<p class="err" data-testid="device-sign-in-problem">{deviceError}</p>{/if}
+        {#if deviceError}<p class="note crit" data-testid="device-sign-in-problem">{deviceError}</p>{/if}
       </div>
     {/if}
   </form>
@@ -189,87 +190,41 @@
   form {
     display: grid;
     gap: 12px;
-    width: min(360px, 100%);
-    background: var(--s1);
-    border-radius: 6px;
-    padding: 28px 24px;
+    width: min(380px, 100%);
   }
-  h1 {
+  form > .h4 {
     margin: 0;
-    font: 500 20px var(--sans);
-    letter-spacing: 0.02em;
   }
-  p {
+  form p {
     margin: 0;
     color: var(--ink2);
     font-size: 13.5px;
     line-height: 1.5;
   }
-  code {
+  form p.ink {
+    color: var(--ink);
+  }
+  form p.note {
+    font: 12.5px var(--mono);
+  }
+  form code {
     font: 12.5px var(--mono);
     color: var(--ink);
   }
-  input {
-    background: var(--s2);
-    border: none;
-    border-radius: 4px;
-    padding: 10px 12px;
-    color: var(--ink);
-    font: 14px var(--mono);
-  }
-  input:focus-visible {
-    outline: 2px solid var(--acc);
-    outline-offset: 1px;
-  }
-  button {
-    background: var(--acc);
-    color: var(--acc-ink);
-    border: none;
-    border-radius: 4px;
-    padding: 10px 14px;
-    font: 500 14px var(--sans);
-    cursor: pointer;
-  }
-  a.home {
-    background: var(--acc);
-    color: var(--acc-ink);
-    border-radius: 4px;
-    padding: 10px 14px;
-    font: 500 14px var(--sans);
+  form > .btn {
+    justify-self: stretch;
     text-align: center;
-    text-decoration: none;
-  }
-  button:disabled {
-    opacity: 0.55;
-    cursor: default;
-  }
-  .err {
-    color: var(--crit);
-    font: 12.5px var(--mono);
-  }
-  .note {
-    color: var(--ink);
   }
   .or {
     display: grid;
     gap: 10px;
-    border-top: 1px solid var(--s2);
-    padding-top: 14px;
+    border-top: 1px dashed var(--rule);
+    padding-top: 12px;
   }
-  button.lnk {
+  .or > .btn {
+    justify-self: stretch;
+  }
+  .or > .lnk {
     justify-self: start;
-    background: none;
-    color: var(--ink2);
-    padding: 0;
-    font: 13px var(--sans);
-  }
-  button.alt {
-    background: var(--s2);
-    color: var(--ink);
-  }
-  small {
-    color: var(--dim);
-    font-size: 12px;
-    line-height: 1.45;
   }
 </style>

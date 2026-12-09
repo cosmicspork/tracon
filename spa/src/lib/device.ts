@@ -206,9 +206,15 @@ export function codeComplete(typed: string): boolean {
 /** What the approving browser says about the request, to compare before
     approving. */
 export function approvalHeadline(v: Pick<DeviceApprovalView, 'kind' | 'summary' | 'action'>): string {
-  if (v.kind === 'sign-in') return 'Sign in another window?'
+  const { lead, rest } = approvalHead(v)
+  return `${lead} ${rest}`
+}
+
+/** The headline in two parts: its lead word, shown in the tone's colour, and the rest. */
+export function approvalHead(v: Pick<DeviceApprovalView, 'kind' | 'summary' | 'action'>): { lead: string; rest: string } {
+  if (v.kind === 'sign-in') return { lead: 'Sign in', rest: 'another window?' }
   const what = v.summary?.trim() || v.action?.trim() || 'an admin action'
-  return `Confirm for another window: ${what}`
+  return { lead: 'Confirm for another window:', rest: what }
 }
 
 /** Why the approving browser cannot approve here, or null when it can. */
