@@ -956,7 +956,7 @@
         }}
       ></textarea>
       <!-- On a phone the picker offers the camera and the photo library too. -->
-      <input class="pick" type="file" multiple accept={ATTACH_ACCEPT} bind:this={picker} onchange={onPick} hidden />
+      <input class="filepick" type="file" multiple accept={ATTACH_ACCEPT} bind:this={picker} onchange={onPick} hidden />
       <button
         class="btn attach"
         type="button"
