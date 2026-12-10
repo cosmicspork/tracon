@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.73.0](https://github.com/cosmicspork/tracon/compare/v0.72.0...v0.73.0) (2026-12-10)
+
+
+### Features
+
+* **setup:** suggest a repository's memory figure from what a trial's checks used ([#1498](https://github.com/cosmicspork/tracon/issues/1498)) ([52bd305](https://github.com/cosmicspork/tracon/commit/52bd3051bc06e8c9d64419c3af535ade9f92edb3))
+
+
+### Bug Fixes
+
+* **build:** bring Cargo.lock up to the 0.72.0 workspace crates ([#1496](https://github.com/cosmicspork/tracon/issues/1496)) ([e4ef473](https://github.com/cosmicspork/tracon/commit/e4ef473878626ce728f42bc777425e20d773876b))
+
 ## [0.72.0](https://github.com/cosmicspork/tracon/compare/v0.71.1...v0.72.0) (2026-12-09)
 
 
