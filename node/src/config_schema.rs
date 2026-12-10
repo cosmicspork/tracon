@@ -336,6 +336,10 @@ pub const KEYS: &[KeySpec] = &[
     live("provider_cli.channels"),
     live("provider_cli.allow"),
     live("provider_cli.timeout_secs"),
+    live("provider_cli.args"),
+    live("provider_cli.credential_files.*"),
+    live("provider_cli.output_max_bytes"),
+    live("provider_cli.deny_args"),
     // [plugins], [[plugin]]
     live("plugins.owners").host_only(),
     live("plugin.name"),

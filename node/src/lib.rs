@@ -20,6 +20,7 @@ pub mod do_harness;
 pub mod embed;
 pub mod environment;
 pub mod explain;
+pub mod external_files;
 #[cfg(unix)]
 pub mod fd_limit;
 pub mod follow;

@@ -3641,3 +3641,122 @@ async fn a_tool_the_channel_is_not_offered_is_refused_before_anything_is_asked()
     let queue = h.store.open_permission_views().unwrap();
     assert!(queue.iter().any(|p| p.id == id), "{queue:?}");
 }
+
+/// A provider CLI an external harness runs: an agent's denied option is
+/// refused before anything is asked; a run that prints more than the result
+/// shows hands the whole of each stream to the channel's directory under
+/// `$XDG_RUNTIME_DIR`, the user's alone, and the result says where.
+#[tokio::test]
+async fn a_provider_clis_full_output_is_handed_to_the_external_harness() {
+    use std::os::unix::fs::PermissionsExt as _;
+    state::isolate();
+    let runtime = tempfile::tempdir().unwrap();
+    // One process per test: nothing else reads it.
+    std::env::set_var("XDG_RUNTIME_DIR", runtime.path());
+    let bin = tempfile::tempdir().unwrap();
+    let program = bin.path().join("lister");
+    std::fs::write(
+        &program,
+        "#!/bin/sh\necho \"args: $*\"\ni=0\nwhile [ $i -lt 6000 ]; do echo \"line $i of the listing\"; i=$((i+1)); done\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut cfg = enabled();
+    cfg.provider_cli.push(tracon::config::ProviderCli {
+        name: "lister".into(),
+        binary: program.display().to_string(),
+        channels: vec!["work".into()],
+        args: vec!["--config=/fixed".into()],
+        deny_args: vec!["-c".into(), "--config".into()],
+        ..Default::default()
+    });
+    let h = harness_with(cfg).await;
+
+    let (_, v) = mcp(
+        &h.operator,
+        "work",
+        tool_call(
+            "provider_cli_run",
+            json!({ "cli": "lister", "args": ["list", "--conf=/agents"] }),
+        ),
+    )
+    .await;
+    let (err, out) = outcome(&v);
+    assert!(err, "{out}");
+    let said = out.as_str().unwrap_or_default().to_string() + &out.to_string();
+    assert!(
+        said.contains("--config") && said.contains("lister"),
+        "{said}"
+    );
+    assert!(h.store.open_permission_views().unwrap().is_empty());
+
+    let id = ask(
+        &h,
+        "provider_cli_run",
+        json!({ "cli": "lister", "args": ["list"] }),
+    )
+    .await;
+    let card = h.store.open_permission_views().unwrap();
+    let card = card.iter().find(|p| p.id == id).unwrap();
+    assert!(
+        card.title.contains("[fixed: --config=/fixed] list"),
+        "{}",
+        card.title
+    );
+    let (status, _) = answer(&h, &id, json!({ "option_id": "allow_once" })).await;
+    assert_eq!(status, StatusCode::OK);
+    let out = settled(&h, &id).await;
+    assert_eq!(out["state"], "succeeded", "{out}");
+    let result = &out["result"];
+    assert_eq!(result["stdout_cut"], true, "{result}");
+    let file = &result["stdout_file"];
+    let path = std::path::PathBuf::from(file["path"].as_str().unwrap());
+    assert!(
+        path.starts_with(runtime.path().join("tracon/external/work/output")),
+        "{}",
+        path.display()
+    );
+    let whole = std::fs::read_to_string(&path).unwrap();
+    assert!(
+        whole.starts_with("args: --config=/fixed list\n"),
+        "{}",
+        &whole[..80]
+    );
+    assert!(whole.ends_with("line 5999 of the listing\n"));
+    assert_eq!(file["bytes"], whole.len());
+    assert_eq!(file["lines"], 6001);
+    use sha2::Digest as _;
+    assert_eq!(
+        file["sha256"],
+        hex::encode(sha2::Sha256::digest(whole.as_bytes()))
+    );
+    assert_eq!(
+        std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert_eq!(
+        std::fs::metadata(path.parent().unwrap())
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o700
+    );
+    // Shown whole: no file note for stderr.
+    assert!(result.get("stderr_file").is_none(), "{result}");
+
+    // With no runtime directory, the run still answers and says the rest was
+    // not kept.
+    std::env::remove_var("XDG_RUNTIME_DIR");
+    let id = ask(
+        &h,
+        "provider_cli_run",
+        json!({ "cli": "lister", "args": ["again"] }),
+    )
+    .await;
+    answer(&h, &id, json!({ "option_id": "allow_once" })).await;
+    let out = settled(&h, &id).await;
+    assert_eq!(out["state"], "succeeded", "{out}");
+    let not = out["result"]["stdout_file"]["not_kept"].as_str().unwrap();
+    assert!(not.contains("XDG_RUNTIME_DIR"), "{not}");
+}

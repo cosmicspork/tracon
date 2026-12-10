@@ -893,10 +893,48 @@ pub struct ProviderCli {
     /// default.
     #[serde(skip_serializing_if = "is_zero")]
     pub timeout_secs: u64,
+    /// Arguments put before the agent's on every run
+    /// (`binary args... agent-args...`). Operator config: `{cred.FIELD}`
+    /// becomes that field of the credential and `{file.FIELD}` the path of
+    /// its `credential_files` entry, at spawn only. `allow` and `deny_args`
+    /// look at the agent's arguments alone.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub args: Vec<String>,
+    /// Credential fields written to a file under the run's own `HOME`
+    /// (0600, gone with it) before the program starts: `FIELD = "relative
+    /// name"`, for a program that reads a password or a config from a file.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub credential_files: std::collections::BTreeMap<String, String>,
+    /// The most of each stream kept in the output file. Zero takes the
+    /// default (64 MiB).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub output_max_bytes: u64,
+    /// Options an agent may never pass (`-c`, `--config`): a short option
+    /// matches any single-dash argument carrying its letter, a long one any
+    /// prefix GNU `getopt_long` would take for it, with or without `=`,
+    /// before or after `--`. Fixed `args` are exempt.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub deny_args: Vec<String>,
 }
 
 impl ProviderCli {
     pub const DEFAULT_TIMEOUT_SECS: u64 = 120;
+    pub const DEFAULT_OUTPUT_MAX_BYTES: u64 = 64 * 1024 * 1024;
+
+    pub fn output_max_bytes(&self) -> u64 {
+        match self.output_max_bytes {
+            0 => Self::DEFAULT_OUTPUT_MAX_BYTES,
+            n => n,
+        }
+    }
+
+    /// The `deny_args` entry `arg` (an agent's argument) passes, if any.
+    pub fn denied(&self, arg: &str) -> Option<&str> {
+        self.deny_args
+            .iter()
+            .find(|flag| option_matches(flag, arg))
+            .map(String::as_str)
+    }
 
     pub fn timeout_secs(&self) -> u64 {
         match self.timeout_secs {
@@ -978,6 +1016,52 @@ pub fn provider_cli_refused_program(program: &str) -> bool {
         .any(|refused| name == *refused || stem == *refused)
 }
 
+/// Whether the agent's argument `arg` passes the option `flag` (`-c` or
+/// `--config`), as [`ProviderCli::deny_args`] reads it. Over-matches on
+/// purpose: `-cats` passes `-c`.
+pub fn option_matches(flag: &str, arg: &str) -> bool {
+    if let Some(long) = flag.strip_prefix("--") {
+        let Some(given) = arg.strip_prefix("--") else {
+            return false;
+        };
+        let name = given.split_once('=').map_or(given, |(name, _)| name);
+        return !name.is_empty() && long.starts_with(name);
+    }
+    let Some(letters) = flag.strip_prefix('-') else {
+        return false;
+    };
+    match arg.strip_prefix('-') {
+        Some(rest) if !rest.starts_with('-') => letters.chars().any(|c| rest.contains(c)),
+        _ => false,
+    }
+}
+
+/// The placeholders (`{cred.FIELD}`, `{file.FIELD}`) in `arg`, as
+/// `(kind, field)`.
+pub fn placeholders(arg: &str) -> Vec<(&str, &str)> {
+    let mut out = Vec::new();
+    let mut rest = arg;
+    while let Some(open) = rest.find('{') {
+        let after = &rest[open + 1..];
+        let Some(close) = after.find('}') else { break };
+        if let Some((kind, field)) = after[..close].split_once('.') {
+            if matches!(kind, "cred" | "file") {
+                out.push((kind, field));
+            }
+        }
+        rest = &after[close + 1..];
+    }
+    out
+}
+
+/// Whether `name` could be a credential's field: an environment variable's
+/// name.
+fn field_name_ok(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with(|c: char| c.is_ascii_digit())
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
 /// A `[[provider_cli]]` the node could not honour is refused at load.
 pub fn validate_provider_clis(clis: &[ProviderCli]) -> Result<(), String> {
     let mut seen = std::collections::BTreeSet::new();
@@ -1010,6 +1094,55 @@ pub fn validate_provider_clis(clis: &[ProviderCli]) -> Result<(), String> {
         }
         if cli.allow.iter().any(|p| p.trim().is_empty()) {
             return Err(format!("provider_cli {name}: allow has an empty entry"));
+        }
+        for flag in &cli.deny_args {
+            if !flag.starts_with('-') || flag.trim_start_matches('-').is_empty() {
+                return Err(format!(
+                    "provider_cli {name}: deny_args entry {flag:?} is not an option: it must \
+                     start with '-' and name one"
+                ));
+            }
+        }
+        for (field, file) in &cli.credential_files {
+            if cli.credential.is_none() {
+                return Err(format!(
+                    "provider_cli {name}: credential_files needs a credential to write"
+                ));
+            }
+            if !field_name_ok(field) {
+                return Err(format!(
+                    "provider_cli {name}: credential_files names {field:?}, which no env \
+                     credential can have as a field"
+                ));
+            }
+            if !safe_relative_path(file) {
+                return Err(format!(
+                    "provider_cli {name}: credential_files {field} = {file:?} must be a \
+                     relative path that stays inside the run's home"
+                ));
+            }
+        }
+        for arg in &cli.args {
+            for (kind, field) in placeholders(arg) {
+                if cli.credential.is_none() {
+                    return Err(format!(
+                        "provider_cli {name}: args uses {{{kind}.{field}}} but the entry lends \
+                         no credential"
+                    ));
+                }
+                if !field_name_ok(field) {
+                    return Err(format!(
+                        "provider_cli {name}: args uses {{{kind}.{field}}}, which no env \
+                         credential can have as a field"
+                    ));
+                }
+                if kind == "file" && !cli.credential_files.contains_key(field) {
+                    return Err(format!(
+                        "provider_cli {name}: args uses {{file.{field}}} but credential_files \
+                         writes no {field}"
+                    ));
+                }
+            }
         }
     }
     Ok(())
@@ -5319,6 +5452,17 @@ mod tests {
         let words = |s: &str| s.split(' ').map(str::to_string).collect::<Vec<_>>();
         assert_eq!(ok.allowed_prefix(&words("s3 ls s3://b")), Some("s3 ls"));
         assert_eq!(ok.allowed_prefix(&words("s3 lsx")), None);
+        assert_eq!(ok.output_max_bytes(), ProviderCli::DEFAULT_OUTPUT_MAX_BYTES);
+        let full = ProviderCli {
+            args: vec!["-c".into(), "{file.CONF}".into(), "--pw={cred.PASS}".into()],
+            credential_files: [("CONF".into(), "cfg/config.toml".into())].into(),
+            deny_args: vec!["-c".into(), "--config".into()],
+            ..ok.clone()
+        };
+        validate_provider_clis(std::slice::from_ref(&full)).unwrap();
+        for (kind, field) in [("file", "CONF"), ("cred", "PASS")] {
+            assert!(placeholders(&full.args.join(" ")).contains(&(kind, field)));
+        }
         for (bad, why) in [
             (
                 ProviderCli {
@@ -5361,6 +5505,71 @@ mod tests {
                     ..ok.clone()
                 },
                 "empty entry",
+            ),
+            (
+                ProviderCli {
+                    deny_args: vec!["config".into()],
+                    ..ok.clone()
+                },
+                "is not an option",
+            ),
+            (
+                ProviderCli {
+                    deny_args: vec!["--".into()],
+                    ..ok.clone()
+                },
+                "is not an option",
+            ),
+            (
+                ProviderCli {
+                    credential_files: [("PASS".into(), "../escape".into())].into(),
+                    ..ok.clone()
+                },
+                "stays inside the run's home",
+            ),
+            (
+                ProviderCli {
+                    credential_files: [("PASS".into(), "/etc/pass".into())].into(),
+                    ..ok.clone()
+                },
+                "stays inside the run's home",
+            ),
+            (
+                ProviderCli {
+                    credential_files: [("not a field".into(), "pass".into())].into(),
+                    ..ok.clone()
+                },
+                "no env credential can have",
+            ),
+            (
+                ProviderCli {
+                    credential: None,
+                    credential_files: [("PASS".into(), "pass".into())].into(),
+                    ..ok.clone()
+                },
+                "needs a credential",
+            ),
+            (
+                ProviderCli {
+                    args: vec!["--netrc={file.NETRC}".into()],
+                    ..ok.clone()
+                },
+                "credential_files writes no NETRC",
+            ),
+            (
+                ProviderCli {
+                    args: vec!["--user={cred.bad-name}".into()],
+                    ..ok.clone()
+                },
+                "no env credential can have",
+            ),
+            (
+                ProviderCli {
+                    credential: None,
+                    args: vec!["--user={cred.PASS}".into()],
+                    ..ok.clone()
+                },
+                "lends no credential",
             ),
         ] {
             let error = validate_provider_clis(&[bad]).unwrap_err();

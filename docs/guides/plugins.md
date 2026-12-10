@@ -43,6 +43,15 @@ of the node's environment but a `PATH` the guard trusts, in an empty directory o
 its own that is also its `HOME`, so it reads no profile of yours beside the
 credential it is lent. An argument carrying a credential's value is refused.
 
+The node, never the agent, puts the credential where the program wants it: in the
+environment, in the entry's fixed `args` (`{cred.FIELD}`, put before the agent's
+arguments), or in a file under the run's home (`credential_files`, its path as
+`{file.FIELD}`), which goes with the run. `allow` says only how the agent's
+arguments begin, so anything may follow an allowed prefix: list in `deny_args` every
+global option that loads a config, plugin or hook, names a file to write, or changes
+the endpoint (for himalaya, `-c`, `--config` and `--log-file`). An agent's argument
+that passes one is refused before anything is asked, after a `--` too.
+
 A run whose arguments begin with one of the entry's `allow` prefixes, word by
 word, is decided like any other tool call: a signed policy rule under the `tool`
 kind can allow `provider_cli_run`, scoped with `args` globs on `cli` and on
@@ -50,11 +59,18 @@ kind can allow `provider_cli_run`, scoped with `args` globs on `cli` and on
 whole line. Without such a rule it is asked. A run under no prefix is always put
 to you, with the exact arguments, unless a signed rule denies it.
 
-What it prints is cut at 32 KiB a stream, and every credential value and every
-secret-looking line in it is redacted before the agent sees it. Every run is
-recorded on the session's log, or on the channel's external log for a harness
-you run yourself, as `provider_cli_ran`: the arguments, the exit status, and the
-size and SHA-256 of everything each stream printed.
+Every credential value in what it prints is replaced as it is read, and each stream
+is written whole (up to `output_max_bytes`) to a file the agent reads with its own
+shell: `.tracon/output/<run>/` in a session's workspace, ignored by Git, or
+`$XDG_RUNTIME_DIR/tracon/external/<channel>/output/<run>/` for a harness you run
+yourself. The result shows the first 32 KiB of each stream, and for a stream that was
+cut, the file's path, its bytes, lines and SHA-256. Nothing else is redacted: a secret
+the program derives and prints itself (`aws sts get-session-token`, `gh auth token`)
+reaches the agent, so leave such commands off `allow` and every run of them is put to
+you. Every run is recorded on the session's log, or on the channel's external log for a
+harness you run yourself, as `provider_cli_ran`: the fixed and the agent's arguments,
+the exit status, where the output went, and the size and SHA-256 of everything each
+stream printed.
 
 ## Plugins
 

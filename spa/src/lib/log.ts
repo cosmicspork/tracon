@@ -854,8 +854,11 @@ export function eventLine(e: Event): EventLine | null {
     case 'provider_cli_ran': {
       // What a provider CLI the node ran for the agent did: its arguments
       // and how it ended.
-      const argv = Array.isArray(p.argv) ? p.argv.filter((a) => typeof a === 'string').join(' ') : ''
-      const head = `ran ${str(p.cli) || 'a provider CLI'}${argv ? ` ${argv}` : ''}`
+      const words = (v: unknown) => (Array.isArray(v) ? v.filter((a) => typeof a === 'string').join(' ') : '')
+      const argv = words(p.argv)
+      // The entry's fixed arguments, as configured, apart from the agent's.
+      const fixed = words(p.fixed)
+      const head = `ran ${str(p.cli) || 'a provider CLI'}${fixed ? ` [fixed: ${fixed}]` : ''}${argv ? ` ${argv}` : ''}`
       const how = p.approval_id ? 'allowed by the operator' : ''
       if (str(p.error)) return line('crit', [head, str(p.error)])
       if (p.timed_out === true) return line('crit', [head, 'stopped at its timeout', how])
