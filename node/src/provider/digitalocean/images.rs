@@ -99,16 +99,25 @@ pub fn stage(context: &Path, contents: &Contents<'_>) -> std::io::Result<()> {
     Ok(())
 }
 
-pub fn build_argv(context: &Path, from: &str, tag: &str) -> Vec<String> {
-    vec![
+/// `labels` are this node's owner labels, which a sweep finds the local
+/// copy by (`image_gc`'s `template` class).
+pub fn build_argv(
+    context: &Path,
+    from: &str,
+    tag: &str,
+    labels: &[(String, String)],
+) -> Vec<String> {
+    let mut argv: Vec<String> = vec![
         "build".into(),
         "--pull=never".into(),
         "--build-arg".into(),
         format!("BASE={from}"),
-        "--tag".into(),
-        tag.into(),
-        context.display().to_string(),
-    ]
+    ];
+    for (name, value) in labels {
+        argv.extend(["--label".into(), format!("{name}={value}")]);
+    }
+    argv.extend(["--tag".into(), tag.into(), context.display().to_string()]);
+    argv
 }
 
 pub fn push_argv(tag: &str, digestfile: &Path) -> Vec<String> {
@@ -157,7 +166,13 @@ pub async fn build(from: &str, contents: &Contents<'_>, tag: &str) -> Result<(),
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
     let context: PathBuf = dir.path().join("context");
     stage(&context, contents).map_err(|e| format!("stage the template source: {e}"))?;
-    podman("build", &build_argv(&context, from, tag), None).await
+    let argv = build_argv(&context, from, tag, &crate::image_gc::owner_labels());
+    let begun = crate::image_gc::podman::begin_build().await;
+    let built = podman("build", &argv, None).await;
+    if built.is_err() {
+        begun.failed(tag).await;
+    }
+    built
 }
 
 /// Build `from` + the bundles + the service, push it, and return it by
@@ -267,8 +282,12 @@ mod tests {
 
     #[test]
     fn the_build_stands_on_the_local_image_and_the_token_stays_off_argv() {
-        let argv = build_argv(Path::new("/c"), FROM, "r/t:1");
+        let labels = [("io.tracon.node.prefix".to_string(), "tracon".to_string())];
+        let argv = build_argv(Path::new("/c"), FROM, "r/t:1", &labels);
         assert!(argv.contains(&format!("BASE={FROM}")));
+        // Labelled as the node's, so a sweep can find the local copy.
+        let at = argv.iter().position(|a| a == "--label").unwrap();
+        assert_eq!(argv[at + 1], "io.tracon.node.prefix=tracon");
         assert!(argv.contains(&"--pull=never".to_string()));
         let auth = auth_json("registry.digitalocean.com/acme", "dop_v1_secret");
         assert!(!argv.join(" ").contains("dop_v1_secret"));
