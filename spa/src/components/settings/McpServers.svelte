@@ -54,14 +54,18 @@
       {#each servers as server (server.name)}
         <li class="srow" class:tone-crit={Boolean(server.error)}>
           <div class="grow">
-          <div class="nm">{server.name} <span class="where">{server.url}</span></div>
+          <div class="nm">{server.name} <span class="where">{server.command ? `${server.command} (stdio)` : server.url}</span></div>
           <div class="qrow-meta">
             <span>{server.channels.length ? `channels: ${server.channels.join(', ')}` : 'serves no channel'}</span>
+            {#if server.command}<span>{server.running?.length ? `running for ${server.running.join(', ')}` : 'not running'}</span>{/if}
             {#if server.credential}<span>credential {server.credential}</span>{/if}
             {#if server.listed}<span>{server.tools.length} tool{server.tools.length === 1 ? '' : 's'}, listed {age(server.listed_secs_ago)}</span>{/if}
           </div>
           {#if server.error}
             <p class="crit">{server.listed ? 'Last listing failed: ' : ''}{server.error}</p>
+          {/if}
+          {#if server.last_exit}
+            <p class="dim">Last stopped or failed to start: {server.last_exit}</p>
           {/if}
           {#if server.listed}
             <ul class="tools">

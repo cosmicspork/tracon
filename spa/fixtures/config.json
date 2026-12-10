@@ -2836,6 +2836,58 @@
       "editable": true,
       "editable_at_node": true,
       "editable_by_peer": true,
+      "exec_path": true,
+      "fs_path": false,
+      "key": "mcp_server.command",
+      "path": "executable",
+      "secret": false,
+      "shape": {
+        "kind": "string",
+        "optional": false
+      }
+    },
+    {
+      "admin": true,
+      "apply": "live",
+      "array": "mcp_server",
+      "editable": true,
+      "editable_at_node": true,
+      "editable_by_peer": true,
+      "exec_path": false,
+      "fs_path": false,
+      "key": "mcp_server.args",
+      "path": null,
+      "secret": false,
+      "shape": {
+        "item": "string",
+        "kind": "list",
+        "optional": false
+      }
+    },
+    {
+      "admin": true,
+      "apply": "live",
+      "array": "mcp_server",
+      "editable": true,
+      "editable_at_node": true,
+      "editable_by_peer": true,
+      "exec_path": false,
+      "fs_path": false,
+      "key": "mcp_server.idle_timeout_secs",
+      "path": null,
+      "secret": false,
+      "shape": {
+        "kind": "integer",
+        "optional": false
+      }
+    },
+    {
+      "admin": true,
+      "apply": "live",
+      "array": "mcp_server",
+      "editable": true,
+      "editable_at_node": true,
+      "editable_by_peer": true,
       "exec_path": false,
       "fs_path": false,
       "key": "mcp_server.channels",

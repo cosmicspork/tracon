@@ -35,6 +35,7 @@ pub mod sessions;
 pub mod setup;
 pub mod show;
 pub mod stash;
+pub mod stdio;
 pub mod upstream;
 pub mod wait;
 pub mod work;

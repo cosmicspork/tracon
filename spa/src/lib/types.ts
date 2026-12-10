@@ -2810,6 +2810,12 @@ export type PluginPageSource =
 export interface McpServerStatus {
   name: string
   url: string
+  /** A server the node starts itself, over stdio. */
+  command?: string
+  /** Channels its process runs for now. */
+  running?: string[]
+  /** Its last start failure or exit, with the tail of its stderr. */
+  last_exit?: string | null
   channels: string[]
   credential: string | null
   listed: boolean

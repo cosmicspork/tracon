@@ -68,6 +68,7 @@ pub const GUARDED: &[(&str, PathKind)] = &[
     ("runtime.kubernetes.builder.buildctl", PathKind::Executable),
     ("runtime.apple.container", PathKind::Executable),
     ("provider_cli.binary", PathKind::Executable),
+    ("mcp_server.command", PathKind::Executable),
     ("runtime.kubernetes.builder.tls_dir", PathKind::SecretDir),
     (
         "runtime.kubernetes.builder.docker_config",
@@ -105,6 +106,10 @@ fn program_names(key: &str) -> &'static [&'static str] {
 
 /// The key every `[[provider_cli]]` entry's program is checked under.
 pub const PROVIDER_CLI_KEY: &str = "provider_cli.binary";
+
+/// The key every stdio `[[mcp_server]]`'s program is checked under, held to
+/// the same rules as a provider CLI's.
+pub const MCP_SERVER_KEY: &str = "mcp_server.command";
 
 /// A program whose links end at a shell or an interpreter is one, whatever
 /// its own name: `aws` linked to `/bin/sh` runs what it is handed.
@@ -787,8 +792,12 @@ impl Guard {
             .unwrap_or_else(|| OsStr::new(""));
         // A provider's CLI may be called anything, except a shell or an
         // interpreter: the node hands it arguments an agent chose.
-        let refuses_interpreters = key == PROVIDER_CLI_KEY;
-        if refuses_interpreters && crate::config::provider_cli_refused_program(wanted) {
+        let refuses_interpreters = key == PROVIDER_CLI_KEY || key == MCP_SERVER_KEY;
+        let refused_by_name = match key == MCP_SERVER_KEY {
+            true => crate::config::mcp_server_refused_program(wanted),
+            false => crate::config::provider_cli_refused_program(wanted),
+        };
+        if refuses_interpreters && refused_by_name {
             return Err(refused(refuse(
                 "names a shell or an interpreter, which would run whatever its arguments say",
             )));
@@ -1529,6 +1538,9 @@ fn values(cfg: &Config) -> Vec<(&'static str, String)> {
     for cli in &cfg.provider_cli {
         out.push(("provider_cli.binary", cli.binary.clone()));
     }
+    for server in cfg.mcp_server.iter().filter(|s| s.is_stdio()) {
+        out.push(("mcp_server.command", server.command.clone()));
+    }
     out
 }
 
@@ -2044,25 +2056,31 @@ mod tests {
         let node = Node::new();
         let aws = node.program("brew/bin/aws");
         let guard = node.guard();
-        assert_eq!(guard.program(PROVIDER_CLI_KEY, &shown(&aws)).unwrap(), aws);
-        // By name, whether or not it exists.
-        for name in ["bash", "/bin/sh", "python3.12", "env"] {
-            let refusal = guard.program(PROVIDER_CLI_KEY, name).unwrap_err();
-            assert!(
-                refusal.reason.contains("shell or an interpreter"),
-                "{name}: {refusal}"
-            );
+        // A stdio MCP server's command is held to the same rules.
+        for key in [PROVIDER_CLI_KEY, MCP_SERVER_KEY] {
+            assert_eq!(guard.program(key, &shown(&aws)).unwrap(), aws);
+            // By name, whether or not it exists.
+            for name in ["bash", "/bin/sh", "python3.12", "env"] {
+                let refusal = guard.program(key, name).unwrap_err();
+                assert!(
+                    refusal.reason.contains("shell or an interpreter"),
+                    "{key} {name}: {refusal}"
+                );
+            }
         }
+        // A package runner, for a stdio MCP server.
+        assert!(guard.program(MCP_SERVER_KEY, "npx").is_err());
+        assert!(guard.program(MCP_SERVER_KEY, "/usr/local/bin/uvx").is_err());
         // By where its link leads.
         let linked = node.at("brew/bin/gcloud");
         std::os::unix::fs::symlink(sh(), &linked).unwrap();
-        let refusal = guard
-            .program(PROVIDER_CLI_KEY, &shown(&linked))
-            .unwrap_err();
-        assert!(
-            refusal.reason.contains("shell or an interpreter"),
-            "{refusal}"
-        );
+        for key in [PROVIDER_CLI_KEY, MCP_SERVER_KEY] {
+            let refusal = guard.program(key, &shown(&linked)).unwrap_err();
+            assert!(
+                refusal.reason.contains("shell or an interpreter"),
+                "{key}: {refusal}"
+            );
+        }
     }
 
     #[test]
@@ -2698,6 +2716,10 @@ mod tests {
         cfg.embed.api_key_file = Some("/x".into());
         cfg.docs.export_dir = Some("/x".into());
         cfg.provider_cli.push(Default::default());
+        cfg.mcp_server.push(crate::config::McpServer {
+            command: "x".into(),
+            ..Default::default()
+        });
         let listed: BTreeSet<&str> = values(&cfg).into_iter().map(|(key, _)| key).collect();
         let keys: BTreeSet<&str> = GUARDED.iter().map(|(key, _)| *key).collect();
         assert_eq!(listed, keys);

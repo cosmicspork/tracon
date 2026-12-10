@@ -32,16 +32,17 @@ context, and the credentials the call needs are lent in that context, per call.
 
 An `[[mcp_server]]` entry is the other way to add tools. Choose between them like this:
 
-| | `[[mcp_server]]` | plugin |
-|---|---|---|
-| Where it runs | Anywhere, reached over streamable HTTP | On the node's machine, started and supervised by the node |
-| How it is added | A config entry | An install card naming a release by digest |
-| Credentials | One credential, sent as a header (`TOKEN`) on every request | Any declared credentials, lent per call in a signed context; some only on approval |
-| Who is calling | Unknown to the server | Signed: operator or agent, session, harness, channel, approval |
-| Approval cards | Generic | Generic, plus the plugin's own preview, staleness enforced at dispatch, and formats it renders |
+| | `[[mcp_server]]` with `url` | `[[mcp_server]]` with `command` | plugin |
+|---|---|---|---|
+| Where it runs | Anywhere, reached over streamable HTTP | On the node's machine, started by the node over stdio, one process per channel, stopped when idle | On the node's machine, started and supervised by the node |
+| How it is added | A config entry | A config entry naming a program the path guard allows (no shell, interpreter or package runner) | An install card naming a release by digest |
+| Credentials | One credential, sent as a header (`TOKEN`) on every request | One env credential, as the process's environment; the process is stopped when the channel's binding changes | Any declared credentials, lent per call in a signed context; some only on approval |
+| Who is calling | Unknown to the server | Unknown to the server | Signed: operator or agent, session, harness, channel, approval |
+| Approval cards | Generic | Generic | Generic, plus the plugin's own preview, staleness enforced at dispatch, and formats it renders |
 
-Write an `[[mcp_server]]` when the tools already live behind a hosted MCP endpoint, or
-when nothing about the caller or the approval matters to the server. Write a plugin when
+Write an `[[mcp_server]]` when the tools already live behind a hosted MCP endpoint, or a
+program on the node's machine already serves them over stdio (himalaya's `himalaya mcp`),
+and nothing about the caller or the approval matters to the server. Write a plugin when
 the server holds credentials it should not keep, when a write should be applied only
 against what the operator saw, or when you want the node to supervise the process.
 
