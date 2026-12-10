@@ -5308,6 +5308,33 @@ impl Manager {
         Ok(staged)
     }
 
+    /// Write the tree laid out at `stage` into the session `id`'s workspace,
+    /// as attachments are written (into the live sandbox, else the node's
+    /// copy), bounded by `limits`. For files the node hands a session that
+    /// it made for it: a provider CLI's full output.
+    pub async fn hand_files(
+        &self,
+        id: &str,
+        stage: &std::path::Path,
+        limits: tracon_sandbox::files::Limits,
+        what: &str,
+    ) -> Result<(), String> {
+        let row = self
+            .store
+            .get_session(id)
+            .map_err(|e| e.to_string())?
+            .ok_or("the session is gone")?;
+        if row.node_id != self.node_id {
+            return Err(format!("the session runs on node {}", row.node_id));
+        }
+        if row.harness_id == external::HARNESS_ID {
+            return Err("an external agent works in its own checkout".into());
+        }
+        let volume = crate::workspace::volume_name(&workspace_of(&row));
+        let place = attachments::place(self.backend().as_ref(), &volume)?;
+        attachments::write_within(place, stage, limits, what).await
+    }
+
     /// Deliver what the operator queued for `session_id` in the result of
     /// the node tool `tool` it just called: the text to append, with what it
     /// is and where it came from, or `None` when nothing was waiting. Each

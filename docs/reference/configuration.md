@@ -574,8 +574,38 @@ kind = "podman"                     # Linux; or "kubernetes", for a pod-hosted n
 # allow = ["s3 ls", "cloudfront create-invalidation"]  # argument prefixes, word by word: a run that
                                     # begins with one is decided by the signed policy and its grants
                                     # like any tool call; any other run is put to the operator. A
-                                    # signed denial refuses either way
+                                    # signed denial refuses either way. Prefixes are matched against
+                                    # the agent's arguments only, after `args`
 # timeout_secs = 120                # how long one run may take before it is killed
+# args = ["--config=/etc/x.toml"]   # fixed arguments put before the agent's (operator config, held
+                                    # to config validation only). `{cred.FIELD}` is that field of the
+                                    # credential and `{file.FIELD}` the path of its credential_files
+                                    # entry, filled in at spawn; cards and logs show them unexpanded.
+                                    # The same text in an agent's argument is passed as written
+# credential_files = { PASS = "auth/pass" }  # write the credential's field to <run home>/auth/pass
+                                    # (0600) before the run, gone with the run's home: for a program
+                                    # that reads a password or config from a file (netrc, mbsync's
+                                    # PassCmd, msmtp's passwordeval). A relative path that stays inside
+# deny_args = ["-c", "--config", "--log-file"]  # options an agent may never pass, refused before
+                                    # anything is asked, `--` or not. `-c` matches any single-dash
+                                    # argument holding the letter c (`-cFILE`, `-xc`; over-matches on
+                                    # purpose: `-cats` too); `--config` matches `--config`,
+                                    # `--config=…` and every prefix getopt_long takes (`--conf`). It is
+                                    # a denylist: `allow` says how a run begins, not what follows, so
+                                    # review the program's global options for anything that loads a
+                                    # config, plugin or hook, names a file to write, or changes the
+                                    # endpoint, and deny those (himalaya: -c, --config, --log-file)
+# output_max_bytes = 67108864       # the most of each stream kept in its file (default 64 MiB). Each
+                                    # stream is written whole, the credential's values replaced, to
+                                    # `.tracon/output/<run>/stdout`/`stderr` in a session's workspace
+                                    # (ignored by Git) or, for external harnesses,
+                                    # $XDG_RUNTIME_DIR/tracon/external/<channel>/output/<run>/ (0700/0600,
+                                    # pruned after 24 hours; with no XDG_RUNTIME_DIR the result says
+                                    # the rest was not kept). The result shows each stream's first
+                                    # 32 KiB, and a cut stream's path, bytes, lines and SHA-256. Only
+                                    # the credential's values are redacted: a secret the program prints
+                                    # itself (`gh auth token`) reaches the agent, so leave such commands
+                                    # off `allow` and every run of them is asked
 
 # [plugins]
 # owners = ["cosmicspork"]          # GitHub owners whose releases `tracon plugin add` may install;

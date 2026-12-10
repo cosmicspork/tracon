@@ -357,20 +357,32 @@ pub fn place(backend: &dyn crate::boundary::Backend, volume: &str) -> Result<Pla
 /// Write the tree laid out at `stage` over the workspace at `place`, by the
 /// files channel's rules: nothing through a link, nothing outside the tree.
 pub async fn write(place: Place, stage: &Path) -> Result<(), String> {
+    write_within(place, stage, limits(), "the attachments").await
+}
+
+/// Write the tree laid out at `stage` over the workspace at `place`, bounded
+/// by `limits`; `what` names it in an error. The node's other files handed
+/// to a session (a provider CLI's output) go the same way.
+pub async fn write_within(
+    place: Place,
+    stage: &Path,
+    limits: Limits,
+    what: &str,
+) -> Result<(), String> {
     match place {
         Place::Live { conn, dir } => {
             match tokio::time::timeout(
                 SEND_WITHIN,
-                conn.import_dir_within(stage, &dir, Exclusions::None, Some(limits())),
+                conn.import_dir_within(stage, &dir, Exclusions::None, Some(limits)),
             )
             .await
             {
                 Ok(Ok(_)) => Ok(()),
                 Ok(Err(error)) => Err(format!(
-                    "the attachments could not be written into the session's sandbox: {error}"
+                    "{what} could not be written into the session's sandbox: {error}"
                 )),
                 Err(_) => Err(format!(
-                    "writing the attachments into the session's sandbox did not finish within {}s",
+                    "writing {what} into the session's sandbox did not finish within {}s",
                     SEND_WITHIN.as_secs()
                 )),
             }
@@ -379,21 +391,27 @@ pub async fn write(place: Place, stage: &Path) -> Result<(), String> {
             let lock = crate::workspace::volume_lock(&volume);
             let _held = lock.lock().await;
             let stage = stage.to_path_buf();
-            tokio::task::spawn_blocking(move || unpack_over(&stage, &tree))
+            tokio::task::spawn_blocking(move || unpack_within(&stage, &tree, &limits))
                 .await
                 .map_err(|e| e.to_string())?
-                .map_err(|error| {
-                    format!("the attachments could not be written into the workspace: {error}")
-                })
+                .map_err(|error| format!("{what} could not be written into the workspace: {error}"))
         }
     }
 }
 
 /// Pack `stage` and unpack it over `tree`, as a sandbox unpacks an import.
 pub fn unpack_over(stage: &Path, tree: &Path) -> Result<(), tracon_sandbox::files::FilesError> {
+    unpack_within(stage, tree, &limits())
+}
+
+fn unpack_within(
+    stage: &Path,
+    tree: &Path,
+    limits: &Limits,
+) -> Result<(), tracon_sandbox::files::FilesError> {
     let mut archive = Vec::new();
     tracon_sandbox::files::pack(stage, Exclusions::None, &mut archive)?;
-    tracon_sandbox::files::unpack(archive.as_slice(), tree, Some(tree), &limits())?;
+    tracon_sandbox::files::unpack(archive.as_slice(), tree, Some(tree), limits)?;
     Ok(())
 }
 

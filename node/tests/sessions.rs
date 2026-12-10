@@ -8977,3 +8977,54 @@ async fn a_prompts_attachments_are_staged_in_the_workspace_and_named_in_its_turn
         "{said}"
     );
 }
+
+/// A provider CLI's full output reaches a session in its workspace, under
+/// `.tracon/output/<run>/`, beside a `.gitignore` of `*` so it never enters
+/// the session's change; the result names it relative to the workspace.
+#[tokio::test]
+async fn a_provider_clis_output_is_handed_into_the_sessions_workspace() {
+    let o = orientation_on(
+        "provider-output",
+        None,
+        0,
+        &[],
+        Phase::Plan,
+        Arc::new(Keeping(tracon::runner::local::LocalBackend)),
+    )
+    .await;
+    let id = o.row.id.clone();
+    first_prompt(&o.store, &id).await;
+    let out = tempfile::tempdir().unwrap();
+    std::fs::write(out.path().join("stdout"), "all of it\n".repeat(5000)).unwrap();
+    std::fs::write(out.path().join("stderr"), "").unwrap();
+    let access = tracon::mcp::SessionAccess {
+        store: o.store.clone(),
+        manager: o.manager.clone(),
+    };
+    let ctx = tracon::mcp::CallContext {
+        caller: tracon::mcp::Caller::Session(id.clone()),
+        channel: "personal".into(),
+        node_id: "n1".into(),
+    };
+    let dir = tracon::mcp::provider_cli::hand_output(&access, &ctx, "run1", out.path(), 1 << 20)
+        .await
+        .unwrap();
+    assert_eq!(dir, ".tracon/output/run1");
+    let workspace = Keeping::store()
+        .tree(&tracon::workspace::volume_name(
+            o.row
+                .repo_path
+                .strip_prefix("workspace://")
+                .unwrap_or(&o.row.id),
+        ))
+        .expect("the session's workspace is kept");
+    assert_eq!(
+        std::fs::read_to_string(workspace.join(&dir).join("stdout")).unwrap(),
+        "all of it\n".repeat(5000)
+    );
+    assert!(workspace.join(&dir).join("stderr").exists());
+    assert_eq!(
+        std::fs::read_to_string(workspace.join(".tracon/output/.gitignore")).unwrap(),
+        "*\n"
+    );
+}

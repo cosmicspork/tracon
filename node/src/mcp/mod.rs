@@ -4201,6 +4201,12 @@ impl Tools {
         if let Some(pt) = self.plugin_tool(name) {
             return plugin_title(&pt.plugin, &pt.tool, args);
         }
+        if name == provider_cli::RUN {
+            if let Some(mut title) = provider_cli::approval_title(&self.cfg.live(), args) {
+                bound(&mut title);
+                return title;
+            }
+        }
         // Asked only once `github::merge_head_refusal` read this head as the
         // pull request's own, which the card says.
         if name == github::PR_MERGE {
@@ -6940,7 +6946,7 @@ mod tests {
             credential: Some("aws-ops".into()),
             channels: vec!["ops".into()],
             allow: vec!["s3 ls".into()],
-            timeout_secs: 0,
+            ..Default::default()
         });
         t.cfg = Arc::new(cfg);
         let mut policy: Policy = toml::from_str(rules).unwrap();

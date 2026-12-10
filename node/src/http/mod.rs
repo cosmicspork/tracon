@@ -1468,6 +1468,9 @@ pub async fn serve(listen: SocketAddr) -> Result<()> {
     // The documents written back out as files, when `[docs] export_dir` says where.
     tokio::spawn(crate::corpus::export::run(store.clone(), cfg.clone()));
 
+    // Files handed to external harnesses, pruned past their day.
+    tokio::spawn(crate::external_files::run());
+
     // `tracon gc --apply` on the operator's timer, when `[gc] every_secs` sets one.
     tokio::spawn(crate::gc_schedule::Schedule::new().run(state.manager.clone(), cfg.clone()));
 

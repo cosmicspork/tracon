@@ -349,6 +349,22 @@ refusals (no token, a stopped caller, the door closed) moved from `-32001` to
 `-31001`, outside the range JSON-RPC and MCP reserve. The plugin socket stays
 on 2025-06-18 and keeps its codes.
 
+## Files the node hands an external harness
+
+A session's files go into its workspace (`.tracon/attachments/`, `.tracon/output/`),
+which an external harness does not have. The node's place for files it hands the
+external harnesses of a channel is `$XDG_RUNTIME_DIR/tracon/external/<channel>/`, on the
+node's own host, where a harness the operator runs beside the node reads them with its
+own shell (`node/src/external_files.rs`). Directories are 0700 and files 0600, so only
+the operator's user reads them, and anything older than 24 hours is pruned when the node
+starts and every hour after. A node with no `XDG_RUNTIME_DIR` (one in a container, a
+service with no login session) has no such place: whatever would have been handed is
+said not to be kept, and why, and nothing else changes.
+
+What lives there now: `output/<run-id>/stdout` and `stderr`, a provider CLI's whole
+output (`provider_cli_run`), redacted of the credential's values. The result gives the
+absolute path of a stream that was cut.
+
 ## The policy change that came with it
 
 Comments stopped being allowed unattended in the same bundle (version 5). The
