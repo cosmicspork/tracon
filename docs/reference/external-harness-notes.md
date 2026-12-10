@@ -299,6 +299,24 @@ Mesh contract 4 came with it, because a contract 3 peer cannot read a null
 `session_id`. A peer does not mirror a session-less approval card: it has no
 session to hang the card on, so the card is answered on the node that holds it.
 
+**A notification is `202` with no body.** The door used to answer
+`notifications/initialized` with `200` and `{}`. Claude Code takes that, and
+Codex CLI 0.175 does not: its client reads it as a broken transport and closes
+it ("Transport channel closed, when send initialized notification"), so every
+channel listed no tools (#1499). Streamable HTTP from 2025-06-18 says a
+notification or a response the client sends is `202 Accepted` with no body, and
+both doors now say exactly that. The same pass made the rest of the transport
+hold: an `MCP-Protocol-Version` the node does not serve is `400` (a missing one
+means 2025-03-26), a batch is answered element by element under 2025-03-26 and
+refused with `400` under the revisions that dropped batches, a body that is not
+JSON is `-32700`, an `initialize` asking for an unknown revision is answered
+with the node's newest (`2025-11-25`) instead of an error, and a cross-origin
+request is `403` before its credential is looked at. Claude Code's
+`server/discover` probe carries no id, which makes it a notification by shape;
+it is still answered as a request with a `null` id, the unknown-method error
+Claude Code was observed to fall back on, rather than a `202` it has not been
+seen to take.
+
 ## The policy change that came with it
 
 Comments stopped being allowed unattended in the same bundle (version 5). The

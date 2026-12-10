@@ -470,6 +470,35 @@ async fn a_cross_origin_page_cannot_drive_the_api_with_a_stolen_ride() {
     assert_eq!(s, StatusCode::OK);
 }
 
+/// A cross-origin request is refused for its Origin before any credential
+/// is looked at, so one with none is `403`, not `401`: MCP's Streamable HTTP
+/// transport asks it of the external endpoint, and the API gets the same.
+#[tokio::test]
+async fn a_cross_origin_request_without_a_credential_is_forbidden() {
+    state::isolate();
+    let n = node();
+    set_token(&n, "trc1.secret").await;
+    for path in ["/api/node", "/mcp/external/work"] {
+        let method = if path.starts_with("/mcp") {
+            "POST"
+        } else {
+            "GET"
+        };
+        let (s, _, v) = call(
+            &n,
+            method,
+            path,
+            REMOTE,
+            "tracon.example",
+            &[("origin", "https://evil.example")],
+            path.starts_with("/mcp")
+                .then(|| json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" })),
+        )
+        .await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "{path}: {v}");
+    }
+}
+
 /// `Origin: null` is an opaque origin — a sandboxed iframe, a `file://` page,
 /// a cross-origin redirect. It can never equal this node's origin, so it is
 /// refused outright rather than read as "no Origin at all" and waved past the

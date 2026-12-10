@@ -3,7 +3,7 @@
 //! the built-in tools.
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -21,6 +21,9 @@ pub struct Server {
     headers: Vec<(String, String)>,
     http: reqwest::Client,
     next_id: AtomicU64,
+    /// The revision `initialize` settled on, sent as `MCP-Protocol-Version`
+    /// on every request after it, as the transport asks from 2025-06-18.
+    version: OnceLock<String>,
 }
 
 impl Server {
@@ -62,6 +65,7 @@ impl Server {
             headers,
             http,
             next_id: AtomicU64::new(1),
+            version: OnceLock::new(),
         })
     }
 
@@ -101,6 +105,9 @@ impl Server {
         for (name, value) in &self.headers {
             request = request.header(name, value);
         }
+        if let Some(version) = self.version.get() {
+            request = request.header("mcp-protocol-version", version);
+        }
         request
             .send()
             .await
@@ -110,7 +117,7 @@ impl Server {
     /// Initializes the server and lists its tools.
     pub async fn connect(self) -> Result<Vec<Box<dyn Tool>>, String> {
         let server = Arc::new(self);
-        server
+        let initialized = server
             .call(
                 "initialize",
                 json!({
@@ -120,6 +127,10 @@ impl Server {
                 }),
             )
             .await?;
+        let version = initialized["protocolVersion"]
+            .as_str()
+            .unwrap_or(PROTOCOL_VERSION);
+        let _ = server.version.set(version.to_string());
         server.notify("notifications/initialized").await?;
         let listed = server.call("tools/list", json!({})).await?;
         let mut tools: Vec<Box<dyn Tool>> = Vec::new();
@@ -237,6 +248,7 @@ impl Tool for McpTool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::response::IntoResponse;
     use axum::routing::post;
     use axum::{Json, Router};
 
@@ -260,14 +272,26 @@ mod tests {
 
     #[tokio::test]
     async fn lists_and_calls_tools_with_the_bearer() {
-        async fn handle(headers: axum::http::HeaderMap, Json(body): Json<Value>) -> Json<Value> {
+        async fn handle(
+            headers: axum::http::HeaderMap,
+            Json(body): Json<Value>,
+        ) -> axum::response::Response {
             assert_eq!(headers["authorization"], "Bearer tok");
             let id = body["id"].clone();
-            Json(match body["method"].as_str().unwrap() {
+            let method = body["method"].as_str().unwrap();
+            if method != "initialize" {
+                assert_eq!(
+                    headers["mcp-protocol-version"], PROTOCOL_VERSION,
+                    "{method}"
+                );
+            }
+            if method == "notifications/initialized" {
+                return axum::http::StatusCode::ACCEPTED.into_response();
+            }
+            Json(match method {
                 "initialize" => {
                     json!({"jsonrpc": "2.0", "id": id, "result": {"protocolVersion": PROTOCOL_VERSION}})
                 }
-                "notifications/initialized" => json!({}),
                 "tools/list" => json!({"jsonrpc": "2.0", "id": id, "result": {"tools": [
                     {"name": "echo", "description": "Echo", "inputSchema": {"type": "object", "properties": {"x": {"type": "string"}}}}
                 ]}}),
@@ -280,6 +304,7 @@ mod tests {
                 }
                 other => panic!("unexpected {other}"),
             })
+            .into_response()
         }
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();

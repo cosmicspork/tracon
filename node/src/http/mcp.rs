@@ -3,6 +3,7 @@
 //! tools, and a token outlives nothing.
 
 use axum::{
+    body::Bytes,
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
@@ -11,6 +12,7 @@ use axum::{
 use serde_json::{json, Value};
 
 use super::api::AppState;
+use crate::mcp::protocol::{self, Kind};
 use crate::mcp::CallContext;
 
 /// `POST /mcp/{session_id}`, with `Authorization: Bearer <session token>`.
@@ -18,8 +20,8 @@ pub async fn handle(
     State(s): State<AppState>,
     Path(session_id): Path<String>,
     headers: HeaderMap,
-    Json(msg): Json<Value>,
-) -> (StatusCode, Json<Value>) {
+    body: Bytes,
+) -> Response {
     let presented = headers
         .get("authorization")
         .and_then(|v| v.to_str().ok())
@@ -34,23 +36,133 @@ pub async fn handle(
             Json(
                 json!({ "jsonrpc": "2.0", "error": { "code": -32001, "message": "unauthorized" } }),
             ),
-        );
+        )
+            .into_response();
     };
 
     let ctx = CallContext::session(session_id, channel, s.node_id.clone());
-    if let Err(error) = s.manager.caller_active(&ctx) {
-        return rpc_error(StatusCode::CONFLICT, &error.to_string());
-    }
-    match s.tools.handle(&ctx, &msg).await {
-        Some(mut response) => {
-            if let Some(session_id) = ctx.session_id() {
-                with_queued_prompts(&s, session_id, &msg, &mut response);
+    serve(&s, &Door::Session(ctx), &headers, &body).await
+}
+
+/// Which door a message came through, and so how a request is answered.
+enum Door {
+    /// A session's harness, inside the boundary.
+    Session(CallContext),
+    /// A harness the operator runs themselves.
+    External(CallContext),
+}
+
+/// One POST, by the Streamable HTTP rules both doors share
+/// ([`protocol`]): a body that is not JSON is `-32700`; a notification or a
+/// response the client sends is `202` with no body; a version header the
+/// node does not serve is `400`; a batch is answered element by element
+/// under the revisions that had batches and refused under the rest.
+async fn serve(s: &AppState, door: &Door, headers: &HeaderMap, body: &[u8]) -> Response {
+    let version = match protocol::header_version(headers) {
+        Ok(v) => v,
+        Err(refused) => return refusal(protocol::INVALID_REQUEST, &refused),
+    };
+    let msg: Value = match serde_json::from_slice(body) {
+        Ok(msg) => msg,
+        Err(e) => return refusal(protocol::PARSE_ERROR, &format!("parse error: {e}")),
+    };
+    match protocol::classify(&msg) {
+        // Claude Code opens with a `server/discover` probe that carries no
+        // id, and falls back to `initialize` on the error it gets back. A
+        // `202` with nothing in it is not an answer it was observed to take,
+        // so the probe is answered as a request with a `null` id.
+        Kind::Notification if protocol::is_discover(&msg) => {
+            let mut probe = msg.clone();
+            probe["id"] = Value::Null;
+            match answer(s, door, &probe).await {
+                Ok(response) => (StatusCode::OK, Json(response)).into_response(),
+                Err((status, why)) => rpc_error(status, &why).into_response(),
             }
-            (StatusCode::OK, Json(response))
         }
-        // A notification: accepted, nothing to say back.
-        None => (StatusCode::OK, Json(json!({}))),
+        Kind::Notification | Kind::Response => StatusCode::ACCEPTED.into_response(),
+        Kind::Invalid => refusal_for(&msg, "invalid request"),
+        Kind::Request => match answer(s, door, &msg).await {
+            Ok(response) => (StatusCode::OK, Json(response)).into_response(),
+            Err((status, why)) => rpc_error(status, &why).into_response(),
+        },
+        Kind::Batch(items) => {
+            if !protocol::batches_allowed(version.as_deref()) {
+                return refusal(
+                    protocol::INVALID_REQUEST,
+                    &format!(
+                        "MCP {} takes one message per POST, not a batch",
+                        version.as_deref().unwrap_or(protocol::ASSUMED)
+                    ),
+                );
+            }
+            if items.is_empty() {
+                return refusal(protocol::INVALID_REQUEST, "an empty batch");
+            }
+            let mut responses = Vec::new();
+            for item in &items {
+                match protocol::classify(item) {
+                    Kind::Request => match answer(s, door, item).await {
+                        Ok(response) => responses.push(response),
+                        Err((status, why)) => return rpc_error(status, &why).into_response(),
+                    },
+                    Kind::Notification | Kind::Response => {}
+                    Kind::Invalid | Kind::Batch(_) => responses.push(protocol::error(
+                        item.get("id"),
+                        protocol::INVALID_REQUEST,
+                        "invalid request",
+                    )),
+                }
+            }
+            if responses.is_empty() {
+                StatusCode::ACCEPTED.into_response()
+            } else {
+                (StatusCode::OK, Json(Value::Array(responses))).into_response()
+            }
+        }
     }
+}
+
+/// One request's response, or the HTTP refusal that stands for the whole
+/// POST (the caller is no longer active).
+async fn answer(s: &AppState, door: &Door, msg: &Value) -> Result<Value, Refused> {
+    match door {
+        Door::Session(ctx) => {
+            if let Err(error) = s.manager.caller_active(ctx) {
+                return Err((StatusCode::CONFLICT, error.to_string()));
+            }
+            let mut response = s.tools.handle(ctx, msg).await.unwrap_or(Value::Null);
+            if let Some(session_id) = ctx.session_id() {
+                with_queued_prompts(s, session_id, msg, &mut response);
+            }
+            Ok(response)
+        }
+        Door::External(ctx) => answer_external(s, ctx, msg).await,
+    }
+}
+
+/// Why a whole POST is refused, whatever else it carried.
+type Refused = (StatusCode, String);
+
+/// A `400` carrying a JSON-RPC error with no id.
+fn refusal(code: i64, message: &str) -> Response {
+    (
+        StatusCode::BAD_REQUEST,
+        Json(protocol::error(None, code, message)),
+    )
+        .into_response()
+}
+
+/// A `400` for an unreadable message, carrying its id when it has one.
+fn refusal_for(msg: &Value, message: &str) -> Response {
+    (
+        StatusCode::BAD_REQUEST,
+        Json(protocol::error(
+            msg.get("id"),
+            protocol::INVALID_REQUEST,
+            message,
+        )),
+    )
+        .into_response()
 }
 
 /// Append what the operator sent while this session's turn was running to
@@ -99,7 +211,7 @@ pub async fn handle_external(
     State(s): State<AppState>,
     Path(channel): Path<String>,
     headers: HeaderMap,
-    Json(msg): Json<Value>,
+    body: Bytes,
 ) -> Response {
     if !s.cfg.external.enabled {
         return rpc_error(
@@ -107,20 +219,6 @@ pub async fn handle_external(
             "this node does not answer harnesses outside the boundary: set [external] enabled = true in node.toml and restart",
         )
         .into_response();
-    }
-    // A newer client probes with `server/discover` before it initializes, and
-    // falls back to `initialize` when the method is unknown.
-    if msg.get("method").and_then(Value::as_str) == Some("server/discover") {
-        let id = msg.get("id").cloned().unwrap_or(Value::Null);
-        return (
-            StatusCode::OK,
-            Json(json!({
-                "jsonrpc": "2.0",
-                "id": id,
-                "error": { "code": -32601, "message": "unsupported method server/discover" },
-            })),
-        )
-            .into_response();
     }
     let (lane, pid) = caller_labels(&headers);
     let ctx = CallContext::external(lane, channel, s.node_id.clone())
@@ -131,7 +229,7 @@ pub async fn handle_external(
             .note(&ctx.channel, ctx.lane(), pid)
             .await;
     }
-    answer_external(&s, &ctx, &msg).await.into_response()
+    serve(&s, &Door::External(ctx), &headers, &body).await
 }
 
 /// The header a harness labels its calls with, so the operator can tell its
@@ -181,13 +279,9 @@ fn caller_labels(headers: &HeaderMap) -> (Option<String>, Option<u32>) {
     (lane, pid)
 }
 
-async fn answer_external(
-    s: &AppState,
-    ctx: &CallContext,
-    msg: &Value,
-) -> (StatusCode, Json<Value>) {
+async fn answer_external(s: &AppState, ctx: &CallContext, msg: &Value) -> Result<Value, Refused> {
     if let Err(e) = s.manager.caller_active(ctx) {
-        return rpc_error(StatusCode::UNPROCESSABLE_ENTITY, &e.to_string());
+        return Err((StatusCode::UNPROCESSABLE_ENTITY, e.to_string()));
     }
     // A boundaried session's calls arrive as harness events and land in its
     // log on the way past. Nothing reports these, so the door records them:
@@ -233,9 +327,9 @@ async fn answer_external(
                     json!({ "title": title, "status": if failed { "error" } else { "ok" } }),
                 );
             }
-            (StatusCode::OK, Json(response))
+            Ok(response)
         }
-        None => (StatusCode::OK, Json(json!({}))),
+        None => Ok(Value::Null),
     }
 }
 
