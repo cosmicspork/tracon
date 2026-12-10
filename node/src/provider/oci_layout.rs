@@ -90,6 +90,12 @@ pub fn reconfigure(input: impl Read, output: impl Write, how: &Reconfigure) -> R
             .to_string_lossy()
             .trim_start_matches("./")
             .to_string();
+        // `container image save` opens with an entry for the layout's root,
+        // `./`, which names nothing a layout needs and which tar cannot
+        // write back under an empty path.
+        if path.is_empty() || path == "." {
+            continue;
+        }
         let mut header = entry.header().clone();
         if header.entry_type().is_dir() || entry.size() > SMALL {
             // By path rather than the header's own name field, which a long
@@ -454,6 +460,60 @@ pub(crate) mod tests {
         assert_eq!(layers.len(), 1);
         assert_eq!(after.get(layers[0].0), Some(layers[0].1));
         assert_eq!(after.len(), before.len());
+    }
+
+    /// `saved` as `container image save` actually lays it out: a `./` entry
+    /// for the root first, then every path under `./`.
+    fn under_dot(saved: &[u8]) -> Vec<u8> {
+        let mut out = tar::Builder::new(Vec::new());
+        let mut root = tar::Header::new_ustar();
+        root.as_old_mut().name[..2].copy_from_slice(b"./");
+        root.set_entry_type(tar::EntryType::Directory);
+        root.set_mode(0o755);
+        root.set_size(0);
+        root.set_cksum();
+        out.append(&root, std::io::empty()).unwrap();
+        for (path, bytes) in files(saved) {
+            let mut header = tar::Header::new_ustar();
+            header.set_size(bytes.len() as u64);
+            header.set_mode(0o644);
+            out.append_data(&mut header, format!("./{path}"), bytes.as_slice())
+                .unwrap();
+        }
+        out.into_inner().unwrap()
+    }
+
+    #[test]
+    fn a_layout_saved_under_its_root_entry_is_configured() {
+        let saved = under_dot(&saved_commit("localhost/snap-app-commit"));
+        assert!(
+            tar::Archive::new(saved.as_slice())
+                .entries()
+                .unwrap()
+                .any(|e| e.unwrap().path_bytes().as_ref() == b"./"),
+            "the fixture opens with ./"
+        );
+        let how = Reconfigure {
+            parent: &json!({"Env": ["PATH=/usr/bin"]}),
+            labels: &[],
+            from_name: "localhost/snap-app-commit",
+            to_name: "localhost/snap-app",
+            reference: "localhost/snap-app:k1",
+            created: "2026-12-10T00:00:00Z",
+        };
+        let mut out = Vec::new();
+        reconfigure(saved.as_slice(), &mut out, &how).unwrap();
+        let after = files(&out);
+        assert!(
+            after.keys().all(|p| !p.is_empty() && p != "."),
+            "{:?}",
+            after.keys()
+        );
+        let (top, _) = config_of(&after);
+        assert_eq!(
+            top["annotations"]["io.containerd.image.name"],
+            "localhost/snap-app:k1"
+        );
     }
 
     #[test]
