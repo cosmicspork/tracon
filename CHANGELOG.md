@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.74.1](https://github.com/cosmicspork/tracon/compare/v0.74.0...v0.74.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* **apple:** save snapshots and repo images through the shared container CLI ([#1513](https://github.com/cosmicspork/tracon/issues/1513)) ([030dce0](https://github.com/cosmicspork/tracon/commit/030dce0e181bd085f3d08265c32a8bee4c111bf2))
+
 ## [0.74.0](https://github.com/cosmicspork/tracon/compare/v0.73.0...v0.74.0) (2026-12-10)
 
 
