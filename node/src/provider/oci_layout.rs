@@ -65,8 +65,11 @@ const MANIFEST_TYPES: [&str; 2] = [
     "application/vnd.docker.distribution.manifest.v2+json",
 ];
 
-/// The annotations an OCI layout names an image under.
-const NAME_ANNOTATIONS: [&str; 2] = [
+/// The annotations an OCI layout names an image under. `container image
+/// load` names what it loads by the first alone, so it leads: a layout
+/// given no recognised name gets that one.
+const NAME_ANNOTATIONS: [&str; 3] = [
+    "com.apple.containerization.image.name",
     "io.containerd.image.name",
     "org.opencontainers.image.ref.name",
 ];
@@ -356,7 +359,7 @@ pub(crate) mod tests {
         let index = serde_json::to_vec(&json!({
             "schemaVersion": 2,
             "manifests": [{"mediaType": INDEX_TYPES[0], "digest": format!("sha256:{}", sha(&nested)), "size": nested.len(),
-                           "annotations": {"io.containerd.image.name": format!("{name}:k1"), "org.opencontainers.image.ref.name": "k1"}}],
+                           "annotations": {"com.apple.containerization.image.name": format!("{name}:k1"), "io.containerd.image.name": format!("{name}:k1"), "org.opencontainers.image.ref.name": "k1"}}],
         }))
         .unwrap();
         let mut out = tar::Builder::new(Vec::new());
@@ -444,6 +447,10 @@ pub(crate) mod tests {
             old["rootfs"].clone()
         });
         assert_eq!(
+            top["annotations"]["com.apple.containerization.image.name"],
+            "localhost/snap-app:k1"
+        );
+        assert_eq!(
             top["annotations"]["io.containerd.image.name"],
             "localhost/snap-app:k1"
         );
@@ -510,6 +517,10 @@ pub(crate) mod tests {
             after.keys()
         );
         let (top, _) = config_of(&after);
+        assert_eq!(
+            top["annotations"]["com.apple.containerization.image.name"],
+            "localhost/snap-app:k1"
+        );
         assert_eq!(
             top["annotations"]["io.containerd.image.name"],
             "localhost/snap-app:k1"

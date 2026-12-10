@@ -2161,8 +2161,9 @@ mod tests {
         assert_eq!(loaded.len(), 1);
         let files = super::super::oci_layout::tests::files(&loaded[0]);
         let (top, config) = super::super::oci_layout::tests::config_of(&files);
+        // What `container image load` names it by.
         assert_eq!(
-            top["annotations"]["io.containerd.image.name"],
+            top["annotations"]["com.apple.containerization.image.name"],
             "localhost/snap-app:k1"
         );
         let inner = &config["config"];

@@ -353,9 +353,12 @@ async fn a_repository_is_prepared_once_and_its_sessions_start_from_the_snapshot(
         .await
         .unwrap_or_default();
     b.remove(&snapshot).await;
-    // The preparation's own token is not kept in the image.
+    // The preparation's own token is not kept in the image: a snapshot takes
+    // its parent's configuration, so the variable is absent, or at most empty.
     assert!(
-        inspected.contains("\"TRACON_SANDBOX_TOKEN=\""),
+        inspected
+            .match_indices("TRACON_SANDBOX_TOKEN=")
+            .all(|(at, name)| inspected[at + name.len()..].starts_with('"')),
         "{inspected}"
     );
     assert!(
@@ -440,7 +443,7 @@ async fn build_steps_reach_only_their_egress_and_end_as_the_bases_user() {
             "rm -rf /var/lib/apt/lists/*".into(),
             "if curl -fsS --max-time 10 https://example.com >/dev/null; then echo reached-$((1+1)); fi".into(),
             "if curl -fsS --noproxy '*' --max-time 10 https://1.1.1.1 >/dev/null; then echo direct-$((1+1)); fi".into(),
-            "curl -sS --max-time 10 -o /dev/null -w 'mirror %{http_code}\\n' https://archive.ubuntu.com/ubuntu/".into(),
+            "curl -sS --max-time 10 -o /dev/null -w 'mirror %{http_code}\\n' https://archive.ubuntu.com/ubuntu/dists/noble/InRelease".into(),
             "id -u > /built-by".into(),
         ],
         egress: vec!["apt".into()],
