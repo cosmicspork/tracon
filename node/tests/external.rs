@@ -2317,21 +2317,108 @@ async fn a_session_id_a_client_still_sends_is_ignored() {
 }
 /// The probe a newer client sends before `initialize` is refused as an
 /// unknown method, so the client falls back, and it attaches nothing: no
-/// session row, and no id handed out.
+/// session row, and no id handed out. Claude Code's carries no id, and is
+/// answered all the same rather than accepted as a notification.
 #[tokio::test]
 async fn a_discovery_probe_attaches_nothing() {
     state::isolate();
     let h = harness_with(enabled()).await;
-    let (status, body, echoed) = mcp_as(
-        &h.operator,
-        "work",
-        None,
+    for probe in [
         json!({ "jsonrpc": "2.0", "id": 1, "method": "server/discover" }),
+        json!({ "jsonrpc": "2.0", "method": "server/discover" }),
+    ] {
+        let (status, body, echoed) = mcp_as(&h.operator, "work", None, probe).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["error"]["code"], -32601, "{body}");
+        assert_eq!(echoed, None);
+    }
+    assert_no_sessions(&h);
+}
+
+/// A POST with extra headers and a raw body: the status and the body's text.
+async fn mcp_raw(app: &axum::Router, headers: &[(&str, &str)], body: &str) -> (StatusCode, String) {
+    let mut req = Request::builder()
+        .method("POST")
+        .uri("/mcp/external/work")
+        .header("host", "127.0.0.1:7420")
+        .header("content-type", "application/json");
+    for (name, value) in headers {
+        req = req.header(*name, *value);
+    }
+    let res = app
+        .clone()
+        .oneshot(req.body(Body::from(body.to_string())).unwrap())
+        .await
+        .unwrap();
+    let status = res.status();
+    let bytes = axum::body::to_bytes(res.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    (status, String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// What Streamable HTTP asks of the transport, before any tool: Codex's
+/// client closes a transport that answers a notification with `200 {}`.
+#[tokio::test]
+async fn the_door_keeps_the_streamable_http_rules() {
+    state::isolate();
+    let h = harness_with(enabled()).await;
+    let app = &h.operator;
+    let json = |s: &str| serde_json::from_str::<Value>(s).unwrap_or(Value::Null);
+
+    // A notification, and a response the client sends: 202, no body.
+    for body in [
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+        r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}"#,
+        r#"{"jsonrpc":"2.0","id":"s1","result":{}}"#,
+    ] {
+        let (status, text) = mcp_raw(app, &[], body).await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+        assert!(text.is_empty(), "{body}: {text}");
+    }
+
+    // A version the node does not serve: 400. One it serves: answered.
+    let ping = r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#;
+    let (status, _) = mcp_raw(app, &[("mcp-protocol-version", "1999-01-01")], ping).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, text) = mcp_raw(app, &[("mcp-protocol-version", "2025-06-18")], ping).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json(&text)["result"], json!({}), "{text}");
+
+    // A batch under 2025-03-26 (no header) is answered element by element;
+    // its notifications get nothing back. Under 2025-06-18 it is refused.
+    let batch = r#"[{"jsonrpc":"2.0","id":1,"method":"ping"},
+                    {"jsonrpc":"2.0","method":"notifications/initialized"},
+                    {"jsonrpc":"2.0","id":2,"method":"ping"}]"#;
+    let (status, text) = mcp_raw(app, &[], batch).await;
+    assert_eq!(status, StatusCode::OK);
+    let ids: Vec<Value> = json(&text)
+        .as_array()
+        .unwrap_or_else(|| panic!("{text}"))
+        .iter()
+        .map(|r| r["id"].clone())
+        .collect();
+    assert_eq!(ids, [json!(1), json!(2)]);
+    let (status, text) = mcp_raw(
+        app,
+        &[],
+        r#"[{"jsonrpc":"2.0","method":"notifications/initialized"}]"#,
     )
     .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["error"]["code"], -32601, "{body}");
-    assert_eq!(echoed, None);
+    assert_eq!(status, StatusCode::ACCEPTED, "{text}");
+    let (status, text) = mcp_raw(app, &[("mcp-protocol-version", "2025-06-18")], batch).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(json(&text)["error"]["code"], -32600, "{text}");
+
+    // Not JSON: a JSON-RPC parse error. An id with no method: invalid.
+    let (status, text) = mcp_raw(app, &[], r#"{"jsonrpc":"2.0","id":1,"me"#).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(json(&text)["error"]["code"], -32700, "{text}");
+    let (status, text) = mcp_raw(app, &[], r#"{"jsonrpc":"2.0","id":10}"#).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(json(&text)["error"]["code"], -32600, "{text}");
+    assert_eq!(json(&text)["id"], 10, "{text}");
+
     assert_no_sessions(&h);
 }
 

@@ -3337,6 +3337,25 @@ async fn a_registered_session_can_list_tools_and_a_wrong_token_cannot() {
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
+/// A notification is accepted with `202` and no body, as Streamable HTTP
+/// asks: a client that reads `200 {}` as a broken transport closes it.
+#[tokio::test]
+async fn a_notification_from_a_session_is_accepted_with_no_body() {
+    state::isolate();
+    let (app, store, manager) = mcp_harness(BROKER_STORE).await;
+    let sid = insert_running_session(&store, 0);
+    let token = manager.register_tool_token_for_test(&sid, "work").await;
+    let (status, body) = mcp_call(
+        &app,
+        &sid,
+        &token,
+        json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    assert_eq!(body, Value::Null);
+}
+
 #[tokio::test]
 async fn a_session_on_an_unbound_channel_is_offered_no_tools() {
     state::isolate();

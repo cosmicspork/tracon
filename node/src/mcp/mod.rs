@@ -25,6 +25,7 @@ pub mod operator;
 pub mod parity;
 pub mod plugin_host;
 pub mod plugin_ops;
+pub mod protocol;
 pub mod provider_cli;
 pub mod review;
 pub mod schema;
@@ -53,24 +54,6 @@ use crate::{
 /// `kinds = ["tool"]` match the tool's name exactly for allow, and any
 /// substring of name-plus-arguments for deny.
 pub const TOOL_KIND: &str = "tool";
-
-/// The MCP protocol version the node speaks, and announces to a client that
-/// names none.
-const PROTOCOL_VERSION: &str = "2025-06-18";
-
-/// The revisions this server will serve, newest first. Its whole surface is
-/// `initialize`, `tools/list`, `tools/call` and `ping`, which are unchanged
-/// across these, so an older client is answered in its own revision rather
-/// than being told a newer number it did not ask for. A revision that is not
-/// on this list is refused by name: the only client here is a harness the node
-/// launched, and one speaking an unknown MCP is a compatibility fault worth
-/// seeing rather than a handshake to muddle through.
-///
-/// `2025-11-25` is what Claude Code 2.1.247, 2.1.295 and 2.1.335 announce (observed
-/// against the CLI: refusing it is exactly the "failed" MCP server its init
-/// frame then reports, and the session never gets its tools).
-const SUPPORTED_PROTOCOL_VERSIONS: [&str; 4] =
-    ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
 pub struct Tools {
     pub broker: SharedBroker,
@@ -5296,14 +5279,11 @@ impl Tools {
         let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
         let params = msg.get("params").cloned().unwrap_or(Value::Null);
         let result = match method {
-            "initialize" => match negotiate_protocol(&params) {
-                Ok(version) => Ok(json!({
-                    "protocolVersion": version,
-                    "capabilities": { "tools": { "listChanged": false } },
-                    "serverInfo": { "name": "tracon", "version": env!("CARGO_PKG_VERSION") },
-                })),
-                Err(e) => Err(e),
-            },
+            "initialize" => Ok(json!({
+                "protocolVersion": protocol::negotiate(&params),
+                "capabilities": { "tools": { "listChanged": false } },
+                "serverInfo": { "name": "tracon", "version": env!("CARGO_PKG_VERSION") },
+            })),
             "tools/list" => {
                 self.refresh_upstream(&ctx.node_id, false).await;
                 // Plan and review sessions are offered no plugin's tools, so
@@ -5345,21 +5325,6 @@ impl Tools {
             }
         })
     }
-}
-
-/// The revision an `initialize` asks for, refused by name when it is not one
-/// this server serves. A client that names none gets this server's own.
-fn negotiate_protocol(params: &Value) -> Result<String, String> {
-    let Some(asked) = params.get("protocolVersion").and_then(Value::as_str) else {
-        return Ok(PROTOCOL_VERSION.to_string());
-    };
-    if SUPPORTED_PROTOCOL_VERSIONS.contains(&asked) {
-        return Ok(asked.to_string());
-    }
-    Err(format!(
-        "client announces MCP protocol {asked}; this node supports {}",
-        SUPPORTED_PROTOCOL_VERSIONS.join(", ")
-    ))
 }
 
 /// The node's own consequential verbs, which carry their scope in
@@ -6824,12 +6789,11 @@ mod tests {
         assert!(names.contains(&github::PR_STATUS) && names.contains(&github::PR_THREADS));
     }
 
-    /// The only client here is a harness this node launched. One announcing
-    /// an MCP revision the node does not serve is a compatibility fault worth
-    /// seeing: it is refused by name rather than answered with a version
-    /// number it did not ask for and cannot read.
+    /// A client asking for a revision the node does not serve is answered
+    /// with the node's newest, and decides itself whether it can speak it:
+    /// the lifecycle's version negotiation, rather than an error.
     #[tokio::test]
-    async fn an_unsupported_mcp_revision_is_refused_by_name() {
+    async fn an_unsupported_mcp_revision_is_answered_with_the_newest() {
         let t = tools(STORE);
         let res = t
             .handle(
@@ -6839,10 +6803,7 @@ mod tests {
             )
             .await
             .unwrap();
-        assert!(res["result"].is_null(), "{res}");
-        let message = res["error"]["message"].as_str().unwrap_or_default();
-        assert!(message.contains("2099-01-01"), "{message}");
-        assert!(message.contains(PROTOCOL_VERSION), "{message}");
+        assert_eq!(res["result"]["protocolVersion"], protocol::LATEST, "{res}");
     }
 
     /// A revision this server does serve is answered in that revision: the
@@ -6851,7 +6812,7 @@ mod tests {
     #[tokio::test]
     async fn a_supported_mcp_revision_is_answered_in_its_own_terms() {
         let t = tools(STORE);
-        for asked in SUPPORTED_PROTOCOL_VERSIONS {
+        for asked in protocol::LEGACY {
             let res = t
                 .handle(
                     &ctx("work"),

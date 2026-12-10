@@ -704,6 +704,22 @@ pub async fn guard(
         return Ok(next.run(req).await);
     }
 
+    // A credential is not enough on its own: a cross-site page carries its own
+    // Origin, and the browser attaches the cookie to the request it makes to
+    // this node. Requiring the two to agree is what keeps that page from
+    // driving the API. It is checked before the credential, so a cross-origin
+    // request is `403` whether or not it carries one, as MCP's Streamable
+    // HTTP transport asks of its endpoints.
+    if let Some(o) = origin {
+        let same = host.is_some_and(|h| hostname(o) == hostname(h));
+        if !same {
+            return Err(ApiError::new(
+                StatusCode::FORBIDDEN,
+                "cross-origin request refused",
+            ));
+        }
+    }
+
     // 3. A cookie, or the token itself for non-browser clients.
     let now = now_ms();
     let store = state.store().clone();
@@ -737,20 +753,6 @@ pub async fn guard(
             StatusCode::UNAUTHORIZED,
             "authentication required",
         ));
-    }
-
-    // A credential is not enough on its own: a cross-site page carries its own
-    // Origin, and the browser attaches the cookie to the request it makes to
-    // this node. Requiring the two to agree is what keeps that page from
-    // driving the API.
-    if let Some(o) = origin {
-        let same = host.is_some_and(|h| hostname(o) == hostname(h));
-        if !same {
-            return Err(ApiError::new(
-                StatusCode::FORBIDDEN,
-                "cross-origin request refused",
-            ));
-        }
     }
 
     let mut response = next.run(req).await;
