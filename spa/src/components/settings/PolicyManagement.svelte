@@ -492,6 +492,6 @@
   summary { color: var(--acc); cursor: pointer; font-weight: 500; }
   .confirm { display: flex; align-items: center; gap: .6rem; min-height: 36px; color: var(--ink); }
   .ok { color: var(--ok); }
-  .bad { color: var(--crit); }
+  .bad { color: var(--crit); overflow-wrap: anywhere; }
   .dim { color: var(--ink2); }
 </style>

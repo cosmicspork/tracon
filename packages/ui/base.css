@@ -481,6 +481,9 @@ a.qrow:hover { --tone-ground: var(--s2); background-color: var(--s2); }
 .qrow .ti .sid { font: 11.5px var(--mono); color: var(--dim); margin-left: 8px; }
 .qrow > .side { display: flex; align-items: center; gap: 10px; align-self: center; font: 12px var(--mono); color: var(--ink2); white-space: nowrap; }
 .qrow-meta { font: 11.5px var(--mono); color: var(--ink2); margin-top: 3px; display: flex; gap: 3px 6px; flex-wrap: wrap; align-items: center; min-width: 0; }
+/* A fact with no break in it (a digest, a path, a long error) breaks
+   anywhere rather than widening the row, and with it the page. */
+.qrow-meta > * { min-width: 0; overflow-wrap: anywhere; }
 .qrow-meta > * + :not(.chip)::before, .qrow-meta > .chip + :not(.chip)::before { content: '·'; color: var(--dim); margin-right: 6px; }
 .qrow-meta a { color: var(--ink2); text-decoration: underline; text-underline-offset: 2px; }
 .qrow-meta .i { margin-right: 4px; }
@@ -516,7 +519,7 @@ a.qrow:hover { --tone-ground: var(--s2); background-color: var(--s2); }
 .phead { display: flex; align-items: center; gap: 10px 14px; flex-wrap: wrap; }
 .phead .h4 { margin: 0; }
 .phead .grow { flex: 1; }
-.toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
 .toolbar .grow { flex: 1; min-width: 120px; }
 .crumb { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; font: 12px var(--mono); color: var(--dim); }
 .crumb .lnk { font: 12.5px var(--sans); }
@@ -662,10 +665,18 @@ details.card[open] > summary.chead { padding-bottom: 8px; }
 .secnav { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
 .secnav .segmented { flex: none; max-width: 100%; overflow-x: auto; scrollbar-width: none; flex-wrap: nowrap; }
 .secnav .segmented button { white-space: nowrap; }
+/* A toolbar's segmented choice (a list's tabs) scrolls the same way, so a
+   long tab never widens the page. */
+.toolbar .segmented { max-width: 100%; overflow-x: auto; scrollbar-width: none; flex-wrap: nowrap; }
+.toolbar .segmented button { white-space: nowrap; flex: none; }
 .segmented .n { margin-left: 6px; color: var(--dim); }
 .segmented .n.wait { color: var(--wait); }
 
 @media (max-width: 700px) {
+  /* A chip that says a sentence (a reviewer that cannot be reached) wraps
+     on a phone rather than widening the page; a short one still moves to
+     the next line whole. */
+  .chip.solid { white-space: normal; max-width: 100%; }
   .kv, .kv.two { grid-template-columns: minmax(0, 1fr); }
   .kv > dd { margin-bottom: 6px; }
   .fgrid, .fgrid.three { grid-template-columns: minmax(0, 1fr); }
