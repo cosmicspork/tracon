@@ -397,6 +397,10 @@ impl ContainerCli for Shared {
     async fn run(&self, args: &[String]) -> Result<String, CliError> {
         self.0.run(args).await
     }
+
+    fn save(&self, image: &str) -> Result<Box<dyn std::io::Read + Send>, CliError> {
+        self.0.save(image)
+    }
 }
 
 /// What `container image inspect` says of an image, as far as it is read.

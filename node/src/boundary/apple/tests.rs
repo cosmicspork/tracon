@@ -769,3 +769,27 @@ async fn a_held_base_is_named_as_configured_without_a_pull() {
         "{calls:?}"
     );
 }
+
+/// A `container` that can save, as the real one can.
+struct Saving;
+
+#[async_trait]
+impl ContainerCli for Saving {
+    async fn run(&self, _args: &[String]) -> Result<String, CliError> {
+        Ok(String::new())
+    }
+
+    fn save(&self, image: &str) -> Result<Box<dyn std::io::Read + Send>, CliError> {
+        Ok(Box::new(std::io::Cursor::new(format!(
+            "archive of {image}"
+        ))))
+    }
+}
+
+#[test]
+fn the_shared_cli_saves_through_the_one_it_wraps() {
+    let shared = Shared(Arc::new(Saving));
+    let mut archive = String::new();
+    std::io::Read::read_to_string(&mut shared.save("snap").unwrap(), &mut archive).unwrap();
+    assert_eq!(archive, "archive of snap");
+}
