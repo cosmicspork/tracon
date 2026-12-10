@@ -401,6 +401,7 @@ pub const KEYS: &[KeySpec] = &[
     live("gc.every_secs"),
     live("gc.archive_ended_after_secs"),
     live("gc.caches"),
+    live("gc.builder"),
     // [[docs.kind]]
     live("docs.kind.prefix"),
     live("docs.kind.label"),

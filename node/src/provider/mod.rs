@@ -36,6 +36,7 @@ pub mod capabilities;
 pub mod digitalocean;
 pub mod kubernetes;
 pub mod memory;
+pub mod oci_layout;
 pub mod placement;
 pub mod podman;
 pub mod probe;

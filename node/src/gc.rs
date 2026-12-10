@@ -351,9 +351,14 @@ pub struct Item {
     /// An image's class (`crate::image_gc::Class`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub class: Option<&'static str>,
-    /// About what removing an image frees, in bytes.
+    /// About what removing an image frees, in bytes; for a builder, what
+    /// its cache takes on the host's disk.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub size: Option<u64>,
+    /// The host disk a reclaimed builder returned, in bytes, as measured
+    /// after it went.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub freed: Option<u64>,
 }
 
 fn verdict(remove: bool, reason: impl Into<String>) -> (bool, String) {
@@ -791,6 +796,7 @@ fn item(kind: &'static str, name: String, remove: bool, reason: String) -> Item 
         error: None,
         class: None,
         size: None,
+        freed: None,
     }
 }
 
@@ -799,6 +805,9 @@ fn item(kind: &'static str, name: String, remove: bool, reason: String) -> Item 
 pub struct Sweep {
     /// Dependency caches are candidates too.
     pub caches: bool,
+    /// The image builder's cache is reclaimed too (`tracon gc --builder`).
+    /// Without it a builder is listed and never touched.
+    pub builder: bool,
     pub apply: bool,
     /// What older nodes made that nothing runs any more (harness images,
     /// layered and superseded `-src` repository images) is a candidate too.
@@ -958,6 +967,102 @@ fn log_reclaimable(swept: &[crate::image_gc::Swept], applied: bool) {
     }
 }
 
+/// The image builder's cache, listed whether or not it is asked for: no
+/// owner label ties a builder or its records to this node, so it is taken
+/// as shared, and only `Sweep::builder` reclaims it. A preview, or a sweep
+/// without `builder`, never starts, stops or changes a builder.
+async fn builder_items(backend: &dyn Backend, cfg: &Config, sweep: &Sweep) -> Vec<Item> {
+    match backend.kind() {
+        "apple" => {
+            let cli = crate::provider::apple::SystemCli {
+                bin: cfg.runtime.apple.container.clone(),
+            };
+            vec![apple_builder(&cli, &crate::provider::apple::builder_disk(), sweep).await]
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// `container`'s builder VM as one item: its disk's allocated size, and
+/// with `builder` and `apply`, deleted while it is stopped
+/// (`provider::apple::reclaim_builder`).
+pub async fn apple_builder(
+    cli: &dyn crate::provider::apple::ContainerCli,
+    disk: &Path,
+    sweep: &Sweep,
+) -> Item {
+    use crate::provider::apple::{self as apple, BuilderStatus};
+    let measured = apple::measure_builder(cli, disk).await;
+    let size = match (&measured.on_disk, measured.state) {
+        (Some(bytes), _) => format!("{} on this Mac's disk", crate::gc_schedule::bytes(*bytes)),
+        (None, BuilderStatus::Absent) => "no builder".to_string(),
+        (None, _) => format!("could not measure it: no disk at {}", disk.display()),
+    };
+    let inside = measured
+        .in_buildkit
+        .as_ref()
+        .map(|total| format!(", {total} counted inside BuildKit"))
+        .unwrap_or_default();
+    let shared = "container's one builder, shared with your own `container build` and \
+                  anything else on this Mac that builds";
+    let (remove, why) = match (measured.state, sweep.builder) {
+        (BuilderStatus::Absent, _) => (false, "nothing to reclaim".to_string()),
+        (_, false) => (
+            false,
+            "`tracon gc --builder --apply` deletes it while it is stopped".to_string(),
+        ),
+        (BuilderStatus::Stopped, true) => (
+            true,
+            "deleted while stopped; the next build makes it again with an empty cache, \
+             which drops the cache of your own builds too"
+                .to_string(),
+        ),
+        (BuilderStatus::Running, true) => (
+            false,
+            "kept: it is running, so a build is using it; ask again once it is stopped".to_string(),
+        ),
+        (BuilderStatus::Unknown, true) => (
+            false,
+            "kept: its status could not be read, so it is taken as running".to_string(),
+        ),
+    };
+    let mut item = item(
+        "builder",
+        format!("container builder ({})", apple::BUILDER_NAME),
+        remove,
+        format!("{size}{inside}; {shared}; {why}"),
+    );
+    item.size = measured.on_disk;
+    if remove && sweep.apply {
+        match apple::reclaim_builder(&apple::BUILDER, cli, disk).await {
+            Ok(freed) => {
+                item.removed = true;
+                item.freed = Some(freed);
+            }
+            Err(error) => item.error = Some(error),
+        }
+    }
+    item
+}
+
+/// What a build that ran out of disk says, besides the builder's words:
+/// where to look for space. `tracon gc` lists it, the image builder's cache
+/// included, which grows out of sight of everything else (#1410).
+pub const DISK_FULL_HINT: &str = "the disk is full: `tracon gc` lists what can be reclaimed, \
+     the image builder's cache included (`tracon gc --builder --apply`)";
+
+/// `failure`, with [`DISK_FULL_HINT`] when it failed for want of disk.
+pub fn with_disk_full_hint(
+    mut failure: crate::boundary::BuildFailure,
+) -> crate::boundary::BuildFailure {
+    let full = |text: &str| text.contains("No space left on device");
+    if (full(&failure.error) || full(&failure.log_tail)) && !failure.error.contains(DISK_FULL_HINT)
+    {
+        failure.error = format!("{}; {DISK_FULL_HINT}", failure.error.trim_end());
+    }
+    failure
+}
+
 /// Name every piece of runtime storage and, with `apply`, remove the ones
 /// whose owner is over. A volume a harness still mounts is refused by the
 /// backend and reported, not forced.
@@ -1013,6 +1118,7 @@ pub async fn sweep(
             });
         }
     }
+    items.extend(builder_items(backend, cfg, &sweep).await);
     let state_dir = Config::state_dir();
     let staging = backend
         .sandbox_files_store()
@@ -1042,6 +1148,119 @@ pub async fn sweep(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `container` answering for a builder in `state`; `delete` removes
+    /// its disk.
+    struct AppleBuilder {
+        state: std::sync::Mutex<&'static str>,
+        disk: PathBuf,
+        deleted: std::sync::Mutex<bool>,
+    }
+
+    #[async_trait::async_trait]
+    impl crate::provider::apple::ContainerCli for AppleBuilder {
+        async fn run(&self, args: &[String]) -> Result<String, crate::provider::apple::CliError> {
+            match args[1].as_str() {
+                "status" => Ok(serde_json::json!([
+                    {"id": "buildkit", "status": {"state": *self.state.lock().unwrap()}}
+                ])
+                .to_string()),
+                "delete" => {
+                    *self.deleted.lock().unwrap() = true;
+                    std::fs::remove_file(&self.disk).unwrap();
+                    Ok(String::new())
+                }
+                _ => Ok(String::new()),
+            }
+        }
+    }
+
+    fn apple_builder_in(state: &'static str) -> (AppleBuilder, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let disk = dir.path().join("rootfs.ext4");
+        std::fs::write(&disk, vec![1u8; 128 * 1024]).unwrap();
+        (
+            AppleBuilder {
+                state: std::sync::Mutex::new(state),
+                disk,
+                deleted: std::sync::Mutex::new(false),
+            },
+            dir,
+        )
+    }
+
+    /// The builder is always listed with its size, and nothing short of
+    /// `--builder --apply` touches it.
+    #[tokio::test]
+    async fn the_builder_is_listed_and_only_reclaimed_when_asked() {
+        let (cli, _dir) = apple_builder_in("stopped");
+        let plain = Sweep {
+            apply: true,
+            caches: true,
+            ..Default::default()
+        };
+        let listed = apple_builder(&cli, &cli.disk, &plain).await;
+        assert_eq!(listed.kind, "builder");
+        assert!(!listed.remove && !listed.removed, "{listed:?}");
+        assert!(listed.size.unwrap() > 0);
+        assert!(listed.reason.contains("--builder"), "{}", listed.reason);
+        assert!(listed.reason.contains("shared"), "{}", listed.reason);
+        assert!(!*cli.deleted.lock().unwrap());
+
+        let preview = Sweep {
+            builder: true,
+            ..Default::default()
+        };
+        let previewed = apple_builder(&cli, &cli.disk, &preview).await;
+        assert!(previewed.remove && !previewed.removed);
+        assert!(!*cli.deleted.lock().unwrap(), "a preview deletes nothing");
+
+        let asked = Sweep {
+            builder: true,
+            apply: true,
+            ..Default::default()
+        };
+        let size = previewed.size;
+        let reclaimed = apple_builder(&cli, &cli.disk, &asked).await;
+        assert!(reclaimed.removed, "{reclaimed:?}");
+        assert_eq!(reclaimed.freed, size);
+    }
+
+    /// A running builder is kept with the reason, even when asked.
+    #[tokio::test]
+    async fn a_running_builder_is_kept_when_asked() {
+        let (cli, _dir) = apple_builder_in("running");
+        let asked = Sweep {
+            builder: true,
+            apply: true,
+            ..Default::default()
+        };
+        let item = apple_builder(&cli, &cli.disk, &asked).await;
+        assert!(!item.remove && !item.removed, "{item:?}");
+        assert!(item.reason.contains("running"), "{}", item.reason);
+        assert!(!*cli.deleted.lock().unwrap());
+    }
+
+    #[test]
+    fn a_build_out_of_disk_points_at_gc() {
+        let failure = with_disk_full_hint(crate::boundary::BuildFailure {
+            error: "build failed".into(),
+            log_tail: "write /var/lib/x: No space left on device".into(),
+            ..Default::default()
+        });
+        assert!(
+            failure.error.contains("tracon gc --builder --apply"),
+            "{}",
+            failure.error
+        );
+        let again = with_disk_full_hint(failure.clone());
+        assert_eq!(again.error, failure.error, "said once");
+        let other = with_disk_full_hint(crate::boundary::BuildFailure {
+            error: "exit 1".into(),
+            ..Default::default()
+        });
+        assert_eq!(other.error, "exit 1");
+    }
 
     fn owners() -> Owners {
         let mut owners = Owners {

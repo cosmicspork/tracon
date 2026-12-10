@@ -138,7 +138,7 @@ fn span(ms: i64) -> String {
     }
 }
 
-fn bytes(n: u64) -> String {
+pub(crate) fn bytes(n: u64) -> String {
     const UNITS: [&str; 5] = ["B", "kB", "MB", "GB", "TB"];
     let mut value = n as f64;
     let mut unit = 0;
@@ -280,6 +280,7 @@ pub async fn sweep_once(manager: &crate::session::Manager, cfg: &Config) {
             crate::gc::Sweep {
                 apply: true,
                 caches: gc.caches,
+                builder: gc.builder,
                 legacy: false,
                 adopt_unlabelled: false,
             },
@@ -290,7 +291,7 @@ pub async fn sweep_once(manager: &crate::session::Manager, cfg: &Config) {
                 for item in items {
                     if item.removed {
                         run.removed += 1;
-                        run.bytes += item.size.unwrap_or(0);
+                        run.bytes += item.freed.or(item.size).unwrap_or(0);
                     } else if let (true, Some(error)) = (item.remove, item.error) {
                         run.failures.push(Failure {
                             kind: item.kind.to_string(),

@@ -684,6 +684,9 @@ pub struct StorageSweep {
     /// Dependency caches are candidates too.
     #[serde(default)]
     caches: bool,
+    /// The image builder's cache is reclaimed too.
+    #[serde(default)]
+    builder: bool,
     /// Images sandbox images retired are candidates too.
     #[serde(default)]
     legacy: bool,
@@ -720,6 +723,7 @@ pub async fn storage(
         &s.node_id,
         crate::gc::Sweep {
             caches: body.caches,
+            builder: body.builder,
             apply: body.apply,
             legacy: body.legacy,
             adopt_unlabelled: body.adopt_unlabelled,

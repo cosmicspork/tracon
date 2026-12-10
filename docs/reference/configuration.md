@@ -769,6 +769,8 @@ preview_listen = "127.0.0.1:7422"   # isolated HTML capability origin
 # archive_ended_after_secs = 86400  # archive this node's ended sessions untouched this long
                                     # first; unset: free only what is archived already
 # caches = false                    # true: dependency caches too, as tracon gc --caches
+# builder = false                   # true: the image builder's cache too, as tracon gc --builder;
+                                    # off because the builder may be shared with your own builds
 
 # [metrics]                         # a Prometheus scrape target, GET /metrics; unset, nothing listens
 # listen = "127.0.0.1:7425"         # unauthenticated and read-only: loopback on a host; "0.0.0.0:7425"

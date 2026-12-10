@@ -1654,6 +1654,32 @@ export default [
       await scrollTo(page, 'Runtime storage')
     },
   }),
+  S('maintenance-storage-builder', '/settings#nodes', 'System: the image builder\'s cache, listed and asked for', {
+    over: {
+      'POST /api/maintenance/storage': {
+        scheduled: { every_secs: 86400, next_ms: 4 * 3_600_000, last: null },
+        scheduled_line: 'automatic sweep: none since the node started; next in 4h, every 1d',
+        applied: false,
+        items: [
+          { kind: 'volume', name: 'tracon-ws-s-8c1f0e2a', remove: true, reason: 'session s-8c1f0e2a archived 9 days ago' },
+          {
+            kind: 'builder',
+            name: 'container builder (buildkit)',
+            remove: true,
+            size: 63_400_000_000,
+            reason:
+              "63.4 GB on this Mac's disk; container's one builder, shared with your own `container build` and anything else on this Mac that builds; deleted while stopped; the next build makes it again with an empty cache, which drops the cache of your own builds too",
+          },
+        ],
+      },
+    },
+    act: async (page) => {
+      await page.getByLabel(/Include the image builder/).check()
+      await click(page, 'Find reclaimable storage')
+      await page.waitForTimeout(200)
+      await scrollTo(page, 'Runtime storage')
+    },
+  }),
   S('maintenance-external-stopped', '/settings#nodes', 'Access: external broker access stopped on one channel', {
     over: {
       '/api/channels': CHANNELS.map((c) => (c.name === 'work' ? { ...c, bindings: { ...c.bindings, external_stopped: true } } : c)),

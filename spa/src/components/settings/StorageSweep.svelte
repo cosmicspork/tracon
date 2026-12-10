@@ -6,6 +6,7 @@
 
   let items = $state<StorageItem[] | null>(null)
   let caches = $state(false)
+  let builder = $state(false)
   let confirming = $state(false)
   let busy = $state('')
   let error = $state('')
@@ -21,7 +22,26 @@
 
   const local = $derived(store.node?.loopback ?? false)
   const removable = $derived(items?.filter((item) => item.remove) ?? [])
-  const kept = $derived(items?.filter((item) => !item.remove) ?? [])
+  const kept = $derived(items?.filter((item) => !item.remove && item.kind !== 'builder') ?? [])
+  /** The builder's cache, listed for its size whether or not it is reclaimed. */
+  const builders = $derived(items?.filter((item) => item.kind === 'builder' && !item.remove) ?? [])
+
+  function bytes(n: number): string {
+    const units = ['B', 'kB', 'MB', 'GB', 'TB']
+    let value = n
+    let unit = 0
+    while (value >= 1000 && unit < units.length - 1) {
+      value /= 1000
+      unit += 1
+    }
+    return unit === 0 ? `${n} B` : `${value.toFixed(1)} ${units[unit]}`
+  }
+
+  function detail(item: StorageItem): string {
+    if (item.error) return `could not remove: ${item.error}`
+    const size = item.kind === 'builder' && item.size != null ? `${bytes(item.size)} · ` : ''
+    return `${item.kind} · ${size}${item.reason}`
+  }
 
   async function sweep(apply: boolean) {
     if (busy) return
@@ -29,13 +49,14 @@
     error = ''
     note = ''
     try {
-      const result = await api.storageSweep(apply, caches)
+      const result = await api.storageSweep(apply, caches, builder)
       scheduled = result
       if (apply) {
         const failed = result.items.filter((item) => item.remove && item.error)
         const removed = result.items.filter((item) => item.removed).length
-        note = `Removed ${removed}.${failed.length ? ` ${failed.length} could not be removed; see below.` : ''}`
-        items = failed.length ? result.items : (await api.storageSweep(false, caches)).items
+        const freed = result.items.reduce((sum, item) => sum + (item.freed ?? 0), 0)
+        note = `Removed ${removed}.${freed ? ` The builder returned ${bytes(freed)}.` : ''}${failed.length ? ` ${failed.length} could not be removed; see below.` : ''}`
+        items = failed.length ? result.items : (await api.storageSweep(false, caches, builder)).items
       } else {
         items = result.items
       }
@@ -73,6 +94,7 @@
       {busy === 'preview' ? 'Looking…' : items ? 'Look again' : 'Find reclaimable storage'}
     </button>
     <label><input type="checkbox" bind:checked={caches} disabled={busy !== ''} /> Include dependency caches (rebuilt when next needed)</label>
+    <label><input type="checkbox" bind:checked={builder} disabled={busy !== ''} /> Include the image builder's cache (shared with your own builds)</label>
   </div>
 
   {#if items}
@@ -81,7 +103,7 @@
         {#each removable as item (item.kind + item.name)}
           <li class:failed={item.error}>
             <code>{item.name}</code>
-            <small>{item.kind} · {item.error ? `could not remove: ${item.error}` : item.reason}</small>
+            <small>{detail(item)}</small>
           </li>
         {/each}
       </ul>
@@ -96,6 +118,13 @@
       {/if}
     {:else}
       <p class="dim">Nothing to reclaim.</p>
+    {/if}
+    {#if builders.length}
+      <ul>
+        {#each builders as item (item.kind + item.name)}
+          <li><code>{item.name}</code> <small>{detail(item)}</small></li>
+        {/each}
+      </ul>
     {/if}
     {#if kept.length}
       <details>

@@ -1885,6 +1885,7 @@ async fn a_scheduled_sweep_archives_old_ended_sessions_and_frees_their_storage()
             every_secs: 1,
             archive_ended_after_secs: Some(3600),
             caches: false,
+            builder: false,
         },
         ..Default::default()
     };

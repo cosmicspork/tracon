@@ -60,9 +60,9 @@ pub const SOCKET_INSIDE: &str = "/tmp/tracon-node.sock";
 const LABEL: &str = "tracon.provider=apple";
 /// The runtime that gives every container a VM of its own.
 const RUNTIME_HANDLER: &str = "container-runtime-linux";
-/// How long configuring a commit as a snapshot may take: a build over one
-/// image, which starts the builder if it is not running.
-const SNAPSHOT_BUILD_WITHIN: Duration = Duration::from_secs(600);
+/// How long each step of configuring a commit as a snapshot may take:
+/// rewriting its saved archive, and loading it back.
+const SNAPSHOT_CONFIGURE_WITHIN: Duration = Duration::from_secs(900);
 /// macOS's `sun_path`, including the terminating NUL.
 const SUN_PATH_MAX: usize = 104;
 
@@ -71,6 +71,13 @@ const SUN_PATH_MAX: usize = 104;
 pub trait ContainerCli: Send + Sync {
     /// Run `container` with `args`; stdout, or stderr as the error.
     async fn run(&self, args: &[String]) -> Result<String, CliError>;
+
+    /// `container image save <image>`: the OCI layout archive as it is
+    /// written, read on a blocking thread. A save that fails says so as the
+    /// read's error once its output ends.
+    fn save(&self, image: &str) -> Result<Box<dyn std::io::Read + Send>, CliError> {
+        Err(CliError::Failed(format!("cannot save {image} here")))
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -99,20 +106,84 @@ pub struct SystemCli {
     pub bin: String,
 }
 
+impl SystemCli {
+    fn bin(&self) -> Result<PathBuf, CliError> {
+        let fallback = [Path::new("/usr/local/bin/container")];
+        Ok(
+            match crate::config::path_guard::resolve(
+                "runtime.apple.container",
+                &self.bin,
+                &fallback,
+            ) {
+                Some(resolved) => resolved.map_err(|refusal| {
+                    CliError::Spawn(std::io::Error::other(refusal.to_string()))
+                })?,
+                None if self.bin.is_empty() => PathBuf::from("container"),
+                None => PathBuf::from(&self.bin),
+            },
+        )
+    }
+}
+
+/// A child's stdout, read to its end, then its exit status: a failure is the
+/// read's error, with what it wrote to stderr.
+struct ChildOutput {
+    child: std::process::Child,
+    stdout: std::process::ChildStdout,
+    done: bool,
+}
+
+impl std::io::Read for ChildOutput {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.stdout.read(buf)?;
+        if n == 0 && !buf.is_empty() && !self.done {
+            self.done = true;
+            let status = self.child.wait()?;
+            if !status.success() {
+                let mut err = String::new();
+                if let Some(stderr) = self.child.stderr.as_mut() {
+                    let _ = stderr.read_to_string(&mut err);
+                }
+                return Err(std::io::Error::other(format!(
+                    "container image save: {status}: {}",
+                    err.trim()
+                )));
+            }
+        }
+        Ok(n)
+    }
+}
+
+impl Drop for ChildOutput {
+    fn drop(&mut self) {
+        if !self.done {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+}
+
 #[async_trait]
 impl ContainerCli for SystemCli {
+    fn save(&self, image: &str) -> Result<Box<dyn std::io::Read + Send>, CliError> {
+        let mut child = std::process::Command::new(self.bin()?)
+            .args(["image", "save", image])
+            .env("PATH", crate::config::path_guard::child_path())
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .map_err(CliError::Spawn)?;
+        let stdout = child.stdout.take().expect("piped");
+        Ok(Box::new(ChildOutput {
+            child,
+            stdout,
+            done: false,
+        }))
+    }
+
     async fn run(&self, args: &[String]) -> Result<String, CliError> {
-        let fallback = [Path::new("/usr/local/bin/container")];
-        let bin = match crate::config::path_guard::resolve(
-            "runtime.apple.container",
-            &self.bin,
-            &fallback,
-        ) {
-            Some(resolved) => resolved
-                .map_err(|refusal| CliError::Spawn(std::io::Error::other(refusal.to_string())))?,
-            None if self.bin.is_empty() => PathBuf::from("container"),
-            None => PathBuf::from(&self.bin),
-        };
+        let bin = self.bin()?;
         let out = tokio::process::Command::new(&bin)
             .args(args)
             .env("PATH", crate::config::path_guard::child_path())
@@ -133,8 +204,12 @@ impl ContainerCli for SystemCli {
 /// builder (two CPUs and 2 GB, held for good) and leaves it running; the
 /// builds that started it stop it when the last of them is over. A builder
 /// that was running before them, someone else's, is left as it was.
+///
+/// It is also the gate a reclaim of the builder takes ([`reclaim_builder`]):
+/// every build holds it shared, so a reclaim is refused while one runs and a
+/// build asked for during a reclaim waits for it.
 #[derive(Default)]
-pub struct BuilderUse(std::sync::Mutex<BuilderState>);
+pub struct BuilderUse(std::sync::Mutex<BuilderState>, tokio::sync::RwLock<()>);
 
 #[derive(Default)]
 struct BuilderState {
@@ -143,10 +218,13 @@ struct BuilderState {
 }
 
 /// Every build this process runs; a test holds a use of its own.
-pub static BUILDER: BuilderUse = BuilderUse(std::sync::Mutex::new(BuilderState {
-    builds: 0,
-    stop_after: false,
-}));
+pub static BUILDER: BuilderUse = BuilderUse(
+    std::sync::Mutex::new(BuilderState {
+        builds: 0,
+        stop_after: false,
+    }),
+    tokio::sync::RwLock::const_new(()),
+);
 
 /// One build's share of the builder: a build dropped before it finishes
 /// leaves the builder to the next one to finish.
@@ -167,6 +245,8 @@ impl BuilderUse {
         cli: &dyn ContainerCli,
         build: impl std::future::Future<Output = T>,
     ) -> T {
+        // Waits while the builder is being reclaimed.
+        let _gate = self.1.read().await;
         // A build dropped before it finished (its deadline) leaves
         // `stop_after` to the next build, which stops what it started.
         let ask = {
@@ -198,26 +278,154 @@ impl BuilderUse {
     }
 }
 
-/// Whether `container`'s builder VM is running. One that cannot be read is
-/// taken as running, so it is never stopped on a guess.
-async fn builder_running(cli: &dyn ContainerCli) -> bool {
+/// The name `container` gives its one builder VM.
+pub const BUILDER_NAME: &str = "buildkit";
+
+/// Where `container` keeps the builder VM's disk, under its application
+/// root. Taken from where #1410 found it on a Mac running `container` 1.7;
+/// a release that moves it reads as "could not find its disk".
+pub fn builder_disk() -> PathBuf {
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    home.join("Library/Application Support/com.apple.container/containers")
+        .join(BUILDER_NAME)
+        .join("rootfs.ext4")
+}
+
+/// The bytes a file holds on disk: its allocated blocks, not its length.
+/// The builder's disk is sparse (513 GB long with 63 GB allocated, #1410).
+pub fn allocated_bytes(path: &Path) -> Option<u64> {
+    use std::os::unix::fs::MetadataExt as _;
+    std::fs::metadata(path).ok().map(|m| m.blocks() * 512)
+}
+
+/// The builder VM as `builder status` reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BuilderStatus {
+    /// No builder: none was made, or it was deleted.
+    Absent,
+    Stopped,
+    Running,
+    /// Its status could not be read: treated as running.
+    Unknown,
+}
+
+/// The builder's state, from `container builder status --format json`.
+pub async fn builder_state(cli: &dyn ContainerCli) -> BuilderStatus {
     let args: Vec<String> = ["builder", "status", "--format", "json"]
         .iter()
         .map(|a| a.to_string())
         .collect();
     match cli.run(&args).await {
         Ok(text) => match serde_json::from_str::<serde_json::Value>(&text) {
-            Ok(status) => status
-                .as_array()
-                .into_iter()
-                .flatten()
-                .any(|builder| builder["status"]["state"] != "stopped"),
-            Err(_) => true,
+            Ok(status) => {
+                let builders: Vec<_> = status.as_array().into_iter().flatten().collect();
+                if builders.is_empty() {
+                    BuilderStatus::Absent
+                } else if builders.iter().any(|b| b["status"]["state"] != "stopped") {
+                    BuilderStatus::Running
+                } else {
+                    BuilderStatus::Stopped
+                }
+            }
+            Err(_) => BuilderStatus::Unknown,
         },
-        // No builder yet: the build makes one.
-        Err(CliError::Failed(text)) if text.contains("not found") => false,
-        Err(_) => true,
+        Err(CliError::Failed(text)) if text.contains("not found") => BuilderStatus::Absent,
+        Err(_) => BuilderStatus::Unknown,
     }
+}
+
+/// What the builder's cache holds, as `tracon gc` lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuilderCache {
+    pub state: BuilderStatus,
+    /// Its disk's allocated size on the host, when its disk was found.
+    pub on_disk: Option<u64>,
+    /// What BuildKit inside counts (`buildctl du`), read only when the
+    /// builder is already running: a measure never starts it.
+    pub in_buildkit: Option<String>,
+}
+
+/// Measure the builder without changing it: never started, stopped or
+/// pruned.
+pub async fn measure_builder(cli: &dyn ContainerCli, disk: &Path) -> BuilderCache {
+    let state = builder_state(cli).await;
+    let in_buildkit = match state {
+        BuilderStatus::Running => {
+            let args: Vec<String> = ["exec", BUILDER_NAME, "buildctl", "du"]
+                .iter()
+                .map(|a| a.to_string())
+                .collect();
+            cli.run(&args)
+                .await
+                .ok()
+                .and_then(|out| buildctl_total(&out))
+        }
+        _ => None,
+    };
+    BuilderCache {
+        state,
+        on_disk: allocated_bytes(disk),
+        in_buildkit,
+    }
+}
+
+/// The `Total:` line of `buildctl du`, as BuildKit wrote it (`31.4GB`).
+pub fn buildctl_total(out: &str) -> Option<String> {
+    out.lines()
+        .find_map(|line| line.trim().strip_prefix("Total:"))
+        .map(|total| total.trim().to_string())
+        .filter(|total| !total.is_empty())
+}
+
+/// Delete the builder VM and its cache, and say how many bytes of host disk
+/// that returned. Only a stopped builder is deleted: one running while this
+/// node builds is in use, and one running while it does not is someone
+/// else's (their own `container build`, another node's), as is one whose
+/// status cannot be read. Builds this node asks for meanwhile wait.
+/// `container` makes the builder again at the next build.
+pub async fn reclaim_builder(
+    using: &BuilderUse,
+    cli: &dyn ContainerCli,
+    disk: &Path,
+) -> Result<u64, String> {
+    let Ok(_gate) = using.1.try_write() else {
+        return Err("this node is building an image; ask again once its builds are over".into());
+    };
+    match builder_state(cli).await {
+        BuilderStatus::Absent => return Ok(0),
+        BuilderStatus::Stopped => {}
+        BuilderStatus::Running => {
+            return Err(
+                "the builder is running and this node is not building, so someone \
+                 else's build is using it; once it is idle, `container builder stop` and ask again"
+                    .into(),
+            )
+        }
+        BuilderStatus::Unknown => {
+            return Err("the builder's status could not be read, so it is taken as running".into())
+        }
+    }
+    let before = allocated_bytes(disk).unwrap_or(0);
+    let args: Vec<String> = ["builder", "delete"]
+        .iter()
+        .map(|a| a.to_string())
+        .collect();
+    cli.run(&args)
+        .await
+        .map_err(|e| format!("container builder delete: {e}"))?;
+    let after = allocated_bytes(disk).unwrap_or(0);
+    Ok(before.saturating_sub(after))
+}
+
+/// Whether `container`'s builder VM is running. One that cannot be read is
+/// taken as running, so it is never stopped on a guess.
+async fn builder_running(cli: &dyn ContainerCli) -> bool {
+    !matches!(
+        builder_state(cli).await,
+        BuilderStatus::Absent | BuilderStatus::Stopped
+    )
 }
 
 /// Run as root in a sandbox before it is committed (see `densify`): every
@@ -419,58 +627,102 @@ impl AppleProvider {
         Ok(pinned)
     }
 
-    /// The commit `committed` built over as `reference`: configured as
-    /// `parent` was, with `labels`, and every variable the run added
-    /// emptied. `created` collects what it named on the way.
+    /// The commit `committed` reconfigured as `reference`: configured as
+    /// `parent` was, with `labels`, and every variable the run added gone.
+    /// Saved, its config rewritten ([`super::oci_layout`]) and loaded again,
+    /// so `container`'s builder never sees it: a build `FROM` the commit made
+    /// the builder keep a copy of every snapshot (#1410). The temporary space
+    /// is one archive of the image; it is removed whatever happens.
     async fn configure(
         &self,
         committed: &str,
         parent: &serde_json::Value,
         reference: &str,
         labels: &[(String, String)],
-        created: &mut Vec<String>,
     ) -> Result<String, ProviderError> {
-        let (digest, config) = self.image_config(committed).await?;
-        let from = self.pin(committed, &digest).await?;
-        created.push(from.clone());
-        let mut containerfile = format!("FROM {from}\n");
-        for change in super::podman::commit_changes(parent, &config["Env"], labels) {
-            containerfile.push_str(&change);
-            containerfile.push('\n');
-        }
-        let context = tempfile::tempdir()
-            .map_err(|e| ProviderError::Failed(format!("snapshot context: {e}")))?;
-        let file = context.path().join("Containerfile");
-        std::fs::write(&file, containerfile)
-            .map_err(|e| ProviderError::Failed(format!("snapshot context: {e}")))?;
-        let (file, dir) = (file.to_string_lossy(), context.path().to_string_lossy());
-        // `-q` never returns in container 1.6.
-        let args = [
-            "build",
-            "--progress",
-            "plain",
-            "-f",
-            &file,
-            "-t",
-            reference,
-            &dir,
-        ];
-        let build = BUILDER.building(
-            self.cli.as_ref(),
-            tokio::time::timeout(SNAPSHOT_BUILD_WITHIN, self.cli(&args)),
+        let from_name = crate::boundary::apple::image_name(committed).to_string();
+        let to_name = crate::boundary::apple::image_name(reference).to_string();
+        let scratch = tempfile::tempdir()
+            .map_err(|e| ProviderError::Failed(format!("snapshot scratch: {e}")))?;
+        let archive = scratch.path().join("snapshot.tar");
+        let saved = self
+            .cli
+            .save(committed)
+            .map_err(|e| ProviderError::Failed(format!("save {committed}: {e}")))?;
+        let (parent, labels, out, reference_owned) = (
+            parent.clone(),
+            labels.to_vec(),
+            archive.clone(),
+            reference.to_string(),
         );
-        match build.await {
-            Ok(built) => {
-                built.map_err(|e| ProviderError::Failed(format!("build {reference}: {e}")))?
+        let created = jiff::Timestamp::now()
+            .round(jiff::Unit::Second)
+            .map(|t| t.to_string())
+            .unwrap_or_default();
+        let rewritten = tokio::time::timeout(
+            SNAPSHOT_CONFIGURE_WITHIN,
+            tokio::task::spawn_blocking(move || {
+                let file = std::fs::File::create(&out).map_err(|e| e.to_string())?;
+                let how = super::oci_layout::Reconfigure {
+                    parent: &parent,
+                    labels: &labels,
+                    from_name: &from_name,
+                    to_name: &to_name,
+                    reference: &reference_owned,
+                    created: &created,
+                };
+                super::oci_layout::reconfigure(
+                    std::io::BufReader::new(saved),
+                    std::io::BufWriter::new(file),
+                    &how,
+                )
+            }),
+        )
+        .await;
+        match rewritten {
+            Ok(Ok(Ok(()))) => {}
+            Ok(Ok(Err(why))) => {
+                return Err(ProviderError::Failed(format!(
+                    "configure {reference}: {why}"
+                )))
+            }
+            Ok(Err(join)) => {
+                return Err(ProviderError::Failed(format!(
+                    "configure {reference}: {join}"
+                )))
             }
             Err(_) => {
                 return Err(ProviderError::Failed(format!(
-                    "build {reference}: no result within {}s",
-                    SNAPSHOT_BUILD_WITHIN.as_secs()
+                    "configure {reference}: no result within {}s",
+                    SNAPSHOT_CONFIGURE_WITHIN.as_secs()
                 )))
             }
-        };
-        let (digest, _) = self.image_config(reference).await?;
+        }
+        // A load over a name already taken is untested: the name goes first.
+        let _ = self.cli(&["image", "delete", reference]).await;
+        let file = archive.to_string_lossy();
+        let loaded = tokio::time::timeout(
+            SNAPSHOT_CONFIGURE_WITHIN,
+            self.cli(&["image", "load", "-i", &file]),
+        )
+        .await;
+        match loaded {
+            Ok(Ok(_)) => {}
+            Ok(Err(e)) => return Err(ProviderError::Failed(format!("load {reference}: {e}"))),
+            Err(_) => {
+                return Err(ProviderError::Failed(format!(
+                    "load {reference}: no result within {}s",
+                    SNAPSHOT_CONFIGURE_WITHIN.as_secs()
+                )))
+            }
+        }
+        drop(scratch);
+        let (digest, _) = self.image_config(reference).await.map_err(|e| match e {
+            ProviderError::NotFound(_) => ProviderError::Failed(format!(
+                "load {reference}: the loaded image is not named {reference}"
+            )),
+            other => other,
+        })?;
         self.pin(reference, &digest).await
     }
 
@@ -963,15 +1215,10 @@ impl SandboxProvider for AppleProvider {
         self.cli(&["commit", &handle.0, &committed])
             .await
             .map_err(|e| ProviderError::Failed(format!("commit {}: {e}", handle.0)))?;
-        let mut created = vec![committed.clone()];
-        let configured = self
-            .configure(&committed, &parent, reference, labels, &mut created)
-            .await;
-        // The commit's own names; its layers are the snapshot's.
-        for image in created.iter().rev() {
-            if let Err(error) = self.cli(&["image", "delete", image]).await {
-                tracing::warn!(%image, %error, "could not remove a snapshot's commit");
-            }
+        let configured = self.configure(&committed, &parent, reference, labels).await;
+        // The commit's own name; its layer is the snapshot's.
+        if let Err(error) = self.cli(&["image", "delete", &committed]).await {
+            tracing::warn!(image = %committed, %error, "could not remove a snapshot's commit");
         }
         configured.map(SnapshotId)
     }
@@ -1100,6 +1347,9 @@ mod tests {
         built: Arc<Mutex<Vec<String>>>,
         /// Images the store does not hold.
         missing: Arc<Mutex<Vec<String>>>,
+        /// Each image saved, and each archive loaded.
+        saved: Arc<Mutex<Vec<String>>>,
+        loaded: Arc<Mutex<Vec<Vec<u8>>>>,
     }
 
     /// `container image inspect` of `image`: the parent as the base has it,
@@ -1145,6 +1395,14 @@ mod tests {
 
     #[async_trait]
     impl ContainerCli for Fake {
+        fn save(&self, image: &str) -> Result<Box<dyn std::io::Read + Send>, CliError> {
+            self.saved.lock().unwrap().push(image.to_string());
+            let name = crate::boundary::apple::image_name(image);
+            Ok(Box::new(std::io::Cursor::new(
+                super::super::oci_layout::tests::saved_commit(name),
+            )))
+        }
+
         async fn run(&self, args: &[String]) -> Result<String, CliError> {
             self.calls.lock().unwrap().push(args.to_vec());
             match args[0].as_str() {
@@ -1176,6 +1434,13 @@ mod tests {
                     ),
                     "inspect" => Ok(image_json(&args[2])),
                     "tag" | "delete" => Ok(String::new()),
+                    "load" => {
+                        self.loaded
+                            .lock()
+                            .unwrap()
+                            .push(std::fs::read(&args[3]).unwrap());
+                        Ok(String::new())
+                    }
                     other => panic!("unexpected container image {other}"),
                 },
                 "build" => {
@@ -1229,6 +1494,136 @@ mod tests {
                 *self.running.lock().unwrap() = false;
             }
             Ok(builder_status(args, state))
+        }
+    }
+
+    /// A builder in a given state, whose `delete` removes its disk.
+    struct Kept {
+        state: Mutex<&'static str>,
+        disk: PathBuf,
+        calls: Mutex<Vec<String>>,
+    }
+
+    impl Kept {
+        fn new(state: &'static str) -> (Self, tempfile::TempDir) {
+            let dir = tempfile::tempdir().unwrap();
+            let disk = dir.path().join("rootfs.ext4");
+            std::fs::write(&disk, vec![1u8; 256 * 1024]).unwrap();
+            let kept = Kept {
+                state: Mutex::new(state),
+                disk,
+                calls: Mutex::new(Vec::new()),
+            };
+            (kept, dir)
+        }
+    }
+
+    #[async_trait]
+    impl ContainerCli for Kept {
+        async fn run(&self, args: &[String]) -> Result<String, CliError> {
+            self.calls.lock().unwrap().push(args.join(" "));
+            let state = *self.state.lock().unwrap();
+            match (args[0].as_str(), args.get(1).map(String::as_str)) {
+                ("builder", Some("status")) => match state {
+                    "absent" => Ok("[]".into()),
+                    "unreadable" => Ok("not json".into()),
+                    state => Ok(builder_status(args, state)),
+                },
+                ("builder", Some("stop")) => Ok(String::new()),
+                ("builder", Some("delete")) => {
+                    std::fs::remove_file(&self.disk).unwrap();
+                    *self.state.lock().unwrap() = "absent";
+                    Ok(String::new())
+                }
+                ("exec", _) => Ok("ID\tRECLAIMABLE\tSIZE\nTotal:\t31.4GB\n".into()),
+                other => panic!("unexpected container {other:?}"),
+            }
+        }
+    }
+
+    /// A stopped builder is deleted, and what its disk held on the host is
+    /// what is reported freed.
+    #[tokio::test]
+    async fn a_stopped_builder_is_deleted_and_its_disk_counted_freed() {
+        let (cli, _dir) = Kept::new("stopped");
+        let using = BuilderUse::default();
+        let on_disk = allocated_bytes(&cli.disk).unwrap();
+        assert!(on_disk > 0);
+        let freed = reclaim_builder(&using, &cli, &cli.disk).await.unwrap();
+        assert_eq!(freed, on_disk);
+        assert!(cli
+            .calls
+            .lock()
+            .unwrap()
+            .contains(&"builder delete".to_string()));
+        // Gone: nothing more to do.
+        assert_eq!(reclaim_builder(&using, &cli, &cli.disk).await, Ok(0));
+    }
+
+    /// A running builder is someone's build, this node's or another's, and
+    /// one whose status cannot be read is taken as running: neither is
+    /// touched.
+    #[tokio::test]
+    async fn a_running_or_unreadable_builder_is_refused_with_the_reason() {
+        for state in ["running", "unreadable"] {
+            let (cli, _dir) = Kept::new(state);
+            let refused = reclaim_builder(&BuilderUse::default(), &cli, &cli.disk)
+                .await
+                .unwrap_err();
+            assert!(refused.contains("running"), "{state}: {refused}");
+            assert!(
+                !cli.calls
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|c| c == "builder delete"),
+                "{state}"
+            );
+        }
+    }
+
+    /// While this node builds, a reclaim is refused; while a reclaim runs,
+    /// a build waits for it.
+    #[tokio::test]
+    async fn a_reclaim_and_this_nodes_builds_hold_each_other_off() {
+        let (cli, _dir) = Kept::new("stopped");
+        let using = BuilderUse::default();
+        let building = using.1.read().await;
+        let refused = reclaim_builder(&using, &cli, &cli.disk).await.unwrap_err();
+        assert!(refused.contains("building"), "{refused}");
+        drop(building);
+
+        let reclaiming = using.1.write().await;
+        let waited =
+            tokio::time::timeout(Duration::from_millis(50), using.building(&cli, async { 1 }))
+                .await;
+        assert!(waited.is_err(), "a build waits for the reclaim");
+        drop(reclaiming);
+        assert_eq!(using.building(&cli, async { 1 }).await, 1);
+    }
+
+    /// Measuring never starts, stops or deletes the builder; BuildKit's own
+    /// count is read only from one already running.
+    #[tokio::test]
+    async fn measuring_the_builder_changes_nothing() {
+        let (cli, _dir) = Kept::new("running");
+        let measured = measure_builder(&cli, &cli.disk).await;
+        assert_eq!(measured.state, BuilderStatus::Running);
+        assert_eq!(measured.in_buildkit.as_deref(), Some("31.4GB"));
+        assert!(measured.on_disk.unwrap() > 0);
+        let (stopped, _dir) = Kept::new("stopped");
+        let measured = measure_builder(&stopped, &stopped.disk).await;
+        assert_eq!(measured.in_buildkit, None);
+        for calls in [&cli.calls, &stopped.calls] {
+            assert!(
+                calls
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .all(|c| c.starts_with("builder status")
+                        || c.starts_with("exec buildkit buildctl du")),
+                "{calls:?}"
+            );
         }
     }
 
@@ -1738,9 +2133,10 @@ mod tests {
         );
     }
 
-    /// A prepared snapshot is the commit built over: the run's token emptied,
-    /// the base's entrypoint and user back, labelled, and named by digest;
-    /// the commit's own names are gone.
+    /// A prepared snapshot is the commit reconfigured without a build: saved,
+    /// its config rewritten (the run's token gone, the base's entrypoint and
+    /// user back, labelled), loaded under the snapshot's name and named by
+    /// digest; the commit's own name is gone, and the builder never used.
     #[tokio::test]
     async fn a_prepared_snapshot_is_configured_as_its_parent_and_pinned() {
         let s = setup(Fake::default());
@@ -1756,14 +2152,28 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(snapshot.0, "localhost/snap-app@sha256:5a");
-        let built = s.fake.built.lock().unwrap().clone();
+        assert!(s.fake.built.lock().unwrap().is_empty(), "nothing is built");
         assert_eq!(
-            built,
-            ["FROM localhost/snap-app-commit@sha256:c0\n\
-              ENTRYPOINT []\nCMD []\nUSER 65532:65532\nWORKDIR /work\n\
-              ENV TRACON_SANDBOX_TOKEN=\n\
-              LABEL io.tracon.snapshot.key=\"k1\"\n"]
+            *s.fake.saved.lock().unwrap(),
+            ["localhost/snap-app-commit:k1"]
         );
+        let loaded = s.fake.loaded.lock().unwrap().clone();
+        assert_eq!(loaded.len(), 1);
+        let files = super::super::oci_layout::tests::files(&loaded[0]);
+        let (top, config) = super::super::oci_layout::tests::config_of(&files);
+        assert_eq!(
+            top["annotations"]["io.containerd.image.name"],
+            "localhost/snap-app:k1"
+        );
+        let inner = &config["config"];
+        assert_eq!(
+            inner["Env"],
+            serde_json::json!(["PATH=/usr/bin", "HOME=/home/harness"])
+        );
+        assert_eq!(inner["User"], "65532:65532");
+        assert_eq!(inner["WorkingDir"], "/work");
+        assert_eq!(inner["Labels"]["io.tracon.snapshot.key"], "k1");
+
         let calls = s.fake.calls.lock().unwrap().clone();
         let has = |call: &[&str]| calls.iter().any(|c| c == call);
         let at = |call: &[&str]| calls.iter().position(|c| c == call).unwrap();
@@ -1787,17 +2197,19 @@ mod tests {
             "localhost/snap-app:k1",
             "localhost/snap-app@sha256:5a"
         ]));
+        assert!(
+            !calls.iter().any(|c| c[0] == "build" || c[0] == "builder"),
+            "the builder is never asked: {calls:?}"
+        );
         let deleted: Vec<&str> = calls
             .iter()
             .filter(|c| c[..2] == ["image", "delete"])
             .map(|c| c[2].as_str())
             .collect();
+        // The snapshot's name is cleared before the load; the commit's after.
         assert_eq!(
             deleted,
-            [
-                "localhost/snap-app-commit@sha256:c0",
-                "localhost/snap-app-commit:k1"
-            ]
+            ["localhost/snap-app:k1", "localhost/snap-app-commit:k1"]
         );
     }
 

@@ -147,6 +147,12 @@ enum Command {
         /// Include dependency caches, which are rebuilt when next needed.
         #[arg(long)]
         caches: bool,
+        /// Reclaim the image builder's cache too. It is always listed; it may
+        /// be shared with your own builds, so only this flag touches it. On
+        /// Apple `container`, the builder is deleted while it is stopped and
+        /// made again by the next build.
+        #[arg(long)]
+        builder: bool,
         /// Include the images older nodes made that nothing runs any more:
         /// harness images, and layered (`-claude`, `-native`) and superseded
         /// `-src` repository images; and untag other releases'
@@ -1293,6 +1299,7 @@ async fn main() -> Result<()> {
         Command::Gc {
             apply,
             caches,
+            builder,
             legacy,
             adopt_unlabelled,
             all,
@@ -1304,6 +1311,7 @@ async fn main() -> Result<()> {
                 Some(serde_json::json!({
                     "apply": apply,
                     "caches": caches,
+                    "builder": builder,
                     "legacy": legacy,
                     "adopt_unlabelled": adopt_unlabelled,
                 })),
@@ -1325,7 +1333,8 @@ async fn main() -> Result<()> {
             let mut failed = 0;
             for item in others.iter().chain(images.iter()) {
                 let remove = item["remove"].as_bool().unwrap_or(false);
-                if !remove && !all {
+                // A builder's cache is listed whatever it is, for its size.
+                if !remove && !all && item["kind"] != "builder" {
                     continue;
                 }
                 let status = match (remove, apply, item["error"].as_str()) {
@@ -1335,15 +1344,20 @@ async fn main() -> Result<()> {
                         failed += 1;
                         format!("FAILED ({error})")
                     }
-                    (true, true, None) => "removed".to_string(),
+                    (true, true, None) => match item["freed"].as_u64() {
+                        Some(freed) => format!("removed, freed {}", human_bytes(freed)),
+                        None => "removed".to_string(),
+                    },
                 };
                 listed += usize::from(remove);
-                let class = match item["class"].as_str() {
-                    Some(class) => format!(
-                        "{class:<10} {:>9} ",
-                        human_bytes(item["size"].as_u64().unwrap_or(0))
-                    ),
-                    None => String::new(),
+                let class = match (item["class"].as_str(), item["size"].as_u64()) {
+                    (Some(class), size) => {
+                        format!("{class:<10} {:>9} ", human_bytes(size.unwrap_or(0)))
+                    }
+                    (None, Some(size)) if item["kind"] == "builder" => {
+                        format!("{:>9} ", human_bytes(size))
+                    }
+                    _ => String::new(),
                 };
                 println!(
                     "{status:<8} {:<9} {class}{}  — {}",
