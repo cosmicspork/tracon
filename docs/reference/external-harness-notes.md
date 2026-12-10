@@ -317,6 +317,38 @@ it is still answered as a request with a `null` id, the unknown-method error
 Claude Code was observed to fall back on, rather than a `202` it has not been
 seen to take.
 
+**Both eras on one endpoint.** MCP 2026-07-28 drops the handshake and
+`Mcp-Session-Id`: every request carries its revision and the client's
+capabilities in `params._meta`, mirrored into `MCP-Protocol-Version`,
+`Mcp-Method` and `Mcp-Name` headers, and a server must answer
+`server/discover`. The spec lists "modern client, legacy server" as failing, so
+the node became dual-era (`mcp::protocol`) instead of switching: a request whose
+`_meta` names a revision, or whose version header names a modern one, is served
+as 2026-07-28 (headers checked against the body, `-32020` on a mismatch,
+`-32602` without capabilities, `-32022` with the supported list for an unknown
+revision, `404` for a method that era does not have, including `initialize` and
+`ping`, `resultType` and `serverInfo` on every result, `ttlMs: 0` and
+`cacheScope: "private"` on `server/discover` and `tools/list` because the tool
+set follows the channel, its credentials and plugins). Everything else is the
+legacy path, unchanged. `subscriptions/listen` is acknowledged with no
+notifications agreed to (the node announces `listChanged: false`) and closed at
+once with the graceful-closure result, rather than holding a stream that would
+never carry anything.
+
+The worry with answering `server/discover` was Claude Code, which probes with
+it and falls back on the error. Captured against a branch build, Claude Code
+2.1.341 sends the probe with an id and full 2026-07-28 `_meta`, and once it gets
+a `DiscoverResult` it lists tools in the modern form with no `initialize`; with
+the old `-32601` it falls back to `initialize` at 2025-11-25. Both work on both
+doors. The id-less probe seen from 2.1.289 is still answered with the legacy
+`-32601` and a `null` id, so that release keeps falling back. An unknown or
+unoffered tool stays an `isError` result that says why (which credential is
+missing, which channel does not bind it) rather than 2026-07-28's `-32602`:
+the model can act on the words, not on the code. The node's own transport
+refusals (no token, a stopped caller, the door closed) moved from `-32001` to
+`-31001`, outside the range JSON-RPC and MCP reserve. The plugin socket stays
+on 2025-06-18 and keeps its codes.
+
 ## The policy change that came with it
 
 Comments stopped being allowed unattended in the same bundle (version 5). The

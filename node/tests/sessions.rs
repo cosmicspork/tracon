@@ -3356,6 +3356,41 @@ async fn a_notification_from_a_session_is_accepted_with_no_body() {
     assert_eq!(body, Value::Null);
 }
 
+/// Claude Code 2.1.341 inside a session goes modern once `server/discover`
+/// is answered: the session door serves 2026-07-28 as the external one does.
+#[tokio::test]
+async fn a_session_lists_its_tools_in_the_modern_revision() {
+    state::isolate();
+    let (app, store, manager) = mcp_harness(BROKER_STORE).await;
+    let sid = insert_running_session(&store, 0);
+    let token = manager.register_tool_token_for_test(&sid, "work").await;
+    let meta = json!({
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities": {},
+    });
+    for method in ["server/discover", "tools/list"] {
+        let req = HttpRequest::builder()
+            .method("POST")
+            .uri(format!("/mcp/{sid}"))
+            .header("content-type", "application/json")
+            .header("authorization", format!("Bearer {token}"))
+            .header("mcp-protocol-version", "2026-07-28")
+            .header("mcp-method", method)
+            .body(Body::from(
+                json!({"jsonrpc":"2.0","id":1,"method":method,"params":{"_meta":meta}}).to_string(),
+            ))
+            .unwrap();
+        let res = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK, "{method}");
+        let bytes = axum::body::to_bytes(res.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        let body: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["result"]["resultType"], "complete", "{method}: {body}");
+        assert_eq!(body["result"]["cacheScope"], "private", "{method}: {body}");
+    }
+}
+
 #[tokio::test]
 async fn a_session_on_an_unbound_channel_is_offered_no_tools() {
     state::isolate();

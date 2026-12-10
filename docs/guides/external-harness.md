@@ -36,6 +36,24 @@ Claude Code before 2.1.274 cut HTTP MCP calls off at about five minutes
 whatever `timeout` said; on an older release, drop `--wait-budget` or set it to
 300 or less.
 
+Any client that speaks MCP over Streamable HTTP can register the same URL. The
+node answers both eras of MCP on it: a client that opens with `initialize`
+(2025-11-25, 2025-06-18, 2025-03-26 or 2024-11-05) is answered in the revision it
+asks for, and one that sends 2026-07-28's per-request `_meta` instead (Claude
+Code 2.1.341 does, once `server/discover` answers) is served without a
+handshake. For Codex CLI, in `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.tracon-work]
+url = "http://127.0.0.1:7420/mcp/external/work"
+tool_timeout_sec = 1200
+```
+
+Codex sends no lane label, so its calls show as one unlabelled lane. Codex before
+this node release could not connect at all: the node answered its
+`notifications/initialized` with `200 {}`, and Codex closes a transport that
+does not answer a notification with `202`.
+
 There is no session behind an external agent. Every call stands alone, so
 connecting, resuming or restarting the agent changes nothing on the node, and
 nothing times out.

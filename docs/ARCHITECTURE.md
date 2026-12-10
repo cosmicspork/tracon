@@ -1068,6 +1068,20 @@ same way: the node has no Jira client, and the channel's `jira` credential is wh
 plugin's manifest declares. Past approvals of the Jira tools the node had before the
 plugin are presented as source (`schema::PRESENTATIONS`).
 
+**Both MCP eras, one endpoint each.** `/mcp/{session_id}` and `/mcp/external/{channel}`
+read the body as bytes and go through one `serve` in `http::mcp`, with the transport
+rules in `mcp::protocol`. A request is modern when its `params._meta` names a revision
+or its `MCP-Protocol-Version` header names 2026-07-28: it is checked against that
+revision (headers against the body, required `_meta`) and dispatched by
+`Tools::handle_modern` (`server/discover`, `tools/list`, `tools/call`; `subscriptions/listen`
+is acknowledged and closed in `http::mcp`). Anything else is legacy and goes through
+`Tools::handle` as before, answered in the revision `initialize` asked for (2025-11-25
+back to 2024-11-05, an unknown one counter-offered with 2025-11-25). Both eras get
+`202` with no body for a notification or a response the client sends, and `400` for a
+version header the node does not serve. The tools offered and the policy deciding each
+call are the same in both; only the envelope differs. The node's own client of
+`[[mcp_server]]` servers and plugins stays legacy.
+
 **Consequential verbs are scoped grants, not open tools.** Merge, publish, deploy, and
 a plugin tool its manifest marks `consequential` (jira-review's `transition`) exist as
 narrow tools rather than being absent, but each dispatch is decided twice: the signed

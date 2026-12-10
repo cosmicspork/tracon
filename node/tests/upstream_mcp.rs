@@ -38,6 +38,8 @@ struct Fake {
     initialized: AtomicUsize,
     /// Forget every session, as a restarted server does.
     forget: AtomicBool,
+    /// Responses the client sent back to the server's own requests.
+    answers: parking_lot::Mutex<Vec<Value>>,
 }
 
 async fn mcp(
@@ -77,6 +79,10 @@ async fn mcp(
     if msg.get("id").is_none() {
         return StatusCode::ACCEPTED.into_response();
     }
+    if msg.get("method").is_none() {
+        fake.answers.lock().push(msg);
+        return StatusCode::ACCEPTED.into_response();
+    }
     match method.as_str() {
         "tools/list" => Json(json!({
             "jsonrpc": "2.0", "id": msg["id"],
@@ -107,10 +113,12 @@ async fn mcp(
             } else {
                 json!({ "content": [{ "type": "text", "text": format!("{tool}: {args}") }] })
             };
-            // Answered as an event stream, after a notification of its own.
+            // Answered as an event stream, after a notification and a ping
+            // of its own.
             let body = format!(
-                "event: message\ndata: {}\n\nevent: message\ndata: {}\n\n",
+                "event: message\ndata: {}\n\nevent: message\ndata: {}\n\nevent: message\ndata: {}\n\n",
                 json!({ "jsonrpc": "2.0", "method": "notifications/progress", "params": {} }),
+                json!({ "jsonrpc": "2.0", "id": "srv-1", "method": "ping" }),
                 json!({ "jsonrpc": "2.0", "id": msg["id"], "result": result }),
             );
             ([("content-type", "text/event-stream")], body).into_response()
@@ -296,6 +304,12 @@ async fn an_allowed_call_runs_with_the_brokered_credential() {
     assert_eq!(calls[0].0, "echo");
     assert_eq!(calls[0].1, json!({ "text": "hi" }));
     assert_eq!(calls[0].2.as_deref(), Some("Bearer s3cret"));
+    // The server's ping on the stream was answered, with an empty result.
+    let answers = fake.answers.lock().clone();
+    assert!(
+        answers.contains(&json!({ "jsonrpc": "2.0", "id": "srv-1", "result": {} })),
+        "{answers:?}"
+    );
 
     // A result the server marks as an error reaches the caller as one.
     let out = rig.call("fake__broken", json!({})).await;

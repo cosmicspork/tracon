@@ -2422,6 +2422,188 @@ async fn the_door_keeps_the_streamable_http_rules() {
     assert_no_sessions(&h);
 }
 
+/// A 2026-07-28 request as Claude Code 2.1.341 sends one: its revision and
+/// capabilities in `_meta`, mirrored into headers.
+fn modern(method: &str, params: Value) -> (Vec<(&'static str, String)>, String) {
+    let mut params = params;
+    params["_meta"] = json!({
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientInfo": { "name": "claude-code", "version": "2.1.341" },
+        "io.modelcontextprotocol/clientCapabilities": { "roots": { "listChanged": true } },
+    });
+    let mut headers = vec![
+        ("mcp-protocol-version", "2026-07-28".to_string()),
+        ("mcp-method", method.to_string()),
+    ];
+    if let Some(name) = params.get("name").and_then(Value::as_str) {
+        headers.push(("mcp-name", name.to_string()));
+    }
+    let body = json!({ "jsonrpc": "2.0", "id": "m1", "method": method, "params": params });
+    (headers, body.to_string())
+}
+
+async fn send_modern(
+    app: &axum::Router,
+    (headers, body): &(Vec<(&'static str, String)>, String),
+) -> (StatusCode, String) {
+    let headers: Vec<(&str, &str)> = headers.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    mcp_raw(app, &headers, body).await
+}
+
+/// A modern client asks `server/discover` first, as Claude Code 2.1.341 does,
+/// and stays modern once it is answered: it lists tools with no handshake.
+/// The probe attaches nothing.
+#[tokio::test]
+async fn a_modern_client_discovers_the_node_and_lists_its_tools() {
+    state::isolate();
+    let h = harness_with(enabled()).await;
+    let app = &h.operator;
+    let json = |s: &str| serde_json::from_str::<Value>(s).unwrap_or(Value::Null);
+
+    let (status, text) = send_modern(app, &modern("server/discover", json!({}))).await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    let found = json(&text);
+    let result = &found["result"];
+    assert_eq!(found["id"], "m1");
+    assert_eq!(result["resultType"], "complete", "{text}");
+    assert_eq!(result["supportedVersions"][0], "2026-07-28", "{text}");
+    assert!(result["supportedVersions"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("2025-11-25")));
+    assert_eq!(result["capabilities"]["tools"]["listChanged"], false);
+    assert_eq!(
+        result["_meta"]["io.modelcontextprotocol/serverInfo"]["name"],
+        "tracon"
+    );
+    assert_eq!(result["ttlMs"], 0);
+    assert_eq!(result["cacheScope"], "private");
+
+    let (status, text) = send_modern(app, &modern("tools/list", json!({}))).await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    let listed = json(&text);
+    assert_eq!(listed["result"]["resultType"], "complete", "{text}");
+    assert_eq!(listed["result"]["cacheScope"], "private");
+    assert!(listed["result"]["tools"]
+        .as_array()
+        .is_some_and(|t| !t.is_empty()));
+
+    // A call: logged like any other, its result typed.
+    let (status, text) = send_modern(
+        app,
+        &modern(
+            "tools/call",
+            json!({ "name": "retain", "arguments": { "kind": "fact", "body": "x", "scope": "session" } }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    let called = json(&text);
+    assert_eq!(called["result"]["resultType"], "complete", "{text}");
+    assert_eq!(called["result"]["isError"], true, "{text}");
+
+    assert_no_sessions(&h);
+}
+
+/// What 2026-07-28 asks of a server before it dispatches, each with the
+/// error and status the spec gives it.
+#[tokio::test]
+async fn a_modern_request_is_held_to_its_revisions_rules() {
+    state::isolate();
+    let h = harness_with(enabled()).await;
+    let app = &h.operator;
+    let json = |s: &str| serde_json::from_str::<Value>(s).unwrap_or(Value::Null);
+
+    // No capabilities: invalid params, 400.
+    let (headers, body) = modern("tools/list", json!({}));
+    let mut bare = json(&body);
+    bare["params"]["_meta"]
+        .as_object_mut()
+        .unwrap()
+        .remove("io.modelcontextprotocol/clientCapabilities");
+    let (status, text) = send_modern(app, &(headers.clone(), bare.to_string())).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(json(&text)["error"]["code"], -32602, "{text}");
+
+    // A revision the node does not serve: named, with what it does serve.
+    let mut future = json(&body);
+    future["params"]["_meta"]["io.modelcontextprotocol/protocolVersion"] = json!("2099-01-01");
+    let (status, text) = send_modern(app, &(headers.clone(), future.to_string())).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let refused = json(&text);
+    assert_eq!(refused["error"]["code"], -32022, "{text}");
+    assert_eq!(refused["error"]["data"]["requested"], "2099-01-01");
+    assert_eq!(refused["error"]["data"]["supported"][0], "2026-07-28");
+    // The same in the header alone.
+    let (status, text) = mcp_raw(
+        app,
+        &[("mcp-protocol-version", "2099-01-01")],
+        r#"{"jsonrpc":"2.0","id":4,"method":"ping"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(json(&text)["error"]["code"], -32022, "{text}");
+    assert_eq!(json(&text)["id"], 4, "{text}");
+
+    // Headers that say something else than the body: -32020.
+    let (mut headers, body) = modern("tools/call", json!({ "name": "retain", "arguments": {} }));
+    headers.retain(|(k, _)| *k != "mcp-name");
+    headers.push(("mcp-name", "pr_merge".into()));
+    let (status, text) = send_modern(app, &(headers, body)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(json(&text)["error"]["code"], -32020, "{text}");
+    let (mut headers, body) = modern("tools/list", json!({}));
+    headers.retain(|(k, _)| *k != "mcp-method");
+    let (status, text) = send_modern(app, &(headers, body)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(json(&text)["error"]["code"], -32020, "{text}");
+
+    // No handshake in this era: initialize and ping are unknown, 404.
+    for method in ["initialize", "ping", "resources/list"] {
+        let (status, text) = send_modern(app, &modern(method, json!({}))).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{method}: {text}");
+        assert_eq!(json(&text)["error"]["code"], -32601, "{method}: {text}");
+    }
+}
+
+/// `subscriptions/listen` is acknowledged first, agreeing to nothing (the
+/// node announces no list changes), then closed gracefully.
+#[tokio::test]
+async fn a_listen_is_acknowledged_and_closed() {
+    state::isolate();
+    let h = harness_with(enabled()).await;
+    let (status, text) = send_modern(
+        &h.operator,
+        &modern(
+            "subscriptions/listen",
+            json!({ "notifications": { "toolsListChanged": true } }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let events: Vec<Value> = text
+        .lines()
+        .filter_map(|l| l.strip_prefix("data: "))
+        .map(|d| serde_json::from_str(d).unwrap())
+        .collect();
+    assert_eq!(events.len(), 2, "{text}");
+    assert_eq!(
+        events[0]["method"],
+        "notifications/subscriptions/acknowledged"
+    );
+    assert_eq!(
+        events[0]["params"]["_meta"]["io.modelcontextprotocol/subscriptionId"],
+        "m1"
+    );
+    assert_eq!(events[0]["params"]["notifications"], json!({}));
+    assert_eq!(events[1]["id"], "m1");
+    assert_eq!(events[1]["result"]["resultType"], "complete");
+    assert_eq!(
+        events[1]["result"]["_meta"]["io.modelcontextprotocol/subscriptionId"],
+        "m1"
+    );
+}
+
 /// A harness with no session has no session scope to remember into; it says
 /// which scope it has.
 #[tokio::test]

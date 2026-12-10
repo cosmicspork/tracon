@@ -5284,37 +5284,8 @@ impl Tools {
                 "capabilities": { "tools": { "listChanged": false } },
                 "serverInfo": { "name": "tracon", "version": env!("CARGO_PKG_VERSION") },
             })),
-            "tools/list" => {
-                self.refresh_upstream(&ctx.node_id, false).await;
-                // Plan and review sessions are offered no plugin's tools, so
-                // none is started for them.
-                if matches!(
-                    self.audience(ctx),
-                    Audience::Session(crate::session::Phase::Execute) | Audience::External
-                ) {
-                    self.refresh_plugins(&ctx.channel, &ctx.node_id).await;
-                }
-                Ok(json!({ "tools": self.list_offered(ctx) }))
-            }
-            "tools/call" => {
-                let name = params.get("name").and_then(Value::as_str).unwrap_or("");
-                let args = params.get("arguments").cloned().unwrap_or(json!({}));
-                let upstream =
-                    self.upstream_tool(name).is_some() || self.plugin_tool(name).is_some();
-                self.call(ctx, name, &args)
-                    .await
-                    .map(|v| match v {
-                        // Another server's own content, as it sent it: text,
-                        // images or structured results alike.
-                        v if upstream && v["content"].is_array() => {
-                            let mut v = v;
-                            v["isError"] = json!(false);
-                            v
-                        }
-                        v => tool_result(&v, false),
-                    })
-                    .or_else(|e| Ok(tool_result(&json!(e), true)))
-            }
+            "tools/list" => Ok(Box::pin(self.tools_list(ctx)).await),
+            "tools/call" => Ok(Box::pin(self.tools_call(ctx, &params)).await),
             "ping" => Ok(json!({})),
             other => Err(format!("unsupported method {other}")),
         };
@@ -5324,6 +5295,79 @@ impl Tools {
                 json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": e } })
             }
         })
+    }
+
+    /// One modern (2026-07-28) request, already checked by
+    /// [`protocol::validate_modern`]: the HTTP status and the JSON-RPC
+    /// response. There is no `initialize` and no `ping` in this era; a method
+    /// the node does not serve is `404`.
+    pub async fn handle_modern(&self, ctx: &CallContext, msg: &Value) -> (u16, Value) {
+        let id = msg.get("id").cloned().unwrap_or(Value::Null);
+        let params = msg.get("params").cloned().unwrap_or(Value::Null);
+        let result = match msg.get("method").and_then(Value::as_str).unwrap_or("") {
+            "server/discover" => Ok(protocol::uncached(json!({
+                "supportedVersions": protocol::supported(),
+                "capabilities": { "tools": { "listChanged": false } },
+            }))),
+            "tools/list" => Ok(protocol::uncached(Box::pin(self.tools_list(ctx)).await)),
+            "tools/call" => match params.get("name") {
+                Some(Value::String(_)) => Ok(Box::pin(self.tools_call(ctx, &params)).await),
+                _ => Err((
+                    protocol::INVALID_PARAMS,
+                    "params.name is required".to_string(),
+                )),
+            },
+            other => Err((
+                protocol::METHOD_NOT_FOUND,
+                format!("unsupported method {other}"),
+            )),
+        };
+        match result {
+            Ok(v) => (
+                200,
+                json!({ "jsonrpc": "2.0", "id": id, "result": protocol::complete(v) }),
+            ),
+            Err((code, message)) => (
+                protocol::modern_status(code).as_u16(),
+                protocol::error(Some(&id), code, &message),
+            ),
+        }
+    }
+
+    /// `tools/list`'s result: what this caller is offered, with upstream
+    /// servers and the channel's plugins refreshed first.
+    async fn tools_list(&self, ctx: &CallContext) -> Value {
+        self.refresh_upstream(&ctx.node_id, false).await;
+        // Plan and review sessions are offered no plugin's tools, so
+        // none is started for them.
+        if matches!(
+            self.audience(ctx),
+            Audience::Session(crate::session::Phase::Execute) | Audience::External
+        ) {
+            self.refresh_plugins(&ctx.channel, &ctx.node_id).await;
+        }
+        json!({ "tools": self.list_offered(ctx) })
+    }
+
+    /// `tools/call`'s result. A tool that fails, is refused or is not
+    /// offered is a result with `isError` and the reason in words, never a
+    /// protocol error: the model can act on "this channel binds no `gh`
+    /// credential", and not on `-32602`. A deliberate departure from
+    /// 2026-07-28, which makes an unknown tool a protocol error.
+    async fn tools_call(&self, ctx: &CallContext, params: &Value) -> Value {
+        let name = params.get("name").and_then(Value::as_str).unwrap_or("");
+        let args = params.get("arguments").cloned().unwrap_or(json!({}));
+        let upstream = self.upstream_tool(name).is_some() || self.plugin_tool(name).is_some();
+        match self.call(ctx, name, &args).await {
+            // Another server's own content, as it sent it: text,
+            // images or structured results alike.
+            Ok(mut v) if upstream && v["content"].is_array() => {
+                v["isError"] = json!(false);
+                v
+            }
+            Ok(v) => tool_result(&v, false),
+            Err(e) => tool_result(&json!(e), true),
+        }
     }
 }
 
