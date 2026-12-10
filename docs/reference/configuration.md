@@ -356,6 +356,7 @@ kind = "podman"                     # Linux; or "kubernetes", for a pod-hosted n
                                     # session pods' this plus harness_memory, capped by
                                     # [runtime.kubernetes.resources.session] memory_limit; a
                                     # DigitalOcean sandbox is at least that big
+                                    # repo_setup_try suggests one from what its checks used
 
 # [upstreams]                       # credentials the node attaches to requests for one declared host,
                                     # so the client never holds them (see "Attaching a credential

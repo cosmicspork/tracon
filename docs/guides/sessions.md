@@ -701,7 +701,7 @@ another node's page, the restart is an admin answer, as **Allow** is. Hosts you 
 `egress`.
 
 `build` is one of the fields a session drafts, tries and proposes, beside `dockerfile`,
-`context`, `checks`, `prepare`, `egress` and `timeout_secs`: root steps on the stock base,
+`context`, `checks`, `prepare`, `egress`, `timeout_secs` and `memory`: root steps on the stock base,
 each one `RUN` of `sh -ec`, installing under `/usr/local` and reaching only the hosts
 `egress` names. It is how a session sets up a repository that needs a toolchain the base
 lacks (Bun, Rust). `repo_setup_draft` does not invent steps from the tree, but when the node
@@ -710,6 +710,14 @@ its `dockerfile` and `context`, so a proposal made from the draft keeps the reci
 `dockerfile` that does not begin `FROM ${TRACON_SANDBOX_BASE}` is refused: turn it into
 steps, as above. Any argument that is not one of these fields, or one of the tool's own, is
 refused with its name rather than dropped.
+
+Each check a trial runs reports the most memory its sandbox used (`peak_memory_mib`): the
+container's cgroup peak, or, in a VM, what `/proc/meminfo` showed in use, sampled each
+second. When every check passed and each was measured, the trial gives `suggested_memory`,
+the most any check used with a quarter over it, rounded up to whole gigabytes and never
+under `1G`. A later `repo_setup_draft` in the same session puts it in the entry's `memory`
+when the entry states none, so a proposal made from the draft carries it. A proposal that
+leaves `memory` out keeps the figure the entry has.
 
 Allowing a proposal changes only the fields a proposal carries. Everything else in the
 entry stays as it was: `session_egress`, `prepare_credentials`, `also_read`,

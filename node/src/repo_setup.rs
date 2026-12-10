@@ -134,6 +134,9 @@ pub fn draft_from_tree(
             .map(|entry| entry.prepare_credentials.clone())
             .unwrap_or_default(),
         timeout_secs: current.and_then(|entry| entry.timeout_secs),
+        memory: current
+            .map(|entry| entry.memory.clone())
+            .unwrap_or_default(),
         ..Default::default()
     };
     let mut sources = Vec::new();
@@ -586,6 +589,39 @@ pub async fn draft(
     })
 }
 
+/// Put the figure the session's newest passed trial of `draft`'s repository
+/// measured into the draft, when the entry states none yet; when it states
+/// one, say what the trial measured beside it.
+pub fn suggest_from_trials(draft: &mut Draft, session_id: &str) {
+    let newest = trials()
+        .lock()
+        .unwrap()
+        .values()
+        .filter(|trial| trial.session_id == session_id && trial.repo == draft.repo)
+        .filter(|trial| trial.suggested_memory.is_some())
+        .max_by_key(|trial| trial.started_ms)
+        .cloned();
+    let Some(trial) = newest else {
+        return;
+    };
+    let figure = trial.suggested_memory.unwrap_or_default();
+    if draft.entry.memory.trim().is_empty() {
+        draft.notes.push(format!(
+            "`memory = \"{figure}\"` is from what the checks of trial {} used, with a \
+             quarter over it",
+            trial.id
+        ));
+        draft.entry.memory = figure;
+    } else if draft.entry.memory.trim() != figure {
+        draft.notes.push(format!(
+            "the entry states `memory = \"{}\"`; trial {} suggests \"{figure}\" from what \
+             its checks used",
+            draft.entry.memory.trim(),
+            trial.id
+        ));
+    }
+}
+
 /// Write `entry` as the table's entry for `repo`, in place of the one that
 /// matches it now or after the rest. Only an approved proposal calls this.
 /// Only the fields a proposal carries change; what the entry says about its
@@ -638,6 +674,11 @@ pub fn proposed_onto(current: &Repo, proposed: Repo) -> Repo {
         prepare: proposed.prepare,
         egress: proposed.egress,
         timeout_secs: proposed.timeout_secs,
+        // A proposal that states no figure keeps the operator's.
+        memory: match proposed.memory.is_empty() {
+            true => current.memory.clone(),
+            false => proposed.memory,
+        },
         ..current.clone()
     }
 }
@@ -653,6 +694,11 @@ pub struct Step {
     pub ms: u64,
     /// The end of what it printed.
     pub tail: String,
+    /// The most memory a check used, in MiB, as its sandbox measured it
+    /// (see [`measured_shell`]). `None` for other steps, and for a check
+    /// whose sandbox could not say.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub peak_memory_mib: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -687,6 +733,13 @@ pub struct Trial {
     pub credentials_note: Option<&'static str>,
     /// Why the trial stopped before its steps, if it did.
     pub error: Option<String>,
+    /// The `memory` figure the entry could state, from what its checks used
+    /// ([`suggest_memory`]): set once every check passed and each was
+    /// measured.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub suggested_memory: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub memory_note: Option<String>,
     pub started_ms: i64,
     pub finished_ms: Option<i64>,
     /// What preparation's grant refused, read whenever the trial is.
@@ -876,6 +929,8 @@ pub fn start(
         credentials_note: (!credentials_not_lent.is_empty()).then_some(CREDENTIALS_NOTE),
         credentials_not_lent,
         error: None,
+        suggested_memory: None,
+        memory_note: None,
         started_ms: crate::store::now_ms(),
         finished_ms: None,
         refusals: Default::default(),
@@ -920,6 +975,23 @@ pub fn start(
             }
             let passed = trial.error.is_none() && trial.steps.iter().all(|step| step.ok);
             trial.state = if passed { "passed" } else { "failed" };
+            if passed {
+                let peaks: Vec<Option<u64>> = trial
+                    .steps
+                    .iter()
+                    .filter(|step| step.phase == "check")
+                    .map(|step| step.peak_memory_mib)
+                    .collect();
+                if let Some(figure) = suggest_memory(&peaks) {
+                    let most = peaks.iter().flatten().max().copied().unwrap_or(0);
+                    trial.memory_note = Some(format!(
+                        "the most memory a check used was {most} MiB; `memory = \"{figure}\"` \
+                         leaves a quarter over it. Propose it with the entry, so checks run in \
+                         a sandbox that size and sessions in the harness's memory plus it"
+                    ));
+                    trial.suggested_memory = Some(figure);
+                }
+            }
             trial.finished_ms = Some(crate::store::now_ms());
         });
     });
@@ -979,6 +1051,9 @@ async fn run(
     let cache = crate::config::resource_name(&format!("try-cache-{id}"));
     let runner = backend.runner(Vec::new());
     let timeout = Duration::from_secs(environment.timeout_secs);
+    // What a check prints its peak memory after; the trial's own, so a
+    // check printing something like it is not read as the figure.
+    let marker = format!("tracon-peak-{id}");
     let outcome = async {
         backend
             .import_writable(&work, &tree.root)
@@ -1013,6 +1088,7 @@ async fn run(
                     .err()
                     .map(|stopped| tail(&stopped.to_string()))
                     .unwrap_or_default(),
+                peak_memory_mib: None,
             };
             let ok = step.ok;
             update(id, |trial| trial.steps.push(step));
@@ -1034,13 +1110,14 @@ async fn run(
                     exit: None,
                     ms: 0,
                     tail: format!("could not stage the check: {error}"),
+                    peak_memory_mib: None,
                 },
                 Ok(()) => {
                     let env = crate::environment::check_env();
                     let name = crate::config::resource_name(&format!("t-{}-c{index}", &id[..12]));
                     let running = runner.capture_name(&name);
                     let cmd = RunnerCommand {
-                        argv: crate::review::output::merged_shell(command),
+                        argv: measured_shell(command, &marker),
                         env,
                         secret_env: Default::default(),
                         mounts: vec![
@@ -1083,6 +1160,7 @@ async fn run(
                                     "timed out after {}s; set `timeout_secs` if it needs longer",
                                     timeout.as_secs()
                                 ),
+                                peak_memory_mib: None,
                             }
                         }
                         Ok(Err(error)) => Step {
@@ -1092,10 +1170,12 @@ async fn run(
                             exit: None,
                             ms: started.elapsed().as_millis() as u64,
                             tail: format!("could not run: {error}"),
+                            peak_memory_mib: None,
                         },
                         Ok(Ok(output)) => {
                             let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
                             text.push_str(&String::from_utf8_lossy(&output.stderr));
+                            let (text, peak) = split_peak(&text, &marker);
                             let ok = output.status.success();
                             let failures = if ok {
                                 String::new()
@@ -1109,6 +1189,7 @@ async fn run(
                                 exit: output.status.code(),
                                 ms: started.elapsed().as_millis() as u64,
                                 tail: crate::review::output::with_failures(&failures, &tail(&text)),
+                                peak_memory_mib: peak.map(|bytes| bytes.div_ceil(MIB)),
                             }
                         }
                     };
@@ -1241,6 +1322,7 @@ async fn dockerfile_image(
             Ok(_) => String::new(),
             Err(said) => tail(said),
         },
+        peak_memory_mib: None,
     };
     update(id, |trial| {
         if !step.ok {
@@ -1249,6 +1331,92 @@ async fn dockerfile_image(
         trial.steps.push(step)
     });
     Ok(built.ok())
+}
+
+const MIB: u64 = 1024 * 1024;
+
+/// Runs `command` as [`crate::review::output::merged_shell`] does, then
+/// prints `<marker> <bytes>` on a line of its own: the most memory the
+/// sandbox used while it ran. A container reads its cgroup's `memory.peak`;
+/// one whose kernel has no such file samples `memory.current` each second;
+/// a VM, whose root cgroup has neither, samples `/proc/meminfo`. The
+/// command's exit status is kept.
+pub(crate) fn measured_shell(command: &str, marker: &str) -> Vec<String> {
+    vec![
+        "sh".into(),
+        "-c".into(),
+        MEASURED_SCRIPT.into(),
+        "sh".into(),
+        marker.into(),
+        command.into(),
+    ]
+}
+
+const MEASURED_SCRIPT: &str = r#"exec 2>&1
+m=$1
+g=/sys/fs/cgroup
+used() {
+  if [ -r $g/memory.current ]; then cat $g/memory.current; return; fi
+  t=0; a=0
+  while read -r k v _; do
+    case $k in MemTotal:) t=$v ;; MemAvailable:) a=$v ;; esac
+  done < /proc/meminfo
+  echo $(( (t - a) * 1024 ))
+}
+if [ -r $g/memory.peak ]; then
+  sh -lc "$2"; rc=$?
+  printf '\n%s %s\n' "$m" "$(cat $g/memory.peak)"
+  exit $rc
+fi
+(
+  max=0
+  trap 'printf "\n%s %s\n" "$m" "$max"; exit 0' TERM
+  while :; do
+    u=$(used 2>/dev/null) || u=0
+    [ "${u:-0}" -gt "$max" ] 2>/dev/null && max=$u
+    sleep 1 & wait $!
+  done
+) &
+s=$!
+sh -lc "$2"; rc=$?
+kill $s 2>/dev/null; wait $s 2>/dev/null
+exit $rc
+"#;
+
+/// What a measured check printed, without the line its sandbox printed
+/// its peak on, and that peak in bytes. The last such line counts.
+fn split_peak(text: &str, marker: &str) -> (String, Option<u64>) {
+    let mut peak = None;
+    let mut kept = Vec::new();
+    for line in text.split('\n') {
+        match line
+            .strip_prefix(marker)
+            .and_then(|rest| rest.strip_prefix(' '))
+        {
+            Some(bytes) => peak = bytes.trim().parse::<u64>().ok().filter(|b| *b > 0).or(peak),
+            None => kept.push(line),
+        }
+    }
+    let mut kept = kept.join("\n");
+    // The marker's line began with a newline of its own.
+    while kept.ends_with("\n\n") {
+        kept.pop();
+    }
+    (kept, peak)
+}
+
+/// The `memory` figure for checks that used at most these many MiB: the
+/// most of them with a quarter over it, rounded up to whole GiB, and never
+/// under 1G. `None` unless there is at least one check and every one was
+/// measured: a figure from part of the suite would be too small.
+pub fn suggest_memory(peaks_mib: &[Option<u64>]) -> Option<String> {
+    if peaks_mib.is_empty() || peaks_mib.iter().any(Option::is_none) {
+        return None;
+    }
+    let most = peaks_mib.iter().flatten().max().copied()?;
+    let with_headroom = most + most.div_ceil(4);
+    let gib = with_headroom.div_ceil(1024).max(1);
+    Some(format!("{gib}G"))
 }
 
 /// Returns once `cancelled` is set.
@@ -1280,6 +1448,70 @@ mod tests {
         let path = root.join(path);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
+    }
+
+    #[test]
+    fn the_suggested_figure_is_the_most_a_check_used_with_a_quarter_over_it() {
+        assert_eq!(
+            suggest_memory(&[Some(1600), Some(300)]).as_deref(),
+            Some("2G")
+        );
+        // 1700 MiB + a quarter is 2125 MiB: over 2 GiB, so 3G.
+        assert_eq!(suggest_memory(&[Some(1700)]).as_deref(), Some("3G"));
+        assert_eq!(suggest_memory(&[Some(40)]).as_deref(), Some("1G"));
+        // Part of the suite is not the suite.
+        assert_eq!(suggest_memory(&[Some(400), None]), None);
+        assert_eq!(suggest_memory(&[]), None);
+    }
+
+    #[test]
+    fn a_checks_peak_line_is_read_and_left_out_of_what_it_printed() {
+        let marker = "tracon-peak-abc";
+        let (text, peak) = split_peak("ok 12 tests\n\ntracon-peak-abc 2147483648\n", marker);
+        assert_eq!(text, "ok 12 tests\n");
+        assert_eq!(peak, Some(2147483648));
+        let (text, peak) = split_peak("tracon-peak-abcd 5\nmore", marker);
+        assert_eq!(text, "tracon-peak-abcd 5\nmore");
+        assert_eq!(peak, None);
+        let (_, peak) = split_peak("tracon-peak-abc nonsense\n", marker);
+        assert_eq!(peak, None);
+    }
+
+    #[test]
+    fn a_measured_check_keeps_its_exit_status_and_reports_a_peak() {
+        for (command, code) in [("echo hi", 0), ("echo no; exit 3", 3)] {
+            let argv = measured_shell(command, "tracon-peak-t");
+            let out = std::process::Command::new(&argv[0])
+                .args(&argv[1..])
+                .output()
+                .unwrap();
+            assert_eq!(out.status.code(), Some(code), "{command}");
+            let text = String::from_utf8_lossy(&out.stdout);
+            let (printed, peak) = split_peak(&text, "tracon-peak-t");
+            assert!(
+                printed.contains(if code == 0 { "hi" } else { "no" }),
+                "{text}"
+            );
+            assert!(peak.is_some_and(|bytes| bytes > 0), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_proposal_without_a_figure_keeps_the_operators() {
+        let current = Repo {
+            memory: "4G".into(),
+            ..Default::default()
+        };
+        let kept = proposed_onto(&current, Repo::default());
+        assert_eq!(kept.memory, "4G");
+        let changed = proposed_onto(
+            &current,
+            Repo {
+                memory: "2G".into(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(changed.memory, "2G");
     }
 
     #[test]
