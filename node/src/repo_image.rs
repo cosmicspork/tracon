@@ -1581,7 +1581,7 @@ async fn build(
         false => build_steps(builder, repo, recipe, id).await,
     };
     count_build(BASE, repo, built.as_ref().err(), begun);
-    built
+    built.map_err(crate::gc::with_disk_full_hint)
 }
 
 async fn build_base(

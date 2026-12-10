@@ -314,6 +314,15 @@ snapshot label names, every tag of the build the node pins is kept, and what an 
 frees is its arm64 manifests that no image that stays shares.
 After the boundary converges the node logs how much is reclaimable, and removes nothing
 itself.
+
+The image builder's cache is listed too, as kind `builder`, with what it takes on disk.
+Nothing ties it to one node (another node, your own builds and tests may use the same
+builder), so it is reclaimed only with `--builder` (or **Include the image builder's
+cache** in Runtime storage, or `[gc] builder = true` on the schedule), and plain
+`--apply` and `--caches` leave it alone. On Apple `container`, `--builder --apply`
+deletes the builder VM while it is stopped and reports the host disk that returned; one
+that is running, or whose status cannot be read, is kept with the reason (see
+[Install](install.md)).
 Dependency preparation runs first as its own credential-free command in an
 isolated cache: a `devcontainer.json` may name a digest-pinned image, but hooks,
 mounts, sockets, and privilege in it are refused rather than partly honoured, and

@@ -631,10 +631,12 @@ export const api = {
     ),
   mcpServers: (refresh = false) =>
     call<{ servers: McpServerStatus[] }>('GET', `/api/mcp-servers${refresh ? '?refresh=true' : ''}`),
-  storageSweep: (apply: boolean, caches: boolean) =>
+  /** `builder`: the image builder's cache is reclaimed too; it is listed either way. */
+  storageSweep: (apply: boolean, caches: boolean, builder = false) =>
     call<{ applied: boolean; items: StorageItem[] } & StorageScheduled>('POST', '/api/maintenance/storage', {
       apply,
       caches,
+      builder,
     }),
   /** The sweep on the node's timer (`[gc]`): its last run and its next. */
   storageSchedule: () => call<StorageScheduled>('GET', '/api/maintenance/storage'),

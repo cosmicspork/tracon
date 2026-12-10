@@ -757,7 +757,9 @@ mod tests {
         let none: crate::config::Config =
             toml::from_str("[runtime]\nkind = \"kubernetes\"\n").unwrap();
         assert_eq!(none.runtime.kubernetes.builder, None);
-        assert!(!toml::to_string(&none).unwrap().contains("builder"));
+        assert!(!toml::to_string(&none)
+            .unwrap()
+            .contains("[runtime.kubernetes.builder]"));
     }
 
     #[test]

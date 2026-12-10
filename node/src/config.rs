@@ -1065,6 +1065,9 @@ pub struct Gc {
     pub archive_ended_after_secs: Option<u64>,
     /// Dependency caches are candidates too, as `tracon gc --caches`.
     pub caches: bool,
+    /// The image builder's cache is reclaimed too, as `tracon gc --builder`.
+    /// Off by default: a builder may be shared with the operator's own builds.
+    pub builder: bool,
 }
 
 /// One operator-configured document kind.

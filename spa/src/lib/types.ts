@@ -2825,12 +2825,17 @@ export interface DataInventory {
 }
 
 export interface StorageItem {
-  kind: 'volume' | 'directory'
+  /** `builder` is the image builder's cache: always listed, reclaimed only when asked. */
+  kind: 'volume' | 'directory' | 'container' | 'file' | 'image' | 'builder'
   name: string
   remove: boolean
   reason: string
   removed?: boolean
   error?: string
+  /** Bytes: what an image frees, or what a builder's cache takes on disk. */
+  size?: number
+  /** Bytes of host disk a reclaimed builder returned. */
+  freed?: number
 }
 
 /** The runtime-storage sweep on the node's timer (`[gc]`), and its last run. */

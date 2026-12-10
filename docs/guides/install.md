@@ -388,13 +388,26 @@ The Podman machine itself is left alone (`podman machine rm` when nothing else u
   image, which `container build` makes in `container`'s own builder VM and keeps in its
   image store. The builder VM holds 2 CPUs and 2 GB while it runs, so the builds that
   started it stop it when the last of them is done; a builder that was already running is
-  left alone. Sandboxes run as the base's user 65532 with home `/home/harness`.
+  left alone. Its cache lives on a disk of its own
+  (`~/Library/Application Support/com.apple.container/containers/buildkit/rootfs.ext4`),
+  which gives blocks back to macOS only when the builder is deleted. `tracon gc` lists
+  its size on the Mac's disk (allocated blocks, not the file's length); `tracon gc
+  --builder --apply` deletes the builder while it is stopped, and the next build makes
+  it again with an empty cache. The builder is `container`'s one, shared with your own
+  `container build`, so it is never touched without `--builder` (or `[gc] builder =
+  true`), never while this node builds (a build asked for meanwhile waits), and never
+  while it is running when this node is not building: that is someone else's build. A
+  build that fails with `No space left on device` says to run `tracon gc`. Sandboxes run as the base's user 65532 with home `/home/harness`.
 - **Prepared snapshots.** A repository's `prepare` runs once on its default branch in one
   sandbox, which is then committed (`container commit`) as
   `localhost/<prefix>-snapshot-<repo>`. Its sessions and checks start from that image.
-  The commit keeps the preparation's environment, so the node builds it over once more
-  with the base's configuration, the preparation's token emptied and the snapshot's
-  labels, among them the commit it was prepared from. A session at that commit skips
+  The commit keeps the preparation's environment, so the node saves it
+  (`container image save`), rewrites its image config to the base's (entrypoint, user,
+  working directory and environment, so the preparation's token is gone, not emptied)
+  with the snapshot's labels, among them the commit it was prepared from, and loads it
+  back under the snapshot's name. Nothing is built: a build over the commit made
+  `container`'s builder keep a copy of every snapshot in its cache. The rewrite needs
+  temporary space about the size of the image. A session at that commit skips
   `prepare`. A commit is one flattened layer that holds the repository's toolchain and
   what `prepare` cached, so a snapshot costs far more on disk than the base: tracon's is
   about 2.7 GB. `tracon gc` removes snapshots that a newer one superseded, with the
