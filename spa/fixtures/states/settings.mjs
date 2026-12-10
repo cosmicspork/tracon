@@ -1261,8 +1261,9 @@ export default [
     note: 'Hub row, three members (one on an older release with mismatched app/wire/policy), invite and share cards, hub summaries current/partial.',
   }),
   S('mesh-unreachable', '/settings#everywhere', 'Mesh: hub unreachable with errors and backlog', {
+    note: 'The refusal names its sender by a 64-hex id: on a phone it breaks rather than widening the page.',
     over: {
-      '/api/mesh': { ...MESH, hub: { state: 'unreachable', since_ms: -1500000 }, last_ok_ms: -1500000, queued: 37, delivered_since_reconnect: 0, undecryptable: 2, held: 1, last_error: 'connect wss://hub.example.net/v1/relay: tls handshake eof after 10 s', last_refusal: 'hub refused frame: node 9f31c6a8 is not in the directory for channel work' },
+      '/api/mesh': { ...MESH, hub: { state: 'unreachable', since_ms: -1500000 }, last_ok_ms: -1500000, queued: 37, delivered_since_reconnect: 0, undecryptable: 2, held: 1, last_error: 'connect wss://hub.example.net/v1/relay: tls handshake eof after 10 s', last_refusal: 'command from 2b310f36c18605ac9ab367ec3abe4fe9aaa6aee04e64db98b0ea364e5e6b3013: this command expired 43s ago, after its sender stopped waiting; it was not run' },
     },
     full: false,
   }),

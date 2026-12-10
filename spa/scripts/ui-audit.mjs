@@ -188,6 +188,39 @@ const settled = ({ timeout, quiet, loading }) =>
     tick()
   })
 
+/**
+ * Runs in the page: null when nothing reaches past the window's right edge,
+ * else how far the page reaches and the deepest element that does (one that
+ * a scrolling or clipping ancestor holds in does not count).
+ */
+const widest = () => {
+  const root = document.documentElement
+  const width = root.clientWidth
+  const over = root.scrollWidth - width
+  if (over <= 1) return null
+  const held = (el) => {
+    for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+      const s = getComputedStyle(p)
+      if (s.overflowX !== 'visible' || s.position === 'fixed') return true
+    }
+    return false
+  }
+  let best = null
+  for (const el of document.body.querySelectorAll('*')) {
+    const r = el.getBoundingClientRect()
+    if (r.width === 0 || r.right <= width + 1 || held(el)) continue
+    // The deepest: a later element inside the best one replaces it.
+    if (!best || best.contains(el) || r.right > best.getBoundingClientRect().right) best = el
+  }
+  const name = (el) => {
+    if (!el) return 'unknown'
+    const cls = [...el.classList].filter((c) => !c.startsWith('svelte-')).slice(0, 3)
+    const text = (el.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 60)
+    return `${el.tagName.toLowerCase()}${cls.map((c) => `.${c}`).join('')}${text ? ` "${text}"` : ''}`
+  }
+  return { over, who: name(best) }
+}
+
 async function shoot(browser, state, sizeName, scheme) {
   const size = sizes[sizeName]
   const ctx = await browser.newContext({ viewport: size, colorScheme: scheme, deviceScaleFactor: 1 })
@@ -263,6 +296,10 @@ async function shoot(browser, state, sizeName, scheme) {
         await page.waitForTimeout(250)
       }
     }
+    // A page wider than the window: on a phone, Safari zooms the whole page
+    // out to fit it, so every screen looks shrunk. Name the widest culprit.
+    const wide = await page.evaluate(widest)
+    if (wide) errors.push(`wide: the page is ${wide.over}px wider than the window; widest: ${wide.who}`)
     await page.screenshot({ path: `${out}${file}`, animations: 'disabled' })
   } catch (e) {
     errors.push(`audit: ${String(e.message ?? e).split('\n')[0]}`)

@@ -3,6 +3,7 @@
   // a tap, what that session may and may not do. The lines are the node's own
   // answer, summarised by the same function the authority panel opens with,
   // and the popover links to that panel for grants, policy and limits in full.
+  import { untrack } from 'svelte'
   import { api } from '../lib/api'
   import { authorityLines, type AuthorityLine } from '../lib/authorityLines'
 
@@ -14,6 +15,11 @@
   let error = $state<string | null>(null)
   let loading = false
   let root = $state<HTMLElement | null>(null)
+  let pop = $state<HTMLElement | null>(null)
+  // How far left the popover moves so its right edge stays 16px inside the
+  // window: a chip late on a phone's line would otherwise push it off the
+  // edge and widen the page.
+  let shift = $state(0)
 
   async function load() {
     if (lines || loading) return
@@ -49,6 +55,17 @@
       hide()
     }
   }
+
+  $effect(() => {
+    void lines
+    void error
+    if (!open || !pop) return
+    // Measured where it would sit unshifted: the shift now applied added back.
+    const now = untrack(() => shift)
+    const r = pop.getBoundingClientRect()
+    const over = r.right + now - (document.documentElement.clientWidth - 16)
+    shift = Math.max(0, Math.min(over, r.left + now - 16))
+  })
 
   // A tap anywhere else closes it; a tap on the chip itself toggles it.
   $effect(() => {
@@ -89,7 +106,7 @@
     onfocus={show}
     {onpointerup}>{phase}</span
   >
-  <span class="popover" id={popId} role="tooltip" hidden={!open}>
+  <span class="popover" id={popId} role="tooltip" hidden={!open} bind:this={pop} style:left={shift ? `${-shift}px` : null}>
     <h3>What {phase === 'execute' ? 'an' : 'a'} {phase} session may do</h3>
     {#if error}
       <p class="err">{error}</p>

@@ -448,6 +448,27 @@ const states = [
     },
   },
   {
+    id: 'work-project-tabs-long',
+    area: 'work',
+    route: '/tasks',
+    title: 'Ledger across projects: two of one name, told apart by long remotes',
+    note: 'The tabs scroll sideways and a row\'s project breaks, so neither widens the page on a phone',
+    api: {
+      '/api/projects': {
+        projects: [
+          { id: 'hdr-a', name: 'hounddogreading', remote_url: 'github.com/hounddogreading/hounddogreading', open: 2, total: 2 },
+          { id: 'hdr-b', name: 'hounddogreading', remote_url: 'gitlab.com/hounddogreading-archive/hounddogreading', open: 1, total: 1 },
+          { id: 'tracon', name: 'tracon', remote_url: 'github.com/op/tracon', open: 1, total: 1 },
+        ],
+        none: { open: 0, total: 0 },
+      },
+      '/api/work': {
+        items: ledger.map((i, n) => ({ ...i, project_id: ['hdr-a', 'hdr-b', 'tracon', 'hdr-a'][n % 4] })),
+      },
+      '/api/sessions': sessionsWithRun,
+    },
+  },
+  {
     id: 'work-project-tab-open',
     area: 'work',
     route: '/tasks?project=tracon',

@@ -82,6 +82,8 @@
   .meta { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px 16px; margin: 0 0 20px; font: 12px var(--mono); }
   .meta div { min-width: 0; }
   dt { color: var(--dim); } dd { margin: 2px 0 0; overflow-wrap: anywhere; }
+  /* A long name in a narrow column wraps rather than running off the page. */
+  dd :global(.name) { white-space: normal; }
   .body { overflow-wrap: anywhere; border-block: 1px solid var(--rule); padding: 18px 0; line-height: 1.55; max-width: 80ch; }
   .md > :global(:first-child) { margin-top: 0; }
   .md > :global(:last-child) { margin-bottom: 0; }

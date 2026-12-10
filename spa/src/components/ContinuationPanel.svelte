@@ -232,6 +232,8 @@
 <style>
   .cont {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    min-width: 0;
     gap: 8px;
     margin: 14px 0;
     max-width: 80ch;
@@ -261,6 +263,10 @@
     padding: 2px 7px;
     gap: 5px;
     overflow-wrap: anywhere;
+    max-width: 100%;
+    min-width: 0;
+    /* A solid chip keeps to one line; a branch longer than the screen wraps. */
+    white-space: normal;
   }
   .links .chip a {
     color: var(--ink);
