@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.74.0](https://github.com/cosmicspork/tracon/compare/v0.73.0...v0.74.0) (2026-12-10)
+
+
+### ⚠ BREAKING CHANGES
+
+* **provider_cli:** full output to a file, node-supplied credentials, fixed args and deny_args; output is no longer scrubbed of secret-looking lines ([#1508](https://github.com/cosmicspork/tracon/issues/1508))
+
+### Features
+
+* **gc:** configure Apple snapshots without the builder, and list and reclaim the builder's cache ([#1503](https://github.com/cosmicspork/tracon/issues/1503)) ([14ff437](https://github.com/cosmicspork/tracon/commit/14ff43796bbea80e6bf0712beae0037e646ae783))
+* **gc:** sweep local DigitalOcean template sources and clean up after failed Podman builds ([#1504](https://github.com/cosmicspork/tracon/issues/1504)) ([520f74a](https://github.com/cosmicspork/tracon/commit/520f74aa96129824191a5302de3e5a50ac6b6adb))
+* **mcp:** serve MCP 2026-07-28 beside the handshake revisions ([#1502](https://github.com/cosmicspork/tracon/issues/1502)) ([35134ae](https://github.com/cosmicspork/tracon/commit/35134ae733f7984fc6872ecbec3c9880675b66ec))
+* **mcp:** stdio MCP servers the node starts and supervises (`command` beside `url`) ([#1509](https://github.com/cosmicspork/tracon/issues/1509)) ([2be1a8f](https://github.com/cosmicspork/tracon/commit/2be1a8f300cb219d3be748a58040932244580f53))
+* **provider_cli:** full output to a file, node-supplied credentials, fixed args and deny_args; output is no longer scrubbed of secret-looking lines ([#1508](https://github.com/cosmicspork/tracon/issues/1508)) ([a6e71ff](https://github.com/cosmicspork/tracon/commit/a6e71ff481a682dd9b821aa64effb975ef02af3d))
+
+
+### Bug Fixes
+
+* **mcp:** answer notifications with 202 and keep Streamable HTTP's transport rules ([#1500](https://github.com/cosmicspork/tracon/issues/1500)) ([6f2890c](https://github.com/cosmicspork/tracon/commit/6f2890c5466e3f79a3d9728fe29e408ff92f64ac))
+* **spa:** keep every screen inside a phone's width ([#1510](https://github.com/cosmicspork/tracon/issues/1510)) ([5621bab](https://github.com/cosmicspork/tracon/commit/5621bab42208866ec3443152a877df87eba26706))
+
 ## [0.73.0](https://github.com/cosmicspork/tracon/compare/v0.72.0...v0.73.0) (2026-12-10)
 
 
