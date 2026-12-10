@@ -657,6 +657,23 @@ const MCP_SERVERS = {
       error: 'MCP server figma is unreachable: error sending request for url (http://127.0.0.1:3845/mcp)',
       tools: [],
     },
+    // A server the node starts itself, over stdio (#1507).
+    {
+      name: 'mail',
+      url: '',
+      command: '/home/linuxbrew/.linuxbrew/bin/himalaya',
+      channels: ['personal'],
+      credential: 'proton-bridge',
+      listed: true,
+      listed_secs_ago: 40,
+      error: null,
+      running: ['personal'],
+      last_exit: 'idle for 900s',
+      tools: [
+        { name: 'mail__envelope_search', remote: 'envelope_search', description: 'Search envelopes.', setting: 'allow', decision: 'allow', rule_id: 'mcp_server.mail.allow' },
+        { name: 'mail__message_compose', remote: 'message_compose', description: 'Compose a message.', setting: 'ask', decision: 'ask', rule_id: 'mcp_server.mail.ask' },
+      ],
+    },
   ],
 }
 

@@ -9,7 +9,8 @@
 //! Only once a call is allowed does the node speak to the server, with the
 //! credential the broker holds for it.
 //!
-//! Streamable HTTP only. The node keeps one MCP session per server and channel
+//! Streamable HTTP, or stdio for a server the node starts itself
+//! (`command`, `super::stdio`). The node keeps one MCP session per server and channel
 //! and starts another when the server forgets it, and holds each server's tool
 //! list for a while so a `tools/list` does not wait on every server each time.
 //!
@@ -151,6 +152,8 @@ pub struct Registry {
     /// the same server twice.
     refreshing: tokio::sync::Mutex<()>,
     next_id: std::sync::atomic::AtomicU64,
+    /// The processes of the servers the node runs itself.
+    stdio: std::sync::Arc<super::stdio::Pool>,
 }
 
 impl Default for Registry {
@@ -167,6 +170,7 @@ impl Default for Registry {
             connections: Default::default(),
             refreshing: Default::default(),
             next_id: std::sync::atomic::AtomicU64::new(1),
+            stdio: Default::default(),
         }
     }
 }
@@ -298,11 +302,50 @@ pub fn decide(
 
 fn fingerprint(server: &McpServer) -> String {
     format!(
-        "{}\u{1f}{}\u{1f}{}",
+        "{}\u{1f}{}\u{1f}{}\u{1f}{}\u{1f}{}",
         server.url,
         server.credential.as_deref().unwrap_or_default(),
-        server.header.as_deref().unwrap_or_default()
+        server.header.as_deref().unwrap_or_default(),
+        server.command,
+        server.args.join("\u{1e}"),
     )
+}
+
+/// The credential a stdio server's process is lent for `channel`: every
+/// field of an env credential bound to it, read again by `check` while the
+/// process runs.
+fn lend(
+    server: &McpServer,
+    broker: &SharedBroker,
+    channel: &str,
+    node_id: &str,
+) -> Result<super::stdio::Lend, String> {
+    let read = {
+        let broker = broker.clone();
+        let credential = server.credential.clone();
+        let (channel, node_id) = (channel.to_string(), node_id.to_string());
+        move || -> Result<std::collections::BTreeMap<String, String>, String> {
+            let Some(name) = credential.as_deref() else {
+                return Ok(Default::default());
+            };
+            let broker = broker.read().unwrap();
+            if broker
+                .get(name)
+                .is_some_and(|c| c.kind != crate::broker::KIND_ENV)
+            {
+                return Err(format!(
+                    "credential {name} is a model sign-in, not an env credential"
+                ));
+            }
+            broker
+                .env_for(name, &channel, &node_id)
+                .map_err(|e| e.to_string())
+        }
+    };
+    Ok(super::stdio::Lend {
+        env: read()?,
+        check: std::sync::Arc::new(read),
+    })
 }
 
 /// The headers that carry a server's credential for a call on `channel`, as
@@ -457,6 +500,9 @@ impl Registry {
     }
 
     fn stale(&self, server: &McpServer) -> bool {
+        if self.stdio.take_changed(&server.name) {
+            return true;
+        }
         let listings = self.listings.read();
         let Some(listing) = listings.get(&server.name) else {
             return true;
@@ -487,6 +533,7 @@ impl Registry {
         self.connections.lock().retain(|(name, _), _| {
             name.starts_with(PLUGIN_KEY) || servers.iter().any(|s| &s.name == name)
         });
+        self.stdio.retain(servers);
         for server in servers {
             if !force && !self.stale(server) {
                 continue;
@@ -534,19 +581,22 @@ impl Registry {
     ) -> Result<Vec<RemoteTool>, String> {
         // Listed with the credential as one of the server's own channels may
         // use it: the listing is offered only to those.
-        let mut headers = Err(format!(
+        let mut usable = Err(format!(
             "MCP server {} serves no channel; name one in its channels",
             server.name
         ));
         let mut channel = "";
         for candidate in &server.channels {
-            headers = credential_headers(server, broker, candidate, node_id);
-            if headers.is_ok() {
+            usable = match server.is_stdio() {
+                true => lend(server, broker, candidate, node_id).map(|_| ()),
+                false => credential_headers(server, broker, candidate, node_id).map(|_| ()),
+            };
+            if usable.is_ok() {
                 channel = candidate;
                 break;
             }
         }
-        let headers = headers?;
+        usable?;
         let mut tools: Vec<RemoteTool> = Vec::new();
         let mut cursor: Option<String> = None;
         for _ in 0..MAX_PAGES {
@@ -555,16 +605,16 @@ impl Registry {
                 None => json!({}),
             };
             let page = self
-                .request(
+                .server_request(
                     server,
-                    &headers,
+                    broker,
                     channel,
+                    node_id,
                     "tools/list",
                     params,
                     LIST_TIMEOUT,
                 )
-                .await
-                .map_err(|f| f.describe(&server_label(server)))?;
+                .await?;
             for tool in page_tools(&page) {
                 let Some(name) = namespaced(&server.name, &tool.remote) else {
                     tracing::warn!(server = %server.name, tool = %tool.remote, "an MCP tool's name does not fit; not offered");
@@ -596,21 +646,51 @@ impl Registry {
         remote: &str,
         args: &Value,
     ) -> Result<Value, String> {
-        let headers = credential_headers(server, broker, channel, node_id)?;
         let timeout = Duration::from_secs(server.timeout_secs());
         let label = server_label(server);
         let result = self
-            .request(
+            .server_request(
                 server,
-                &headers,
+                broker,
                 channel,
+                node_id,
                 "tools/call",
                 json!({ "name": remote, "arguments": args }),
                 timeout,
             )
-            .await
-            .map_err(|f| f.describe(&label))?;
+            .await?;
         call_result(result, &label, remote)
+    }
+
+    /// One request to `server` for a caller on `channel`, with the
+    /// credential the broker lends it there: over HTTP, or to the process
+    /// the node runs for it.
+    #[allow(clippy::too_many_arguments)]
+    async fn server_request(
+        &self,
+        server: &McpServer,
+        broker: &SharedBroker,
+        channel: &str,
+        node_id: &str,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value, String> {
+        let label = server_label(server);
+        if server.is_stdio() {
+            let lent =
+                lend(server, broker, channel, node_id).map_err(|e| format!("{label}: {e}"))?;
+            return Box::pin(
+                self.stdio
+                    .request(server, channel, lent, method, params, timeout),
+            )
+            .await
+            .map_err(|f| f.describe(&label));
+        }
+        let headers = credential_headers(server, broker, channel, node_id)?;
+        Box::pin(self.request(server, &headers, channel, method, params, timeout))
+            .await
+            .map_err(|f| f.describe(&label))
     }
 
     /// Call `tool` on the plugin instance at `endpoint` for a caller on
@@ -811,7 +891,7 @@ impl Registry {
                         })
                     })
                     .collect();
-                json!({
+                let mut out = json!({
                     "name": server.name,
                     "url": server.url,
                     "channels": server.channels,
@@ -820,7 +900,13 @@ impl Registry {
                     "listed_secs_ago": listing.and_then(|l| l.fetched).map(|at| at.elapsed().as_secs()),
                     "error": listing.and_then(|l| l.error.clone()),
                     "tools": tools,
-                })
+                });
+                if server.is_stdio() {
+                    out["command"] = json!(server.command);
+                    out["running"] = json!(self.stdio.running(&server.name));
+                    out["last_exit"] = json!(self.stdio.last_error(&server.name));
+                }
+                out
             })
             .collect()
     }

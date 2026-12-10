@@ -450,3 +450,64 @@ async fn the_status_names_each_tools_answer() {
     assert_eq!(tool("create_issue")["setting"], Value::Null);
     assert_eq!(tool("delete_issue")["decision"], "deny");
 }
+
+/// A stdio server the node starts itself (`command`): its tools are listed
+/// under its name on its channels only, decided by its entry's lists as an
+/// HTTP server's are, and run in a process lent the credential's fields.
+#[tokio::test]
+async fn a_stdio_server_the_node_starts_is_brokered_as_an_http_one_is() {
+    use std::os::unix::fs::PermissionsExt as _;
+    support::state::isolate();
+    let dir = tempfile::tempdir().unwrap();
+    let program = dir.path().join("fake-mcp");
+    std::fs::write(&program, include_str!("support/fake_stdio_mcp.sh")).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let rig = rig(vec![McpServer {
+        name: "mail".into(),
+        command: program.display().to_string(),
+        args: vec!["mcp".into()],
+        channels: vec!["personal".into()],
+        credential: Some("fake".into()),
+        allow: vec!["envelope_list".into(), "env".into()],
+        ask: vec!["message_compose".into()],
+        deny: vec!["delete_*".into()],
+        ..Default::default()
+    }]);
+    let tools = rig.listed(&rig.ctx).await;
+    let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
+    assert!(names.contains(&"mail__envelope_list"), "{names:?}");
+    assert!(names.contains(&"mail__message_compose"));
+    let work = CallContext::session("s2", "work", "n1");
+    assert!(rig
+        .listed(&work)
+        .await
+        .iter()
+        .all(|t| !t["name"].as_str().unwrap().starts_with("mail__")));
+
+    // Allowed: runs unattended, in a process lent the credential.
+    let out = rig.call("mail__envelope_list", json!({})).await;
+    assert_eq!(out["isError"], false, "{out}");
+    assert_eq!(text(&out), "ran envelope_list");
+    let out = rig.call("mail__env", json!({})).await;
+    assert!(text(&out).contains("token=s3cret"), "{out}");
+
+    // Asked: held as an approval; unlisted: asked too; denied: refused.
+    for asked in ["mail__message_compose", "mail__sample"] {
+        let out = rig.call(asked, json!({ "to": "x" })).await;
+        let held: Value = serde_json::from_str(&text(&out)).unwrap();
+        assert_eq!(held["state"], "awaiting_operator", "{asked}: {held}");
+    }
+    let out = rig.call("mail__delete_all", json!({})).await;
+    assert_eq!(out["isError"], true);
+    assert!(text(&out).contains("mcp_server.mail.deny"), "{out}");
+
+    // The status says it is a command and where it runs.
+    let status = rig
+        .tools
+        .upstream_status()
+        .into_iter()
+        .find(|s| s["name"] == "mail")
+        .unwrap();
+    assert_eq!(status["command"], program.display().to_string());
+    assert_eq!(status["running"], json!(["personal"]));
+}

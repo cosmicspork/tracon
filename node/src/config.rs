@@ -725,8 +725,24 @@ pub struct McpServer {
     /// The namespace its tools are offered under: `linear` offers
     /// `linear__create_issue`.
     pub name: String,
-    /// The server's streamable HTTP endpoint.
+    /// The server's streamable HTTP endpoint. An entry has this or
+    /// `command`, never both.
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub url: String,
+    /// A program the node starts that speaks MCP over stdio, in place of
+    /// `url`: an absolute path or a bare name on the node's `PATH`, held to
+    /// the path guard's rules for a program the node runs, and never a shell
+    /// or an interpreter. One process per channel, lent the credential's
+    /// fields as its environment.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub command: String,
+    /// The program's arguments, fixed: the agent only calls its tools.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub args: Vec<String>,
+    /// How long a `command` server may sit idle before it is stopped. Zero
+    /// takes the default (900).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub idle_timeout_secs: u64,
     /// Channels whose sessions are offered its tools. Empty means none, as
     /// an unbound credential is unusable rather than universal.
     pub channels: Vec<String>,
@@ -757,6 +773,19 @@ pub struct McpServer {
 
 impl McpServer {
     pub const DEFAULT_TIMEOUT_SECS: u64 = 60;
+    pub const DEFAULT_IDLE_TIMEOUT_SECS: u64 = 900;
+
+    /// Whether the node runs it itself, over stdio.
+    pub fn is_stdio(&self) -> bool {
+        !self.command.is_empty()
+    }
+
+    pub fn idle_timeout_secs(&self) -> u64 {
+        match self.idle_timeout_secs {
+            0 => Self::DEFAULT_IDLE_TIMEOUT_SECS,
+            n => n,
+        }
+    }
 
     pub fn timeout_secs(&self) -> u64 {
         match self.timeout_secs {
@@ -810,7 +839,46 @@ pub fn validate_mcp_servers(servers: &[McpServer]) -> Result<(), String> {
         if !seen.insert(name) {
             return Err(format!("mcp_server {name}: named twice"));
         }
+        match (
+            server.url.trim().is_empty(),
+            server.command.trim().is_empty(),
+        ) {
+            (false, false) => {
+                return Err(format!("mcp_server {name}: give url or command, not both"))
+            }
+            (true, true) => {
+                return Err(format!(
+                    "mcp_server {name}: give url (streamable HTTP) or command (stdio)"
+                ))
+            }
+            _ => {}
+        }
+        if server.is_stdio() {
+            if mcp_server_refused_program(&server.command) {
+                return Err(format!(
+                    "mcp_server {name}: command {:?} is a shell, an interpreter or a package \
+                     runner, which would run whatever it is handed",
+                    server.command
+                ));
+            }
+            if server.header.is_some() {
+                return Err(format!(
+                    "mcp_server {name}: header is for an HTTP server; a command is lent its \
+                     credential as environment"
+                ));
+            }
+            if server.args.iter().any(|a| a.contains('\0')) {
+                return Err(format!(
+                    "mcp_server {name}: an argument contains a NUL byte"
+                ));
+            }
+        } else if !server.args.is_empty() || server.idle_timeout_secs != 0 {
+            return Err(format!(
+                "mcp_server {name}: args and idle_timeout_secs are for a command"
+            ));
+        }
         match url::Url::parse(&server.url) {
+            _ if server.is_stdio() => {}
             Ok(url) if matches!(url.scheme(), "http" | "https") && url.host().is_some() => {
                 if !url.username().is_empty() || url.password().is_some() {
                     return Err(format!(
@@ -1001,6 +1069,22 @@ pub const PROVIDER_CLI_REFUSED_PROGRAMS: &[&str] = &[
     "pwsh",
     "powershell",
 ];
+
+/// Package runners a stdio `[[mcp_server]]` may not be started with: each
+/// fetches and runs whatever its arguments name, so a remote config edit
+/// could run anything (#1507 leaves allowing them to a decision of its own).
+pub const MCP_SERVER_REFUSED_RUNNERS: &[&str] = &["npx", "pnpx", "bunx", "uvx", "pipx"];
+
+/// Whether `program` may not be a stdio MCP server's command: a shell, an
+/// interpreter or a package runner, by its file name.
+pub fn mcp_server_refused_program(program: &str) -> bool {
+    let name = Path::new(program)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(program)
+        .to_ascii_lowercase();
+    provider_cli_refused_program(program) || MCP_SERVER_REFUSED_RUNNERS.contains(&name.as_str())
+}
 
 /// Whether `program` (a path or a bare name) is a shell or an interpreter
 /// by its file name. `python3.12` counts as `python3`.
@@ -5590,6 +5674,65 @@ mod tests {
             ..Default::default()
         };
         validate_mcp_servers(std::slice::from_ref(&ok)).unwrap();
+        let stdio = McpServer {
+            name: "mail".into(),
+            url: String::new(),
+            command: "/home/linuxbrew/.linuxbrew/bin/himalaya".into(),
+            args: vec!["mcp".into()],
+            idle_timeout_secs: 300,
+            ..ok.clone()
+        };
+        validate_mcp_servers(std::slice::from_ref(&stdio)).unwrap();
+        assert!(stdio.is_stdio() && !ok.is_stdio());
+        assert_eq!(stdio.idle_timeout_secs(), 300);
+        assert_eq!(ok.idle_timeout_secs(), McpServer::DEFAULT_IDLE_TIMEOUT_SECS);
+        for (bad, says) in [
+            (
+                McpServer {
+                    url: ok.url.clone(),
+                    ..stdio.clone()
+                },
+                "not both",
+            ),
+            (
+                McpServer {
+                    command: String::new(),
+                    ..stdio.clone()
+                },
+                "give url (streamable HTTP) or command (stdio)",
+            ),
+            (
+                McpServer {
+                    header: Some("X-Api-Key".into()),
+                    ..stdio.clone()
+                },
+                "header is for an HTTP server",
+            ),
+            (
+                McpServer {
+                    command: "/bin/sh".into(),
+                    ..stdio.clone()
+                },
+                "a shell, an interpreter or a package runner",
+            ),
+            (
+                McpServer {
+                    command: "npx".into(),
+                    ..stdio.clone()
+                },
+                "a shell, an interpreter or a package runner",
+            ),
+            (
+                McpServer {
+                    args: vec!["mcp".into()],
+                    ..ok.clone()
+                },
+                "are for a command",
+            ),
+        ] {
+            let error = validate_mcp_servers(&[bad]).unwrap_err();
+            assert!(error.contains(says), "{error}");
+        }
         for (bad, says) in [
             (
                 McpServer {

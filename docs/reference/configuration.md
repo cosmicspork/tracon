@@ -543,16 +543,37 @@ kind = "podman"                     # Linux; or "kubernetes", for a pod-hosted n
                                     # only when the session's repository keeps the service's data
 # restart = "on-failure"            # "never", "on-failure" or "always"; a restart is not a failure
 
-# [[mcp_server]]                    # an MCP server outside the node (streamable HTTP). Sessions see
-                                    # its tools on the node's own MCP endpoint as `<name>__<tool>`,
-                                    # deferred behind tool search like the node's other tools; only
-                                    # the node speaks to the server. Applies without a restart
+# [[mcp_server]]                    # an MCP server outside the node (streamable HTTP), or one the
+                                    # node starts itself (stdio, `command`). Sessions see its tools on
+                                    # the node's own MCP endpoint as `<name>__<tool>`, deferred behind
+                                    # tool search like the node's other tools; only the node speaks to
+                                    # the server. Applies without a restart
 # name = "linear"                   # 1-24 lowercase letters, digits or '-'
-# url = "https://mcp.linear.app/mcp"
+# url = "https://mcp.linear.app/mcp"  # give url or command, never both
+# command = "/home/linuxbrew/.linuxbrew/bin/himalaya"  # in place of url: a program speaking MCP over
+                                    # stdio (newline-delimited JSON-RPC, 2025-06-18), held to the rules
+                                    # for a program the node runs, checked again at every start; never a
+                                    # shell, an interpreter or a package runner (npx, uvx), by name or by
+                                    # link. One process per channel, started on the first call (or a
+                                    # tools/list with no fresh listing), in a private directory that is
+                                    # its HOME, TMPDIR and working directory, with no environment but
+                                    # PATH, LANG and the credential's fields. It is stopped when the
+                                    # channel's binding for the credential changes or is revoked, and
+                                    # started again on the next call; one that exits is too, and a
+                                    # start that fails backs off. It must answer initialize within 30s.
+                                    # Its requests to the node (sampling, roots, elicitation) are
+                                    # answered method-not-found; tools/list_changed relists it. What it
+                                    # writes to stderr (the last 64 KiB, the credential's values
+                                    # replaced) is shown in Settings and the log when it fails to start
+                                    # or exits, and never to an agent
+# args = ["-c", "/home/me/.config/himalaya/config.toml", "mcp"]  # the command's arguments, fixed
+# idle_timeout_secs = 900           # with command: how long it may sit idle before it is stopped
 # channels = ["personal"]           # who is offered its tools; empty means nobody
 # credential = "linear"             # a broker credential whose TOKEN is sent as
-                                    # `Authorization: Bearer <TOKEN>`; bound to the calling channel too
-# header = "X-Api-Key"              # send TOKEN as it is in this header instead
+                                    # `Authorization: Bearer <TOKEN>`; bound to the calling channel too.
+                                    # With command, an env credential whose every field is the
+                                    # process's environment
+# header = "X-Api-Key"              # send TOKEN as it is in this header instead (url only)
 # allow = ["list_*", "get_*"]       # by the server's own tool names, `*` a wildcard: run unattended
                                     # unless a signed policy rule denies them (and the bundle is valid)
 # ask = ["get_secret"]              # always put to the operator, with the exact arguments

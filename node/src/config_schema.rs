@@ -322,6 +322,9 @@ pub const KEYS: &[KeySpec] = &[
     // [[mcp_server]]
     live("mcp_server.name"),
     live("mcp_server.url"),
+    live("mcp_server.command").exec(),
+    live("mcp_server.args"),
+    live("mcp_server.idle_timeout_secs"),
     live("mcp_server.channels"),
     live("mcp_server.credential"),
     live("mcp_server.header"),
