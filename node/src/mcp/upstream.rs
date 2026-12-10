@@ -996,13 +996,23 @@ async fn handshake(
         Failure::Unknown(e) => Failure::Unreachable(e),
         other => other,
     })?;
+    let version = result["protocolVersion"]
+        .as_str()
+        .unwrap_or(PROTOCOL_VERSION)
+        .to_string();
+    // The server answers with a revision of its choosing; one this client
+    // does not speak is a disconnect, as the lifecycle says, rather than a
+    // session in terms neither side shares.
+    if !crate::mcp::protocol::LEGACY.contains(&version.as_str()) {
+        return Err(Failure::Refused(format!(
+            "the server speaks MCP {version}; this node's client speaks {}",
+            crate::mcp::protocol::LEGACY.join(", ")
+        )));
+    }
     let connection = Connection {
         fingerprint: String::new(),
         session_id,
-        version: result["protocolVersion"]
-            .as_str()
-            .unwrap_or(PROTOCOL_VERSION)
-            .to_string(),
+        version,
     };
     let response = post(
         target,
@@ -1091,7 +1101,7 @@ async fn rpc(
             }));
         }
         let message = if streamed {
-            read_event(response, id).await?
+            read_event(response, id, target, headers, connection).await?
         } else {
             let text = read_bounded(response).await.map_err(Failure::Unknown)?;
             let value: Value = serde_json::from_str(&text)
@@ -1118,10 +1128,13 @@ async fn rpc(
     };
     match tokio::time::timeout(timeout, exchange).await {
         Ok(outcome) => outcome,
-        Err(_) => Err(Failure::Unknown(format!(
-            "no answer to {method} within {}s",
-            timeout.as_secs()
-        ))),
+        Err(_) => {
+            let why = format!("no answer to {method} within {}s", timeout.as_secs());
+            if method != "initialize" {
+                Box::pin(cancel(target, headers, connection, id, &why)).await;
+            }
+            Err(Failure::Unknown(why))
+        }
     }
 }
 
@@ -1145,8 +1158,15 @@ async fn read_bounded(mut response: reqwest::Response) -> Result<String, String>
 }
 
 /// Read an event stream until the message answering `id`. The server may
-/// send requests or notifications of its own first; they are passed over.
-async fn read_event(mut response: reqwest::Response, id: u64) -> Result<Value, Failure> {
+/// send notifications of its own first, which are passed over, and requests,
+/// which are answered ([`answer_server_request`]).
+async fn read_event(
+    mut response: reqwest::Response,
+    id: u64,
+    target: Target<'_>,
+    headers: &[(String, String)],
+    connection: Option<&Connection>,
+) -> Result<Value, Failure> {
     let mut buffer = String::new();
     let mut read = 0usize;
     loop {
@@ -1187,9 +1207,63 @@ async fn read_event(mut response: reqwest::Response, id: u64) -> Result<Value, F
             {
                 return Ok(message);
             }
+            if message.get("method").is_some() && message.get("id").is_some() {
+                Box::pin(answer_server_request(target, headers, connection, &message)).await;
+            }
         }
         buffer = pending;
     }
+}
+
+/// A request the server sends on a response stream (2025-03-26 to
+/// 2025-11-25 allow it). `ping` gets the empty result the spec says a
+/// receiver owes promptly; anything else is a method this client does not
+/// offer. Best effort: the answer is a POST of its own, and a server that
+/// will not take it still answers the request being read.
+async fn answer_server_request(
+    target: Target<'_>,
+    headers: &[(String, String)],
+    connection: Option<&Connection>,
+    request: &Value,
+) {
+    let id = request["id"].clone();
+    let reply = match request["method"].as_str() {
+        Some("ping") => json!({ "jsonrpc": "2.0", "id": id, "result": {} }),
+        other => json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "error": { "code": -32601, "message": format!("unsupported method {}", other.unwrap_or("")) },
+        }),
+    };
+    let _ = post(target, headers, connection, &reply)
+        .timeout(SIDE_POST_TIMEOUT)
+        .send()
+        .await;
+}
+
+/// How long a POST the client sends on the side (an answer to the server's
+/// own request, a cancellation) may take. Nothing waits on its outcome.
+const SIDE_POST_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Tell the server the client stopped waiting for request `id`, so it can
+/// stop work on it, as the legacy revisions ask of a client that gives up.
+/// `initialize` is never cancelled. Best effort, like any notification.
+async fn cancel(
+    target: Target<'_>,
+    headers: &[(String, String)],
+    connection: Option<&Connection>,
+    id: u64,
+    reason: &str,
+) {
+    let notice = json!({
+        "jsonrpc": "2.0",
+        "method": "notifications/cancelled",
+        "params": { "requestId": id, "reason": reason },
+    });
+    let _ = post(target, headers, connection, &notice)
+        .timeout(SIDE_POST_TIMEOUT)
+        .send()
+        .await;
 }
 
 #[cfg(test)]

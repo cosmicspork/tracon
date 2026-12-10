@@ -33,9 +33,7 @@ pub async fn handle(
         // a caller learns nothing about which sessions exist.
         return (
             StatusCode::UNAUTHORIZED,
-            Json(
-                json!({ "jsonrpc": "2.0", "error": { "code": -32001, "message": "unauthorized" } }),
-            ),
+            Json(protocol::error(None, protocol::REFUSED, "unauthorized")),
         )
             .into_response();
     };
@@ -53,18 +51,26 @@ enum Door {
 }
 
 /// One POST, by the Streamable HTTP rules both doors share
-/// ([`protocol`]): a body that is not JSON is `-32700`; a notification or a
-/// response the client sends is `202` with no body; a version header the
-/// node does not serve is `400`; a batch is answered element by element
-/// under the revisions that had batches and refused under the rest.
+/// ([`protocol`]): a body that is not JSON is `-32700`; a version header the
+/// node does not serve is `400` with the revisions it does; a notification
+/// or a response the client sends is `202` with no body; a batch is answered
+/// element by element under the revisions that had batches and refused
+/// under the rest. A request is then served in its era: a modern one is
+/// checked against 2026-07-28's rules first ([`protocol::validate_modern`]).
 async fn serve(s: &AppState, door: &Door, headers: &HeaderMap, body: &[u8]) -> Response {
-    let version = match protocol::header_version(headers) {
-        Ok(v) => v,
-        Err(refused) => return refusal(protocol::INVALID_REQUEST, &refused),
-    };
     let msg: Value = match serde_json::from_slice(body) {
         Ok(msg) => msg,
         Err(e) => return refusal(protocol::PARSE_ERROR, &format!("parse error: {e}")),
+    };
+    let version = match protocol::header_version(headers) {
+        Ok(v) => v,
+        Err(asked) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(protocol::unsupported_version(msg.get("id"), &asked)),
+            )
+                .into_response()
+        }
     };
     match protocol::classify(&msg) {
         // Claude Code opens with a `server/discover` probe that carries no
@@ -74,15 +80,27 @@ async fn serve(s: &AppState, door: &Door, headers: &HeaderMap, body: &[u8]) -> R
         Kind::Notification if protocol::is_discover(&msg) => {
             let mut probe = msg.clone();
             probe["id"] = Value::Null;
-            match answer(s, door, &probe).await {
-                Ok(response) => (StatusCode::OK, Json(response)).into_response(),
+            match answer(s, door, &probe, false).await {
+                Ok((status, response)) => (status, Json(response)).into_response(),
                 Err((status, why)) => rpc_error(status, &why).into_response(),
             }
         }
         Kind::Notification | Kind::Response => StatusCode::ACCEPTED.into_response(),
         Kind::Invalid => refusal_for(&msg, "invalid request"),
-        Kind::Request => match answer(s, door, &msg).await {
-            Ok(response) => (StatusCode::OK, Json(response)).into_response(),
+        Kind::Request if protocol::is_modern(version.as_deref(), &msg) => {
+            if let Err(refused) = protocol::validate_modern(headers, &msg) {
+                return (StatusCode::BAD_REQUEST, Json(refused)).into_response();
+            }
+            if msg.get("method").and_then(Value::as_str) == Some("subscriptions/listen") {
+                return listen(&msg);
+            }
+            match answer(s, door, &msg, true).await {
+                Ok((status, response)) => (status, Json(response)).into_response(),
+                Err((status, why)) => rpc_error(status, &why).into_response(),
+            }
+        }
+        Kind::Request => match answer(s, door, &msg, false).await {
+            Ok((status, response)) => (status, Json(response)).into_response(),
             Err((status, why)) => rpc_error(status, &why).into_response(),
         },
         Kind::Batch(items) => {
@@ -101,8 +119,8 @@ async fn serve(s: &AppState, door: &Door, headers: &HeaderMap, body: &[u8]) -> R
             let mut responses = Vec::new();
             for item in &items {
                 match protocol::classify(item) {
-                    Kind::Request => match answer(s, door, item).await {
-                        Ok(response) => responses.push(response),
+                    Kind::Request => match answer(s, door, item, false).await {
+                        Ok((_, response)) => responses.push(response),
                         Err((status, why)) => return rpc_error(status, &why).into_response(),
                     },
                     Kind::Notification | Kind::Response => {}
@@ -122,22 +140,85 @@ async fn serve(s: &AppState, door: &Door, headers: &HeaderMap, body: &[u8]) -> R
     }
 }
 
-/// One request's response, or the HTTP refusal that stands for the whole
-/// POST (the caller is no longer active).
-async fn answer(s: &AppState, door: &Door, msg: &Value) -> Result<Value, Refused> {
+/// One request's status and response, in its era, or the HTTP refusal that
+/// stands for the whole POST (the caller is no longer active).
+async fn answer(
+    s: &AppState,
+    door: &Door,
+    msg: &Value,
+    modern: bool,
+) -> Result<(StatusCode, Value), Refused> {
     match door {
         Door::Session(ctx) => {
             if let Err(error) = s.manager.caller_active(ctx) {
                 return Err((StatusCode::CONFLICT, error.to_string()));
             }
-            let mut response = s.tools.handle(ctx, msg).await.unwrap_or(Value::Null);
+            let (status, mut response) = dispatch(s, ctx, msg, modern).await;
             if let Some(session_id) = ctx.session_id() {
                 with_queued_prompts(s, session_id, msg, &mut response);
             }
-            Ok(response)
+            Ok((status, response))
         }
-        Door::External(ctx) => answer_external(s, ctx, msg).await,
+        Door::External(ctx) => answer_external(s, ctx, msg, modern).await,
     }
+}
+
+/// The tools' own answer to one request, in its era.
+async fn dispatch(
+    s: &AppState,
+    ctx: &CallContext,
+    msg: &Value,
+    modern: bool,
+) -> (StatusCode, Value) {
+    if modern {
+        let (status, response) = Box::pin(s.tools.handle_modern(ctx, msg)).await;
+        (
+            StatusCode::from_u16(status).unwrap_or(StatusCode::OK),
+            response,
+        )
+    } else {
+        (
+            StatusCode::OK,
+            Box::pin(s.tools.handle(ctx, msg))
+                .await
+                .unwrap_or(Value::Null),
+        )
+    }
+}
+
+/// `subscriptions/listen`, which 2026-07-28 says every server answers with
+/// an event stream that acknowledges first. The node announces
+/// `listChanged: false` and has no resources, so it agrees to none of the
+/// notifications asked for, and closes the subscription at once with the
+/// completion result that marks a graceful end rather than holding a
+/// stream that will never carry anything.
+fn listen(msg: &Value) -> Response {
+    let id = msg.get("id").cloned().unwrap_or(Value::Null);
+    let ack = json!({
+        "jsonrpc": "2.0",
+        "method": "notifications/subscriptions/acknowledged",
+        "params": {
+            "_meta": { protocol::META_SUBSCRIPTION: id },
+            "notifications": {},
+        },
+    });
+    let mut result = protocol::complete(json!({}));
+    result["_meta"][protocol::META_SUBSCRIPTION] = id.clone();
+    let done = json!({ "jsonrpc": "2.0", "id": id, "result": result });
+    let body = format!("event: message\ndata: {ack}\n\nevent: message\ndata: {done}\n\n");
+    (
+        StatusCode::OK,
+        [
+            (axum::http::header::CONTENT_TYPE, "text/event-stream"),
+            (axum::http::header::CACHE_CONTROL, "no-cache"),
+            (
+                axum::http::HeaderName::from_static("x-accel-buffering"),
+                "no",
+            ),
+        ],
+        body,
+    )
+        .into_response()
 }
 
 /// Why a whole POST is refused, whatever else it carried.
@@ -279,7 +360,12 @@ fn caller_labels(headers: &HeaderMap) -> (Option<String>, Option<u32>) {
     (lane, pid)
 }
 
-async fn answer_external(s: &AppState, ctx: &CallContext, msg: &Value) -> Result<Value, Refused> {
+async fn answer_external(
+    s: &AppState,
+    ctx: &CallContext,
+    msg: &Value,
+    modern: bool,
+) -> Result<(StatusCode, Value), Refused> {
     if let Err(e) = s.manager.caller_active(ctx) {
         return Err((StatusCode::UNPROCESSABLE_ENTITY, e.to_string()));
     }
@@ -312,25 +398,20 @@ async fn answer_external(s: &AppState, ctx: &CallContext, msg: &Value) -> Result
         title: title.clone(),
         finished: false,
     });
-    let answered = s.tools.handle(ctx, msg).await;
+    let (status, response) = dispatch(s, ctx, msg, modern).await;
     if let Some(guard) = unfinished.as_mut() {
         guard.finished = true;
     }
-    match answered {
-        Some(response) => {
-            if let Some(title) = &call {
-                let failed = response["result"]["isError"] == true;
-                s.manager.record_for(
-                    ctx,
-                    crate::session::state::event_kind::TOOL_RESULT,
-                    None,
-                    json!({ "title": title, "status": if failed { "error" } else { "ok" } }),
-                );
-            }
-            Ok(response)
-        }
-        None => Ok(Value::Null),
+    if let Some(title) = &call {
+        let failed = response["result"]["isError"] == true || response.get("error").is_some();
+        s.manager.record_for(
+            ctx,
+            crate::session::state::event_kind::TOOL_RESULT,
+            None,
+            json!({ "title": title, "status": if failed { "error" } else { "ok" } }),
+        );
     }
+    Ok((status, response))
 }
 
 /// A call the harness hung up on. The server drops the handler when the
@@ -375,6 +456,6 @@ pub async fn external_delete() -> StatusCode {
 fn rpc_error(code: StatusCode, message: &str) -> (StatusCode, Json<Value>) {
     (
         code,
-        Json(json!({ "jsonrpc": "2.0", "error": { "code": -32001, "message": message } })),
+        Json(protocol::error(None, protocol::REFUSED, message)),
     )
 }

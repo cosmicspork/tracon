@@ -401,7 +401,12 @@ kind, session and channel only.
 
 MCP over streamable HTTP on the Unix socket, at `/`. The node posts JSON-RPC with
 `accept: application/json, text/event-stream` and reads either a JSON body or an event
-stream, at most 8 MiB. It sends protocol version `2025-06-18`. If the server sets
+stream, at most 8 MiB. It sends protocol version `2025-06-18`, and stays on it: the
+2026-07-28 revision the node also serves to harnesses is not spoken on the plugin
+socket. A version your server answers that is not one of 2025-11-25, 2025-06-18,
+2025-03-26 or 2024-11-05 makes the node disconnect. On an event stream it answers a
+`ping` from your server with an empty result and any other request with `-32601`, and
+it sends `notifications/cancelled` for a call it stopped waiting for. If the server sets
 `mcp-session-id`, the node sends it back, and a 404 for that session makes the node
 start a new one. There is no `Host` worth checking: the socket is reachable only through
 the node's private directory, so disable host checks if your MCP library has them
