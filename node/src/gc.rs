@@ -837,6 +837,37 @@ fn legacy_repositories(cfg: &Config) -> Vec<String> {
     out
 }
 
+/// `kept`, and with it the local copy of each DigitalOcean template source
+/// built from an image in it (`<registry>/<prefix>-do-sandbox:<tag>`, the tag
+/// named for that image's digest): the source of a template this node still
+/// runs from. Only where the node builds its sources itself.
+pub fn with_template_sources(
+    cfg: &Config,
+    prefix: &str,
+    kept: &[crate::image_gc::Kept],
+) -> Vec<crate::image_gc::Kept> {
+    let mut out = kept.to_vec();
+    let settings = &cfg.digitalocean;
+    if settings.registry.trim().is_empty() || !settings.image.trim().is_empty() {
+        return out;
+    }
+    for entry in kept {
+        if let Ok(tag) = crate::provider::digitalocean::images::tag_for(
+            &settings.registry,
+            prefix,
+            &entry.reference,
+        ) {
+            if !out.iter().any(|k| k.reference == tag) {
+                out.push(crate::image_gc::Kept {
+                    reference: tag,
+                    why: format!("the DigitalOcean template source of {}", entry.reference),
+                });
+            }
+        }
+    }
+    out
+}
+
 /// What the image sweep knows of this node.
 pub fn image_knowledge(
     cfg: &Config,
@@ -853,7 +884,7 @@ pub fn image_knowledge(
         pinned_base: crate::sandbox_images::active_base(),
         configured_base: Some(cfg.sandbox.base_image_ref()),
         bases_are_ours: owners.prefix == crate::config::DEFAULT_RESOURCE_PREFIX,
-        kept: owners.kept_images.clone(),
+        kept: with_template_sources(cfg, &owners.prefix, &owners.kept_images),
         legacy_repositories: legacy_repositories(cfg),
         now_ms: owners.now_ms,
         legacy: sweep.legacy,
@@ -979,8 +1010,129 @@ async fn builder_items(backend: &dyn Backend, cfg: &Config, sweep: &Sweep) -> Ve
             };
             vec![apple_builder(&cli, &crate::provider::apple::builder_disk(), sweep).await]
         }
+        "podman" => {
+            let mut items = Vec::new();
+            match crate::image_gc::podman::list().await {
+                Ok(images) => items.push(podman_untied(&images)),
+                Err(error) => tracing::debug!(%error, "could not list the image store"),
+            }
+            items.extend(podman_cache_mounts(&buildah_cache_dirs()));
+            items
+        }
+        "kubernetes" => cfg
+            .runtime
+            .kubernetes
+            .builder
+            .as_ref()
+            .map(kubernetes_builder)
+            .into_iter()
+            .collect(),
         _ => Vec::new(),
     }
+}
+
+/// Untagged layers in Podman's store that nothing ties to an owner
+/// ([`crate::image_gc::untied_layers`]), counted, never removed: no node
+/// can tell its own from another's or from your own builds', and a broad
+/// prune would take every one. The listing gives the command to remove
+/// them by hand.
+pub fn podman_untied(images: &[crate::image_gc::Image]) -> Item {
+    let untied = crate::image_gc::untied_layers(images);
+    let size: u64 = untied
+        .iter()
+        .map(|at| crate::image_gc::own_size(images, *at))
+        .sum();
+    let reason = match untied.len() {
+        0 => "none: every untagged layer stands under an image with a name, a container \
+              or an owner label"
+            .to_string(),
+        n => format!(
+            "{n} untagged layer{s}, about {size}, that no name, container or owner label ties \
+             to a node; tracon leaves them, since another node's builds or your own may have \
+             left them. Check with `podman images -a --filter dangling=true` and remove what \
+             is yours with `podman image rm <id>`",
+            s = if n == 1 { "" } else { "s" },
+            size = crate::gc_schedule::bytes(size),
+        ),
+    };
+    let mut item = item("builder", "podman untagged layers".into(), false, reason);
+    item.size = Some(size);
+    item
+}
+
+/// Where Buildah keeps `RUN --mount=type=cache` caches for this user:
+/// `buildah-cache-<uid>` under `$TMPDIR` and `/var/tmp`.
+fn buildah_cache_dirs() -> Vec<std::path::PathBuf> {
+    // SAFETY: getuid cannot fail.
+    let uid = unsafe { libc::getuid() };
+    let name = format!("buildah-cache-{uid}");
+    let mut dirs = vec![
+        std::env::temp_dir().join(&name),
+        Path::new("/var/tmp").join(&name),
+    ];
+    dirs.dedup();
+    dirs
+}
+
+/// Each Buildah cache-mount directory that exists, measured and never
+/// removed: a build may be using it, and it is shared with your own builds.
+pub fn podman_cache_mounts(dirs: &[std::path::PathBuf]) -> Vec<Item> {
+    dirs.iter()
+        .filter(|dir| dir.is_dir())
+        .map(|dir| {
+            let size = allocated_under(dir);
+            let mut item = item(
+                "builder",
+                format!("build cache mounts ({})", dir.display()),
+                false,
+                format!(
+                    "{}; Buildah's `RUN --mount=type=cache` caches, shared with your own builds; \
+                     tracon leaves them. Remove the directory by hand while no build runs",
+                    crate::gc_schedule::bytes(size)
+                ),
+            );
+            item.size = Some(size);
+            item
+        })
+        .collect()
+}
+
+/// The disk a directory's files take, by allocated blocks.
+fn allocated_under(dir: &Path) -> u64 {
+    use std::os::unix::fs::MetadataExt as _;
+    let mut total = 0;
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(here) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&here) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(meta) = entry.metadata() else { continue };
+            total += meta.blocks() * 512;
+            if meta.is_dir() {
+                stack.push(entry.path());
+            }
+        }
+    }
+    total
+}
+
+/// The BuildKit daemon a Kubernetes node builds on, listed and never
+/// reclaimed: its cache is the daemon's to bound (`gckeepstorage`), and it
+/// serves whatever else builds there.
+pub fn kubernetes_builder(builder: &crate::config::KubeBuilder) -> Item {
+    let addr = builder.addr.trim();
+    item(
+        "builder",
+        format!("BuildKit at {addr}"),
+        false,
+        format!(
+            "not measured; the daemon keeps its own cache and tracon never prunes it. Bound it \
+             with `gckeepstorage` in the daemon's buildkitd.toml, or by hand with \
+             `buildctl --addr {addr} --tlsdir {} prune --keep-storage <MB>`",
+            builder.tls_dir.display()
+        ),
+    )
 }
 
 /// `container`'s builder VM as one item: its disk's allocated size, and
@@ -1860,5 +2012,87 @@ mod tests {
             ..Default::default()
         }];
         assert!(Owners::default().repository_is_current(&named, &clone));
+    }
+
+    #[test]
+    fn the_template_source_of_a_kept_image_is_kept() {
+        const DIGEST: &str =
+            "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let kept = vec![
+            crate::image_gc::Kept {
+                reference: format!("localhost/tracon-snapshot-app@{DIGEST}"),
+                why: "a repository's current prepared snapshot".into(),
+            },
+            crate::image_gc::Kept {
+                reference: "localhost/tracon-repo-app:1".into(),
+                why: "no digest, so no template is named for it".into(),
+            },
+        ];
+        let mut cfg = Config::default();
+        assert_eq!(with_template_sources(&cfg, "tracon", &kept).len(), 2);
+        cfg.digitalocean.registry = "registry.digitalocean.com/acme".into();
+        let out = with_template_sources(&cfg, "tracon", &kept);
+        assert_eq!(out.len(), 3);
+        assert_eq!(
+            out[2].reference,
+            "registry.digitalocean.com/acme/tracon-do-sandbox:aaaaaaaaaaaaaaaa"
+        );
+        // The operator's own image: nothing is built locally.
+        cfg.digitalocean.image = format!("registry.example.com/x@{DIGEST}");
+        assert_eq!(with_template_sources(&cfg, "tracon", &kept).len(), 2);
+    }
+
+    #[test]
+    fn podman_lists_what_it_cannot_tie_and_never_removes_it() {
+        use crate::image_gc::Image;
+        let images = vec![
+            Image {
+                id: "f1".into(),
+                size: 120,
+                ..Default::default()
+            },
+            Image {
+                id: "named".into(),
+                names: vec!["localhost/x:1".into()],
+                ..Default::default()
+            },
+        ];
+        let item = podman_untied(&images);
+        assert_eq!(
+            (item.kind, item.remove, item.size),
+            ("builder", false, Some(120))
+        );
+        assert!(item.reason.contains("1 untagged layer,"), "{}", item.reason);
+        assert!(item.reason.contains("podman image rm"), "{}", item.reason);
+        assert!(podman_untied(&images[1..]).reason.starts_with("none"));
+
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("buildah-cache-1000");
+        std::fs::create_dir_all(cache.join("a")).unwrap();
+        std::fs::write(cache.join("a/f"), vec![1u8; 10_000]).unwrap();
+        let items = podman_cache_mounts(&[cache.clone(), dir.path().join("missing")]);
+        assert_eq!(items.len(), 1);
+        assert!(!items[0].remove);
+        assert!(items[0].size.unwrap() >= 10_000);
+        assert!(items[0].name.contains(&cache.display().to_string()));
+    }
+
+    #[test]
+    fn a_kubernetes_builder_is_report_only() {
+        let builder = crate::config::KubeBuilder {
+            addr: "tcp://buildkitd.tracon-build.svc:1234".into(),
+            tls_dir: "/etc/tracon/buildkit".into(),
+            ..Default::default()
+        };
+        let item = kubernetes_builder(&builder);
+        assert_eq!((item.kind, item.remove), ("builder", false));
+        assert!(item.reason.contains("gckeepstorage"), "{}", item.reason);
+        assert!(
+            item.reason.contains(
+                "buildctl --addr tcp://buildkitd.tracon-build.svc:1234 --tlsdir /etc/tracon/buildkit prune --keep-storage"
+            ),
+            "{}",
+            item.reason
+        );
     }
 }

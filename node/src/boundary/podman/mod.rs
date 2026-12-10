@@ -888,6 +888,22 @@ impl PodmanBackend {
             log_tail: log_tail(log),
             ..Default::default()
         };
+        // A failed build's layers carry no label and no name, so they are
+        // removed as it fails or never (#1410).
+        let begun = crate::image_gc::podman::begin_build().await;
+        let built = self.run_build(command, &build, failure).await;
+        if built.is_err() {
+            begun.failed(build.tag).await;
+        }
+        built
+    }
+
+    async fn run_build(
+        &self,
+        mut command: tokio::process::Command,
+        build: &super::ImageBuild<'_>,
+        failure: impl Fn(String, &[u8]) -> super::BuildFailure,
+    ) -> Result<super::BuiltImage, super::BuildFailure> {
         let out = match tokio::time::timeout(build.timeout, command.output()).await {
             Ok(Ok(out)) => out,
             Ok(Err(error)) => return Err(failure(format!("podman build: {error}"), &[])),

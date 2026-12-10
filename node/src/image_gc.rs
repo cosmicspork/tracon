@@ -24,6 +24,10 @@
 //! - **repository**: a repository image no current build, snapshot or open
 //!   session uses.
 //! - **snapshot**: a prepared snapshot that is no repository's current one.
+//! - **template**: a DigitalOcean template's source as this node built it
+//!   locally (`<registry>/<prefix>-do-sandbox:<tag>`) before pushing it,
+//!   unless it is the source of an image this node still runs from: the
+//!   registry holds what was pushed, so the local copy is only disk.
 //! - **dangling**: an image of this node's whose tag a later build took.
 //! - **legacy**: the harness images and the layered (`-claude`, `-native`)
 //!   and superseded `-src` repository images older nodes made, which nothing
@@ -113,6 +117,7 @@ pub enum Class {
     Base,
     Repository,
     Snapshot,
+    Template,
     Dangling,
     Legacy,
     Unowned,
@@ -124,6 +129,7 @@ impl Class {
             Class::Base => "base",
             Class::Repository => "repository",
             Class::Snapshot => "snapshot",
+            Class::Template => "template",
             Class::Dangling => "dangling",
             Class::Legacy => "legacy",
             Class::Unowned => "unowned",
@@ -177,6 +183,13 @@ impl Knowledge {
 
     fn snapshot_stem(&self) -> String {
         format!("localhost/{}-snapshot", self.prefix)
+    }
+
+    /// Whether `repository` is where this node builds a DigitalOcean
+    /// template's source, in whichever registry it was configured with.
+    fn is_template(&self, repository: &str) -> bool {
+        let name = format!("{}-do-sandbox", self.prefix);
+        repository == name || repository.ends_with(&format!("/{name}"))
     }
 }
 
@@ -235,6 +248,8 @@ enum Shape {
     Base,
     Harness,
     Snapshot,
+    /// A DigitalOcean template's local source.
+    Template,
     /// A repository image; `true` for a layer over one or the image under
     /// one (`-claude`, `-native`, `-src`).
     Repository(bool),
@@ -260,6 +275,11 @@ fn shape(image: &Image, k: &Knowledge, owner: Owner, leaf: bool) -> Option<Shape
     {
         return Some(Shape::Harness);
     }
+    // Before snapshots: a template's source is built on a snapshot, and
+    // carries its labels.
+    if repositories.iter().any(|r| k.is_template(r)) {
+        return Some(Shape::Template);
+    }
     let snapshot_stem = k.snapshot_stem();
     if repositories.iter().any(|r| r.starts_with(&snapshot_stem))
         || (owner == Owner::Ours && image.labels.contains_key(crate::sandbox_images::KEY_LABEL))
@@ -282,6 +302,7 @@ fn claims(name: &str, shape: Shape, k: &Knowledge) -> bool {
         Shape::Base => Some(repository) == k.base_repository.as_deref(),
         Shape::Harness => k.legacy_repositories.iter().any(|l| l == repository),
         Shape::Snapshot => repository.starts_with(&k.snapshot_stem()),
+        Shape::Template => k.is_template(repository),
         Shape::Repository(_) => repository.starts_with(&k.repo_stem()),
         Shape::Dangling => false,
     }
@@ -551,6 +572,7 @@ fn judge(
         Shape::Base => Class::Base,
         Shape::Harness => Class::Legacy,
         Shape::Snapshot => Class::Snapshot,
+        Shape::Template => Class::Template,
         Shape::Repository(true) => Class::Legacy,
         Shape::Repository(false) => Class::Repository,
         Shape::Dangling => Class::Dangling,
@@ -558,7 +580,7 @@ fn judge(
     let keep = |class: Class, why: &str| (class, false, why.to_string());
     let labelled = matches!(
         shape,
-        Shape::Snapshot | Shape::Repository(_) | Shape::Dangling
+        Shape::Snapshot | Shape::Template | Shape::Repository(_) | Shape::Dangling
     );
     if labelled && owner == Owner::Unlabelled && !k.adopt_unlabelled {
         return keep(
@@ -600,6 +622,10 @@ fn judge(
         ),
         Class::Base => remove("a superseded stock base"),
         Class::Snapshot => remove("a superseded prepared snapshot; no repository starts from it"),
+        Class::Template => remove(
+            "a DigitalOcean template's source, pushed already; no image this node runs \
+             from is its source",
+        ),
         Class::Repository => remove("no current build, snapshot or open session uses it"),
         Class::Dangling => remove("a later build of this node's took its tag"),
         Class::Legacy if !k.legacy => keep(
@@ -654,6 +680,105 @@ pub fn depth(images: &[Image], at: usize) -> usize {
         next = images[*parent].parent.as_deref();
     }
     seen.len()
+}
+
+/// The untagged images nothing ties to an owner: no name, no container and
+/// no owner label (any node's) on it or on anything built on it. A sweep
+/// never removes them (any node, or your own builds, may have left them),
+/// so they are only counted: each image's own layer, its size less its
+/// parent's. Indexes into `images`.
+pub fn untied_layers(images: &[Image]) -> Vec<usize> {
+    let by_id: HashMap<&str, usize> = images
+        .iter()
+        .enumerate()
+        .map(|(at, i)| (i.id.as_str(), at))
+        .collect();
+    let mut tied = vec![false; images.len()];
+    for (at, image) in images.iter().enumerate() {
+        let claimed = !image.names.is_empty()
+            || image.containers > 0
+            || image.labels.contains_key(PREFIX_LABEL)
+            || image.labels.contains_key(NODE_LABEL);
+        if !claimed {
+            continue;
+        }
+        // It and everything it stands on.
+        let mut seen = HashSet::new();
+        let mut next = Some(at);
+        while let Some(here) = next {
+            if !seen.insert(here) {
+                break;
+            }
+            tied[here] = true;
+            next = images[here]
+                .parent
+                .as_deref()
+                .and_then(|p| by_id.get(p))
+                .copied();
+        }
+    }
+    (0..images.len()).filter(|at| !tied[*at]).collect()
+}
+
+/// About what an image's own layer takes: its size less its parent's.
+pub fn own_size(images: &[Image], at: usize) -> u64 {
+    let parent = images[at]
+        .parent
+        .as_deref()
+        .and_then(|p| images.iter().find(|i| i.id == p));
+    images[at].size.saturating_sub(parent.map_or(0, |p| p.size))
+}
+
+/// What a failed build left: the images it committed (a layer per step that
+/// finished) that are new since it began (`before` holds the ids listed
+/// then), made while it ran, untagged, used by no container and stood on by
+/// nothing that stays, and its own tag if that landed on a new image (a
+/// build killed after tagging). Podman tags only a build that finishes and
+/// leaves no label on a layer, so once the build is over nothing else ties
+/// them to the node: they go now or never. Deepest first. `tag` is never an
+/// image that existed before the build, so a rebuild under a reused tag
+/// cannot take the image it replaced.
+pub fn failed_build_leftovers(
+    before: &HashSet<String>,
+    after: &[Image],
+    started_ms: i64,
+    ended_ms: i64,
+    tag: &str,
+) -> Vec<usize> {
+    // The store keeps seconds.
+    let during = |image: &Image| {
+        image.created_ms >= started_ms - 1000 && image.created_ms <= ended_ms + 1000
+    };
+    let fresh =
+        |image: &Image| !before.contains(&image.id) && during(image) && image.containers == 0;
+    let mut going: Vec<usize> = after
+        .iter()
+        .enumerate()
+        .filter(|(_, image)| fresh(image))
+        .filter(|(_, image)| {
+            image
+                .names
+                .iter()
+                .all(|n| n == tag || n.strip_prefix("localhost/") == Some(tag))
+        })
+        .map(|(at, _)| at)
+        .collect();
+    // Only what nothing that stays is built on.
+    loop {
+        let keep: HashSet<&str> = after
+            .iter()
+            .enumerate()
+            .filter(|(at, _)| !going.contains(at))
+            .filter_map(|(_, image)| image.parent.as_deref())
+            .collect();
+        let before_len = going.len();
+        going.retain(|at| !keep.contains(after[*at].id.as_str()));
+        if going.len() == before_len {
+            break;
+        }
+    }
+    going.sort_by_key(|at| std::cmp::Reverse(depth(after, *at)));
+    going
 }
 
 /// One image a sweep listed, and what came of it.
@@ -775,6 +900,70 @@ pub mod podman {
             .await
             .map(|_| ())
             .map_err(|e| e.to_string())
+    }
+
+    /// Builds of this process under way in Podman's store: a failed one
+    /// cleans up after itself only while it is the only one, so it never
+    /// takes a layer another of the node's builds has just committed.
+    static BUILDING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+    /// One build under way, from before it starts: what the store held then.
+    pub struct Build {
+        before: Option<HashSet<String>>,
+        started_ms: i64,
+    }
+
+    impl Drop for Build {
+        fn drop(&mut self) {
+            BUILDING.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    /// Mark a build begun, and list the store's image ids for
+    /// [`Build::failed`]. A store that cannot be listed leaves nothing to
+    /// clean.
+    pub async fn begin_build() -> Build {
+        BUILDING.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let before = list()
+            .await
+            .ok()
+            .map(|images| images.into_iter().map(|i| i.id).collect());
+        Build {
+            before,
+            started_ms: jiff::Timestamp::now().as_millisecond(),
+        }
+    }
+
+    impl Build {
+        /// The build failed: remove what it left ([`failed_build_leftovers`]),
+        /// deepest first, never forced, unless another build of this node's
+        /// ran meanwhile. Returns how many images went.
+        pub async fn failed(self, tag: &str) -> usize {
+            let Some(before) = &self.before else {
+                return 0;
+            };
+            if BUILDING.load(std::sync::atomic::Ordering::SeqCst) > 1 {
+                tracing::debug!(%tag, "another build is under way; leaving a failed build's layers");
+                return 0;
+            }
+            let Ok(images) = list().await else {
+                return 0;
+            };
+            let ended_ms = jiff::Timestamp::now().as_millisecond();
+            let mut removed = 0;
+            for at in failed_build_leftovers(before, &images, self.started_ms, ended_ms, tag) {
+                match remove(&images[at]).await {
+                    Ok(()) => removed += 1,
+                    Err(error) => {
+                        tracing::debug!(image = %images[at].id, %error, "kept a failed build's layer");
+                    }
+                }
+            }
+            if removed > 0 {
+                tracing::info!(%tag, images = removed, "removed what a failed build left");
+            }
+            removed
+        }
     }
 
     /// What `verdict` removes: its tag alone, untagged from the image the
@@ -1658,6 +1847,164 @@ mod tests {
         assert_eq!(images[1].parent.as_deref(), Some("aa"));
         assert!(images[1].names.is_empty());
         assert!(podman::parse("").unwrap().is_empty());
+    }
+
+    const DO: &str = "registry.digitalocean.com/acme/tracon-do-sandbox";
+
+    #[test]
+    fn a_template_source_no_image_runs_from_goes_and_the_current_one_stays() {
+        let mut images = vec![
+            image("s1", None, &[&format!("{SNAP}:1")], snapshot_labels("x")),
+            image("s2", None, &[&format!("{SNAP}:2")], snapshot_labels("x")),
+            // Built on a snapshot, so it carries the snapshot's labels too.
+            image(
+                "t1",
+                Some("s1"),
+                &[&format!("{DO}:1111111111111111")],
+                snapshot_labels("x"),
+            ),
+            image(
+                "t2",
+                Some("s2"),
+                &[&format!("{DO}:2222222222222222")],
+                snapshot_labels("x"),
+            ),
+            // Another node's prefix: not this node's name.
+            image(
+                "t3",
+                None,
+                &["registry.digitalocean.com/acme/other-do-sandbox:3333333333333333"],
+                ours(),
+            ),
+            // Unlabelled: listed, never removed without adopting.
+            image(
+                "t4",
+                None,
+                &[&format!("{DO}:4444444444444444")],
+                BTreeMap::new(),
+            ),
+        ];
+        images[2].size = 300;
+        let mut k = knowledge();
+        k.kept = vec![
+            Kept {
+                reference: format!("{SNAP}:2"),
+                why: "a repository's current prepared snapshot".into(),
+            },
+            Kept {
+                reference: format!("{DO}:2222222222222222"),
+                why: "the DigitalOcean template source of s2".into(),
+            },
+        ];
+        let verdicts = classify(&images, &k);
+        let t1 = verdict(&verdicts, &images, "t1");
+        assert_eq!((t1.class, t1.remove), (Class::Template, true));
+        assert_eq!(t1.reclaim, 200, "less the snapshot it stands on");
+        let t2 = verdict(&verdicts, &images, "t2");
+        assert_eq!((t2.class, t2.remove), (Class::Template, false));
+        assert!(t2.reason.contains("template source"), "{}", t2.reason);
+        assert!(unlisted(&verdicts, &images, "t3"));
+        let t4 = verdict(&verdicts, &images, "t4");
+        assert_eq!((t4.class, t4.remove), (Class::Unowned, false));
+        // The superseded snapshot goes once its source does.
+        assert!(verdict(&verdicts, &images, "s1").remove);
+        assert!(!verdict(&verdicts, &images, "s2").remove);
+    }
+
+    #[test]
+    fn a_template_source_in_use_or_new_stays() {
+        let mut images = vec![
+            image("t1", None, &[&format!("{DO}:1111111111111111")], ours()),
+            image("t2", None, &[&format!("{DO}:2222222222222222")], ours()),
+        ];
+        images[0].containers = 1;
+        images[1].created_ms = NOW - 1000;
+        let verdicts = classify(&images, &knowledge());
+        assert!(!verdict(&verdicts, &images, "t1").remove);
+        assert!(!verdict(&verdicts, &images, "t2").remove);
+    }
+
+    #[test]
+    fn untagged_layers_are_untied_only_when_nothing_claims_them() {
+        let mut images = vec![
+            image("named", None, &["docker.io/library/x:1"], BTreeMap::new()),
+            // A layer under a named image: tied.
+            image("l1", None, &[], BTreeMap::new()),
+            image("top", Some("l1"), &["localhost/y:1"], BTreeMap::new()),
+            // A failed build's chain: nothing above it.
+            image("f1", Some("named"), &[], BTreeMap::new()),
+            image("f2", Some("f1"), &[], BTreeMap::new()),
+            // Labelled by some node: that node's sweep's.
+            image("d1", None, &[], ours()),
+            // Used by a container.
+            image("c1", None, &[], BTreeMap::new()),
+        ];
+        images[6].containers = 1;
+        images[3].size = 150;
+        images[4].size = 180;
+        let untied: Vec<&str> = untied_layers(&images)
+            .into_iter()
+            .map(|at| images[at].id.as_str())
+            .collect();
+        assert_eq!(untied, ["f1", "f2"]);
+        assert_eq!(own_size(&images, 3), 50);
+        assert_eq!(own_size(&images, 4), 30);
+    }
+
+    #[test]
+    fn a_failed_build_takes_only_its_own_new_layers() {
+        let before: HashSet<String> = ["base", "old"].map(str::to_string).into();
+        let at = |ms: i64, mut image: Image| {
+            image.created_ms = ms;
+            image
+        };
+        let images = vec![
+            at(
+                0,
+                image("base", None, &["localhost/base:1"], BTreeMap::new()),
+            ),
+            // Existed before: never taken, though untagged.
+            at(0, image("old", Some("base"), &[], BTreeMap::new())),
+            at(5_000, image("n1", Some("base"), &[], BTreeMap::new())),
+            at(6_000, image("n2", Some("n1"), &[], BTreeMap::new())),
+            // The tag landed before the build was killed.
+            at(
+                7_000,
+                image("n3", Some("n2"), &["localhost/t:1"], BTreeMap::new()),
+            ),
+            // Another build's, finished meanwhile: named, and what it is
+            // built on stays.
+            at(6_000, image("o1", Some("base"), &[], BTreeMap::new())),
+            at(
+                6_500,
+                image("o2", Some("o1"), &["localhost/other:1"], BTreeMap::new()),
+            ),
+            // Made before the build began.
+            at(1_000, image("early", Some("base"), &[], BTreeMap::new())),
+        ];
+        let going: Vec<&str> =
+            failed_build_leftovers(&before, &images, 4_000, 8_000, "localhost/t:1")
+                .into_iter()
+                .map(|at| images[at].id.as_str())
+                .collect();
+        assert_eq!(going, ["n3", "n2", "n1"], "deepest first");
+        // A tag given without `localhost/` matches as Podman names it.
+        assert_eq!(
+            failed_build_leftovers(&before, &images, 4_000, 8_000, "t:1").len(),
+            3
+        );
+        // A layer something else stands on stays, and so does what it is on.
+        let mut held = images.clone();
+        held.push(at(
+            7_500,
+            image("x", Some("n2"), &["localhost/x:1"], BTreeMap::new()),
+        ));
+        let going: Vec<&str> =
+            failed_build_leftovers(&before, &held, 4_000, 8_000, "localhost/t:1")
+                .into_iter()
+                .map(|at| held[at].id.as_str())
+                .collect();
+        assert_eq!(going, ["n3"]);
     }
 
     mod apple_store {

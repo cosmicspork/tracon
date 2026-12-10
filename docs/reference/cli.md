@@ -36,7 +36,7 @@ Every `tracon` command. `--help` on any of them says more.
 | `tracon operator key status\|share --to\|drop\|rotate\|offer --to\|accept [--from]` | the operator key: which nodes hold it, giving it to another node, removing it, replacing it (every member moves its pin), and pinning it on a node that joined before any policy |
 | `tracon name set\|rm\|show` | a record's name (a session, review, report, approval, manifest, transfer or check), shown by every node in the mesh; `show` says what an id, prefix or name refers to |
 | `tracon metrics [--channel] [--days]`, `provenance <sha>` | what happened |
-| `tracon gc [--apply] [--caches] [--builder] [--legacy] [--adopt-unlabelled] [--all]` | runtime storage and images whose owner is over, the image builder's cache and its size (reclaimed only with `--builder`), and when the `[gc]` schedule last ran |
+| `tracon gc [--apply] [--caches] [--builder] [--legacy] [--adopt-unlabelled] [--all]` | runtime storage and images whose owner is over, the image builder's cache and its size (reclaimed only with `--builder`, and only on Apple; Podman and Kubernetes list it with the command to clear it by hand), and when the `[gc]` schedule last ran |
 | `tracon sandbox probe` | make one sandbox with a provider outside any session, connect to it, run a command, read its isolation back from the provider, and remove it |
 
 Most commands talk to the running node over its API. The node is `TRACON_URL` when it

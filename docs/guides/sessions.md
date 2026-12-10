@@ -300,6 +300,7 @@ labels naming its owner, `io.tracon.node.prefix` (the `resource_prefix`) and
 | `base` | a `tracon-sandbox-base` other than the one the node pins, once nothing is built on it. Pulled bases carry no owner label, so a node with a prefix of its own leaves them to the default node unless `--adopt-unlabelled` |
 | `repository` | a repository image no current build, snapshot or open session uses. A repository no `[[repo]]` entry names, and no open session runs on, has no current build (a managed clone whose entry was removed included) |
 | `snapshot` | a prepared snapshot that is no repository's current one |
+| `template` | a DigitalOcean template's source as the node built it locally (`<registry>/<resource_prefix>-do-sandbox:<tag>`) before pushing it, unless it is the source of an image the node still runs from (a current snapshot or build, or an open session's). The registry holds what was pushed, so the local copy is only disk |
 | `dangling` | a `<none>` image of this node's whose tag a later build took |
 | `legacy` | what older releases built and nothing runs now: the harness images and the gateway's (named from `[boundary] harness_image` and `gateway_image` where an older `node.toml` still sets them), and the layered `-claude`/`-native` session images; and, one line per tag, each `tracon-sandbox-base` tag of another release on a base image that stays (the pinned base under an earlier release's tag, or a base only other bases are built on), which goes by untagging and leaves the image. A tag stays, naming the image, while an image that is no base (a live repository image) is built on its base; only with `--legacy` |
 | `unowned` | never: an image named as this node's with no owner label (made before the labels). `--adopt-unlabelled` takes it as the node's, and it is then judged as above |
@@ -323,6 +324,17 @@ cache** in Runtime storage, or `[gc] builder = true` on the schedule), and plain
 deletes the builder VM while it is stopped and reports the host disk that returned; one
 that is running, or whose status cannot be read, is kept with the reason (see
 [Install](install.md)).
+On Podman, a build that fails removes the layers it committed before it failed (new
+since it began, untagged, used by nothing), since Podman tags only a build that
+finishes and labels no layer, so nothing ties them to the node afterwards; it leaves
+them while another build of the node's is under way. Two `builder` lines are listed and
+never removed: the untagged layers no name, container or owner label ties to any node
+(with their size and the command to remove yours by hand), and Buildah's
+`RUN --mount=type=cache` directory (`buildah-cache-<uid>` under `$TMPDIR` or
+`/var/tmp`). No sweep runs `podman image prune`, `podman system prune` or a build-cache
+prune: each would take other nodes' images and your own. On Kubernetes the BuildKit
+daemon is listed with the `buildctl … prune --keep-storage` command and is not
+measured or pruned; bound its cache with `gckeepstorage` in its `buildkitd.toml`.
 Dependency preparation runs first as its own credential-free command in an
 isolated cache: a `devcontainer.json` may name a digest-pinned image, but hooks,
 mounts, sockets, and privilege in it are refused rather than partly honoured, and
