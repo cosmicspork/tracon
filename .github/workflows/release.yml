@@ -436,7 +436,8 @@ jobs:
           grep -rl dl.google.com /etc/apt/sources.list.d /etc/apt/sources.list 2>/dev/null | xargs -r sudo rm -f
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev \
-            libayatana-appindicator3-dev librsvg2-dev libfuse2 patchelf musl-tools
+            libayatana-appindicator3-dev librsvg2-dev libfuse2 patchelf musl-tools \
+            squashfs-tools
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: 1.4.2
@@ -517,6 +518,56 @@ jobs:
         if: runner.os == 'Linux'
         working-directory: wrapper
         run: bunx @tauri-apps/cli@2.11.4 build --bundles ${{ matrix.bundles }} --config '{"bundle":{"externalBin":["binaries/tracon"],"resources":{"binaries/gh":"verifier/gh"}}}'
+      # linuxdeploy gives every binary in the AppDir a RUNPATH with patchelf,
+      # which moves the program headers; a static-pie binary then segfaults
+      # before main. Swap the untouched node back in and rebuild the image
+      # from the AppImage's own runtime, keeping its compression and block size.
+      - name: Put the untouched node back in the AppImage
+        if: runner.os == 'Linux'
+        working-directory: wrapper/target/release/bundle/appimage
+        run: |
+          set -eu
+          set -- *.AppImage
+          [ $# -eq 1 ] && [ -f "$1" ] || { echo "::error::expected one AppImage, found: $*"; exit 1; }
+          app=$1
+          offset=$("./$app" --appimage-offset)
+          super=$(unsquashfs -s -o "$offset" "$app")
+          comp=$(printf '%s\n' "$super" | sed -n 's/^Compression //p')
+          block=$(printf '%s\n' "$super" | sed -n 's/^Block size //p')
+          rm -rf squashfs-root runtime fs.squashfs
+          unsquashfs -q -n -o "$offset" -d squashfs-root "$app"
+          install -m 0755 "$GITHUB_WORKSPACE/tracon-${{ matrix.node_target }}" squashfs-root/usr/bin/tracon
+          head -c "$offset" "$app" > runtime
+          mksquashfs squashfs-root fs.squashfs -root-owned -noappend -mkfs-time 0 \
+            -comp "$comp" -b "$block" -quiet -no-progress
+          cat runtime fs.squashfs > "$app"
+          chmod 0755 "$app"
+          rm -rf squashfs-root runtime fs.squashfs
+      # What a person downloads must run the node it says it carries. Read it
+      # back through the AppImage's own runtime, as the app does at launch.
+      - name: Check the AppImage's node
+        if: runner.os == 'Linux'
+        working-directory: wrapper/target/release/bundle/appimage
+        run: |
+          set -eu
+          tag="${{ needs.release-please.outputs.tag }}"
+          check="$RUNNER_TEMP/appimage-check"
+          rm -rf "$check" && mkdir -p "$check"
+          set -- "$PWD"/*.AppImage
+          app=$1
+          (cd "$check" && "$app" --appimage-extract usr/bin/tracon >/dev/null)
+          cmp "$check/squashfs-root/usr/bin/tracon" "$GITHUB_WORKSPACE/tracon-${{ matrix.node_target }}"
+          got=$("$check/squashfs-root/usr/bin/tracon" --version)
+          [ "$got" = "tracon ${tag#v}" ] || { echo "::error::the AppImage's node prints '$got', want 'tracon ${tag#v}'"; exit 1; }
+          rm -rf "$check"
+      - name: Check the app's node
+        if: runner.os == 'macOS'
+        run: |
+          set -eu
+          tag="${{ needs.release-please.outputs.tag }}"
+          node=wrapper/target/release/bundle/macos/tracon.app/Contents/MacOS/tracon
+          got=$("$node" --version)
+          [ "$got" = "tracon ${tag#v}" ] || { echo "::error::the app's node prints '$got', want 'tracon ${tag#v}'"; exit 1; }
       # What the app updates itself with. The dmg is the first install — it
       # is what a browser can hand a person — but a mounted image is a poor
       # update unit, and the bundle inside it is what actually gets swapped.
