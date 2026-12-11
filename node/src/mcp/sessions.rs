@@ -64,7 +64,7 @@ pub fn definitions() -> Vec<Value> {
         "type": "object",
         "properties": {
             "prompt": { "type": "string", "description": "What the session is to do: its first prompt, or the task a plan session plans." },
-            "repository": { "type": "string", "description": "The repository it works in, as the composer names one (`owner/repo` on the channel's forge, or a path the node knows)." },
+            "repository": { "type": "string", "description": "The repository it works in, by its forge identity: host/owner/name, like `github.com/owner/name`, or `gitlab.com/group/subgroup/name` for a GitLab project. A bare `owner/name` is refused." },
             "branch": { "type": "string", "description": "The branch it works on. Absent: a new one." },
             "base": { "type": "string", "description": "The branch a new branch starts from. Absent: the default branch." },
             "model": { "type": "string", "description": "Absent: the channel's model for the phase, else the node's." },
@@ -393,6 +393,23 @@ fn start_refusal(
         Ok(list) => list,
         Err(why) => return Some(why),
     };
+    // A repository the start would refuse is refused before the card, so
+    // the operator's approval is not spent on a call that cannot run.
+    let mut named = Vec::new();
+    for start in &list {
+        let repo = start.repository.trim();
+        if !named.contains(&repo) {
+            named.push(repo);
+        }
+    }
+    let state_dir = crate::config::Config::state_dir();
+    let wrong: Vec<String> = named
+        .iter()
+        .filter_map(|repo| repository_refusal(&state_dir, repo))
+        .collect();
+    if !wrong.is_empty() {
+        return Some(format!("session_start is refused: {}", wrong.join("; ")));
+    }
     let bindings = access.manager.bindings(&ctx.channel);
     // What a session gets when its start names no budget, as `create` reads it.
     let channel_budget = |phase: Phase| {
@@ -465,6 +482,40 @@ fn start_refusal(
         }
     }
     None
+}
+
+/// Why a start's repository is not one a session can start from, if it is
+/// not: anything but a forge identity (`host/owner/name`), which is what the
+/// start resolves. An absolute path is left to the start, which knows the
+/// node's managed clones (and a peer its own). A bare `owner/name` is told
+/// the identity of any clone this node has of it.
+fn repository_refusal(state_dir: &std::path::Path, repo: &str) -> Option<String> {
+    if std::path::Path::new(repo).is_absolute() {
+        return None;
+    }
+    let identity = match repo.split_once('/') {
+        Some((host, rest)) => format!("{}/{rest}", host.to_ascii_lowercase()),
+        None => repo.to_string(),
+    };
+    if crate::forge::valid_identity(&identity).is_ok() {
+        return None;
+    }
+    let mut why = format!(
+        "the repository {repo:?} is not a forge identity; name it host/owner/name, like \
+         github.com/owner/name, or gitlab.com/group/subgroup/name for a GitLab project"
+    );
+    let known: Vec<String> = crate::forge::managed_repos(state_dir)
+        .into_iter()
+        .filter(|r| r.full_name.eq_ignore_ascii_case(repo))
+        .map(|r| format!("{}/{}", r.host, r.full_name))
+        .collect();
+    if !known.is_empty() {
+        why.push_str(&format!(
+            " (this node has a clone of {})",
+            known.join(" and of ")
+        ));
+    }
+    Some(why)
 }
 
 fn stop_refusal(access: &SessionAccess, ctx: &CallContext, who: &Who, id: &str) -> Option<String> {
@@ -609,10 +660,13 @@ async fn start(
         }
     }
     if started.is_empty() {
-        let reasons: Vec<String> = refused
-            .iter()
-            .filter_map(|r| r["reason"].as_str().map(str::to_string))
-            .collect();
+        // Each reason once: starts refused alike say so once, not per start.
+        let mut reasons: Vec<String> = Vec::new();
+        for reason in refused.iter().filter_map(|r| r["reason"].as_str()) {
+            if !reasons.iter().any(|r| r == reason) {
+                reasons.push(reason.to_string());
+            }
+        }
         return Err(format!("no session started: {}", reasons.join("; ")));
     }
     Ok(json!({ "started": started, "refused": refused }))
@@ -955,6 +1009,26 @@ mod tests {
             ]}))
             .as_deref(),
             Some("start 2 sessions, first on acme/orbit: audit the gateway")
+        );
+    }
+
+    #[test]
+    fn a_repository_that_is_not_a_forge_identity_is_refused_with_the_clone_it_may_mean() {
+        let dir = tempfile::tempdir().unwrap();
+        let clone = crate::forge::managed_root(dir.path())
+            .join("gitlab.com/unebraska/uitao/application-for-admission");
+        std::fs::create_dir_all(clone.join(".git")).unwrap();
+        assert_eq!(repository_refusal(dir.path(), "github.com/o/r"), None);
+        assert_eq!(repository_refusal(dir.path(), "GitHub.com/o/r"), None);
+        assert_eq!(repository_refusal(dir.path(), "/some/path"), None);
+        let why = repository_refusal(dir.path(), "o/r").unwrap();
+        assert!(why.contains("host/owner/name"), "{why}");
+        assert!(!why.contains("has a clone"), "{why}");
+        let why =
+            repository_refusal(dir.path(), "unebraska/uitao/application-for-admission").unwrap();
+        assert!(
+            why.contains("has a clone of gitlab.com/unebraska/uitao/application-for-admission"),
+            "{why}"
         );
     }
 
