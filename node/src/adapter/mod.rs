@@ -285,8 +285,9 @@ impl PermissionRequest {
             "bash" if command.is_some() => Some("execute"),
             "edit" | "write" | "patch" | "cell_edit" if resource.is_some() => Some("write"),
             // A subagent's own calls are each asked; spawning one only
-            // starts it thinking.
-            "think" | "todo_write" | "spawn" => Some("think"),
+            // starts it thinking, and waiting on one or passing text between
+            // the session's own agents crosses no boundary either.
+            "think" | "todo_write" | "spawn" | "wait" | "message" => Some("think"),
             _ => None,
         }
         .map(str::to_string);
@@ -1006,6 +1007,41 @@ mod tests {
             doc_kinds: None,
         });
         assert_eq!(decision.verdict, crate::policy::Verdict::Allow);
+    }
+
+    /// Waiting on a subagent and passing text between the session's own
+    /// agents are thinking too: asked, they held a parent and its subagent
+    /// on each other's card until the turn was cancelled (#1512).
+    #[test]
+    fn a_crew_wait_or_message_is_thinking_and_the_shipped_policy_allows_it() {
+        for (action, input) in [
+            ("wait", serde_json::json!({})),
+            (
+                "message",
+                serde_json::json!({"to": "parent", "text": "done"}),
+            ),
+        ] {
+            let request = PermissionRequest::managed(
+                Some("c1".into()),
+                format!("{action} parent"),
+                action,
+                None,
+                None,
+                Some(input),
+                Vec::new(),
+            );
+            assert_eq!(request.kind.as_deref(), Some("think"), "{action}");
+            let decision = crate::policy::Policy::shipped().decide(&crate::policy::Request {
+                channel: "personal",
+                action: &request.action,
+                kind: request.kind.as_deref(),
+                resource: None,
+                command: None,
+                arguments: None,
+                doc_kinds: None,
+            });
+            assert_eq!(decision.verdict, crate::policy::Verdict::Allow, "{action}");
+        }
     }
 
     #[test]

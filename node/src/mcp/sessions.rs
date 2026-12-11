@@ -109,7 +109,8 @@ pub fn definitions() -> Vec<Value> {
                 "How sessions on your channel stand: state, what each waits on, its last report, \
                  its reviews and its usage. Pass `session_id`, or `session_ids` for several; \
                  neither lists the sessions you started. With `wait_secs` it blocks until one of \
-                 them changes state, and returns `still_waiting: true` if none did. {}",
+                 them changes state or opens or closes a permission request, and returns \
+                 `still_waiting: true` if none did. {}",
                 super::wait::pointer()
             ),
             "inputSchema": {
@@ -672,8 +673,18 @@ fn view(store: &Store, who: &Who, row: &SessionRow) -> Value {
             }
         });
     let state = SessionState::from_stored(&row.state);
+    // A harness's own permission request holds its turn without moving the
+    // session's state, so it is counted here or the caller reads nothing
+    // to wait on while the turn sits on a card.
+    let permissions = store
+        .open_permissions_of_sessions(std::slice::from_ref(&row.id))
+        .unwrap_or(0);
     let waiting_on = match &row.held_on {
         Some(held) => held.clone(),
+        None if permissions > 0 => json!(format!(
+            "the operator: {permissions} permission request{} open",
+            if permissions == 1 { "" } else { "s" }
+        )),
         None if state == SessionState::WaitingOnYou => json!("the operator"),
         None if matches!(
             state,
@@ -697,6 +708,7 @@ fn view(store: &Store, who: &Who, row: &SessionRow) -> Value {
         "working": row.turn_active != 0,
         "end_reason": row.end_reason,
         "waiting_on": waiting_on,
+        "permissions_waiting": permissions,
         "last_report": report,
         "reviews": reviews,
         "usage": {
@@ -756,8 +768,16 @@ async fn status(
     let read = || -> Result<Vec<SessionRow>, String> {
         ids.iter().map(|id| on_channel(store, ctx, id)).collect()
     };
+    // A permission request opening or closing changes what the session
+    // waits on without moving its state, so it ends a wait too.
+    let mark = |r: &SessionRow| {
+        let open = store
+            .open_permissions_of_sessions(std::slice::from_ref(&r.id))
+            .unwrap_or(0);
+        (r.state.clone(), open)
+    };
     let first = read()?;
-    let seen: Vec<String> = first.iter().map(|r| r.state.clone()).collect();
+    let seen: Vec<(String, i64)> = first.iter().map(mark).collect();
     let wait = if args.get("wait_secs").is_some() {
         super::wait::wait_secs(ctx, args)
     } else {
@@ -769,7 +789,7 @@ async fn status(
     while wait > 0 && tokio::time::Instant::now() < deadline {
         tokio::time::sleep(Duration::from_millis(250)).await;
         rows = read()?;
-        if rows.iter().zip(&seen).any(|(r, s)| &r.state != s) {
+        if rows.iter().zip(&seen).any(|(r, s)| &mark(r) != s) {
             changed = true;
             break;
         }

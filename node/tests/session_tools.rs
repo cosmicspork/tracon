@@ -188,6 +188,40 @@ async fn an_external_harness_starts_reads_and_stops_its_own_sessions() {
     assert_eq!(listed.len(), 2);
     assert_eq!(listed[0]["started_by_you"], true);
     assert!(listed[0]["usage"]["tokens_used"].is_i64());
+    assert_eq!(listed[0]["permissions_waiting"], 0);
+
+    // A harness's own permission request leaves the state as it was, but
+    // the caller is told the session waits on the operator (#1512).
+    let waiting = &ids[0];
+    h.store
+        .insert_permission(&tracon::store::PermissionRow {
+            id: "p1".into(),
+            session_id: Some(waiting.clone()),
+            node_id: h.manager.node_id().to_string(),
+            rpc_id: 1,
+            tool_call_id: None,
+            title: "message parent".into(),
+            kind: None,
+            raw_input: None,
+            options: "[]".into(),
+            state: "new".into(),
+            answer_option_id: None,
+            created_ms: 1,
+            created_mono_ms: 0,
+            resolved_mono_ms: None,
+            expires_ms: i64::MAX,
+        })
+        .unwrap();
+    let one = h
+        .tools
+        .call(&ctx, "session_status", &json!({ "session_id": waiting }))
+        .await
+        .unwrap();
+    assert_eq!(
+        one["waiting_on"], "the operator: 1 permission request open",
+        "{one}"
+    );
+    assert_eq!(one["permissions_waiting"], 1, "{one}");
 
     // Someone else's session is not the caller's to stop.
     let refused = h
