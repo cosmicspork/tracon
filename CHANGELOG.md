@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.74.2](https://github.com/cosmicspork/tracon/compare/v0.74.1...v0.74.2) (2026-12-11)
+
+
+### Bug Fixes
+
+* **apple:** load a configured snapshot under its own name ([#1520](https://github.com/cosmicspork/tracon/issues/1520)) ([c64919f](https://github.com/cosmicspork/tracon/commit/c64919f86dbb2784f36fc5aebb1358bbab1c4a02))
+* **apple:** skip the root entry when configuring a saved snapshot ([#1516](https://github.com/cosmicspork/tracon/issues/1516)) ([5902519](https://github.com/cosmicspork/tracon/commit/590251957255af653485b2767cc0ce01aa37a29f))
+* **session:** a crew message or wait is not asked, and session_status names open permissions ([#1518](https://github.com/cosmicspork/tracon/issues/1518)) ([a8fb6c7](https://github.com/cosmicspork/tracon/commit/a8fb6c759aae8e9d6ffddd6c8c2684bfd278a266))
+* **session:** session_start refuses a bare owner/name before the card ([#1519](https://github.com/cosmicspork/tracon/issues/1519)) ([4fc2528](https://github.com/cosmicspork/tracon/commit/4fc2528c85bd4b29fc84d2ac4b46b234a6faecd6))
+
 ## [0.74.1](https://github.com/cosmicspork/tracon/compare/v0.74.0...v0.74.1) (2026-12-10)
 
 
