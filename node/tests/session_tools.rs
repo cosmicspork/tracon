@@ -155,6 +155,35 @@ async fn the_shipped_policy_asks_for_a_batch_of_starts_on_one_card() {
     assert_eq!(status["sessions"], json!([]), "{status}");
 }
 
+/// A repository the start would refuse is refused before the card, so the
+/// operator's approval is not spent on it (#1511).
+#[tokio::test]
+async fn a_bare_owner_and_name_is_refused_before_the_card() {
+    let h = node("st-bare").await;
+    *h.tools.policy.write() = tracon::policy::Policy::shipped();
+    let mut bare = start("audit the gateway");
+    bare["repository"] = json!("st-bare/repo");
+    let refused = h
+        .tools
+        .call(
+            &external(&h),
+            "session_start",
+            &json!({ "sessions": [bare.clone(), bare] }),
+        )
+        .await
+        .unwrap_err();
+    assert!(refused.contains("not a forge identity"), "{refused}");
+    assert!(
+        refused.contains("has a clone of github.com/st-bare/repo"),
+        "{refused}"
+    );
+    assert_eq!(
+        refused.matches("not a forge identity").count(),
+        1,
+        "said once for both starts: {refused}"
+    );
+}
+
 #[tokio::test]
 async fn an_external_harness_starts_reads_and_stops_its_own_sessions() {
     let h = node("st-stop").await;
