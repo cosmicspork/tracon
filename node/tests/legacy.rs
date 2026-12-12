@@ -417,8 +417,8 @@ async fn reopening_makes_a_new_session_with_the_workspace_and_the_lineage() {
     assert!(note.contains("legacy-1"), "{note}");
     assert!(note.contains("omp"), "{note}");
     assert!(
-        note.contains("inherit none of its context"),
-        "the handoff has to say what is not carried over: {note}"
+        note.contains("handed you what that session left"),
+        "the handoff has to say what is carried over: {note}"
     );
     assert!(note.contains("feat/half-finished"), "{note}");
 

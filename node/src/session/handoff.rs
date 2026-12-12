@@ -1,0 +1,738 @@
+//! What a session that carries another's work on is handed: one bundle,
+//! built from the session it continues, and one first prompt.
+//!
+//! The bundle is written into the new session's scratch volume under
+//! `handoff/<old-id>/`, which its sandbox mounts read-only at
+//! `{home}/handoff`, so it reaches every runtime the way the rest of the
+//! scratch volume does:
+//!
+//! - `brief.md`: every prompt the old session was given, its messages, the
+//!   questions it asked with their answers, and the reviews and reports it
+//!   submitted, with how they stand. No tool calls or output.
+//! - `conversation.md`: its whole log ([`saved::render_conversation`]).
+//! - `transcript/`: the harness's own record of its conversation, while its
+//!   scratch volume is still on the node.
+//! - `scratchpad/`: a copy of its scratchpad, which is also copied into the
+//!   new session's own writable scratchpad.
+//! - `handoff.json`: what is there, how big, and what was left out and why.
+//!
+//! A bundle the old session was itself handed is copied forward beside it,
+//! so a chain of continuations stays readable.
+
+use std::path::Path;
+
+use serde_json::{json, Value};
+
+use crate::adapter::HarnessAdapter;
+use crate::boundary::Backend;
+use crate::session::saved;
+use crate::session::state::event_kind as ek;
+use crate::store::{SessionRow, Store};
+
+/// The scratch volume's directory the bundle is written under.
+pub const DIR: &str = "handoff";
+pub const BRIEF: &str = "brief.md";
+pub const CONVERSATION: &str = "conversation.md";
+pub const TRANSCRIPT: &str = "transcript";
+pub const SCRATCHPAD: &str = "scratchpad";
+pub const MANIFEST: &str = "handoff.json";
+
+/// The most of the lineage's first prompt the new session's prompt quotes.
+pub const ROOT_PROMPT_CHARS: usize = 8_000;
+/// The most of each later prompt it quotes.
+pub const LATER_PROMPT_CHARS: usize = 2_000;
+/// The most later prompts it quotes, the newest kept.
+pub const LATER_PROMPTS: usize = 12;
+/// The most of a work item's body it quotes.
+pub const ITEM_BODY_CHARS: usize = 2_000;
+/// The largest `brief.md`.
+pub const BRIEF_BYTES: usize = 256 * 1024;
+/// The most continuations followed back to the lineage's root.
+const MAX_HOPS: usize = 64;
+
+/// Where a sandbox finds the bundles it was handed.
+pub fn target(home: &str) -> String {
+    format!("{home}/{DIR}")
+}
+
+/// How the work is carried on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// A new session on the same node and workspace.
+    Continue,
+}
+
+impl Kind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Kind::Continue => "continue",
+        }
+    }
+}
+
+/// One prompt a session in the lineage was given.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Prompt {
+    pub session: String,
+    /// Who gave it: `None` for the operator, `agent` for another agent,
+    /// `kickoff` for the node's first prompt of a phase.
+    pub origin: Option<String>,
+    pub text: String,
+}
+
+/// The sessions `old` carries on from, root first, `old` last: each the one
+/// its successor's `continued_from` names, on this node's store.
+pub fn lineage(store: &Store, old: &SessionRow) -> Vec<SessionRow> {
+    let mut chain = vec![old.clone()];
+    while chain.len() < MAX_HOPS {
+        let Some(prev) = chain
+            .last()
+            .and_then(|s| s.continued_from.clone())
+            .and_then(|id| store.get_session(&id).ok().flatten())
+        else {
+            break;
+        };
+        if chain.iter().any(|s| s.id == prev.id) {
+            break;
+        }
+        chain.push(prev);
+    }
+    chain.reverse();
+    chain
+}
+
+/// What the lineage was asked: the root's first prompt, and the prompts the
+/// operator and other agents gave it after, oldest first. The node's own
+/// prompts (wake-ups, follow-ups) are left out, as is the first prompt of
+/// every continuation, which is the node's handoff.
+pub fn prompts(store: &Store, chain: &[SessionRow]) -> (Option<Prompt>, Vec<Prompt>) {
+    let mut root = None;
+    let mut later = Vec::new();
+    for (i, session) in chain.iter().enumerate() {
+        let events = saved::session_events(store, &session.id).unwrap_or_default();
+        let mut first = true;
+        for e in events.iter().filter(|e| e.kind == ek::USER_PROMPT) {
+            let origin = e.payload["origin"].as_str().map(str::to_string);
+            let text = e.payload["text"].as_str().unwrap_or("").to_string();
+            let prompt = Prompt {
+                session: session.id.clone(),
+                origin: origin.clone(),
+                text,
+            };
+            if std::mem::take(&mut first) {
+                if i == 0 {
+                    root = Some(prompt);
+                }
+                continue;
+            }
+            if matches!(origin.as_deref(), None | Some("agent") | Some("operator")) {
+                later.push(prompt);
+            }
+        }
+    }
+    (root, later)
+}
+
+/// `text` cut to `max` characters, saying so.
+fn capped(text: &str, max: usize) -> String {
+    match text.char_indices().nth(max) {
+        None => text.to_string(),
+        Some((at, _)) => format!(
+            "{}\n\n[cut here: {} more characters]",
+            &text[..at],
+            text[at..].chars().count()
+        ),
+    }
+}
+
+/// The work item a session was on, as its successor is told it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Item {
+    pub id: String,
+    pub title: String,
+    pub state: String,
+    pub body: String,
+    /// The plan written for it, by its document slug.
+    pub plan: Option<String>,
+}
+
+impl Item {
+    pub fn of(store: &Store, id: &str) -> Option<Self> {
+        let item = store.work_get(id).ok().flatten()?;
+        let plan = item
+            .phase_plan_slug
+            .clone()
+            .filter(|slug| store.doc_get(&item.channel, slug).ok().flatten().is_some());
+        Some(Self {
+            id: item.id,
+            title: item.title,
+            state: item.state,
+            body: item.body,
+            plan,
+        })
+    }
+}
+
+/// Everything the first prompt is built from.
+#[derive(Debug, Clone)]
+pub struct Context {
+    pub kind: Kind,
+    pub old: SessionRow,
+    /// The lineage's root, when it is not `old`.
+    pub root_id: String,
+    pub root_prompt: Option<Prompt>,
+    pub later: Vec<Prompt>,
+    pub item: Option<Item>,
+    /// The branch the workspace's HEAD is on, when the node could read it.
+    pub head: Option<String>,
+}
+
+impl Context {
+    /// Read from the store, and from the node's copy of the old session's
+    /// workspace for its HEAD.
+    pub async fn read(store: &Store, backend: &dyn Backend, kind: Kind, old: &SessionRow) -> Self {
+        let chain = lineage(store, old);
+        let (root_prompt, later) = prompts(store, &chain);
+        let item = old
+            .work_item_id
+            .as_deref()
+            .filter(|id| !id.trim().is_empty())
+            .and_then(|id| Item::of(store, id));
+        Self {
+            kind,
+            old: old.clone(),
+            root_id: chain.first().map_or(old.id.clone(), |s| s.id.clone()),
+            root_prompt,
+            later,
+            item,
+            head: head_branch(backend, &crate::session::workspace_of(old)),
+        }
+    }
+
+    /// The branch to name: HEAD's, or the row's when HEAD could not be read.
+    pub fn branch(&self) -> &str {
+        self.head.as_deref().unwrap_or(&self.old.branch)
+    }
+
+    /// The first prompt, in order: `why` (the real reason, its first
+    /// sentence), the lineage's root prompt, the later prompts, the work
+    /// item, the handoff files, and the branch. Callers add what is theirs
+    /// to tell after it: decisions, carried reviews, a setup change.
+    pub fn prompt(&self, why: &str) -> String {
+        let old = &self.old;
+        let home = "~";
+        let mut note = format!(
+            "{why}\n\nYou carry its work on in its workspace, exactly as it left it, on branch \
+             `{}`.",
+            self.branch()
+        );
+        if self.head.as_deref().is_some_and(|head| head != old.branch) {
+            note.push_str(&format!(
+                " (The session was started on `{}`; HEAD is on `{}` now.)",
+                old.branch,
+                self.branch()
+            ));
+        }
+        match &self.root_prompt {
+            Some(root) => {
+                let whose = if root.session == old.id {
+                    "it was".to_string()
+                } else {
+                    format!(
+                        "the first session of this work ({}) was",
+                        crate::names::session(&root.session)
+                    )
+                };
+                note.push_str(&format!(
+                    "\n\nThe task, as {whose} first given it:\n\n{}",
+                    quote(&capped(&root.text, ROOT_PROMPT_CHARS))
+                ));
+            }
+            None => note.push_str("\n\nNo first prompt was recorded for this work."),
+        }
+        if !self.later.is_empty() {
+            let skipped = self.later.len().saturating_sub(LATER_PROMPTS);
+            note.push_str("\n\nWhat it was told after that, oldest first:");
+            if skipped > 0 {
+                note.push_str(&format!(
+                    " ({skipped} earlier ones are in `brief.md` and not repeated here)"
+                ));
+            }
+            for prompt in self.later.iter().skip(skipped) {
+                let who = match prompt.origin.as_deref() {
+                    Some("agent") => "Another agent",
+                    _ => "The operator",
+                };
+                note.push_str(&format!(
+                    "\n\n{who}:\n\n{}",
+                    quote(&capped(&prompt.text, LATER_PROMPT_CHARS))
+                ));
+            }
+        }
+        if let Some(item) = &self.item {
+            note.push_str(&format!(
+                "\n\nIt was working on work item {} ({}), now {}.",
+                item.id, item.title, item.state
+            ));
+            if !item.body.trim().is_empty() {
+                note.push_str(&format!(
+                    "\n\n{}",
+                    quote(&capped(&item.body, ITEM_BODY_CHARS))
+                ));
+            }
+            if let Some(slug) = &item.plan {
+                note.push_str(&format!(
+                    "\n\nIts plan is document `{slug}`; `doc_read` returns it whole."
+                ));
+            }
+        }
+        note.push_str(&format!(
+            "\n\nThe node handed you what that session left, read-only, in \
+             `{home}/{DIR}/{id}/`: start with `{BRIEF}` (every prompt, message, question and \
+             answer, review and report, without tool output). `{CONVERSATION}` is its whole log, \
+             `{TRANSCRIPT}/` its harness's own record and `{SCRATCHPAD}/` its notes, while they \
+             were still on the node; `{MANIFEST}` lists what is there and anything left out. Its \
+             scratchpad was also copied into yours, `{home}/scratchpad`, to keep using. Read the \
+             brief and the workspace (the diff against the branch point) before changing \
+             anything.",
+            id = old.id,
+        ));
+        note
+    }
+}
+
+/// `text` as a Markdown quotation.
+fn quote(text: &str) -> String {
+    text.lines()
+        .map(|line| match line.is_empty() {
+            true => ">".to_string(),
+            false => format!("> {line}"),
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The branch the node's copy of `workspace`'s HEAD names, where the node
+/// keeps the workspace's tree itself. None when it is detached, or kept
+/// only in the runtime.
+pub fn head_branch(backend: &dyn Backend, workspace: &str) -> Option<String> {
+    let volume = crate::workspace::volume_name(workspace);
+    let tree = backend
+        .files_for(&volume)
+        .and_then(|store| store.tree(&volume))?;
+    let head = std::fs::read_to_string(tree.join(".git/HEAD")).ok()?;
+    head.trim()
+        .strip_prefix("ref: refs/heads/")
+        .map(str::to_string)
+        .filter(|branch| !branch.is_empty())
+}
+
+/// `brief.md`: what `old` was asked and said, without tool output.
+pub fn brief(store: &Store, old: &SessionRow) -> String {
+    let events = saved::session_events(store, &old.id).unwrap_or_default();
+    let mut out = format!(
+        "# Brief of session {}\n\nWhat {} was asked and said, oldest first, without tool calls \
+         or their output: those are in `{CONVERSATION}`.\n",
+        old.id,
+        crate::names::session(&old.id)
+    );
+    for e in &events {
+        let p = &e.payload;
+        let at = saved::utc(e.at_ms);
+        let text = p["text"].as_str().unwrap_or("");
+        match e.kind.as_str() {
+            ek::USER_PROMPT => {
+                let who = match p["origin"].as_str() {
+                    Some("kickoff") => "The node's kickoff",
+                    Some("node") => "The node",
+                    Some("agent") => "Another agent",
+                    _ => "Operator",
+                };
+                out.push_str(&format!("\n## {who} · {at}\n\n{text}\n"));
+            }
+            ek::PROMPT_QUEUED => {
+                out.push_str(&format!(
+                    "\n## Operator, while a turn ran · {at}\n\n{text}\n"
+                ));
+            }
+            ek::MESSAGE => out.push_str(&format!("\n## Agent · {at}\n\n{text}\n")),
+            _ => {}
+        }
+    }
+    let questions = store
+        .operator_questions_of_session(&old.id)
+        .unwrap_or_default();
+    if !questions.is_empty() {
+        out.push_str("\n## Questions it asked the operator\n");
+        for q in questions {
+            let answer = q
+                .answer_json
+                .as_deref()
+                .and_then(|a| serde_json::from_str::<Value>(a).ok())
+                .map(|a| match a {
+                    Value::String(s) => s,
+                    other => other.to_string(),
+                })
+                .unwrap_or_else(|| format!("({})", q.state));
+            out.push_str(&format!(
+                "\n- `{}` · {}\n\n  Asked: {}\n\n  Answer: {answer}\n",
+                q.id,
+                saved::utc(q.created_ms),
+                q.prompt.replace('\n', "\n  ")
+            ));
+        }
+    }
+    let reviews = store.reviews_of_session(&old.id).unwrap_or_default();
+    if !reviews.is_empty() {
+        out.push_str("\n## Reviews and reports it submitted\n");
+        for r in reviews {
+            let what = match r.kind == crate::store::reports::KIND {
+                true => "report",
+                false => "review",
+            };
+            out.push_str(&format!(
+                "\n- {what} `{}` · {} · {}\n",
+                r.id, r.title, r.state
+            ));
+            if let Some(url) = r.publish_result.as_deref().filter(|u| !u.is_empty()) {
+                out.push_str(&format!("  published: {url}\n"));
+            }
+        }
+    }
+    if out.len() > BRIEF_BYTES {
+        let mut at = BRIEF_BYTES;
+        while !out.is_char_boundary(at) {
+            at -= 1;
+        }
+        out.truncate(at);
+        out.push_str("\n\n[cut here: the brief is capped; the rest is in `conversation.md`]\n");
+    }
+    out
+}
+
+/// Write the bundle of `old` into the staging of the new session's scratch
+/// volume (`scratch`), under `handoff/<old-id>/`, and copy its scratchpad
+/// into the new one's. `adapter` is the old session's harness, which says
+/// where its transcript is. What could not be read is left out and said in
+/// the manifest; nothing here fails the new session.
+pub async fn deliver(
+    store: &Store,
+    backend: &dyn Backend,
+    adapter: Option<&dyn HarnessAdapter>,
+    kind: Kind,
+    old: &SessionRow,
+    scratch: &Path,
+) -> std::io::Result<Value> {
+    let chain = lineage(store, old);
+    let dir = scratch.join(DIR).join(&old.id);
+    std::fs::create_dir_all(&dir)?;
+    let mut missing: Vec<Value> = Vec::new();
+
+    std::fs::write(dir.join(BRIEF), brief(store, old))?;
+    let events = saved::session_events(store, &old.id).unwrap_or_default();
+    let through_seq = events.last().map_or(0, |e| e.seq);
+    let moment = saved::Moment {
+        before: saved::BEFORE_HANDOFF,
+        trigger: None,
+        harness_session_id: old.harness_session_id.clone().unwrap_or_default(),
+        container: String::new(),
+    };
+    std::fs::write(
+        dir.join(CONVERSATION),
+        saved::render_conversation(&old.id, &events, &moment),
+    )?;
+
+    let volume = crate::workspace::scratch_volume_name(&old.id);
+    match saved::NodeCopy::existing(backend, &volume).await {
+        Ok(Some(copy)) => {
+            let root = copy.root();
+            match (adapter, old.harness_session_id.as_deref()) {
+                (Some(adapter), Some(hsid)) => {
+                    let found = adapter.transcripts(&root, hsid);
+                    if found.is_empty() {
+                        missing.push(json!({"what": TRANSCRIPT, "why": "the harness kept no record of its conversation there"}));
+                    }
+                    for relative in found {
+                        let dest = dir.join(TRANSCRIPT).join(&relative);
+                        if let Err(error) = saved::copy_entry(&root.join(&relative), &dest) {
+                            missing.push(json!({"what": format!("{TRANSCRIPT}/{relative}"), "why": error.to_string()}));
+                        }
+                    }
+                }
+                _ => missing.push(json!({"what": TRANSCRIPT, "why": "its harness never started a conversation, or this node no longer has it"})),
+            }
+            let pad = root.join(saved::SCRATCHPAD);
+            if pad.is_dir() {
+                for dest in [dir.join(SCRATCHPAD), scratch.join(saved::SCRATCHPAD)] {
+                    if let Err(error) = crate::workspace::copy_tree(&pad, &dest, false) {
+                        missing.push(json!({"what": SCRATCHPAD, "why": error.to_string()}));
+                    }
+                }
+            }
+            // What it was handed in turn, so the chain stays readable.
+            if let Ok(entries) = std::fs::read_dir(root.join(DIR)) {
+                for entry in entries.flatten() {
+                    let name = entry.file_name();
+                    let dest = scratch.join(DIR).join(&name);
+                    if name == old.id.as_str() || dest.exists() {
+                        continue;
+                    }
+                    let _ = saved::copy_entry(&entry.path(), &dest);
+                }
+            }
+        }
+        Ok(None) => missing.push(json!({
+            "what": format!("{TRANSCRIPT}/, {SCRATCHPAD}/"),
+            "why": "its scratch volume was reclaimed (`tracon gc`)",
+        })),
+        Err(error) => missing.push(json!({
+            "what": format!("{TRANSCRIPT}/, {SCRATCHPAD}/"),
+            "why": format!("its scratch volume could not be read: {error}"),
+        })),
+    }
+
+    let mut files = Vec::new();
+    saved::list_files(&dir, &dir, &mut files);
+    let manifest = json!({
+        "old_id": old.id,
+        "root_id": chain.first().map_or(old.id.as_str(), |s| s.id.as_str()),
+        "kind": kind.as_str(),
+        "harness": old.harness_id,
+        "through_seq": through_seq,
+        "files": files,
+        "missing": missing,
+    });
+    std::fs::write(
+        dir.join(MANIFEST),
+        serde_json::to_vec_pretty(&manifest).unwrap_or_default(),
+    )?;
+    Ok(manifest)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::NewEvent;
+
+    fn row(id: &str, from: Option<&str>) -> SessionRow {
+        let mut s = crate::review::checks::tests::session_row(id, "/src/r");
+        s.node_id = "n1".into();
+        s.continued_from = from.map(str::to_string);
+        s
+    }
+
+    #[test]
+    fn a_continuation_takes_what_was_left_and_a_spent_session_needs_a_budget_named() {
+        use crate::session::successor_budget;
+        let mut old = row("a", None);
+        old.budget_tokens = 0;
+        assert_eq!(
+            successor_budget(&old, None).unwrap(),
+            0,
+            "no budget stays none"
+        );
+        old.budget_tokens = 1000;
+        old.tokens_used = 400;
+        assert_eq!(successor_budget(&old, None).unwrap(), 600);
+        assert_eq!(successor_budget(&old, Some(5000)).unwrap(), 5000);
+        old.tokens_used = 1000;
+        let err = successor_budget(&old, None).unwrap_err().to_string();
+        assert!(err.contains("name a budget"), "{err}");
+        assert_eq!(successor_budget(&old, Some(2000)).unwrap(), 2000);
+    }
+
+    fn prompted(store: &Store, session: &str, text: &str, origin: Option<&str>) {
+        let mut payload = json!({ "text": text });
+        if let Some(origin) = origin {
+            payload["origin"] = json!(origin);
+        }
+        store
+            .append_event(&NewEvent {
+                session_id: session.into(),
+                work_item_id: None,
+                kind: ek::USER_PROMPT.into(),
+                ref_id: None,
+                payload,
+                at_ms: crate::store::now_ms(),
+                mono_ms: 0,
+            })
+            .unwrap();
+    }
+
+    fn two_hops() -> (Store, SessionRow) {
+        let store = Store::open_in_memory().unwrap();
+        store.ensure_peer_node("n1").unwrap();
+        for (id, from) in [("a", None), ("b", Some("a")), ("c", Some("b"))] {
+            store.insert_session(&row(id, from)).unwrap();
+        }
+        prompted(&store, "a", &"the task. ".repeat(1_000), None);
+        prompted(&store, "a", "also: keep the API stable", None);
+        prompted(&store, "a", "wake up: a check finished", Some("node"));
+        prompted(&store, "b", "This session continues session a…", None);
+        prompted(&store, "b", "use the v2 schema", Some("agent"));
+        let old = store.get_session("c").unwrap().unwrap();
+        (store, old)
+    }
+
+    #[test]
+    fn a_two_hop_chain_quotes_the_roots_prompt_capped_and_the_later_ones() {
+        let (store, old) = two_hops();
+        let chain = lineage(&store, &old);
+        assert_eq!(
+            chain.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
+            ["a", "b", "c"]
+        );
+        let (root, later) = prompts(&store, &chain);
+        let root = root.unwrap();
+        assert_eq!(root.session, "a");
+        let texts: Vec<_> = later.iter().map(|p| p.text.as_str()).collect();
+        // The node's wake-up and the continuation's own handoff are left out.
+        assert_eq!(texts, ["also: keep the API stable", "use the v2 schema"]);
+
+        let ctx = Context {
+            kind: Kind::Continue,
+            old: old.clone(),
+            root_id: "a".into(),
+            root_prompt: Some(root),
+            later,
+            item: None,
+            head: Some("fix/real".into()),
+        };
+        let prompt = ctx.prompt("This session continues session c, which was suspended.");
+        assert!(prompt.starts_with("This session continues session c"));
+        assert!(
+            prompt.contains("[cut here: 2000 more characters]"),
+            "{prompt}"
+        );
+        assert!(prompt.contains("> also: keep the API stable"));
+        assert!(prompt.contains("Another agent:\n\n> use the v2 schema"));
+        assert!(!prompt.contains("wake up"));
+        assert!(prompt.contains("on branch `fix/real`"));
+        assert!(prompt.contains("HEAD is on `fix/real` now"));
+        assert!(prompt.contains("~/handoff/c/"));
+        assert!(prompt.contains("brief.md"));
+        assert!(!prompt.contains("inherit none"));
+        assert!(!prompt.contains("work item"));
+    }
+
+    #[test]
+    fn a_linked_item_is_told_with_its_body_and_plan() {
+        let (_, old) = two_hops();
+        let ctx = Context {
+            kind: Kind::Continue,
+            old: old.clone(),
+            root_id: "a".into(),
+            root_prompt: None,
+            later: Vec::new(),
+            item: Some(Item {
+                id: "it-1".into(),
+                title: "Fix the invoices".into(),
+                state: "open".into(),
+                body: "Totals are off by a cent.".into(),
+                plan: Some("plan-invoices".into()),
+            }),
+            head: None,
+        };
+        let prompt = ctx.prompt("Why.");
+        assert!(prompt.contains("work item it-1 (Fix the invoices), now open"));
+        assert!(prompt.contains("> Totals are off by a cent."));
+        assert!(prompt.contains("document `plan-invoices`"));
+        assert!(prompt.contains(&format!("on branch `{}`", old.branch)));
+        assert!(!prompt.contains("HEAD is on"));
+    }
+
+    #[test]
+    fn the_brief_has_prompts_and_messages_but_no_tool_output() {
+        let (store, _) = two_hops();
+        store
+            .append_event(&NewEvent {
+                session_id: "a".into(),
+                work_item_id: None,
+                kind: ek::MESSAGE.into(),
+                ref_id: None,
+                payload: json!({"text": "I will start with the schema."}),
+                at_ms: crate::store::now_ms(),
+                mono_ms: 0,
+            })
+            .unwrap();
+        store
+            .append_event(&NewEvent {
+                session_id: "a".into(),
+                work_item_id: None,
+                kind: ek::TOOL_RESULT.into(),
+                ref_id: Some("t1".into()),
+                payload: json!({"output": "SECRET TOOL OUTPUT"}),
+                at_ms: crate::store::now_ms(),
+                mono_ms: 0,
+            })
+            .unwrap();
+        let a = store.get_session("a").unwrap().unwrap();
+        let brief = brief(&store, &a);
+        assert!(brief.starts_with("# Brief of session a"));
+        assert!(brief.contains("## Agent"));
+        assert!(brief.contains("I will start with the schema."));
+        assert!(brief.contains("also: keep the API stable"));
+        assert!(!brief.contains("SECRET TOOL OUTPUT"));
+    }
+
+    #[tokio::test]
+    async fn a_reclaimed_volume_still_hands_over_the_brief_and_says_what_is_missing() {
+        let (store, old) = two_hops();
+        let staged = tempfile::tempdir().unwrap();
+        let backend = crate::runner::local::LocalBackend;
+        let manifest = deliver(&store, &backend, None, Kind::Continue, &old, staged.path())
+            .await
+            .unwrap();
+        let dir = staged.path().join(DIR).join("c");
+        assert!(dir.join(BRIEF).is_file());
+        assert!(dir.join(CONVERSATION).is_file());
+        assert!(dir.join(MANIFEST).is_file());
+        assert_eq!(manifest["root_id"], "a");
+        assert_eq!(manifest["kind"], "continue");
+        assert!(!manifest["missing"].as_array().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_scratchpad_and_transcript_are_handed_over_and_the_pad_copied_forward() {
+        let (store, mut old) = two_hops();
+        old.id = format!("handoff-test-{}", uuid::Uuid::now_v7().simple());
+        old.harness_session_id = Some("h-1".into());
+        store.insert_session(&old).unwrap();
+        let root = crate::config::Config::state_dir()
+            .join("local-runtime")
+            .join(crate::workspace::scratch_volume_name(&old.id));
+        std::fs::create_dir_all(root.join("harness/run/sessions")).unwrap();
+        std::fs::write(root.join("harness/run/sessions/h-1.jsonl"), "journal").unwrap();
+        std::fs::create_dir_all(root.join("scratchpad")).unwrap();
+        std::fs::write(root.join("scratchpad/notes.md"), "notes").unwrap();
+        std::fs::create_dir_all(root.join("handoff/earlier")).unwrap();
+        std::fs::write(root.join("handoff/earlier/brief.md"), "older").unwrap();
+
+        let staged = tempfile::tempdir().unwrap();
+        let backend = crate::runner::local::LocalBackend;
+        let native = crate::adapter::native::NativeAdapter::new("1.0.0");
+        deliver(
+            &store,
+            &backend,
+            Some(&native),
+            Kind::Continue,
+            &old,
+            staged.path(),
+        )
+        .await
+        .unwrap();
+        let dir = staged.path().join(DIR).join(&old.id);
+        let read = |p: &Path| std::fs::read_to_string(p).unwrap();
+        assert_eq!(
+            read(&dir.join("transcript/harness/run/sessions/h-1.jsonl")),
+            "journal"
+        );
+        assert_eq!(read(&dir.join("scratchpad/notes.md")), "notes");
+        assert_eq!(read(&staged.path().join("scratchpad/notes.md")), "notes");
+        assert_eq!(
+            read(&staged.path().join("handoff/earlier/brief.md")),
+            "older"
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+}

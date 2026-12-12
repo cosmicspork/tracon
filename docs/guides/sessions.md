@@ -536,7 +536,8 @@ record. Before either, the node saves what the summary is of, so it still exists
 - **the scratchpad**: every session is given a scratchpad directory beside its harness
   state (`~/scratchpad` in the sandbox; the orientation names it) for notes, plans and
   findings it wants to outlast its context. It is not part of the worktree or the
-  change.
+  change, and it is kept across continuations: a session that carries the work on
+  starts with a copy of it.
 
 A compaction you ask for (the session's **Compact**, `POST /api/sessions/{id}/compact`)
 is saved before its turn is dispatched; one the harness starts itself is saved as it
@@ -544,7 +545,30 @@ says it has begun (Claude Code's `compacting` status, `tracon-agent`'s
 `context_compacting`), or as it ends when it said nothing first. Both harnesses append
 a compaction to their record rather than rewriting it, and the node takes the running
 sandbox's trees back first, so a save holds everything before it. Each save is a
-`context_saved` line in the log.
+`context_saved` line in the log. The node saves the same way when a session is
+suspended (`suspend`) and when it is continued (`handoff`).
+
+### What a continuation is handed
+
+A session that continues another on this node (**Continue**, **Change approach**, the
+node carrying on a session that spent its context, budget or turns, or one a restart or
+a dead harness interrupted) starts in the old session's workspace on its branch, and
+is handed what that session left, read-only, under `~/handoff/<old-id>/`:
+
+- `brief.md`: the lineage's first task as the operator wrote it (capped at 8,000
+  characters), the prompts the operator and other agents sent since (the last 12, each
+  capped), the work item, the reviews it carries, and the old session's own messages;
+- `conversation.md` and `transcript/`: the full-text conversation and the harness's
+  record, as in a compaction save;
+- `scratchpad/`: the old scratchpad, which is also copied into the new session's own;
+- earlier `handoff/` folders the old session was itself handed, so a long lineage
+  keeps every hop;
+- `handoff.json`: what the bundle holds and which session it came from.
+
+The first prompt names these and tells the session why it is carrying on. The new
+session keeps the old one's project and who started it. Its budget is the one you name;
+without one, what the old session had left, and a session that spent its whole budget
+is not carried on until you name one.
 
 The saves are kept in the session's scratch volume under `saved/<index>-<before>/`, the
 package its harness state is backed up in, which no sandbox mounts: they are there

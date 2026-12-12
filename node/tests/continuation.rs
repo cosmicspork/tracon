@@ -202,7 +202,7 @@ async fn continuing_or_changing_the_approach_carries_the_work_on_once() {
         note.contains("Profile before changing the index."),
         "{note}"
     );
-    assert!(note.contains("inherit none of its context"), "{note}");
+    assert!(note.contains("handed you what that session left"), "{note}");
 
     let (st, v) = call(
         &h.operator,

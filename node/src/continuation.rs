@@ -1001,6 +1001,10 @@ pub struct CarryOn {
     /// (`NewSession::execute_on`).
     #[serde(default, deserialize_with = "crate::provider::de_execute_on")]
     pub execute_on: Option<crate::provider::ProviderKind>,
+    /// The new attempt's token budget. Absent: what the old attempt had left
+    /// of its own; an attempt that spent its budget needs one named.
+    #[serde(default)]
+    pub budget_tokens: Option<i64>,
     /// What carries it on: the operator, unless the node does it itself
     /// (following up a failed check, `crate::follow::follow_up`). Never
     /// read from a request.
@@ -1072,8 +1076,12 @@ pub async fn carry_on(
             })
         });
     if suspended && approach.is_none() && model.is_none() && !named_harness {
-        return manager.continue_interrupted_held(&held, &old.id).await;
+        return manager
+            .continue_interrupted_held(&held, &old.id, ask.budget_tokens)
+            .await;
     }
+    let budget = crate::session::successor_budget(&old, ask.budget_tokens)?;
+    let ctx = manager.handoff_context(&old).await;
     let plan = match old.work_item_id.as_deref() {
         Some(id) => match store.work_get(id)? {
             Some(item) => written_plan(store, &item)?,
@@ -1092,13 +1100,13 @@ pub async fn carry_on(
     let spec = NewSession {
         channel: old.channel.clone(),
         repo_path: old.repo_path.clone(),
-        branch: Some(old.branch.clone()),
+        branch: Some(ctx.branch().to_string()),
         base: None,
         work_item_id: old.work_item_id.clone(),
         model: model.unwrap_or_else(|| old.model.clone()),
-        budget_tokens: Some(old.budget_tokens),
+        budget_tokens: Some(budget),
         initial_prompt: Some(handoff(
-            &old,
+            &ctx,
             approach.as_deref(),
             plan.as_deref(),
             &carried,
@@ -1127,9 +1135,10 @@ pub async fn carry_on(
         sessions_budget_tokens: None,
         also_read: None,
         request_id: None,
-        project_id: None,
+        project_id: old.project_id.clone(),
     };
     let row = manager.create(spec).await?;
+    manager.carry_starter(&old, &row);
     if suspended {
         manager.hand_over_suspended(&old.id, &row.id).await?;
     }
@@ -1143,21 +1152,22 @@ pub async fn carry_on(
 /// review it takes over, `carried`, and where the old one's work was
 /// `published`.
 fn handoff(
-    old: &SessionRow,
+    ctx: &crate::session::handoff::Context,
     approach: Option<&str>,
     plan: Option<&str>,
     carried: &[crate::store::ReviewRow],
     published: &[(String, String)],
 ) -> String {
+    let old = &ctx.old;
     if let Some(slug) = plan {
         let item = old.work_item_id.as_deref().unwrap_or_default();
-        let mut note = format!(
+        let why = format!(
             "Carry out work item {item} by the plan session {} wrote for it: document \
-             `{slug}`. Your orientation carries it, and `doc_read` returns it whole.\n\n\
-             You inherit that session's workspace on branch `{}`, not its conversation. \
-             Commit the work in the worktree and call `submit_review` when it is ready.",
-            old.id, old.branch,
+             `{slug}`. Your orientation carries it, and `doc_read` returns it whole. Commit the \
+             work in the worktree and call `submit_review` when it is ready.",
+            old.id,
         );
+        let mut note = ctx.prompt(&why);
         note.push_str(&crate::session::carried_note(carried));
         if let Some(approach) = approach {
             note.push_str(&format!(
@@ -1186,21 +1196,10 @@ fn handoff(
         },
         None => "ended".to_string(),
     };
-    let mut note = format!(
-        "This session continues session {}, which {ended}. You inherit none of its \
-         context: not its conversation, not its plan, not what it had already tried.\n\n\
-         What you do have is its workspace, exactly as it left it, on branch `{}`.\n\n\
-         Start by reading the workspace — the diff against the branch point, and any \
-         notes left in it — and say what you find before changing anything. If the \
-         earlier session's transcript matters, it is readable in the interface under \
-         that id; ask for what you need from it rather than guessing.",
-        old.id, old.branch,
-    );
-    if let Some(item) = old.work_item_id.as_deref() {
-        note.push_str(&format!(
-            "\n\nIt was working on item {item}, which is still open."
-        ));
-    }
+    let mut note = ctx.prompt(&format!(
+        "This session continues session {}, which {ended}.",
+        old.id
+    ));
     if !published.is_empty() {
         let landed = published
             .iter()

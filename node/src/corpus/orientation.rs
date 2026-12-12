@@ -281,9 +281,9 @@ fn push_node(out: &mut String, facts: &Facts) {
     if let Some(pad) = facts.scratchpad {
         out.push_str(&format!(
             "- Your scratchpad is `{pad}`: keep notes, plans and findings there that you want \
-             to outlast a compaction of your context. It is not part of the worktree or the \
-             change, and the node saves it with your full conversation before each \
-             compaction.\n"
+             to outlast your context. It is not part of the worktree or the change. The node \
+             saves it before each compaction, and it is kept across continuations: a session \
+             that carries on this work starts with a copy of it.\n"
         ));
     }
     push_repository(out, facts);
