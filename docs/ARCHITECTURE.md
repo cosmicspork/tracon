@@ -2342,7 +2342,20 @@ to the next attempt.
 Abandon closes the item, or stops a plain lineage and puts it away, and records the
 reason. Abandon deletes nothing.
 
-Continue starts a new session that inherits the workspace and not the conversation.
+When nothing about the work changes (same harness, model, node and runtime) and its
+harness can reopen its own conversation, the node carries it on in place
+(`Manager::carry_on_in_place_or_handoff`): a held session whose waits were decided, a
+Continue after a node restart, a harness's death or a suspension, "Allow and restart
+session" after a setup rebuild, and the CI follow-up reopen the same row, with the
+node's turn (`origin: node`) saying why it stopped, and keep the row's own
+`started_by`, so an unattended session is put away again when it next sits idle.
+Anything that refuses (a reopen check, a model the channel no longer offers, a budget
+the operator named, a harness that does not start again) falls back to a new session
+with the handoff bundle, and `carried_on` on the old row says which happened and why.
+A Continue that changes approach, model, harness or runtime, and an exhausted
+provider's work, always start a new session.
+
+Otherwise Continue starts a new session that inherits the workspace and not the conversation.
 To ask an attempt that ended or was suspended about its own work, the operator writes
 to it instead: the same session row is reopened (no `continued_from`, nothing added to
 the lineage), its harness starts again on its workspace with `--resume` of the

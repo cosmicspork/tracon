@@ -1060,12 +1060,11 @@ async fn bring_back(
             .map(|_| ("prompted", session_id.to_string()))
             .map_err(|e| format!("it could not be prompted: {e}"));
     }
-    let reopened = manager
-        .ask(session_id, crate::session::Ask::Message(text.clone()))
-        .await;
-    let why = match reopened {
+    // In its own conversation when it can be, as the node carries any
+    // session on (`carry_on_in_place_or_handoff`); otherwise a new session.
+    let why = match manager.reopen_for_node(session_id, text.clone()).await {
         Ok(row) => return Ok(("reopened", row.id)),
-        Err(e) => e.to_string(),
+        Err(why) => why,
     };
     let carried = crate::continuation::carry_on(
         manager,

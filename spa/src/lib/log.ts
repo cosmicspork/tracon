@@ -699,6 +699,9 @@ export function eventLine(e: Event): EventLine | null {
       // The operator asked a session that had ended or was put away: the same
       // session, its harness started again in its own conversation.
       const suspended = str(p.from_state) === 'suspended'
+      if (str(p.outcome) === 'resumed' && p.by_node === true) {
+        return line('mark', [suspended ? 'carried on after it was suspended' : 'carried on after it ended', 'in its own conversation'])
+      }
       if (str(p.outcome) === 'resumed') {
         return line('mark', [
           suspended ? 'asked again after it was suspended' : 'asked again after it ended',
@@ -710,6 +713,12 @@ export function eventLine(e: Event): EventLine | null {
         str(p.reason),
         suspended ? 'left suspended' : 'left as it ended',
       ])
+    }
+    case 'carried_on': {
+      // The node carried the work on: in its own conversation, or in a new
+      // session with the handoff, and why it could not be reopened.
+      if (str(p.how) === 'in_place') return line('mark', ['carried on in its own conversation'])
+      return line('wait', ['carried on in a new session', str(p.reason)])
     }
     case 'subagent_message': {
       // "the session → look · and the hidden ones?"

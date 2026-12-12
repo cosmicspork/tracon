@@ -744,9 +744,11 @@ answer beside **Allow** and **Reject**:
 - **Allow and restart session** writes the entry, then rebuilds the repository's image
   and its prepared snapshot on this node. While that runs the session shows *rebuilding
   its setup*, with the step and how long it has taken. Once it is done the session is
-  put away, a running turn and all, and carried on as a new session on the same
-  workspace and branch, uncommitted files included. That session prepares again in the
-  new sandbox, with a new harness, and its first prompt says the setup changed and how.
+  put away, a running turn and all, and carried on in the new sandbox on the same
+  workspace and branch, uncommitted files included, after `prepare` runs again. When
+  its harness can reopen its own conversation (Claude Code, tracon-agent) it is the same
+  session, reopened in place, and its next turn says the setup changed and how;
+  otherwise it is a new session whose first prompt says so, with the handoff.
   A step that fails leaves the session as it was, in its old sandbox, and the card's
   outcome names the step. The entry stays written.
 

@@ -4115,8 +4115,42 @@ impl Held {
 
     /// [`Held::in_phase`] on `backend`.
     async fn on(tag: &str, phase: Phase, backend: Arc<dyn tracon::boundary::Backend>) -> Self {
-        let o = orientation_on(tag, None, 0, &[], phase, backend).await;
-        o.manager.set_default_adapter(o.adapter.clone());
+        Self::launched(tag, phase, backend, None).await
+    }
+
+    /// [`Held::new`] on a harness that reopens its own conversation.
+    async fn reopening(tag: &str) -> (Self, Arc<Reopening>) {
+        let adapter = Reopening::new();
+        let held = Self::launched(
+            tag,
+            Phase::Plan,
+            Arc::new(tracon::runner::local::LocalBackend),
+            Some(adapter.clone()),
+        )
+        .await;
+        (held, adapter)
+    }
+
+    async fn launched(
+        tag: &str,
+        phase: Phase,
+        backend: Arc<dyn tracon::boundary::Backend>,
+        reopening: Option<Arc<Reopening>>,
+    ) -> Self {
+        let launch_with = reopening
+            .clone()
+            .map(|adapter| adapter as Arc<dyn HarnessAdapter>);
+        let o = orientation_on(tag, launch_with, 0, &[], phase, backend).await;
+        let adapter: Arc<dyn HarnessAdapter> = match reopening {
+            Some(adapter) => {
+                o.manager.set_adapter(adapter.clone());
+                adapter
+            }
+            None => {
+                o.manager.set_default_adapter(o.adapter.clone());
+                o.adapter.clone()
+            }
+        };
         // The kickoff turn has run and the session is idle, its own tool
         // token registered before the test's replaces it.
         for _ in 0..1200 {
@@ -4132,7 +4166,7 @@ impl Held {
         let state = AppState {
             manager: o.manager.clone(),
             cfg: o.cfg.clone(),
-            adapter: o.adapter.clone(),
+            adapter,
             node_id: "n1".into(),
             tools: o.tools.clone(),
             mesh: None,
@@ -7985,6 +8019,187 @@ async fn a_suspended_session_is_asked_again_rather_than_continued() {
         "nothing continues it"
     );
     tracon::session::materialize::remove(&id);
+}
+
+/// A held session whose harness reopens is carried on in its own
+/// conversation once what it waited on is decided: the same row, no
+/// continuation, the decision as the node's turn, and its own starter kept,
+/// so it is still an unattended session.
+#[tokio::test]
+async fn a_held_session_is_reopened_in_place_once_answered() {
+    state::isolate();
+    let (h, adapter) = Held::reopening("held-in-place").await;
+    let id = h.o.row.id.clone();
+    let asked = h
+        .tool(
+            "ask_operator",
+            json!({ "request_id": "in-place", "question": "Keep the ledger?",
+                    "wait_secs": 0 }),
+        )
+        .await;
+    let question = asked["question_id"].as_str().unwrap().to_string();
+    h.write_plan().await;
+    h.until(|s| s.state == "waiting_on_you", "held").await;
+    h.o.store
+        .conn()
+        .execute(
+            "UPDATE session SET started_by = 'schedule' WHERE id = ?1",
+            [id.as_str()],
+        )
+        .unwrap();
+    h.o.manager.suspend_unattended(Duration::ZERO).await;
+    h.until(
+        |s| s.state == "suspended" && !tracon::session::materialize::holds_state(&s.id),
+        "put away",
+    )
+    .await;
+
+    let (status, body) = support::http::call(
+        &h.operator,
+        "POST",
+        &format!("/api/operator/questions/{question}/answer"),
+        Some(json!({ "answer": "yes" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let told = |s: &tracon::store::SessionRow| {
+        events_of(&h.o.store, &s.id, "user_prompt")
+            .into_iter()
+            .find(|p| {
+                p["origin"] == "node"
+                    && p["text"]
+                        .as_str()
+                        .is_some_and(|t| t.contains("same conversation"))
+            })
+    };
+    let s = h
+        .until(
+            |s| told(s).is_some() || s.state == "closed",
+            "reopened in place",
+        )
+        .await;
+    assert!(
+        told(&s).is_some(),
+        "{:?}",
+        events_of(&h.o.store, &id, "carried_on")
+    );
+    let prompt = told(&s).unwrap();
+    let text = prompt["text"].as_str().unwrap();
+    assert!(text.contains("Keep the ledger?"), "{text}");
+    assert!(text.contains("\"text\": \"yes\""), "{text}");
+    assert_eq!(s.continued_from, None);
+    assert_eq!(s.started_by.as_deref(), Some("schedule"));
+    assert!(
+        !h.o.store
+            .list_sessions(None)
+            .unwrap()
+            .iter()
+            .any(|other| other.continued_from.as_deref() == Some(id.as_str())),
+        "nothing continues it"
+    );
+    assert_eq!(
+        adapter.resumed.lock().unwrap().last().cloned(),
+        Some(Some("fake".into()))
+    );
+    let carried = events_of(&h.o.store, &id, "carried_on");
+    assert_eq!(carried.len(), 1, "{carried:?}");
+    assert_eq!(carried[0]["how"], "in_place");
+    assert_eq!(carried[0]["kind"], "held");
+    let resumed = events_of(&h.o.store, &id, "conversation_resumed");
+    assert_eq!(
+        resumed.last().unwrap()["started_by"],
+        "schedule",
+        "{resumed:?}"
+    );
+    assert_eq!(resumed.last().unwrap()["by_node"], true, "{resumed:?}");
+    // The decision is not brought back a second time by its supervisor.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let again = events_of(&h.o.store, &id, "user_prompt")
+        .into_iter()
+        .filter(|p| {
+            p["text"]
+                .as_str()
+                .is_some_and(|t| t.contains("Keep the ledger?"))
+        })
+        .count();
+    assert_eq!(again, 1, "told once");
+    h.o.manager.kill(&id).await.ok();
+    tracon::session::materialize::remove(&id);
+}
+
+/// Continue on a session a node restart cut off reopens it in its own
+/// conversation when its harness can, told why it stopped.
+#[tokio::test]
+async fn a_restart_continue_reopens_in_place() {
+    state::isolate();
+    let (o, adapter, _operator) = reopening("restart-in-place").await;
+    let id = o.row.id.clone();
+    o.manager.shutdown_all().await;
+    until_row(&o.store, &id, "stopped with the node", |s| {
+        s.state == "closed" && !tracon::session::materialize::holds_state(&s.id)
+    })
+    .await;
+    let row = o.manager.continue_interrupted(&id).await.unwrap();
+    assert_eq!(row.id, id, "the same row");
+    let s = until_row(&o.store, &id, "carried on", |s| {
+        s.state == "running"
+            && events_of(&o.store, &s.id, "user_prompt").iter().any(|p| {
+                p["origin"] == "node"
+                    && p["text"]
+                        .as_str()
+                        .is_some_and(|t| t.contains("stopped or restarted"))
+            })
+    })
+    .await;
+    assert_eq!(s.continued_from, None);
+    assert_eq!(o.store.list_sessions(None).unwrap().len(), 1);
+    assert_eq!(
+        adapter.resumed.lock().unwrap().last().cloned(),
+        Some(Some("fake".into()))
+    );
+    let carried = events_of(&o.store, &id, "carried_on");
+    assert_eq!(carried[0]["how"], "in_place", "{carried:?}");
+    assert_eq!(carried[0]["kind"], "interrupted", "{carried:?}");
+    o.manager.kill(&id).await.ok();
+    tracon::session::materialize::remove(&id);
+}
+
+/// A session that cannot be reopened (here, no conversation was recorded)
+/// is carried on as a new session with the handoff, and `carried_on` says
+/// why.
+#[tokio::test]
+async fn a_continue_that_cannot_reopen_falls_back_to_a_new_session() {
+    state::isolate();
+    let (o, _adapter, _operator) = reopening("restart-fallback").await;
+    let id = o.row.id.clone();
+    o.manager.shutdown_all().await;
+    until_row(&o.store, &id, "stopped with the node", |s| {
+        s.state == "closed" && !tracon::session::materialize::holds_state(&s.id)
+    })
+    .await;
+    o.store
+        .conn()
+        .execute(
+            "UPDATE session SET harness_session_id = NULL WHERE id = ?1",
+            [id.as_str()],
+        )
+        .unwrap();
+    let row = o.manager.continue_interrupted(&id).await.unwrap();
+    assert_ne!(row.id, id, "a new session");
+    assert_eq!(row.continued_from.as_deref(), Some(id.as_str()));
+    let carried = events_of(&o.store, &id, "carried_on");
+    assert_eq!(carried.len(), 1, "{carried:?}");
+    assert_eq!(carried[0]["how"], "new_session");
+    assert_eq!(carried[0]["session_id"], row.id.as_str());
+    assert!(
+        carried[0]["reason"]
+            .as_str()
+            .is_some_and(|r| r.contains("never started a conversation")),
+        "{carried:?}"
+    );
+    o.manager.kill(&row.id).await.ok();
+    tracon::session::materialize::remove(&id);
+    tracon::session::materialize::remove(&row.id);
 }
 
 /// At start, a session the node stopped under whose sandbox it left running
