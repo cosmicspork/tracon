@@ -530,6 +530,7 @@ pub async fn run_required_for(
             image: Some(raw_image.clone()),
             labels: RunLabels {
                 repo: environment.repo.clone(),
+                memory: environment.memory,
                 ..RunLabels::of(RunKind::Check)
             },
             deadline: None,
@@ -1378,6 +1379,7 @@ async fn run_steps(
         image: Some(environment.image.clone()),
         labels: RunLabels {
             repo: environment.repo.clone(),
+            memory: environment.memory,
             ..RunLabels::of(RunKind::Prepare)
         },
         deadline: Some(deadline),
@@ -1729,6 +1731,7 @@ pub(crate) mod tests {
             cache_volume: "tracon-cache-base-unused".into(),
             repo: None,
             no_checks: None,
+            memory: None,
         };
         assert!(check_inputs(&cfg, &environment).get("env").is_none());
 
@@ -2798,6 +2801,7 @@ pub(crate) mod tests {
             cache_volume: "tracon-cache-base-app".into(),
             repo: None,
             no_checks: None,
+            memory: None,
         };
         for carries in [true, false] {
             let recorded = std::sync::Arc::new(Recorded {

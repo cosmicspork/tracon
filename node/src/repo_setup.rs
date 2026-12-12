@@ -740,6 +740,12 @@ pub struct Trial {
     pub suggested_memory: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub memory_note: Option<String>,
+    /// The memory limit its preparation and checks ran under: the bytes, the
+    /// key that set it (`memory` for the trial's own figure) and the
+    /// runtime. Set once the trial knows its runtime; `bytes` is absent where
+    /// the runtime gave the sandboxes no limit of the node's own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub memory_limit: Option<serde_json::Value>,
     pub started_ms: i64,
     pub finished_ms: Option<i64>,
     /// What preparation's grant refused, read whenever the trial is.
@@ -909,6 +915,7 @@ pub fn start(
     build: Option<String>,
 ) -> Result<Trial, String> {
     let hosts = entry.egress_hosts()?;
+    trial_memory(&entry)?;
     let (egress_tried, egress_not_tried): (Vec<String>, Vec<String>) =
         hosts.into_iter().partition(|host| reachable(host));
     let id = uuid::Uuid::now_v7().simple().to_string();
@@ -931,6 +938,7 @@ pub fn start(
         error: None,
         suggested_memory: None,
         memory_note: None,
+        memory_limit: None,
         started_ms: crate::store::now_ms(),
         finished_ms: None,
         refusals: Default::default(),
@@ -1021,7 +1029,14 @@ async fn run(
     let (_, commit) = crate::repo_image::default_commit(repo).await?;
     let mut environment = crate::environment::environment_with(cfg, store, Some(repo), Some(entry));
     environment.egress = egress;
-    update(id, |trial| trial.commit = Some(commit.clone()));
+    // The trial's own figure sizes its sandboxes, as the committed entry's
+    // would once it states it; without one, the committed entry's does.
+    environment.memory = trial_memory(entry)?;
+    let limit = memory_limit(cfg, backend.kind(), environment.memory, repo);
+    update(id, |trial| {
+        trial.commit = Some(commit.clone());
+        trial.memory_limit = limit;
+    });
     if builds_image(entry) {
         // What `environment_with` found is the image of the entry the node
         // holds, if any; the draft's own recipe is what is tried.
@@ -1129,6 +1144,7 @@ async fn run(
                         image: Some(environment.image.clone()),
                         labels: crate::runner::RunLabels {
                             repo: environment.repo.clone(),
+                            memory: environment.memory,
                             ..crate::runner::RunLabels::of(crate::runner::RunKind::Check)
                         },
                         deadline: None,
@@ -1177,11 +1193,16 @@ async fn run(
                             text.push_str(&String::from_utf8_lossy(&output.stderr));
                             let (text, peak) = split_peak(&text, &marker);
                             let ok = output.status.success();
-                            let failures = if ok {
+                            let mut failures = if ok {
                                 String::new()
                             } else {
                                 crate::review::output::failure_lines(&text)
                             };
+                            // Said beside the limit the trial reports, so
+                            // running out is not read as a failing test.
+                            if crate::runner::reported_oom(&output) {
+                                failures = format!("killed: out of memory\n{failures}");
+                            }
                             Step {
                                 phase: "check",
                                 command: command.clone(),
@@ -1217,6 +1238,41 @@ async fn run(
     let _ = backend.remove_volume(&work).await;
     let _ = backend.remove_volume(&cache).await;
     outcome
+}
+
+/// The trial's own `memory` figure, in bytes: `None` when it states none.
+fn trial_memory(entry: &Repo) -> Result<Option<u64>, String> {
+    match entry.memory.trim() {
+        "" => Ok(None),
+        figure => crate::config::limits::parse_size(figure)
+            .map(Some)
+            .map_err(|error| format!("`memory = \"{figure}\"`: {error}")),
+    }
+}
+
+/// The limit a trial's checks run under on the `backend` runtime, as the
+/// trial reports it: its own figure where it states one, else the
+/// committed entry's, else the runtime's. `None` for a runtime this node
+/// cannot name.
+fn memory_limit(
+    cfg: &Config,
+    backend: &str,
+    own: Option<u64>,
+    repo: &Path,
+) -> Option<serde_json::Value> {
+    use crate::provider::memory;
+    let runtime = crate::provider::ProviderKind::parse(backend)?;
+    let figure = own.or_else(|| memory::repo_figure(cfg, repo));
+    let limit = memory::limit(cfg, runtime, figure, None, true);
+    let key = match (own.is_some(), limit.key) {
+        (true, "repo.memory") => "memory",
+        (_, key) => key,
+    };
+    Some(serde_json::json!({
+        "runtime": runtime.as_str(),
+        "bytes": limit.bytes,
+        "key": key,
+    }))
 }
 
 /// What a trial of `entry` says its image is.
@@ -1448,6 +1504,48 @@ mod tests {
         let path = root.join(path);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
+    }
+
+    #[test]
+    fn a_trials_own_memory_sizes_its_checks_over_the_committed_entrys() {
+        const GI: u64 = 1 << 30;
+        let mut cfg = Config::default();
+        cfg.runtime.podman.memory = "2G".into();
+        let repo = Path::new("/src/tracon");
+        cfg.repo = vec![Repo {
+            path: repo.into(),
+            memory: "4G".into(),
+            ..Default::default()
+        }];
+        let trial = Repo {
+            memory: "12G".into(),
+            ..Default::default()
+        };
+        let own = trial_memory(&trial).unwrap();
+        assert_eq!(own, Some(12 * GI));
+        assert_eq!(
+            memory_limit(&cfg, "podman", own, repo),
+            Some(serde_json::json!({"runtime": "podman", "bytes": 12 * GI, "key": "memory"}))
+        );
+        // Stating none, the trial runs as the committed entry says.
+        let none = trial_memory(&Repo::default()).unwrap();
+        assert_eq!(none, None);
+        assert_eq!(
+            memory_limit(&cfg, "podman", none, repo),
+            Some(serde_json::json!({"runtime": "podman", "bytes": 4 * GI, "key": "repo.memory"}))
+        );
+        // And with no committed figure either, as the runtime says.
+        assert_eq!(
+            memory_limit(&cfg, "podman", None, Path::new("/src/other")),
+            Some(
+                serde_json::json!({"runtime": "podman", "bytes": 2 * GI, "key": "runtime.podman.memory"})
+            )
+        );
+        assert!(trial_memory(&Repo {
+            memory: "lots".into(),
+            ..Default::default()
+        })
+        .is_err());
     }
 
     #[test]

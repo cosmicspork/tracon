@@ -361,6 +361,7 @@ async fn checks_are_prepared_once_and_forked_per_check() {
         repo: Some("app".into()),
 
         no_checks: None,
+        memory: None,
     };
     let first = candidate(&store, "sha1");
     let forked = run_forked(
