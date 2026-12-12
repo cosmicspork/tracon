@@ -70,6 +70,12 @@ pub struct ForkBody {
     /// or empty: that node's placement rules decide.
     #[serde(default, deserialize_with = "crate::provider::de_execute_on")]
     pub execute_on: Option<crate::provider::ProviderKind>,
+    /// A fork on another node is sent the source's whole log
+    /// (`conversation.md`) and its harness's own record (`transcript/`) with
+    /// its handoff bundle, capped and redacted. Off: they stay on this node.
+    /// A fork here reads them where they are.
+    #[serde(default)]
+    pub send_transcript: bool,
 }
 
 /// The task a fork starts on.
@@ -327,6 +333,7 @@ pub async fn fork_session(
         memories: body.memories,
         note: body.note,
     };
+    let send_transcript = body.send_transcript;
     let destination = body
         .destination_node
         .map(|node| node.trim().to_string())
@@ -344,7 +351,19 @@ pub async fn fork_session(
         .map_err(|error| conflict(format!("its branch could not be read: {error}")))?;
     match destination {
         None => fork_here(&s, &source, &snapshot, &head, fork, selection).await,
-        Some(node) => fork_there(&s, &source, &snapshot, &head, fork, selection, &node).await,
+        Some(node) => {
+            fork_there(
+                &s,
+                &source,
+                &snapshot,
+                &head,
+                fork,
+                selection,
+                &node,
+                send_transcript,
+            )
+            .await
+        }
     }
 }
 
@@ -373,6 +392,10 @@ async fn fork_here(
         TransferIntent::Fork,
         s.manager.waits().of(&source.id),
     )?;
+    // The fork is handed the source's bundle here, as a continuation is
+    // (its start writes it for `forked_from`).
+    let chain = crate::session::handoff::lineage(s.store(), source);
+    let (root_prompt, later) = crate::session::handoff::prompts(s.store(), &chain);
     let prompt = transfers::fork_prompt(&transfers::ForkPrompt {
         source: &described,
         origin_node: &s.node_id,
@@ -382,6 +405,9 @@ async fn fork_here(
         note: &context.note,
         history: true,
         work_item_id: task.item(),
+        root_prompt: root_prompt.as_ref(),
+        later: &later,
+        bundle: crate::session::handoff::Bundle::Here,
     });
     let mut spec = NewSession {
         channel: channel.clone(),
@@ -503,6 +529,7 @@ async fn seed_here(
 
 /// The fork on another node: the move's package, with the fork's start,
 /// queued for that node, which starts it once the package is staged.
+#[allow(clippy::too_many_arguments)]
 async fn fork_there(
     s: &AppState,
     source: &SessionRow,
@@ -511,6 +538,7 @@ async fn fork_there(
     fork: TransferFork,
     selection: ContextSelection,
     destination: &str,
+    send_transcript: bool,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let candidate_id = capture_candidate(s, source, snapshot, head).await?;
     let git = super::api::capture_branch_from(s, source, snapshot, head)
@@ -525,6 +553,15 @@ async fn fork_there(
     let (identity, _) = crate::mesh::identity::load_or_generate()
         .map_err(|error| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
     let branch = fork.branch.clone();
+    let handoff = s
+        .manager
+        .transfer_handoff(
+            source,
+            crate::session::handoff::Kind::Fork,
+            send_transcript,
+            Some(destination),
+        )
+        .await;
     let transfer = transfers::export_with(
         s.store(),
         &identity,
@@ -535,6 +572,7 @@ async fn fork_there(
             git: Some(git),
             source: Some(described),
             fork: Some(fork),
+            handoff,
         },
     )?;
     let pieces = super::api::deliver_mesh(s, &transfer, destination, None)?;

@@ -228,20 +228,21 @@ impl Store {
                 harness_pinned, harness_found, models_json, checked_at_ms, is_self, x25519_pub,
                 last_seen_ms, reachable, providers_json, app_version, wire_contract,
                 policy_identity, policy_sha256, policy_receipt_v1, harnesses_json, runtimes_json,
-                holds_operator_key)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23)
+                holds_operator_key, transfer_version)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24)
              ON CONFLICT(id) DO UPDATE SET name=?2, state=?3, failed_check=?4, failed_detail=?5,
                 harness_id=?6, harness_pinned=?7, harness_found=?8, models_json=?9, checked_at_ms=?10,
                 is_self=?11, x25519_pub=?12, last_seen_ms=?13, reachable=?14, providers_json=?15,
                 app_version=?16, wire_contract=?17, policy_identity=?18, policy_sha256=?19,
                 policy_receipt_v1=?20, harnesses_json=?21, runtimes_json=?22,
-                holds_operator_key=?23",
+                holds_operator_key=?23, transfer_version=?24",
             rusqlite::params![
                 n.id, n.name, n.state, n.failed_check, n.failed_detail, n.harness_id,
                 n.harness_pinned, n.harness_found, n.models_json, n.checked_at_ms, n.is_self,
                 n.x25519_pub, n.last_seen_ms, n.reachable, n.providers_json, n.app_version,
                 n.wire_contract, n.policy_identity, n.policy_sha256, n.policy_receipt_v1.map(i64::from),
-                n.harnesses_json, n.runtimes_json, n.holds_operator_key.map(i64::from)
+                n.harnesses_json, n.runtimes_json, n.holds_operator_key.map(i64::from),
+                n.transfer_version
             ],
         )?;
         Ok(())
@@ -3142,6 +3143,10 @@ mod records {
         /// from older builds, and from a node that has not said.
         #[serde(default)]
         pub holds_operator_key: Option<bool>,
+        /// The newest transfer package version the node reads
+        /// (`transfers::TRANSFER_VERSION_*`), as its hello says. `None` for
+        /// a node that has not said: version 2 at most.
+        pub transfer_version: Option<u32>,
     }
 
     /// One runtime a node offers: its name, its tier, and whether it is
@@ -3296,6 +3301,7 @@ mod records {
                     "receipt_v1": self.policy_receipt_v1,
                     "holds_key": self.holds_operator_key,
                 },
+                "transfer_version": self.transfer_version,
             })
         }
 
@@ -3331,6 +3337,10 @@ mod records {
                 policy_sha256: v["policy"]["sha256"].as_str().map(String::from),
                 policy_receipt_v1: v["policy"]["receipt_v1"].as_bool(),
                 holds_operator_key: v["policy"]["holds_key"].as_bool(),
+                transfer_version: v
+                    .get("transfer_version")
+                    .and_then(Value::as_u64)
+                    .and_then(|version| version.try_into().ok()),
                 harnesses_json: v
                     .get("harnesses")
                     .and_then(|list| serde_json::from_value::<Vec<HarnessState>>(list.clone()).ok())
@@ -3378,6 +3388,7 @@ mod records {
                     .get::<_, Option<i64>>("holds_operator_key")
                     .unwrap_or(None)
                     .map(|value| value != 0),
+                transfer_version: r.get("transfer_version").unwrap_or(None),
             })
         }
     }
@@ -4963,6 +4974,7 @@ mod tests {
             harnesses_json: None,
             runtimes_json: None,
             holds_operator_key: None,
+            transfer_version: None,
         };
         store.put_node(&n).unwrap();
         n.id
@@ -6195,6 +6207,7 @@ mod migration_tests {
                 harnesses_json: None,
                 runtimes_json: None,
                 holds_operator_key: None,
+                transfer_version: None,
             })
             .unwrap();
         let conn = store.conn.lock().unwrap();

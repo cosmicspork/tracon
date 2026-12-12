@@ -192,8 +192,9 @@ to another node of the channel, or forks it here.
   carries on, and a receiver missing pieces is sent just those again. The receiver
   recreates the branch with its commits on its own clone of the origin, in a fresh
   runtime-owned workspace (never a bind mount). Its new session takes over the work
-  item, project and budget, links back to the source, and opens with your note and
-  the source's last state. Once the receiver confirms the import, the source closes,
+  item, project and what was left of its budget (a spent source needs a budget named
+  on import), keeps what started the source, links back to the source, and opens with
+  your note and the source's last state. Once the receiver confirms the import, the source closes,
   naming the session that carries the work on. Only the destination may confirm, and
   a repeated confirmation changes nothing.
 - **Fork:** a new session from this one's branch and context, here or on another
@@ -203,7 +204,22 @@ to another node of the channel, or forks it here.
   your note. Only committed work goes with it. Each session names the other. A fork
   is made where the session runs; an external session and a review session cannot be
   forked. From the command line: `tracon session fork <id> [--to <node>] [--branch]
-  [--note] [--model] [--budget] [--task | --new-task]`.
+  [--note] [--model] [--budget] [--task | --new-task] [--send-transcript]`.
+
+Either way the new session is handed what the source left, read-only, at
+`~/handoff/<source-id>/`, as a continuation on one node is, and its scratchpad is
+copied into the new one's. On one node that is everything. Across nodes the package
+(version 3) carries only what may leave a node: `brief.md` (prompts, messages,
+questions and answers, reviews, without tool output, at most 256 KiB), the scratchpad
+(at most 4 MiB and 1,000 files), the prompts and the work item, all with
+secret-looking lines redacted, in at most 8 MiB. The source's whole log
+(`conversation.md`) and its harness's record (`transcript/`) stay on its node, and the
+new session is told so, unless you tick **Send the full transcript** (`send_transcript`
+on the API, `--send-transcript` for a fork). They then go too, under the same caps and
+redaction. `handoff.json` lists what came, and what was left on the source and why. A
+node that reads no version 3 package (an older release) is sent the version 2 package
+it always was, without the bundle; a downloaded package is version 3, which an older
+release refuses as an unsupported version.
 
 A package can also be delivered as a file, with no mesh. Each package is imported
 once, and a repeated import reuses the workspace it made rather than leaking another.

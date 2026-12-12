@@ -31,6 +31,9 @@
   // A move takes the candidate's session over: the receiver's session holds
   // its task, project and budget, and this one closes once that import lands.
   let moving = $state(true)
+  // A move or a fork to another node carries the session's brief and
+  // scratchpad; its whole log and transcript stay here unless ticked.
+  let sendTranscript = $state(false)
   let sending = $state(false)
   let result = $state<string | null>(null)
   let error = $state<string | null>(null)
@@ -85,6 +88,7 @@
         budget_tokens: budget,
         work_item_id: forkTask === 'existing' && forkTaskId.trim() ? forkTaskId.trim() : undefined,
         new_item: forkTask === 'new' && forkTaskTitle.trim() ? { title: forkTaskTitle.trim() } : undefined,
+        send_transcript: forkElsewhere && sendTranscript ? true : undefined,
       })
       if (response.delivery === 'local') {
         forked = { id: response.session.id }
@@ -138,6 +142,7 @@
         // online transfer rather than downloading or importing somewhere else.
         delivery: destination ? 'mesh' : 'portable',
         intent: moving ? 'move' : 'handoff',
+        send_transcript: moving && sendTranscript ? true : undefined,
       })
       if (response.delivery === 'portable') {
         download(response.transfer, `tracon-${generatedName('transfer', response.transfer.payload.candidate_id)}.json`)
@@ -231,6 +236,12 @@
     <span>Note for the fork</span>
     <textarea class="input grow" bind:value={note} use:autogrow={note} placeholder="Try another approach, or the follow-up to split off"></textarea>
   </label>
+  {#if forkElsewhere}
+    <label class="check">
+      <input type="checkbox" bind:checked={sendTranscript} />
+      <span>Send the full transcript: its whole log and its harness's record go too, capped and with secret-looking lines redacted. Off, they stay on this node; the fork gets the brief and the scratchpad.</span>
+    </label>
+  {/if}
   <button
     class="btn"
     type="button"
@@ -278,6 +289,12 @@
     <small>Comma separated.</small>
     <input class="input" bind:value={memoryIds} placeholder="Memory IDs" />
   </label>
+  {#if moving}
+    <label class="check">
+      <input type="checkbox" bind:checked={sendTranscript} />
+      <span>Send the full transcript: its whole log and its harness's record go too, capped and with secret-looking lines redacted. Off, they stay on this node; the new session gets the brief and the scratchpad.</span>
+    </label>
+  {/if}
   <label>
     <span>Handoff note</span>
     <textarea class="input grow" bind:value={note} use:autogrow={note} placeholder="What the next session should know"></textarea>

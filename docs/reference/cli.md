@@ -22,7 +22,7 @@ Every `tracon` command. `--help` on any of them says more.
 | `tracon session archive-legacy\|reopen --harness [--model]` | put sessions from a retired harness away read-only, and carry one forward onto a supported one, on its own model unless `--model` names another |
 | `tracon session saved <id> [<index>] [--export <file>]` | what a session saved before each compaction and restart of its harness: the list, one save's full-text conversation, or one save whole as a JSON file (see [Before a compaction](../guides/sessions.md#before-a-compaction)) |
 | `tracon session continue <id>` | carry on a session a node restart cut off, or whose harness died and was not started again, on its workspace and harness (also the session's **Continue** button) |
-| `tracon session fork <id> [--to] [--runs-on] [--branch] [--note] [--model] [--budget] [--task\|--new-task]` | fork a session: a new one from its branch and context, here or on another node of its channel, while it keeps running (also the session's **Move or fork** panel; see [More nodes](../guides/mesh.md#more-nodes)) |
+| `tracon session fork <id> [--to] [--runs-on] [--branch] [--note] [--model] [--budget] [--task\|--new-task] [--send-transcript]` | fork a session: a new one from its branch and context, here or on another node of its channel, while it keeps running (also the session's **Move or fork** panel; see [More nodes](../guides/mesh.md#more-nodes)) |
 | `tracon skill import <dir[#git-rev]>\|ls\|rm` | skill packages in a channel's launch manifest |
 | `tracon memory ls\|add\|rm\|recall\|batch` | memories, and the promotion batch on demand |
 | `tracon work add\|ls\|ready\|show\|edit\|close\|dep\|rm` | the ledger; `--project` and `--priority` take names (`[work]` names the priorities) |

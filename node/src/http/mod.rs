@@ -1766,6 +1766,7 @@ pub(crate) async fn verify_node(
         policy_sha256: policy.as_ref().map(|bundle| bundle.sha256.clone()),
         policy_receipt_v1: Some(true),
         holds_operator_key: Some(crate::policy::bundle::holds_key()),
+        transfer_version: Some(crate::transfers::TRANSFER_VERSION_HANDOFF),
         harnesses_json: serde_json::to_string(&harnesses).ok(),
         runtimes_json: serde_json::to_string(&offered_now(
             cfg,
@@ -1991,6 +1992,7 @@ mod tests {
             harnesses_json: None,
             runtimes_json: Some(stale.into()),
             holds_operator_key: None,
+            transfer_version: None,
         };
         store.put_node(&row).unwrap();
         let fresh = super::refresh_runtimes(&store, &cfg, "podman", "n1").expect("it changed");

@@ -34,6 +34,10 @@ pub const TRANSFER_VERSION: u32 = 1;
 /// version 1 refuses it as an unsupported version, which is what it should
 /// do: re-serialising fields it does not know would only fail the digest.
 pub const TRANSFER_VERSION_HISTORY: u32 = 2;
+/// A package for a move or a fork that carries the source session's handoff
+/// bundle (`TransferHandoff`). Sent only to a node whose hello says it
+/// reads it (`NodeRow::transfer_version`); an older peer gets version 2.
+pub const TRANSFER_VERSION_HANDOFF: u32 = 3;
 /// Bounds on what a package says about the session it came from.
 pub const MAX_SOURCE_ITEMS: usize = 64;
 const MAX_SOURCE_FIELD_BYTES: usize = 1024;
@@ -155,6 +159,44 @@ pub struct TransferPayload {
     /// Version 2, a fork only: how the fork starts on the receiver.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fork: Option<TransferFork>,
+    /// Version 3, a move or fork: what the source session left, within the
+    /// node's leave-the-node policy (`session::handoff::for_transfer`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handoff: Option<TransferHandoff>,
+}
+
+/// The handoff bundle of the session a move or fork comes from, inside the
+/// signed package: the files allowed to leave its node, the prompts and work
+/// item its successor is told, its lineage, and the manifest saying what was
+/// left on the source and why.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TransferHandoff {
+    /// `move` or `fork`, as the source's intent.
+    pub kind: String,
+    /// The first session of the lineage.
+    pub root_session_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continued_from: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forked_from: Option<String>,
+    pub tokens_used: i64,
+    /// What started the source (`SessionRow::started_by`), which a move
+    /// keeps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root_prompt: Option<crate::session::handoff::Prompt>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub later: Vec<crate::session::handoff::Prompt>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item: Option<crate::session::handoff::Item>,
+    /// Under `handoff/<source-id>/`, by path.
+    pub files: Vec<TransferFile>,
+    /// `handoff.json`.
+    pub manifest: Value,
+    /// The operator sent `conversation.md` and `transcript/` with it.
+    #[serde(default)]
+    pub sent_transcript: bool,
 }
 
 /// How a forked session starts: on a branch of its own, with its own model,
@@ -302,6 +344,7 @@ pub struct Extras {
     pub git: Option<TransferGit>,
     pub source: Option<TransferSource>,
     pub fork: Option<TransferFork>,
+    pub handoff: Option<TransferHandoff>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -328,7 +371,9 @@ impl SignedTransfer {
         let extended = self.payload.git.is_some()
             || self.payload.source.is_some()
             || self.payload.fork.is_some();
-        let expected = if extended {
+        let expected = if self.payload.handoff.is_some() {
+            TRANSFER_VERSION_HANDOFF
+        } else if extended {
             TRANSFER_VERSION_HISTORY
         } else {
             TRANSFER_VERSION
@@ -359,6 +404,9 @@ impl SignedTransfer {
                         .into(),
                 ))
             }
+        }
+        if let Some(handoff) = &self.payload.handoff {
+            verify_handoff(handoff, self.payload.source.as_ref())?;
         }
         let bytes = self.payload_bytes()?;
         validate_files(&self.payload.files)?;
@@ -542,6 +590,54 @@ pub fn branch_name(name: &str) -> bool {
             .all(|b| b > 0x20 && b != 0x7f && !b"~^:?*[\\".contains(&b))
 }
 
+fn verify_handoff(
+    handoff: &TransferHandoff,
+    source: Option<&TransferSource>,
+) -> Result<(), TransferError> {
+    use crate::session::handoff as h;
+    let invalid = |why: &str| Err(TransferError::Invalid(format!("the handoff bundle {why}")));
+    let intent = match handoff.kind.as_str() {
+        "move" => TransferIntent::Move,
+        "fork" => TransferIntent::Fork,
+        _ => return invalid("names no move or fork"),
+    };
+    if source.map(|source| source.intent) != Some(intent) {
+        return invalid("does not match the session it says it comes from");
+    }
+    if handoff.files.len() > h::BUNDLE_FILES || handoff.later.len() > h::PACKAGE_LATER_PROMPTS {
+        return invalid("is too large");
+    }
+    let mut bytes = 0usize;
+    for file in &handoff.files {
+        safe_path(&file.path)?;
+        // Base64 is four bytes for every three.
+        bytes = bytes.saturating_add(file.content_b64.len() / 4 * 3);
+    }
+    // The prompts are capped in characters, at most four bytes each, with
+    // room for the cut notice.
+    let prompt_bytes = |p: &h::Prompt, chars: usize| p.text.len() > chars * 4 + 256;
+    if bytes > h::BUNDLE_BYTES
+        || handoff
+            .root_prompt
+            .as_ref()
+            .is_some_and(|p| prompt_bytes(p, h::ROOT_PROMPT_CHARS))
+        || handoff
+            .later
+            .iter()
+            .any(|p| prompt_bytes(p, h::LATER_PROMPT_CHARS))
+        || handoff
+            .item
+            .as_ref()
+            .is_some_and(|i| i.body.len() > h::ITEM_BODY_CHARS * 4 + 256 || i.title.len() > 4096)
+        || serde_json::to_vec(&handoff.manifest).map_or(true, |m| m.len() > 1024 * 1024)
+        || handoff.root_session_id.len() > MAX_SOURCE_FIELD_BYTES
+        || handoff.tokens_used < 0
+    {
+        return invalid("is too large or malformed");
+    }
+    Ok(())
+}
+
 fn verify_source(source: &TransferSource) -> Result<(), TransferError> {
     let long = |value: &str| value.len() > MAX_SOURCE_FIELD_BYTES;
     let mut fields = vec![
@@ -668,7 +764,9 @@ pub fn export_with(
     validate_files(&files)?;
     let extended = extras.git.is_some() || extras.source.is_some() || extras.fork.is_some();
     let payload = TransferPayload {
-        version: if extended {
+        version: if extras.handoff.is_some() {
+            TRANSFER_VERSION_HANDOFF
+        } else if extended {
             TRANSFER_VERSION_HISTORY
         } else {
             TRANSFER_VERSION
@@ -685,6 +783,7 @@ pub fn export_with(
         git: extras.git,
         source: extras.source,
         fork: extras.fork,
+        handoff: extras.handoff,
     };
     let payload_bytes = serde_json::to_vec(&payload)?;
     if payload_bytes.len() > MAX_TRANSFER_BYTES {
@@ -1379,16 +1478,33 @@ fn context_json(transfer: &SignedTransfer) -> Value {
 }
 
 /// What the new session is told as its first prompt: where the work came
-/// from, the export note, and, for a move, the source's last state. `None`
-/// for a handoff with no note, which starts as an import always has.
-/// `history` is whether the branch's commits arrived (a version 1 package,
-/// or one whose base the receiver could not read, has only the files).
-pub fn first_prompt(transfer: &SignedTransfer, branch: &str, history: bool) -> Option<String> {
+/// from, the export note, and, for a move, the source's last state, through
+/// the one handoff builder (`session::handoff::compose`). `None` for a
+/// handoff with no note, which starts as an import always has. `history` is
+/// whether the branch's commits arrived (a version 1 package, or one whose
+/// base the receiver could not read, has only the files). `work_item_id` is
+/// a fork's own task here.
+pub fn first_prompt(
+    transfer: &SignedTransfer,
+    branch: &str,
+    history: bool,
+    work_item_id: Option<&str>,
+) -> Option<String> {
+    use crate::session::handoff::{self, Bundle};
     let payload = &transfer.payload;
     let note = payload.context.note.trim();
     let source = payload.source.as_ref();
+    let carried = payload.handoff.as_ref();
+    let bundle = match carried {
+        Some(carried) => Bundle::Arrived {
+            node: &payload.origin_node,
+            sent_transcript: carried.sent_transcript,
+        },
+        None => Bundle::None,
+    };
+    let root_prompt = carried.and_then(|h| h.root_prompt.as_ref());
+    let later = carried.map_or(&[][..], |h| h.later.as_slice());
     if let Some(source) = source.filter(|source| source.intent == TransferIntent::Fork) {
-        let fork = payload.fork.clone().unwrap_or_default();
         return Some(fork_prompt(&ForkPrompt {
             source,
             origin_node: &payload.origin_node,
@@ -1397,59 +1513,48 @@ pub fn first_prompt(transfer: &SignedTransfer, branch: &str, history: bool) -> O
             branch,
             note,
             history,
-            work_item_id: fork.work_item_id.as_deref(),
+            work_item_id,
+            root_prompt,
+            later,
+            bundle,
         }));
     }
     if source.is_none() && note.is_empty() {
         return None;
     }
     let origin = crate::names::node(&payload.origin_node, None);
-    let mut out = match source {
-        Some(source) => format!(
-            "This session continues {} (id {}), which was moved here from node {origin}. \
-             You inherit none of its context: not its conversation, not its plan, not what \
-             it had already tried.",
-            crate::names::session(&source.session_id),
-            source.session_id,
-        ),
-        None => format!(
-            "This session was started from a transfer package that node {origin} exported \
-             for candidate {}.",
-            payload.candidate_id
-        ),
-    };
-    out.push_str("\n\n");
-    if history {
-        out.push_str(&format!(
-            "What you do have is its branch `{branch}`, with its commits, checked out on \
-             top of the base it started from. Start by reading the workspace (the log and \
-             the diff against the base) and say what you find before changing anything."
-        ));
-    } else {
-        out.push_str(&format!(
-            "What you do have is its files, on branch `{branch}`, without their Git \
-             history. Start by reading the workspace and say what you find before \
-             changing anything."
-        ));
-    }
-    if !note.is_empty() {
-        out.push_str("\n\nThe note it was sent with:\n\n");
-        for line in note.lines() {
-            out.push_str("> ");
-            out.push_str(line);
-            out.push('\n');
-        }
-    }
     let Some(source) = source else {
+        let mut out = format!(
+            "This session was started from a transfer package that node {origin} exported \
+             for candidate {}.\n\n{}",
+            payload.candidate_id,
+            workspace_sentence(branch, history, false),
+        );
+        push_note(&mut out, "The note it was sent with:", note);
         return Some(out);
     };
-    out.push_str(&format!(
-        "\n\nWhen it was moved it was {} in the {} phase.",
-        source.state, source.phase
-    ));
+    let why = format!(
+        "This session continues {} (id {}), which was moved here from node {origin}, \
+         where it was {} in the {} phase.",
+        crate::names::session(&source.session_id),
+        source.session_id,
+        source.state,
+        source.phase,
+    );
+    let workspace = workspace_sentence(branch, history, false);
+    let mut out = handoff::compose(&handoff::Compose {
+        why: &why,
+        workspace: &workspace,
+        old_id: &source.session_id,
+        root_prompt,
+        later,
+        item: carried.and_then(|h| h.item.as_ref()),
+        bundle,
+    });
+    push_note(&mut out, "The note it was sent with:", note);
     if let Some(item) = source.work_item_id.as_deref() {
         out.push_str(&format!(
-            " It was working on item {item}, which is yours now."
+            "\n\nIt was working on item {item}, which is yours now."
         ));
     }
     if !source.open_reviews.is_empty() {
@@ -1458,13 +1563,64 @@ pub fn first_prompt(transfer: &SignedTransfer, branch: &str, history: bool) -> O
              are not yours to poll. When the work is ready, call `submit_review` from this \
              branch, which opens a new review here:\n\n",
         );
-        for review in &source.open_reviews {
-            out.push_str(&format!(
-                "- {} `{}` ({}): {}\n",
-                review.kind, review.id, review.state, review.title
-            ));
+        push_reviews(&mut out, source);
+    }
+    push_check(&mut out, source);
+    if !source.waiting_on.is_empty() {
+        out.push_str(
+            "\n\nIt was waiting on these, asked by the earlier session; ask again if you \
+             still need them:\n\n",
+        );
+        for wait in &source.waiting_on {
+            out.push_str(&format!("- {} `{}`: {}\n", wait.tool, wait.id, wait.about));
         }
     }
+    Some(out)
+}
+
+/// Where the work is, for a session started from a package or a fork.
+fn workspace_sentence(branch: &str, history: bool, own: bool) -> String {
+    let on = if own {
+        format!("a branch of your own, `{branch}`")
+    } else {
+        format!("branch `{branch}`")
+    };
+    if history {
+        format!(
+            "You have its work so far on {on}, with its commits, checked out on top of the \
+             base it started from. Read the workspace (the log and the diff against the base) \
+             and say what you find before changing anything."
+        )
+    } else {
+        format!(
+            "You have its files, on {on}, without their Git history. Read the workspace and \
+             say what you find before changing anything."
+        )
+    }
+}
+
+fn push_note(out: &mut String, heading: &str, note: &str) {
+    if note.is_empty() {
+        return;
+    }
+    out.push_str(&format!("\n\n{heading}\n\n"));
+    for line in note.lines() {
+        out.push_str("> ");
+        out.push_str(line);
+        out.push('\n');
+    }
+}
+
+fn push_reviews(out: &mut String, source: &TransferSource) {
+    for review in &source.open_reviews {
+        out.push_str(&format!(
+            "- {} `{}` ({}): {}\n",
+            review.kind, review.id, review.state, review.title
+        ));
+    }
+}
+
+fn push_check(out: &mut String, source: &TransferSource) {
     if let Some(check) = &source.last_check {
         let command = check
             .command
@@ -1480,16 +1636,6 @@ pub fn first_prompt(transfer: &SignedTransfer, branch: &str, history: bool) -> O
             check.outcome
         ));
     }
-    if !source.waiting_on.is_empty() {
-        out.push_str(
-            "\n\nIt was waiting on these, asked by the earlier session; ask again if you \
-             still need them:\n\n",
-        );
-        for wait in &source.waiting_on {
-            out.push_str(&format!("- {} `{}`: {}\n", wait.tool, wait.id, wait.about));
-        }
-    }
-    Some(out)
 }
 
 /// What a fork's first prompt is written from.
@@ -1510,93 +1656,73 @@ pub struct ForkPrompt<'a> {
     pub history: bool,
     /// The task the fork itself is on, when it has one.
     pub work_item_id: Option<&'a str>,
+    /// The lineage's first prompt and the later ones, as the handoff has
+    /// them.
+    pub root_prompt: Option<&'a crate::session::handoff::Prompt>,
+    pub later: &'a [crate::session::handoff::Prompt],
+    /// Where the source's bundle is.
+    pub bundle: crate::session::handoff::Bundle<'a>,
 }
 
-/// A fork's first prompt: that it is a fork of the source at a commit, that
-/// the source carries on with its own task, reviews and branch, what the
-/// fork has (its own branch, with the commits), the operator's note, and the
-/// source's last check. Written alike for a fork on the same node and one on
-/// another.
+/// A fork's first prompt, through the one handoff builder: that it is a fork
+/// of the source at a commit, that the source carries on with its own task,
+/// reviews and branch, the task as the lineage was given it, what the fork
+/// has (its own branch, with the commits, and the source's bundle
+/// read-only), the operator's note, and the source's last check. Written
+/// alike for a fork on the same node and one on another.
 pub fn fork_prompt(fork: &ForkPrompt<'_>) -> String {
+    use crate::session::handoff;
     let source = fork.source;
     let short = fork.head_sha.get(..12).unwrap_or(fork.head_sha);
-    let mut out = format!(
-        "This session is a fork of {} (id {}) at commit {short}, on node {}. That session \
-         carries on as it was, with its own task, reviews and branch{}. You inherit none of \
-         its context: not its conversation, not its plan, not what it had already tried.",
+    let why = format!(
+        "This session is a fork of {} (id {}) at commit {short}, on node {}, where it was {} \
+         in the {} phase. That session carries on as it was, with its own task, reviews and \
+         branch{}; what it left is yours to read, and its scratchpad was copied for you to \
+         carry on separately.",
         crate::names::session(&source.session_id),
         source.session_id,
         crate::names::node(fork.origin_node, None),
+        source.state,
+        source.phase,
         fork.source_branch
             .map(|branch| format!(" `{branch}`"))
             .unwrap_or_default(),
     );
-    out.push_str("\n\n");
-    let branch = fork.branch;
-    if fork.history {
-        out.push_str(&format!(
-            "What you do have is its work so far, with its commits, on a branch of your own, \
-             `{branch}`, checked out on top of the base it started from. Start by reading the \
-             workspace (the log and the diff against the base) and say what you find before \
-             changing anything."
-        ));
-    } else {
-        out.push_str(&format!(
-            "What you do have is its files, on a branch of your own, `{branch}`, without their \
-             Git history. Start by reading the workspace and say what you find before changing \
-             anything."
-        ));
-    }
-    let note = fork.note.trim();
-    if !note.is_empty() {
-        out.push_str("\n\nThe operator's note for this fork:\n\n");
-        for line in note.lines() {
-            out.push_str("> ");
-            out.push_str(line);
-            out.push('\n');
-        }
-    }
-    out.push_str(&format!(
-        "\n\nWhen it was forked it was {} in the {} phase.",
-        source.state, source.phase
-    ));
+    let workspace = workspace_sentence(fork.branch, fork.history, true);
+    let mut out = handoff::compose(&handoff::Compose {
+        why: &why,
+        workspace: &workspace,
+        old_id: &source.session_id,
+        root_prompt: fork.root_prompt,
+        later: fork.later,
+        item: None,
+        bundle: fork.bundle,
+    });
+    push_note(
+        &mut out,
+        "The operator's note for this fork:",
+        fork.note.trim(),
+    );
+    let mut tasks = String::new();
     if let Some(item) = source.work_item_id.as_deref() {
-        out.push_str(&format!(
-            " It is working on item {item}, which stays with it."
+        tasks.push_str(&format!(
+            "It is working on item {item}, which stays with it. "
         ));
     }
     match fork.work_item_id {
-        Some(item) => out.push_str(&format!(" You are on item {item}.")),
-        None => out.push_str(" You are on no item."),
+        Some(item) => tasks.push_str(&format!("You are on item {item}.")),
+        None => tasks.push_str("You are on no item."),
     }
+    out.push_str(&format!("\n\n{tasks}"));
     if !source.open_reviews.is_empty() {
         out.push_str(
             "\n\nIt has these open, and they stay with it; they are not yours to poll. When \
              your work is ready, call `submit_review` from your branch, which opens a review \
              of its own:\n\n",
         );
-        for review in &source.open_reviews {
-            out.push_str(&format!(
-                "- {} `{}` ({}): {}\n",
-                review.kind, review.id, review.state, review.title
-            ));
-        }
+        push_reviews(&mut out, source);
     }
-    if let Some(check) = &source.last_check {
-        let command = check
-            .command
-            .as_deref()
-            .map(|command| format!(" `{command}`"))
-            .unwrap_or_default();
-        let exit = check
-            .exit_code
-            .map(|code| format!(", exit {code}"))
-            .unwrap_or_default();
-        out.push_str(&format!(
-            "\n\nIts last check{command} came to {}{exit}.",
-            check.outcome
-        ));
-    }
+    push_check(&mut out, source);
     out
 }
 
@@ -1739,6 +1865,11 @@ pub fn validate_files(files: &[TransferFile]) -> Result<(), TransferError> {
         }
     }
     Ok(())
+}
+
+/// Whether a package may carry a file at `path`.
+pub(crate) fn path_travels(path: &str) -> bool {
+    safe_path(path).is_ok()
 }
 
 fn safe_path(path: &str) -> Result<(), TransferError> {
@@ -2036,6 +2167,7 @@ mod tests {
                 }],
             }),
             fork: None,
+            handoff: None,
         }
     }
 
@@ -2052,6 +2184,159 @@ mod tests {
             ..Default::default()
         });
         extras
+    }
+
+    fn bundle(kind: &str) -> TransferHandoff {
+        use base64::Engine;
+        let file = |path: &str, text: &str| TransferFile {
+            path: path.into(),
+            mode: 0o100644,
+            content_b64: base64::engine::general_purpose::STANDARD.encode(text),
+        };
+        TransferHandoff {
+            kind: kind.into(),
+            root_session_id: "s0".into(),
+            continued_from: Some("s0".into()),
+            forked_from: None,
+            tokens_used: 1_000,
+            started_by: Some("schedule".into()),
+            root_prompt: Some(crate::session::handoff::Prompt {
+                session: "s0".into(),
+                origin: None,
+                text: "migrate the ledger to v2".into(),
+            }),
+            later: vec![crate::session::handoff::Prompt {
+                session: "s1".into(),
+                origin: None,
+                text: "keep the API stable".into(),
+            }],
+            item: None,
+            files: vec![
+                file("brief.md", "# Brief of session s1"),
+                file("scratchpad/notes.md", "tried the parser"),
+            ],
+            manifest: json!({"old_id": "s1", "left_on_source": [{"path": "conversation.md, transcript/"}]}),
+            sent_transcript: false,
+        }
+    }
+
+    /// A move with the handoff is version 3, signed with the bundle, and its
+    /// receiver is told the task, the bundle's place and what stayed on the
+    /// source; tampering with the bundle, claiming version 2 for it, or a
+    /// bundle that names another kind fails verification.
+    #[test]
+    fn a_move_with_its_handoff_is_version_three_and_signed() {
+        let (store, identity, candidate_id) = setup();
+        let mut extras = moved_extras();
+        extras.handoff = Some(bundle("move"));
+        let transfer = export_with(
+            &store,
+            &identity,
+            &candidate_id,
+            ContextSelection::default(),
+            Some("receiver".into()),
+            extras,
+        )
+        .unwrap();
+        assert_eq!(transfer.payload.version, TRANSFER_VERSION_HANDOFF);
+        let round: SignedTransfer =
+            serde_json::from_slice(&serde_json::to_vec(&transfer).unwrap()).unwrap();
+        round.verify().unwrap();
+
+        let prompt = first_prompt(&transfer, "feat/move", true, None).unwrap();
+        for expected in [
+            "(id s1), which was moved here",
+            "> migrate the ledger to v2",
+            "> keep the API stable",
+            "`~/handoff/s1/`",
+            "brief.md",
+            "stayed on node",
+            "item item-1, which is yours now",
+        ] {
+            assert!(
+                prompt.contains(expected),
+                "{expected:?} missing from:\n{prompt}"
+            );
+        }
+        assert!(!prompt.contains("inherit none"), "{prompt}");
+
+        let mut tampered = transfer.clone();
+        tampered.payload.handoff.as_mut().unwrap().files[1].content_b64 = "eA==".into();
+        assert!(matches!(tampered.verify(), Err(TransferError::BadDigest)));
+        let mut downgraded = transfer.clone();
+        downgraded.payload.version = TRANSFER_VERSION_HISTORY;
+        assert!(matches!(
+            downgraded.verify(),
+            Err(TransferError::Invalid(_))
+        ));
+        let mut misnamed = transfer.clone();
+        misnamed.payload.handoff.as_mut().unwrap().kind = "fork".into();
+        assert!(matches!(misnamed.verify(), Err(TransferError::Invalid(_))));
+        let mut escaping = transfer;
+        escaping.payload.handoff.as_mut().unwrap().files[0].path = "../brief.md".into();
+        assert!(matches!(
+            escaping.verify(),
+            Err(TransferError::UnsafePath(_))
+        ));
+    }
+
+    /// Without a handoff a move is the version 2 package it was, with no
+    /// `handoff` key, so its digest is unchanged for an older receiver.
+    #[test]
+    fn a_move_without_its_handoff_stays_version_two() {
+        let (store, identity, candidate_id) = setup();
+        let transfer = export_with(
+            &store,
+            &identity,
+            &candidate_id,
+            ContextSelection::default(),
+            Some("receiver".into()),
+            moved_extras(),
+        )
+        .unwrap();
+        assert_eq!(transfer.payload.version, TRANSFER_VERSION_HISTORY);
+        let json = serde_json::to_value(&transfer.payload).unwrap();
+        assert!(json.get("handoff").is_none(), "{json}");
+        let prompt = first_prompt(&transfer, "feat/move", true, None).unwrap();
+        assert!(
+            prompt.contains("sends none of a session's conversation"),
+            "{prompt}"
+        );
+    }
+
+    /// A fork's handoff says the bundle arrived, read-only, and that the
+    /// whole log was sent when the operator ticked it.
+    #[test]
+    fn a_forks_handoff_says_what_arrived() {
+        let (store, identity, candidate_id) = setup();
+        let mut extras = forked_extras();
+        let mut handed = bundle("fork");
+        handed.sent_transcript = true;
+        extras.handoff = Some(handed);
+        let transfer = export_with(
+            &store,
+            &identity,
+            &candidate_id,
+            ContextSelection::default(),
+            Some("receiver".into()),
+            extras,
+        )
+        .unwrap();
+        transfer.verify().unwrap();
+        let prompt = first_prompt(&transfer, "feat/move-fork", true, Some("item-9")).unwrap();
+        for expected in [
+            "is a fork of",
+            "> migrate the ledger to v2",
+            "`~/handoff/s1/`",
+            "The operator sent its whole log",
+            "You are on item item-9.",
+        ] {
+            assert!(
+                prompt.contains(expected),
+                "{expected:?} missing from:\n{prompt}"
+            );
+        }
+        assert!(!prompt.contains("inherit none"), "{prompt}");
     }
 
     /// `tracon session show <package> --jsonl` is a contract
@@ -2227,7 +2512,7 @@ mod tests {
             forked_extras(),
         )
         .unwrap();
-        let prompt = first_prompt(&transfer, "feat/move-fork", true).unwrap();
+        let prompt = first_prompt(&transfer, "feat/move-fork", true, None).unwrap();
         for expected in [
             "is a fork of",
             "(id s1) at commit ",
@@ -2341,7 +2626,7 @@ mod tests {
             moved_extras(),
         )
         .unwrap();
-        let prompt = first_prompt(&transfer, "feat/move", true).unwrap();
+        let prompt = first_prompt(&transfer, "feat/move", true, None).unwrap();
         for expected in [
             "(id s1), which was moved here",
             "branch `feat/move`, with its commits",
@@ -2357,7 +2642,7 @@ mod tests {
                 "{expected:?} missing from:\n{prompt}"
             );
         }
-        let files_only = first_prompt(&transfer, "feat/move", false).unwrap();
+        let files_only = first_prompt(&transfer, "feat/move", false, None).unwrap();
         assert!(
             files_only.contains("without their Git history"),
             "{files_only}"
@@ -2372,7 +2657,7 @@ mod tests {
             None,
         )
         .unwrap();
-        assert_eq!(first_prompt(&plain, "x", false), None);
+        assert_eq!(first_prompt(&plain, "x", false, None), None);
     }
 
     #[test]

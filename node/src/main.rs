@@ -629,6 +629,12 @@ enum SessionCommand {
         /// refuses the start, with why.
         #[arg(long, value_name = "RUNTIME", value_parser = ["podman", "apple", "kubernetes", "digitalocean"])]
         runs_on: Option<String>,
+        /// For a fork on another node: send the source's whole log and its
+        /// harness's record with its handoff, capped and redacted. Without
+        /// it they stay on this node, and the fork gets the brief and the
+        /// scratchpad.
+        #[arg(long)]
+        send_transcript: bool,
     },
 }
 
@@ -3546,6 +3552,7 @@ async fn session_command(cmd: SessionCommand) -> Result<()> {
             task,
             new_task,
             runs_on,
+            send_transcript,
         } => {
             let id = session_resolve(&id).await?;
             let destination = match to.as_deref().map(str::trim).filter(|to| !to.is_empty()) {
@@ -3571,6 +3578,7 @@ async fn session_command(cmd: SessionCommand) -> Result<()> {
                     "work_item_id": task,
                     "new_item": new_task.map(|title| serde_json::json!({ "title": title })),
                     "execute_on": runs_on,
+                    "send_transcript": send_transcript,
                 })),
                 None,
             )
