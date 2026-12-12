@@ -932,9 +932,36 @@ impl Plan {
         kind: RunKind,
     ) -> Result<Attached, FilesError> {
         for p in &self.placed {
+            // Not the harness's startup time, whatever it waits on here.
+            let _sending = super::send_clock::sending(name);
             let lock = crate::workspace::volume_lock(&p.volume);
             let _guard = lock.lock().await;
-            send(conn, p).await?;
+            let started = Instant::now();
+            let (files, bytes) = measure(p).await;
+            let within = super::send_clock::send_within(files, bytes);
+            match tokio::time::timeout(within, send(conn, p)).await {
+                Ok(sent) => sent?,
+                Err(_) => {
+                    return Err(FilesError::Refused(format!(
+                        "sending {} into the sandbox took longer than {} s ({files} files, \
+                         {bytes} bytes)",
+                        p.target,
+                        within.as_secs()
+                    )))
+                }
+            }
+            let fields = format!(
+                "volume={} target={} files={files} bytes={bytes} ms={}",
+                p.volume,
+                p.target,
+                started.elapsed().as_millis()
+            );
+            match kind {
+                RunKind::Session | RunKind::Prepare => {
+                    tracing::info!(sandbox = %name, "sent a tree in: {fields}")
+                }
+                _ => tracing::debug!(sandbox = %name, "sent a tree in: {fields}"),
+            }
         }
         let attached = self.adopt(conn, name, kind);
         // What it was just sent is the node's copy: as current as it gets.
@@ -1028,6 +1055,40 @@ impl Plan {
         }
         Attached { inner }
     }
+}
+
+/// The files and bytes one placed tree (or file) holds, for the bound on
+/// sending it. Links are counted, not followed; what cannot be read counts
+/// as nothing, and the send says why.
+async fn measure(p: &Placed) -> (u64, u64) {
+    fn walk(dir: &Path, total: &mut (u64, u64)) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            if meta.is_dir() {
+                walk(&entry.path(), total);
+            } else {
+                total.0 += 1;
+                total.1 += meta.len();
+            }
+        }
+    }
+    let source = p.source.clone();
+    tokio::task::spawn_blocking(move || {
+        let mut total = (0, 0);
+        match std::fs::symlink_metadata(&source) {
+            Ok(meta) if meta.is_dir() => walk(&source, &mut total),
+            Ok(meta) => total = (1, meta.len()),
+            Err(_) => {}
+        }
+        total
+    })
+    .await
+    .unwrap_or_default()
 }
 
 /// Send one tree (or file) into the sandbox.

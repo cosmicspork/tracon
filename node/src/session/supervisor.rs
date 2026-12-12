@@ -2675,11 +2675,14 @@ impl Supervisor {
                 "the harness has no record of the conversation to carry on".into(),
             );
         }
-        let launched = tokio::time::timeout(
+        let container = spec.container_name.clone();
+        let launched = crate::runner::send_clock::within_sends(
+            &container,
             RELAUNCH_TIMEOUT,
             relaunch.adapter.launch(self.runner.as_ref(), spec),
         )
-        .await;
+        .await
+        .ok_or(());
         let (handle, events) = match launched {
             Ok(Ok(v)) => v,
             Ok(Err(e)) => return self.relaunch_failed(code, e.to_string()),
