@@ -56,7 +56,9 @@ fn template_gone(error: &crate::adapter::AdapterError) -> bool {
 
 /// Startup is bounded separately from a turn: no model work has happened yet,
 /// so a stuck container or ACP handshake is a failed start, not a half-live
-/// session.
+/// session. Sending the prepared workspace into the sandbox is not counted:
+/// it has a bound of its own, scaled to the tree
+/// (`runner::send_clock::send_within`).
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(90);
 const COMMAND_SEND_TIMEOUT: Duration = Duration::from_secs(10);
 const CLEANUP_TIMEOUT: Duration = Duration::from_secs(5);
@@ -4904,8 +4906,15 @@ impl Manager {
                 true => STARTUP_TIMEOUT,
                 false => STARTUP_TIMEOUT + self.backend.start_allowance(),
             };
-            let launched =
-                tokio::time::timeout(within, adapter.launch(runner.as_ref(), launch_spec)).await;
+            // Sending the prepared workspace in has its own bound
+            // (`send_clock::send_within`) and is not startup time.
+            let launched = crate::runner::send_clock::within_sends(
+                &container,
+                within,
+                adapter.launch(runner.as_ref(), launch_spec),
+            )
+            .await
+            .ok_or(());
             match launched {
                 Ok(Ok((handle, events))) => {
                     break (
