@@ -205,6 +205,11 @@ pub struct RunLabels {
     pub harness: Option<String>,
     /// `session::Phase::as_str`: session harnesses only.
     pub phase: Option<&'static str>,
+    /// A memory figure, in bytes, standing in for the repository's own
+    /// (`[[repo]] memory`) when the sandbox is sized: a setup trial's
+    /// `memory`, which the committed entry may not state yet. Never rendered
+    /// as a label.
+    pub memory: Option<u64>,
 }
 
 impl RunLabels {

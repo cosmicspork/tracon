@@ -7280,6 +7280,7 @@ mod tests {
             cache_volume: "tracon-cache-base-unused".into(),
             repo: None,
             no_checks: None,
+            memory: None,
         }
     }
 

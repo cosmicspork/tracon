@@ -251,6 +251,7 @@ async fn a_session_at_its_snapshots_commit_skips_prepare_and_another_prepares_on
         repo: None,
 
         no_checks: None,
+        memory: None,
     };
     let store = tracon::store::Store::open_in_memory().unwrap();
     let began = Instant::now();

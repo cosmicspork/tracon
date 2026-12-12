@@ -849,6 +849,7 @@ mod tests {
                 channel: Some("---".into()),
                 harness: Some("claude".into()),
                 phase: Some("plan"),
+                memory: None,
             },
             Sizing::Session,
         );

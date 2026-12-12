@@ -732,6 +732,13 @@ its `dockerfile` and `context`, so a proposal made from the draft keeps the reci
 steps, as above. Any argument that is not one of these fields, or one of the tool's own, is
 refused with its name rather than dropped.
 
+A trial's preparation and checks run in sandboxes sized by the trial's own `memory`, as the
+committed entry's figure would size them, so a trial can prove a figure before it is
+proposed. A trial that states none runs under the committed entry's figure, or the runtime's.
+The trial's `memory_limit` names the limit they ran under (`bytes`, the `key` that set it,
+`memory` for the trial's own figure, and the `runtime`), and a check its sandbox killed for
+memory says `killed: out of memory`.
+
 Each check a trial runs reports the most memory its sandbox used (`peak_memory_mib`): the
 container's cgroup peak, or, in a VM, what `/proc/meminfo` showed in use, sampled each
 second. When every check passed and each was measured, the trial gives `suggested_memory`,

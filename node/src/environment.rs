@@ -103,6 +103,11 @@ pub struct RepoEnvironment {
     /// Why `checks` is empty, when it is: the line a review with no checks
     /// shows ([`NoChecks::line`]). `None` when there are checks to run.
     pub no_checks: Option<NoChecks>,
+    /// A memory figure, in bytes, that sizes its preparation and checks in
+    /// place of the repository's own (`[[repo]] memory`): a setup trial's
+    /// `memory`, which the committed entry may not state yet. `None` sizes
+    /// them by the committed entry, as every other run is.
+    pub memory: Option<u64>,
 }
 
 /// Why a repository runs no required checks. There is no node-wide list:
@@ -227,6 +232,7 @@ pub fn environment_with(
         repo: repo
             .and_then(Path::file_name)
             .map(|name| name.to_string_lossy().into_owned()),
+        memory: None,
     }
 }
 
@@ -937,6 +943,7 @@ pub async fn prepare(
             name: crate::config::resource_name(&format!("prepare-{}", workspace.id)),
             labels: RunLabels {
                 repo: environment.repo.clone(),
+                memory: environment.memory,
                 ..RunLabels::of(RunKind::Prepare)
             },
             deadline: None,

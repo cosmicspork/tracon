@@ -700,7 +700,10 @@ impl ProtocolRunner {
         // and the harness's for a session (`provider::memory::limit`).
         let mut sized = None;
         if let Some(room) = &self.host_room {
-            let figure = room.figure_named(cmd.labels.repo.as_deref());
+            let figure = cmd
+                .labels
+                .memory
+                .or_else(|| room.figure_named(cmd.labels.repo.as_deref()));
             match shape {
                 Shape::Session => room.started(name, figure),
                 Shape::Command => room.admit(name, figure).await?,
@@ -716,11 +719,12 @@ impl ProtocolRunner {
             }
         }
         if let (None, Some((cfg, runtime))) = (&self.host_room, &self.figures) {
-            let figure = cmd
-                .labels
-                .repo
-                .as_deref()
-                .and_then(|repo| crate::provider::memory::repo_figure_named(cfg, repo));
+            let figure = cmd.labels.memory.or_else(|| {
+                cmd.labels
+                    .repo
+                    .as_deref()
+                    .and_then(|repo| crate::provider::memory::repo_figure_named(cfg, repo))
+            });
             if figure.is_some() && shape != Shape::Probe {
                 let limit = crate::provider::memory::limit(
                     cfg,

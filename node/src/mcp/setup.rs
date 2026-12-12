@@ -208,7 +208,10 @@ pub fn definitions() -> Vec<Value> {
                  `dockerfile` this node has not built before is the operator's to allow, and \
                  approval_status then gives the started trial. {} Returns `running` (call again \
                  with its `trial_id`), `passed`, or `failed` with each step's exit and the end of \
-                 its output. One trial runs per session at a time. While it runs, `refused` lists \
+                 its output. Its preparation and checks run under the entry's `memory` (the \
+                 committed entry's when the trial states none), and `memory_limit` names the \
+                 limit they ran under, so a check killed for memory says so. One trial runs per \
+                 session at a time. While it runs, `refused` lists \
                  hosts preparation asked for and was refused: it will not reach them however \
                  long it runs, and an answer to request_egress does not reach a running trial, \
                  so cancel it (`cancel` with its `trial_id`) and try again once they are \
