@@ -460,7 +460,8 @@ function forgePath(url: string): string {
 /** What a `context_saved` says: what was saved, before what, and how much
  *  of it there is; or that the save failed, which leaves nothing to read. */
 export function savedLine(p: Record<string, unknown>): [EventLine['tone'], string[]] {
-  const before = str(p.before) === 'restart' ? 'before the harness restarted' : 'before compacting'
+  const before =
+    str(p.before) === 'restart' ? 'before the harness restarted' : str(p.before) === 'suspend' ? 'as it was suspended' : 'before compacting'
   if (str(p.error)) return ['crit', [`could not save the conversation ${before}`, str(p.error)]]
   const transcripts = num(p.transcript_files) ?? 0
   const pad = num(p.scratchpad_files) ?? 0

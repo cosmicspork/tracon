@@ -5,6 +5,7 @@ pub mod attachments;
 pub mod chunks;
 pub mod exhaustion;
 pub mod external;
+pub mod handoff;
 pub mod materialize;
 pub mod placing;
 pub mod saved;
@@ -389,17 +390,18 @@ fn reopen_phase(stored: &str) -> Phase {
 /// its plan, not what it had already tried. Saying so explicitly is the whole
 /// point — an agent handed a workspace with no account of how it got that way
 /// re-derives it, badly, and calls the result progress.
-fn handoff_note(old: &SessionRow, harness: &str, carried: &[ReviewRow]) -> String {
+fn handoff_note(ctx: &handoff::Context, harness: &str, carried: &[ReviewRow]) -> String {
+    let old = &ctx.old;
     let why = format!(
         "This session continues {} (id {}, `{}` {}), which ran a harness this node no \
-         longer has and which is now archived read-only. You are {harness}, and you \
-         inherit none of its context",
+         longer has and which is now archived read-only. You are {harness}: its conversation \
+         stays with it, and what it left is handed to you below.",
         crate::names::session(&old.id),
         old.id,
         old.harness_id,
         old.harness_version,
     );
-    handoff(old, &why, carried)
+    handoff_prompt(ctx, &why, carried)
 }
 
 /// What the operator asks a session that ended or was suspended with.
@@ -508,7 +510,8 @@ pub(crate) fn workspace_of(row: &SessionRow) -> String {
 
 /// What a session carrying on one whose harness died is told: that it died,
 /// how, and that whatever it was running in the background went with it.
-fn died_note(old: &SessionRow, carried: &[ReviewRow]) -> String {
+fn died_note(ctx: &handoff::Context, carried: &[ReviewRow]) -> String {
+    let old = &ctx.old;
     let how = old
         .last_error
         .as_deref()
@@ -518,20 +521,21 @@ fn died_note(old: &SessionRow, carried: &[ReviewRow]) -> String {
     let why = format!(
         "This session continues session {}, whose harness process died in the middle of its \
          work{how} and was not started again. Commands it ran in the background, and their \
-         output, are gone. You inherit none of its context",
+         output, are gone.",
         old.id,
     );
-    handoff(old, &why, carried)
+    handoff_prompt(ctx, &why, carried)
 }
 
 /// What a session carrying on a suspended, published one is told: where its
 /// work landed, and that what brings it back (a CI failure, a review comment)
 /// is on the forge to read.
 fn published_note(
-    old: &SessionRow,
+    ctx: &handoff::Context,
     published: &[(String, String)],
     carried: &[ReviewRow],
 ) -> String {
+    let old = &ctx.old;
     let landed = published
         .iter()
         .map(|(_, url)| format!("- {url}"))
@@ -542,37 +546,37 @@ fn published_note(
          suspended while it sat idle. It published:\n\n{landed}\n\n\
          It is being carried on because something there needs an answer: a CI failure, a \
          review comment, or a change the operator asked for. Read the change on the forge \
-         first. You inherit none of the earlier session's context",
+         first.",
         old.id,
     );
-    handoff(old, &why, carried)
+    handoff_prompt(ctx, &why, carried)
 }
 
 /// What a session carrying on after a node restart is told. Same harness,
 /// same workspace, but none of the interrupted conversation: the harness
 /// process that held it is gone with the node.
-fn restart_note(old: &SessionRow, carried: &[ReviewRow]) -> String {
+fn restart_note(ctx: &handoff::Context, carried: &[ReviewRow]) -> String {
     let why = format!(
         "This session continues session {}, which was cut off when the node it ran on \
-         stopped or restarted in the middle of its work. You inherit none of its context",
-        old.id,
+         stopped or restarted in the middle of its work.",
+        ctx.old.id,
     );
-    handoff(old, &why, carried)
+    handoff_prompt(ctx, &why, carried)
 }
 
 /// What a session carried on in its repository's new setup is told: that
 /// its sandbox was rebuilt from the entry its predecessor proposed, what
 /// changed, and the usual handoff.
-fn setup_note(old: &SessionRow, change: &str, carried: &[ReviewRow]) -> String {
+fn setup_note(ctx: &handoff::Context, change: &str, carried: &[ReviewRow]) -> String {
+    let old = &ctx.old;
     let why = format!(
         "This session continues session {}, which proposed a new setup for its repository. \
          The operator allowed it and asked for the work to carry on in it: the node rebuilt \
          the repository's image and preparation, stopped that session, and started this one \
-         in a fresh sandbox from the new setup, with `prepare` run again. You inherit none of \
-         its context",
+         in a fresh sandbox from the new setup, with `prepare` run again.",
         old.id,
     );
-    let mut note = handoff(old, &why, carried);
+    let mut note = handoff_prompt(ctx, &why, carried);
     note.push_str(&format!(
         "\n\nWhat changed in the setup:\n\n{change}\n\nUncommitted files in the workspace \
          were kept. What the old sandbox could not do should work now; check it before working \
@@ -585,14 +589,19 @@ fn setup_note(old: &SessionRow, change: &str, carried: &[ReviewRow]) -> String {
 /// operator is told: the handoff, then what the operator decided, as the
 /// status tools returned it. A review it takes over is the handoff's to tell,
 /// once, and is left out here.
-fn held_note(old: &SessionRow, waited: &[waits::Wait], carried: &[ReviewRow]) -> String {
+fn held_note(
+    ctx: &handoff::Context,
+    reason: Option<&str>,
+    waited: &[waits::Wait],
+    carried: &[ReviewRow],
+) -> String {
     let why = format!(
-        "This session continues session {}, which was waiting on the operator when the node \
-         it ran on stopped or restarted, and was put away until they decided. You inherit \
-         none of its context",
-        old.id,
+        "This session continues session {}, which was put away while it waited on the \
+         operator ({}) until they decided.",
+        ctx.old.id,
+        reason.unwrap_or("the node stopped it"),
     );
-    let mut note = handoff(old, &why, carried);
+    let mut note = handoff_prompt(ctx, &why, carried);
     let (open, decided): (Vec<_>, Vec<_>) = waited
         .iter()
         .filter(|w| !carried.iter().any(|r| r.id == w.id))
@@ -617,41 +626,48 @@ fn held_note(old: &SessionRow, waited: &[waits::Wait], carried: &[ReviewRow]) ->
     note
 }
 
-fn exhausted_note(old: &SessionRow, fallback: Option<&str>, carried: &[ReviewRow]) -> String {
+fn exhausted_note(ctx: &handoff::Context, fallback: Option<&str>, carried: &[ReviewRow]) -> String {
+    let old = &ctx.old;
     let why = match fallback {
         Some(model) => format!(
             "This session continues session {}, whose provider was exhausted, on another \
-             model ({model}). It stopped at a safe point between turns. You inherit none of \
-             its context",
+             model ({model}). It stopped at a safe point between turns.",
             old.id,
         ),
         None => format!(
             "This session continues session {}, which stopped when its provider was \
-             exhausted. It stopped at a safe point between turns. You inherit none of its \
-             context",
+             exhausted. It stopped at a safe point between turns.",
             old.id,
         ),
     };
-    handoff(old, &why, carried)
+    handoff_prompt(ctx, &why, carried)
 }
 
-fn handoff(old: &SessionRow, why: &str, carried: &[ReviewRow]) -> String {
-    let mut note = format!(
-        "{why}: not its conversation, not its plan, not what it had already tried.\n\n\
-         What you do have is its workspace, exactly as it left it, on branch `{}`.\n\n\
-         Start by reading the workspace — the diff against the branch point, and any \
-         notes left in it — and say what you find before changing anything. If the \
-         earlier session's transcript matters, it is readable in the interface under \
-         that id; ask for what you need from it rather than guessing.",
-        old.branch,
-    );
-    if let Some(item) = old.work_item_id.as_deref() {
-        note.push_str(&format!(
-            "\n\nIt was working on item {item}, which is still open."
-        ));
-    }
+/// The shared first prompt ([`handoff::Context::prompt`]) after `why`, and
+/// the reviews it takes over.
+fn handoff_prompt(ctx: &handoff::Context, why: &str, carried: &[ReviewRow]) -> String {
+    let mut note = ctx.prompt(why);
     note.push_str(&carried_note(carried));
     note
+}
+
+/// The token budget a session carrying `old` on starts with: the one named,
+/// or what `old` had left. A session with no budget passes none on; one
+/// that spent its budget is carried on only with a budget named.
+pub(crate) fn successor_budget(old: &SessionRow, named: Option<i64>) -> Result<i64, SessionError> {
+    if let Some(named) = named {
+        return Ok(named.max(0));
+    }
+    if old.budget_tokens <= 0 {
+        return Ok(0);
+    }
+    match old.budget_tokens - old.tokens_used {
+        left if left > 0 => Ok(left),
+        _ => Err(SessionError::Rejected(format!(
+            "it spent its budget ({} of {} tokens); name a budget to carry it on",
+            old.tokens_used, old.budget_tokens
+        ))),
+    }
 }
 
 /// The wait keys of the `carried` reviews whose notes [`carried_note`] tells:
@@ -1248,15 +1264,17 @@ impl Manager {
             .unwrap_or(&old.id)
             .to_string();
         let carried = self.store.carried_reviews(&old.id)?;
-        let note = handoff_note(&old, harness, &carried);
+        let budget = successor_budget(&old, None)?;
+        let ctx = self.handoff_context(&old).await;
+        let note = handoff_note(&ctx, harness, &carried);
         let spec = NewSession {
             channel: old.channel.clone(),
             repo_path: old.repo_path.clone(),
-            branch: Some(old.branch.clone()),
+            branch: Some(ctx.branch().to_string()),
             base: None,
             work_item_id: old.work_item_id.clone(),
             model,
-            budget_tokens: Some(old.budget_tokens),
+            budget_tokens: Some(budget),
             initial_prompt: Some(note),
             node_id: Some(old.node_id.clone()),
             phase: reopen_phase(&old.phase),
@@ -1274,9 +1292,11 @@ impl Manager {
             sessions_budget_tokens: None,
             also_read: None,
             request_id: None,
-            project_id: None,
+            project_id: old.project_id.clone(),
         };
-        self.create(spec).await
+        let row = self.create(spec).await?;
+        self.carry_starter(&old, &row);
+        Ok(row)
     }
 
     /// Carry on the work a node restart interrupted, or that a provider's
@@ -1289,7 +1309,7 @@ impl Manager {
     /// continuation of the same one is refused and names the first.
     pub async fn continue_interrupted(&self, id: &str) -> Result<SessionRow, SessionError> {
         let held = self.continuing().await;
-        self.continue_interrupted_held(&held, id).await
+        self.continue_interrupted_held(&held, id, None).await
     }
 
     /// `continue_interrupted`, for a caller already holding the guard.
@@ -1297,23 +1317,30 @@ impl Manager {
         &self,
         held: &Continuing<'_>,
         id: &str,
+        budget: Option<i64>,
     ) -> Result<SessionRow, SessionError> {
         let old = self.store.get_session(id)?.ok_or(SessionError::NotFound)?;
         let suspended = old.state == SessionState::Suspended.as_str();
         let carried = self.store.carried_reviews(&old.id)?;
+        let ctx = self.handoff_context(&old).await;
         let note = if let Some(waited) = suspended.then(|| self.held_on(&old.id)).flatten() {
-            held_note(&old, &waited, &carried)
+            held_note(
+                &ctx,
+                self.suspension_reason(&old.id).as_deref(),
+                &waited,
+                &carried,
+            )
         } else if suspended {
-            published_note(&old, &self.store.session_publications(&old.id)?, &carried)
+            published_note(&ctx, &self.store.session_publications(&old.id)?, &carried)
         } else {
             match old.end_reason.as_deref() {
                 Some(r) if r == state::EndReason::NodeRestart.as_str() => {
-                    restart_note(&old, &carried)
+                    restart_note(&ctx, &carried)
                 }
                 Some(r) if r == state::EndReason::ProviderExhausted.as_str() => {
-                    exhausted_note(&old, None, &carried)
+                    exhausted_note(&ctx, None, &carried)
                 }
-                Some(r) if r == state::EndReason::HarnessDied.as_str() => died_note(&old, &carried),
+                Some(r) if r == state::EndReason::HarnessDied.as_str() => died_note(&ctx, &carried),
                 _ => {
                     return Err(SessionError::Rejected(
                         "only a session a node restart, an exhausted provider or its harness's \
@@ -1324,8 +1351,16 @@ impl Manager {
             }
         };
         let choice = self.store.exhaustion(id)?.map(|row| row.choice());
-        self.continue_work(held, &old, None, note, told_reviews(&carried), choice)
-            .await
+        self.continue_work(
+            held,
+            &ctx,
+            None,
+            note,
+            told_reviews(&carried),
+            choice,
+            budget,
+        )
+        .await
     }
 
     /// Carry `id` on in its repository's new setup: put it away now, a turn
@@ -1377,23 +1412,35 @@ impl Manager {
         }
         let old = self.store.get_session(id)?.ok_or(SessionError::NotFound)?;
         let carried = self.store.carried_reviews(&old.id)?;
-        let note = setup_note(&old, change, &carried);
+        let ctx = self.handoff_context(&old).await;
+        let note = setup_note(&ctx, change, &carried);
         let choice = self.store.exhaustion(id)?.map(|row| row.choice());
-        self.continue_work(&held, &old, None, note, told_reviews(&carried), choice)
-            .await
+        self.continue_work(
+            &held,
+            &ctx,
+            None,
+            note,
+            told_reviews(&carried),
+            choice,
+            None,
+        )
+        .await
     }
 
     /// The continuation itself: `model` replaces the old session's (a
     /// fallback), and the harness then follows the new model's credential.
+    #[allow(clippy::too_many_arguments)]
     async fn continue_work(
         &self,
         _held: &Continuing<'_>,
-        old: &SessionRow,
+        ctx: &handoff::Context,
         model: Option<String>,
         note: String,
         told: Vec<String>,
         choice: Option<exhaustion::Choice>,
+        budget: Option<i64>,
     ) -> Result<SessionRow, SessionError> {
+        let old = &ctx.old;
         let id = old.id.as_str();
         let suspended = old.state == SessionState::Suspended.as_str();
         if old.harness_id == external::HARNESS_ID {
@@ -1432,14 +1479,15 @@ impl Manager {
                 .contains(&old.harness_id.as_str())
                 .then(|| old.harness_id.clone()),
         };
+        let budget = successor_budget(old, budget)?;
         let spec = NewSession {
             channel: old.channel.clone(),
             repo_path: old.repo_path.clone(),
-            branch: Some(old.branch.clone()),
+            branch: Some(ctx.branch().to_string()),
             base: None,
             work_item_id: old.work_item_id.clone(),
             model: model.unwrap_or_else(|| old.model.clone()),
-            budget_tokens: Some(old.budget_tokens),
+            budget_tokens: Some(budget),
             initial_prompt: Some(note),
             node_id: Some(old.node_id.clone()),
             phase: reopen_phase(&old.phase),
@@ -1457,15 +1505,52 @@ impl Manager {
             sessions_budget_tokens: None,
             also_read: None,
             request_id: None,
-            project_id: None,
+            project_id: old.project_id.clone(),
         };
         let row = self.create(spec).await?;
+        self.carry_starter(old, &row);
         // A suspended session's work now lives in the new one; the operator
         // asked for that, so the old one ends, saying where it went.
         if suspended {
             self.hand_over_suspended(&old.id, &row.id).await?;
         }
         Ok(row)
+    }
+
+    /// What a session carrying `old` on is handed and told
+    /// ([`handoff::Context`]).
+    pub(crate) async fn handoff_context(&self, old: &SessionRow) -> handoff::Context {
+        handoff::Context::read(
+            &self.store,
+            self.backend.as_ref(),
+            handoff::Kind::Continue,
+            old,
+        )
+        .await
+    }
+
+    /// Count `successor` against whatever agent started `old`
+    /// (`session_starter`), so its caps count the work carried on.
+    pub(crate) fn carry_starter(&self, old: &SessionRow, successor: &SessionRow) {
+        if let Ok(Some(starter)) = self.store.starter_of(&old.id) {
+            if let Err(error) = self.store.record_starter(
+                &successor.id,
+                &successor.channel,
+                &starter.caller,
+                starter.label.as_deref(),
+            ) {
+                tracing::warn!(session = %successor.id, %error, "the successor's starter was not recorded");
+            }
+        }
+    }
+
+    /// Why the node last put `id` away, as its suspension said.
+    fn suspension_reason(&self, id: &str) -> Option<String> {
+        self.store
+            .last_event_payload(id, ek::SESSION_SUSPENDED)
+            .ok()
+            .flatten()
+            .and_then(|p| p["reason"].as_str().map(str::to_string))
     }
 
     /// Why `row`'s own conversation cannot be picked up again, for the
@@ -2348,9 +2433,15 @@ impl Manager {
             return None;
         }
         let carried = self.store.carried_reviews(&old.id).ok()?;
-        let note = held_note(old, &waited, &carried);
+        let ctx = self.handoff_context(old).await;
+        let note = held_note(
+            &ctx,
+            self.suspension_reason(&old.id).as_deref(),
+            &waited,
+            &carried,
+        );
         match self
-            .continue_work(&held, old, None, note, told_reviews(&carried), None)
+            .continue_work(&held, &ctx, None, note, told_reviews(&carried), None, None)
             .await
         {
             Ok(row) => Some(row),
@@ -4852,12 +4943,57 @@ impl Manager {
             )
             .await;
         }
+        // A session carrying another on here is handed what it left.
+        let handed = match spec
+            .continued_from
+            .as_deref()
+            .filter(|_| reopened.is_none())
+            .and_then(|from| self.store.get_session(from).ok().flatten())
+            .filter(|old| old.node_id == self.node_id)
+        {
+            Some(old) => {
+                let old_adapter = self.adapter_by_id(&old.harness_id).ok();
+                match handoff::deliver(
+                    &self.store,
+                    self.backend.as_ref(),
+                    old_adapter.as_deref(),
+                    handoff::Kind::Continue,
+                    &old,
+                    &scratch.dir,
+                )
+                .await
+                {
+                    Ok(manifest) => {
+                        tracing::info!(
+                            session = %id,
+                            from = %old.id,
+                            files = manifest["files"].as_array().map_or(0, Vec::len),
+                            "handed the session what the one it continues left"
+                        );
+                        true
+                    }
+                    Err(error) => {
+                        tracing::warn!(session = %id, from = %old.id, %error, "the handoff bundle was not written");
+                        false
+                    }
+                }
+            }
+            None => false,
+        };
         self.backend
             .import_volume(&scratch.volume, &scratch.dir)
             .await
             .map_err(anyhow::Error::msg)?;
         let container = crate::config::resource_name(&format!("h-{slug}"));
         let mut mounts = scratch.mounts;
+        if handed {
+            mounts.push(crate::runner::Mount::at(
+                &scratch.volume,
+                handoff::DIR,
+                handoff::target(&harness_home),
+                true,
+            ));
+        }
         materialize::own_state(&mut mounts, &scratch.volume);
         mounts.push(workspace.mount(SANDBOX_WORKDIR, false));
         mounts.extend(read_mounts.iter().cloned());
@@ -6572,16 +6708,18 @@ impl Manager {
                 }
                 let fallback = row.fallback.clone().unwrap_or_default();
                 let carried = self.store.carried_reviews(&session.id).unwrap_or_default();
-                let note = exhausted_note(&session, Some(&fallback), &carried);
+                let ctx = self.handoff_context(&session).await;
+                let note = exhausted_note(&ctx, Some(&fallback), &carried);
                 let held = self.continuing().await;
                 let result = self
                     .continue_work(
                         &held,
-                        &session,
+                        &ctx,
                         Some(fallback),
                         note,
                         told_reviews(&carried),
                         Some(row.choice()),
+                        None,
                     )
                     .await;
                 self.settle_continuation(&row.session_id, result);
@@ -6641,16 +6779,18 @@ impl Manager {
                 // The node restarted while it waited: carry it on, on the same
                 // model, once the reset has come.
                 let carried = self.store.carried_reviews(&session.id).unwrap_or_default();
-                let note = exhausted_note(&session, None, &carried);
+                let ctx = self.handoff_context(&session).await;
+                let note = exhausted_note(&ctx, None, &carried);
                 let held = self.continuing().await;
                 let result = self
                     .continue_work(
                         &held,
-                        &session,
+                        &ctx,
                         None,
                         note,
                         told_reviews(&carried),
                         Some(row.choice()),
+                        None,
                     )
                     .await;
                 self.settle_continuation(&row.session_id, result);

@@ -64,6 +64,12 @@ pub const EXPORT_VERSION: u32 = 1;
 /// Why a save was taken.
 pub const BEFORE_COMPACTION: &str = "compaction";
 pub const BEFORE_RESTART: &str = "restart";
+/// Taken as the node put the session away (`suspended`), so what it had is
+/// kept for whatever carries it on.
+pub const BEFORE_SUSPEND: &str = "suspend";
+/// Not a save: the conversation rendered into the handoff bundle of the
+/// session that carries this one on (`session::handoff`).
+pub const BEFORE_HANDOFF: &str = "handoff";
 
 /// The most events a conversation is rendered from. A session's log is
 /// bounded long before this.
@@ -352,7 +358,7 @@ pub fn export(session_id: &str, saved: &Saved, contents: Vec<Value>) -> Value {
 /// The node's copy of a volume, where it is read and written: the files
 /// store's own tree where the node keeps the volume, or else a copy exported
 /// out of the runtime and imported back whole.
-enum NodeCopy {
+pub(crate) enum NodeCopy {
     Kept(PathBuf),
     Exported(tempfile::TempDir),
 }
@@ -379,7 +385,10 @@ impl NodeCopy {
     }
 
     /// The copy of a volume that exists, for reading.
-    async fn existing(backend: &dyn Backend, volume: &str) -> Result<Option<Self>, String> {
+    pub(crate) async fn existing(
+        backend: &dyn Backend,
+        volume: &str,
+    ) -> Result<Option<Self>, String> {
         if let Some(tree) = backend
             .files_for(volume)
             .and_then(|store| store.tree(volume))
@@ -392,7 +401,7 @@ impl NodeCopy {
         Self::open(backend, volume).await.map(Some)
     }
 
-    fn root(&self) -> PathBuf {
+    pub(crate) fn root(&self) -> PathBuf {
         match self {
             NodeCopy::Kept(tree) => tree.clone(),
             NodeCopy::Exported(tmp) => tmp.path().join("volume"),
@@ -452,7 +461,7 @@ fn next_index(dir: &Path) -> u32 {
 }
 
 /// Copy a file or a directory, never following a link out of it.
-fn copy_entry(source: &Path, dest: &Path) -> std::io::Result<()> {
+pub(crate) fn copy_entry(source: &Path, dest: &Path) -> std::io::Result<()> {
     let meta = std::fs::symlink_metadata(source)?;
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent)?;
@@ -468,7 +477,7 @@ fn copy_entry(source: &Path, dest: &Path) -> std::io::Result<()> {
 }
 
 /// Every regular file under `under`, relative to `base`, in path order.
-fn list_files(base: &Path, under: &Path, out: &mut Vec<SavedFile>) {
+pub(crate) fn list_files(base: &Path, under: &Path, out: &mut Vec<SavedFile>) {
     let Ok(entries) = std::fs::read_dir(under) else {
         return;
     };
@@ -491,7 +500,7 @@ fn list_files(base: &Path, under: &Path, out: &mut Vec<SavedFile>) {
     }
 }
 
-fn session_events(store: &Store, session_id: &str) -> Result<Vec<EventRow>, String> {
+pub(crate) fn session_events(store: &Store, session_id: &str) -> Result<Vec<EventRow>, String> {
     let mut events = Vec::new();
     let mut after = 0;
     loop {
@@ -515,6 +524,8 @@ pub fn render_conversation(session_id: &str, events: &[EventRow], moment: &Momen
     let mut out = format!("# Conversation of session {session_id}\n\n");
     let before = match moment.before {
         BEFORE_RESTART => "its harness was restarted".to_string(),
+        BEFORE_SUSPEND => "it was suspended".to_string(),
+        BEFORE_HANDOFF => "another session carried its work on".to_string(),
         _ => match moment.trigger.as_deref() {
             Some(trigger) => format!("a compaction ({trigger})"),
             None => "a compaction".to_string(),
@@ -537,6 +548,7 @@ pub fn render_conversation(session_id: &str, events: &[EventRow], moment: &Momen
                 let who = match p["origin"].as_str() {
                     Some("kickoff") => "The node's kickoff",
                     Some("node") => "The node",
+                    Some("agent") => "Another agent",
                     _ => "Operator",
                 };
                 out.push_str(&format!("\n## {who} · {at}\n\n{}\n", text("text")));
@@ -656,7 +668,7 @@ fn quote(text: &str) -> String {
 }
 
 /// Milliseconds since the epoch as `YYYY-MM-DD HH:MM:SS UTC`.
-fn utc(ms: i64) -> String {
+pub(crate) fn utc(ms: i64) -> String {
     let secs = ms.div_euclid(1000);
     let (days, rem) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
     // Howard Hinnant's civil_from_days.

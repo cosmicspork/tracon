@@ -2603,6 +2603,10 @@ impl Supervisor {
         self.record(ek::SESSION_SUSPENDED, None, detail);
         self.record(ek::STATE, None, state);
         self.publish_session();
+        // What it had is kept for whatever carries it on: its conversation,
+        // transcript and scratchpad, from the sandbox's trees taken back now.
+        self.save_context(crate::session::saved::BEFORE_SUSPEND, None)
+            .await;
         let _ = tokio::time::timeout(CANCEL_TIMEOUT, self.handle.close()).await;
         self.record_resume_point();
         self.remove_container().await;

@@ -2922,7 +2922,7 @@ async fn a_session_a_restart_ended_can_be_continued_once() {
         .unwrap_or_default();
     assert!(note.contains(&id), "{note}");
     assert!(note.contains("restarted"), "{note}");
-    assert!(note.contains("inherit none of its context"), "{note}");
+    assert!(note.contains("handed you what that session left"), "{note}");
 
     let (status, answer) = h
         .call("POST", &format!("/api/sessions/{id}/continue"), None)
@@ -2972,7 +2972,7 @@ async fn a_session_whose_harness_died_can_be_continued() {
     assert!(note.contains("harness process died"), "{note}");
     assert!(note.contains("killed by SIGKILL (exit 137)"), "{note}");
     assert!(note.contains("background"), "{note}");
-    assert!(note.contains("inherit none of its context"), "{note}");
+    assert!(note.contains("handed you what that session left"), "{note}");
 }
 
 fn published_review(id: &str, session: &str) -> tracon::store::ReviewRow {
