@@ -509,6 +509,22 @@ test('a provider whose models the file lists edits each model where it is', () =
   ])
 })
 
+test('a written empty list behind loaded defaults is written whole: removing all or one saves', () => {
+  const c: FieldContext = {
+    keys: PROVIDER_KEYS,
+    document: { providers: { anthropic: { models: [] } } },
+    effective: { providers: { anthropic: ANTHROPIC } },
+    redacted: '<redacted>',
+    local: false,
+  }
+  const rows = ANTHROPIC.models.map((model, origin) => ({ origin, model: { ...model } }))
+  expect(modelOps(c, 'anthropic', rows)).toEqual([])
+  expect(modelOps(c, 'anthropic', [])).toEqual([{ op: 'set', key: 'providers.anthropic.models', value: [] }])
+  expect(modelOps(c, 'anthropic', rows.slice(1))).toEqual([
+    { op: 'set', key: 'providers.anthropic.models', value: [{ id: 'haiku', name: 'Claude Haiku' }] },
+  ])
+})
+
 test('parallel tool calls are on unless a model turns them off, so only off is written', () => {
   const written = { providers: { 'my.p': { ...ANTHROPIC, models: [{ id: 'sonnet' }] } } }
   const c: FieldContext = { keys: PROVIDER_KEYS, document: written, effective: { providers: { 'my.p': { ...ANTHROPIC, models: [{ id: 'sonnet' }] } } }, redacted: '<redacted>', local: false }

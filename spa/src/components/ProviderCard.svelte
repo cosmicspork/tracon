@@ -578,6 +578,8 @@
           <div class="models">
             {#if discovered}
               <small class="note">An entry with a listed model's id changes only what it sets; another id adds a model; Hide leaves one out of the picker.</small>
+            {:else if defaulted && models.length}
+              <small class="note">Built-in defaults: node.toml names no models for {p.name}. Saving an edit writes the list to node.toml; removing every model writes <code>models = []</code>, which offers none.</small>
             {/if}
             {#if models.length}
               <div class="mrow mhead" aria-hidden="true">

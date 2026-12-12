@@ -674,8 +674,9 @@ shape = "anthropic"                 # or "openai", "openai-codex"; the shape als
 #   # by default). An effort the provider does not list for the model is refused at the save; one it
 #   # stops listing is launched as the nearest it supports, and the node logs it
 # ]                                 # without discovery (or before the first listing), exactly what is
-                                    # offered; a built-in provider left without models falls back on the
-                                    # current generation until it is listed. `output`, `reasoning` and
+                                    # offered; a built-in provider with no `models` key falls back on the
+                                    # current generation until it is listed, and `models = []` declares
+                                    # none on purpose. `output`, `reasoning` and
                                     # `attachment` were removed (#1318): read by nothing, they are taken
                                     # out of node.toml on start, the original kept as node.toml.pre-models
 # [providers.anthropic.price]
