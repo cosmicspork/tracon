@@ -1576,6 +1576,35 @@ impl Manager {
         Ok(adapter)
     }
 
+    /// The last update seq of `row`'s conversation `harness_session_id`:
+    /// the resume point its supervisor recorded when it stopped the harness,
+    /// or for a session stopped before that was recorded, the highest seq
+    /// the harness logged for it in `log`, in the node's copy of its scratch
+    /// volume. None when neither says.
+    async fn resume_seq(
+        &self,
+        row: &SessionRow,
+        harness_session_id: &str,
+        log: &str,
+    ) -> Option<u64> {
+        let recorded = self
+            .store
+            .last_event_payload(&row.id, ek::HARNESS_RESUME_POINT)
+            .ok()
+            .flatten()
+            .filter(|point| point["harness_session_id"] == harness_session_id)
+            .and_then(|point| point["last_seq"].as_u64());
+        if recorded.is_some() {
+            return recorded;
+        }
+        let text = saved::scratch_file(self.backend.as_ref(), &row.id, log).await?;
+        text.lines()
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .filter(|e| e["event"] == "update" && e["session_id"] == harness_session_id)
+            .filter_map(|e| e["seq"].as_u64())
+            .max()
+    }
+
     /// Whether the operator can ask `id` again in its own conversation, and
     /// compact it; with the reason when it cannot be asked.
     pub async fn askable(&self, id: &str) -> Result<Askable, SessionError> {
@@ -1635,6 +1664,21 @@ impl Manager {
             Some(Ask::Message(text)) => Some(text.clone()),
             Some(Ask::Compact) | None => None,
         };
+        // Where its conversation stood, so the harness's replay of what the
+        // node already recorded is not recorded again.
+        let last_seq = match adapter.update_log() {
+            None => 0,
+            Some(log) => self
+                .resume_seq(&was, &harness_session_id, log)
+                .await
+                .ok_or_else(|| {
+                    SessionError::Rejected(
+                        "its conversation cannot be restored: its last update seq was not \
+                         recorded; Continue carries the work on in a new session"
+                            .into(),
+                    )
+                })?,
+        };
         if !self.store.reopen_session(id, &was.state)? {
             return Err(SessionError::Rejected(
                 "it changed while it was being reopened; look again".into(),
@@ -1678,7 +1722,7 @@ impl Manager {
         let reopened = Reopened {
             resume: crate::adapter::Resume {
                 harness_session_id,
-                last_seq: 0,
+                last_seq,
             },
             from: was.clone(),
             compact: matches!(ask, Some(Ask::Compact)),

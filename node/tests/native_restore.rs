@@ -362,6 +362,11 @@ async fn a_harness_that_dies_mid_turn_is_started_again_and_carries_the_turn_on()
             last_seq: 7,
         })]
     );
+    // Where it was relaunched from is recorded, for a later reopening.
+    let points = rig.events("harness_resume_point");
+    assert_eq!(points.len(), 1, "{points:?}");
+    assert_eq!(points[0]["harness_session_id"], "h-1");
+    assert_eq!(points[0]["last_seq"], 7);
     // The cut turn is charged what the gateway saw, and said to be interrupted.
     let ends = rig.events("turn_end");
     assert_eq!(ends.len(), 1);
@@ -389,6 +394,22 @@ async fn a_harness_that_dies_mid_turn_is_started_again_and_carries_the_turn_on()
     assert!(told.contains("background"), "{told}");
     assert!(told.contains("outcome is unknown"), "{told}");
     assert_eq!(rig.state(), "running");
+}
+
+/// A session that ends records where its conversation stood, so reopening
+/// it does not record the harness's replay again.
+#[tokio::test]
+async fn an_ended_session_records_its_resume_point() {
+    let rig = Rig::start().await;
+    rig.commands
+        .send(Command::End(tracon::session::state::EndReason::PhaseDone))
+        .await
+        .unwrap();
+    rig.wait("the end", |r| r.state() == "closed").await;
+    let points = rig.events("harness_resume_point");
+    assert_eq!(points.len(), 1, "{points:?}");
+    assert_eq!(points[0]["harness_session_id"], "h-1");
+    assert_eq!(points[0]["last_seq"], 7);
 }
 
 /// A harness the out-of-memory killer ended would die the same way again:

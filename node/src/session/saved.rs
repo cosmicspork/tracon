@@ -248,6 +248,27 @@ pub fn event_payload(manifest: &Manifest) -> Value {
     })
 }
 
+/// A file in the node's copy of `session_id`'s scratch volume, as text, by
+/// its path relative to the volume's root. None when the volume or the file
+/// is not there, or `relative` would leave the volume.
+pub async fn scratch_file(
+    backend: &dyn Backend,
+    session_id: &str,
+    relative: &str,
+) -> Option<String> {
+    let path = Path::new(relative);
+    if path.is_absolute()
+        || path
+            .components()
+            .any(|c| !matches!(c, std::path::Component::Normal(_)))
+    {
+        return None;
+    }
+    let volume = crate::workspace::scratch_volume_name(session_id);
+    let copy = NodeCopy::existing(backend, &volume).await.ok()??;
+    std::fs::read_to_string(copy.root().join(path)).ok()
+}
+
 /// Every save of a session, oldest first.
 pub async fn list(backend: &dyn Backend, session_id: &str) -> Result<Vec<Manifest>, String> {
     let volume = crate::workspace::scratch_volume_name(session_id);

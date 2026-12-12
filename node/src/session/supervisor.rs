@@ -2562,6 +2562,7 @@ impl Supervisor {
         self.set_state(state, Some(reason));
         let _ = tokio::time::timeout(CANCEL_TIMEOUT, self.handle.cancel()).await;
         let _ = tokio::time::timeout(CANCEL_TIMEOUT, self.handle.close()).await;
+        self.record_resume_point();
         // After close, so a model stream the cancel cut has been counted.
         self.settle_interrupted_turn(in_flight);
         self.remove_container().await;
@@ -2603,8 +2604,25 @@ impl Supervisor {
         self.record(ek::STATE, None, state);
         self.publish_session();
         let _ = tokio::time::timeout(CANCEL_TIMEOUT, self.handle.close()).await;
+        self.record_resume_point();
         self.remove_container().await;
         self.reject_open_permissions().await;
+    }
+
+    /// Record where the harness's conversation stands, for a reopening to
+    /// carry on from ([`ek::HARNESS_RESUME_POINT`]). Nothing for a harness
+    /// with no resume point.
+    fn record_resume_point(&self) {
+        if let Some(resume) = self.handle.resume_point() {
+            self.record(
+                ek::HARNESS_RESUME_POINT,
+                None,
+                json!({
+                    "harness_session_id": resume.harness_session_id,
+                    "last_seq": resume.last_seq,
+                }),
+            );
+        }
     }
 
     /// Whether a harness exit is one this supervisor starts the harness again
@@ -2646,6 +2664,7 @@ impl Supervisor {
             return None;
         }
         let resume = self.handle.resume_point()?;
+        self.record_resume_point();
         self.reject_open_permissions_because("denied: the harness restarted")
             .await;
         // The new process rebuilds its context from the harness's record:
