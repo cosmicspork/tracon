@@ -60,22 +60,30 @@ pub fn target(home: &str) -> String {
 pub enum Kind {
     /// A new session on the same node and workspace.
     Continue,
+    /// The work moved to another node: same branch, its task taken over.
+    Move,
+    /// A fork: a branch of its own, its own task or none, the bundle
+    /// read-only context and the scratchpad copied, then its own.
+    Fork,
 }
 
 impl Kind {
     pub fn as_str(self) -> &'static str {
         match self {
             Kind::Continue => "continue",
+            Kind::Move => "move",
+            Kind::Fork => "fork",
         }
     }
 }
 
 /// One prompt a session in the lineage was given.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Prompt {
     pub session: String,
     /// Who gave it: `None` for the operator, `agent` for another agent,
     /// `kickoff` for the node's first prompt of a phase.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
     pub text: String,
 }
@@ -146,13 +154,14 @@ fn capped(text: &str, max: usize) -> String {
 }
 
 /// The work item a session was on, as its successor is told it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Item {
     pub id: String,
     pub title: String,
     pub state: String,
     pub body: String,
     /// The plan written for it, by its document slug.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<String>,
 }
 
@@ -220,73 +229,125 @@ impl Context {
     /// to tell after it: decisions, carried reviews, a setup change.
     pub fn prompt(&self, why: &str) -> String {
         let old = &self.old;
-        let home = "~";
-        let mut note = format!(
-            "{why}\n\nYou carry its work on in its workspace, exactly as it left it, on branch \
-             `{}`.",
+        let mut workspace = format!(
+            "You carry its work on in its workspace, exactly as it left it, on branch `{}`.",
             self.branch()
         );
         if self.head.as_deref().is_some_and(|head| head != old.branch) {
-            note.push_str(&format!(
+            workspace.push_str(&format!(
                 " (The session was started on `{}`; HEAD is on `{}` now.)",
                 old.branch,
                 self.branch()
             ));
         }
-        match &self.root_prompt {
-            Some(root) => {
-                let whose = if root.session == old.id {
-                    "it was".to_string()
-                } else {
-                    format!(
-                        "the first session of this work ({}) was",
-                        crate::names::session(&root.session)
-                    )
-                };
-                note.push_str(&format!(
-                    "\n\nThe task, as {whose} first given it:\n\n{}",
-                    quote(&capped(&root.text, ROOT_PROMPT_CHARS))
-                ));
-            }
-            None => note.push_str("\n\nNo first prompt was recorded for this work."),
-        }
-        if !self.later.is_empty() {
-            let skipped = self.later.len().saturating_sub(LATER_PROMPTS);
-            note.push_str("\n\nWhat it was told after that, oldest first:");
-            if skipped > 0 {
-                note.push_str(&format!(
-                    " ({skipped} earlier ones are in `brief.md` and not repeated here)"
-                ));
-            }
-            for prompt in self.later.iter().skip(skipped) {
-                let who = match prompt.origin.as_deref() {
-                    Some("agent") => "Another agent",
-                    _ => "The operator",
-                };
-                note.push_str(&format!(
-                    "\n\n{who}:\n\n{}",
-                    quote(&capped(&prompt.text, LATER_PROMPT_CHARS))
-                ));
-            }
-        }
-        if let Some(item) = &self.item {
+        compose(&Compose {
+            why,
+            workspace: &workspace,
+            old_id: &old.id,
+            root_prompt: self.root_prompt.as_ref(),
+            later: &self.later,
+            item: self.item.as_ref(),
+            bundle: Bundle::Here,
+        })
+    }
+}
+
+/// Where the bundle of the session carried on is, for its successor's
+/// first prompt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Bundle<'a> {
+    /// Built here, on the node that ran it: everything it left.
+    Here,
+    /// Arrived in a transfer package from `node`; `sent_transcript` when the
+    /// operator sent its whole log and transcript with it.
+    Arrived {
+        node: &'a str,
+        sent_transcript: bool,
+    },
+    /// None: the package came from a node that sends no bundle.
+    None,
+}
+
+/// What [`compose`] writes a first prompt from.
+pub struct Compose<'a> {
+    /// The real reason, first.
+    pub why: &'a str,
+    /// Where the work is: its workspace and branch.
+    pub workspace: &'a str,
+    /// The session carried on, whose bundle it is.
+    pub old_id: &'a str,
+    pub root_prompt: Option<&'a Prompt>,
+    pub later: &'a [Prompt],
+    pub item: Option<&'a Item>,
+    pub bundle: Bundle<'a>,
+}
+
+/// The one first prompt of a session that carries another on, for every
+/// kind (continue, move, fork): `why`, the workspace, the lineage's root
+/// prompt, the later prompts, the work item and the handoff files. Callers
+/// add what is theirs to tell after it.
+pub fn compose(c: &Compose<'_>) -> String {
+    let home = "~";
+    let mut note = format!("{}\n\n{}", c.why, c.workspace);
+    match c.root_prompt {
+        Some(root) => {
+            let whose = if root.session == c.old_id {
+                "it was".to_string()
+            } else {
+                format!(
+                    "the first session of this work ({}) was",
+                    crate::names::session(&root.session)
+                )
+            };
             note.push_str(&format!(
-                "\n\nIt was working on work item {} ({}), now {}.",
-                item.id, item.title, item.state
+                "\n\nThe task, as {whose} first given it:\n\n{}",
+                quote(&capped(&root.text, ROOT_PROMPT_CHARS))
             ));
-            if !item.body.trim().is_empty() {
-                note.push_str(&format!(
-                    "\n\n{}",
-                    quote(&capped(&item.body, ITEM_BODY_CHARS))
-                ));
-            }
-            if let Some(slug) = &item.plan {
-                note.push_str(&format!(
-                    "\n\nIts plan is document `{slug}`; `doc_read` returns it whole."
-                ));
-            }
         }
+        None if c.bundle != Bundle::None => {
+            note.push_str("\n\nNo first prompt was recorded for this work.")
+        }
+        None => {}
+    }
+    if !c.later.is_empty() {
+        let skipped = c.later.len().saturating_sub(LATER_PROMPTS);
+        note.push_str("\n\nWhat it was told after that, oldest first:");
+        if skipped > 0 {
+            note.push_str(&format!(
+                " ({skipped} earlier ones are in `brief.md` and not repeated here)"
+            ));
+        }
+        for prompt in c.later.iter().skip(skipped) {
+            let who = match prompt.origin.as_deref() {
+                Some("agent") => "Another agent",
+                _ => "The operator",
+            };
+            note.push_str(&format!(
+                "\n\n{who}:\n\n{}",
+                quote(&capped(&prompt.text, LATER_PROMPT_CHARS))
+            ));
+        }
+    }
+    if let Some(item) = c.item {
         note.push_str(&format!(
+            "\n\nIt was working on work item {} ({}), now {}.",
+            item.id, item.title, item.state
+        ));
+        if !item.body.trim().is_empty() {
+            note.push_str(&format!(
+                "\n\n{}",
+                quote(&capped(&item.body, ITEM_BODY_CHARS))
+            ));
+        }
+        if let Some(slug) = &item.plan {
+            note.push_str(&format!(
+                "\n\nIts plan is document `{slug}`; `doc_read` returns it whole."
+            ));
+        }
+    }
+    let id = c.old_id;
+    match c.bundle {
+        Bundle::Here => note.push_str(&format!(
             "\n\nThe node handed you what that session left, read-only, in \
              `{home}/{DIR}/{id}/`: start with `{BRIEF}` (every prompt, message, question and \
              answer, review and report, without tool output). `{CONVERSATION}` is its whole log, \
@@ -295,10 +356,39 @@ impl Context {
              scratchpad was also copied into yours, `{home}/scratchpad`, to keep using. Read the \
              brief and the workspace (the diff against the branch point) before changing \
              anything.",
-            id = old.id,
-        ));
-        note
+        )),
+        Bundle::Arrived {
+            node,
+            sent_transcript,
+        } => {
+            note.push_str(&format!(
+                "\n\nWhat that session left came with the work, read-only, in \
+                 `{home}/{DIR}/{id}/`: start with `{BRIEF}` (every prompt, message, question and \
+                 answer, review and report, without tool output); `{SCRATCHPAD}/` is its notes, \
+                 and `{MANIFEST}` lists what is there and anything left out or cut. Its \
+                 scratchpad was also copied into yours, `{home}/scratchpad`, to keep using."
+            ));
+            if sent_transcript {
+                note.push_str(&format!(
+                    " The operator sent its whole log (`{CONVERSATION}`) and its harness's own \
+                     record (`{TRANSCRIPT}/`) with it, capped and with secret-looking lines \
+                     redacted."
+                ));
+            } else {
+                note.push_str(&format!(
+                    " Its whole log (`{CONVERSATION}`) and its harness's own record \
+                     (`{TRANSCRIPT}/`) stayed on node {}; they were not sent.",
+                    crate::names::node(node, None)
+                ));
+            }
+            note.push_str(" Read the brief and the workspace before changing anything.");
+        }
+        Bundle::None => note.push_str(
+            "\n\nIt came from a node that sends none of a session's conversation: you have \
+             the work, and what is said here, but not its brief, log or scratchpad.",
+        ),
     }
+    note
 }
 
 /// `text` as a Markdown quotation.
@@ -507,6 +597,257 @@ pub async fn deliver(
         serde_json::to_vec_pretty(&manifest).unwrap_or_default(),
     )?;
     Ok(manifest)
+}
+
+/// The most of a scratchpad a transfer package carries, in bytes and files.
+pub const SCRATCHPAD_BYTES: usize = 4 * 1024 * 1024;
+pub const SCRATCHPAD_FILES: usize = 1_000;
+/// The most a bundle in a transfer package carries in all, before encoding.
+pub const BUNDLE_BYTES: usize = 8 * 1024 * 1024;
+/// The most files a bundle in a transfer package carries in all.
+pub const BUNDLE_FILES: usize = 2_000;
+/// The most later prompts a package carries, the newest kept.
+pub const PACKAGE_LATER_PROMPTS: usize = 64;
+
+/// Redact secret-looking lines, as report drafts are.
+fn redacted(text: &str) -> String {
+    crate::mcp::operator::scrub(text)
+}
+
+/// A prompt as a package carries it: capped and redacted.
+fn leaving(prompt: &Prompt, max: usize) -> Prompt {
+    Prompt {
+        session: prompt.session.clone(),
+        origin: prompt.origin.clone(),
+        text: redacted(&capped(&prompt.text, max)),
+    }
+}
+
+/// The bundle of `old` as it leaves this node in a transfer package for a
+/// move or a fork (`kind`): `brief.md`, the scratchpad, the prompts and the
+/// work item always; `conversation.md` and `transcript/` only when the
+/// operator ticked `send_transcript`. Text is redacted of secret-looking
+/// lines; a file that is not text is left on the source, as is anything over
+/// the caps, and the manifest says what and why.
+pub async fn for_transfer(
+    store: &Store,
+    backend: &dyn Backend,
+    adapter: Option<&dyn HarnessAdapter>,
+    kind: Kind,
+    old: &SessionRow,
+    send_transcript: bool,
+) -> std::io::Result<crate::transfers::TransferHandoff> {
+    use base64::Engine;
+    let staged = tempfile::tempdir()?;
+    let built = deliver(store, backend, adapter, kind, old, staged.path()).await?;
+    let dir = staged.path().join(DIR).join(&old.id);
+    let mut listed = Vec::new();
+    saved::list_files(&dir, &dir, &mut listed);
+    // The brief first, then the scratchpad, then what is sent on request:
+    // the caps keep what matters most.
+    let rank = |path: &str| match path {
+        BRIEF => 0,
+        p if p.starts_with(&format!("{SCRATCHPAD}/")) => 1,
+        CONVERSATION => 2,
+        _ => 3,
+    };
+    listed.sort_by_key(|f| (rank(&f.path), f.path.clone()));
+    let mut files = Vec::new();
+    let mut sent: Vec<Value> = Vec::new();
+    let mut left: Vec<Value> = Vec::new();
+    let mut total = 0usize;
+    let mut pad_bytes = 0usize;
+    let mut pad_files = 0usize;
+    let mut redactions = 0usize;
+    for file in listed {
+        let path = file.path;
+        if path == MANIFEST {
+            continue;
+        }
+        let on_request = path == CONVERSATION || path.starts_with(&format!("{TRANSCRIPT}/"));
+        if on_request && !send_transcript {
+            continue;
+        }
+        if !crate::transfers::path_travels(&path) {
+            left.push(json!({"path": path, "why": "its name cannot travel in a package"}));
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(dir.join(&path)) else {
+            left.push(json!({"path": path, "why": "it could not be read"}));
+            continue;
+        };
+        let Ok(text) = String::from_utf8(bytes) else {
+            left.push(json!({"path": path, "why": "it is not text, so it could not be checked for secrets"}));
+            continue;
+        };
+        let clean = redacted(&text);
+        redactions += clean
+            .lines()
+            .filter(|l| *l == "[redacted secret-looking content]")
+            .count()
+            .saturating_sub(
+                text.lines()
+                    .filter(|l| *l == "[redacted secret-looking content]")
+                    .count(),
+            );
+        let size = clean.len();
+        let in_pad = path.starts_with(&format!("{SCRATCHPAD}/"));
+        let over = if in_pad
+            && (pad_files + 1 > SCRATCHPAD_FILES || pad_bytes + size > SCRATCHPAD_BYTES)
+        {
+            Some("the scratchpad is over its cap (4 MiB, 1,000 files)")
+        } else if files.len() + 1 > BUNDLE_FILES || total + size > BUNDLE_BYTES {
+            Some("the bundle is over its cap (8 MiB, 2,000 files)")
+        } else {
+            None
+        };
+        if let Some(why) = over {
+            left.push(json!({"path": path, "bytes": size, "why": why}));
+            continue;
+        }
+        if in_pad {
+            pad_files += 1;
+            pad_bytes += size;
+        }
+        total += size;
+        sent.push(json!({"path": path, "bytes": size}));
+        files.push(crate::transfers::TransferFile {
+            path,
+            mode: 0o100644,
+            content_b64: base64::engine::general_purpose::STANDARD.encode(clean.as_bytes()),
+        });
+    }
+    if !send_transcript {
+        left.push(json!({
+            "path": format!("{CONVERSATION}, {TRANSCRIPT}/"),
+            "why": "a session's whole log stays on its node unless the operator sends it with the move or fork",
+        }));
+    }
+    // Bundles it was handed in turn stay where they are.
+    if staged
+        .path()
+        .join(DIR)
+        .read_dir()
+        .is_ok_and(|mut d| d.nth(1).is_some())
+    {
+        left.push(json!({"path": "earlier handoffs", "why": "the bundles it was handed stay on its node"}));
+    }
+    let chain = lineage(store, old);
+    let (root_prompt, later) = prompts(store, &chain);
+    let later: Vec<Prompt> = later
+        .iter()
+        .skip(later.len().saturating_sub(PACKAGE_LATER_PROMPTS))
+        .map(|p| leaving(p, LATER_PROMPT_CHARS))
+        .collect();
+    let item = old
+        .work_item_id
+        .as_deref()
+        .filter(|id| !id.trim().is_empty())
+        .and_then(|id| Item::of(store, id))
+        .map(|item| Item {
+            body: redacted(&capped(&item.body, ITEM_BODY_CHARS)),
+            title: capped(&item.title, 512),
+            ..item
+        });
+    let root_id = chain.first().map_or(old.id.clone(), |s| s.id.clone());
+    let manifest = json!({
+        "old_id": old.id,
+        "root_id": root_id,
+        "kind": kind.as_str(),
+        "harness": old.harness_id,
+        "through_seq": built["through_seq"],
+        "files": sent,
+        "missing": built["missing"],
+        "left_on_source": left,
+        "sent_transcript": send_transcript,
+        "sent_on_request": send_transcript,
+        "redacted_lines": redactions,
+    });
+    Ok(crate::transfers::TransferHandoff {
+        kind: kind.as_str().to_string(),
+        root_session_id: root_id,
+        continued_from: old.continued_from.clone(),
+        forked_from: old.forked_from.clone(),
+        tokens_used: old.tokens_used,
+        started_by: old.started_by.clone(),
+        root_prompt: root_prompt.map(|p| leaving(&p, ROOT_PROMPT_CHARS)),
+        later,
+        item,
+        files,
+        manifest,
+        sent_transcript: send_transcript,
+    })
+}
+
+/// Where a bundle that arrived in a transfer package waits for the session
+/// it is for, by that session's workspace.
+fn inbound_dir(workspace_id: &str) -> std::path::PathBuf {
+    crate::config::Config::state_dir()
+        .join("handoff-inbound")
+        .join(workspace_id)
+}
+
+/// Keep a bundle that arrived from `source_id`'s node for the session that
+/// will start on `workspace_id`: [`take_inbound`] writes it into that
+/// session's scratch volume as a bundle built here would be.
+pub fn stage_inbound(
+    workspace_id: &str,
+    source_id: &str,
+    handoff: &crate::transfers::TransferHandoff,
+) -> std::io::Result<()> {
+    use base64::Engine;
+    let dir = inbound_dir(workspace_id).join(source_id);
+    if dir.exists() {
+        std::fs::remove_dir_all(&dir)?;
+    }
+    std::fs::create_dir_all(&dir)?;
+    for file in &handoff.files {
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(&file.content_b64)
+            .map_err(std::io::Error::other)?;
+        let dest = dir.join(&file.path);
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(dest, bytes)?;
+    }
+    std::fs::write(
+        dir.join(MANIFEST),
+        serde_json::to_vec_pretty(&handoff.manifest).unwrap_or_default(),
+    )
+}
+
+/// Write the bundles waiting for `workspace_id` into the new session's
+/// scratch staging (`scratch`), under `handoff/<source-id>/`, and copy each
+/// one's scratchpad into its own. Whether there were any.
+pub fn take_inbound(workspace_id: &str, scratch: &Path) -> bool {
+    let dir = inbound_dir(workspace_id);
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return false;
+    };
+    let mut handed = false;
+    for entry in entries.flatten() {
+        let from = entry.path();
+        if !from.is_dir() {
+            continue;
+        }
+        let dest = scratch.join(DIR).join(entry.file_name());
+        if let Err(error) = saved::copy_entry(&from, &dest) {
+            tracing::warn!(%error, "an arrived handoff bundle was not written");
+            continue;
+        }
+        let pad = from.join(SCRATCHPAD);
+        if pad.is_dir() {
+            if let Err(error) =
+                crate::workspace::copy_tree(&pad, &scratch.join(saved::SCRATCHPAD), false)
+            {
+                tracing::warn!(%error, "an arrived scratchpad was not copied");
+            }
+        }
+        handed = true;
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    handed
 }
 
 #[cfg(test)]
@@ -733,6 +1074,95 @@ mod tests {
             read(&staged.path().join("handoff/earlier/brief.md")),
             "older"
         );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// What leaves the node for a move: the brief and the scratchpad,
+    /// redacted, with the whole log and transcript left on the source unless
+    /// sent on request, and anything over the scratchpad's cap left too, each
+    /// named in the manifest.
+    #[tokio::test]
+    async fn a_transfer_bundle_keeps_to_the_policy_and_says_what_it_left() {
+        use base64::Engine;
+        let (store, mut old) = two_hops();
+        old.id = format!("transfer-test-{}", uuid::Uuid::now_v7().simple());
+        old.harness_session_id = Some("h-1".into());
+        store.insert_session(&old).unwrap();
+        let root = crate::config::Config::state_dir()
+            .join("local-runtime")
+            .join(crate::workspace::scratch_volume_name(&old.id));
+        std::fs::create_dir_all(root.join("harness/run/sessions")).unwrap();
+        std::fs::write(root.join("harness/run/sessions/h-1.jsonl"), "journal").unwrap();
+        std::fs::create_dir_all(root.join("scratchpad")).unwrap();
+        std::fs::write(
+            root.join("scratchpad/notes.md"),
+            "tried the parser\napi_key=abc123\n",
+        )
+        .unwrap();
+        std::fs::write(root.join("scratchpad/blob.bin"), [0xff, 0xfe, 0x00]).unwrap();
+        std::fs::write(
+            root.join("scratchpad/huge.md"),
+            "x".repeat(SCRATCHPAD_BYTES + 1),
+        )
+        .unwrap();
+        let backend = crate::runner::local::LocalBackend;
+        let native = crate::adapter::native::NativeAdapter::new("1.0.0");
+        let decoded = |b: &crate::transfers::TransferHandoff, path: &str| {
+            b.files.iter().find(|f| f.path == path).map(|f| {
+                String::from_utf8(
+                    base64::engine::general_purpose::STANDARD
+                        .decode(&f.content_b64)
+                        .unwrap(),
+                )
+                .unwrap()
+            })
+        };
+
+        let kept = for_transfer(&store, &backend, Some(&native), Kind::Move, &old, false)
+            .await
+            .unwrap();
+        assert_eq!(kept.kind, "move");
+        assert_eq!(kept.root_session_id, "a");
+        assert!(decoded(&kept, BRIEF).is_some());
+        let notes = decoded(&kept, "scratchpad/notes.md").unwrap();
+        assert!(notes.contains("tried the parser"), "{notes}");
+        assert!(!notes.contains("abc123"), "{notes}");
+        assert!(decoded(&kept, CONVERSATION).is_none());
+        assert!(kept
+            .files
+            .iter()
+            .all(|f| !f.path.starts_with("transcript/")));
+        assert!(decoded(&kept, "scratchpad/huge.md").is_none());
+        assert!(decoded(&kept, "scratchpad/blob.bin").is_none());
+        let left = kept.manifest["left_on_source"].to_string();
+        for named in ["conversation.md", "huge.md", "blob.bin"] {
+            assert!(left.contains(named), "{named} not in {left}");
+        }
+        assert_eq!(kept.manifest["sent_transcript"], false);
+        assert!(kept.manifest["redacted_lines"].as_u64().unwrap() >= 1);
+        assert!(kept.root_prompt.as_ref().unwrap().text.chars().count() <= ROOT_PROMPT_CHARS + 64);
+
+        let sent = for_transfer(&store, &backend, Some(&native), Kind::Fork, &old, true)
+            .await
+            .unwrap();
+        assert!(decoded(&sent, CONVERSATION).is_some());
+        assert_eq!(
+            decoded(&sent, "transcript/harness/run/sessions/h-1.jsonl").as_deref(),
+            Some("journal")
+        );
+        assert_eq!(sent.manifest["sent_transcript"], true);
+
+        // Arrived on a receiver, it is written as a bundle built there
+        // would be, its scratchpad copied forward.
+        let workspace = format!("ws-{}", uuid::Uuid::now_v7().simple());
+        stage_inbound(&workspace, &old.id, &kept).unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        assert!(take_inbound(&workspace, scratch.path()));
+        let dir = scratch.path().join(DIR).join(&old.id);
+        assert!(dir.join(BRIEF).is_file());
+        assert!(dir.join(MANIFEST).is_file());
+        assert!(scratch.path().join("scratchpad/notes.md").is_file());
+        assert!(!take_inbound(&workspace, scratch.path()), "taken once");
         let _ = std::fs::remove_dir_all(root);
     }
 }

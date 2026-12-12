@@ -407,6 +407,8 @@ export const api = {
     delivery?: 'portable' | 'mesh'
     /** `move` takes the candidate's session over and closes it once the receiver imports. */
     intent?: 'handoff' | 'move'
+    /** A move sends the session's whole log and transcript with its handoff (capped, redacted). */
+    send_transcript?: boolean
   }) =>
     call<{ delivery: 'portable' | 'mesh_queued'; transfer: CandidateTransfer; note: string }>(
       'POST',

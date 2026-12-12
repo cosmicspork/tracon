@@ -1529,6 +1529,49 @@ impl Manager {
         .await
     }
 
+    /// The handoff bundle of `old` for a package that moves or forks it
+    /// (`kind`) to `destination`, within what may leave this node; `None`
+    /// when `destination` is a peer that reads no version 3 package, which
+    /// then gets the version 2 package it always did. A portable package
+    /// (no destination) carries it.
+    pub async fn transfer_handoff(
+        &self,
+        old: &SessionRow,
+        kind: handoff::Kind,
+        send_transcript: bool,
+        destination: Option<&str>,
+    ) -> Option<crate::transfers::TransferHandoff> {
+        if let Some(peer) = destination.filter(|peer| *peer != self.node_id) {
+            let reads = self
+                .store
+                .get_node(peer)
+                .ok()
+                .flatten()
+                .and_then(|node| node.transfer_version)
+                .unwrap_or(crate::transfers::TRANSFER_VERSION_HISTORY);
+            if reads < crate::transfers::TRANSFER_VERSION_HANDOFF {
+                return None;
+            }
+        }
+        let adapter = self.adapter_by_id(&old.harness_id).ok();
+        match handoff::for_transfer(
+            &self.store,
+            self.backend.as_ref(),
+            adapter.as_deref(),
+            kind,
+            old,
+            send_transcript,
+        )
+        .await
+        {
+            Ok(bundle) => Some(bundle),
+            Err(error) => {
+                tracing::warn!(session = %old.id, %error, "the package goes without the session's handoff bundle");
+                None
+            }
+        }
+    }
+
     /// Count `successor` against whatever agent started `old`
     /// (`session_starter`), so its caps count the work carried on.
     pub(crate) fn carry_starter(&self, old: &SessionRow, successor: &SessionRow) {
@@ -4943,21 +4986,35 @@ impl Manager {
             )
             .await;
         }
-        // A session carrying another on here is handed what it left.
-        let handed = match spec
+        // A session carrying another on here, or forked from one here, is
+        // handed what it left; one whose work came in a package, what
+        // arrived with it.
+        let carried_on = spec
             .continued_from
             .as_deref()
-            .filter(|_| reopened.is_none())
-            .and_then(|from| self.store.get_session(from).ok().flatten())
-            .filter(|old| old.node_id == self.node_id)
+            .map(|from| (from, handoff::Kind::Continue))
+            .or_else(|| {
+                spec.forked_from
+                    .as_deref()
+                    .map(|from| (from, handoff::Kind::Fork))
+            });
+        let arrived = reopened.is_none()
+            && spec
+                .workspace_id
+                .as_deref()
+                .is_some_and(|workspace| handoff::take_inbound(workspace, &scratch.dir));
+        let handed = match carried_on
+            .filter(|_| reopened.is_none() && !arrived)
+            .and_then(|(from, kind)| Some((self.store.get_session(from).ok().flatten()?, kind)))
+            .filter(|(old, _)| old.node_id == self.node_id)
         {
-            Some(old) => {
+            Some((old, kind)) => {
                 let old_adapter = self.adapter_by_id(&old.harness_id).ok();
                 match handoff::deliver(
                     &self.store,
                     self.backend.as_ref(),
                     old_adapter.as_deref(),
-                    handoff::Kind::Continue,
+                    kind,
                     &old,
                     &scratch.dir,
                 )
@@ -4978,7 +5035,7 @@ impl Manager {
                     }
                 }
             }
-            None => false,
+            None => arrived,
         };
         self.backend
             .import_volume(&scratch.volume, &scratch.dir)

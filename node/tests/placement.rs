@@ -181,6 +181,7 @@ fn node_row(ready: bool) -> NodeRow {
         harnesses_json: None,
         runtimes_json: None,
         holds_operator_key: None,
+        transfer_version: None,
     }
 }
 

@@ -69,6 +69,7 @@ impl Harness {
                 harnesses_json: None,
                 runtimes_json: None,
                 holds_operator_key: None,
+                transfer_version: None,
             })
             .unwrap();
         let events = Arc::new(Mutex::new(None));
@@ -449,6 +450,7 @@ async fn a_refused_node_refuses_sessions_and_says_which_check_failed() {
             harnesses_json: None,
             runtimes_json: None,
             holds_operator_key: None,
+            transfer_version: None,
         })
         .unwrap();
     let (status, body) = h
@@ -500,6 +502,7 @@ async fn a_version_mismatch_blocks_new_sessions() {
             harnesses_json: None,
             runtimes_json: None,
             holds_operator_key: None,
+            transfer_version: None,
         })
         .unwrap();
     let (status, body) = h
@@ -593,6 +596,7 @@ async fn a_draft_survives_the_node_restarting() {
                 harnesses_json: None,
                 runtimes_json: None,
                 holds_operator_key: None,
+                transfer_version: None,
             })
             .unwrap();
         let id = insert_running_session(&store, 1000);
@@ -889,6 +893,7 @@ async fn a_budget_is_not_changed_for_another_nodes_session_or_an_ended_one() {
             harnesses_json: None,
             runtimes_json: None,
             holds_operator_key: None,
+            transfer_version: None,
         })
         .unwrap();
     h.store.insert_session(&away).unwrap();
@@ -1201,6 +1206,7 @@ impl Rig {
                 harnesses_json: None,
                 runtimes_json: None,
                 holds_operator_key: None,
+                transfer_version: None,
             })
             .unwrap();
         let session_id = insert_running_session(&store, budget);
@@ -1917,6 +1923,7 @@ async fn a_stop_that_lands_before_the_startup_handoff_is_never_resurrected() {
             harnesses_json: None,
             runtimes_json: None,
             holds_operator_key: None,
+            transfer_version: None,
         })
         .unwrap();
     let session_id = insert_running_session(&store, 10_000);
@@ -2045,6 +2052,7 @@ async fn reconcile_after_restart_closes_paused_sessions_and_keeps_an_external_fe
             harnesses_json: None,
             runtimes_json: None,
             holds_operator_key: None,
+            transfer_version: None,
         })
         .unwrap();
     let managed_id = insert_running_session(&store, 10_000);
@@ -3223,6 +3231,7 @@ async fn mcp_harness(store_toml: &str) -> (axum::Router, Arc<Store>, Manager) {
             harnesses_json: None,
             runtimes_json: None,
             holds_operator_key: None,
+            transfer_version: None,
         })
         .unwrap();
     let cfg = Arc::new(Config::default());
@@ -3503,6 +3512,7 @@ async fn orientation_on(
             harnesses_json: None,
             runtimes_json: None,
             holds_operator_key: None,
+            transfer_version: None,
         })
         .unwrap();
     // Something to be told: a directive on the channel.
@@ -5541,6 +5551,7 @@ async fn a_harness_that_never_starts_fails_the_session_visibly_and_removes_the_h
             harnesses_json: None,
             runtimes_json: None,
             holds_operator_key: None,
+            transfer_version: None,
         })
         .unwrap();
     let mut cfg = Config::default();
@@ -8289,6 +8300,7 @@ async fn importing_a_package_with_history_recreates_the_branch_and_delivers_the_
             git: Some(carried),
             source: None,
             fork: None,
+            handoff: None,
         },
     )
     .unwrap();
@@ -8498,6 +8510,22 @@ async fn a_fork_on_the_same_node_branches_from_the_sources_workspace_and_leaves_
         "{draft}"
     );
     assert!(draft.contains("which stays with it"), "{draft}");
+    // Handed the source's bundle here, as a continuation is.
+    assert!(draft.contains(&format!("~/handoff/{source}/")), "{draft}");
+    assert!(!draft.contains("inherit none"), "{draft}");
+    let brief = Config::state_dir()
+        .join("local-runtime")
+        .join(tracon::workspace::scratch_volume_name(&fork))
+        .join("handoff")
+        .join(&source)
+        .join("brief.md");
+    for _ in 0..400 {
+        if brief.is_file() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    assert!(brief.is_file(), "{}", brief.display());
 
     // Its workspace: the source's commits on its own branch, the forge's
     // base as the source had it, and nothing uncommitted.
@@ -8647,6 +8675,36 @@ async fn a_fork_from_another_node_starts_here_once_its_package_is_staged() {
         last_check: None,
         waiting_on: Vec::new(),
     };
+    // What the source left, as its node sends it (`handoff::for_transfer`).
+    let handed = {
+        use base64::Engine;
+        let file = |path: &str, text: &str| tracon::transfers::TransferFile {
+            path: path.into(),
+            mode: 0o100644,
+            content_b64: base64::engine::general_purpose::STANDARD.encode(text),
+        };
+        tracon::transfers::TransferHandoff {
+            kind: "fork".into(),
+            root_session_id: source_session.clone(),
+            continued_from: None,
+            forked_from: None,
+            tokens_used: 10,
+            started_by: None,
+            root_prompt: Some(tracon::session::handoff::Prompt {
+                session: source_session.clone(),
+                origin: None,
+                text: "make the cache optional".into(),
+            }),
+            later: Vec::new(),
+            item: None,
+            files: vec![
+                file("brief.md", "# Brief"),
+                file("scratchpad/notes.md", "the cache hides a race"),
+            ],
+            manifest: json!({"old_id": source_session}),
+            sent_transcript: false,
+        }
+    };
     let package = |target: &str, fork: bool| {
         tracon::transfers::export_with(
             &h.store,
@@ -8665,6 +8723,7 @@ async fn a_fork_from_another_node_starts_here_once_its_package_is_staged() {
                     budget_tokens: Some(4242),
                     ..Default::default()
                 }),
+                handoff: fork.then(|| handed.clone()),
             },
         )
         .unwrap()
@@ -8689,7 +8748,10 @@ async fn a_fork_from_another_node_starts_here_once_its_package_is_staged() {
     );
 
     let transfer = package("n1", true);
-    assert_eq!(transfer.payload.version, 2);
+    assert_eq!(
+        transfer.payload.version,
+        tracon::transfers::TRANSFER_VERSION_HANDOFF
+    );
     let staged = tracon::transfers::receive_mesh(
         &h.store,
         "n1",
@@ -8736,6 +8798,32 @@ async fn a_fork_from_another_node_starts_here_once_its_package_is_staged() {
     assert!(
         draft.contains("the-sources-task, which stays with it"),
         "{draft}"
+    );
+    assert!(draft.contains("> make the cache optional"), "{draft}");
+    assert!(
+        draft.contains(&format!("~/handoff/{source_session}/")),
+        "{draft}"
+    );
+    assert!(!draft.contains("inherit none"), "{draft}");
+    // The bundle is in its scratch volume, and the scratchpad copied into
+    // its own, once it has started.
+    let scratch = Config::state_dir()
+        .join("local-runtime")
+        .join(tracon::workspace::scratch_volume_name(&fork.id));
+    let brief = scratch
+        .join("handoff")
+        .join(&source_session)
+        .join("brief.md");
+    for _ in 0..400 {
+        if brief.is_file() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    assert!(brief.is_file(), "{}", brief.display());
+    assert_eq!(
+        std::fs::read_to_string(scratch.join("scratchpad/notes.md")).unwrap(),
+        "the cache hides a race"
     );
 
     let workspace = started["workspace_id"].as_str().unwrap();
@@ -8812,6 +8900,7 @@ async fn the_source_records_a_fork_another_node_started_and_keeps_running() {
                 branch: "feat/x-fork".into(),
                 ..Default::default()
             }),
+            handoff: None,
         },
     )
     .unwrap();
@@ -9107,4 +9196,37 @@ async fn a_provider_clis_output_is_handed_into_the_sessions_workspace() {
         std::fs::read_to_string(workspace.join(".tracon/output/.gitignore")).unwrap(),
         "*\n"
     );
+}
+
+/// A move or fork carries the handoff bundle only to a node whose hello
+/// says it reads version 3 packages; an older peer gets version 2. A
+/// portable package, for a node not known yet, carries it.
+#[tokio::test]
+async fn the_handoff_goes_only_to_a_node_that_reads_it() {
+    state::isolate();
+    let h = Harness::new(1000).await;
+    let id = insert_running_session(&h.store, 1000);
+    let row = h.store.get_session(&id).unwrap().unwrap();
+    h.store.ensure_peer_node("n2").unwrap();
+    let kind = tracon::session::handoff::Kind::Move;
+    assert!(h
+        .manager
+        .transfer_handoff(&row, kind, false, Some("n2"))
+        .await
+        .is_none());
+    let mut peer = h.store.get_node("n2").unwrap().unwrap();
+    peer.transfer_version = Some(tracon::transfers::TRANSFER_VERSION_HANDOFF);
+    h.store.put_node(&peer).unwrap();
+    let bundle = h
+        .manager
+        .transfer_handoff(&row, kind, false, Some("n2"))
+        .await
+        .expect("a bundle for a node that reads it");
+    assert_eq!(bundle.kind, "move");
+    assert!(bundle.files.iter().any(|f| f.path == "brief.md"));
+    assert!(h
+        .manager
+        .transfer_handoff(&row, kind, false, None)
+        .await
+        .is_some());
 }

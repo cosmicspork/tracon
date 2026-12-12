@@ -31,6 +31,7 @@ pub fn node_row(id: &str, name: &str) -> NodeRow {
         harnesses_json: None,
         runtimes_json: None,
         holds_operator_key: None,
+        transfer_version: None,
     }
 }
 

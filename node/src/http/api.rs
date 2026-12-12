@@ -791,6 +791,11 @@ pub struct ExportTransferBody {
     /// handoff, which leaves the source as it is.
     #[serde(default)]
     intent: transfers::TransferIntent,
+    /// A move sends the session's whole log (`conversation.md`) and its
+    /// harness's own record (`transcript/`) with its handoff bundle, capped
+    /// and redacted. Off: they stay on this node.
+    #[serde(default)]
+    send_transcript: bool,
 }
 
 /// The branch's history out of `session`'s workspace, for a package.
@@ -827,6 +832,25 @@ pub(super) async fn capture_branch_from(
     )
     .await
     .map_err(|error| error.to_string())
+}
+
+/// What a moved session has left of its source's budget: none stays none,
+/// and a spent one needs a budget named on import.
+fn moved_budget(source: &transfers::TransferSource) -> ApiResult<i64> {
+    if source.budget_tokens == 0 {
+        return Ok(0);
+    }
+    let left = source.budget_tokens - source.tokens_used;
+    if left <= 0 {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!(
+                "the moved session spent its budget ({} of {} tokens); name a budget to import it",
+                source.tokens_used, source.budget_tokens
+            ),
+        ));
+    }
+    Ok(left)
 }
 
 /// Create a signed portable package. Choosing `mesh` delivers the same package
@@ -892,6 +916,21 @@ pub async fn export_transfer(
                 transfers::TransferIntent::Move,
                 s.manager.waits().of(&session.id),
             )?);
+            // A peer that reads no version 3 package gets the version 2
+            // package it always did; a portable one carries the bundle.
+            let to = match body.delivery {
+                TransferDelivery::Mesh => body.destination_node.as_deref(),
+                TransferDelivery::Portable => None,
+            };
+            extras.handoff = s
+                .manager
+                .transfer_handoff(
+                    session,
+                    crate::session::handoff::Kind::Move,
+                    body.send_transcript,
+                    to,
+                )
+                .await;
         }
     }
     let transfer = transfers::export_with(
@@ -1292,10 +1331,15 @@ pub(super) async fn import_staged(
                 .unwrap_or_default(),
             named => named.to_string(),
         },
-        budget_tokens: body
-            .budget_tokens
-            .or_else(|| fork.and_then(|fork| fork.budget_tokens))
-            .or_else(|| moving.or(forking).map(|source| source.budget_tokens)),
+        // A move takes what the source had left of its budget; a fork has
+        // its own, the source's whole budget unless one was named.
+        budget_tokens: match (body.budget_tokens, moving) {
+            (Some(named), _) => Some(named),
+            (None, Some(source)) => Some(moved_budget(source)?),
+            (None, None) => fork
+                .and_then(|fork| fork.budget_tokens)
+                .or_else(|| forking.map(|source| source.budget_tokens)),
+        },
         initial_prompt: None,
         node_id: None,
         phase,
@@ -1311,7 +1355,11 @@ pub(super) async fn import_staged(
         execute_on: body
             .execute_on
             .or_else(|| fork.and_then(|fork| fork.execute_on)),
-        started_by: crate::session::StartedBy::Operator,
+        // A move keeps whatever started its source, as its package says.
+        started_by: moving
+            .and(transfer.payload.handoff.as_ref())
+            .map(|bundle| crate::session::StartedBy::from_row(bundle.started_by.as_deref()))
+            .unwrap_or(crate::session::StartedBy::Operator),
         sessions_budget_tokens: None,
         also_read: None,
         request_id: None,
@@ -1432,22 +1480,22 @@ pub(super) async fn import_staged(
         }
     };
     spec.workspace_id = Some(workspace.id.clone());
-    spec.initial_prompt = match forking {
-        // A fork is told the task it is on here, which may be one just made.
-        Some(source) => Some(transfers::fork_prompt(&transfers::ForkPrompt {
-            source,
-            origin_node: &transfer.payload.origin_node,
-            head_sha: transfer.payload.candidate["head_sha"]
-                .as_str()
-                .unwrap_or_default(),
-            source_branch: carried.map(|git| git.branch.as_str()),
-            branch: &branch,
-            note: &transfer.payload.context.note,
-            history,
-            work_item_id: work_item_id.as_deref(),
-        })),
-        None => transfers::first_prompt(&transfer, &branch, history),
-    };
+    // What the source left, kept for the session's scratch volume
+    // (`handoff/<source-id>/`, its scratchpad copied), which its start
+    // writes in. A fork is told the task it is on here, which may be one
+    // just made.
+    if let (Some(bundle), Some(source)) = (
+        transfer.payload.handoff.as_ref(),
+        transfer.payload.source.as_ref(),
+    ) {
+        if let Err(error) =
+            crate::session::handoff::stage_inbound(&workspace.id, &source.session_id, bundle)
+        {
+            tracing::warn!(transfer = %id, %error, "the handoff bundle that came with the package was not kept");
+        }
+    }
+    spec.initial_prompt =
+        transfers::first_prompt(&transfer, &branch, history, work_item_id.as_deref());
     let session = match s.manager.create(spec).await {
         Ok(session) => session,
         Err(error) => {
@@ -11290,6 +11338,39 @@ pub async fn enroll_status(State(s): State<AppState>) -> ApiResult<Json<serde_js
         "channels": job.channels,
         "restart_required": job.done && job.error.is_none(),
     })))
+}
+
+#[cfg(test)]
+mod moved_budget_tests {
+    use super::moved_budget;
+
+    /// A move takes what its source had left; none stays none; a spent
+    /// source needs a budget named.
+    #[test]
+    fn a_move_takes_the_remainder_of_its_sources_budget() {
+        let source = |budget_tokens: i64, tokens_used: i64| crate::transfers::TransferSource {
+            intent: crate::transfers::TransferIntent::Move,
+            session_id: "s1".into(),
+            phase: "execute".into(),
+            state: "running".into(),
+            model: "m".into(),
+            harness: "claude".into(),
+            budget_tokens,
+            tokens_used,
+            work_item_id: None,
+            project: None,
+            open_reviews: Vec::new(),
+            last_check: None,
+            waiting_on: Vec::new(),
+        };
+        assert_eq!(moved_budget(&source(1000, 400)).ok(), Some(600));
+        assert_eq!(moved_budget(&source(0, 400)).ok(), Some(0));
+        let Err(super::ApiError(status, why)) = moved_budget(&source(1000, 1000)) else {
+            panic!("a spent source is refused");
+        };
+        assert_eq!(status, axum::http::StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(why.contains("name a budget"), "{why}");
+    }
 }
 
 #[cfg(test)]

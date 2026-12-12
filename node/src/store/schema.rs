@@ -2272,6 +2272,12 @@ const MIGRATIONS: &[&str] = &[
     r#"
     ALTER TABLE mesh_outbox ADD COLUMN expires_ms INTEGER;
     "#,
+    // 118: the newest transfer package version a node reads, as its hello
+    // says (`transfers::TRANSFER_VERSION_HANDOFF` carries the handoff
+    // bundle). NULL is a node that has not said, which reads version 2.
+    r#"
+    ALTER TABLE node ADD COLUMN transfer_version INTEGER;
+    "#,
 ];
 
 /// Migrations that SQL alone cannot express, run right after the numbered

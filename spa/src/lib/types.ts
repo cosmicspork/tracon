@@ -432,6 +432,8 @@ export interface ForkRequest {
   budget_tokens?: number
   work_item_id?: string
   new_item?: { title: string; body?: string }
+  /** A fork on another node is sent the source's whole log and transcript too (capped, redacted). */
+  send_transcript?: boolean
 }
 
 export type ForkResult =

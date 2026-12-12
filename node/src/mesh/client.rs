@@ -3145,6 +3145,7 @@ impl MeshClient {
                     harnesses_json: None,
                     runtimes_json: None,
                     holds_operator_key: None,
+                    transfer_version: None,
                 });
             }
             let _ = self.store.set_last_seen(id, m["last_seen_ms"].as_i64());
