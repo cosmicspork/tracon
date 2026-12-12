@@ -369,6 +369,23 @@ fn retired_opencode_sections(text: &str) -> Vec<&'static str> {
 /// What a `[qa]` table in an older `node.toml` still configures, if anything.
 /// The feature is gone and the table is ignored, but a configured target is
 /// worth one line in the log rather than silence.
+/// The providers whose section in `text` has a `models` key, even an empty
+/// one: `models = []` declares none on purpose, where a section with no key
+/// gets its built-in defaults.
+fn written_models(text: &str) -> std::collections::BTreeSet<String> {
+    let Ok(value) = toml::from_str::<toml::Value>(text) else {
+        return Default::default();
+    };
+    value
+        .get("providers")
+        .and_then(toml::Value::as_table)
+        .into_iter()
+        .flatten()
+        .filter(|(_, section)| section.get("models").is_some())
+        .map(|(name, _)| name.clone())
+        .collect()
+}
+
 fn retired_qa_section(text: &str) -> Option<String> {
     let value: toml::Value = toml::from_str(text).ok()?;
     let qa = value.get("qa")?.as_table()?;
@@ -4759,8 +4776,9 @@ impl Config {
         // credential name or an upstream, and an empty catalogue
         // behind it starts no session. `models = []` is preserved as
         // written only where the operator's file says so.
+        let written = written_models(text);
         for (name, provider) in config.providers.iter_mut() {
-            if provider.models.is_empty() {
+            if provider.models.is_empty() && !written.contains(name.as_str()) {
                 provider.models = default_models(name);
                 provider.models_defaulted = !provider.models.is_empty();
             }
@@ -6406,10 +6424,19 @@ credential = "custom-anthropic"
 
 [providers.openai-codex]
 models = [{ id = "gpt-6" }]
+
+[providers.openai]
+credential = "openai"
+models = []
 "#,
         )
         .unwrap();
         let config = Config::try_load_from(&path).unwrap();
+        // `models = []` declares none on purpose; a missing key gets the
+        // built-in defaults.
+        assert!(config.providers["openai"].models.is_empty());
+        assert!(!config.providers["openai"].models_defaulted);
+        assert!(config.providers["anthropic"].models_defaulted);
         let ids = |name: &str| -> Vec<String> {
             config.providers[name]
                 .models
@@ -6428,7 +6455,6 @@ models = [{ id = "gpt-6" }]
             ]
         );
         assert_eq!(ids("openai-codex"), ["gpt-6"]);
-        assert_eq!(ids("openai"), ["gpt-5.5", "gpt-5.5-codex"]);
         assert_eq!(
             Config::default().providers["anthropic"].models,
             default_models("anthropic")

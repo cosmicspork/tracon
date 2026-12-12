@@ -965,6 +965,13 @@ export function modelOps(ctx: FieldContext, provider: string, rows: ModelRow[], 
     if (same(now, loaded.map(cleanModel))) return []
     return [...declareOps(ctx, provider), { op: 'set', key: keyPath(segs), value: now }]
   }
+  // Rows are indexed by what the node loaded; when that is not what the file
+  // says (a node that filled defaults in behind a written `models = []`),
+  // no index lines up, so the list is written whole.
+  if (written.length !== loaded.length) {
+    if (same(now, loaded.map(cleanModel))) return []
+    return [{ op: 'set', key: keyPath(segs), value: now }]
+  }
   const original = written.map(cleanModel)
   const drafts: EntryDraft[] = rows.map((r, i) => {
     if (r.origin === null) return { origin: null, entry: now[i] }
