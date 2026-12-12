@@ -821,6 +821,91 @@ async fn a_suspended_session_ends_when_its_item_closes_elsewhere() {
     );
 }
 
+/// A suspended session with no item ends once every review it submitted
+/// had its change merged or closed, and is kept while one is still open, or
+/// while it has an item (that ends it at the item's close).
+#[tokio::test]
+async fn a_suspended_session_with_no_item_ends_when_its_changes_land() {
+    let h = harness().await;
+    let item = new_item(&h, "Fix the invoices", vec![]);
+    let cases = [
+        ("merged", Some("merged"), None, "closed"),
+        ("unmerged", Some("closed"), None, "closed"),
+        ("open", Some("open"), None, "suspended"),
+        ("unfollowed", None, None, "suspended"),
+        ("tasked", Some("merged"), Some(item.id.clone()), "suspended"),
+    ];
+    for (i, (id, state, work_item, _)) in cases.iter().enumerate() {
+        let mut s = session_row(id, "n1", "personal");
+        s.state = "suspended".into();
+        s.work_item_id = work_item.clone();
+        h.store.insert_session(&s).unwrap();
+        let review = format!("rv-{id}");
+        h.store
+            .insert_review(&review_row(&review, id, "approved"))
+            .unwrap();
+        let publication = format!("p-{id}");
+        let url = format!("https://github.test/owner/name/pull/{i}");
+        h.store
+            .publication_begin(&tracon::store::publication::PublicationBegin {
+                id: &publication,
+                review_id: &review,
+                revision_id: None,
+                candidate_id: "c1",
+                channel: "personal",
+                node_id: "n1",
+                provider: "github",
+                project: "owner/name",
+                base: "main",
+                branch: id,
+                head_sha: "abc",
+                instance: "i",
+            })
+            .unwrap();
+        h.store.publication_opened(&publication, &url).unwrap();
+        if let Some(state) = state {
+            h.store
+                .append_event(&NewEvent {
+                    session_id: id.to_string(),
+                    work_item_id: None,
+                    kind: "forge_follow".into(),
+                    ref_id: Some(publication.clone()),
+                    payload: json!({ "review_id": review, "snapshot": { "state": state } }),
+                    at_ms: now_ms(),
+                    mono_ms: 0,
+                })
+                .unwrap();
+        }
+    }
+    // A rejected review beside a merged one does not keep it.
+    h.store
+        .insert_review(&review_row("rv-merged-2", "merged", "rejected"))
+        .unwrap();
+
+    h.manager.end_closed_suspended().await;
+    for (id, _, _, want) in cases {
+        let row = h.store.get_session(id).unwrap().unwrap();
+        assert_eq!(row.state, want, "{id}");
+        if want == "closed" {
+            assert_eq!(row.end_reason.as_deref(), Some("change_landed"), "{id}");
+        }
+    }
+}
+
+/// Stop on a suspended session ends it where it is, with its state event.
+#[tokio::test]
+async fn a_suspended_session_can_be_stopped() {
+    let h = harness().await;
+    let mut s = session_row("held", "n1", "personal");
+    s.state = "suspended".into();
+    h.store.insert_session(&s).unwrap();
+    let (st, v) = call(&h.operator, "POST", "/api/sessions/held/stop", None).await;
+    assert!(st.is_success(), "{st} {v}");
+    let row = h.store.get_session("held").unwrap().unwrap();
+    assert_eq!(row.state, "closed");
+    assert_eq!(row.end_reason.as_deref(), Some("killed_user"));
+}
+
 /// Changing the approach on a suspended attempt whose work was published
 /// tells the new one where it landed, as a plain Continue does.
 #[tokio::test]

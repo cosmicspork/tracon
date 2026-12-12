@@ -597,7 +597,9 @@
               ? `Stop broker access on ${session.channel}`
               : session.phase === 'coordinator'
                 ? 'Stop it and its sessions'
-                : 'Stop'}</button
+                : session.state === 'suspended'
+                  ? 'End'
+                  : 'Stop'}</button
         >
         {#if confirmingKill}
           <button class="lnk" onclick={() => (confirmingKill = false)}>Cancel</button>
@@ -829,6 +831,8 @@
     </div>
   {:else if session.end_reason === 'item_close'}
     <div class="banner ok">ended at task close <b>· the task is closed{#if session.work_item_id}{' · '}<Name kind="task" id={session.work_item_id} href="/tasks/{session.work_item_id}" />{/if}</b></div>
+  {:else if session.end_reason === 'change_landed'}
+    <div class="banner ok">ended once its change landed <b>· every change it put up for review was merged or closed, and it waited on nothing</b></div>
   {:else if session.end_reason === 'phase_done'}
     <div class="banner ok">{session.phase === 'plan' ? 'plan written' : 'verdict given'} <b>· this {session.phase} session is done</b></div>
   {/if}

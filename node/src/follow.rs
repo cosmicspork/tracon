@@ -722,6 +722,11 @@ pub async fn tick(tools: &Tools) -> Vec<Followed> {
             mono_ms: 0,
         });
         settle_item(manager, &session_id, &publication, &now).await;
+        // A suspended session that had nothing left but this change ends now
+        // rather than on the next sweep.
+        if now.closed() {
+            manager.end_if_reviews_landed(&session_id);
+        }
         follow_up(tools, manager, &review, &publication, &session_id, &now).await;
         if !said.is_empty() {
             notify(store, manager.cfg(), &review, &said).await;
