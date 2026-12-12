@@ -659,7 +659,9 @@ shape = "anthropic"                 # or "openai", "openai-codex"; the shape als
 # login = "anthropic"               # the subscription sign-in the node runs: "anthropic", or "openai" for ChatGPT/Codex;
                                     # a sign-in per set of channels is held under `credential`, and
                                     # each further one under `<credential>@<channel>`
-# discover = true                   # list the provider's own models (on by default): fetched through the
+# discover = true                   # list the provider's own models (on by default): fetched per sign-in,
+                                    # each with its own credential, so a channel is offered and allowed
+                                    # only what its sign-in lists; through the
                                     # node's gateway with its probe token on start, a sign-in, a save of
                                     # the provider, Settings' "List again" and every 24 hours, and kept
                                     # as node data (never written here, never replicated). anthropic:

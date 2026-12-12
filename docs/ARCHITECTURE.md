@@ -2384,7 +2384,14 @@ model, or the channel's phase binding, the channel's own binding, or the node's
 model catalogue fills it in, in that order — resolved once at spawn and recorded
 as the session's `model_source`, so a silent default is never undocumented.
 Only an explicit model unusable for the channel's bound provider is a validation
-failure at spawn; an empty one never is.
+failure at spawn; an empty one never is. A provider signed in to several accounts
+keeps one model list per sign-in, and a channel is held to the list of the sign-in
+that serves it: an explicit or bound model that sign-in does not list is refused at
+spawn (`ModelNotOffered`, naming the model, the channel and where the model came
+from) rather than failing at its first turn, and a bound one never falls through
+to another model. The node's catalogue fallback skips what the channel's sign-in
+does not list. A list never fetched, or a provider without discovery, checks
+nothing.
 
 **What a session needs depends on what it is for.** Investigating, verifying and
 publishing ask different things of a repository, and `GET /api/readiness` (the line

@@ -205,6 +205,9 @@ export function modelsForChannel(
     && provider.channels?.includes(channel)
     && (allowed === null || allowed.includes(provider.name)))) return []
   return node.models.filter((model) => {
+    // A provider signed in to several accounts says which channels' own
+    // sign-in lists each model; the rest are unrestricted.
+    if (model.channels?.length && !model.channels.includes(channel)) return false
     const slash = model.value.indexOf('/')
     const name = slash < 0 ? null : model.value.slice(0, slash)
     const provider = name === null ? undefined : providers.find((candidate) => candidate.name === name)

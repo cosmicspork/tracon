@@ -70,7 +70,7 @@
   import { formatAge } from '../lib/format'
   import { remedy } from '../lib/refusal'
   import { capabilityName, capabilityTone, elsewhereLines, roomLine } from '../lib/capabilities'
-  import { nodeHarnesses } from '../lib/nodes'
+  import { modelsForChannel, nodeHarnesses } from '../lib/nodes'
   import { versionLabel } from '../lib/version'
   import type { HarnessState } from '../lib/types'
   import {
@@ -412,6 +412,16 @@
     for (const n of store.nodes) for (const m of n.models) seen.set(m.value, m.name)
     return [...seen].map(([value, name]) => ({ value, name }))
   })
+  /** The models some node could run on `channel`: each node's own, by the
+      sign-in that serves the channel there. A saved model no longer among
+      them still shows, marked as not offered. */
+  function channelModels(channel: { name: string; bindings: Record<string, unknown> }) {
+    const seen = new Map<string, string>()
+    for (const n of store.nodes) {
+      for (const m of modelsForChannel(n, channel.name, store.providers, channel.bindings)) seen.set(m.value, m.name)
+    }
+    return [...seen].map(([value, name]) => ({ value, name }))
+  }
   const recentModels = $derived(recentModelValues(store.sessions.values()))
   let savedChannel = $state('')
   const open_channels = $derived(store.channels.filter((c) => !c.archived))
@@ -905,13 +915,14 @@
         {@const review = phaseDefaults(c.bindings, 'review')}
         {@const exh = exhaustionDraft[c.name] ?? exhaustionDefaults(c.bindings)}
         {@const triggers = reviewTriggers(c)}
+        {@const offered = channelModels(c)}
         <div class="fgrid three channel-fields">
           {#each [['plan', plan], ['execute', execute], ['review', review]] as const as [ph, b] (ph)}
             <div class="field">
               <span>{ph === 'plan' ? 'Plan model' : ph === 'execute' ? 'Execute model' : 'Review model'}</span>
               <ModelPicker
                 value={b.model ?? ''}
-                {models}
+                models={offered}
                 recent={recentModels}
                 none={ph === 'review' ? 'none' : 'per session'}
                 disabled={busy !== ''}
@@ -967,7 +978,7 @@
               <span>Fallback model</span>
               <ModelPicker
                 value={exh.fallback ?? ''}
-                {models}
+                models={offered}
                 recent={recentModels}
                 none="choose a model"
                 disabled={busy !== ''}

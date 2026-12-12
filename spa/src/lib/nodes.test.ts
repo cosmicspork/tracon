@@ -102,6 +102,22 @@ test('channel models require a connected provider bound to that channel', () => 
   expect(modelsForChannel(node({ models: peer.models, providers: [{ ...providers[0], state: 'disconnected' }] }), 'work')).toEqual([])
 })
 
+test('a provider signed in to two accounts offers each channel its own sign-in’s models', () => {
+  const peer = node({
+    models: [
+      { value: 'codex/sol', name: 'Sol', channels: ['work'] },
+      { value: 'codex/luna', name: 'Luna', channels: ['personal', 'work'] },
+      // From an older build, or a provider with one sign-in: unrestricted.
+      { value: 'codex/terra', name: 'Terra' },
+    ],
+    providers: [
+      { name: 'codex', state: 'connected', kind: 'oauth', can_login: true, identity: null, expires_ms: null, channels: ['personal', 'work'], updated_ms: null },
+    ],
+  })
+  expect(modelsForChannel(peer, 'personal').map((model) => model.value)).toEqual(['codex/luna', 'codex/terra'])
+  expect(modelsForChannel(peer, 'work').map((model) => model.value)).toEqual(['codex/sol', 'codex/luna', 'codex/terra'])
+})
+
 test('a model cannot borrow another provider’s channel access', () => {
   const peer = node({
     models: [

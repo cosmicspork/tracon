@@ -196,7 +196,9 @@ those `x-codex-*` headers per call beside the call's token count; it does not po
 the provider and enforces nothing from them. The ChatGPT workspace admin console
 remains the authoritative credit ledger.
 
-The model picker uses the selected runner's connected, channel-bound providers.
+The model picker uses the selected runner's connected, channel-bound providers,
+and of a provider signed in to several accounts, the models the channel's own
+sign-in lists.
 A sign-in starts out serving the node's default channel (or every channel the node
 belongs to when it has none); choose others before connecting, or use **edit
 channels** on a connected provider to change them without signing in again. A
@@ -208,7 +210,16 @@ signing in Codex for `work` with a work account leaves `personal` on the account
 had. Each sign-in is listed with its account and channels, renews on its own, and is
 disconnected on its own; the node names the channels that lose the provider before a
 disconnect goes ahead.
-The catalogue is declared, not discovered: **Settings → Nodes → Declared
+Each sign-in also lists its own models: with discovery on, the node asks the
+provider for each sign-in's list with that sign-in's own credential, and a channel
+is offered, defaulted to and allowed only the models of the sign-in that serves it.
+With two sign-ins, the Providers card shows each list beside the channels it serves,
+with its own **List again**; with one, a single list as before. Starting a session,
+or saving a channel binding on a node that serves the channel, with a model the
+channel's sign-in does not list is refused with a message that names the model,
+the channel and a few models it does list. Until a sign-in's list has been fetched,
+the declared models stand and nothing is checked.
+Beside what the provider lists, **Settings → Nodes → Declared
 models** edits each provider's model list (id, picker name, context and output
 limits, reasoning, attachments, and for the native harness parallel tool calls and
 reasoning effort) and writes it to `node.toml`. The change applies without a
