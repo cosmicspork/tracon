@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.75.0](https://github.com/cosmicspork/tracon/compare/v0.74.2...v0.75.0) (2026-12-12)
+
+
+### Features
+
+* **harness:** tracon-agent reopens its own conversation ([#1537](https://github.com/cosmicspork/tracon/issues/1537)) ([fb53310](https://github.com/cosmicspork/tracon/commit/fb5331090f6482498dda79cb2e5f003fb60a2a18))
+* **models:** keep a model list per sign-in and offer each channel its own ([#1541](https://github.com/cosmicspork/tracon/issues/1541)) ([382b663](https://github.com/cosmicspork/tracon/commit/382b6638d72c8ac991db8393e0739f853c1cc534))
+* **session:** hand a local continuation what its session left ([#1538](https://github.com/cosmicspork/tracon/issues/1538)) ([f59528d](https://github.com/cosmicspork/tracon/commit/f59528d607ab4797a86a58f3a4a80184c4dca34b))
+* **session:** reopen a session in place when its work carries on unchanged ([#1539](https://github.com/cosmicspork/tracon/issues/1539)) ([55da9ac](https://github.com/cosmicspork/tracon/commit/55da9ac1953b57f20e7cb062bf314c303243e6cf))
+* **transfers:** carry the handoff bundle across nodes for moves and forks ([#1540](https://github.com/cosmicspork/tracon/issues/1540)) ([262a3d8](https://github.com/cosmicspork/tracon/commit/262a3d8f513e1e036cbef832f5a1a62d42607284))
+
+
+### Bug Fixes
+
+* **providers:** models = [] declares none, and declared models can be removed ([#1534](https://github.com/cosmicspork/tracon/issues/1534)) ([bfa1a4e](https://github.com/cosmicspork/tracon/commit/bfa1a4ea5068b3a762df60d84ef3d470a21ef0d9))
+* **release:** carry the untouched static node in the AppImage ([#1521](https://github.com/cosmicspork/tracon/issues/1521)) ([89d5c34](https://github.com/cosmicspork/tracon/commit/89d5c3448d09987e5526fd191bf8d2e4e8a2c9a1))
+* **session:** end a suspended session once its changes land, and offer End on it ([#1535](https://github.com/cosmicspork/tracon/issues/1535)) ([a3191c4](https://github.com/cosmicspork/tracon/commit/a3191c42100c1c1bc68b91ba811eccf8c8c69384))
+* **session:** sending the workspace into the sandbox no longer counts against the startup timeout ([#1536](https://github.com/cosmicspork/tracon/issues/1536)) ([843da93](https://github.com/cosmicspork/tracon/commit/843da933c16730915125ed86c8bd00f7211c76bc))
+* **setup:** a trial's memory sizes its preparation and checks ([#1533](https://github.com/cosmicspork/tracon/issues/1533)) ([9377a11](https://github.com/cosmicspork/tracon/commit/9377a11840c78cdfdcf15d5c07ba230ff90ec7e4))
+
 ## [0.74.2](https://github.com/cosmicspork/tracon/compare/v0.74.1...v0.74.2) (2026-12-11)
 
 
