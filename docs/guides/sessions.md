@@ -1493,6 +1493,15 @@ held. A session you started keeps today's behaviour, as does one from a schedule
 saved with *keep its sandbox* (`--keep-sandbox`, `keep_sandbox`) or on a channel
 bound with `keep_sandbox: true` (`PUT /api/channels/{name}/bindings`).
 
+A suspended session with no task ends on its own once nothing is left for it: it
+waits on nothing, and every review it submitted had its change merged or closed on
+the forge (any other was rejected). It ends as *Ended · change landed*
+(`change_landed`) as soon as the node sees the change land, or on its next sweep
+(every 15 seconds). One whose change is still open stays suspended, since review feedback on
+the change brings it back. A suspended session with a task ends when the task
+closes. **End** on a suspended session's page ends it by hand, as Stop ends a
+running one.
+
 **Access & devices** manages this browser's subscription and device tests.
 Shared channel notification rules live under **Channels & repositories** and have an explicit
 mesh scope. Push-service acceptance is not phone display or human acknowledgement.

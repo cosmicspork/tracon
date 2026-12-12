@@ -2,8 +2,8 @@ import { expect, test } from 'bun:test'
 import { askMode, compactOffered, compactionRunning, composerState, sessionControls } from './session-actions'
 import type { Session } from './types'
 
-test('a suspended or ended session offers no Pause or Stop', () => {
-  expect(sessionControls({ state: 'suspended' })).toEqual({ pause: false, resume: false, stop: false })
+test('an ended session offers no Pause or Stop, and a suspended one offers Stop only', () => {
+  expect(sessionControls({ state: 'suspended' })).toEqual({ pause: false, resume: false, stop: true })
   expect(sessionControls({ state: 'closed' })).toEqual({ pause: false, resume: false, stop: false })
   expect(sessionControls({ state: 'failed' })).toEqual({ pause: false, resume: false, stop: false })
 })

@@ -98,6 +98,10 @@ pub enum EndReason {
     /// imported it: a `moved` event names that session. Its open reviews are
     /// left as they were, and its workspace is kept until gc.
     Moved,
+    /// A suspended session with no work item whose every review's change
+    /// was merged or closed, and that waited on nothing: nothing was left
+    /// for it to do.
+    ChangeLanded,
     Error,
 }
 
@@ -116,6 +120,7 @@ impl EndReason {
             Self::ProviderExhausted => "provider_exhausted",
             Self::HarnessDied => "harness_died",
             Self::Moved => "moved",
+            Self::ChangeLanded => "change_landed",
             Self::Error => "error",
         }
     }

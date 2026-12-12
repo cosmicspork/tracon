@@ -99,6 +99,8 @@ export function sessionLabel(session: Session): string {
                 ? 'Continued'
             : session.end_reason === 'item_close'
               ? 'Ended · task closed'
+            : session.end_reason === 'change_landed'
+              ? 'Ended · change landed'
               : session.end_reason === 'phase_done'
                 ? session.phase === 'plan'
                   ? 'Planned'

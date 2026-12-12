@@ -1883,7 +1883,63 @@ impl Manager {
                 .unwrap_or(false)
     }
 
-    /// `end_if_item_closed` for every suspended session here.
+    /// End `id` when it is suspended here with no work item, waits on
+    /// nothing, and every review it submitted is done with: at least one
+    /// whose change the node followed to merged or closed, and any other
+    /// rejected or gone. A review whose change is still open keeps it,
+    /// since feedback there brings it back. `end_if_item_closed` covers a
+    /// session with an item.
+    pub(crate) fn end_if_reviews_landed(&self, id: &str) -> bool {
+        let Ok(Some(row)) = self.store.get_session(id) else {
+            return false;
+        };
+        if row.node_id != self.node_id
+            || row.state != SessionState::Suspended.as_str()
+            || row.work_item_id.is_some()
+            || !self.waits().open(id).is_empty()
+        {
+            return false;
+        }
+        let Ok(reviews) = self.store.reviews_of_session(id) else {
+            return false;
+        };
+        let mut landed = Vec::new();
+        for review in &reviews {
+            if let Some(state) = self.landed_change(id, &review.id) {
+                landed.push(json!({ "review_id": review.id, "change": state }));
+                continue;
+            }
+            if !matches!(review.state.as_str(), "rejected" | "gone") {
+                return false;
+            }
+        }
+        !landed.is_empty()
+            && self
+                .end_suspended(id, EndReason::ChangeLanded, json!({ "reviews": landed }))
+                .unwrap_or(false)
+    }
+
+    /// How the change published for `review_id` last stood, as followed for
+    /// `session_id`, when that was merged or closed.
+    fn landed_change(&self, session_id: &str, review_id: &str) -> Option<String> {
+        self.store
+            .publications_for_review(review_id)
+            .ok()?
+            .into_iter()
+            .filter_map(|publication| {
+                self.store
+                    .latest_event_payload(session_id, ek::FORGE_FOLLOW, &publication.id)
+                    .ok()
+                    .flatten()
+            })
+            .find_map(|payload| {
+                let state = payload["snapshot"]["state"].as_str()?;
+                matches!(state, "merged" | "closed").then(|| state.to_string())
+            })
+    }
+
+    /// `end_if_item_closed` and `end_if_reviews_landed` for every suspended
+    /// session here.
     pub async fn end_closed_suspended(&self) {
         let Ok(rows) = self
             .store
@@ -1892,7 +1948,9 @@ impl Manager {
             return;
         };
         for row in rows.iter().filter(|row| row.node_id == self.node_id) {
-            self.end_if_item_closed(&row.id);
+            if !self.end_if_item_closed(&row.id) {
+                self.end_if_reviews_landed(&row.id);
+            }
         }
     }
 
@@ -2228,6 +2286,19 @@ impl Manager {
                 at_ms: now_ms(),
                 mono_ms: 0,
             });
+            // Nor listed as held on what was decided.
+            let _ = self.store.update_session(
+                &old.id,
+                SessionPatch {
+                    held_on: Some("[]".into()),
+                    ..Default::default()
+                },
+            );
+            if let Ok(Some(row)) = self.store.get_session(&old.id) {
+                self.bus.publish(Frame::Session(Box::new(row)));
+            }
+            // A review whose change already landed leaves nothing to keep it.
+            self.end_if_reviews_landed(&old.id);
             return None;
         }
         let carried = self.store.carried_reviews(&old.id).ok()?;
@@ -6634,6 +6705,11 @@ impl Manager {
         // this call already performed instead of re-deriving eligibility
         // from a row this same call just made terminal.
         let mut already_closed = false;
+        // A suspended session has no supervisor: it ends where it is, with
+        // its state event, as any other end of one does.
+        if self.end_suspended(id, EndReason::KilledUser, json!({}))? {
+            return Ok(());
+        }
         if let Some(row) = self.store.get_session(id)? {
             if row.node_id == self.node_id
                 && row.state != SessionState::Starting.as_str()
