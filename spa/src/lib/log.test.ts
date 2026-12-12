@@ -559,6 +559,15 @@ test('asking an ended session again says it is the same conversation, or why it 
   expect(gone?.text).toBe('its conversation cannot be restored · the claude harness no longer has a record of conversation c1 · left as it ended')
 })
 
+test('the node carrying a session on says whether it kept its conversation', () => {
+  const resumed = eventLine(ev('conversation_resumed', null, { outcome: 'resumed', from_state: 'suspended', by_node: true }))
+  expect(resumed?.text).toBe('carried on after it was suspended · in its own conversation')
+  expect(eventLine(ev('carried_on', null, { how: 'in_place', kind: 'held' }))?.text).toBe('carried on in its own conversation')
+  const fell = eventLine(ev('carried_on', null, { how: 'new_session', kind: 'interrupted', reason: 'its harness never started a conversation' }))
+  expect(fell?.tone).toBe('wait')
+  expect(fell?.text).toBe('carried on in a new session · its harness never started a conversation')
+})
+
 test("a subagent's calls and asks sit under the spawn, not in the parent's run", () => {
   const log = groupLog([
     ev('tool_call', 'c1', { title: 'subagent: look', kind: 'think' }),

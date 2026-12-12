@@ -437,6 +437,38 @@ struct Reopened {
     resume: crate::adapter::Resume,
     from: SessionRow,
     compact: bool,
+    /// Who reopened it: the operator's Ask or Compact, or the row's own
+    /// starter when the node carried its work on in place.
+    by: StartedBy,
+    /// The node's own turn (a carry-on in place), recorded with
+    /// `origin: "node"` rather than as the operator's prompt.
+    node_turn: bool,
+}
+
+/// How a session is reopened in its own conversation.
+enum Reopening {
+    /// The operator's Ask, or Compact (`None` asks nothing).
+    Operator(Option<Ask>),
+    /// The node carrying its work on in place
+    /// (`Manager::carry_on_in_place_or_handoff`), with `prompt` as the
+    /// node's turn, and the new session to start instead when the harness
+    /// cannot be started again after all.
+    Node {
+        prompt: String,
+        fallback: Option<Fallback>,
+    },
+}
+
+/// The new-row continuation a carry-on in place falls back to: its kind
+/// (`held`, `interrupted`, `setup`), the handoff note, the reviews it is
+/// told of, its exhaustion choice and a budget the operator named.
+#[derive(Clone)]
+pub(crate) struct Fallback {
+    kind: &'static str,
+    note: String,
+    told: Vec<String>,
+    choice: Option<exhaustion::Choice>,
+    budget: Option<i64>,
 }
 
 /// The workspace a session works on: one it carried on names it in its path;
@@ -506,6 +538,56 @@ pub(crate) fn workspace_of(row: &SessionRow) -> String {
         .strip_prefix("workspace://")
         .unwrap_or(&row.id)
         .to_string()
+}
+
+/// What a session reopened in place after a node restart is told.
+const INTERRUPTED_BY_RESTART: &str =
+    "The node you run on stopped or restarted in the middle of your work, and has started \
+     your harness again in this same conversation, which is intact. Commands you ran in the \
+     background, and their output, are gone. Check the workspace and carry on from where you \
+     were.";
+
+/// What a session reopened in place after its harness died is told.
+fn died_in_place(old: &SessionRow) -> String {
+    let how = old
+        .last_error
+        .as_deref()
+        .filter(|e| !e.is_empty())
+        .map(|e| format!(" ({e})"))
+        .unwrap_or_default();
+    format!(
+        "Your harness process died in the middle of your work{how}. The node has started it \
+         again in this same conversation, which is intact. Commands you ran in the background, \
+         and their output, are gone. Check the workspace and carry on from where you were."
+    )
+}
+
+/// What a suspended, published session reopened in place is told.
+fn published_in_place(published: &[(String, String)]) -> String {
+    let landed = published
+        .iter()
+        .map(|(_, url)| format!("- {url}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    format!(
+        "You were suspended while you sat idle after publishing your work:\n\n{landed}\n\n\
+         You are being carried on in this same conversation because something there needs an \
+         answer: a CI failure, a review comment, or a change the operator asked for. Read the \
+         change on the forge first."
+    )
+}
+
+/// What a session reopened in place in its repository's rebuilt setup is
+/// told: what changed.
+fn setup_in_place(change: &str) -> String {
+    format!(
+        "The operator allowed the setup you proposed. The node rebuilt the repository's image \
+         and preparation, and started your harness again in this same conversation, in a fresh \
+         sandbox from the new setup, with `prepare` run again. Commands you ran in the \
+         background, and their output, are gone.\n\nWhat changed in the setup:\n\n{change}\n\n\
+         Uncommitted files in the workspace were kept. What the old sandbox could not do should \
+         work now; check it before working around it again."
+    )
 }
 
 /// What a session carrying on one whose harness died is told: that it died,
@@ -1323,44 +1405,63 @@ impl Manager {
         let suspended = old.state == SessionState::Suspended.as_str();
         let carried = self.store.carried_reviews(&old.id)?;
         let ctx = self.handoff_context(&old).await;
-        let note = if let Some(waited) = suspended.then(|| self.held_on(&old.id)).flatten() {
-            held_note(
-                &ctx,
-                self.suspension_reason(&old.id).as_deref(),
-                &waited,
-                &carried,
-            )
-        } else if suspended {
-            published_note(&ctx, &self.store.session_publications(&old.id)?, &carried)
-        } else {
-            match old.end_reason.as_deref() {
-                Some(r) if r == state::EndReason::NodeRestart.as_str() => {
-                    restart_note(&ctx, &carried)
-                }
-                Some(r) if r == state::EndReason::ProviderExhausted.as_str() => {
-                    exhausted_note(&ctx, None, &carried)
-                }
-                Some(r) if r == state::EndReason::HarnessDied.as_str() => died_note(&ctx, &carried),
-                _ => {
-                    return Err(SessionError::Rejected(
+        // What it is told in its own conversation, when it is carried on in
+        // place; an exhausted provider's work always starts a new row.
+        let (note, in_place) =
+            if let Some(waited) = suspended.then(|| self.held_on(&old.id)).flatten() {
+                let reason = self.suspension_reason(&old.id);
+                (
+                    held_note(&ctx, reason.as_deref(), &waited, &carried),
+                    Some(self.held_in_place(&old.id, reason.as_deref(), &waited)),
+                )
+            } else if suspended {
+                let published = self.store.session_publications(&old.id)?;
+                (
+                    published_note(&ctx, &published, &carried),
+                    Some(published_in_place(&published)),
+                )
+            } else {
+                match old.end_reason.as_deref() {
+                    Some(r) if r == state::EndReason::NodeRestart.as_str() => (
+                        restart_note(&ctx, &carried),
+                        Some(INTERRUPTED_BY_RESTART.to_string()),
+                    ),
+                    Some(r) if r == state::EndReason::ProviderExhausted.as_str() => {
+                        (exhausted_note(&ctx, None, &carried), None)
+                    }
+                    Some(r) if r == state::EndReason::HarnessDied.as_str() => {
+                        (died_note(&ctx, &carried), Some(died_in_place(&old)))
+                    }
+                    _ => return Err(SessionError::Rejected(
                         "only a session a node restart, an exhausted provider or its harness's \
                          death ended, or a suspended one, can be continued this way"
                             .into(),
-                    ))
+                    )),
                 }
-            }
-        };
+            };
         let choice = self.store.exhaustion(id)?.map(|row| row.choice());
-        self.continue_work(
-            held,
-            &ctx,
-            None,
+        let Some(prompt) = in_place else {
+            return self
+                .continue_work(
+                    held,
+                    &ctx,
+                    None,
+                    note,
+                    told_reviews(&carried),
+                    choice,
+                    budget,
+                )
+                .await;
+        };
+        let fallback = Fallback {
+            kind: "interrupted",
             note,
-            told_reviews(&carried),
+            told: told_reviews(&carried),
             choice,
             budget,
-        )
-        .await
+        };
+        self.carry_on_in_place_or_handoff(held, &ctx, prompt, fallback)
+            .await
     }
 
     /// Carry `id` on in its repository's new setup: put it away now, a turn
@@ -1415,16 +1516,15 @@ impl Manager {
         let ctx = self.handoff_context(&old).await;
         let note = setup_note(&ctx, change, &carried);
         let choice = self.store.exhaustion(id)?.map(|row| row.choice());
-        self.continue_work(
-            &held,
-            &ctx,
-            None,
+        let fallback = Fallback {
+            kind: "setup",
             note,
-            told_reviews(&carried),
+            told: told_reviews(&carried),
             choice,
-            None,
-        )
-        .await
+            budget: None,
+        };
+        self.carry_on_in_place_or_handoff(&held, &ctx, setup_in_place(change), fallback)
+            .await
     }
 
     /// The continuation itself: `model` replaces the old session's (a
@@ -1729,11 +1829,28 @@ impl Manager {
         // Held from the checks to the reopening, so two asks of sessions on
         // one workspace, or an ask and a Continue, cannot each find it free.
         let continuing = self.continuing().await;
+        self.reopen_held(&continuing, id, Reopening::Operator(ask))
+            .await
+    }
+
+    /// Reopen `id` in its own conversation, for a caller holding the
+    /// continuation guard: the operator's Ask or Compact, or the node
+    /// carrying its work on in place.
+    async fn reopen_held(
+        &self,
+        _held: &Continuing<'_>,
+        id: &str,
+        how: Reopening,
+    ) -> Result<SessionRow, SessionError> {
         let was = self.store.get_session(id)?.ok_or(SessionError::NotFound)?;
         Self::refuse_legacy(&was)?;
         let adapter = self.reopenable(&was).await.map_err(|why| {
             SessionError::Rejected(format!("its conversation cannot be restored: {why}"))
         })?;
+        let (ask, node_turn, fallback) = match how {
+            Reopening::Operator(ask) => (ask, None, None),
+            Reopening::Node { prompt, fallback } => (None, Some(prompt), fallback),
+        };
         if matches!(ask, Some(Ask::Compact)) && !adapter.compacts() {
             return Err(SessionError::Rejected(format!(
                 "the `{}` harness does not compact on request",
@@ -1744,12 +1861,13 @@ impl Manager {
             .harness_session_id
             .clone()
             .ok_or_else(|| SessionError::Rejected("its harness never started".into()))?;
-        let message = match &ask {
-            Some(Ask::Message(text)) if text.trim().is_empty() => {
+        let message = match (&ask, &node_turn) {
+            (_, Some(prompt)) => Some(prompt.clone()),
+            (Some(Ask::Message(text)), None) if text.trim().is_empty() => {
                 return Err(SessionError::Rejected("say what to ask it".into()))
             }
-            Some(Ask::Message(text)) => Some(text.clone()),
-            Some(Ask::Compact) | None => None,
+            (Some(Ask::Message(text)), None) => Some(text.clone()),
+            (Some(Ask::Compact) | None, None) => None,
         };
         // Where its conversation stood, so the harness's replay of what the
         // node already recorded is not recorded again.
@@ -1771,12 +1889,23 @@ impl Manager {
                 "it changed while it was being reopened; look again".into(),
             ));
         }
-        drop(continuing);
         // Kept as the box's text until the supervisor takes it, as a new
-        // session's first prompt is.
-        if let Some(text) = &message {
+        // session's first prompt is. The node's own turn is not the box's.
+        if let (Some(text), None) = (&message, &node_turn) {
             self.store.set_draft(id, Some(text))?;
         }
+        // The operator's Ask or Compact is theirs; a carry-on in place keeps
+        // whoever started the row, so an unattended session reopened by the
+        // node is still put away when it next sits idle.
+        let started_by = match node_turn {
+            Some(_) => StartedBy::from_row(was.started_by.as_deref()),
+            None => StartedBy::Operator,
+        };
+        // The node carries it on where it ran: the same runtime, or a new
+        // session instead.
+        let execute_on = node_turn
+            .as_ref()
+            .and_then(|_| crate::provider::ProviderKind::parse(was.runs_on.as_deref()?));
         let spec = NewSession {
             channel: was.channel.clone(),
             repo_path: was.repo_path.clone(),
@@ -1797,8 +1926,8 @@ impl Manager {
             harness: Some(was.harness_id.clone()),
             on_exhaustion: None,
             told_reviews: Vec::new(),
-            execute_on: None,
-            started_by: StartedBy::Operator,
+            execute_on,
+            started_by,
             sessions_budget_tokens: None,
             also_read: None,
             request_id: None,
@@ -1813,6 +1942,8 @@ impl Manager {
             },
             from: was.clone(),
             compact: matches!(ask, Some(Ask::Compact)),
+            by: started_by,
+            node_turn: node_turn.is_some(),
         };
         let this = self.clone();
         let id = id.to_string();
@@ -1842,7 +1973,7 @@ impl Manager {
             // Back to how it ended: a reopening that never started changed
             // nothing about the session, and its ending is still the one
             // that stands. A Stop that landed meanwhile stands instead.
-            let _ = this.store.restore_session(&id, &was);
+            let restored = this.store.restore_session(&id, &was).unwrap_or(false);
             let gone = matches!(
                 e.downcast_ref::<crate::adapter::AdapterError>(),
                 Some(crate::adapter::AdapterError::ConversationGone(_))
@@ -1858,6 +1989,8 @@ impl Manager {
                     "gone": gone,
                     "from_state": was.state,
                     "end_reason": was.end_reason,
+                    "started_by": started_by.as_str(),
+                    "by_node": node_turn.is_some(),
                 }),
                 at_ms: now_ms(),
                 mono_ms: started.elapsed().as_millis() as i64,
@@ -1865,7 +1998,155 @@ impl Manager {
             if let Ok(Some(row)) = this.store.get_session(&id) {
                 this.bus.publish(Frame::Session(Box::new(row)));
             }
+            // The node's carry-on falls back to a new session with the
+            // handoff, as it would have had the checks refused.
+            if let Some(fallback) = fallback.filter(|_| restored) {
+                let why = format!("its harness could not be started again: {e}");
+                if let Err(error) = this.fall_back_after_reopen(&id, fallback, &why).await {
+                    tracing::warn!(session = %id, %error, "the work could not be carried on in a new session either");
+                }
+            }
         });
+        Ok(row)
+    }
+
+    /// Carry `ctx.old`'s work on with nothing about it changing: reopened in
+    /// its own conversation, with `prompt` as the node's turn, when its
+    /// harness can and it would run the same harness, model, node and
+    /// runtime; otherwise as a new session on its workspace with the handoff
+    /// (`fallback`). Which happened, and why a new session was started, is
+    /// recorded on the old row as `carried_on`.
+    pub(crate) async fn carry_on_in_place_or_handoff(
+        &self,
+        held: &Continuing<'_>,
+        ctx: &handoff::Context,
+        prompt: String,
+        fallback: Fallback,
+    ) -> Result<SessionRow, SessionError> {
+        let old = &ctx.old;
+        let refused = match self.in_place_refusal(old, fallback.budget).await {
+            Some(why) => why,
+            None => {
+                let reopening = Reopening::Node {
+                    prompt,
+                    fallback: Some(fallback.clone()),
+                };
+                match self.reopen_held(held, &old.id, reopening).await {
+                    Ok(row) => {
+                        self.record_carried_on(&old.id, fallback.kind, &row.id, None);
+                        return Ok(row);
+                    }
+                    Err(e) => e.to_string(),
+                }
+            }
+        };
+        let kind = fallback.kind;
+        let row = self
+            .continue_work(
+                held,
+                ctx,
+                None,
+                fallback.note,
+                fallback.told,
+                fallback.choice,
+                fallback.budget,
+            )
+            .await?;
+        self.record_carried_on(&old.id, kind, &row.id, Some(&refused));
+        Ok(row)
+    }
+
+    /// Why `old` cannot be carried on in its own conversation, beyond what
+    /// [`Self::reopenable`] says: a budget the operator named (a new row
+    /// takes it), or a model its channel no longer offers.
+    async fn in_place_refusal(&self, old: &SessionRow, budget: Option<i64>) -> Option<String> {
+        if budget.is_some() {
+            return Some("a new budget was named for it".into());
+        }
+        if let Err(why) = self.reopenable(old).await {
+            return Some(why);
+        }
+        if !old.model.trim().is_empty()
+            && !self.model_usable(&old.channel, &old.model, &self.bindings(&old.channel))
+        {
+            return Some(format!(
+                "its model {} is no longer offered on channel {}",
+                old.model, old.channel
+            ));
+        }
+        None
+    }
+
+    /// A carry-on in place whose harness did not start again after all: the
+    /// new session with the handoff it would have had, told why.
+    async fn fall_back_after_reopen(
+        &self,
+        id: &str,
+        fallback: Fallback,
+        why: &str,
+    ) -> Result<SessionRow, SessionError> {
+        let held = self.continuing().await;
+        let old = self.store.get_session(id)?.ok_or(SessionError::NotFound)?;
+        let ctx = self.handoff_context(&old).await;
+        let kind = fallback.kind;
+        let row = self
+            .continue_work(
+                &held,
+                &ctx,
+                None,
+                fallback.note,
+                fallback.told,
+                fallback.choice,
+                fallback.budget,
+            )
+            .await?;
+        self.record_carried_on(id, kind, &row.id, Some(why));
+        Ok(row)
+    }
+
+    /// Record how `id`'s work was carried on (`carried_on`): in place, or in
+    /// `to` because of `fallback_reason`.
+    fn record_carried_on(&self, id: &str, kind: &str, to: &str, fallback_reason: Option<&str>) {
+        self.record(NewEvent {
+            session_id: id.to_string(),
+            work_item_id: None,
+            kind: ek::CARRIED_ON.into(),
+            ref_id: Some(to.to_string()),
+            payload: json!({
+                "how": if fallback_reason.is_some() { "new_session" } else { "in_place" },
+                "kind": kind,
+                "session_id": to,
+                "reason": fallback_reason,
+            }),
+            at_ms: now_ms(),
+            mono_ms: 0,
+        });
+    }
+
+    /// Hand `text` back to `id` in its own conversation, as the node's turn,
+    /// when it can be (the checks of a carry-on in place): the CI follow-up
+    /// (`follow`). Refused with the reason otherwise; the caller then
+    /// carries the work on as it does.
+    pub async fn reopen_for_node(&self, id: &str, text: String) -> Result<SessionRow, String> {
+        self.refuse_while_restarting().map_err(|e| e.to_string())?;
+        let held = self.continuing().await;
+        let old = self
+            .store
+            .get_session(id)
+            .map_err(|e| e.to_string())?
+            .ok_or("its session is gone")?;
+        if let Some(why) = self.in_place_refusal(&old, None).await {
+            return Err(format!("its conversation cannot be restored: {why}"));
+        }
+        let reopening = Reopening::Node {
+            prompt: text,
+            fallback: None,
+        };
+        let row = self
+            .reopen_held(&held, id, reopening)
+            .await
+            .map_err(|e| e.to_string())?;
+        self.record_carried_on(id, "follow_up", &row.id, None);
         Ok(row)
     }
 
@@ -2272,6 +2553,36 @@ impl Manager {
         )
     }
 
+    /// What a session put away while it waited on the operator is told when
+    /// it is reopened in place: why it was put away, then the decisions as a
+    /// live session would have had them brought back. They are recorded as
+    /// delivered, so its supervisor does not bring them back again.
+    fn held_in_place(&self, id: &str, reason: Option<&str>, waited: &[waits::Wait]) -> String {
+        let (open, decided): (Vec<_>, Vec<_>) =
+            waited.iter().cloned().partition(waits::Wait::is_open);
+        for wait in &decided {
+            self.waits().delivered(id, wait);
+        }
+        let news = if decided.is_empty() {
+            let mut text = String::from(
+                "The operator carried you on before deciding what you waited on. Still \
+                 waiting on the operator:\n\n",
+            );
+            for wait in &open {
+                text.push_str(&format!("- {} `{}` — {}\n", wait.tool, wait.id, wait.about));
+            }
+            text.push_str("\nCarry on from here.");
+            text
+        } else {
+            waits::prompt(&decided, &open)
+        };
+        format!(
+            "The node put you away while you waited on the operator ({}), and has started your \
+             harness again in this same conversation, which is intact.\n\n{news}",
+            reason.unwrap_or("the node stopped you"),
+        )
+    }
+
     /// Something `session_id` waits on may have been decided. A live session
     /// looks now; one put away waiting on the operator is carried on once
     /// nothing it waits on is open.
@@ -2434,14 +2745,18 @@ impl Manager {
         }
         let carried = self.store.carried_reviews(&old.id).ok()?;
         let ctx = self.handoff_context(old).await;
-        let note = held_note(
-            &ctx,
-            self.suspension_reason(&old.id).as_deref(),
-            &waited,
-            &carried,
-        );
+        let reason = self.suspension_reason(&old.id);
+        let note = held_note(&ctx, reason.as_deref(), &waited, &carried);
+        let prompt = self.held_in_place(&old.id, reason.as_deref(), &waited);
+        let fallback = Fallback {
+            kind: "held",
+            note,
+            told: told_reviews(&carried),
+            choice: None,
+            budget: None,
+        };
         match self
-            .continue_work(&held, &ctx, None, note, told_reviews(&carried), None, None)
+            .carry_on_in_place_or_handoff(&held, &ctx, prompt, fallback)
             .await
         {
             Ok(row) => Some(row),
@@ -5289,6 +5604,8 @@ impl Manager {
                     "from_state": reopened.from.state,
                     "end_reason": reopened.from.end_reason,
                     "compact": reopened.compact,
+                    "started_by": reopened.by.as_str(),
+                    "by_node": reopened.node_turn,
                 }),
                 at_ms: now_ms(),
                 mono_ms: started.elapsed().as_millis() as i64,
@@ -5298,8 +5615,17 @@ impl Manager {
         let cmd_tx_for_turns = cmd_tx.clone();
         if let Some(text) = spec.initial_prompt.filter(|text| !text.trim().is_empty()) {
             let (ack, _wait) = oneshot::channel();
+            let command = if reopened.as_ref().is_some_and(|r| r.node_turn) {
+                Command::NodePrompt {
+                    text,
+                    origin: "node",
+                    ack,
+                }
+            } else {
+                Command::Prompt { text, ack }
+            };
             cmd_tx_for_turns
-                .send(Command::Prompt { text, ack })
+                .send(command)
                 .await
                 .map_err(|_| anyhow::anyhow!("session supervisor did not start"))?;
         }

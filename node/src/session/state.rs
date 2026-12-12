@@ -256,6 +256,15 @@ pub mod event_kind {
     /// compaction rather than with a message). The same session, not a
     /// continuation.
     pub const CONVERSATION_RESUMED: &str = "conversation_resumed";
+    /// The node carried this session's work on with nothing about it
+    /// changing (`how`: `in_place`, reopened in its own conversation, with
+    /// `session_id` this one; or `new_session`, `session_id` the new row
+    /// with the handoff, and the `reason` it was not reopened). `kind` says
+    /// why it was carried on: `held` (what it waited on was decided),
+    /// `interrupted` (a node restart, its harness's death, or a suspension),
+    /// `setup` (its repository's setup was rebuilt) or `follow_up` (a CI
+    /// result came back to it).
+    pub const CARRIED_ON: &str = "carried_on";
     /// Where the harness's conversation stood when the supervisor stopped
     /// it or relaunched it (`harness_session_id`, `last_seq`): a reopening
     /// carries on from there, so the harness's replay of updates the node
