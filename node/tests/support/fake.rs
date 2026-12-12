@@ -88,6 +88,7 @@ impl HarnessAdapter for FakeAdapter {
             value: "m/a".into(),
             name: "A".into(),
             harnesses: Vec::new(),
+            channels: Vec::new(),
         }])
     }
     async fn launch(

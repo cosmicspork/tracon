@@ -68,6 +68,7 @@ impl From<SessionError> for ApiError {
         let code = match e {
             // A missing model is a malformed request, not a conflict.
             SessionError::ModelRequired
+            | SessionError::ModelNotOffered { .. }
             | SessionError::BadBudget
             | SessionError::BudgetSpent(_)
             | SessionError::UnknownChannel(_)
@@ -401,6 +402,63 @@ pub async fn list_channels(State(s): State<AppState>) -> ApiResult<Json<serde_js
 /// `PUT /api/channels/{name}/bindings`: merge keys into the channel's
 /// bindings (a null value removes a key), then attempt distribution to the mesh.
 /// A local save and a hub accepting envelopes are not peer acknowledgements.
+/// Refuse a channel `model` or `phases.<phase>.model` this save changes to
+/// one the sign-in serving the channel here does not list, when that list is
+/// known (#1523). Advisory for this node only: bindings reach members that
+/// may hold another sign-in, and each node checks again at session start.
+fn refuse_unlisted_models(
+    s: &AppState,
+    channel: &str,
+    before: &serde_json::Value,
+    after: &serde_json::Value,
+) -> ApiResult<()> {
+    let mut changed: Vec<(String, &'static str)> = Vec::new();
+    if let Some(model) = after["model"].as_str() {
+        if before["model"].as_str() != Some(model) {
+            changed.push((model.to_string(), "channel"));
+        }
+    }
+    if let Some(phases) = after["phases"].as_object() {
+        for (phase, binding) in phases {
+            let Some(model) = binding["model"].as_str() else {
+                continue;
+            };
+            if before["phases"][phase]["model"].as_str() != Some(model) {
+                changed.push((model.to_string(), "channel_phase"));
+            }
+        }
+    }
+    if changed.is_empty() {
+        return Ok(());
+    }
+    let cfg = s.cfg.live();
+    let broker = s.tools.broker.read().unwrap();
+    for (model, source) in changed {
+        let Some((name, id)) = model.split_once('/') else {
+            continue;
+        };
+        let Some(provider) = cfg.providers.get(name) else {
+            continue;
+        };
+        let Some(listed) =
+            crate::catalogue::offered_on_channel(&broker, name, provider, channel, &s.node_id)
+        else {
+            continue;
+        };
+        if !listed.iter().any(|offered| offered == id) {
+            return Err(SessionError::ModelNotOffered {
+                model: model.clone(),
+                provider: name.to_string(),
+                channel: channel.to_string(),
+                from: source,
+                listed,
+            }
+            .into());
+        }
+    }
+    Ok(())
+}
+
 pub async fn put_channel_bindings(
     State(s): State<AppState>,
     Path(name): Path<String>,
@@ -422,6 +480,7 @@ pub async fn put_channel_bindings(
     for (k, v) in obj {
         merge_path(&mut bindings, k, v.clone());
     }
+    refuse_unlisted_models(&s, &name, &before, &bindings)?;
     // Where the operator key governs the channel's settings, its shared
     // bindings are a signed record (`crate::channel_settings`): a change to
     // them takes the key, and reaches the members as the record rather than
@@ -8550,11 +8609,21 @@ pub async fn probe_models_into_store(
     s: &AppState,
     backend: &dyn crate::boundary::Backend,
 ) -> Result<Vec<crate::adapter::ModelOption>, String> {
+    probe_models_into_store_of(s, backend, None).await
+}
+
+/// [`probe_models_into_store`], asking only `only`'s lists again (a
+/// provider, and one of its sign-ins): a sign-in's own List again.
+pub async fn probe_models_into_store_of(
+    s: &AppState,
+    backend: &dyn crate::boundary::Backend,
+    only: Option<(&str, Option<&str>)>,
+) -> Result<Vec<crate::adapter::ModelOption>, String> {
     let _one = s.manager.probing().await;
     // The picker lists what each provider lists now, so the lists are asked
     // for first: on start, a sign-in, a provider saved or removed, and the
     // card's retry all come through here.
-    refresh_catalogues(s).await;
+    refresh_catalogues_of(s, only).await;
     let outcome = probe_models_once(s, backend).await;
     // With no model credential left (the last provider removed) nothing on
     // the list could run, so the list goes too.
@@ -8593,50 +8662,75 @@ pub async fn probe_models_into_store(
     })
 }
 
-/// Ask every provider with `discover` on for its model list, through the
-/// node's own gateway with the probe token (`catalogue`), and keep what came
-/// back. A provider whose credential the probe cannot use is not asked; one
-/// that fails keeps its last good list, with the failure beside it, and the
-/// rest are asked all the same.
+/// Ask every provider with `discover` on for its model list, once for each
+/// of its sign-ins some channel on this node could use, through the node's
+/// own gateway with the probe token and that sign-in's credential
+/// (`catalogue`), and keep what came back under the sign-in. One that fails
+/// keeps its last good list, with the failure beside it, and the rest are
+/// asked all the same. A sign-in no longer held loses its list. `only`
+/// narrows it to one provider, or one sign-in of it.
 pub async fn refresh_catalogues(s: &AppState) {
+    refresh_catalogues_of(s, None).await
+}
+
+/// [`refresh_catalogues`] for `only` (a provider, and one of its sign-ins).
+pub async fn refresh_catalogues_of(s: &AppState, only: Option<(&str, Option<&str>)>) {
     let providers: Vec<(String, crate::config::Provider)> = s
         .cfg
         .live()
         .providers
         .iter()
         .filter(|(_, p)| p.discover)
+        .filter(|(n, _)| only.is_none_or(|(name, _)| name == n.as_str()))
         .map(|(n, p)| (n.clone(), p.clone()))
         .collect();
     for (name, provider) in providers {
-        let usable = s
-            .tools
-            .broker
-            .read()
-            .unwrap()
-            .inject_for_probe_provider(&name, &provider.credential, &s.node_id, &provider.shape)
-            .is_ok();
-        if !usable {
-            continue;
+        let (sign_ins, held): (Vec<String>, Vec<String>) = {
+            let broker = s.tools.broker.read().unwrap();
+            (
+                broker.usable_sign_ins(&name, &provider.credential, &s.node_id),
+                broker
+                    .family(&name, &provider.credential)
+                    .map(|(n, _)| n.to_string())
+                    .collect(),
+            )
+        };
+        // A sign-in that is gone (disconnected, removed, revoked) takes its
+        // list with it.
+        for gone in crate::catalogue::of_provider(&name)
+            .into_keys()
+            .filter(|c| !held.contains(c))
+        {
+            crate::catalogue::forget(&name, &gone);
+            if let Err(error) = s.store().delete_sign_in_catalogue(&name, &gone) {
+                tracing::warn!(provider = %name, sign_in = %gone, %error, "could not drop a removed sign-in's model list");
+            }
         }
-        let fetched = crate::catalogue::fetch(&provider.shape, |rest| {
-            let s = s.clone();
-            let name = name.clone();
-            let shape = provider.shape.clone();
-            async move { through_gateway(&s, &name, &shape, &rest).await }
-        })
-        .await;
-        if let Err(error) = &fetched {
-            tracing::warn!(provider = %name, %error, "could not list the provider's models");
+        for sign_in in sign_ins
+            .into_iter()
+            .filter(|c| only.and_then(|(_, one)| one).is_none_or(|one| one == c))
+        {
+            let fetched = crate::catalogue::fetch(&provider.shape, |rest| {
+                let s = s.clone();
+                let name = name.clone();
+                let shape = provider.shape.clone();
+                let sign_in = sign_in.clone();
+                async move { through_gateway(&s, &name, &shape, &rest, Some(sign_in)).await }
+            })
+            .await;
+            if let Err(error) = &fetched {
+                tracing::warn!(provider = %name, %sign_in, %error, "could not list the sign-in's models");
+            }
+            let settled = crate::catalogue::settle(
+                crate::catalogue::get(&name, &sign_in),
+                fetched,
+                crate::store::now_ms(),
+            );
+            if let Err(error) = s.store().put_sign_in_catalogue(&name, &sign_in, &settled) {
+                tracing::warn!(provider = %name, %sign_in, %error, "could not keep the sign-in's model list");
+            }
+            crate::catalogue::set(&name, &sign_in, settled);
         }
-        let settled = crate::catalogue::settle(
-            crate::catalogue::get(&name),
-            fetched,
-            crate::store::now_ms(),
-        );
-        if let Err(error) = s.store().put_provider_catalogue(&name, &settled) {
-            tracing::warn!(provider = %name, %error, "could not keep the provider's model list");
-        }
-        crate::catalogue::set(&name, settled);
     }
 }
 
@@ -8644,11 +8738,14 @@ pub async fn refresh_catalogues(s: &AppState) {
 /// the node's model gateway as the probe caller, answered as its status and
 /// body: the same route, credential and refusals a harness's call meets,
 /// with the headers the provider's `shape` requires of a list request.
+/// `sign_in` names the provider's sign-in whose credential is used; without
+/// it, the probe's own.
 async fn through_gateway(
     s: &AppState,
     provider: &str,
     shape: &str,
     rest: &str,
+    sign_in: Option<String>,
 ) -> Result<(u16, Vec<u8>), String> {
     let uri: axum::http::Uri = format!("/model/{provider}/{rest}")
         .parse()
@@ -8665,15 +8762,30 @@ async fn through_gateway(
     for (name, value) in crate::catalogue::list_headers(shape) {
         headers.insert(*name, axum::http::HeaderValue::from_static(value));
     }
-    let response = crate::gateway::model::handle(
-        State(s.clone()),
-        axum::extract::Path((provider.to_string(), path)),
-        axum::http::Method::GET,
-        uri,
-        headers,
-        axum::body::Bytes::new(),
-    )
-    .await;
+    let response = match sign_in {
+        Some(sign_in) => {
+            crate::gateway::model::handle_for_sign_in(
+                s.clone(),
+                provider.to_string(),
+                path,
+                uri,
+                headers,
+                sign_in,
+            )
+            .await
+        }
+        None => {
+            crate::gateway::model::handle(
+                State(s.clone()),
+                axum::extract::Path((provider.to_string(), path)),
+                axum::http::Method::GET,
+                uri,
+                headers,
+                axum::body::Bytes::new(),
+            )
+            .await
+        }
+    };
     let status = response.status().as_u16();
     let body = tokio::time::timeout(
         std::time::Duration::from_secs(60),
@@ -8754,6 +8866,9 @@ async fn probe_models_once(
                     )
                     .is_ok()
             },
+            // Every sign-in's models at once; each is then marked with the
+            // channels whose sign-in lists it.
+            crate::catalogue::merged_union,
         )
     };
     let scratch = crate::session::materialize::probe_scratch(
@@ -8811,41 +8926,109 @@ async fn probe_models_once(
             .map(str::to_string)
             .collect();
     }
+    annotate_channels(s, &mut models);
     tracing::info!(models = models.len(), "model list probed");
     Ok(models)
 }
 
+/// Mark each `provider/model` of a provider with sign-ins to more than one
+/// account with the channels on this node whose serving sign-in offers it
+/// (`ModelOption::channels`). A provider with one sign-in, and a
+/// provider-less alias, stay unmarked: offered as before.
+fn annotate_channels(s: &AppState, models: &mut [crate::adapter::ModelOption]) {
+    let cfg = s.cfg.live();
+    let channels: Vec<String> = s
+        .store()
+        .channel_list()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|c| c.name)
+        .collect();
+    let broker = s.tools.broker.read().unwrap();
+    for model in models.iter_mut() {
+        let Some((name, id)) = model.value.split_once('/') else {
+            continue;
+        };
+        let Some(provider) = cfg.providers.get(name) else {
+            continue;
+        };
+        if broker
+            .usable_sign_ins(name, &provider.credential, &s.node_id)
+            .len()
+            < 2
+        {
+            continue;
+        }
+        model.channels = channels
+            .iter()
+            .filter(|channel| {
+                crate::catalogue::offered_on_channel(&broker, name, provider, channel, &s.node_id)
+                    .is_none_or(|ids| ids.iter().any(|offered| offered == id))
+                    && broker
+                        .model_credential(name, &provider.credential, channel, &s.node_id)
+                        .is_some()
+            })
+            .cloned()
+            .collect();
+    }
+}
+
 /// `GET /api/node/catalogue`: each provider's model list as this node last
 /// fetched it (`catalogue`), when, and why the last fetch failed, beside the
-/// merged list the picker offers and whether discovery is on. Node data,
-/// read by Settings' provider cards; a peer's is its own.
+/// merged list the picker offers and whether discovery is on; and the same
+/// for each of its sign-ins (`sign_ins`, by credential, with the channels
+/// each serves). `catalogue` and `merged` describe the primary sign-in, for
+/// a reader that knows no `sign_ins`. Node data, read by Settings' provider
+/// cards; a peer's is its own.
 pub async fn get_catalogue(State(s): State<AppState>) -> Json<serde_json::Value> {
     let cfg = s.cfg.live();
+    let broker = s.tools.broker.read().unwrap();
+    let listed = |models: Vec<crate::config::ModelDecl>| -> Vec<serde_json::Value> {
+        models
+            .into_iter()
+            .map(|m| {
+                json!({
+                    "id": m.id,
+                    "name": m.name,
+                    "context": m.context,
+                    "parallel_tools": m.parallel_tools,
+                    "reasoning_effort": m.reasoning_effort,
+                    "efforts": m.efforts,
+                    "default_effort": m.default_effort,
+                    "retires_at": m.retires_at,
+                })
+            })
+            .collect()
+    };
     let providers: serde_json::Map<String, serde_json::Value> = cfg
         .providers
         .iter()
         .map(|(name, p)| {
-            let merged: Vec<serde_json::Value> = crate::catalogue::merged(name, p)
-                .into_iter()
-                .map(|m| {
-                    json!({
-                        "id": m.id,
-                        "name": m.name,
-                        "context": m.context,
-                        "parallel_tools": m.parallel_tools,
-                        "reasoning_effort": m.reasoning_effort,
-                        "efforts": m.efforts,
-                        "default_effort": m.default_effort,
-                        "retires_at": m.retires_at,
-                    })
+            let primary = broker
+                .primary_sign_in(name, &p.credential, &s.node_id)
+                .map(|(n, _)| n.to_string());
+            let sign_ins: serde_json::Map<String, serde_json::Value> = broker
+                .family(name, &p.credential)
+                .filter(|(_, c)| c.allows_node(&s.node_id))
+                .map(|(credential, c)| {
+                    (
+                        credential.to_string(),
+                        json!({
+                            "channels": c.channels,
+                            "catalogue": crate::catalogue::get(name, credential),
+                            "merged": listed(crate::catalogue::merged(name, p, Some(credential))),
+                        }),
+                    )
                 })
                 .collect();
             (
                 name.clone(),
                 json!({
                     "discover": p.discover,
-                    "catalogue": crate::catalogue::get(name),
-                    "merged": merged,
+                    "catalogue": primary.as_deref().and_then(|c| crate::catalogue::get(name, c)),
+                    "merged": listed(crate::catalogue::merged(name, p, primary.as_deref())),
+                    "primary_sign_in": primary,
+                    "sign_ins": sign_ins,
                 }),
             )
         })
@@ -8855,9 +9038,33 @@ pub async fn get_catalogue(State(s): State<AppState>) -> Json<serde_json::Value>
 
 /// Re-probe the harness for its model list, for when the probe failed at
 /// startup or a provider was connected since.
-pub async fn refresh_models(State(s): State<AppState>) -> ApiResult<Json<serde_json::Value>> {
+/// What `POST /api/node/refresh-models` may name: one provider's lists, or
+/// one sign-in's of it (#1523). Neither: every list.
+#[derive(serde::Deserialize, Default)]
+pub struct RefreshModels {
+    #[serde(default)]
+    provider: Option<String>,
+    #[serde(default)]
+    sign_in: Option<String>,
+}
+
+pub async fn refresh_models(
+    State(s): State<AppState>,
+    body: Option<Json<RefreshModels>>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let Json(body) = body.unwrap_or_default();
+    if body.sign_in.is_some() && body.provider.is_none() {
+        return Err(ApiError(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "sign_in needs the provider it belongs to".into(),
+        ));
+    }
+    let only = body
+        .provider
+        .as_deref()
+        .map(|provider| (provider, body.sign_in.as_deref()));
     let backend = s.manager.backend().clone();
-    let models = probe_models_into_store(&s, backend.as_ref())
+    let models = probe_models_into_store_of(&s, backend.as_ref(), only)
         .await
         .map_err(|e| ApiError(StatusCode::CONFLICT, e))?;
     Ok(Json(serde_json::json!(models)))

@@ -367,8 +367,13 @@ fn wiring_with(manifest: manifest::LaunchManifest) -> tracon::gateway::model::Wi
             ..Default::default()
         },
     );
-    let mut wiring =
-        tracon::gateway::model::harness_wiring(&cfg, "tracon-gw", "session-token", |_, _| true);
+    let mut wiring = tracon::gateway::model::harness_wiring(
+        &cfg,
+        "tracon-gw",
+        "session-token",
+        |_, _| true,
+        tracon::catalogue::merged_union,
+    );
     wiring.manifest = manifest;
     wiring
 }

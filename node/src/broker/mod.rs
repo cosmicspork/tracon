@@ -1269,14 +1269,52 @@ impl Broker {
         node_id: &str,
         shape: &str,
     ) -> Result<Injection, BrokerError> {
-        let usable = self
-            .family(entry, base)
-            .filter(|(_, c)| !c.channels.is_empty() && c.allows_node(node_id))
-            .max_by(|a, b| precedence(a, b, node_id));
-        match usable {
-            Some((_, cred)) => Self::injection(cred, shape),
+        match self.probe_sign_in(entry, base, node_id) {
+            Some(name) => Self::injection(&self.credentials[name], shape),
             None => self.inject_for_probe(base, node_id, shape),
         }
+    }
+
+    /// The sign-in a probe of provider `entry` with no channel uses: of
+    /// those some channel on this node could use, the first by
+    /// [`Self::model_credential`]'s order.
+    pub fn probe_sign_in(&self, entry: &str, base: &str, node_id: &str) -> Option<&str> {
+        self.family(entry, base)
+            .filter(|(_, c)| !c.channels.is_empty() && c.allows_node(node_id))
+            .max_by(|a, b| precedence(a, b, node_id))
+            .map(|(name, _)| name)
+    }
+
+    /// The sign-ins of provider `entry` some channel on this node could use,
+    /// by name: each lists its own models (#1523).
+    pub fn usable_sign_ins(&self, entry: &str, base: &str, node_id: &str) -> Vec<String> {
+        self.family(entry, base)
+            .filter(|(_, c)| !c.channels.is_empty() && c.allows_node(node_id))
+            .map(|(name, _)| name.to_string())
+            .collect()
+    }
+
+    /// The injection for one named sign-in of provider `entry`, for the
+    /// node's own listing of that sign-in's models: refused unless
+    /// `credential` is in the provider's family and usable on this node.
+    pub fn inject_for_sign_in(
+        &self,
+        entry: &str,
+        base: &str,
+        credential: &str,
+        node_id: &str,
+        shape: &str,
+    ) -> Result<Injection, BrokerError> {
+        let (_, cred) = self
+            .family(entry, base)
+            .find(|(name, _)| *name == credential)
+            .ok_or_else(|| BrokerError::Unknown(credential.to_string()))?;
+        if !cred.allows_node(node_id) {
+            return Err(BrokerError::NotOnThisNode {
+                name: credential.to_string(),
+            });
+        }
+        Self::injection(cred, shape)
     }
 
     fn usable(&self, name: &str, channel: &str, node_id: &str) -> Result<&Credential, BrokerError> {
@@ -1756,6 +1794,51 @@ mod tests {
         assert!(b.inject_for_probe("max", "node-a", "anthropic").is_ok());
         assert!(b.model_credential_for("anthropic", "node-a").is_some());
         assert!(b.model_credential_for("openai", "node-a").is_none());
+    }
+
+    /// The node lists each usable sign-in's models with that sign-in's own
+    /// credential; one outside the family, or not allowed here, is refused
+    /// (#1523).
+    #[test]
+    fn a_sign_in_is_injected_by_name_only_from_its_family_here() {
+        let sign_in = |channels: &[&str], nodes: &[&str], key: &str| {
+            let mut cred = Credential {
+                kind: KIND_API_KEY.into(),
+                provider: Some("anthropic".into()),
+                channels: channels.iter().map(|c| c.to_string()).collect(),
+                nodes: nodes.iter().map(|n| n.to_string()).collect(),
+                ..Default::default()
+            };
+            cred.env.insert("API_KEY".into(), key.into());
+            cred
+        };
+        let mut b = Broker::default();
+        b.put("anthropic", sign_in(&["personal"], &[], "a"));
+        b.put("anthropic@work", sign_in(&["work"], &[], "b"));
+        b.put("anthropic@far", sign_in(&["far"], &["node-z"], "z"));
+        b.put("anthropic@idle", sign_in(&[], &[], "idle"));
+        let mut other = sign_in(&["ops"], &[], "o");
+        other.provider = Some("openai".into());
+        b.put("anthropic@other", other);
+        let key = |credential: &str| {
+            b.inject_for_sign_in("anthropic", "anthropic", credential, "node-a", "anthropic")
+                .map(|i| i.x_api_key)
+        };
+        assert_eq!(key("anthropic").unwrap().as_deref(), Some("a"));
+        assert_eq!(key("anthropic@work").unwrap().as_deref(), Some("b"));
+        assert!(matches!(
+            key("anthropic@other"),
+            Err(BrokerError::Unknown(_))
+        ));
+        assert!(matches!(key("openai"), Err(BrokerError::Unknown(_))));
+        assert!(matches!(
+            key("anthropic@far"),
+            Err(BrokerError::NotOnThisNode { .. })
+        ));
+        assert_eq!(
+            b.usable_sign_ins("anthropic", "anthropic", "node-a"),
+            ["anthropic", "anthropic@work"]
+        );
     }
 
     /// A provider's sign-ins are its base credential and each `base@…` one

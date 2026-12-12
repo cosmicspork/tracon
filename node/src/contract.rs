@@ -168,6 +168,11 @@ pub const OMITTED_TABLES: &[(&str, &str)] = &[
          an upstream such as 127.0.0.1 exists on one node only",
     ),
     (
+        "sign_in_catalogue",
+        "each sign-in's model list as its provider last gave it: fetched again from the \
+         provider with that sign-in's credential",
+    ),
+    (
         "kv",
         "node settings, among them the hash of the operator token",
     ),

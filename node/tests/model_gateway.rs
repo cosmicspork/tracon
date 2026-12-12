@@ -458,11 +458,16 @@ async fn the_node_lists_each_providers_models_through_its_gateway() {
     let page: &'static str = Box::leak(page.to_string().into_boxed_str());
     *h.seen.answer.lock().unwrap() = Some((200, Vec::new(), page));
     tracon::http::api::refresh_catalogues(&h.state).await;
-    let stub = tracon::catalogue::get("stub").expect("listed");
+    let held = tracon::catalogue::of_provider("stub");
+    assert_eq!(held.len(), 1, "one sign-in, one list: {held:?}");
+    let (sign_in, stub) = held.into_iter().next().expect("listed");
     assert_eq!(stub.models.len(), 1);
     assert_eq!(stub.models[0].context, Some(200_000));
     assert!(stub.fetched_ms.is_some());
-    assert_eq!(h.store.provider_catalogues().unwrap()["stub"], stub);
+    assert_eq!(
+        h.store.sign_in_catalogues().unwrap()[&("stub".to_string(), sign_in.clone())],
+        stub
+    );
     {
         let seen = h.seen.requests.lock().unwrap();
         let asked: Vec<_> = seen.iter().map(|r| r.1.as_str()).collect();
@@ -490,7 +495,13 @@ async fn the_node_lists_each_providers_models_through_its_gateway() {
                 || header(&r.2, "authorization").is_some_and(|a| a.contains("real-key"))));
     }
     // The merged list is what the harness is wired with.
-    let wiring = tracon::gateway::model::harness_wiring(&h.state.cfg, "h", "t", |_, _| true);
+    let wiring = tracon::gateway::model::harness_wiring(
+        &h.state.cfg,
+        "h",
+        "t",
+        |_, _| true,
+        tracon::catalogue::merged_union,
+    );
     let stub_wired = wiring.providers.iter().find(|p| p.name == "stub").unwrap();
     assert_eq!(stub_wired.models[0].id, "claude-x");
 
@@ -498,7 +509,7 @@ async fn the_node_lists_each_providers_models_through_its_gateway() {
     *h.seen.answer.lock().unwrap() = None;
     *h.seen.refuse.lock().unwrap() = Some(503);
     tracon::http::api::refresh_catalogues(&h.state).await;
-    let after = tracon::catalogue::get("stub").unwrap();
+    let after = tracon::catalogue::get("stub", &sign_in).unwrap();
     assert_eq!(after.models, stub.models);
     assert!(
         after.error.as_deref().is_some_and(|e| e.contains("503")),

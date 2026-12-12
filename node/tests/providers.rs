@@ -582,11 +582,17 @@ fn only_a_connected_provider_is_wired() {
     shared.write().unwrap().put("openai-codex", codex);
 
     let broker = shared.read().unwrap();
-    let wiring = tracon::gateway::model::harness_wiring(&cfg, "tracon-gw", "tok", |_, provider| {
-        broker
-            .inject_for_probe(&provider.credential, "n1", &provider.shape)
-            .is_ok()
-    });
+    let wiring = tracon::gateway::model::harness_wiring(
+        &cfg,
+        "tracon-gw",
+        "tok",
+        |_, provider| {
+            broker
+                .inject_for_probe(&provider.credential, "n1", &provider.shape)
+                .is_ok()
+        },
+        tracon::catalogue::merged_union,
+    );
     // Wiring `openai` with no credential behind it is what put Codex models
     // under that provider: the harness offers everything it is handed.
     assert_eq!(

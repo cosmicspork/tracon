@@ -2278,6 +2278,19 @@ const MIGRATIONS: &[&str] = &[
     r#"
     ALTER TABLE node ADD COLUMN transfer_version INTEGER;
     "#,
+    // 119: each sign-in's model list (`catalogue`), keyed by the provider and
+    // the credential that fetched it, since one provider can hold sign-ins
+    // to different accounts, each serving its own channels (#1523). Rows of
+    // `provider_catalogue` (99) are attributed to the sign-in that fetched
+    // them when the node loads them (`catalogue::load`), then dropped.
+    r#"
+    CREATE TABLE sign_in_catalogue (
+        provider     TEXT NOT NULL,
+        credential   TEXT NOT NULL,
+        catalogue    TEXT NOT NULL,
+        PRIMARY KEY (provider, credential)
+    );
+    "#,
 ];
 
 /// Migrations that SQL alone cannot express, run right after the numbered

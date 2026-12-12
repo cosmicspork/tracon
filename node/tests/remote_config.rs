@@ -1360,6 +1360,7 @@ impl tracon::adapter::HarnessAdapter for Listing {
                     value: format!("{}/{}", p.name, m.id),
                     name: m.id.clone(),
                     harnesses: Vec::new(),
+                    channels: Vec::new(),
                 })
             })
             .collect())

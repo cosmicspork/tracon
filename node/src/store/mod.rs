@@ -2183,6 +2183,68 @@ impl Store {
         Ok(())
     }
 
+    /// Drop the legacy model list kept for `provider` (`provider_catalogue`),
+    /// once it is kept under the sign-in that fetched it.
+    pub fn delete_provider_catalogue(&self, provider: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "DELETE FROM provider_catalogue WHERE provider = ?1",
+            [provider],
+        )?;
+        Ok(())
+    }
+
+    /// Every sign-in's kept model list (`catalogue::Catalogue`), by provider
+    /// and credential.
+    pub fn sign_in_catalogues(
+        &self,
+    ) -> Result<std::collections::BTreeMap<(String, String), crate::catalogue::Catalogue>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt =
+            conn.prepare("SELECT provider, credential, catalogue FROM sign_in_catalogue")?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })?;
+        let mut out = std::collections::BTreeMap::new();
+        for row in rows {
+            let (provider, credential, json) = row?;
+            if let Ok(catalogue) = serde_json::from_str(&json) {
+                out.insert((provider, credential), catalogue);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Keep the model list `provider` gave sign-in `credential`.
+    pub fn put_sign_in_catalogue(
+        &self,
+        provider: &str,
+        credential: &str,
+        catalogue: &crate::catalogue::Catalogue,
+    ) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO sign_in_catalogue (provider, credential, catalogue) VALUES (?1, ?2, ?3)
+             ON CONFLICT(provider, credential) DO UPDATE SET catalogue = excluded.catalogue",
+            rusqlite::params![provider, credential, serde_json::to_string(catalogue)?],
+        )?;
+        Ok(())
+    }
+
+    /// Forget the model list of a sign-in that is gone.
+    pub fn delete_sign_in_catalogue(&self, provider: &str, credential: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "DELETE FROM sign_in_catalogue WHERE provider = ?1 AND credential = ?2",
+            [provider, credential],
+        )?;
+        Ok(())
+    }
+
     /// What this node's searches (`web_search`) cost since `since_ms`: how
     /// many were sent, and the US dollars recorded with them. Sessions'
     /// searches are their `web_searched` events, an external harness's its

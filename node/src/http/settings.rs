@@ -273,7 +273,7 @@ pub fn apply(cfg: &Config, patch: &Value) -> Result<Patch, String> {
                                 // An effort the provider says a model does
                                 // not support is refused here, with the ones
                                 // it does.
-                                let listed = crate::catalogue::merged(
+                                let listed = crate::catalogue::merged_union(
                                     name,
                                     &crate::config::Provider {
                                         models: Vec::new(),

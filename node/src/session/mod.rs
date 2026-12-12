@@ -888,6 +888,18 @@ fn kickoff(
 pub enum SessionError {
     #[error("no usable model: name one, bind the channel phase, or connect a provider")]
     ModelRequired,
+    /// A model the sign-in serving the channel does not list (#1523):
+    /// refused before anything is made, rather than failing at the
+    /// session's first turn. `from` is where the model came from
+    /// (`explicit`, `channel_phase`, `channel`).
+    #[error("{}", not_offered(.model, .provider, .channel, .from, .listed))]
+    ModelNotOffered {
+        model: String,
+        provider: String,
+        channel: String,
+        from: &'static str,
+        listed: Vec<String>,
+    },
     #[error("budget must not be negative")]
     BadBudget,
     /// A budget the session has already spent: it would be held again at
@@ -964,6 +976,37 @@ pub enum SessionError {
     Legacy { id: String, harness: String },
     #[error(transparent)]
     Store(#[from] crate::store::StoreError),
+}
+
+/// What [`SessionError::ModelNotOffered`] says: the model, the channel,
+/// that the provider's sign-in serving it does not list it, a few ids it
+/// does, and what to change. No account identity.
+fn not_offered(
+    model: &str,
+    provider: &str,
+    channel: &str,
+    source: &str,
+    listed: &[String],
+) -> String {
+    const SHOWN: usize = 6;
+    let lists = match listed.len() {
+        0 => "it lists none".to_string(),
+        n if n <= SHOWN => format!("it lists {}", listed.join(", ")),
+        n => format!(
+            "it lists {} and {} more",
+            listed[..SHOWN].join(", "),
+            n - SHOWN
+        ),
+    };
+    let change = match source {
+        "channel_phase" => "Change the channel's model for this phase, or name another",
+        "channel" => "Change the channel's model, or name another",
+        _ => "Name another",
+    };
+    format!(
+        "{model} is not offered on channel {channel}: the {provider} sign-in serving {channel} \
+         does not list it ({lists}). {change}."
+    )
 }
 
 /// What [`SessionError::OutcomeUnknown`] says: that nothing is known either
@@ -4865,6 +4908,17 @@ impl Manager {
                             )
                             .is_ok()
                 },
+                // What the sign-in serving this channel lists, not every
+                // sign-in's: an account is told only of models it has.
+                |name, provider| {
+                    crate::catalogue::merged_for_channel(
+                        &broker,
+                        name,
+                        provider,
+                        &spec.channel,
+                        &self.node_id,
+                    )
+                },
             )
         };
         // The repository's own image (or its prepared snapshot), so the
@@ -6627,10 +6681,14 @@ impl Manager {
             (bindings["model"].as_str(), "channel"),
         ] {
             if let Some(value) = value.filter(|value| !value.trim().is_empty()) {
-                if self.model_usable(channel, value, bindings) {
-                    return Ok((value.to_string(), source));
+                // The binding is the operator's stated intent: one the
+                // channel cannot run refuses, never falls through to
+                // another model.
+                if !self.model_usable(channel, value, bindings) {
+                    return Err(SessionError::ModelRequired);
                 }
-                return Err(SessionError::ModelRequired);
+                self.model_offered(channel, value, source)?;
+                return Ok((value.to_string(), source));
             }
         }
         let models = self
@@ -6641,10 +6699,57 @@ impl Manager {
             .unwrap_or_default();
         models
             .into_iter()
+            .filter(|model| {
+                model.channels.is_empty() || model.channels.iter().any(|c| c == channel)
+            })
             .map(|model| model.value)
-            .find(|model| self.model_usable(channel, model, bindings))
+            .find(|model| {
+                self.model_usable(channel, model, bindings)
+                    && self.model_offered(channel, model, "node_catalogue").is_ok()
+            })
             .map(|model| (model, "node_catalogue"))
             .ok_or(SessionError::ModelRequired)
+    }
+
+    /// Refuse `model` when the sign-in serving `channel` lists its
+    /// provider's models and `model` is not among them (#1523). A
+    /// provider-less alias, a provider without discovery, and a sign-in
+    /// whose list was never fetched pass: an unknown list fails open, so a
+    /// node whose provider listing is down still starts declared models.
+    fn model_offered(
+        &self,
+        channel: &str,
+        model: &str,
+        source: &'static str,
+    ) -> Result<(), SessionError> {
+        let Some((provider_name, id)) = model.split_once('/') else {
+            return Ok(());
+        };
+        let Some(provider) = self.cfg.providers.get(provider_name) else {
+            return Ok(());
+        };
+        let Ok(broker) = self.tools.broker.read() else {
+            return Ok(());
+        };
+        let Some(listed) = crate::catalogue::offered_on_channel(
+            &broker,
+            provider_name,
+            provider,
+            channel,
+            &self.node_id,
+        ) else {
+            return Ok(());
+        };
+        if listed.iter().any(|offered| offered == id) {
+            return Ok(());
+        }
+        Err(SessionError::ModelNotOffered {
+            model: model.to_string(),
+            provider: provider_name.to_string(),
+            channel: channel.to_string(),
+            from: source,
+            listed,
+        })
     }
 
     /// Harnesses use `provider/model` names where they can. A provider-less
@@ -6694,6 +6799,7 @@ impl Manager {
         if spec.model.trim().is_empty() {
             self.resolve_default_model(&spec.channel, spec.phase, bindings)
         } else if self.model_usable(&spec.channel, &spec.model, bindings) {
+            self.model_offered(&spec.channel, &spec.model, "explicit")?;
             Ok((spec.model.clone(), "explicit"))
         } else {
             Err(SessionError::ModelRequired)

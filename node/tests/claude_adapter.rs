@@ -504,7 +504,13 @@ async fn probe_models_reflects_declared_anthropic_models() {
             ..Default::default()
         },
     );
-    let wiring = harness_wiring(&cfg, "gw", "tok", |_, _| true);
+    let wiring = harness_wiring(
+        &cfg,
+        "gw",
+        "tok",
+        |_, _| true,
+        tracon::catalogue::merged_union,
+    );
 
     let a = ClaudeAdapter::new("2.1.295");
     let models = a.probe_models(&FakeRunner, &wiring).await.unwrap();

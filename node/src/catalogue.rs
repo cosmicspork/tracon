@@ -92,42 +92,170 @@ impl Catalogue {
 
 // ---- the process's copy ----
 
-fn cache() -> &'static RwLock<BTreeMap<String, Catalogue>> {
-    static CACHE: OnceLock<RwLock<BTreeMap<String, Catalogue>>> = OnceLock::new();
+/// A sign-in's catalogue key: the provider entry, and the credential that
+/// fetched it (`Broker::family`). One provider can hold sign-ins to
+/// different accounts, each serving its own channels, and each lists its own
+/// models (#1523).
+pub type Key = (String, String);
+
+fn cache() -> &'static RwLock<BTreeMap<Key, Catalogue>> {
+    static CACHE: OnceLock<RwLock<BTreeMap<Key, Catalogue>>> = OnceLock::new();
     CACHE.get_or_init(Default::default)
 }
 
-/// A provider's catalogue as this process holds it.
-pub fn get(provider: &str) -> Option<Catalogue> {
-    cache().read().get(provider).cloned()
+/// Sign-in `credential`'s catalogue of `provider`, as this process holds it.
+pub fn get(provider: &str, credential: &str) -> Option<Catalogue> {
+    cache()
+        .read()
+        .get(&(provider.to_string(), credential.to_string()))
+        .cloned()
 }
 
-/// Every provider's catalogue this process holds.
-pub fn all() -> BTreeMap<String, Catalogue> {
+/// Every sign-in's catalogue of `provider` this process holds, by credential.
+pub fn of_provider(provider: &str) -> BTreeMap<String, Catalogue> {
+    cache()
+        .read()
+        .iter()
+        .filter(|((p, _), _)| p == provider)
+        .map(|((_, c), catalogue)| (c.clone(), catalogue.clone()))
+        .collect()
+}
+
+/// Every sign-in's catalogue this process holds.
+pub fn all() -> BTreeMap<Key, Catalogue> {
     cache().read().clone()
 }
 
-/// Hold `catalogue` as `provider`'s.
-pub fn set(provider: &str, catalogue: Catalogue) {
-    cache().write().insert(provider.to_string(), catalogue);
+/// Hold `catalogue` as sign-in `credential`'s of `provider`.
+pub fn set(provider: &str, credential: &str, catalogue: Catalogue) {
+    cache()
+        .write()
+        .insert((provider.to_string(), credential.to_string()), catalogue);
 }
 
-/// Load what the store kept into this process, at start.
-pub fn load(store: &crate::store::Store) {
-    match store.provider_catalogues() {
-        Ok(kept) => {
-            let mut held = cache().write();
-            for (name, catalogue) in kept {
-                held.insert(name, catalogue);
-            }
-        }
+/// Forget a sign-in's catalogue (it was removed).
+pub fn forget(provider: &str, credential: &str) {
+    cache()
+        .write()
+        .remove(&(provider.to_string(), credential.to_string()));
+}
+
+/// Load what the store kept into this process, at start. A list kept by an
+/// older build, per provider only, is attributed to `attribute(provider)`:
+/// the sign-in that would have fetched it (`Broker::probe_sign_in`), so a
+/// provider with one sign-in keeps its list across the upgrade with no gap.
+/// It is kept under that sign-in from then on, and the old row dropped.
+pub fn load(store: &crate::store::Store, attribute: impl Fn(&str) -> Option<String>) {
+    match store.sign_in_catalogues() {
+        Ok(kept) => cache().write().extend(kept),
         Err(error) => tracing::warn!(%error, "could not read the kept model catalogues"),
+    }
+    let legacy = match store.provider_catalogues() {
+        Ok(legacy) => legacy,
+        Err(error) => {
+            tracing::warn!(%error, "could not read the model catalogues an older build kept");
+            return;
+        }
+    };
+    for (provider, catalogue) in legacy {
+        if !of_provider(&provider).is_empty() {
+            let _ = store.delete_provider_catalogue(&provider);
+            continue;
+        }
+        let Some(credential) = attribute(&provider) else {
+            // No sign-in to attribute it to yet: kept for a later start.
+            continue;
+        };
+        if let Err(error) = store.put_sign_in_catalogue(&provider, &credential, &catalogue) {
+            tracing::warn!(%provider, %error, "could not keep the model list under its sign-in");
+            continue;
+        }
+        let _ = store.delete_provider_catalogue(&provider);
+        set(&provider, &credential, catalogue);
     }
 }
 
-/// `provider`'s merged list, from the catalogue this process holds.
-pub fn merged(name: &str, provider: &Provider) -> Vec<ModelDecl> {
-    merge(provider, get(name).as_ref(), crate::store::now_ms())
+/// Sign-in `credential`'s merged list of `provider` (`merge`); with no
+/// sign-in, or one never fetched, the declared models.
+pub fn merged(name: &str, provider: &Provider, credential: Option<&str>) -> Vec<ModelDecl> {
+    let catalogue = credential.and_then(|c| get(name, c));
+    merge(provider, catalogue.as_ref(), crate::store::now_ms())
+}
+
+/// Every sign-in's models of `provider` at once, each id once (the first
+/// sign-in by name that lists it), as one catalogue: what the node-wide
+/// probe offers, before each model is annotated with the channels whose
+/// sign-in lists it. Known when any sign-in's is.
+pub fn union(name: &str) -> Option<Catalogue> {
+    let held = of_provider(name);
+    let mut out: Option<Catalogue> = None;
+    for catalogue in held.values().filter(|c| c.known()) {
+        let joined = out.get_or_insert_with(|| Catalogue {
+            fetched_ms: catalogue.fetched_ms,
+            ..Default::default()
+        });
+        joined.fetched_ms = joined.fetched_ms.max(catalogue.fetched_ms);
+        for model in &catalogue.models {
+            if !joined.models.iter().any(|m| m.id == model.id) {
+                joined.models.push(model.clone());
+            }
+        }
+    }
+    out
+}
+
+/// [`union`], merged with the declared models (`merge`).
+pub fn merged_union(name: &str, provider: &Provider) -> Vec<ModelDecl> {
+    merge(provider, union(name).as_ref(), crate::store::now_ms())
+}
+
+/// The sign-in of `provider` that serves `channel` on `node_id`, by name.
+pub fn serving(
+    broker: &crate::broker::Broker,
+    name: &str,
+    provider: &Provider,
+    channel: &str,
+    node_id: &str,
+) -> Option<String> {
+    broker
+        .model_credential(name, &provider.credential, channel, node_id)
+        .map(|(credential, _)| credential.to_string())
+}
+
+/// The merged list of the sign-in that serves `channel`: what a session on
+/// it may run. The declared models when that sign-in was never fetched.
+pub fn merged_for_channel(
+    broker: &crate::broker::Broker,
+    name: &str,
+    provider: &Provider,
+    channel: &str,
+    node_id: &str,
+) -> Vec<ModelDecl> {
+    let credential = serving(broker, name, provider, channel, node_id);
+    merged(name, provider, credential.as_deref())
+}
+
+/// The model ids `channel`'s sign-in of `provider` offers, when that is
+/// known: discovery on and that sign-in's list fetched. `None` otherwise,
+/// which checks nothing (fail open), as before lists were per sign-in.
+pub fn offered_on_channel(
+    broker: &crate::broker::Broker,
+    name: &str,
+    provider: &Provider,
+    channel: &str,
+    node_id: &str,
+) -> Option<Vec<String>> {
+    if !provider.discover {
+        return None;
+    }
+    let credential = serving(broker, name, provider, channel, node_id)?;
+    get(name, &credential).filter(Catalogue::known)?;
+    Some(
+        merged(name, provider, Some(&credential))
+            .into_iter()
+            .map(|m| m.id)
+            .collect(),
+    )
 }
 
 // ---- merging ----
@@ -236,7 +364,7 @@ pub fn refused_efforts(
 ) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for (name, provider) in &after.providers {
-        let listed = merged(
+        let listed = merged_union(
             name,
             &Provider {
                 models: Vec::new(),
@@ -735,6 +863,107 @@ mod tests {
             models,
             ..Default::default()
         }
+    }
+
+    /// A sign-in of `provider` serving `channels` on node-a.
+    fn sign_in(provider: &str, channels: &[&str]) -> crate::broker::Credential {
+        let mut cred = crate::broker::Credential {
+            kind: crate::broker::KIND_API_KEY.into(),
+            provider: Some(provider.into()),
+            channels: channels.iter().map(|c| c.to_string()).collect(),
+            nodes: vec!["node-a".into()],
+            grant_origin: Some("node-a".into()),
+            ..Default::default()
+        };
+        cred.env.insert("API_KEY".into(), "k".into());
+        cred
+    }
+
+    /// Each sign-in keeps its own list; a channel is offered the list of
+    /// the sign-in serving it, with the declared overrides over each (#1523).
+    #[test]
+    fn each_sign_in_lists_its_own_models_for_its_channels() {
+        let name = "per-sign-in-test";
+        let mut broker = crate::broker::Broker::default();
+        broker.put(name, sign_in(name, &["personal"]));
+        broker.put(&format!("{name}@work"), sign_in(name, &["work"]));
+        let mut p = provider(vec![ModelDecl {
+            id: "luna".into(),
+            name: "Luna (mine)".into(),
+            ..Default::default()
+        }]);
+        p.credential = name.into();
+        p.discover = true;
+
+        // Never fetched: the declared models, and nothing is checked.
+        assert_eq!(
+            merged_for_channel(&broker, name, &p, "work", "node-a")[0].id,
+            "luna"
+        );
+        assert_eq!(
+            offered_on_channel(&broker, name, &p, "work", "node-a"),
+            None
+        );
+
+        set(name, name, catalogue(vec![discovered("luna")]));
+        set(
+            name,
+            &format!("{name}@work"),
+            catalogue(vec![discovered("sol"), discovered("luna")]),
+        );
+        let ids = |channel: &str| {
+            merged_for_channel(&broker, name, &p, channel, "node-a")
+                .into_iter()
+                .map(|m| (m.id, m.name))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids("personal"), [("luna".into(), "Luna (mine)".into())]);
+        assert_eq!(
+            ids("work"),
+            [
+                ("sol".into(), "SOL".into()),
+                ("luna".into(), "Luna (mine)".into())
+            ]
+        );
+        assert_eq!(
+            offered_on_channel(&broker, name, &p, "personal", "node-a"),
+            Some(vec!["luna".to_string()])
+        );
+        // The node-wide list is every sign-in's, each id once.
+        let union: Vec<_> = merged_union(name, &p).into_iter().map(|m| m.id).collect();
+        assert_eq!(union, ["luna", "sol"]);
+        // Discovery off: nothing listed is checked.
+        p.discover = false;
+        assert_eq!(
+            offered_on_channel(&broker, name, &p, "personal", "node-a"),
+            None
+        );
+        forget(name, name);
+        forget(name, &format!("{name}@work"));
+    }
+
+    /// A list an older build kept per provider is attributed to the sign-in
+    /// that would have fetched it, kept under it, and the old row dropped;
+    /// one with no sign-in to give it to waits for a later start.
+    #[test]
+    fn a_list_kept_per_provider_moves_under_its_sign_in_at_load() {
+        let store = crate::store::Store::open_in_memory().unwrap();
+        let listed = catalogue(vec![discovered("kept")]);
+        store.put_provider_catalogue("legacy-a", &listed).unwrap();
+        store.put_provider_catalogue("legacy-b", &listed).unwrap();
+        load(&store, |provider| {
+            (provider == "legacy-a").then(|| "legacy-a@work".to_string())
+        });
+        assert_eq!(get("legacy-a", "legacy-a@work"), Some(listed.clone()));
+        assert_eq!(
+            store.sign_in_catalogues().unwrap()[&("legacy-a".into(), "legacy-a@work".into())],
+            listed
+        );
+        let left = store.provider_catalogues().unwrap();
+        assert!(!left.contains_key("legacy-a"), "{left:?}");
+        assert!(left.contains_key("legacy-b"), "no sign-in yet: kept");
+        assert!(of_provider("legacy-b").is_empty());
+        forget("legacy-a", "legacy-a@work");
     }
 
     #[test]
