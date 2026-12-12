@@ -51,7 +51,7 @@ function quietAllow(e: Event): boolean {
 /// `tool_decided` record is the session's audit of a call the log already
 /// shows; the audit panel reads it. A `subagent` record is shown on the call
 /// that started it.
-export const SILENT = new Set(['usage', 'plan', 'tool_decided', 'subagent'])
+export const SILENT = new Set(['usage', 'plan', 'tool_decided', 'subagent', 'harness_resume_point'])
 
 export interface LogEntry {
   kind: 'leaf' | 'tools'

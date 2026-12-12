@@ -546,6 +546,15 @@ a compaction to their record rather than rewriting it, and the node takes the ru
 sandbox's trees back first, so a save holds everything before it. Each save is a
 `context_saved` line in the log.
 
+A session that ended or was suspended can be asked again, or compacted, in its own
+conversation on either harness: Claude Code resumes its transcript, and `tracon-agent`
+loads its journal (`harness/run/sessions/<id>.jsonl` in the scratch volume). For
+`tracon-agent` the node records where the conversation stood when it stopped the harness
+(`harness_resume_point`), so the agent's replay is not recorded twice; a session stopped
+before that was recorded is read from the agent's own update log. One whose journal is
+gone, or whose last update cannot be told, is refused with the reason, and Continue
+carries the work on in a new session.
+
 The saves are kept in the session's scratch volume under `saved/<index>-<before>/`, the
 package its harness state is backed up in, which no sandbox mounts: they are there
 again when the session is reopened or its harness restarted, and they go only when its

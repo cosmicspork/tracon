@@ -7282,6 +7282,11 @@ struct Reopening {
     resumed: Arc<std::sync::Mutex<Vec<Option<String>>>>,
     /// Whether the record a reopening reads is still there.
     kept: Arc<std::sync::atomic::AtomicBool>,
+    /// Whether it numbers its updates, in a log a reopening reads, as the
+    /// native harness does.
+    numbered: Arc<std::sync::atomic::AtomicBool>,
+    /// The last seq each launch was asked to carry on from.
+    seqs: Arc<std::sync::Mutex<Vec<u64>>>,
 }
 
 impl Reopening {
@@ -7293,6 +7298,8 @@ impl Reopening {
             },
             resumed: Default::default(),
             kept: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            numbered: Default::default(),
+            seqs: Default::default(),
         })
     }
 }
@@ -7374,6 +7381,11 @@ impl HarnessAdapter for Reopening {
     fn compacts(&self) -> bool {
         true
     }
+    fn update_log(&self) -> Option<&'static str> {
+        self.numbered
+            .load(std::sync::atomic::Ordering::SeqCst)
+            .then_some("harness/run/events.jsonl")
+    }
     async fn has_conversation(
         &self,
         _runner: &dyn Runner,
@@ -7398,6 +7410,9 @@ impl HarnessAdapter for Reopening {
             .lock()
             .unwrap()
             .push(spec.resume.as_ref().map(|r| r.harness_session_id.clone()));
+        if let Some(resume) = &spec.resume {
+            self.seqs.lock().unwrap().push(resume.last_seq);
+        }
         let (inner, rx) = self.inner.launch(r, spec).await?;
         let tx = self.inner.tx.lock().await.clone().expect("launched");
         Ok((Box::new(CompactingHandle { inner, tx }), rx))
@@ -7524,6 +7539,71 @@ async fn an_ended_session_is_asked_again_in_its_own_conversation() {
         1,
         "nothing was added to the lineage"
     );
+    tracon::session::materialize::remove(&id);
+}
+
+/// A harness that numbers its updates is reopened from the last seq the node
+/// knows of: the resume point recorded when it stopped, or for a session
+/// stopped before that was recorded, the highest its own log holds. With
+/// neither, the reopening is refused and Continue offered.
+#[tokio::test]
+async fn a_numbered_harness_reopens_after_the_last_update_it_sent() {
+    state::isolate();
+    let (o, adapter, operator) = reopening("ask-numbered").await;
+    adapter
+        .numbered
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let id = o.row.id.clone();
+    o.manager.kill(&id).await.unwrap();
+    until_row(&o.store, &id, "closed", |s| {
+        s.state == "closed" && !tracon::session::materialize::holds_state(&s.id)
+    })
+    .await;
+    let ask = |text: &'static str| {
+        let operator = operator.clone();
+        let id = id.clone();
+        async move {
+            support::http::call(
+                &operator,
+                "POST",
+                &format!("/api/sessions/{id}/ask"),
+                Some(json!({ "text": text })),
+            )
+            .await
+        }
+    };
+    let (st, v) = ask("Where did you stop?").await;
+    assert!(st.is_client_error(), "{st} {v}");
+    assert!(
+        v.to_string().contains("last update seq was not recorded"),
+        "{v}"
+    );
+
+    // Its own log, in the node's copy of its scratch volume.
+    let log = tracon::config::Config::state_dir()
+        .join("local-runtime")
+        .join(tracon::workspace::scratch_volume_name(&id))
+        .join("harness/run/events.jsonl");
+    std::fs::create_dir_all(log.parent().unwrap()).unwrap();
+    std::fs::write(
+        &log,
+        [
+            json!({"event": "update", "session_id": "fake", "seq": 3}),
+            json!({"event": "update", "session_id": "fake", "seq": 9}),
+            json!({"event": "update", "session_id": "another", "seq": 40}),
+        ]
+        .iter()
+        .map(|line| format!("{line}\n"))
+        .collect::<String>(),
+    )
+    .unwrap();
+    let (st, v) = ask("Where did you stop?").await;
+    assert_eq!(st, StatusCode::ACCEPTED, "{v}");
+    until_row(&o.store, &id, "answered", |s| {
+        s.state == "running" && s.turn_active == 0
+    })
+    .await;
+    assert_eq!(*adapter.seqs.lock().unwrap(), [9]);
     tracon::session::materialize::remove(&id);
 }
 

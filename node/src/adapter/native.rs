@@ -223,6 +223,57 @@ impl HarnessAdapter for NativeAdapter {
         true
     }
 
+    /// Its journal outlives the process, in the session's scratch volume, so
+    /// a suspended or ended session is reopened with `session/load` from the
+    /// last update seq the node recorded (`harness_resume_point`).
+    fn reopens(&self) -> bool {
+        true
+    }
+
+    fn update_log(&self) -> Option<&'static str> {
+        Some("harness/run/events.jsonl")
+    }
+
+    /// The journal `session/load` restores from: `run/sessions/<id>.jsonl`
+    /// under its state directory, the scratch volume's `harness/`, where
+    /// [`Self::transcripts`] finds it in the node's copy. Only a plain "not
+    /// there" says it is gone; a probe that could not run says nothing.
+    async fn has_conversation(
+        &self,
+        runner: &dyn Runner,
+        spec: &LaunchSpec,
+        harness_session_id: &str,
+    ) -> Result<bool, AdapterError> {
+        if !crate::session::saved::plain_id(harness_session_id) {
+            return Ok(false);
+        }
+        let sessions = format!(
+            "{}/{}/sessions",
+            crate::session::materialize::state_target(&spec.harness_home, Self::layout()),
+            Self::RUN_DIR
+        );
+        let out = runner
+            .run_probe(RunnerCommand {
+                argv: vec![
+                    "/bin/sh".into(),
+                    "-c".into(),
+                    r#"[ -d "$1" ] || exit 2; [ -f "$1/$2.jsonl" ] && exit 0; exit 1"#.into(),
+                    "sh".into(),
+                    sessions,
+                    harness_session_id.into(),
+                ],
+                name: format!("{}-conversation", spec.container_name),
+                labels: RunLabels {
+                    kind: Some(RunKind::Probe),
+                    harness: Some(Self::ID.into()),
+                    ..spec.labels.clone()
+                },
+                ..Default::default()
+            })
+            .await?;
+        Ok(out.status.code() != Some(1))
+    }
+
     /// The agent's journal of the session, which records a compaction as a
     /// line of its own after everything it replaced: `sessions/<id>.jsonl`
     /// beside its events file, in the session's own scratch.
@@ -857,6 +908,13 @@ impl HarnessHandle for NativeHandle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn it_reopens_from_its_journal_and_names_its_update_log() {
+        let adapter = NativeAdapter::new("1.0.0");
+        assert!(adapter.reopens() && adapter.restorable());
+        assert_eq!(adapter.update_log(), Some("harness/run/events.jsonl"));
+    }
 
     /// What a saved context copies of the agent's record: the session's
     /// journal, in its own scratch.

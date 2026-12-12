@@ -568,6 +568,62 @@ async fn a_replaced_process_carries_the_session_on_from_its_journal() {
     assert_eq!(messages[4]["content"], "carry on");
 }
 
+/// A session whose last turn ended cleanly, and whose process the node then
+/// stopped (a suspension, an end), loads in a new process and takes the next
+/// turn with the whole conversation, with nothing closed or shown again.
+#[tokio::test]
+async fn a_session_stopped_after_a_finished_turn_loads_and_carries_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let events = dir.path().join(".events.jsonl");
+    let (base, fake) = serve(vec![answer("first answer"), answer("second answer")]).await;
+    let mut first = start(&base, &events).await;
+    let session = new_session(&first, dir.path()).await;
+    let result: PromptResult = first
+        .peer
+        .request(methods::SESSION_PROMPT, &prompt(&session, "first question"))
+        .await
+        .unwrap();
+    assert_eq!(result.stop_reason, "end_turn");
+    first.child.kill().await.unwrap();
+
+    let second = start(&base, &events).await;
+    let _: Value = second
+        .peer
+        .request(
+            methods::SESSION_LOAD,
+            &LoadSessionParams {
+                session_id: session.clone(),
+                cwd: dir.path().display().to_string(),
+                mcp_servers: Vec::new(),
+            },
+        )
+        .await
+        .unwrap();
+    let result: PromptResult = second
+        .peer
+        .request(
+            methods::SESSION_PROMPT,
+            &prompt(&session, "second question"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(result.stop_reason, "end_turn");
+    let seen = second.seen.lock().unwrap().clone();
+    assert!(
+        updates(&seen, "tool_call_update").is_empty() && updates(&seen, "tool_call").is_empty(),
+        "nothing was open to close: {seen:?}"
+    );
+    let requests = fake.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    let messages = requests[1]["messages"].as_array().unwrap();
+    let roles: Vec<_> = messages
+        .iter()
+        .map(|m| m["role"].as_str().unwrap())
+        .collect();
+    assert_eq!(roles, ["system", "user", "assistant", "user"]);
+    assert_eq!(messages[3]["content"], "second question");
+}
+
 #[tokio::test]
 async fn a_process_that_died_waiting_on_the_model_loses_nothing_said() {
     let dir = tempfile::tempdir().unwrap();

@@ -677,6 +677,16 @@ pub trait HarnessAdapter: Send + Sync {
         Vec::new()
     }
 
+    /// Where, in a node's copy of the session's scratch volume, the harness
+    /// logs the numbered updates it sent: one JSON object a line, with
+    /// `event: "update"`, `session_id` and `seq`. A reopening with no
+    /// recorded resume point reads the last seq of its conversation there, so
+    /// the harness's replay of what the node already has is not recorded
+    /// again. None for a harness that does not number its updates.
+    fn update_log(&self) -> Option<&'static str> {
+        None
+    }
+
     /// Whether the record a relaunch with `spec` would resume
     /// `harness_session_id` from is still there. Asked before the launch, so
     /// a record that is gone refuses the reopening rather than a first turn.

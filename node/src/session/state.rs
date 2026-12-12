@@ -256,6 +256,11 @@ pub mod event_kind {
     /// compaction rather than with a message). The same session, not a
     /// continuation.
     pub const CONVERSATION_RESUMED: &str = "conversation_resumed";
+    /// Where the harness's conversation stood when the supervisor stopped
+    /// it or relaunched it (`harness_session_id`, `last_seq`): a reopening
+    /// carries on from there, so the harness's replay of updates the node
+    /// already recorded is not recorded again. Not shown in the log.
+    pub const HARNESS_RESUME_POINT: &str = "harness_resume_point";
     /// The operator changed the session's token budget (`from`, `to`, and the
     /// `tokens_used` it was changed against). `0` is no budget.
     pub const BUDGET_CHANGED: &str = "budget_changed";
