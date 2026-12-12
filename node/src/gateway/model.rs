@@ -1793,7 +1793,7 @@ mod tests {
             "tracon-gw",
             "tok",
             |_, _| true,
-            |name, p| crate::catalogue::merged_union(name, p),
+            crate::catalogue::merged_union,
         );
         assert_eq!(
             w.env,
