@@ -1135,7 +1135,12 @@ export const api = {
     call<{ name: string; channels: string[] }>('PUT', `/api/providers/${name}/key`, { key, channels }),
   /** Ask this node's harness for its model list again. The probe runs on the
       serving node — a peer's catalogue is refreshed by that peer. */
-  refreshModels: () => call<ModelOption[]>('POST', '/api/node/refresh-models'),
+  refreshModels: (provider?: string, signIn?: string) =>
+    call<ModelOption[]>(
+      'POST',
+      '/api/node/refresh-models',
+      provider ? (signIn ? { provider, sign_in: signIn } : { provider }) : undefined,
+    ),
   /** Each provider's model list as this node last fetched it, and the merged list. */
   catalogue: () => call<{ providers: Record<string, ProviderCatalogue> }>('GET', '/api/node/catalogue'),
   // Node-scoped provider actions: the serving node runs them itself or seals

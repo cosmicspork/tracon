@@ -943,6 +943,55 @@ export default [
   S('connections', '/settings#nodes', 'Connections: providers, credentials, forge tokens', {
     note: 'One provider of each state: subscription connected (declared models open), device-code sign-in pending, API key connected (5 models, collapsed), API key failed. Node selector with an unavailable peer.',
   }),
+  S('connections-sign-in-lists', '/settings#nodes', 'Connections: one provider signed in to two accounts, each with its own model list', {
+    note: 'Anthropic signed in for personal and, with another account, for work: each sign-in lists its own models and has its own List again (#1523).',
+    full: false,
+    over: {
+      '/api/providers': [
+        {
+          ...P_ANTHROPIC,
+          sign_ins: [
+            { credential: 'anthropic', state: 'connected', kind: 'oauth', identity: 'operator@example.com', expires_ms: 5400000, channels: ['personal'], bound: ['personal'] },
+            { credential: 'anthropic@work', state: 'connected', kind: 'oauth', identity: 'operator@work.example', expires_ms: 7200000, channels: ['work'], bound: ['work'] },
+          ],
+        },
+        P_OPENROUTER,
+      ],
+      '/api/node/catalogue': {
+        providers: {
+          anthropic: {
+            discover: true,
+            primary_sign_in: 'anthropic',
+            catalogue: { models: [{ id: 'claude-sonnet-5', name: 'Claude Sonnet 5', context: 200000 }], fetched_ms: -600000 },
+            merged: [],
+            sign_ins: {
+              anthropic: {
+                channels: ['personal'],
+                catalogue: { models: [{ id: 'claude-sonnet-5', name: 'Claude Sonnet 5', context: 200000 }], fetched_ms: -600000 },
+                merged: [],
+              },
+              'anthropic@work': {
+                channels: ['work'],
+                catalogue: {
+                  models: [
+                    { id: 'claude-opus-5', name: 'Claude Opus 5', context: 200000, efforts: ['low', 'medium', 'high'], default_effort: 'medium' },
+                    { id: 'claude-sonnet-5', name: 'Claude Sonnet 5', context: 200000 },
+                  ],
+                  fetched_ms: -600000,
+                  error: 'upstream answered 503',
+                  error_ms: -60000,
+                },
+                merged: [],
+              },
+            },
+          },
+        },
+      },
+    },
+    act: async (page) => {
+      await page.getByText('Listed by Anthropic for work', { exact: false }).first().scrollIntoViewIfNeeded()
+    },
+  }),
   S('connections-models-removed', '/settings#nodes', 'Connections: every declared model removed, unsaved', {
     note: 'The declared-models section stays open at 0 rows while the edit is unsaved, so Save models shows (#1423).',
     full: false,

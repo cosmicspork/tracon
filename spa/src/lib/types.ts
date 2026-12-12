@@ -125,6 +125,9 @@ export interface ModelOption {
   name: string
   /** The harnesses this model's credential runs on. Absent where the node could not say. */
   harnesses?: string[]
+  /** Where a provider holds sign-ins to more than one account: the channels
+      whose own sign-in lists this model. Absent or empty: unrestricted. */
+  channels?: string[]
 }
 
 /** One harness a node runs: its pinned and probed versions and its image. */
@@ -2329,19 +2332,35 @@ export interface DiscoveredModel {
 }
 
 /** A provider's list as the node last fetched it, and the merged list the picker offers. */
+/** One provider's list as one of its sign-ins last fetched it. */
+export interface CatalogueList {
+  models: DiscoveredModel[]
+  fetched_ms: number | null
+  error?: string | null
+  error_ms?: number | null
+}
+
+/** One model as the picker is offered it: the provider's list with the declared overrides over it. */
+export interface MergedModel {
+  id: string
+  name: string
+  context: number
+  parallel_tools: boolean
+  reasoning_effort: string | null
+  efforts: string[]
+  default_effort: string | null
+  retires_at: string | null
+}
+
 export interface ProviderCatalogue {
   discover: boolean
-  catalogue: { models: DiscoveredModel[]; fetched_ms: number | null; error?: string | null; error_ms?: number | null } | null
-  merged: {
-    id: string
-    name: string
-    context: number
-    parallel_tools: boolean
-    reasoning_effort: string | null
-    efforts: string[]
-    default_effort: string | null
-    retires_at: string | null
-  }[]
+  /** The primary sign-in's list, for one-sign-in providers and older readers. */
+  catalogue: CatalogueList | null
+  merged: MergedModel[]
+  /** The sign-in `catalogue` and `merged` describe. */
+  primary_sign_in?: string | null
+  /** Each usable sign-in's own list, by credential name. */
+  sign_ins?: Record<string, { channels: string[]; catalogue: CatalogueList | null; merged: MergedModel[] }>
 }
 
 /** A provider entry as the settings pane sees it: the catalogue is writable, the rest is context. */

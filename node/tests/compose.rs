@@ -32,6 +32,10 @@ struct Harness {
 
 impl Harness {
     async fn new(models_json: Option<&str>) -> Self {
+        Self::with_config(models_json, Config::default()).await
+    }
+
+    async fn with_config(models_json: Option<&str>, mut cfg: Config) -> Self {
         let store = Arc::new(Store::open_in_memory().unwrap());
         store
             .put_node(&NodeRow {
@@ -65,7 +69,6 @@ impl Harness {
             tx: Arc::new(Mutex::new(None)),
             tokens: Arc::new(Mutex::new(100)),
         });
-        let mut cfg = Config::default();
         cfg.session.budget_tokens = 1000;
         let cfg = Arc::new(cfg);
         let tools = Arc::new(tracon::mcp::Tools {
@@ -347,4 +350,134 @@ async fn peer_compose_applies_its_scoped_work_before_the_mesh_tap_arrives() {
     let received = h.state.store().work_get(&item.id).unwrap().unwrap();
     assert_eq!(received.title, "Keep the operator's prompt");
     assert_eq!(received.body, "Plan the work on the selected peer.");
+}
+
+/// A sign-in of `codex` serving `channels`.
+fn codex_sign_in(channels: &[&str]) -> tracon::broker::Credential {
+    let mut cred = tracon::broker::Credential {
+        kind: tracon::broker::KIND_API_KEY.into(),
+        provider: Some("codex".into()),
+        channels: channels.iter().map(|c| c.to_string()).collect(),
+        ..Default::default()
+    };
+    cred.env.insert("API_KEY".into(), "k".into());
+    cred
+}
+
+fn listed(ids: &[&str]) -> tracon::catalogue::Catalogue {
+    serde_json::from_value(json!({
+        "models": ids.iter().map(|id| json!({ "id": id })).collect::<Vec<_>>(),
+        "fetched_ms": 1,
+    }))
+    .unwrap()
+}
+
+/// One provider signed in to two accounts, one per channel, each listing
+/// its own models: a channel is offered, defaulted to and allowed only its
+/// own sign-in's (#1523).
+#[tokio::test]
+async fn a_channel_runs_only_the_models_its_own_sign_in_lists() {
+    state::isolate();
+    let mut cfg = Config::default();
+    cfg.providers.insert(
+        "codex".into(),
+        tracon::config::Provider {
+            credential: "codex".into(),
+            shape: tracon::config::SHAPE_ANTHROPIC.into(),
+            discover: true,
+            ..Default::default()
+        },
+    );
+    let h = Harness::with_config(
+        Some(r#"[{"value":"codex/sol","name":"Sol"},{"value":"codex/luna","name":"Luna"}]"#),
+        cfg,
+    )
+    .await;
+    for channel in ["personal", "work"] {
+        let (st, body) = h
+            .call("POST", "/api/channels", Some(json!({ "name": channel })))
+            .await;
+        assert_eq!(st, StatusCode::OK, "{body}");
+    }
+    {
+        let mut broker = h.state.tools.broker.write().unwrap();
+        broker.put("codex", codex_sign_in(&["personal"]));
+        broker.put("codex@work", codex_sign_in(&["work"]));
+    }
+    tracon::catalogue::set("codex", "codex", listed(&["luna"]));
+    tracon::catalogue::set("codex", "codex@work", listed(&["sol", "luna"]));
+    let compose = |channel: &str, model: Option<&str>| {
+        let mut body = json!({
+            "channel": channel,
+            "title": "Pick a model",
+            "repo_path": "forge.invalid/o/r",
+        });
+        if let Some(model) = model {
+            body["model"] = json!(model);
+        }
+        h.call("POST", "/api/compose", Some(body))
+    };
+
+    // Named outright: refused on the channel whose sign-in lacks it.
+    let (st, body) = compose("personal", Some("codex/sol")).await;
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    let why = body["error"]["message"].as_str().unwrap();
+    assert!(
+        why.contains("codex/sol is not offered on channel personal")
+            && why.contains("it lists luna")
+            && why.contains("Name another"),
+        "{why}"
+    );
+    let (st, body) = compose("work", Some("codex/sol")).await;
+    assert_eq!(st, StatusCode::CREATED, "{body}");
+
+    // With nothing named, the node's list is walked past what the channel's
+    // sign-in does not list.
+    let (st, body) = compose("personal", None).await;
+    assert_eq!(st, StatusCode::CREATED, "{body}");
+    assert_eq!(body["session"]["model"], "codex/luna");
+
+    // A binding saved here to a model the channel's sign-in does not list
+    // is refused; one it lists is kept.
+    let (st, body) = h
+        .call(
+            "PUT",
+            "/api/channels/personal/bindings",
+            Some(json!({ "phases.plan.model": "codex/sol" })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert!(
+        body["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("Change the channel's model for this phase"),
+        "{body}"
+    );
+    let (st, body) = h
+        .call(
+            "PUT",
+            "/api/channels/work/bindings",
+            Some(json!({ "phases.plan.model": "codex/sol" })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+
+    // A binding that stopped being listed (saved elsewhere, or the list
+    // moved) refuses the start rather than running another model.
+    tracon::catalogue::set("codex", "codex@work", listed(&["luna"]));
+    let (st, body) = compose("work", None).await;
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert!(
+        body["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("codex/sol is not offered on channel work"),
+        "{body}"
+    );
+
+    // A list never fetched checks nothing: declared models still start.
+    tracon::catalogue::forget("codex", "codex@work");
+    let (st, body) = compose("work", Some("codex/anything")).await;
+    assert_eq!(st, StatusCode::CREATED, "{body}");
 }

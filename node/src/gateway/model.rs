@@ -277,6 +277,7 @@ pub fn harness_wiring(
     host: &str,
     token: &str,
     servable: impl Fn(&str, &Provider) -> bool,
+    models: impl Fn(&str, &Provider) -> Vec<crate::config::ModelDecl>,
 ) -> Wiring {
     let mut env = Vec::new();
     let mut wired = Vec::new();
@@ -290,8 +291,8 @@ pub fn harness_wiring(
             shape: provider.shape.clone(),
             base_url: base.clone(),
             // What the provider lists, with the declared entries over it
-            // (`catalogue::merge`).
-            models: crate::catalogue::merged(name, provider),
+            // (`catalogue::merge`): for a session, its channel's sign-in's.
+            models: models(name, provider),
         });
         // Only the Anthropic shape is wired by environment, because only
         // Claude Code reads one. Everything else reaches the gateway through
@@ -556,11 +557,50 @@ fn allowed_call(
 /// `ANY /model/{provider}/{*rest}`.
 pub async fn handle(
     State(s): State<AppState>,
-    Path((provider, _rest)): Path<(String, String)>,
+    Path((provider, rest)): Path<(String, String)>,
     method: Method,
     uri: Uri,
     headers: HeaderMap,
     body: Bytes,
+) -> Response {
+    serve(s, provider, rest, method, uri, headers, body, None).await
+}
+
+/// [`handle`], for the node's own listing of one sign-in's models: the probe
+/// token's call, with the credential `sign_in` names injected rather than
+/// the provider's probe sign-in. Only the node calls this; nothing a
+/// harness's token can say reaches `sign_in`.
+pub async fn handle_for_sign_in(
+    s: AppState,
+    provider: String,
+    rest: String,
+    uri: Uri,
+    headers: HeaderMap,
+    sign_in: String,
+) -> Response {
+    serve(
+        s,
+        provider,
+        rest,
+        Method::GET,
+        uri,
+        headers,
+        Bytes::new(),
+        Some(sign_in),
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn serve(
+    s: AppState,
+    provider: String,
+    _rest: String,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+    sign_in: Option<String>,
 ) -> Response {
     let presented = headers
         .get("x-api-key")
@@ -672,7 +712,9 @@ pub async fn handle(
             return refuse(StatusCode::TOO_MANY_REQUESTS, &reason);
         }
     }
-    let injection = match decide(&s, &provider, &p, channel.as_deref()) {
+    // A named sign-in is the probe's alone.
+    let sign_in = sign_in.filter(|_| matches!(caller, Caller::Probe));
+    let injection = match decide(&s, &provider, &p, channel.as_deref(), sign_in.as_deref()) {
         Ok(i) => i,
         Err(reason) => {
             tracing::warn!(provider, channel = ?channel, %reason, "model request refused");
@@ -1001,6 +1043,7 @@ fn decide(
     provider: &str,
     p: &Provider,
     channel: Option<&str>,
+    sign_in: Option<&str>,
 ) -> Result<Injection, String> {
     if let Some(ch) = channel {
         if let Ok(Some(row)) = s.manager.store().channel_get(ch) {
@@ -1013,11 +1056,14 @@ fn decide(
         }
     }
     let broker = s.tools.broker.read().unwrap();
-    match channel {
-        Some(ch) => broker
+    match (channel, sign_in) {
+        (Some(ch), _) => broker
             .inject_for_provider(provider, &p.credential, ch, &s.node_id, &p.shape)
             .map_err(|e| e.to_string()),
-        None => broker
+        (None, Some(named)) => broker
+            .inject_for_sign_in(provider, &p.credential, named, &s.node_id, &p.shape)
+            .map_err(|e| e.to_string()),
+        (None, None) => broker
             .inject_for_probe_provider(provider, &p.credential, &s.node_id, &p.shape)
             .map_err(|e| e.to_string()),
     }
@@ -1742,7 +1788,13 @@ mod tests {
     #[test]
     fn only_the_anthropic_shape_is_wired_by_environment() {
         let cfg = Config::default();
-        let w = harness_wiring(&cfg, "tracon-gw", "tok", |_, _| true);
+        let w = harness_wiring(
+            &cfg,
+            "tracon-gw",
+            "tok",
+            |_, _| true,
+            crate::catalogue::merged_union,
+        );
         assert_eq!(
             w.env,
             vec![
@@ -1792,7 +1844,13 @@ mod tests {
         // with models that cannot run — including Codex models under the
         // wrong provider.
         let cfg = Config::default();
-        let w = harness_wiring(&cfg, "tracon-gw", "tok", |name, _| name == "openai-codex");
+        let w = harness_wiring(
+            &cfg,
+            "tracon-gw",
+            "tok",
+            |name, _| name == "openai-codex",
+            crate::catalogue::merged_union,
+        );
         assert_eq!(
             w.providers
                 .iter()

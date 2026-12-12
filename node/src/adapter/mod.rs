@@ -241,6 +241,12 @@ pub struct ModelOption {
     /// an older build.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub harnesses: Vec<String>,
+    /// The channels on this node whose serving sign-in lists this model,
+    /// for a provider with sign-ins to more than one account (#1523). Empty
+    /// is unrestricted: a provider with one sign-in, a provider-less alias,
+    /// or a row from an older build.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub channels: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -815,6 +821,7 @@ mod tests {
             value: value.into(),
             name: value.into(),
             harnesses: Vec::new(),
+            channels: Vec::new(),
         };
         let claude = vec![option("claude-opus-5"), option("claude-sonnet-5")];
         let qualified = vec![

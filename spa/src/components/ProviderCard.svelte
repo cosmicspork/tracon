@@ -42,6 +42,7 @@
   import type {
     ConfigOp,
     ModelDecl,
+    CatalogueList,
     ProviderCatalogue,
     ProviderConfig,
     ProviderConnectResult,
@@ -119,17 +120,28 @@
       listed = null
     }
   }
-  async function listAgain() {
+  // Which sign-in's List again is running, and whose failure shows: ''
+  // for the provider's one list.
+  let listingFor = $state('')
+  async function listAgain(signIn = '') {
     listing = true
+    listingFor = signIn
     listError = ''
     try {
-      await api.refreshModels()
+      await api.refreshModels(signIn ? p.name : undefined, signIn || undefined)
     } catch (caught) {
       listError = caught instanceof Error ? caught.message : String(caught)
     }
     await loadCatalogue()
     listing = false
   }
+  /** Each sign-in's own list, when the provider is signed in to more than
+      one account: each lists its own models (#1523). With one, the
+      provider's one list shows as before. */
+  const perSignIn = $derived.by(() => {
+    const own = Object.entries(listed?.sign_ins ?? {})
+    return own.length > 1 ? own : []
+  })
   /** Whether the provider's own list stands: discovery on and one fetch done. */
   const discovered = $derived(!!listed?.discover && !!listed?.catalogue?.fetched_ms)
   const catalogueModels = $derived(listed?.catalogue?.models ?? [])
@@ -427,6 +439,40 @@
   }
 </script>
 
+{#snippet listedBlock(list: CatalogueList | null, channels: string, signIn: string)}
+  {@const shown = list?.models ?? []}
+  <details class="declared" open={shown.length > 0 && shown.length <= 6}>
+    <summary
+      >Listed by {providerLabel(p.name)}{#if channels}{' for '}{channels}{/if} · {shown.length}{#if list?.fetched_ms}{' · '}{formatAge(list.fetched_ms, clock.now)} ago{/if}</summary
+    >
+    <div class="models">
+      {#if list?.error}
+        <div class="listfail" role="alert">
+          <small>Listing failed {list.error_ms ? `${formatAge(list.error_ms, clock.now)} ago` : ''}: {list.error}{list.fetched_ms ? ' · the last list stands' : ' · only the models below are offered'}</small>
+        </div>
+      {/if}
+      {#if shown.length}
+        <div class="drow mhead" aria-hidden="true"><span>Model id</span><span>Name</span><span>Context</span><span>Efforts</span></div>
+        {#each shown as d (d.id)}
+          <div class="drow">
+            <code>{d.id}</code>
+            <span>{d.name || d.id}{#if d.retires_at}<span class="dep" title="deprecated{d.deprecated_at ? ` since ${d.deprecated_at.slice(0, 10)}` : ''}">retires {d.retires_at.slice(0, 10)}</span>{/if}</span>
+            <span>{d.context ? formatTokens(d.context) : 'not said'}</span>
+            <span>{d.efforts?.length ? d.efforts.map((e) => (e === d.default_effort ? `${e}*` : e)).join(' ') : ''}</span>
+          </div>
+        {/each}
+      {:else if !list?.fetched_ms}
+        <div class="empty">Not listed yet: the declared models below are offered until it is.</div>
+      {/if}
+      <div class="model-acts">
+        <button class="lnk" type="button" onclick={() => listAgain(signIn)} disabled={listing}>{listing && listingFor === signIn ? 'Listing…' : 'List again'}</button>
+        {#if listError && listingFor === signIn}<small class="bad">{listError}</small>{/if}
+      </div>
+    </div>
+  </details>
+{/snippet}
+
+
 {#snippet signInOptions()}
   {#if channelChoices.length > 1}
     <ChannelChoice
@@ -542,35 +588,13 @@
           {/if}
         </span>
         {#if listed?.discover}
-          <details class="declared" open={catalogueModels.length > 0 && catalogueModels.length <= 6}>
-            <summary
-              >Listed by {providerLabel(p.name)} · {catalogueModels.length}{#if listed.catalogue?.fetched_ms}{' · '}{formatAge(listed.catalogue.fetched_ms, clock.now)} ago{/if}</summary
-            >
-            <div class="models">
-              {#if listed.catalogue?.error}
-                <div class="listfail" role="alert">
-                  <small>Listing failed {listed.catalogue.error_ms ? `${formatAge(listed.catalogue.error_ms, clock.now)} ago` : ''}: {listed.catalogue.error}{listed.catalogue.fetched_ms ? ' · the last list stands' : ' · only the models below are offered'}</small>
-                </div>
-              {/if}
-              {#if catalogueModels.length}
-                <div class="drow mhead" aria-hidden="true"><span>Model id</span><span>Name</span><span>Context</span><span>Efforts</span></div>
-                {#each catalogueModels as d (d.id)}
-                  <div class="drow">
-                    <code>{d.id}</code>
-                    <span>{d.name || d.id}{#if d.retires_at}<span class="dep" title="deprecated{d.deprecated_at ? ` since ${d.deprecated_at.slice(0, 10)}` : ''}">retires {d.retires_at.slice(0, 10)}</span>{/if}</span>
-                    <span>{d.context ? formatTokens(d.context) : 'not said'}</span>
-                    <span>{d.efforts?.length ? d.efforts.map((e) => (e === d.default_effort ? `${e}*` : e)).join(' ') : ''}</span>
-                  </div>
-                {/each}
-              {:else if !listed.catalogue?.fetched_ms}
-                <div class="empty">Not listed yet: the declared models below are offered until it is.</div>
-              {/if}
-              <div class="model-acts">
-                <button class="lnk" type="button" onclick={listAgain} disabled={listing}>{listing ? 'Listing…' : 'List again'}</button>
-                {#if listError}<small class="bad">{listError}</small>{/if}
-              </div>
-            </div>
-          </details>
+          {#if perSignIn.length}
+            {#each perSignIn as [credential, own] (credential)}
+              {@render listedBlock(own.catalogue, `${own.channels.length ? own.channels.join(', ') : 'no channel'}`, credential)}
+            {/each}
+          {:else}
+            {@render listedBlock(listed.catalogue, '', '')}
+          {/if}
         {/if}
         <!-- Unsaved edits, or a save's result, keep it open: Save models is inside. -->
         <details class="declared" open={modelsDirty || !!modelsSaved || !!modelsError || (models.length > 0 && models.length <= 4)}>

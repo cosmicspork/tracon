@@ -1228,7 +1228,16 @@ pub async fn serve(listen: SocketAddr) -> Result<()> {
 
     {
         // What each provider listed last, until it is asked again.
-        crate::catalogue::load(state.store());
+        {
+            let cfg = state.cfg.live();
+            let broker = state.tools.broker.read().unwrap();
+            crate::catalogue::load(state.store(), |name| {
+                let provider = cfg.providers.get(name)?;
+                broker
+                    .probe_sign_in(name, &provider.credential, &state.node_id)
+                    .map(str::to_string)
+            });
+        }
         let probe_state = state.clone();
         let probe_backend = backend.clone();
         tokio::spawn(async move {

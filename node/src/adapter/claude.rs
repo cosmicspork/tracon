@@ -1473,7 +1473,10 @@ impl HarnessAdapter for ClaudeAdapter {
             return Ok(Vec::new());
         };
         if provider.models.is_empty() {
-            let why = match crate::catalogue::get(&provider.name).and_then(|c| c.error) {
+            let why = match crate::catalogue::of_provider(&provider.name)
+                .into_values()
+                .find_map(|c| c.error)
+            {
                 Some(error) => format!("listing Anthropic's models failed: {error}"),
                 None => "every Anthropic model is hidden or none is listed".to_string(),
             };
@@ -1486,6 +1489,7 @@ impl HarnessAdapter for ClaudeAdapter {
                 value: model.id.clone(),
                 name: model.label().to_string(),
                 harnesses: Vec::new(),
+                channels: Vec::new(),
             })
             .collect())
     }

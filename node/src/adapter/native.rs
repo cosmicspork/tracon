@@ -313,6 +313,7 @@ impl HarnessAdapter for NativeAdapter {
                     value: format!("{}/{}", p.name, m.id),
                     name: m.label().to_string(),
                     harnesses: Vec::new(),
+                    channels: Vec::new(),
                 })
             })
             .collect())
@@ -1028,7 +1029,13 @@ mod tests {
                 ..Default::default()
             },
         );
-        let wiring = crate::gateway::model::harness_wiring(&cfg, "tracon-gw", "tok", |_, _| true);
+        let wiring = crate::gateway::model::harness_wiring(
+            &cfg,
+            "tracon-gw",
+            "tok",
+            |_, _| true,
+            crate::catalogue::merged_union,
+        );
         let files = NativeAdapter::new("0").scratch_files(&wiring);
         assert_eq!(files[0].0, "config/providers.json");
         let doc: Value = serde_json::from_str(&files[0].1).unwrap();
