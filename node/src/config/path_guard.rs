@@ -80,13 +80,18 @@ pub const GUARDED: &[(&str, PathKind)] = &[
     ),
     ("runtime.kubernetes.state_mount", PathKind::Mount),
     ("embed.api_key_file", PathKind::SecretFile),
+    ("remote.gateway.public_key", PathKind::SecretFile),
     ("docs.export_dir", PathKind::WriteDir),
     ("session.worktree_root", PathKind::Root),
     ("external.repo_roots", PathKind::Root),
 ];
 
 /// The keys whose reader expands a leading `~/` to the operator's home.
-const EXPANDS_HOME: &[&str] = &["docs.export_dir", "external.repo_roots"];
+const EXPANDS_HOME: &[&str] = &[
+    "docs.export_dir",
+    "external.repo_roots",
+    "remote.gateway.public_key",
+];
 
 /// What each program key may be called, exactly. A key that runs `gh`
 /// cannot be pointed at a shell or an interpreter that happens to be
@@ -1535,6 +1540,10 @@ fn values(cfg: &Config) -> Vec<(&'static str, String)> {
     for root in &cfg.external.repo_roots {
         out.push(("external.repo_roots", shown(root)));
     }
+    // Whoever can replace a gateway's key can mint its agents.
+    for gateway in &cfg.remote.gateways {
+        out.push(("remote.gateway.public_key", shown(&gateway.public_key)));
+    }
     for cli in &cfg.provider_cli {
         out.push(("provider_cli.binary", cli.binary.clone()));
     }
@@ -2720,6 +2729,7 @@ mod tests {
             command: "x".into(),
             ..Default::default()
         });
+        cfg.remote.gateways.push(Default::default());
         let listed: BTreeSet<&str> = values(&cfg).into_iter().map(|(key, _)| key).collect();
         let keys: BTreeSet<&str> = GUARDED.iter().map(|(key, _)| *key).collect();
         assert_eq!(listed, keys);

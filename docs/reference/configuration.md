@@ -992,7 +992,7 @@ The tables of `node.toml`, each node scope:
 | `[publish]`, `[publish.style]`, `[github.dispatch]` | node | the programs this node runs; a channel's publish settings are its bindings |
 | `[mesh]`, `[mesh.sandbox_relay]` | node | the home address, listeners and timers |
 | `[memory]`, `[supervision]`, `[work]`, `[[work.priority]]`, `[review]` | node | |
-| `[notify]`, `[auth]`, `[external]`, `[remote]` | node | |
+| `[notify]`, `[auth]`, `[external]`, `[remote]`, `[[remote.gateway]]` | node | |
 | `[docs]`, `[[docs.kind]]`, `[embed]` | node | |
 | `[spend]`, `[search]`, `[gc]`, `[metrics]` | node | |
 
