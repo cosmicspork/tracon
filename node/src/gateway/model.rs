@@ -755,29 +755,6 @@ async fn serve(
         upstream_tail(&p.shape, &rest),
         query
     );
-    let mut req = upstream_client().request(method.clone(), &target);
-    for (k, v) in headers.iter() {
-        if matches!(
-            k.as_str(),
-            "host"
-                | "authorization"
-                | "x-api-key"
-                | "content-length"
-                | "connection"
-                | "accept-encoding"
-        ) || (p.shape == SHAPE_OPENAI_CODEX && k == "chatgpt-account-id")
-            || (injection.oauth_beta && k == "anthropic-beta")
-        {
-            continue;
-        }
-        req = req.header(k, v);
-    }
-    // Uncompressed, whatever the harness offered: the node reads error bodies
-    // into the transcript and counts usage off the stream, and this client
-    // decodes no content encoding, so a gzip or brotli body recorded
-    // compressed bytes as the reason a call was refused.
-    req = req.header(reqwest::header::ACCEPT_ENCODING, "identity");
-    req = injection.apply(req, &headers);
     let model = serde_json::from_slice::<Value>(&body)
         .ok()
         .and_then(|v| v["model"].as_str().map(str::to_string));
@@ -788,27 +765,79 @@ async fn serve(
     } else {
         body
     };
-    req = req.body(body);
+    let request = |injection: &Injection| {
+        let mut req = upstream_client().request(method.clone(), &target);
+        for (k, v) in headers.iter() {
+            if matches!(
+                k.as_str(),
+                "host"
+                    | "authorization"
+                    | "x-api-key"
+                    | "content-length"
+                    | "connection"
+                    | "accept-encoding"
+            ) || (p.shape == SHAPE_OPENAI_CODEX && k == "chatgpt-account-id")
+                || (injection.oauth_beta && k == "anthropic-beta")
+            {
+                continue;
+            }
+            req = req.header(k, v);
+        }
+        // Uncompressed, whatever the harness offered: the node reads error
+        // bodies into the transcript and counts usage off the stream, and
+        // this client decodes no content encoding, so a gzip or brotli body
+        // recorded compressed bytes as the reason a call was refused.
+        req = req.header(reqwest::header::ACCEPT_ENCODING, "identity");
+        injection.apply(req, &headers).body(body.clone())
+    };
 
     if let Some(session_id) = &session_id {
         if let Err(error) = s.manager.ensure_active(session_id) {
             return refuse(StatusCode::CONFLICT, &error.to_string());
         }
     }
-    let upstream = match send_upstream(req, fresh_upstream_client(), &provider).await {
-        Ok(r) => r,
-        Err(e) => {
-            let kind = send_failure_kind(&e);
-            // reqwest's own line ends at "error sending request"; the reason
-            // (refused, reset, DNS, TLS) is further down its source chain. The
-            // URL is left out: its query came from the harness.
-            tracing::warn!(provider, kind, error = %error_chain(&e.without_url()), "upstream unreachable");
-            return refuse(
-                StatusCode::BAD_GATEWAY,
-                &format!("upstream unreachable ({kind})"),
-            );
-        }
+    let send = |req| async {
+        send_upstream(req, fresh_upstream_client(), &provider)
+            .await
+            .map_err(|e| {
+                let kind = send_failure_kind(&e);
+                // reqwest's own line ends at "error sending request"; the
+                // reason (refused, reset, DNS, TLS) is further down its
+                // source chain. The URL is left out: its query came from the
+                // harness.
+                tracing::warn!(provider, kind, error = %error_chain(&e.without_url()), "upstream unreachable");
+                refuse(
+                    StatusCode::BAD_GATEWAY,
+                    &format!("upstream unreachable ({kind})"),
+                )
+            })
     };
+    let mut upstream = match send(request(&injection)).await {
+        Ok(r) => r,
+        Err(refused) => return refused,
+    };
+    // A subscription token the provider refuses before its expiry is renewed
+    // here and the call sent once more with the renewed one, as the
+    // provider's own client does; the harness would otherwise meet the same
+    // refusal on every retry until the clock said the token was due.
+    if upstream.status() == reqwest::StatusCode::UNAUTHORIZED {
+        if let (Some(lent), Some(providers)) = (&injection.lent, s.manager.providers()) {
+            if providers.renew_refused(&provider, lent).await {
+                match decide(&s, &provider, &p, channel.as_deref(), sign_in.as_deref()) {
+                    Ok(renewed) => {
+                        tracing::info!(provider, credential = %lent.credential, "sending the refused call again with the renewed token");
+                        upstream = match send(request(&renewed)).await {
+                            Ok(r) => r,
+                            Err(refused) => return refused,
+                        };
+                    }
+                    Err(reason) => {
+                        tracing::warn!(provider, channel = ?channel, %reason, "the renewed token could not be lent; answering the refusal")
+                    }
+                }
+            }
+        }
+    }
     let status = upstream.status();
     let called_model = model.clone();
     let event_stream = status.is_success()

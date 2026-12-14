@@ -46,6 +46,12 @@ pub const UNCLAIMED_RENEWAL_MS: i64 = 5 * 60 * 1000;
 /// asking only the node that renewed it, when the hub named one.
 pub const RECOVER_WAIT_MS: i64 = 2 * 60 * 1000;
 pub const REFRESH_TICK_SECS: u64 = 5 * 60;
+/// How long after a refused token's renewal was tried that a further refusal
+/// of the same sign-in may try again: a renewal the provider could not answer
+/// is worth another go, but not on every request a harness retries, and a
+/// provider that refuses every token it issues must not be asked for a new
+/// one on every call.
+const REFUSED_RETRY_MS: i64 = 5 * 60 * 1000;
 /// How often the refresh loop looks at the clocks, to notice a suspend and a
 /// recovery that has waited long enough. Renewals still run every
 /// [`REFRESH_TICK_SECS`].
@@ -260,6 +266,10 @@ pub struct Providers {
     /// Per credential: the last renewal here that failed, kept past the
     /// note it made so the card can say why.
     failures: Mutex<HashMap<String, Failure>>,
+    /// Per credential: when a renewal for a refused token was last tried.
+    /// Held across the renewal, so requests refused together renew once and
+    /// the rest retry with what it brought.
+    refused: tokio::sync::Mutex<HashMap<String, i64>>,
     next_generation: AtomicU64,
     on_connected: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>,
     on_publish: std::sync::OnceLock<Box<dyn Fn(Vec<serde_json::Value>) + Send + Sync>>,
@@ -320,6 +330,7 @@ impl Providers {
             notes: Mutex::new(HashMap::new()),
             renewals: Mutex::new(HashMap::new()),
             failures: Mutex::new(HashMap::new()),
+            refused: tokio::sync::Mutex::new(HashMap::new()),
             next_generation: AtomicU64::new(1),
             on_connected: std::sync::OnceLock::new(),
             on_publish: std::sync::OnceLock::new(),
@@ -1911,6 +1922,57 @@ impl Providers {
             }
         }
         outcome
+    }
+
+    /// The provider refused the access token of `lent` (a 401) though its
+    /// expiry is still ahead: a provider may end a token early, and renewing
+    /// only by the clock would leave it refused until then. Renews it as
+    /// [`Providers::refresh`] does, claim and all, and says whether the
+    /// request is worth sending again: a newer copy is held now, whether this
+    /// call renewed it or another did since the token was lent.
+    ///
+    /// A sign-in is renewed this way at most once per [`REFUSED_RETRY_MS`],
+    /// and never while it waits on a new sign-in or on another holder's copy,
+    /// so a token the provider still refuses after renewal is answered as
+    /// refused rather than renewed again on every retry.
+    pub async fn renew_refused(&self, name: &str, lent: &broker::Lent) -> bool {
+        let mut tried = self.refused.lock().await;
+        let held = {
+            let broker = self.broker.read().unwrap();
+            match broker.get(&lent.credential) {
+                Some(c) if c.kind == KIND_OAUTH => (c.grant_id.clone(), c.grant_version),
+                _ => return false,
+            }
+        };
+        if held != (lent.grant.clone(), lent.version) {
+            return true;
+        }
+        if self
+            .renewals
+            .lock()
+            .get(&lent.credential)
+            .is_some_and(|note| matches!(note.state, NEEDS_RECONNECT | RECOVERING))
+        {
+            return false;
+        }
+        let now = now_ms();
+        if tried
+            .get(&lent.credential)
+            .is_some_and(|at| now - at < REFUSED_RETRY_MS)
+        {
+            return false;
+        }
+        tried.insert(lent.credential.clone(), now);
+        tracing::info!(
+            provider = %name,
+            credential = %lent.credential,
+            version = lent.version,
+            "the provider refused the access token before its expiry; renewing it"
+        );
+        matches!(
+            self.refresh(name, &lent.credential).await,
+            Ok(Refreshed::Renewed)
+        )
     }
 
     /// One renewal attempt: the claim's result, as the log line says it, and

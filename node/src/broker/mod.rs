@@ -428,6 +428,19 @@ pub struct Injection {
     /// An Anthropic subscription token: the gateway merges the OAuth beta flag.
     pub oauth_beta: bool,
     pub chatgpt_account_id: Option<String>,
+    /// The OAuth sign-in whose access token this is, as the copy it was taken
+    /// from: what the gateway asks to have renewed when the provider refuses
+    /// the token before its expiry. `None` for an API key.
+    pub lent: Option<Lent>,
+}
+
+/// One copy of an OAuth sign-in, by credential name and the grant and version
+/// it was at when its access token was lent to a request.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Lent {
+    pub credential: String,
+    pub grant: Option<String>,
+    pub version: u64,
 }
 
 impl std::fmt::Debug for Injection {
@@ -444,6 +457,7 @@ impl std::fmt::Debug for Injection {
                 "chatgpt_account_id",
                 &self.chatgpt_account_id.as_ref().map(|_| "<redacted>"),
             )
+            .field("lent", &self.lent)
             .finish()
     }
 }
@@ -1082,7 +1096,7 @@ impl Broker {
         shape: &str,
     ) -> Result<Injection, BrokerError> {
         let cred = self.usable(name, channel, node_id)?;
-        Self::injection(cred, shape)
+        Self::injection(name, cred, shape)
     }
 
     /// For the node's own model probe, which has no channel: the credential
@@ -1093,7 +1107,7 @@ impl Broker {
         node_id: &str,
         shape: &str,
     ) -> Result<Injection, BrokerError> {
-        Self::injection(self.usable_by_node(name, node_id)?, shape)
+        Self::injection(name, self.usable_by_node(name, node_id)?, shape)
     }
 
     /// Environment for the node's own Git fetch of a clone it manages, which
@@ -1128,7 +1142,7 @@ impl Broker {
         Ok(cred)
     }
 
-    fn injection(cred: &Credential, shape: &str) -> Result<Injection, BrokerError> {
+    fn injection(name: &str, cred: &Credential, shape: &str) -> Result<Injection, BrokerError> {
         let missing = |k: &str| BrokerError::Parse(format!("credential has no {k}"));
         match cred.kind.as_str() {
             KIND_API_KEY => {
@@ -1167,6 +1181,11 @@ impl Broker {
                     authorization: Some(format!("Bearer {token}")),
                     oauth_beta: shape == "anthropic",
                     chatgpt_account_id,
+                    lent: Some(Lent {
+                        credential: name.to_string(),
+                        grant: cred.grant_id.clone(),
+                        version: cred.grant_version,
+                    }),
                     ..Default::default()
                 })
             }
@@ -1255,7 +1274,7 @@ impl Broker {
         shape: &str,
     ) -> Result<Injection, BrokerError> {
         match self.model_credential(entry, base, channel, node_id) {
-            Some((_, cred)) => Self::injection(cred, shape),
+            Some((name, cred)) => Self::injection(name, cred, shape),
             None => self.inject_for(base, channel, node_id, shape),
         }
     }
@@ -1270,7 +1289,7 @@ impl Broker {
         shape: &str,
     ) -> Result<Injection, BrokerError> {
         match self.probe_sign_in(entry, base, node_id) {
-            Some(name) => Self::injection(&self.credentials[name], shape),
+            Some(name) => Self::injection(name, &self.credentials[name], shape),
             None => self.inject_for_probe(base, node_id, shape),
         }
     }
@@ -1314,7 +1333,7 @@ impl Broker {
                 name: credential.to_string(),
             });
         }
-        Self::injection(cred, shape)
+        Self::injection(credential, cred, shape)
     }
 
     fn usable(&self, name: &str, channel: &str, node_id: &str) -> Result<&Credential, BrokerError> {
