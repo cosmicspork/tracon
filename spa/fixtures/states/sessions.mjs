@@ -754,6 +754,30 @@ export default [
     }),
   },
   {
+    id: 'sessions-thoughts',
+    area: 'sessions',
+    route: `/sessions/${S.working.id}`,
+    title: 'Thoughts folded under their headers',
+    note: 'A reasoning summary folds under its bold title; one that is only a title stays a line; a thought with no title folds under its first sentence. The first is opened.',
+    api: page(S.working, {
+      events: [
+        ...opening(S.working.id, { model: 'openai-codex/gpt-6-luna', branch: 'feat/empty-sheets', prompt: 'Skip empty sheets instead of failing the whole workbook.' }),
+        ev(S.working.id, 'thought', { text: '**Tracing where an empty sheet fails**\n\nThe loader calls `read_excel` per sheet and builds a frame from the header row. An empty sheet has no header row, so the frame build raises before the sheet loop can skip it. The check belongs before the frame is built, beside the existing hidden-sheet skip.\n\n' }, -1700000),
+        ev(S.working.id, 'tool_call', { title: 'read mesa/ingest.py', kind: 'read' }, -1690000, 'call_th1'),
+        ev(S.working.id, 'tool_result', { status: 'completed' }, -1689000, 'call_th1'),
+        ev(S.working.id, 'thought', { text: '**Adding empty-sheet test**\n\n' }, -1600000),
+        ev(S.working.id, 'tool_call', { title: 'edit tests/test_ingest.py', kind: 'edit' }, -1590000, 'call_th2'),
+        ev(S.working.id, 'tool_result', { status: 'completed' }, -1589000, 'call_th2'),
+        ev(S.working.id, 'thought', { text: '**Choosing between skip and warn**\n\nA silent skip hides a sheet someone meant to fill in. A warning line in the run summary keeps the run going and still says which sheet was empty.\n\n**Checking the summary format**\n\nThe summary already lists skipped hidden sheets, so an empty one can go on the same line with its own reason.\n\n' }, -1500000),
+        ev(S.working.id, 'thought', { text: 'The fixture workbook needs a third sheet with no cells at all. openpyxl writes a dimension of A1 for it, which is what a real export from Excel does too.' }, -1400000),
+        ev(S.working.id, 'message', { text: 'Empty sheets are now skipped with a warning in the run summary, and a test covers a workbook with one.' }, -1300000),
+      ],
+    }),
+    act: async (page) => {
+      await page.locator('details.fold summary', { hasText: 'Tracing where an empty sheet fails' }).click()
+    },
+  },
+  {
     id: 'sessions-running-files-sync-failing',
     area: 'sessions',
     route: `/sessions/${S.working.id}#authority`,
