@@ -186,6 +186,13 @@ pub async fn call(
     // A session's project is the one it was launched on; a harness outside
     // the boundary names one by a worktree of it, as `work_discover` does.
     let project_id = match (ctx.is_external(), worktree) {
+        (false, Some(_)) if ctx.is_remote() => {
+            return Err(
+                "worktree is for a harness on the node's own host; a remote agent \
+                        has none, and its memories belong to the whole channel"
+                    .into(),
+            )
+        }
         (false, Some(_)) => {
             return Err("worktree is for a harness you run yourself; \
                         this session's project is the one it was launched on"
@@ -289,6 +296,9 @@ pub async fn call(
             };
             let scope = match &inherited {
                 Some((scope, _)) => scope.as_str(),
+                // A remote agent has no project to default to: what it keeps
+                // is the channel's.
+                None if ctx.is_remote() => args["scope"].as_str().unwrap_or("global"),
                 None => args["scope"].as_str().unwrap_or("project"),
             };
             let scope_ref = match scope {
@@ -302,6 +312,12 @@ pub async fn call(
                                 .into(),
                         )
                     }
+                    None if ctx.is_remote() => {
+                        return Err(
+                            "a remote agent has no project here; use scope global (this channel)"
+                                .into(),
+                        )
+                    }
                     None => {
                         return Err(
                             "this session has no project identity; use scope session or global"
@@ -311,6 +327,11 @@ pub async fn call(
                 },
                 "session" => match ctx.session_id() {
                     Some(id) => Some(id.to_string()),
+                    None if ctx.is_remote() => {
+                        return Err(
+                            "a remote agent has no session scope; use global (this channel)".into(),
+                        )
+                    }
                     None => {
                         return Err(
                             "a harness you run yourself has no session scope; use global (this channel) or project"

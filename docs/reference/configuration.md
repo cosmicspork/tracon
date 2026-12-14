@@ -800,6 +800,19 @@ check_submissions = false           # true: run the required checks behind each 
                                     # run_containers (0.60) is still read, with a warning, as setting both; a new key
                                     # set beside it wins for that key. run_checks before it likewise
 
+[remote]                            # agents off this host, through agentgateway; off unless enabled
+# enabled = false                   # (docs/guides/remote-agents.md)
+# listen = "127.0.0.1:7426"         # its own listener: /mcp/remote/{channel} and /health only; on the pod
+                                    # network in a cluster, behind a NetworkPolicy admitting the gateway
+# [[remote.gateway]]                # one agentgateway whose ES256 token says who its agents are
+# name = "homelab"                  # [a-z0-9-], unique: the first part of each agent's lane
+# issuer = "agentgateway-homelab"   # the iss it signs (unique across gateways)
+# audience = "tracon-remote"        # the aud it signs
+# public_key = "~/.config/tracon/secrets/remote/homelab.pem"  # its P-256 public key, SPKI PEM, read at load
+# channels = ["personal"]           # required: the channels its agents may call; no wildcard
+# subjects = []                     # empty: any sub it signs; else only these
+# max_ttl_secs = 300                # exp - iat may not be more; at most 3600
+
 [docs]
 # export_dir = "~/notes"            # Markdown only: <slug>.md, archived ones under archive/;
                                     # the node's export area, or a directory holding a
@@ -979,7 +992,7 @@ The tables of `node.toml`, each node scope:
 | `[publish]`, `[publish.style]`, `[github.dispatch]` | node | the programs this node runs; a channel's publish settings are its bindings |
 | `[mesh]`, `[mesh.sandbox_relay]` | node | the home address, listeners and timers |
 | `[memory]`, `[supervision]`, `[work]`, `[[work.priority]]`, `[review]` | node | |
-| `[notify]`, `[auth]`, `[external]` | node | |
+| `[notify]`, `[auth]`, `[external]`, `[remote]`, `[[remote.gateway]]` | node | |
 | `[docs]`, `[[docs.kind]]`, `[embed]` | node | |
 | `[spend]`, `[search]`, `[gc]`, `[metrics]` | node | |
 
@@ -987,7 +1000,7 @@ Kept elsewhere, at channel or mesh scope:
 
 | setting | scope | where it is changed |
 |---|---|---|
-| a channel's shared bindings: phase models, budgets and ceilings, exhaustion policy, review triggers, publish settings, the follow-up setting, whether it is archived | channel (`bindings`) | Settings → Channels, `tracon channel bind`. `notify`, `external_stopped` and `external_paused` stay each node's own |
+| a channel's shared bindings: phase models, budgets and ceilings, exhaustion policy, review triggers, publish settings, the follow-up setting, whether it is archived | channel (`bindings`) | Settings → Channels, `tracon channel bind`. `notify`, `external_stopped`, `external_paused` and `remote_stopped` stay each node's own |
 | the launch manifest: each skill, instruction and agent | channel (`manifest/<kind>/<name>`) | Settings → Channels, a session's setup notes |
 | authority grants and saved fetch allows for the whole channel | channel (`grant/<id>`) | Settings → Everywhere › Signed policy. A grant for one session is its node's |
 | a repository's setup, named by a forge identity | channel (`repo_record`) | Settings → Channels → Repositories, `tracon repo set` |

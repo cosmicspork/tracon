@@ -46,7 +46,8 @@ pub async fn handle(
 enum Door {
     /// A session's harness, inside the boundary.
     Session(CallContext),
-    /// A harness the operator runs themselves.
+    /// A caller with no session: a harness the operator runs themselves, or
+    /// an agent through a `[remote]` gateway. Both are logged by the door.
     External(CallContext),
 }
 
@@ -313,6 +314,29 @@ pub async fn handle_external(
     serve(&s, &Door::External(ctx), &headers, &body).await
 }
 
+/// `POST /mcp/remote/{channel}`, on the `[remote]` listener only
+/// (`super::remote`): an agent through agentgateway. `remote::guard` has
+/// already verified the gateway's token and put who it names in the
+/// request's extensions; nothing here is read from a header the agent could
+/// set (no lane label, no pid, no `Liveness`).
+pub async fn handle_remote(
+    State(s): State<AppState>,
+    Path(channel): Path<String>,
+    identity: Option<axum::Extension<crate::remote::Identity>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let Some(axum::Extension(identity)) = identity else {
+        return rpc_error(StatusCode::UNAUTHORIZED, "unauthorized").into_response();
+    };
+    let ctx = CallContext::remote(identity, channel, s.node_id.clone())
+        .with_wait_budget(wait_budget(&headers).map(|secs| secs.min(REMOTE_WAIT_BUDGET_MAX)));
+    serve(&s, &Door::External(ctx), &headers, &body).await
+}
+
+/// The longest a remote agent's declared budget lets a status tool hold.
+const REMOTE_WAIT_BUDGET_MAX: u64 = 300;
+
 /// The header a harness labels its calls with, so the operator can tell its
 /// agents apart. A label only: nothing is authorized, owned or routed by it.
 const LANE_HEADER: &str = "x-tracon-agent";
@@ -356,7 +380,16 @@ fn caller_labels(headers: &HeaderMap) -> (Option<String>, Option<u32>) {
             label = lane.trim_end();
         }
     }
-    let lane = (!label.is_empty()).then(|| label.chars().take(200).collect());
+    // A remote agent's lane is derived from its gateway's signed token, and
+    // things are owned by it; a harness here may not label itself as one.
+    let lane = (!label.is_empty()).then(|| {
+        let label: String = label.chars().take(200).collect();
+        if label.starts_with(crate::remote::LANE_PREFIX) {
+            format!("external:{label}")
+        } else {
+            label
+        }
+    });
     (lane, pid)
 }
 

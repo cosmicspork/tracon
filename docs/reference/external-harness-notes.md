@@ -53,6 +53,17 @@ Three consequences follow, and none is mitigated in code:
   inside the boundary, where only the CLI and the desktop app reach
   `service.rs`.
 
+## A gateway in front of the external door
+
+A gateway such as agentgateway, proxying to `/mcp/external/{channel}` from the
+node's own host, arrives from loopback, and loopback is the operator here: every
+agent behind it is treated as you, on a router that also answers approvals. From
+another host it would need the operator token, which opens the whole operator
+API. Neither is what an agent off this host should get. Use `[remote]`
+([remote agents](../guides/remote-agents.md)): its own listener, admitting only a
+gateway's signed token for the channels that gateway lists, with content tools
+only.
+
 ## Shapes that were not obvious
 
 **A session was mandatory, and it was the interesting part.** It no longer

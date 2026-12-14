@@ -9,6 +9,7 @@ Every `tracon` command. `--help` on any of them says more.
 | `tracon service install\|uninstall\|status\|restart` | the platform supervisor (the desktop app runs these for you) |
 | `tracon auth issue [--public-url] [--yes]\|revoke [--yes]\|sessions` | off-machine access; `--public-url` prints the login QR; issue and revoke say which node they change and ask first |
 | `tracon external show\|lane [--wait-budget]\|stop <channel>\|start <channel>` | a harness you run yourself, using this node's tools: how to attach it, the headers that label its calls (for Claude Code's `headersHelper`), and refusing or allowing external harnesses on a channel (`clear` is an alias of `start`) |
+| `tracon remote show\|stop <channel>\|start <channel>` | agents off this host, through agentgateway (`[remote]`): each gateway's door per channel with an agentgateway route to paste and its key commands, the remote agents that called in the last day, and refusing or admitting remote agents on a channel without touching external harnesses |
 | `tracon push ls\|rm <id>\|test` | the phones this node pushes to |
 | `tracon mesh id\|init [--hub\|--home]\|invite\|members\|remove\|admit`, `enroll` | the mesh; `init --home` makes the first node the mesh's home, serving the hub itself |
 | `tracon mesh move-home --to <url> [--yes]` | move a mesh from its standalone hub to this node, which is home: the operator key signs where it went, the old hub stops taking writes and tells members, and its members and frames are copied here. Run at the home node itself; `--node` is refused |

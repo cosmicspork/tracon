@@ -1082,6 +1082,17 @@ version header the node does not serve. The tools offered and the policy decidin
 call are the same in both; only the envelope differs. The node's own client of
 `[[mcp_server]]` servers and plugins stays legacy.
 
+**A third door, for agents off the host.** `/mcp/remote/{channel}` is served on
+`[remote] listen`, a listener of its own with no operator route
+(`http::remote`). Its guard believes only an ES256 token one of `[[remote.gateway]]`
+signed (`crate::remote`), never loopback, and puts the verified identity on the
+request; `Caller::Remote` carries it, with the lane `remote:<gateway>/<sub>`
+derived from it. It goes through the same `serve` and is logged like an external
+call, under `caller = "remote"`. `Audience::Remote` is a positive list
+(`Tools::REMOTE_TOOLS`) plus the channel's plugins' tools; approvals are keyed
+and read per remote lane. The node-local `remote_stopped` binding fences it apart
+from `external_stopped`.
+
 **Consequential verbs are scoped grants, not open tools.** Merge, publish, deploy, and
 a plugin tool its manifest marks `consequential` (jira-review's `transition`) exist as
 narrow tools rather than being absent, but each dispatch is decided twice: the signed

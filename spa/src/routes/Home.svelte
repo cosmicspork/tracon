@@ -8,6 +8,7 @@
   // use. Starting something is the first thing on the page instead.
   import Composer from '../components/Composer.svelte'
   import ExternalAgents from '../components/ExternalAgents.svelte'
+  import RemoteAgents from '../components/RemoteAgents.svelte'
   import FirstTaskGuide from '../components/FirstTaskGuide.svelte'
   import { LoadGate } from '@tracon/ui/svelte'
   import DecisionCard from '../components/DecisionCard.svelte'
@@ -318,6 +319,8 @@
 {/if}
 
 <ExternalAgents />
+
+<RemoteAgents />
 
 {#if scheduled.length}
   <section>

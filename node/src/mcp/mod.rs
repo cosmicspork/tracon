@@ -116,6 +116,18 @@ pub enum Caller {
         /// external log.
         lane: String,
     },
+    /// An agent off the node's host, through a gateway `[remote]` trusts:
+    /// who it is comes from the gateway's verified token, never from a
+    /// header ([`crate::remote`]). It is offered content tools only
+    /// ([`Tools::REMOTE_TOOLS`]), and what it asks for is its own.
+    Remote {
+        gateway: String,
+        subject: String,
+        client: Option<String>,
+        /// `remote:<gateway>/<subject>`, kept so it can be lent as `&str`.
+        lane: String,
+        wait_budget: Option<u64>,
+    },
     /// A plugin calling through the socket the node serves its instance
     /// (`crate::plugin::host`), as itself. Like the operator API's, its calls
     /// are allowed by policy or refused, never held.
@@ -172,12 +184,41 @@ impl CallContext {
     pub fn session_id(&self) -> Option<&str> {
         match &self.caller {
             Caller::Session(id) => Some(id),
-            Caller::External { .. } | Caller::Operator { .. } | Caller::Plugin { .. } => None,
+            Caller::External { .. }
+            | Caller::Remote { .. }
+            | Caller::Operator { .. }
+            | Caller::Plugin { .. } => None,
         }
     }
 
     pub fn is_external(&self) -> bool {
         matches!(self.caller, Caller::External { .. })
+    }
+
+    /// An agent through a `[remote]` gateway. Never [`Self::is_external`]:
+    /// every branch that serves a harness on the operator's own machine
+    /// (a worktree, a check run) passes it by.
+    pub fn is_remote(&self) -> bool {
+        matches!(self.caller, Caller::Remote { .. })
+    }
+
+    /// The remote agent `identity`, calling on `channel`.
+    pub fn remote(
+        identity: crate::remote::Identity,
+        channel: impl Into<String>,
+        node_id: impl Into<String>,
+    ) -> Self {
+        Self {
+            caller: Caller::Remote {
+                lane: identity.lane(),
+                gateway: identity.gateway,
+                subject: identity.subject,
+                client: identity.client,
+                wait_budget: None,
+            },
+            channel: channel.into(),
+            node_id: node_id.into(),
+        }
     }
 
     /// Which kind of session-less caller this is, for the channel's log; a
@@ -187,6 +228,7 @@ impl CallContext {
         match &self.caller {
             Caller::Operator { .. } => CallerKind::Operator,
             Caller::Plugin { .. } => CallerKind::Plugin,
+            Caller::Remote { .. } => CallerKind::Remote,
             Caller::External { .. } | Caller::Session(_) => CallerKind::External,
         }
     }
@@ -194,7 +236,9 @@ impl CallContext {
     pub fn lane(&self) -> Option<&str> {
         match &self.caller {
             Caller::External { lane, .. } => lane.as_deref(),
-            Caller::Operator { lane } | Caller::Plugin { lane, .. } => Some(lane),
+            Caller::Operator { lane }
+            | Caller::Plugin { lane, .. }
+            | Caller::Remote { lane, .. } => Some(lane),
             Caller::Session(_) => None,
         }
     }
@@ -249,7 +293,9 @@ impl CallContext {
     /// The same external caller, with the per-call budget its harness
     /// declared. A session's calls keep the default cap.
     pub fn with_wait_budget(mut self, budget: Option<u64>) -> Self {
-        if let Caller::External { wait_budget, .. } = &mut self.caller {
+        if let Caller::External { wait_budget, .. } | Caller::Remote { wait_budget, .. } =
+            &mut self.caller
+        {
             *wait_budget = budget;
         }
         self
@@ -258,7 +304,9 @@ impl CallContext {
     /// The per-call budget an external harness declared, if any.
     pub fn wait_budget(&self) -> Option<u64> {
         match &self.caller {
-            Caller::External { wait_budget, .. } => *wait_budget,
+            Caller::External { wait_budget, .. } | Caller::Remote { wait_budget, .. } => {
+                *wait_budget
+            }
             Caller::Session(_) | Caller::Operator { .. } | Caller::Plugin { .. } => None,
         }
     }
@@ -523,6 +571,10 @@ enum ActionRecord {
 pub enum Audience {
     Session(crate::session::Phase),
     External,
+    /// An agent through a `[remote]` gateway: [`Tools::REMOTE_TOOLS`] and
+    /// the channel's plugins' tools, never a `[[mcp_server]]`'s
+    /// ([`Tools::remote_offers`] narrows that further).
+    Remote,
 }
 
 impl From<crate::session::Phase> for Audience {
@@ -547,6 +599,9 @@ impl Audience {
                 Tools::COORDINATOR_TOOLS.contains(&name) || name.contains(upstream::SEPARATOR)
             }
             Self::External => !Tools::NOT_EXTERNAL.contains(&name),
+            Self::Remote => {
+                Tools::REMOTE_TOOLS.contains(&name) || name.contains(upstream::SEPARATOR)
+            }
         }
     }
 
@@ -586,6 +641,11 @@ impl Audience {
             Self::External => format!(
                 "{name} is not offered to a harness you run yourself: it works on the item a \
                  session holds, and yours holds none"
+            ),
+            Self::Remote => format!(
+                "{name} is not offered to a remote agent: an agent off the node's host reads \
+                 and writes the channel's issues, work items, documents, memories and plugins, and \
+                 nothing that manages the node, its sessions, reviews or checks"
             ),
         }
     }
@@ -806,6 +866,57 @@ impl Tools {
         stash::GET,
     ];
 
+    /// What an agent through a `[remote]` gateway is offered, besides the
+    /// channel's plugins' tools: the channel's content, read and written as
+    /// the policy decides. Issues on the forge, documents (not deleted or
+    /// archived), memories, the channel's work items (read, filed and edited,
+    /// never closed or deleted), and how a call the policy asked about came
+    /// out.
+    /// Nothing that touches the node's host (a worktree, a check run, a
+    /// provider's CLI), starts or directs work on the node (sessions,
+    /// reviews, setup), or reads the forge's CI.
+    pub const REMOTE_TOOLS: &'static [&'static str] = &[
+        docs::DOC_READ,
+        docs::DOC_SEARCH,
+        docs::DOC_WRITE,
+        docs::DOC_EDIT,
+        memory::RECALL,
+        memory::RETAIN,
+        memory::AMEND,
+        issues::ISSUE_READ,
+        issues::ISSUE_LIST,
+        issues::ISSUE_CREATE,
+        issues::ISSUE_EDIT,
+        issues::ISSUE_CLOSE,
+        issues::ISSUE_REOPEN,
+        issues::ISSUE_COMMENT,
+        work::WORK_LIST,
+        work::WORK_SHOW,
+        work::WORK_READY,
+        work::WORK_DISCOVER,
+        work::WORK_UPDATE,
+        approvals::STATUS,
+    ];
+
+    /// Whether `audience` is offered `name` here: as [`Audience::offers`],
+    /// and for a remote agent, a namespaced tool only when it is a plugin's,
+    /// not a `[[mcp_server]]`'s.
+    fn audience_offers(&self, audience: Audience, name: &str) -> bool {
+        audience.offers(name) && (audience != Audience::Remote || !self.is_mcp_server_tool(name))
+    }
+
+    /// Whether `name` is one of a `[[mcp_server]]`'s tools.
+    fn is_mcp_server_tool(&self, name: &str) -> bool {
+        name.split_once(upstream::SEPARATOR)
+            .is_some_and(|(prefix, _)| {
+                self.cfg
+                    .live()
+                    .mcp_server
+                    .iter()
+                    .any(|server| server.name == prefix)
+            })
+    }
+
     /// Tool definitions for a channel, narrowed to what `audience` is offered.
     /// This is the one list: `tools/list`, the orientation, the session's
     /// wiring and its explanation all read it.
@@ -818,7 +929,11 @@ impl Tools {
         let audience = audience.into();
         self.list(channel, node_id)
             .into_iter()
-            .filter(|t| t["name"].as_str().is_some_and(|n| audience.offers(n)))
+            .filter(|t| {
+                t["name"]
+                    .as_str()
+                    .is_some_and(|n| self.audience_offers(audience, n))
+            })
             .map(|mut t| {
                 aside::shape(&mut t, audience);
                 t
@@ -1247,6 +1362,15 @@ impl Tools {
                 plugin: None,
                 forwarded: None,
             },
+            // The plugin contract has no remote kind: an agent, whose
+            // harness names the gateway it came through.
+            Caller::Remote { gateway, .. } => context::CallerId {
+                kind: "agent",
+                session: None,
+                harness: Some(format!("{}{gateway}", crate::remote::LANE_PREFIX)),
+                plugin: None,
+                forwarded: None,
+            },
             Caller::Operator { .. } => context::CallerId {
                 kind: "operator",
                 session: None,
@@ -1350,6 +1474,10 @@ impl Tools {
                     Caller::External { .. } => {
                         (None, Some(crate::session::external::HARNESS_ID.to_string()))
                     }
+                    Caller::Remote { gateway, .. } => (
+                        None,
+                        Some(format!("{}{gateway}", crate::remote::LANE_PREFIX)),
+                    ),
                     Caller::Operator { .. } | Caller::Plugin { .. } => (None, None),
                 };
                 let queueable = pt
@@ -2555,8 +2683,15 @@ impl Tools {
             && !always_asked
             && self.is_plan_artifact(ctx, args);
         let audience = self.audience(ctx);
-        if !audience.offers(name) {
+        if !self.audience_offers(audience, name) {
             return Err(audience.refusal(name));
+        }
+        // Closing an item is the operator's, or its change's merge's: a
+        // remote agent is refused it before anything is asked.
+        if ctx.is_remote() && name == work::WORK_UPDATE && args["state"] == "closed" {
+            return Err(
+                "a remote agent does not close work items; the operator closes them".into(),
+            );
         }
         // A directive, another channel's memory, or one no longer live is
         // refused before it is held, as a correction's target is.
@@ -3931,6 +4066,9 @@ impl Tools {
     /// store does not know is read as ordinary work.
     fn audience(&self, ctx: &CallContext) -> Audience {
         use crate::session::Phase;
+        if ctx.is_remote() {
+            return Audience::Remote;
+        }
         let Some(id) = ctx.session_id() else {
             return Audience::External;
         };
@@ -4058,6 +4196,13 @@ impl Tools {
                     .unwrap_or_else(|| request_key(name, args));
                 crate::corpus::hash_body(&format!("held\u{1f}{plugin}\u{1f}{name}\u{1f}{asked}"))
             }
+            // A remote agent's card is its own: the same call from another
+            // agent, or from a harness of the operator's, is another card.
+            _ if ctx.is_remote() => crate::corpus::hash_body(&format!(
+                "remote\u{1f}{}\u{1f}{}",
+                ctx.lane().unwrap_or_default(),
+                request_key(name, args)
+            )),
             _ => request_key(name, args),
         };
         // A plugin's tool is asked about on the build active now, which its
@@ -4244,6 +4389,27 @@ impl Tools {
                 plugin,
             },
             (None, Some(session_id)) => Caller::Session(session_id),
+            // A remote agent's card runs as that agent, rebuilt from the
+            // lane its verified identity made; `caller_active` then refuses
+            // it if its gateway no longer admits the channel.
+            (None, None)
+                if approval
+                    .lane
+                    .as_deref()
+                    .and_then(crate::remote::parse_lane)
+                    .is_some() =>
+            {
+                let lane = approval.lane.clone().unwrap_or_default();
+                let (gateway, subject) =
+                    crate::remote::parse_lane(&lane).expect("checked by the guard");
+                Caller::Remote {
+                    gateway: gateway.to_string(),
+                    subject: subject.to_string(),
+                    client: None,
+                    wait_budget: None,
+                    lane: lane.clone(),
+                }
+            }
             (None, None) => Caller::External {
                 lane: approval.lane.clone(),
                 wait_budget: None,
@@ -4626,6 +4792,14 @@ impl Tools {
             _ => None,
         };
         let ctx = self.approval_call_context(access, &approval);
+        // A remote agent's call runs only while its gateway still admits it
+        // on the channel: one taken out of `[remote]` since leaves nothing
+        // behind to run. Refusing the card stays possible.
+        if ctx.is_remote() && answer.option_id.starts_with("allow") {
+            if let Err(error) = access.manager.caller_active(&ctx) {
+                return Err(rejected(&error.to_string()));
+            }
+        }
         // What runs is the operator's rewrite, and a refusal is final whoever
         // wrote the words.
         let edited = answer.arguments.as_ref().map(Value::to_string);
@@ -5349,7 +5523,9 @@ impl Tools {
         // none is started for them.
         if matches!(
             self.audience(ctx),
-            Audience::Session(crate::session::Phase::Execute) | Audience::External
+            Audience::Session(crate::session::Phase::Execute)
+                | Audience::External
+                | Audience::Remote
         ) {
             self.refresh_plugins(&ctx.channel, &ctx.node_id).await;
         }

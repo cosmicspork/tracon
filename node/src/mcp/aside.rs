@@ -55,6 +55,10 @@ const SESSION_ONLY: &[&str] = &[
 /// `tool` as `audience` reads it.
 pub fn shape(tool: &mut Value, audience: Audience) {
     let session = matches!(audience, Audience::Session(_));
+    // A remote agent is neither: it holds no item and no worktree, and has
+    // no orientation, so it is told neither side's half but is told how an
+    // asked call answers.
+    let remote = audience == Audience::Remote;
     if let Some(text) = tool["description"].as_str() {
         let mut text = text.to_string();
         if session {
@@ -70,10 +74,15 @@ pub fn shape(tool: &mut Value, audience: Audience) {
             for sentence in SESSION_ONLY {
                 text = text.replace(sentence, "");
             }
+            if remote {
+                for sentence in EXTERNAL_ONLY {
+                    text = text.replace(sentence, "");
+                }
+            }
         }
         tool["description"] = Value::String(tidy(&text));
     }
-    if !session {
+    if !session && !remote {
         return;
     }
     let Some(schema) = tool.get_mut("inputSchema").and_then(Value::as_object_mut) else {

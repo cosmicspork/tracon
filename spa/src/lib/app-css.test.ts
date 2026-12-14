@@ -40,6 +40,7 @@ const SHARED = [
 // variant of the queue row, a decision page's facts), not a different one.
 const EXTENDS: Record<string, string[]> = {
   'src/components/ExternalAgents.svelte': ['qrow'],
+  'src/components/RemoteAgents.svelte': ['qrow'],
   'src/routes/IssueDraft.svelte': ['kv'],
 }
 

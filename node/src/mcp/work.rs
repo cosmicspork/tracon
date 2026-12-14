@@ -505,6 +505,14 @@ pub async fn call(
             // A session's project is the one it was launched on; only a
             // harness outside the boundary names one, by a worktree of it.
             let project_id = match (external, worktree) {
+                (false, Some(_)) if ctx.is_remote() => {
+                    return Err(
+                        "worktree is for a harness on the node's own host; a remote \
+                                agent's items belong to the whole channel, or name a project \
+                                with work_update"
+                            .into(),
+                    )
+                }
                 (false, Some(_)) => {
                     return Err("worktree is for a harness you run yourself; \
                                 this session's items go to its own project"
@@ -531,7 +539,8 @@ pub async fn call(
                     discovered_from: item_id,
                     discovered_by_session: ctx.session_id().map(str::to_string),
                     // An unlabelled harness is still not the operator.
-                    discovered_by_lane: external
+                    // A remote agent's is its verified lane.
+                    discovered_by_lane: (external || ctx.is_remote())
                         .then(|| ctx.lane().unwrap_or("external").to_string()),
                     origin_plugin: None,
                     origin_ref: None,
@@ -733,6 +742,13 @@ pub async fn call(
                 Some(tracon_sync::work::OPEN) | None => false,
                 Some(other) => return Err(format!("state {other:?} is not open or closed")),
             };
+            // Closing an item is the operator's, or its change's merge's,
+            // never an agent's off the node's host.
+            if closing && ctx.is_remote() {
+                return Err(
+                    "a remote agent does not close work items; the operator closes them".into(),
+                );
+            }
             patch.state = args["state"].as_str().map(str::to_string);
             // Closing ends the session on the item, and that is the
             // operator's call, not the holder's: a session's item stays open

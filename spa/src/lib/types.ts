@@ -2908,6 +2908,38 @@ export interface ExternalView {
   stopped: string[]
 }
 
+/** An agent through a `[remote]` gateway, by the lane its verified token makes. */
+export interface RemoteLane {
+  channel: string
+  /** `remote:<gateway>/<subject>`. */
+  lane: string
+  gateway: string
+  subject: string
+  last_ms: number
+  calls: number
+  /** Approvals it asked for that are still open. */
+  pending: number
+}
+
+export interface RemoteGateway {
+  name: string
+  issuer: string
+  audience: string
+  channels: string[]
+  subjects: string[]
+  max_ttl_secs: number
+  doors: { channel: string; url: string }[]
+}
+
+export interface RemoteView {
+  enabled: boolean
+  listen: string
+  gateways: RemoteGateway[]
+  lanes: RemoteLane[]
+  /** Channels where remote agents are stopped. */
+  stopped: string[]
+}
+
 export interface ExternalEvent {
   seq: number
   channel: string
@@ -2917,6 +2949,8 @@ export interface ExternalEvent {
   ref_id: string | null
   payload: Record<string, unknown>
   at_ms: number
+  /** Who it came from: `external`, `operator`, `plugin` or `remote`. */
+  caller?: 'external' | 'operator' | 'plugin' | 'remote'
 }
 
 export interface OwnerDetail {

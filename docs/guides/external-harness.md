@@ -207,3 +207,7 @@ could not have read the credential by other means. Every call is written to the
 channel's external log under its lane. `docs/reference/external-harness-notes.md`
 says what that changes; a node holding production credentials should leave
 `[external]` off.
+
+An agent that does not run on this machine is not an external harness: admit it
+through agentgateway as a [remote agent](remote-agents.md), which is who the
+gateway's signed token names rather than you.

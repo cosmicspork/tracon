@@ -398,6 +398,16 @@ pub const KEYS: &[KeySpec] = &[
     restart("external.repo_roots").path(PathKind::Root),
     restart("external.check_run"),
     restart("external.check_submissions"),
+    // [remote], [[remote.gateway]]
+    restart("remote.enabled"),
+    restart("remote.listen"),
+    restart("remote.gateway.name"),
+    restart("remote.gateway.issuer"),
+    restart("remote.gateway.audience"),
+    restart("remote.gateway.public_key").path(PathKind::SecretFile),
+    restart("remote.gateway.channels"),
+    restart("remote.gateway.subjects"),
+    restart("remote.gateway.max_ttl_secs"),
     // [docs]
     live("docs.export_dir").path(PathKind::WriteDir),
     live("docs.export_channel"),

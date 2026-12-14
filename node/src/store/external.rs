@@ -17,6 +17,14 @@ pub struct ExternalEventRow {
     pub ref_id: Option<String>,
     pub payload: Value,
     pub at_ms: i64,
+    /// Who it came from: `external`, `operator`, `plugin` or `remote`
+    /// ([`CallerKind`]).
+    #[serde(default = "external_caller")]
+    pub caller: String,
+}
+
+fn external_caller() -> String {
+    CallerKind::External.as_str().to_string()
 }
 
 impl ExternalEventRow {
@@ -31,6 +39,7 @@ impl ExternalEventRow {
             ref_id: r.get("ref_id")?,
             payload: serde_json::from_str(&payload).unwrap_or(Value::Null),
             at_ms: r.get("at_ms")?,
+            caller: r.get("caller")?,
         })
     }
 }
@@ -46,6 +55,9 @@ pub enum CallerKind {
     Operator,
     /// A plugin's own instance calling the node.
     Plugin,
+    /// An agent off the node's host, through a `[remote]` gateway, under
+    /// the lane its verified identity makes (`remote:<gateway>/<subject>`).
+    Remote,
 }
 
 impl CallerKind {
@@ -54,6 +66,7 @@ impl CallerKind {
             CallerKind::External => "external",
             CallerKind::Operator => "operator",
             CallerKind::Plugin => "plugin",
+            CallerKind::Remote => "remote",
         }
     }
 
@@ -65,6 +78,7 @@ impl CallerKind {
         match lane {
             Some(l) if l.starts_with("plugin:") => CallerKind::Plugin,
             Some(l) if l.starts_with('/') => CallerKind::Operator,
+            Some(l) if l.starts_with(crate::remote::LANE_PREFIX) => CallerKind::Remote,
             _ => CallerKind::External,
         }
     }
@@ -91,6 +105,15 @@ impl Store {
     /// A lane with something still open for the operator is listed however
     /// long ago it last called.
     pub fn external_lanes(&self, since_ms: i64) -> Result<Vec<ExternalLane>> {
+        self.lanes_of(CallerKind::External, since_ms)
+    }
+
+    /// As [`Self::external_lanes`], for agents through a `[remote]` gateway.
+    pub fn remote_lanes(&self, since_ms: i64) -> Result<Vec<ExternalLane>> {
+        self.lanes_of(CallerKind::Remote, since_ms)
+    }
+
+    fn lanes_of(&self, caller: CallerKind, since_ms: i64) -> Result<Vec<ExternalLane>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
             "WITH pending AS (
@@ -107,7 +130,7 @@ impl Store {
              ),
              calls AS (
                  SELECT channel, lane, MAX(at_ms) AS last_ms, COUNT(*) AS calls
-                   FROM external_event WHERE kind = 'tool_call' AND caller = 'external'
+                   FROM external_event WHERE kind = 'tool_call' AND caller = ?2
                   GROUP BY channel, lane
              )
              SELECT c.channel, c.lane, c.last_ms, c.calls, COALESCE(o.pending, 0) AS pending
@@ -117,7 +140,7 @@ impl Store {
               ORDER BY c.last_ms DESC",
         )?;
         let rows = stmt
-            .query_map([since_ms], |r| {
+            .query_map(rusqlite::params![since_ms, caller.as_str()], |r| {
                 Ok(ExternalLane {
                     channel: r.get("channel")?,
                     lane: r.get("lane")?,
@@ -168,6 +191,7 @@ impl Store {
             ref_id: ref_id.map(str::to_string),
             payload: payload.clone(),
             at_ms,
+            caller: caller.as_str().to_string(),
         })
     }
 
@@ -335,6 +359,10 @@ mod tests {
             CallerKind::Operator
         );
         assert_eq!(CallerKind::of_lane(Some("repo:x")), CallerKind::External);
+        assert_eq!(
+            CallerKind::of_lane(Some("remote:homelab/ana")),
+            CallerKind::Remote
+        );
         assert_eq!(CallerKind::of_lane(None), CallerKind::External);
     }
 

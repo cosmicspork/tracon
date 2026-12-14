@@ -18,6 +18,7 @@ import type {
   SetupRebuild,
   ExternalEvent,
   ExternalView,
+  RemoteView,
   AuthorityGrant,
   PolicyRule,
   ChannelInfo,
@@ -693,6 +694,13 @@ export const api = {
   externalStart: (channel: string, node = '') =>
     call<void>('POST', nodePath(node, `/api/external/${encodeURIComponent(channel)}/start`)),
   external: (node = '') => call<ExternalView>('GET', nodePath(node, '/api/external')),
+  /** Agents through `[remote]` gateways, and where they are stopped. */
+  remote: (node = '') => call<RemoteView>('GET', nodePath(node, '/api/remote')),
+  /** Refuse every remote agent on a channel until started again; external harnesses are left as they are. */
+  remoteStop: (channel: string, node = '') =>
+    call<void>('POST', nodePath(node, `/api/remote/${encodeURIComponent(channel)}/stop`)),
+  remoteStart: (channel: string, node = '') =>
+    call<void>('POST', nodePath(node, `/api/remote/${encodeURIComponent(channel)}/start`)),
   externalEvents: (channel: string, after = 0) =>
     call<{ events: ExternalEvent[] }>(
       'GET',

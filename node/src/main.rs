@@ -107,6 +107,9 @@ enum Command {
     /// A harness you run yourself, outside the boundary, using this node's tools.
     #[command(subcommand)]
     External(ExternalCommand),
+    /// Agents off this host, through agentgateway (`[remote]`).
+    #[command(subcommand)]
+    Remote(RemoteCommand),
     /// The phones this node pushes to.
     #[command(subcommand)]
     Push(PushCommand),
@@ -1052,6 +1055,19 @@ enum ExternalCommand {
 }
 
 #[derive(Subcommand)]
+enum RemoteCommand {
+    /// Each gateway's door per channel, an agentgateway route to paste for
+    /// it, how to make its key pair, and the remote agents that called in
+    /// the last day.
+    Show,
+    /// Refuse every remote agent on a channel, until `start`. External
+    /// harnesses are left as they are.
+    Stop { channel: String },
+    /// Admit remote agents on a channel again after `stop`.
+    Start { channel: String },
+}
+
+#[derive(Subcommand)]
 enum OperatorCommand {
     /// The operator key: the policy key, which any node holding it can sign
     /// policy with.
@@ -1261,6 +1277,7 @@ async fn main() -> Result<()> {
         Command::Name(cmd) => name_command(cmd).await,
         Command::Auth(cmd) => auth_command(cmd).await,
         Command::External(cmd) => external_command(cmd).await,
+        Command::Remote(cmd) => remote_command(cmd).await,
         Command::Push(cmd) => push_command(cmd).await,
         Command::Service(cmd) => match cmd {
             ServiceCommand::Install => tracon::service::install(),
@@ -3860,6 +3877,149 @@ async fn external_command(cmd: ExternalCommand) -> Result<()> {
             Ok(())
         }
     }
+}
+
+async fn remote_command(cmd: RemoteCommand) -> Result<()> {
+    use reqwest::Method;
+    match cmd {
+        RemoteCommand::Show => {
+            let v = node_call(Method::GET, "/api/remote", None, None).await?;
+            print!("{}", remote_show_text(&v, now_ms_wall()));
+            Ok(())
+        }
+        RemoteCommand::Stop { channel } => {
+            node_call(
+                Method::POST,
+                &format!("/api/remote/{channel}/stop"),
+                None,
+                None,
+            )
+            .await?;
+            println!("stopped remote agents on {channel}");
+            Ok(())
+        }
+        RemoteCommand::Start { channel } => {
+            node_call(
+                Method::POST,
+                &format!("/api/remote/{channel}/start"),
+                None,
+                None,
+            )
+            .await?;
+            println!("remote agents on {channel} are admitted again");
+            Ok(())
+        }
+    }
+}
+
+fn now_ms_wall() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or_default()
+}
+
+/// An agentgateway route for gateway `name`'s door on `channel`. Written for
+/// agentgateway v1.8.1, whose `backendAuth.jwtSign` signs static claims only:
+/// one fixed `sub` per route, which is enough for a gateway one person's
+/// agents use. Putting each caller's own subject in the token needs
+/// `claimExpressions`, which no release had as of v1.8.1; that variant is
+/// shown commented out. The front door (the agent's own sign-in) is the
+/// gateway's to choose and is not written here.
+fn remote_route(
+    name: &str,
+    channel: &str,
+    url: &str,
+    issuer: &str,
+    audience: &str,
+    ttl: u64,
+) -> String {
+    format!(
+        "  # agentgateway route for gateway \"{name}\", channel \"{channel}\" (agentgateway v1.8.1)\n  \
+         policies:\n    \
+         # The agent's own sign-in stays as you have it: mcpAuthentication, or jwtAuth\n    \
+         # behind an edge such as Cloudflare Access.\n    \
+         backendAuth:\n      \
+         jwtSign:\n        \
+         signingKey: {{ file: ./tracon-{name}.key.pem }}\n        \
+         alg: ES256\n        \
+         claims: {{ iss: {issuer}, aud: {audience}, sub: my-agent }}   # one subject for the route\n        \
+         ttl: {ttl}s\n        \
+         # Each caller its own subject needs a release after v1.8.1 (claimExpressions):\n        \
+         # claims: {{ iss: {issuer}, aud: {audience} }}\n        \
+         # claimExpressions: {{ sub: \"jwt.sub\", client: \"jwt.azp\" }}\n        \
+         # requiredClaims: [sub]\n  \
+         backends:\n  \
+         - mcp: {{ targets: [{{ name: tracon, mcp: {{ host: \"{url}\" }} }}] }}\n\n"
+    )
+}
+
+/// What `tracon remote show` prints for `GET /api/remote`'s answer `v`.
+fn remote_show_text(v: &serde_json::Value, now: i64) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::new();
+    if v["enabled"] != true {
+        out.push_str(
+            "This node admits no remote agents.\n\
+             Add [remote] enabled = true and a [[remote.gateway]] to node.toml and restart it\n\
+             (docs/guides/remote-agents.md).\n",
+        );
+        return out;
+    }
+    let empty = Vec::new();
+    for g in v["gateways"].as_array().unwrap_or(&empty) {
+        let name = g["name"].as_str().unwrap_or_default();
+        let _ = writeln!(out, "Gateway {name}:\n");
+        let _ = writeln!(
+            out,
+            "  Make its key pair once; the private key stays with agentgateway, the public key goes\n  \
+             in [[remote.gateway]] public_key:\n\n    \
+             openssl ecparam -name prime256v1 -genkey -noout -out tracon-{name}.key.pem\n    \
+             openssl ec -in tracon-{name}.key.pem -pubout -out {name}.pem\n"
+        );
+        for door in g["doors"].as_array().unwrap_or(&empty) {
+            let channel = door["channel"].as_str().unwrap_or_default();
+            let url = door["url"].as_str().unwrap_or_default();
+            let _ = write!(
+                out,
+                "{}",
+                remote_route(
+                    name,
+                    channel,
+                    url,
+                    g["issuer"].as_str().unwrap_or_default(),
+                    g["audience"].as_str().unwrap_or_default(),
+                    g["max_ttl_secs"].as_u64().unwrap_or(300),
+                )
+            );
+        }
+    }
+    let stopped = v["stopped"].as_array().cloned().unwrap_or_default();
+    if !stopped.is_empty() {
+        out.push_str("Stopped (tracon remote start <channel> to admit again):\n");
+        for c in stopped {
+            let _ = writeln!(out, "  {}", c.as_str().unwrap_or(""));
+        }
+        out.push('\n');
+    }
+    let lanes = v["lanes"].as_array().cloned().unwrap_or_default();
+    if lanes.is_empty() {
+        out.push_str("No remote calls in the last day.\n");
+    } else {
+        out.push_str("Called in the last day:\n");
+        for l in lanes {
+            let ago = (now - l["last_ms"].as_i64().unwrap_or(now)).max(0) / 60_000;
+            let _ = writeln!(
+                out,
+                "  {} · {} via {} · {} calls · last {ago}m ago",
+                l["channel"].as_str().unwrap_or(""),
+                l["subject"].as_str().unwrap_or(""),
+                l["gateway"].as_str().unwrap_or(""),
+                l["calls"].as_i64().unwrap_or(0),
+            );
+        }
+    }
+    out
 }
 
 /// Ask `question` on the terminal; only yes goes ahead. Without a terminal,
