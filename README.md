@@ -186,6 +186,7 @@ failed. That refusal is the design working, not a bug to route around.
 - [Starting work](docs/guides/sessions.md): credentials, what a session is told, review before publish, repository recipes, review sessions, asking and stopping.
 - [Plugins and other MCP servers](docs/guides/plugins.md): installing and allowing plugins, their pages, SQL and Jira.
 - [Using the tools from your own harness](docs/guides/external-harness.md): attaching Claude Code or another harness you run yourself.
+- [Agents off this host](docs/guides/remote-agents.md): admitting agents through agentgateway, as who its signed token names, to a channel's issues, documents, memories, work items and plugins.
 - [More nodes](docs/guides/mesh.md): the hub, enrolling nodes, channels across machines, moving and forking sessions.
 - [Running a node elsewhere](docs/guides/install.md): Kubernetes, a Mac with Apple Containerization, building from source, and what happens when a sandbox's connection drops or the node restarts.
 

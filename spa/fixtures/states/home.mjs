@@ -1482,6 +1482,57 @@ export default [
     act: clickText('orbit-rate-limits'),
   },
 
+  // --- Remote agents (through a [remote] gateway) ---------------------------
+  {
+    id: 'home-remote-agents',
+    area: 'home',
+    route: '/',
+    title: 'Remote agents: two gateways, one waiting on you',
+    since: '#1543',
+    note: 'Remote lanes grouped by gateway with the subject each token named, one with a request waiting, and a Stop per channel they called on.',
+    api: base({
+      '/api/remote': {
+        enabled: true,
+        listen: '127.0.0.1:7426',
+        gateways: [
+          { name: 'homelab', issuer: 'agentgateway-homelab', audience: 'tracon-remote', channels: ['personal'], subjects: [], max_ttl_secs: 300, doors: [{ channel: 'personal', url: 'http://127.0.0.1:7426/mcp/remote/personal' }] },
+          { name: 'office', issuer: 'agentgateway-office', audience: 'tracon-remote', channels: ['work'], subjects: [], max_ttl_secs: 300, doors: [{ channel: 'work', url: 'http://127.0.0.1:7426/mcp/remote/work' }] },
+        ],
+        lanes: [
+          { channel: 'personal', lane: 'remote:homelab/ana@example.com', gateway: 'homelab', subject: 'ana@example.com', last_ms: -60000, calls: 42, pending: 1 },
+          { channel: 'personal', lane: 'remote:homelab/research-bot', gateway: 'homelab', subject: 'research-bot', last_ms: -3600000, calls: 7, pending: 0 },
+          { channel: 'work', lane: 'remote:office/0f3c9a1e-7b2d-4e5f-9a8b-1c2d3e4f5a6b', gateway: 'office', subject: '0f3c9a1e-7b2d-4e5f-9a8b-1c2d3e4f5a6b', last_ms: -7200000, calls: 3, pending: 0 },
+        ],
+        stopped: [],
+      },
+    }),
+  },
+  {
+    id: 'home-remote-agents-stopped',
+    area: 'home',
+    route: '/',
+    title: 'Remote agents: stopped on a channel',
+    since: '#1543',
+    note: 'Remote agents stopped on personal, with the Start that admits them again, and an expanded lane log.',
+    api: base({
+      '/api/remote': {
+        enabled: true,
+        listen: '127.0.0.1:7426',
+        gateways: [{ name: 'homelab', issuer: 'agentgateway-homelab', audience: 'tracon-remote', channels: ['personal'], subjects: [], max_ttl_secs: 300, doors: [{ channel: 'personal', url: 'http://127.0.0.1:7426/mcp/remote/personal' }] }],
+        lanes: [{ channel: 'personal', lane: 'remote:homelab/ana@example.com', gateway: 'homelab', subject: 'ana@example.com', last_ms: -60000, calls: 5, pending: 0 }],
+        stopped: ['personal'],
+      },
+      '/api/external/personal/events': {
+        events: [
+          { seq: 1, channel: 'personal', node_id: SELF, lane: 'remote:homelab/ana@example.com', kind: 'tool_call', ref_id: null, payload: { title: 'doc_search "rate limits"' }, at_ms: -300000, caller: 'remote' },
+          { seq: 2, channel: 'personal', node_id: SELF, lane: 'remote:homelab/ana@example.com', kind: 'tool_result', ref_id: null, payload: { title: 'doc_search "rate limits"', status: 'ok' }, at_ms: -299000, caller: 'remote' },
+          { seq: 3, channel: 'personal', node_id: SELF, lane: 'remote:homelab/ana@example.com', kind: 'approval_requested', ref_id: 'ap-91', payload: { title: 'issue_create on op/orbit' }, at_ms: -120000, caller: 'remote' },
+        ],
+      },
+    }),
+    act: clickText('ana@example.com'),
+  },
+
   // --- Readiness as a banner above the composer ------------------------------
   {
     id: 'home-readiness-ready',

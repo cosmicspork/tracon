@@ -6235,6 +6235,88 @@ pub async fn external_start(
     Ok(Json(json!({ "channel": channel, "stopped": false })))
 }
 
+/// `GET /api/remote`: whether this node admits agents through `[remote]`
+/// gateways, each gateway with its door's URL for each channel it lists,
+/// which channels have remote agents stopped, and the remote lanes that
+/// called in the last day (or still have something open), by gateway.
+pub async fn remote(State(s): State<AppState>) -> ApiResult<Json<serde_json::Value>> {
+    let remote = &s.cfg.remote;
+    let stopped: Vec<String> = s
+        .store()
+        .channel_list()?
+        .into_iter()
+        .filter(|c| {
+            serde_json::from_str::<serde_json::Value>(&c.bindings_json)
+                .is_ok_and(|b| b["remote_stopped"] == true)
+        })
+        .map(|c| c.name)
+        .collect();
+    let gateways: Vec<serde_json::Value> = remote
+        .gateways
+        .iter()
+        .map(|g| {
+            json!({
+                "name": g.name,
+                "issuer": g.issuer,
+                "audience": g.audience,
+                "channels": g.channels,
+                "subjects": g.subjects,
+                "max_ttl_secs": g.max_ttl_secs,
+                "doors": g.channels.iter().map(|c| json!({
+                    "channel": c,
+                    "url": format!("http://{}/mcp/remote/{c}", remote.listen),
+                })).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    let lanes: Vec<serde_json::Value> = s
+        .store()
+        .remote_lanes(crate::store::now_ms() - LANE_WINDOW_MS)?
+        .into_iter()
+        .map(|lane| {
+            let (gateway, subject) = lane
+                .lane
+                .as_deref()
+                .and_then(crate::remote::parse_lane)
+                .map(|(g, s)| (g.to_string(), s.to_string()))
+                .unwrap_or_default();
+            let mut row = json!(lane);
+            row["gateway"] = json!(gateway);
+            row["subject"] = json!(subject);
+            row
+        })
+        .collect();
+    Ok(Json(json!({
+        "enabled": remote.enabled,
+        "listen": remote.listen.to_string(),
+        "gateways": gateways,
+        "lanes": lanes,
+        "stopped": stopped,
+    })))
+}
+
+/// `POST /api/remote/{channel}/stop`: refuse every remote agent on the
+/// channel. External harnesses are left as they are.
+pub async fn remote_stop(
+    State(s): State<AppState>,
+    Path(channel): Path<String>,
+) -> ApiResult<Json<serde_json::Value>> {
+    s.manager.set_remote_stopped(&channel, true).await?;
+    Ok(Json(json!({ "channel": channel, "stopped": true })))
+}
+
+/// `POST /api/remote/{channel}/start` (and `DELETE .../stop`): admit remote
+/// agents on the channel again. As reopening external harnesses is, an
+/// admin action.
+pub async fn remote_start(
+    State(s): State<AppState>,
+    Path(channel): Path<String>,
+    super::auth::AdminAction(()): super::auth::AdminAction,
+) -> ApiResult<Json<serde_json::Value>> {
+    s.manager.set_remote_stopped(&channel, false).await?;
+    Ok(Json(json!({ "channel": channel, "stopped": false })))
+}
+
 /// The queue, ordered on the node: waiting-on-you first, oldest first within
 /// it. The interface renders this order rather than deciding it.
 pub async fn queue(State(s): State<AppState>) -> ApiResult<Json<serde_json::Value>> {

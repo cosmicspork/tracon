@@ -776,11 +776,16 @@ pub async fn push_policy(
 // ------------------------------------------------------------------- invitee
 
 /// Channel bindings a node keeps for itself, which no handoff changes:
-/// whether external harnesses may use the channel here (stopped at this
+/// whether external harnesses, and remote agents, may use the channel here (stopped at this
 /// node, and reopened only at it or with its passkey) and whether this node
 /// pushes the channel's events to its own devices. Every other binding is the
 /// channel's, shared by its members, and a member's handoff carries it.
-pub const LOCAL_BINDINGS: &[&str] = &["external_stopped", "external_paused", "notify"];
+pub const LOCAL_BINDINGS: &[&str] = &[
+    "external_stopped",
+    "external_paused",
+    "remote_stopped",
+    "notify",
+];
 
 /// The bindings a handoff leaves a channel with: the channel's shared
 /// bindings as `sent`, and this node's own value (or absence) for each of

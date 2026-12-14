@@ -80,6 +80,9 @@ pub struct Config {
     pub auth: Auth,
     pub embed: Embed,
     pub external: External,
+    /// Agents off this host, through agentgateway (`crate::remote`): off
+    /// unless enabled.
+    pub remote: Remote,
     pub docs: Docs,
     /// The runtime-storage sweep on a timer: off unless set.
     pub gc: Gc,
@@ -1570,6 +1573,185 @@ impl External {
         });
         said
     }
+}
+
+/// `[remote]`: agents that do not run on the node's host, reaching a
+/// channel's tools through agentgateway on a listener of their own
+/// (`crate::http::remote`). Off unless enabled. Unlike `[external]`, whose
+/// harness is a process of the operator's, a remote agent is not the
+/// operator: it is who the gateway's signed token names, it is offered
+/// content tools only (`crate::mcp::Tools::REMOTE_TOOLS`), and loopback means
+/// nothing on its door.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Remote {
+    pub enabled: bool,
+    /// Its own listener: `/mcp/remote/{channel}` and `/health`, nothing of
+    /// the operator's.
+    pub listen: SocketAddr,
+    /// The gateways whose signed tokens admit an agent.
+    #[serde(rename = "gateway")]
+    pub gateways: Vec<RemoteGateway>,
+}
+
+impl Default for Remote {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            listen: SocketAddr::from(([127, 0, 0, 1], 7426)),
+            gateways: Vec::new(),
+        }
+    }
+}
+
+impl Remote {
+    /// The gateway that signs as `issuer`.
+    pub fn gateway_by_issuer(&self, issuer: &str) -> Option<&RemoteGateway> {
+        self.gateways.iter().find(|g| g.issuer == issuer)
+    }
+
+    /// The gateway called `name`.
+    pub fn gateway(&self, name: &str) -> Option<&RemoteGateway> {
+        self.gateways.iter().find(|g| g.name == name)
+    }
+}
+
+/// `[[remote.gateway]]`: one agentgateway this node trusts to say who its
+/// agents are.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RemoteGateway {
+    /// `[a-z0-9-]`, unique: the first part of each of its agents' lanes.
+    pub name: String,
+    /// The `iss` the gateway signs.
+    pub issuer: String,
+    /// The `aud` the gateway signs.
+    pub audience: String,
+    /// Its ES256 (P-256) public key, an SPKI PEM file.
+    pub public_key: PathBuf,
+    /// The channels its agents may call. Required; no wildcard.
+    pub channels: Vec<String>,
+    /// Empty: any `sub` the gateway signs. Otherwise only these.
+    pub subjects: Vec<String>,
+    /// How long a token may live: `exp - iat` may not be more.
+    pub max_ttl_secs: u64,
+    /// The key, read from `public_key` at load.
+    #[serde(skip)]
+    pub key: Option<p256::ecdsa::VerifyingKey>,
+}
+
+impl Default for RemoteGateway {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            issuer: String::new(),
+            audience: String::new(),
+            public_key: PathBuf::new(),
+            channels: Vec::new(),
+            subjects: Vec::new(),
+            max_ttl_secs: 300,
+            key: None,
+        }
+    }
+}
+
+impl RemoteGateway {
+    /// Whether its agents may call `channel`.
+    pub fn serves(&self, channel: &str) -> bool {
+        self.channels.iter().any(|c| c == channel)
+    }
+
+    /// Whether `subject` is one it may name.
+    pub fn admits(&self, subject: &str) -> bool {
+        self.subjects.is_empty() || self.subjects.iter().any(|s| s == subject)
+    }
+}
+
+/// The longest a gateway's token may be allowed to live.
+pub const REMOTE_MAX_TTL_SECS: u64 = 3600;
+
+/// Refuse a `[remote]` that cannot admit anyone safely, and read each
+/// gateway's key. Off, nothing is checked.
+pub fn validate_remote(config: &mut Config) -> Result<(), String> {
+    if !config.remote.enabled {
+        return Ok(());
+    }
+    if config.remote.gateways.is_empty() {
+        return Err(
+            "[remote] enabled needs at least one [[remote.gateway]] to admit agents from".into(),
+        );
+    }
+    let listen = config.remote.listen;
+    if let Some((what, port)) = node_ports(config)
+        .into_iter()
+        .chain(config.metrics.listen.map(|m| ("metrics.listen", m.port())))
+        .find(|(_, port)| *port == listen.port())
+    {
+        return Err(format!(
+            "remote.listen: port {port} is {what}'s; give the remote listener a port of its own (7426 is free)"
+        ));
+    }
+    let mut names = std::collections::BTreeSet::new();
+    let mut issuers = std::collections::BTreeSet::new();
+    for gateway in &mut config.remote.gateways {
+        let name = gateway.name.clone();
+        if name.is_empty()
+            || !name
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        {
+            return Err(format!(
+                "[[remote.gateway]] name {name:?}: use lowercase letters, digits and -"
+            ));
+        }
+        if !names.insert(name.clone()) {
+            return Err(format!("[[remote.gateway]] {name:?} is named twice"));
+        }
+        if gateway.issuer.trim().is_empty() || gateway.audience.trim().is_empty() {
+            return Err(format!(
+                "[[remote.gateway]] {name:?}: issuer and audience are required"
+            ));
+        }
+        if !issuers.insert(gateway.issuer.clone()) {
+            return Err(format!(
+                "[[remote.gateway]] {name:?}: issuer {:?} is another gateway's",
+                gateway.issuer
+            ));
+        }
+        if gateway.channels.is_empty() {
+            return Err(format!(
+                "[[remote.gateway]] {name:?}: list the channels its agents may call in channels"
+            ));
+        }
+        if let Some(c) = gateway
+            .channels
+            .iter()
+            .find(|c| c.trim().is_empty() || c.contains('*') || c.starts_with('@'))
+        {
+            return Err(format!(
+                "[[remote.gateway]] {name:?}: channel {c:?} is not a channel's name"
+            ));
+        }
+        if gateway.max_ttl_secs == 0 || gateway.max_ttl_secs > REMOTE_MAX_TTL_SECS {
+            return Err(format!(
+                "[[remote.gateway]] {name:?}: max_ttl_secs must be 1 to {REMOTE_MAX_TTL_SECS}"
+            ));
+        }
+        let path = expand_home(&gateway.public_key);
+        let pem = std::fs::read_to_string(&path).map_err(|e| {
+            format!(
+                "[[remote.gateway]] {name:?}: public_key {}: {e}",
+                path.display()
+            )
+        })?;
+        gateway.key = Some(crate::remote::public_key(&pem).map_err(|e| {
+            format!(
+                "[[remote.gateway]] {name:?}: public_key {}: {e}",
+                path.display()
+            )
+        })?);
+    }
+    Ok(())
 }
 
 /// A leading `~` is the operator's home. Nothing else in a configured path is
@@ -4264,6 +4446,7 @@ impl Default for Config {
             auth: Auth::default(),
             embed: Embed::default(),
             external: External::default(),
+            remote: Remote::default(),
             docs: Docs::default(),
             gc: Gc::default(),
             work: Work::default(),
@@ -4815,6 +4998,7 @@ impl Config {
         validate_doc_kinds(&config.docs.kind)
             .map_err(|error| format!("{}: {error}", path.display()))?;
         validate_metrics(&config).map_err(|error| format!("{}: {error}", path.display()))?;
+        validate_remote(&mut config).map_err(|error| format!("{}: {error}", path.display()))?;
         validate_search(&config.search).map_err(|error| format!("{}: {error}", path.display()))?;
         validate_sandbox(&config).map_err(|error| format!("{}: {error}", path.display()))?;
         limits::apply(&mut config).map_err(|error| format!("{}: {error}", path.display()))?;
@@ -5000,6 +5184,69 @@ mod tests {
         )
         .unwrap_err();
         assert!(error.contains("harness_listen"), "{error}");
+    }
+
+    /// `[remote]` loads off by default, reads each gateway's key, and refuses
+    /// what could not admit anyone safely.
+    #[test]
+    fn a_remote_gateway_loads_its_key_and_refuses_what_cannot_be_safe() {
+        let load = |text: &str| Config::from_toml(text, Path::new("node.toml"));
+        assert!(!load("").unwrap().remote.enabled);
+        let dir = tempfile::tempdir().unwrap();
+        let key = p256::ecdsa::SigningKey::from_slice(&[5u8; 32]).unwrap();
+        let pem = dir.path().join("homelab.pem");
+        std::fs::write(&pem, crate::remote::public_key_pem(key.verifying_key())).unwrap();
+        let junk = dir.path().join("junk.pem");
+        std::fs::write(&junk, "not a key").unwrap();
+        let gateway = |extra: &str, key: &Path| {
+            format!(
+                "[remote]\nenabled = true\n[[remote.gateway]]\nname = \"homelab\"\nissuer = \"gw\"\n\
+                 audience = \"tracon-remote\"\npublic_key = \"{}\"\nchannels = [\"personal\"]\n{extra}",
+                key.display()
+            )
+        };
+        let cfg = load(&gateway("", &pem)).unwrap();
+        let g = &cfg.remote.gateways[0];
+        assert_eq!(g.key, Some(*key.verifying_key()));
+        assert_eq!(g.max_ttl_secs, 300);
+        assert_eq!(cfg.remote.listen.port(), 7426);
+
+        let refused = |text: &str, says: &str| {
+            let error = load(text).unwrap_err();
+            assert!(error.contains(says), "{says}: {error}");
+        };
+        refused(
+            "[remote]\nenabled = true\n",
+            "at least one [[remote.gateway]]",
+        );
+        refused(&gateway("", &junk), "public_key");
+        refused(&gateway("", &dir.path().join("missing.pem")), "public_key");
+        refused(&gateway("max_ttl_secs = 3601\n", &pem), "max_ttl_secs");
+        refused(
+            &gateway("", &pem).replace("channels = [\"personal\"]", "channels = []"),
+            "channels",
+        );
+        refused(
+            &gateway("", &pem).replace("channels = [\"personal\"]", "channels = [\"*\"]"),
+            "not a channel",
+        );
+        refused(
+            &gateway("", &pem).replace("\"homelab\"", "\"Home Lab\""),
+            "lowercase",
+        );
+        refused(
+            &format!("{}[[remote.gateway]]\nname = \"homelab\"\nissuer = \"x\"\naudience = \"y\"\npublic_key = \"{}\"\nchannels = [\"work\"]\n", gateway("", &pem), pem.display()),
+            "named twice",
+        );
+        refused(
+            &gateway("", &pem).replace(
+                "enabled = true",
+                "enabled = true\nlisten = \"127.0.0.1:7420\"",
+            ),
+            "remote.listen",
+        );
+        // Off, nothing is read.
+        assert!(load(&gateway("", &junk).replace("enabled = true", "enabled = false")).is_ok());
     }
 
     /// Plugin pages were once served on loopback ports of their own

@@ -43,6 +43,21 @@ pub fn definitions() -> Vec<Value> {
     })]
 }
 
+/// Whether `ctx` may read `approval`. A remote agent reads only what it
+/// asked for, under the lane its verified identity makes; no other caller
+/// reads a remote agent's.
+fn readable_by(ctx: &CallContext, approval: &crate::store::approvals::ApprovalRow) -> bool {
+    let remote_lane = approval
+        .lane
+        .as_deref()
+        .is_some_and(|l| l.starts_with(crate::remote::LANE_PREFIX));
+    if ctx.is_remote() {
+        approval.session_id.is_none() && remote_lane && approval.lane.as_deref() == ctx.lane()
+    } else {
+        !remote_lane
+    }
+}
+
 pub async fn status(
     access: &SessionAccess,
     ctx: &CallContext,
@@ -61,7 +76,7 @@ pub async fn status(
             let row = store
                 .get_approval(id)
                 .map_err(|e| e.to_string())?
-                .filter(|a| a.channel == ctx.channel)
+                .filter(|a| a.channel == ctx.channel && readable_by(ctx, a))
                 .ok_or_else(|| format!("no approval {id} on this channel"))?;
             rows.push(row);
         }

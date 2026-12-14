@@ -56,6 +56,7 @@ pub mod process;
 pub mod provider;
 pub mod providers;
 pub mod readiness;
+pub mod remote;
 pub mod repo_image;
 pub mod repo_migration;
 pub mod repo_rebuild;

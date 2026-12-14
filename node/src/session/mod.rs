@@ -6328,11 +6328,40 @@ impl Manager {
     pub fn caller_active(&self, ctx: &crate::mcp::CallContext) -> Result<(), SessionError> {
         match ctx.session_id() {
             Some(id) => self.ensure_active(id),
+            None if ctx.is_remote() => {
+                self.channel_usable(&ctx.channel)?;
+                self.remote_open(&ctx.channel)?;
+                // A gateway taken out of `[remote]`, or no longer listing
+                // the channel, admits nothing more: an approved card's
+                // replay included.
+                let crate::mcp::Caller::Remote { gateway, .. } = &ctx.caller else {
+                    unreachable!("is_remote")
+                };
+                let remote = &self.cfg.remote;
+                match remote.gateway(gateway) {
+                    Some(g) if remote.enabled && g.serves(&ctx.channel) => Ok(()),
+                    _ => Err(SessionError::Rejected(format!(
+                        "gateway {gateway} no longer admits agents on channel {}",
+                        ctx.channel
+                    ))),
+                }
+            }
             None => {
                 self.channel_usable(&ctx.channel)?;
                 self.external_open(&ctx.channel)
             }
         }
+    }
+
+    /// Remote agents on `channel` are not stopped by the operator. Apart
+    /// from external harnesses: stopping one kind leaves the other.
+    pub fn remote_open(&self, channel: &str) -> Result<(), SessionError> {
+        if self.bindings(channel)["remote_stopped"] == true {
+            return Err(SessionError::Rejected(
+                "remote agents were stopped by the operator on this channel; start them again in Settings or with `tracon remote start <channel>`".into(),
+            ));
+        }
+        Ok(())
     }
 
     /// External harnesses on `channel` are not stopped by the operator.
@@ -7345,6 +7374,26 @@ impl Manager {
         Ok(())
     }
 
+    /// Refuse every remote agent on `channel`, or start allowing them again.
+    /// External harnesses are left as they are.
+    pub async fn set_remote_stopped(
+        &self,
+        channel: &str,
+        stopped: bool,
+    ) -> Result<(), SessionError> {
+        match self.channel_usable(channel) {
+            Ok(()) | Err(SessionError::ChannelArchived(_)) => {}
+            Err(e) => return Err(e),
+        }
+        write_stop_binding(
+            &self.store,
+            &self.node_id,
+            channel,
+            "remote_stopped",
+            stopped,
+        )
+    }
+
     /// Stop a live session. The operator's actual "Stop" action.
     pub async fn stop(&self, id: &str) -> Result<(), SessionError> {
         // A coordinator's sessions are stopped before it, so none is left
@@ -7709,6 +7758,18 @@ fn write_external_stop(
     channel: &str,
     stopped: bool,
 ) -> Result<(), SessionError> {
+    write_stop_binding(store, node_id, channel, "external_stopped", stopped)
+}
+
+/// Set or clear the node-local stop `key` (`external_stopped`,
+/// `remote_stopped`) in `channel`'s bindings.
+fn write_stop_binding(
+    store: &Store,
+    node_id: &str,
+    channel: &str,
+    key: &str,
+    stopped: bool,
+) -> Result<(), SessionError> {
     if store.channel_get(channel)?.is_none() {
         // Materialize both standalone defaults together; creating one
         // otherwise makes the other disappear from the synthesized list.
@@ -7725,11 +7786,13 @@ fn write_external_stop(
         None => (Vec::new(), json!({})),
     };
     if let Some(map) = bindings.as_object_mut() {
-        map.remove("external_paused");
+        if key == "external_stopped" {
+            map.remove("external_paused");
+        }
         if stopped {
-            map.insert("external_stopped".into(), json!(true));
+            map.insert(key.into(), json!(true));
         } else {
-            map.remove("external_stopped");
+            map.remove(key);
         }
     }
     store.channel_put(

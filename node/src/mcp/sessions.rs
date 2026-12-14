@@ -188,6 +188,7 @@ pub fn who(store: &Store, ctx: &CallContext) -> Result<Who, String> {
             session_id: None,
             lane: lane.clone(),
         }),
+        Caller::Remote { .. } => Err("the session tools are not offered to a remote agent".into()),
         Caller::Operator { .. } | Caller::Plugin { .. } => Err(
             "the session tools are for an agent; the operator starts sessions themselves".into(),
         ),

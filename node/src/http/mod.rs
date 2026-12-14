@@ -19,6 +19,7 @@ mod plugins;
 mod policy_admin;
 pub mod preview;
 pub mod push;
+pub mod remote;
 pub mod schedules;
 pub mod settings;
 mod spa;
@@ -94,6 +95,14 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/external/{channel}/start", post(api::external_start))
         .route("/api/external/{channel}/events", get(api::external_events))
+        // Agents through a `[remote]` gateway: their door is on a listener
+        // of its own (`remote`); what they did and their Stop are here.
+        .route("/api/remote", get(api::remote))
+        .route(
+            "/api/remote/{channel}/stop",
+            post(api::remote_stop).delete(api::remote_start),
+        )
+        .route("/api/remote/{channel}/start", post(api::remote_start))
         .route("/api/health", get(api::health))
         .route("/api/node", get(api::get_node))
         .route("/api/node/refresh-models", post(api::refresh_models))
@@ -1291,6 +1300,28 @@ pub async fn serve(listen: SocketAddr) -> Result<()> {
         tokio::spawn(async move {
             if let Err(error) = axum::serve(metrics_listener, metrics_app).await {
                 tracing::error!(%error, "metrics listener stopped");
+            }
+        });
+    }
+
+    // The door for agents through a `[remote]` gateway, only when enabled:
+    // its own router, so nothing of the operator's is reachable through it.
+    if cfg.remote.enabled {
+        let remote_listen = cfg.remote.listen;
+        if remote_listen.port() == listen.port() {
+            anyhow::bail!(
+                "remote.listen: port {} is the operator listener's; give the remote listener a port of its own",
+                listen.port()
+            );
+        }
+        let remote_listener = tokio::net::TcpListener::bind(remote_listen)
+            .await
+            .with_context(|| format!("bind remote listener {remote_listen}"))?;
+        let remote_app = remote::router(state.clone());
+        tracing::info!(listen = %remote_listen, "remote agent listener");
+        tokio::spawn(async move {
+            if let Err(error) = axum::serve(remote_listener, remote_app).await {
+                tracing::error!(%error, "remote agent listener stopped");
             }
         });
     }
