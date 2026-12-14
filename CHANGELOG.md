@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.76.0](https://github.com/cosmicspork/tracon/compare/v0.75.0...v0.76.0) (2026-12-14)
+
+
+### Features
+
+* **sessions:** fold each thought under its header and ask for detailed reasoning summaries ([#1546](https://github.com/cosmicspork/tracon/issues/1546)) ([c8ee04c](https://github.com/cosmicspork/tracon/commit/c8ee04c7cb976f1e1e043e4e9d70e56f9f15742c))
+
+
+### Bug Fixes
+
+* **providers:** renew a subscription token the provider refuses before its expiry ([#1544](https://github.com/cosmicspork/tracon/issues/1544)) ([ade5aa3](https://github.com/cosmicspork/tracon/commit/ade5aa3ac353039b4275a519f1573e9a254bc916))
+
 ## [0.75.0](https://github.com/cosmicspork/tracon/compare/v0.74.2...v0.75.0) (2026-12-12)
 
 
