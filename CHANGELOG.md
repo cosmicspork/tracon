@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.77.0](https://github.com/cosmicspork/tracon/compare/v0.76.0...v0.77.0) (2026-12-14)
+
+
+### Features
+
+* **remote:** agents behind agentgateway get their own door, a gateway-signed identity and content tools ([#1553](https://github.com/cosmicspork/tracon/issues/1553)) ([5d2d525](https://github.com/cosmicspork/tracon/commit/5d2d525a37d41861fbee18b23491151d5bf76e03))
+
 ## [0.76.0](https://github.com/cosmicspork/tracon/compare/v0.75.0...v0.76.0) (2026-12-14)
 
 
