@@ -44,6 +44,9 @@ struct Seen {
     /// When set, the stub streams an answer carrying no `usage` at all — a
     /// self-hosted server that reports nothing.
     no_usage: Arc<Mutex<bool>>,
+    /// When set, the stub answers 401 to a request bearing this token, as a
+    /// provider does to an access token it ended before its expiry.
+    refuse_bearer: Arc<Mutex<Option<String>>>,
 }
 
 /// A provider stub that records every request and answers a two-event stream
@@ -66,6 +69,21 @@ async fn start_upstream(seen: Seen) -> u16 {
                     headers,
                     String::from_utf8_lossy(&body).into_owned(),
                 ));
+                let bearer = parts
+                    .headers
+                    .get("authorization")
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|v| v.strip_prefix("Bearer "));
+                if bearer.is_some()
+                    && bearer == seen.refuse_bearer.lock().unwrap().as_deref()
+                {
+                    return (
+                        StatusCode::UNAUTHORIZED,
+                        [("content-type", "application/json")],
+                        r#"{"error":{"message":"Your authentication token has expired. Please try refreshing it.","code":"token_expired"}}"#,
+                    )
+                        .into_response();
+                }
                 if let Some((code, headers, body)) = seen.answer.lock().unwrap().clone() {
                     let mut res = (
                         StatusCode::from_u16(code).unwrap(),
@@ -1322,4 +1340,153 @@ async fn a_codex_subscription_s_limits_are_recorded_per_call_and_reported() {
         .latest_limit_snapshot("work", "stub", 0, None)
         .unwrap()
         .is_none());
+}
+
+/// A subscription signed in with a refresh token the fake will renew, and the
+/// node's providers wired to the gateway's broker against that fake.
+async fn renewable_subscription() -> (Harness, support::oauth_fake::OAuthFake) {
+    const OAUTH: &str = r#"
+        [credentials.stubcred]
+        kind = "oauth"
+        provider = "stub"
+        channels = ["work"]
+        expires_ms = 4102444800000
+        [credentials.stubcred.env]
+        ACCESS_TOKEN = "at-1"
+        REFRESH_TOKEN = "rt-1"
+    "#;
+    let h = harness(OAUTH, LOOPBACK).await;
+    let fake = support::oauth_fake::OAuthFake::start().await;
+    fake.with(|f| f.live_refresh = Some("rt-1".into()));
+    let mut cfg = (*h.state.cfg).clone();
+    cfg.providers.get_mut("stub").unwrap().login = Some("anthropic".into());
+    let providers = tracon::providers::Providers::with_endpoints(
+        Arc::new(cfg),
+        h.state.tools.broker.clone(),
+        proto::envelope::DataKey::from_bytes([9u8; 32]),
+        fake.endpoints(),
+        "n1".into(),
+        Bus::new(),
+    );
+    h.manager.set_providers(providers);
+    *h.seen.refuse_bearer.lock().unwrap() = Some("at-1".into());
+    (h, fake)
+}
+
+fn bearers(seen: &Seen) -> Vec<String> {
+    seen.requests
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(_, _, headers, _)| header(headers, "authorization").unwrap_or("").to_string())
+        .collect()
+}
+
+/// A provider may end a subscription token days before the expiry it was
+/// issued with. The clock would leave it refused until then; the gateway
+/// renews it on the refusal and sends the call again, so the harness and
+/// the node's own model listing never see the 401.
+#[tokio::test]
+async fn a_token_the_provider_ends_early_is_renewed_and_the_call_sent_again() {
+    state::isolate();
+    let (h, fake) = renewable_subscription().await;
+    let token = h.manager.register_tool_token_for_test("s1", "work").await;
+
+    let (status, _, _) = call(&h.app, "POST", "/model/stub/v1/messages", &token, json!({})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(fake.with(|f| f.refreshes), 1);
+    assert_eq!(bearers(&h.seen), ["Bearer at-1", "Bearer sk-ant-access-1"]);
+    let held = h
+        .state
+        .tools
+        .broker
+        .read()
+        .unwrap()
+        .get("stubcred")
+        .cloned()
+        .unwrap();
+    assert_eq!(held.env["ACCESS_TOKEN"], "sk-ant-access-1");
+    assert_eq!(held.env["REFRESH_TOKEN"], "sk-ant-refresh-1");
+    assert_eq!(held.grant_version, 1);
+
+    // The next call carries the renewed token from the start.
+    let (status, _, _) = call(&h.app, "POST", "/model/stub/v1/messages", &token, json!({})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(fake.with(|f| f.refreshes), 1);
+    assert_eq!(bearers(&h.seen).last().unwrap(), "Bearer sk-ant-access-1");
+}
+
+/// A token still refused once renewed is answered as refused: the gateway
+/// renews a sign-in once, not on every retry the harness makes, and the copy
+/// it renewed to is not renewed again in its turn.
+#[tokio::test]
+async fn a_token_still_refused_after_renewal_is_not_renewed_again_on_every_retry() {
+    state::isolate();
+    let (h, fake) = renewable_subscription().await;
+    let token = h.manager.register_tool_token_for_test("s1", "work").await;
+    *h.seen.refuse.lock().unwrap() = Some(401);
+    *h.seen.refuse_bearer.lock().unwrap() = None;
+
+    let (status, _, _) = call(&h.app, "POST", "/model/stub/v1/messages", &token, json!({})).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(fake.with(|f| f.refreshes), 1);
+    assert_eq!(bearers(&h.seen), ["Bearer at-1", "Bearer sk-ant-access-1"]);
+
+    for _ in 0..3 {
+        let (status, _, _) =
+            call(&h.app, "POST", "/model/stub/v1/messages", &token, json!({})).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+    assert_eq!(
+        fake.with(|f| f.refreshes),
+        1,
+        "the renewed copy is not renewed again"
+    );
+    assert_eq!(
+        h.seen.requests.lock().unwrap().len(),
+        2 + 3,
+        "each retry is sent once"
+    );
+}
+
+/// A refresh the provider refuses ends in a new sign-in, as it does from the
+/// clock, and the refusal is answered without a retry.
+#[tokio::test]
+async fn a_refused_token_whose_renewal_is_refused_asks_for_a_new_sign_in() {
+    state::isolate();
+    let (h, fake) = renewable_subscription().await;
+    fake.with(|f| f.reject_refresh = true);
+    let token = h.manager.register_tool_token_for_test("s1", "work").await;
+
+    for _ in 0..2 {
+        let (status, _, _) =
+            call(&h.app, "POST", "/model/stub/v1/messages", &token, json!({})).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+    assert_eq!(fake.with(|f| f.refreshes), 1);
+    assert_eq!(bearers(&h.seen), ["Bearer at-1", "Bearer at-1"]);
+    let listed = h.manager.providers().unwrap().list_private();
+    let stub = listed.iter().find(|p| p["name"] == "stub").unwrap();
+    assert_eq!(stub["state"], "needs_reconnect", "{stub}");
+}
+
+/// An API key the provider refuses is the operator's to replace; nothing is
+/// renewed and the call is not sent twice.
+#[tokio::test]
+async fn a_refused_api_key_is_answered_as_refused_and_not_sent_again() {
+    state::isolate();
+    let (h, fake) = renewable_subscription().await;
+    h.state.tools.broker.write().unwrap().put(
+        "stubcred",
+        toml::from_str::<tracon::broker::Credential>(
+            "kind = \"api_key\"\nprovider = \"stub\"\nchannels = [\"work\"]\n[env]\nAPI_KEY = \"real-key\"\n",
+        )
+        .unwrap(),
+    );
+    *h.seen.refuse.lock().unwrap() = Some(401);
+    let token = h.manager.register_tool_token_for_test("s1", "work").await;
+    let (status, _, _) = call(&h.app, "POST", "/model/stub/v1/messages", &token, json!({})).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(h.seen.requests.lock().unwrap().len(), 1);
+    assert_eq!(fake.with(|f| f.refreshes), 0);
 }
