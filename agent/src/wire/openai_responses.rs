@@ -61,8 +61,9 @@ impl Client {
         if let Some(effort) = &self.sampling.reasoning_effort {
             reasoning.insert("effort".into(), json!(effort));
         }
-        // Summaries are what the operator sees of the thinking.
-        reasoning.insert("summary".into(), json!("auto"));
+        // Summaries are what the operator sees of the thinking. `auto` often
+        // sends only each part's bold title; `detailed` sends what is under it.
+        reasoning.insert("summary".into(), json!("detailed"));
         let mut body = json!({
             "model": self.model,
             "instructions": conv.system,
@@ -523,7 +524,10 @@ mod tests {
         assert_eq!(b["instructions"], "be brief");
         assert_eq!(b["store"], false);
         assert_eq!(b["include"], json!(["reasoning.encrypted_content"]));
-        assert_eq!(b["reasoning"], json!({"effort": "high", "summary": "auto"}));
+        assert_eq!(
+            b["reasoning"],
+            json!({"effort": "high", "summary": "detailed"})
+        );
         assert_eq!(b["prompt_cache_key"], "s1");
         assert_eq!(
             b["tools"][0],

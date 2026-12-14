@@ -16,6 +16,7 @@ import {
   outline,
   runChips,
   sessionStart,
+  thoughtParts,
   timeByState,
   timeline,
   timeTotals,
@@ -234,4 +235,23 @@ test("a prompt the node wrote is the node's, and one with no origin is the opera
     'An AI reviewer has given its verdict on a review you are waiting on.',
   )
   expect(firstSentence('no stop here\nsecond line')).toBe('no stop here')
+})
+
+test('a thought is headed by its bold title, or else its first sentence', () => {
+  expect(thoughtParts('**Tracing the loader**\n\nThe frame build raises first.\n\n')).toEqual({
+    title: 'Tracing the loader',
+    body: 'The frame build raises first.',
+  })
+  // A summary that is only its title has nothing to fold.
+  expect(thoughtParts('**Adding empty-sheet test**\n\n')).toEqual({ title: 'Adding empty-sheet test', body: '' })
+  // Later parts stay in the body, titles and all.
+  expect(thoughtParts('**One**\n\nfirst\n\n**Two**\n\nsecond')).toEqual({ title: 'One', body: 'first\n\n**Two**\n\nsecond' })
+  // No title: the first sentence heads it and the whole text is kept.
+  expect(thoughtParts('The fixture needs a sheet. It has no cells.')).toEqual({
+    title: 'The fixture needs a sheet.',
+    body: 'The fixture needs a sheet. It has no cells.',
+  })
+  expect(thoughtParts('One line only')).toEqual({ title: 'One line only', body: '' })
+  // Bold that does not open the thought is not a title.
+  expect(thoughtParts('Reading **ingest.py** first.').title).toBe('Reading **ingest.py** first.')
 })

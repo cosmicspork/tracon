@@ -48,6 +48,7 @@
     callId,
     commandSegments,
     firstSentence,
+    thoughtParts,
     forgeChecks,
     formatElapsed,
     gapText,
@@ -664,7 +665,17 @@
               <div class="md {item.report ? 'rep' : 'say'}">{@html renderMessage(text(e))}</div><span class="m"></span>
             </div>
           {:else if e.kind === 'thought'}
-            <div class="r gutter" id={rowId(e)}><span class="t">{at(e.at_ms)}</span><span class="i dim">{ICON.thought_or_model}</span><div class="th">{text(e)}</div><span class="m"></span></div>
+            {@const thought = thoughtParts(text(e))}
+            {#if thought.body}
+              <!-- Folded under its header: a reasoning summary's own title, or
+                   its first sentence. -->
+              <details class="fold" id={rowId(e)}>
+                <summary class="r gutter"><span class="t">{at(e.at_ms)}</span><span class="i dim">{ICON.thought_or_model}</span><span class="c"><span class="th">{thought.title}</span> <span class="chev"></span></span><span class="m"></span></summary>
+                <div class="body md th">{@html renderMessage(thought.body)}</div>
+              </details>
+            {:else}
+              <div class="r gutter" id={rowId(e)}><span class="t">{at(e.at_ms)}</span><span class="i dim">{ICON.thought_or_model}</span><div class="th">{thought.title}</div><span class="m"></span></div>
+            {/if}
           {:else if MILESTONES.has(e.kind)}
             {#if e.kind !== 'forge_follow' || (Array.isArray(e.payload.changes) && e.payload.changes.length)}
               {@render milestone(e)}
@@ -1135,6 +1146,9 @@
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     font: 12px/1.55 var(--mono);
+  }
+  .body.md.th {
+    white-space: normal;
   }
   .body.md {
     white-space: normal;

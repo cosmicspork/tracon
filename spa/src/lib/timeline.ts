@@ -531,6 +531,18 @@ export function firstSentence(text: string, max = 160): string {
   return s.length > max ? `${s.slice(0, max - 1)}…` : s
 }
 
+/// A thought as a header and what is under it. A reasoning summary opens
+/// with a bold title (`**Adding a test**`), which heads it; a thought without
+/// one is headed by its first sentence and keeps its whole text beneath. An
+/// empty `body` means the header is all there is.
+export function thoughtParts(text: string): { title: string; body: string } {
+  const titled = /^\s*\*\*([^*\n]+?)\*\*[ \t]*(?:\n|$)([\s\S]*)$/.exec(text)
+  if (titled) return { title: titled[1].trim(), body: titled[2].trim() }
+  const whole = text.trim()
+  const title = firstSentence(whole)
+  return { title, body: title === whole ? '' : whole }
+}
+
 /// Whether a prompt is the operator's own words: one the node wrote says
 /// so in `origin`. A record from before the node said so has none.
 export function operatorPrompt(e: Event): boolean {
