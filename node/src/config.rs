@@ -1598,7 +1598,10 @@ impl Default for Remote {
     fn default() -> Self {
         Self {
             enabled: false,
-            listen: SocketAddr::from(([127, 0, 0, 1], 7426)),
+            // Not 7426: that is `[runtime.kubernetes] sandbox_port`'s
+            // default, and a node pod is where this listener goes on the pod
+            // network.
+            listen: SocketAddr::from(([127, 0, 0, 1], 7427)),
             gateways: Vec::new(),
         }
     }
@@ -1682,13 +1685,16 @@ pub fn validate_remote(config: &mut Config) -> Result<(), String> {
         );
     }
     let listen = config.remote.listen;
-    if let Some((what, port)) = node_ports(config)
+    let taken: Vec<_> = node_ports(config)
         .into_iter()
         .chain(config.metrics.listen.map(|m| ("metrics.listen", m.port())))
-        .find(|(_, port)| *port == listen.port())
-    {
+        .collect();
+    if let Some((what, port)) = taken.iter().find(|(_, port)| *port == listen.port()) {
+        let free = (Remote::default().listen.port()..=u16::MAX)
+            .find(|p| taken.iter().all(|(_, t)| t != p))
+            .map_or(String::new(), |p| format!(" ({p} is free)"));
         return Err(format!(
-            "remote.listen: port {port} is {what}'s; give the remote listener a port of its own (7426 is free)"
+            "remote.listen: port {port} is {what}'s; give the remote listener a port of its own{free}"
         ));
     }
     let mut names = std::collections::BTreeSet::new();
@@ -5209,7 +5215,7 @@ mod tests {
         let g = &cfg.remote.gateways[0];
         assert_eq!(g.key, Some(*key.verifying_key()));
         assert_eq!(g.max_ttl_secs, 300);
-        assert_eq!(cfg.remote.listen.port(), 7426);
+        assert_eq!(cfg.remote.listen.port(), 7427);
 
         let refused = |text: &str, says: &str| {
             let error = load(text).unwrap_err();
@@ -5247,6 +5253,47 @@ mod tests {
         );
         // Off, nothing is read.
         assert!(load(&gateway("", &junk).replace("enabled = true", "enabled = false")).is_ok());
+    }
+
+    /// On a Kubernetes node the remote listener goes on the pod network beside
+    /// the sandboxes' port: the defaults stay apart, a `listen` on
+    /// `sandbox_port` (its default or a set one) is refused naming both keys,
+    /// and another runtime, which has no sandbox port, lets it be.
+    #[test]
+    fn the_remote_listener_keeps_clear_of_the_kubernetes_sandbox_port() {
+        let load = |text: &str| Config::from_toml(text, Path::new("node.toml"));
+        let dir = tempfile::tempdir().unwrap();
+        let key = p256::ecdsa::SigningKey::from_slice(&[5u8; 32]).unwrap();
+        let pem = dir.path().join("homelab.pem");
+        std::fs::write(&pem, crate::remote::public_key_pem(key.verifying_key())).unwrap();
+        let node = |runtime: &str, remote: &str| {
+            format!(
+                "[runtime]\nkind = \"{runtime}\"\n[remote]\nenabled = true\n{remote}\
+                 [[remote.gateway]]\nname = \"homelab\"\nissuer = \"gw\"\n\
+                 audience = \"tracon-remote\"\npublic_key = \"{}\"\nchannels = [\"personal\"]\n",
+                pem.display()
+            )
+        };
+
+        let cfg = load(&node("kubernetes", "")).unwrap();
+        assert_eq!(cfg.runtime.kubernetes.sandbox_port, KUBE_SANDBOX_PORT);
+        assert_ne!(cfg.remote.listen.port(), KUBE_SANDBOX_PORT);
+
+        let error = load(&node("kubernetes", "listen = \"0.0.0.0:7426\"\n")).unwrap_err();
+        assert!(error.contains("remote.listen"), "{error}");
+        assert!(error.contains("runtime.kubernetes.sandbox_port"), "{error}");
+        assert!(error.contains("(7427 is free)"), "{error}");
+
+        let set = node("kubernetes", "listen = \"0.0.0.0:7500\"\n")
+            + "[runtime.kubernetes]\nsandbox_port = 7500\n";
+        let error = load(&set).unwrap_err();
+        assert!(error.contains("runtime.kubernetes.sandbox_port"), "{error}");
+
+        let cfg = load(&node("podman", "listen = \"127.0.0.1:7426\"\n")).unwrap();
+        assert_eq!(
+            cfg.remote.listen.port(),
+            cfg.runtime.kubernetes.sandbox_port
+        );
     }
 
     /// Plugin pages were once served on loopback ports of their own
