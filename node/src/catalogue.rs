@@ -474,6 +474,10 @@ pub fn parse_anthropic(page: &Value) -> (Vec<Discovered>, Option<String>) {
 /// Codex's `GET models`: the listed models the API serves. Everything else
 /// each entry carries (`base_instructions`, some 18K characters a model) is
 /// dropped here and never stored.
+///
+/// A reasoning level outside [`REASONING_EFFORTS`] is left out: the entries
+/// also list modes the Codex client builds itself (`ultra`, `persistent`),
+/// which the API refuses as a `reasoning.effort` (400 "Invalid value").
 pub fn parse_codex(body: &Value) -> Vec<Discovered> {
     body["models"]
         .as_array()
@@ -492,9 +496,14 @@ pub fn parse_codex(body: &Value) -> Vec<Discovered> {
                     .as_array()
                     .into_iter()
                     .flatten()
-                    .filter_map(|l| l["effort"].as_str().map(str::to_string))
+                    .filter_map(|l| l["effort"].as_str())
+                    .filter(|effort| REASONING_EFFORTS.contains(effort))
+                    .map(str::to_string)
                     .collect(),
-                default_effort: m["default_reasoning_level"].as_str().map(str::to_string),
+                default_effort: m["default_reasoning_level"]
+                    .as_str()
+                    .filter(|effort| REASONING_EFFORTS.contains(effort))
+                    .map(str::to_string),
                 parallel_tools: m["supports_parallel_tool_calls"].as_bool(),
                 deprecated_at: None,
                 retires_at: None,
@@ -769,7 +778,11 @@ mod tests {
             "context_window, not max_context_window"
         );
         assert_eq!(luna.default_effort.as_deref(), Some("medium"));
-        assert_eq!(luna.efforts.len(), 5);
+        assert_eq!(
+            luna.efforts,
+            ["low", "medium", "high", "xhigh", "max"],
+            "ultra and persistent are Codex client modes the API refuses as an effort"
+        );
         assert_eq!(luna.parallel_tools, Some(true));
         let stored = serde_json::to_string(&models).unwrap();
         assert!(!stored.contains("base_instructions") && !stored.contains("You are"));
