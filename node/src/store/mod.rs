@@ -3319,6 +3319,21 @@ mod records {
                 .unwrap_or_default()
         }
 
+        /// What fixes the failed check, for this node's runtime and error;
+        /// `None` when no check failed.
+        pub fn remedy(&self) -> Option<String> {
+            let check = self.failed_check.as_deref()?;
+            let runtimes = self.runtimes();
+            let local = runtimes
+                .iter()
+                .find(|r| matches!(r.runtime.as_str(), "podman" | "kubernetes" | "apple"));
+            Some(crate::boundary::checks::remedy(
+                check,
+                self.failed_detail.as_deref().unwrap_or_default(),
+                local.map(|r| r.runtime.as_str()),
+            ))
+        }
+
         /// The wire shape the interface and the mesh share.
         pub fn to_json(&self) -> Value {
             let models: Value = self
@@ -3332,6 +3347,7 @@ mod records {
                 "state": self.state,
                 "failed_check": self.failed_check,
                 "failed_detail": self.failed_detail,
+                "remedy": self.remedy(),
                 "harness": {
                     "id": self.harness_id,
                     "pinned": self.harness_pinned,

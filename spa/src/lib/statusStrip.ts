@@ -29,7 +29,7 @@ export interface StatusLine {
 
 export interface StripInput {
   connectionLost: boolean
-  node: { state: string; reconciling?: boolean; failed_check?: string | null; failed_detail?: string | null } | null
+  node: { state: string; reconciling?: boolean; failed_check?: string | null; failed_detail?: string | null; remedy?: string | null } | null
   cannotRun: { detail: string; href: string; action: string } | null
   stale: { running: string; page: string } | null
   restart: RestartBannerView | null
@@ -75,7 +75,7 @@ export function statusLines(i: StripInput): StatusLine[] {
       details: [
         ['check', check],
         ['saw', i.node.failed_detail ?? ''],
-        ['remedy', remedy(check)],
+        ['remedy', remedy(check, i.node.remedy)],
       ],
     })
   }

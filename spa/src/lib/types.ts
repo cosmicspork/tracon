@@ -35,6 +35,8 @@ export interface NodeInfo {
   state: 'ready' | 'refused' | 'unknown'
   failed_check: string | null
   failed_detail: string | null
+  /** What fixes the failed check, for this node's runtime and error. Absent from older builds. */
+  remedy?: string | null
   /** The configured harness, as older builds report their only one. */
   harness: { id: string; pinned: string; found: string | null; mismatch: boolean }
   /** Every harness the node runs. Absent from older builds; see `nodeHarnesses`. */
