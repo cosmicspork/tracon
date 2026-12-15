@@ -148,6 +148,12 @@ kind = "podman"                     # Linux; or "kubernetes", for a pod-hosted n
                                     # [digitalocean.templates] source, builder and base), are
                                     # rewritten at start, comments kept, the original kept as
                                     # node.toml.pre-limits, and still read for one release
+local_sessions = true               # run sessions, checks and preparations in this node's own
+                                    # runtime. false: the node never sets that runtime up (no
+                                    # converge, no harness bundle fetched or packed, no boundary
+                                    # checks or their retries), its row reads "off" rather than
+                                    # refused, and placement sends work only to DigitalOcean
+                                    # ([digitalocean]) and peers. Default true, as before the key
 # [runtime.apple]
 # container = ""                    # Apple's container CLI; empty for /usr/local/bin/container
 # max_sessions = 4                  # most sandboxes at once; unset for no limit of its own

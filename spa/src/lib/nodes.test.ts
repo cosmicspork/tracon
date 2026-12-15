@@ -223,6 +223,18 @@ test('a serving node that cannot run says so, unless a ready peer runs instead',
   expect(servingBanner([bare, node({ id: 'p', models: [model] })])).toBeNull()
 })
 
+test('a node with local sessions off runs only while another of its runtimes is ready', () => {
+  const model = { value: 'anthropic/x', name: 'X' }
+  const off = node({ id: 'me', is_self: true, state: 'off', models: [model] })
+  expect(nodeReadiness(off).label).toBe('Local sessions off')
+  expect(nodeReadiness(off).canRun).toBe(false)
+  const droplets = { runtime: 'digitalocean', tier: 'microvm', default: true, ready: true }
+  expect(nodeReadiness({ ...off, runtimes: [droplets] }).canRun).toBe(true)
+  // Not the isolation failure's banner, and none while a peer runs instead.
+  expect(servingBanner([off])?.detail).toContain('off by configuration')
+  expect(servingBanner([off, node({ id: 'p', models: [model] })])).toBeNull()
+})
+
 test("a peer behind on its outbox makes what is mirrored from it possibly stale", () => {
   const self = node({ id: 'me', is_self: true })
   const keeping = node({ id: 'up', is_self: false, outbox: { depth: 3, oldest_age_ms: 4_000, at_ms: 0, behind: false } })

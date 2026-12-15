@@ -10487,7 +10487,12 @@ pub(crate) async fn recheck_boundary_with(
     deep: bool,
 ) -> ApiResult<Json<serde_json::Value>> {
     let backend = s.manager.backend().clone();
-    let mut report = backend.check_all(&s.cfg, deep).await;
+    // Off by configuration, the node's own runtime is not set up, so its
+    // checks (which on Kubernetes fetch the harness bundle) do not run.
+    let mut report = match s.cfg.runtime.local_sessions {
+        true => backend.check_all(&s.cfg, deep).await,
+        false => crate::boundary::BoundaryReport { checks: Vec::new() },
+    };
     crate::boundary::reconcile::hold_unpinned(
         &mut report,
         super::self_reconciles(&s.cfg, backend.as_ref()),
@@ -10569,6 +10574,12 @@ pub async fn run_setup(
     super::auth::AdminAction(body): super::auth::AdminAction<Option<Json<SetupBody>>>,
 ) -> ApiResult<Json<serde_json::Value>> {
     let rebuild = body.map(|b| b.rebuild).unwrap_or(false);
+    if !s.cfg.runtime.local_sessions {
+        return Err(ApiError(
+            StatusCode::CONFLICT,
+            format!("nothing to set up: {}", super::LOCAL_SESSIONS_OFF),
+        ));
+    }
     let backend = s.manager.backend().clone();
     tokio::time::timeout(
         std::time::Duration::from_secs(600),

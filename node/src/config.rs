@@ -2201,10 +2201,16 @@ fn names_runtime_kind(text: &str) -> bool {
         .is_some()
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Runtime {
     pub kind: RuntimeKind,
+    /// Whether this node runs sessions, checks and preparations in its own
+    /// runtime. Off, it never sets that runtime up: no converge, no harness
+    /// bundle fetched or packed, no boundary checks or their retries; its row
+    /// says `off` and placement sends work only to DigitalOcean and peers.
+    /// On by default, as every node did before the key.
+    pub local_sessions: bool,
     pub podman: PodmanRuntime,
     pub kubernetes: Kubernetes,
     pub apple: AppleRuntime,
@@ -2217,6 +2223,20 @@ pub struct Runtime {
     /// Immutable project images the operator explicitly accepts in addition to
     /// digest-addressed images from safe devcontainer metadata.
     pub approved_images: Vec<String>,
+}
+
+impl Default for Runtime {
+    fn default() -> Self {
+        Self {
+            kind: RuntimeKind::default(),
+            local_sessions: true,
+            podman: PodmanRuntime::default(),
+            kubernetes: Kubernetes::default(),
+            apple: AppleRuntime::default(),
+            harness_memory: String::new(),
+            approved_images: Vec::new(),
+        }
+    }
 }
 
 /// `[runtime.podman]`: how the Podman boundary runs what it runs.
