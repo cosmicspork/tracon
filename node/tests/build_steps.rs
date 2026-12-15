@@ -156,7 +156,7 @@ async fn a_repository_built_from_steps_prepares_snapshots_and_starts() {
     let pinned = tracon::sandbox_images::base_image(&cfg);
     assert!(pinned.contains("@sha256:"), "{pinned}");
 
-    let backend = tracon::boundary::podman::PodmanBackend::detect(&cfg).await;
+    let backend = tracon::boundary::podman::PodmanBackend::detect(&Arc::new(cfg.clone())).await;
     let store = tracon::store::Store::open_in_memory().unwrap();
 
     // The build, then the preparation and its snapshot, as a session's
@@ -231,7 +231,8 @@ async fn a_repository_built_from_steps_prepares_snapshots_and_starts() {
     // tools and the preparation's cache are both there.
     let mut spec = RunSpec::for_harness(&cfg, "claude");
     spec.image = snapshot.clone();
-    let runner: Arc<dyn Runner> = tracon::boundary::podman::protocol_runner(&cfg, spec);
+    let runner: Arc<dyn Runner> =
+        tracon::boundary::podman::protocol_runner(&Arc::new(cfg.clone()), spec);
     let began = Instant::now();
     let out = runner
         .run_capture(RunnerCommand {

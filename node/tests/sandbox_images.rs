@@ -107,7 +107,7 @@ impl Rig {
         let mut spec = RunSpec::for_harness(&self.cfg, "claude");
         spec.image = image.to_string();
         spec.extra_mounts = mounts;
-        tracon::boundary::podman::protocol_runner(&self.cfg, spec)
+        tracon::boundary::podman::protocol_runner(&std::sync::Arc::new(self.cfg.clone()), spec)
     }
 
     fn provider(&self) -> Arc<PodmanProvider> {
@@ -555,7 +555,9 @@ async fn a_repository_prepares_once_and_its_sessions_fork_from_the_snapshot() {
     store
         .finish_repo_image(&row, Ok(&snapshot), "", &[])
         .unwrap();
-    let backend = tracon::boundary::podman::PodmanBackend::detect(&rig.cfg).await;
+    let backend =
+        tracon::boundary::podman::PodmanBackend::detect(&std::sync::Arc::new(rig.cfg.clone()))
+            .await;
     assert_eq!(
         tracon::sandbox_images::current(&backend, &store, &repo, &key)
             .await

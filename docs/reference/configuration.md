@@ -163,9 +163,9 @@ local_sessions = true               # run sessions, checks and preparations in t
 # reserve_memory = "2G"             # memory kept free for the Mac itself. A session, check or
                                     # preparation starts only while the Mac's available memory, less
                                     # this and less the memory limit of every sandbox started in the
-                                    # last 5 minutes (they hold little yet), holds its own limit (a
-                                    # session counts with one check's). Read fresh each start; "0"
-                                    # keeps none. A session that does not fit is refused or overflows
+                                    # last 5 minutes (they hold little yet), holds its own limit.
+                                    # Read fresh each start; "0" keeps none for the host.
+                                    # A session that does not fit is refused or overflows
                                     # to DigitalOcean; a check waits in line for room
 # min_memory = "1G"                 # (under [runtime.apple] and [runtime.podman]) the bounds of a
 # max_memory = "8G"                 # repository's own figure ([[repo]] memory): one below
@@ -353,8 +353,8 @@ local_sessions = true               # run sessions, checks and preparations in t
 # memory = "2G"                     # the memory one run of this repository's own suite needs. On
                                     # Apple and Podman its checks get this and its sessions this plus
                                     # [runtime] harness_memory, in place of the runtime's memory, so a
-                                    # session starts with session + one check + reserve_memory free
-                                    # (2G here: 3G + 2G + the reserve). Raised to the runtime's
+                                    # session needs 3G here plus reserve_memory. Each check needs
+                                    # room for its own 2G when it starts. Raised to the runtime's
                                     # min_memory, refused above its max_memory, raised again by
                                     # [placement] require.memory. Left out, the runtime's memory sizes
                                     # both, as before. needs_memory stays a floor a runtime must meet.

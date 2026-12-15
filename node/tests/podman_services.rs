@@ -102,7 +102,7 @@ impl Rig {
         let mut spec = RunSpec::from_config(&self.cfg);
         spec.image = self.image.clone();
         spec.extra_mounts = mounts;
-        tracon::boundary::podman::protocol_runner(&self.cfg, spec)
+        tracon::boundary::podman::protocol_runner(&Arc::new(self.cfg.clone()), spec)
     }
 
     fn command(&self, what: &str, script: &str) -> RunnerCommand {
@@ -281,7 +281,8 @@ async fn the_browser_runs_in_the_session_sandbox_and_show_work_carries_its_scree
     eprintln!("workspace volume {work}");
     let _ = podman(&["volume", "rm", "-f", &work]);
     rig.volumes.push(work.clone());
-    let backend = Arc::new(tracon::boundary::podman::PodmanBackend::detect(&rig.cfg).await);
+    let backend =
+        Arc::new(tracon::boundary::podman::PodmanBackend::detect(&Arc::new(rig.cfg.clone())).await);
     let h = support::harness::harness_on(rig.cfg.clone(), backend.clone()).await;
     let runner = rig.runner(vec![Mount::volume(&work, "/work", false)]);
 

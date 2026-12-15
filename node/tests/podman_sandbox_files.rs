@@ -98,7 +98,7 @@ impl Rig {
         let mut spec = RunSpec::from_config(cfg);
         spec.image = self.image.clone();
         spec.extra_mounts = mounts;
-        tracon::boundary::podman::protocol_runner(cfg, spec)
+        tracon::boundary::podman::protocol_runner(&Arc::new(cfg.clone()), spec)
     }
 
     /// Where a harness in a sandbox reaches the node's harness listener:
@@ -119,7 +119,7 @@ impl Rig {
     }
 
     async fn backend(&self, cfg: &Config) -> tracon::boundary::podman::PodmanBackend {
-        tracon::boundary::podman::PodmanBackend::detect(cfg).await
+        tracon::boundary::podman::PodmanBackend::detect(&Arc::new(cfg.clone())).await
     }
 }
 

@@ -203,13 +203,13 @@ describe("a cluster's room", () => {
 })
 
 describe("this node's machine", () => {
-  test('says what it has free against a session, its check and the reserve', () => {
+  test('says what it has free against a session and the reserve', () => {
     const GI = 1024 ** 3
     expect(roomWords({ place: 'machine', free_cpu: 0, free_memory: 7 * GI, needs_cpu: 0, needs_memory: 6 * GI, reserve_memory: 2 * GI, fits: false })).toBe(
-      "this node's machine is short of memory: a session and its checks need 6 Gi and 2 Gi kept for the host; 7 Gi is free",
+      "this node's machine is short of memory: a session needs 6 Gi and 2 Gi kept for the host; 7 Gi is free",
     )
     expect(roomWords({ place: 'machine', free_cpu: 0, free_memory: 9 * GI, needs_cpu: 0, needs_memory: 0, reserve_memory: 512 * 1024 ** 2, fits: true })).toBe(
-      "this node's machine has 9 Gi free; a session and its checks need no memory limit and 512 Mi kept for the host",
+      "this node's machine has 9 Gi free; a session needs no memory limit and 512 Mi kept for the host",
     )
   })
 })

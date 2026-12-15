@@ -9,9 +9,8 @@
 //! available has to leave room for it to grow to its limit. A sandbox fits
 //! when `available − reserve − recent ≥ needs`:
 //!
-//! - `needs`: the sandbox's memory limit, a session's with one check's
-//!   (`provider::memory::limit`). With no limit set it is 0, and only the
-//!   reserve is held.
+//! - `needs`: this sandbox's memory limit (`provider::memory::limit`). Checks
+//!   are admitted when they start. With no limit set, this term is zero.
 //! - `reserve`: what is kept free for the machine itself
 //!   (`[runtime.apple] reserve_memory`, `[runtime.podman] reserve_memory`).
 //! - `recent`: every sandbox started here in the last [`ROOM_SETTLE`], at its
@@ -43,7 +42,7 @@ pub enum Place {
     Machine,
 }
 
-/// What a session and its checks need, against what the roomiest
+/// What a workload needs, against what the roomiest
 /// schedulable node, or this node's machine, has free. CPU in millicores,
 /// memory in bytes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
@@ -67,24 +66,17 @@ pub struct Fit {
     /// `machine` for this node's own; left out for a cluster's.
     #[serde(skip_serializing_if = "Place::is_cluster")]
     pub place: Place,
-    /// What `needs_memory` is for: `a session and its checks`, `a check`.
+    /// What `needs_memory` is for: `a session` or `a check` on a machine.
     #[serde(skip)]
     pub what: &'static str,
     /// The keys that set `needs_memory` and `reserve_memory`, for a machine.
-    /// For a session, `memory_key` is its check's.
     #[serde(skip)]
     pub memory_key: &'static str,
     #[serde(skip)]
     pub reserve_key: &'static str,
-    /// For a session on a machine: its own part of `needs_memory`, the
-    /// harness's part of that, and the key behind the rest; the check's part
-    /// is what is left, under `memory_key`. 0 where not said apart.
-    #[serde(skip)]
-    pub session_memory: u64,
+    /// The harness's share of a session's memory limit, if sized separately.
     #[serde(skip)]
     pub harness_memory: u64,
-    #[serde(skip)]
-    pub session_key: &'static str,
 }
 
 impl Place {
@@ -163,33 +155,20 @@ impl Fit {
     /// This node's machine, in the figures and keys that decide it.
     fn machine(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let what = if self.what.is_empty() {
-            "a session and its checks"
+            "a session"
         } else {
             self.what
         };
-        let needs = match (self.needs_memory, self.session_memory) {
+        let needs = match (self.needs_memory, self.harness_memory) {
             (0, _) => format!("no memory limit ({} is unset)", self.memory_key),
             (bytes, 0) => format!("{} ({})", memory_words(bytes), self.memory_key),
-            (bytes, session) => {
-                let own = match self.harness_memory {
-                    0 => self.session_key.to_string(),
-                    harness => format!(
-                        "{} harness + {}, {}",
-                        memory_words(harness),
-                        memory_words(session.saturating_sub(harness)),
-                        self.session_key
-                    ),
-                };
-                let check = match bytes.saturating_sub(session) {
-                    0 => String::new(),
-                    check => format!(
-                        " + {} for a check ({})",
-                        memory_words(check),
-                        self.memory_key
-                    ),
-                };
-                format!("{} for the session ({own}){check}", memory_words(session))
-            }
+            (bytes, harness) => format!(
+                "{} ({} harness + {}, {})",
+                memory_words(bytes),
+                memory_words(harness),
+                memory_words(bytes.saturating_sub(harness)),
+                self.memory_key
+            ),
         };
         let recent = match self.recent_memory {
             0 => String::new(),
@@ -317,12 +296,14 @@ pub fn reserve(cfg: &Config, runtime: ProviderKind) -> (u64, &'static str) {
 #[derive(Clone)]
 pub struct HostRoom {
     runtime: ProviderKind,
-    cfg: Config,
+    /// The node's own, shared: a clone of a `Config` stops taking in edits
+    /// (`config::live`), and `reserve_memory` is live.
+    cfg: Arc<Config>,
     reader: Arc<dyn MemoryReader>,
 }
 
 impl HostRoom {
-    pub fn new(runtime: ProviderKind, cfg: &Config, reader: Arc<dyn MemoryReader>) -> Self {
+    pub fn new(runtime: ProviderKind, cfg: &Arc<Config>, reader: Arc<dyn MemoryReader>) -> Self {
         Self {
             runtime,
             cfg: cfg.clone(),
@@ -331,20 +312,9 @@ impl HostRoom {
     }
 
     /// What one more sandbox needs, for a repository with `figure` as its
-    /// own (`[[repo]] memory`): a session counts with one check, as on a
-    /// cluster; a check or a preparation alone. 0 where no limit is set.
-    pub fn needs(&self, session: bool, figure: Option<u64>) -> Needs {
-        use crate::provider::memory::limit;
-        let check = limit(&self.cfg, self.runtime, figure, None, true);
-        let own = session.then(|| limit(&self.cfg, self.runtime, figure, None, false));
-        let session_bytes = own.as_ref().and_then(|own| own.bytes).unwrap_or(0);
-        Needs {
-            bytes: session_bytes + check.bytes.unwrap_or(0),
-            check_key: check.key,
-            session: session_bytes,
-            harness: own.as_ref().map(|own| own.harness).unwrap_or(0),
-            session_key: own.map(|own| own.key).unwrap_or(""),
-        }
+    /// own (`[[repo]] memory`).
+    fn needs(&self, session: bool, figure: Option<u64>) -> super::memory::MemoryLimit {
+        super::memory::limit(&self.cfg, self.runtime, figure, None, !session)
     }
 
     /// The memory a sandbox here is made with, for a repository with
@@ -352,7 +322,7 @@ impl HostRoom {
     /// for a repository that states none.
     pub fn sandbox_memory(&self, session: bool, figure: Option<u64>) -> Option<u64> {
         figure?;
-        crate::provider::memory::limit(&self.cfg, self.runtime, figure, None, !session).bytes
+        self.needs(session, figure).bytes
     }
 
     /// The figure of the repository a run's labels name, if it states one.
@@ -373,19 +343,11 @@ impl HostRoom {
         let needs = self.needs(session, figure);
         let recent = ledger().recent(Instant::now());
         Ok(Fit {
-            what: if session {
-                "a session and its checks"
-            } else {
-                "a check"
-            },
-            memory_key: needs.check_key,
+            what: if session { "a session" } else { "a check" },
+            memory_key: needs.key,
             reserve_key,
-            // Said apart only where a repository's figure set it, so a
-            // node whose repositories state none reads as before.
-            session_memory: figure.map(|_| needs.session).unwrap_or(0),
             harness_memory: needs.harness,
-            session_key: needs.session_key,
-            ..machine_fit(available, reserve, recent, needs.bytes)
+            ..machine_fit(available, reserve, recent, needs.bytes.unwrap_or(0))
         })
     }
 
@@ -412,20 +374,8 @@ impl HostRoom {
 
     /// A session's sandbox, placed already: counted from now.
     pub fn started(&self, name: &str, figure: Option<u64>) {
-        ledger().record(name, self.needs(true, figure).bytes);
+        ledger().record(name, self.needs(true, figure).bytes.unwrap_or(0));
     }
-}
-
-/// What one more sandbox needs on a machine, in parts: `bytes` in all; for
-/// a session, its own `session` (of which `harness` is the harness's) and
-/// the key behind it, and the check's key.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Needs {
-    pub bytes: u64,
-    pub session: u64,
-    pub harness: u64,
-    pub session_key: &'static str,
-    pub check_key: &'static str,
 }
 
 /// `MemAvailable` out of a `/proc/meminfo`, in bytes. Not `MemFree`, which
@@ -456,7 +406,7 @@ pub fn mac_available(free: u64, inactive: u64, purgeable: u64, speculative: u64,
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     const GI: u64 = 1 << 30;
@@ -540,20 +490,17 @@ mod tests {
     #[test]
     fn a_sessions_refusal_says_its_parts_and_the_key_behind_each() {
         let fit = Fit {
-            what: "a session and its checks",
+            what: "a session",
             memory_key: "repo.memory",
             reserve_key: "runtime.apple.reserve_memory",
-            session_memory: 3 * GI,
             harness_memory: GI,
-            session_key: "repo.memory",
-            ..machine_fit(6 * GI, 2 * GI, 0, 5 * GI)
+            ..machine_fit(4 * GI, 2 * GI, 0, 3 * GI)
         };
         assert_eq!(
             fit.to_string(),
-            "this node's machine is short of memory for a session and its checks: needs 3 Gi \
-             for the session (1 Gi harness + 2 Gi, repo.memory) + 2 Gi for a check \
-             (repo.memory) and 2 Gi kept for the host (runtime.apple.reserve_memory); 6 Gi is \
-             free"
+            "this node's machine is short of memory for a session: needs 3 Gi \
+             (1 Gi harness + 2 Gi, repo.memory) and 2 Gi kept for the host \
+             (runtime.apple.reserve_memory); 4 Gi is free"
         );
     }
 
@@ -568,19 +515,95 @@ mod tests {
         }
         let mut cfg = Config::default();
         cfg.runtime.apple.memory = "6G".into();
-        let room = HostRoom::new(ProviderKind::Apple, &cfg, Arc::new(Plenty));
-        // As before for a repository with no figure: 6 + 6.
-        assert_eq!(room.needs(true, None).bytes, 12 * GI);
-        assert_eq!(room.needs(false, None).bytes, 6 * GI);
+        let room = HostRoom::new(ProviderKind::Apple, &Arc::new(cfg), Arc::new(Plenty));
+        assert_eq!(room.needs(true, None).bytes, Some(6 * GI));
+        assert_eq!(room.needs(false, None).bytes, Some(6 * GI));
         assert_eq!(room.sandbox_memory(true, None), None);
         // mavride at 2G: a 3G session and a 2G check.
         let needs = room.needs(true, Some(2 * GI));
-        assert_eq!(
-            (needs.bytes, needs.session, needs.harness),
-            (5 * GI, 3 * GI, GI)
-        );
-        assert_eq!(room.needs(false, Some(2 * GI)).bytes, 2 * GI);
+        assert_eq!((needs.bytes, needs.harness), (Some(3 * GI), GI));
+        assert_eq!(room.needs(false, Some(2 * GI)).bytes, Some(2 * GI));
         assert_eq!(room.sandbox_memory(true, Some(2 * GI)), Some(3 * GI));
         assert_eq!(room.sandbox_memory(false, Some(2 * GI)), Some(2 * GI));
+    }
+
+    /// A machine with a fixed amount available.
+    struct Available(u64);
+
+    #[async_trait::async_trait]
+    impl MemoryReader for Available {
+        async fn available(&self) -> Result<u64, String> {
+            Ok(self.0)
+        }
+    }
+
+    /// The node's config, and a way to save `text` as its file and take in
+    /// its live keys, as a save from Settings does.
+    pub(crate) fn editable(boot: &str) -> (Arc<Config>, impl Fn(&str), tempfile::TempDir) {
+        let load = |text: &str| Config::from_toml(text, std::path::Path::new("node.toml")).unwrap();
+        let cfg = Arc::new(load(boot));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("node.toml");
+        let node = cfg.clone();
+        let save = move |text: &str| {
+            std::fs::write(&path, text).unwrap();
+            node.apply_live_at(
+                &path,
+                &load(text),
+                &crate::config::edit::hash(text.as_bytes()),
+            );
+        };
+        (cfg, save, dir)
+    }
+
+    /// #1568: a room made before `reserve_memory` is edited admits by the
+    /// edited reserve, as the room a runtime's runners hold does; clearing
+    /// it brings back the runtime's default, and `memory`, which waits for a
+    /// restart, keeps the value the node started with.
+    #[tokio::test]
+    async fn an_edited_reserve_reaches_a_room_made_before_it() {
+        const MI: u64 = 1 << 20;
+        for (runtime, table, key, default) in [
+            (
+                ProviderKind::Apple,
+                "apple",
+                "runtime.apple.reserve_memory",
+                2 * GI,
+            ),
+            (
+                ProviderKind::Podman,
+                "podman",
+                "runtime.podman.reserve_memory",
+                512 * MI,
+            ),
+        ] {
+            let boot = format!("[runtime.{table}]\nmemory = \"2G\"\n");
+            let (cfg, save, _dir) = editable(&boot);
+            // Short of a 2G check by a byte with the default reserve.
+            let room = HostRoom::new(runtime, &cfg, Arc::new(Available(2 * GI + default - 1)));
+            let name = format!("reserve-edit-{table}");
+
+            let before = room.fit(false, None).await.unwrap();
+            assert_eq!((before.reserve_memory, before.reserve_key), (default, key));
+            assert!(!before.fits, "{table}");
+            assert!(room.admit(&name, None).await.is_err(), "{table}");
+
+            save(&format!(
+                "[runtime.{table}]\nmemory = \"8G\"\nreserve_memory = \"1MB\"\n"
+            ));
+            let after = room.fit(false, None).await.unwrap();
+            assert_eq!((after.reserve_memory, after.reserve_key), (MI, key));
+            assert_eq!(
+                after.needs_memory,
+                2 * GI,
+                "{table}: memory waits for a restart"
+            );
+            assert!(after.fits, "{table}");
+            room.admit(&name, None).await.unwrap();
+            ledger().release(&name);
+
+            save(&boot);
+            assert_eq!(room.fit(false, None).await.unwrap().reserve_memory, default);
+        }
     }
 }

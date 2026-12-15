@@ -54,12 +54,12 @@ export function roomWords(room: Record<string, unknown> | null | undefined): str
   if (room.place === 'machine') {
     // This node's own machine (Apple, Podman): its available memory, less
     // what recent starts may still grow into, against a session's limit
-    // with one check's and what is kept for the host.
+    // and what is kept for the host.
     const reserve = n('reserve_memory') ?? 0
     const needs = needsMemory > 0 ? memoryWords(needsMemory) : 'no memory limit'
     return room.fits === true
-      ? `this node's machine has ${memoryWords(freeMemory)} free; a session and its checks need ${needs} and ${memoryWords(reserve)} kept for the host`
-      : `this node's machine is short of memory: a session and its checks need ${needs} and ${memoryWords(reserve)} kept for the host; ${memoryWords(freeMemory)} is free`
+      ? `this node's machine has ${memoryWords(freeMemory)} free; a session needs ${needs} and ${memoryWords(reserve)} kept for the host`
+      : `this node's machine is short of memory: a session needs ${needs} and ${memoryWords(reserve)} kept for the host; ${memoryWords(freeMemory)} is free`
   }
   if (room.awaits_node === true) {
     return `the sandbox pool has no node now, and the cluster's autoscaler adds one when a pod asks; a session and its checks need ${memoryWords(needsMemory)} and ${cpuWords(needsCpu)} CPU`
@@ -73,7 +73,7 @@ export function roomWords(room: Record<string, unknown> | null | undefined): str
   return `the cluster has ${cpuWords(freeCpu)} CPU free, a session and its checks need ${cpuWords(needsCpu)} CPU`
 }
 
-/** The room line a local Kubernetes runtime shows beside its capabilities. */
+/** The room line a local runtime shows beside its capabilities. */
 export function roomLine(room: Record<string, unknown> | null | undefined): ElsewhereLine | null {
   const text = roomWords(room)
   if (!text || !room) return null
