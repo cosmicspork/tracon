@@ -1472,8 +1472,9 @@ and submitting the same commit again puts them back in line. On Apple and Podman
 room is the machine's available memory (`provider::room`), and what a sandbox needs
 comes from its repository: `[[repo]] memory` is one run of its own suite, so a check is
 given that figure and a session that plus `[runtime] harness_memory`
-(`provider::memory::limit`). A session starts only with room for itself, one check and
-`reserve_memory`, and a refusal names each part and the key behind it. On Kubernetes
+(`provider::memory::limit`). Each sandbox needs room for its own limit plus
+`reserve_memory` when it starts, and a refusal names each part and the key behind it.
+On Kubernetes
 the same figure is a check pod's memory limit and, with the harness's, a session pod's,
 capped by the session pod's own; a DigitalOcean sandbox is sized at least that big. A
 restart interrupts whatever was still `running` and closes the sessions that asked for

@@ -1544,7 +1544,27 @@ export default [
   // --- System and Access (Maintenance was split between them) -----------------
   // The ids keep their old `maintenance` names so the audit history lines up.
   S('maintenance', '/settings#nodes', 'System: configuration, boundary, service, harnesses, storage, data', {
-    note: 'Two harnesses (native image stale), service capabilities, the Restart card, runtime storage and the data inventory. The session transfer inbox is on Sessions now (docs-transfer-inbox).',
+    note: 'Two harnesses (native image stale), Podman room for one session, the Restart card, runtime storage and the data inventory.',
+    over: {
+      'POST /api/admin/maintenance/boundary-check': {
+        state: 'ready',
+        checks: { checks: [] },
+        providers: [{
+          provider: 'podman',
+          verified: true,
+          enforced: true,
+          lines: [],
+          room: {
+            place: 'machine', fits: true, free_cpu: 0, needs_cpu: 0,
+            free_memory: 4 * 2 ** 30, needs_memory: 3 * 2 ** 30, reserve_memory: 512 * 2 ** 20,
+          },
+        }],
+      },
+    },
+    act: async (page) => {
+      await page.getByRole('button', { name: 'Recheck runtime boundary' }).click()
+      await scrollTo(page, 'a session needs 3 Gi')
+    },
   }),
   S('access', '/settings#nodes', 'Access & devices: operator token, administrator access, devices, your own harness', {
     note: 'What was the top and the tail of Maintenance (operator access, external harness MCP lines per channel) with Devices & notifications between.',

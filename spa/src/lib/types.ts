@@ -2294,11 +2294,12 @@ export interface ProviderCapabilities {
   /** Absent for the node's own runtime, and from a node that predates it. */
   elsewhere?: Elsewhere
   /**
-   * A Kubernetes runtime's room for one more session and its checks
+   * A local runtime's room for one more session (and its checks on Kubernetes)
    * (`free_cpu`, `free_memory`, `needs_cpu`, `needs_memory` in millicores
    * and bytes, `fits`, and `awaits_node` when a sandbox pool has no node
    * yet and the autoscaler adds one), or `unread` with why it was not read.
-   * Absent elsewhere, and from an older node.
+   * Apple and Podman report `place: 'machine'` and the host memory reserve.
+   * Absent elsewhere and from older nodes.
    */
   room?: Record<string, unknown>
 }
