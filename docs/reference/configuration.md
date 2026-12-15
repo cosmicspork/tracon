@@ -556,7 +556,7 @@ local_sessions = true               # run sessions, checks and preparations in t
                                     # the server. Applies without a restart
 # name = "linear"                   # 1-24 lowercase letters, digits or '-'
 # url = "https://mcp.linear.app/mcp"  # give url or command, never both
-# command = "/home/linuxbrew/.linuxbrew/bin/himalaya"  # in place of url: a program speaking MCP over
+# command = "/usr/local/bin/example-mcp"  # in place of url: a program speaking MCP over
                                     # stdio (newline-delimited JSON-RPC, 2025-06-18), held to the rules
                                     # for a program the node runs, checked again at every start; never a
                                     # shell, an interpreter or a package runner (npx, uvx), by name or by
@@ -572,7 +572,7 @@ local_sessions = true               # run sessions, checks and preparations in t
                                     # writes to stderr (the last 64 KiB, the credential's values
                                     # replaced) is shown in Settings and the log when it fails to start
                                     # or exits, and never to an agent
-# args = ["-c", "/home/me/.config/himalaya/config.toml", "mcp"]  # the command's arguments, fixed
+# args = ["-c", "/home/me/.config/example-mcp/config.toml", "serve"]  # the command's arguments, fixed
 # idle_timeout_secs = 900           # with command: how long it may sit idle before it is stopped
 # channels = ["personal"]           # who is offered its tools; empty means nobody
 # credential = "linear"             # a broker credential whose TOKEN is sent as
@@ -621,7 +621,7 @@ local_sessions = true               # run sessions, checks and preparations in t
                                     # a denylist: `allow` says how a run begins, not what follows, so
                                     # review the program's global options for anything that loads a
                                     # config, plugin or hook, names a file to write, or changes the
-                                    # endpoint, and deny those (himalaya: -c, --config, --log-file)
+                                    # endpoint, and deny those
 # output_max_bytes = 67108864       # the most of each stream kept in its file (default 64 MiB). Each
                                     # stream is written whole, the credential's values replaced, to
                                     # `.tracon/output/<run>/stdout`/`stderr` in a session's workspace

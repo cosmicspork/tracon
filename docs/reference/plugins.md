@@ -41,7 +41,7 @@ An `[[mcp_server]]` entry is the other way to add tools. Choose between them lik
 | Approval cards | Generic | Generic | Generic, plus the plugin's own preview, staleness enforced at dispatch, and formats it renders |
 
 Write an `[[mcp_server]]` when the tools already live behind a hosted MCP endpoint, or a
-program on the node's machine already serves them over stdio (himalaya's `himalaya mcp`),
+program on the node's machine already serves them over stdio,
 and nothing about the caller or the approval matters to the server. Write a plugin when
 the server holds credentials it should not keep, when a write should be applied only
 against what the operator saw, or when you want the node to supervise the process.
