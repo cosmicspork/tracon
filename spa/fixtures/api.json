@@ -1111,7 +1111,7 @@
   },
   "/api/remote": {
     "enabled": false,
-    "listen": "127.0.0.1:7426",
+    "listen": "127.0.0.1:7427",
     "gateways": [],
     "lanes": [],
     "stopped": []

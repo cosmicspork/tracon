@@ -61,7 +61,7 @@ openssl ec -in tracon-homelab.key.pem -pubout -out ~/.config/tracon/secrets/remo
 ```toml
 [remote]
 enabled = true
-listen = "127.0.0.1:7426"           # its own listener: /mcp/remote/{channel} and /health only
+listen = "127.0.0.1:7427"           # its own listener: /mcp/remote/{channel} and /health only
 
 [[remote.gateway]]
 name = "homelab"                    # [a-z0-9-]; the lane's first part
@@ -91,8 +91,10 @@ once the gateway has them.
 
 On a host where the gateway runs too, leave `listen` on loopback. Where the
 gateway runs in the same cluster as a node pod, put `listen` on the pod network
-(`0.0.0.0:7426`) and admit only the gateway's namespace to that port with a
-NetworkPolicy. Loopback grants nothing on this door either way: every request
+(`0.0.0.0:7427`) and admit only the gateway's namespace to that port with a
+NetworkPolicy. The port must not be `[runtime.kubernetes] sandbox_port` (7426 by
+default), where the node pod's sandboxes dial it; a node that would share it
+refuses its config. Loopback grants nothing on this door either way: every request
 needs a signed token, and one with an `Origin` or a `Cookie` is refused, so no
 browser reaches it.
 

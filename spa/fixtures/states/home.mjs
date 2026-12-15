@@ -1493,10 +1493,10 @@ export default [
     api: base({
       '/api/remote': {
         enabled: true,
-        listen: '127.0.0.1:7426',
+        listen: '127.0.0.1:7427',
         gateways: [
-          { name: 'homelab', issuer: 'agentgateway-homelab', audience: 'tracon-remote', channels: ['personal'], subjects: [], max_ttl_secs: 300, doors: [{ channel: 'personal', url: 'http://127.0.0.1:7426/mcp/remote/personal' }] },
-          { name: 'office', issuer: 'agentgateway-office', audience: 'tracon-remote', channels: ['work'], subjects: [], max_ttl_secs: 300, doors: [{ channel: 'work', url: 'http://127.0.0.1:7426/mcp/remote/work' }] },
+          { name: 'homelab', issuer: 'agentgateway-homelab', audience: 'tracon-remote', channels: ['personal'], subjects: [], max_ttl_secs: 300, doors: [{ channel: 'personal', url: 'http://127.0.0.1:7427/mcp/remote/personal' }] },
+          { name: 'office', issuer: 'agentgateway-office', audience: 'tracon-remote', channels: ['work'], subjects: [], max_ttl_secs: 300, doors: [{ channel: 'work', url: 'http://127.0.0.1:7427/mcp/remote/work' }] },
         ],
         lanes: [
           { channel: 'personal', lane: 'remote:homelab/ana@example.com', gateway: 'homelab', subject: 'ana@example.com', last_ms: -60000, calls: 42, pending: 1 },
@@ -1517,8 +1517,8 @@ export default [
     api: base({
       '/api/remote': {
         enabled: true,
-        listen: '127.0.0.1:7426',
-        gateways: [{ name: 'homelab', issuer: 'agentgateway-homelab', audience: 'tracon-remote', channels: ['personal'], subjects: [], max_ttl_secs: 300, doors: [{ channel: 'personal', url: 'http://127.0.0.1:7426/mcp/remote/personal' }] }],
+        listen: '127.0.0.1:7427',
+        gateways: [{ name: 'homelab', issuer: 'agentgateway-homelab', audience: 'tracon-remote', channels: ['personal'], subjects: [], max_ttl_secs: 300, doors: [{ channel: 'personal', url: 'http://127.0.0.1:7427/mcp/remote/personal' }] }],
         lanes: [{ channel: 'personal', lane: 'remote:homelab/ana@example.com', gateway: 'homelab', subject: 'ana@example.com', last_ms: -60000, calls: 5, pending: 0 }],
         stopped: ['personal'],
       },

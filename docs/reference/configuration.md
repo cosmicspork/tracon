@@ -808,8 +808,10 @@ check_submissions = false           # true: run the required checks behind each 
 
 [remote]                            # agents off this host, through agentgateway; off unless enabled
 # enabled = false                   # (docs/guides/remote-agents.md)
-# listen = "127.0.0.1:7426"         # its own listener: /mcp/remote/{channel} and /health only; on the pod
-                                    # network in a cluster, behind a NetworkPolicy admitting the gateway
+# listen = "127.0.0.1:7427"         # its own listener: /mcp/remote/{channel} and /health only; on the pod
+                                    # network in a cluster, behind a NetworkPolicy admitting the gateway.
+                                    # Refused on another listener's port, [runtime.kubernetes] sandbox_port
+                                    # (7426) included on a Kubernetes node
 # [[remote.gateway]]                # one agentgateway whose ES256 token says who its agents are
 # name = "homelab"                  # [a-z0-9-], unique: the first part of each agent's lane
 # issuer = "agentgateway-homelab"   # the iss it signs (unique across gateways)
