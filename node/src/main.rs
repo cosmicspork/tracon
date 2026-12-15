@@ -3919,6 +3919,16 @@ fn now_ms_wall() -> i64 {
         .unwrap_or_default()
 }
 
+/// The `ttl` a route for a gateway with `max_ttl_secs` asks agentgateway for.
+/// agentgateway v1.8.1 signs `exp - iat` as the ttl plus 10 seconds, so a ttl
+/// equal to `max_ttl_secs` makes every token one the node refuses. A minute
+/// under the limit, at least 30 seconds and always 10 under it; `None` when
+/// the limit is 10 seconds or less and no ttl fits.
+fn route_ttl(max_ttl_secs: u64) -> Option<u64> {
+    let ceiling = max_ttl_secs.checked_sub(10).filter(|c| *c > 0)?;
+    Some(max_ttl_secs.saturating_sub(60).max(30).min(ceiling))
+}
+
 /// An agentgateway route for gateway `name`'s door on `channel`. Written for
 /// agentgateway v1.8.1, whose `backendAuth.jwtSign` signs static claims only:
 /// one fixed `sub` per route, which is enough for a gateway one person's
@@ -3932,8 +3942,16 @@ fn remote_route(
     url: &str,
     issuer: &str,
     audience: &str,
-    ttl: u64,
+    max_ttl_secs: u64,
 ) -> String {
+    let ttl = match route_ttl(max_ttl_secs) {
+        Some(ttl) => format!(
+            "ttl: {ttl}s   # agentgateway signs exp - iat as ttl + 10s; max_ttl_secs is {max_ttl_secs}"
+        ),
+        None => format!(
+            "# no ttl fits: agentgateway signs exp - iat as ttl + 10s; raise max_ttl_secs ({max_ttl_secs}) above 10"
+        ),
+    };
     format!(
         "  # agentgateway route for gateway \"{name}\", channel \"{channel}\" (agentgateway v1.8.1)\n  \
          policies:\n    \
@@ -3944,7 +3962,7 @@ fn remote_route(
          signingKey: {{ file: ./tracon-{name}.key.pem }}\n        \
          alg: ES256\n        \
          claims: {{ iss: {issuer}, aud: {audience}, sub: my-agent }}   # one subject for the route\n        \
-         ttl: {ttl}s\n        \
+         {ttl}\n        \
          # Each caller its own subject needs a release after v1.8.1 (claimExpressions):\n        \
          # claims: {{ iss: {issuer}, aud: {audience} }}\n        \
          # claimExpressions: {{ sub: \"jwt.sub\", client: \"jwt.azp\" }}\n        \
@@ -3973,9 +3991,10 @@ fn remote_show_text(v: &serde_json::Value, now: i64) -> String {
         let _ = writeln!(
             out,
             "  Make its key pair once; the private key stays with agentgateway, the public key goes\n  \
-             in [[remote.gateway]] public_key:\n\n    \
-             openssl ecparam -name prime256v1 -genkey -noout -out tracon-{name}.key.pem\n    \
-             openssl ec -in tracon-{name}.key.pem -pubout -out {name}.pem\n"
+             in [[remote.gateway]] public_key. The private key must be PKCS#8 (BEGIN PRIVATE KEY):\n  \
+             agentgateway refuses the SEC1 form (BEGIN EC PRIVATE KEY) that openssl ecparam writes.\n\n    \
+             openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out tracon-{name}.key.pem\n    \
+             openssl pkey -in tracon-{name}.key.pem -pubout -out {name}.pem\n"
         );
         for door in g["doors"].as_array().unwrap_or(&empty) {
             let channel = door["channel"].as_str().unwrap_or_default();
@@ -6540,5 +6559,54 @@ mod tests {
             format!("/api/nodes/{id}/admin/plugins/hora/rollback")
         );
         assert!(peer_path(&id, "/api/docs?channel=x").is_err());
+    }
+
+    #[test]
+    fn a_printed_route_asks_for_a_ttl_agentgateways_token_fits_under() {
+        use super::route_ttl;
+        // agentgateway v1.8.1 signs exp - iat as the ttl plus 10 seconds.
+        for max in 11..=3600 {
+            let ttl = route_ttl(max).unwrap();
+            assert!(ttl >= 1 && ttl + 10 <= max, "max {max}: ttl {ttl}");
+        }
+        assert_eq!(route_ttl(300), Some(240));
+        assert_eq!(route_ttl(3600), Some(3540));
+        assert_eq!(route_ttl(60), Some(30), "never under 30s while it fits");
+        assert_eq!(route_ttl(35), Some(25), "always 10s under the limit");
+        assert_eq!(route_ttl(10), None);
+        assert_eq!(route_ttl(1), None);
+    }
+
+    #[test]
+    fn remote_show_prints_a_pkcs8_key_and_a_ttl_under_the_limit() {
+        let v = json!({
+            "enabled": true,
+            "gateways": [{
+                "name": "homelab",
+                "issuer": "agentgateway-homelab",
+                "audience": "tracon-remote",
+                "max_ttl_secs": 300,
+                "doors": [{ "channel": "personal", "url": "http://10.0.0.5:7426/mcp/remote/personal" }],
+            }],
+            "stopped": [],
+            "lanes": [],
+        });
+        let out = super::remote_show_text(&v, 0);
+        assert!(out.contains(
+            "openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out tracon-homelab.key.pem"
+        ));
+        assert!(out.contains("openssl pkey -in tracon-homelab.key.pem -pubout -out homelab.pem"));
+        assert!(
+            !out.contains("ecparam -name"),
+            "agentgateway refuses a SEC1 key"
+        );
+        assert!(out.contains("ttl: 240s "), "{out}");
+        assert!(!out.contains("ttl: 300s"));
+
+        let mut short = v.clone();
+        short["gateways"][0]["max_ttl_secs"] = json!(10);
+        let out = super::remote_show_text(&short, 0);
+        assert!(!out.contains("ttl: "), "{out}");
+        assert!(out.contains("raise max_ttl_secs (10) above 10"));
     }
 }

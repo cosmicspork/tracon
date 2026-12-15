@@ -51,11 +51,14 @@ own approvals, and no external harness or other agent reads them.
 
 Make a P-256 key pair once per gateway. The private key stays with agentgateway;
 the public key goes in the node's secrets directory, because whoever can replace
-it can mint agents:
+it can mint agents. Write the private key as PKCS#8 (`BEGIN PRIVATE KEY`), as
+`openssl genpkey` does: agentgateway v1.8.1 refuses the SEC1 form (`BEGIN EC
+PRIVATE KEY`) that `openssl ecparam -genkey` writes, and stops at startup with
+`failed to load EC signing key`.
 
 ```sh
-openssl ecparam -name prime256v1 -genkey -noout -out tracon-homelab.key.pem
-openssl ec -in tracon-homelab.key.pem -pubout -out ~/.config/tracon/secrets/remote/homelab.pem
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out tracon-homelab.key.pem
+openssl pkey -in tracon-homelab.key.pem -pubout -out ~/.config/tracon/secrets/remote/homelab.pem
 ```
 
 ```toml
@@ -80,6 +83,13 @@ only: one fixed `sub` per route, which is enough when the gateway's agents are
 all yours. Giving each caller its own subject (`claimExpressions: { sub:
 "jwt.sub" }` with `requiredClaims: [sub]`) needs a release after v1.8.1; the
 printed route carries that variant commented out.
+
+The route's `ttl` is a minute under the gateway's `max_ttl_secs` (240 seconds
+for the default 300), never under 30 seconds and always at least 10 under the
+limit. agentgateway signs `exp - iat` as the ttl plus 10 seconds, so a route
+whose ttl equals `max_ttl_secs` gets every call refused with `the token lives
+longer than this gateway's max_ttl_secs`. If you write the route by hand, keep
+its ttl at least 10 seconds under `max_ttl_secs`.
 
 How the agent signs in to the gateway is the gateway's to choose and is left as
 you have it: `mcpAuthentication`, or `jwtAuth` behind an edge such as Cloudflare
