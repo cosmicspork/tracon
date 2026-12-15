@@ -94,7 +94,7 @@ pub fn public_key(pem: &str) -> Result<VerifyingKey, String> {
         .strip_prefix(&SPKI_P256_PREFIX[..])
         .filter(|p| p.len() == 65)
         .ok_or(
-            "not a P-256 (prime256v1) public key; make one with `openssl ecparam -name prime256v1`",
+            "not a P-256 (prime256v1) public key; make one with `openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256`",
         )?;
     VerifyingKey::from_sec1_bytes(point).map_err(|e| format!("not a P-256 point: {e}"))
 }
