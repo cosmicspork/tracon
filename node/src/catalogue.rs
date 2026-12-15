@@ -23,10 +23,12 @@ use serde_json::Value;
 use crate::config::{ModelDecl, Provider, REASONING_EFFORTS};
 
 /// The Codex client version the node presents when it lists Codex models.
-/// The backend withholds a model whose `minimal_client_version` is above the
-/// caller's, so this is set at or above every listed model's: raise it when
-/// Codex starts withholding models.
-pub const CODEX_CLIENT_VERSION: &str = "0.155.0";
+/// The backend refuses a list asked without one (400) and withholds models
+/// from a client it takes to be too old, by more than each model's
+/// `minimal_client_version`: at 0.155.0 it kept back models whose minimum
+/// was 0.153.0. No released version is safe to pin, so this is one above
+/// any release, which the backend answers with everything it lists.
+pub const CODEX_CLIENT_VERSION: &str = "99.0.0";
 
 /// The `anthropic-version` an Anthropic-shaped provider's model list is
 /// asked with. Anthropic refuses a request without the header (400
@@ -826,12 +828,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn codex_is_asked_with_the_pinned_client_version() {
+    async fn codex_is_asked_with_a_client_version_above_any_release() {
         let got = fetch(crate::config::SHAPE_OPENAI_CODEX, |path| async move {
-            assert_eq!(
-                path,
-                format!("models?client_version={CODEX_CLIENT_VERSION}")
-            );
+            assert_eq!(path, "models?client_version=99.0.0");
             Ok((401, b"no".to_vec()))
         })
         .await;
