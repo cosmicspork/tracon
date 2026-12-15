@@ -299,13 +299,39 @@
     return head + 4 + (!f.sides.hunks || isHeld ? 40 : placeholder(path, f.sides))
   }
 
+  // A row of the merge view, and a hunk header's row, as the browser draws
+  // them: measured from the first file drawn, since both follow whichever
+  // monospace font it resolves (a header's widget can make its row taller).
+  // Until then, 12px text at a line height of 1.4.
+  let rowPx = $state(16.8)
+  let headerPx = $state(16.8)
+  let rowMeasured = false
+  let headerMeasured = false
+  function measureRows(path: string) {
+    if (rowMeasured && headerMeasured) return
+    requestAnimationFrame(() => {
+      const el = sections.get(path)
+      if (!el) return
+      const height = (selector: string) => el.querySelector(selector)?.getBoundingClientRect().height
+      const line = rowMeasured ? undefined : height('.cm-line:not(.cm-hunkHeader)')
+      if (line) {
+        rowPx = line
+        rowMeasured = true
+      }
+      const header = headerMeasured ? undefined : height('.cm-line.cm-hunkHeader')
+      if (header) {
+        headerPx = header
+        headerMeasured = true
+      }
+    })
+  }
+
   /** The height a file's editors will take, held until they are made. */
-  // A row of the merge view: its 12px text at CodeMirror's line height of 1.4.
-  const ROW = 16.8
   function placeholder(path: string, sides: FileSides): number {
     const kept = heights.get(path)
     if (kept && kept.sides === sides && kept.mode === mode && kept.wrap === wrap) return kept.px
-    return estimatedRows(sides, mode ?? 'split') * ROW + 8
+    const { lines, headers } = estimatedRows(sides, mode ?? 'split')
+    return lines * rowPx + headers * headerPx + 8
   }
 
   // --- finding the way through ----------------------------------------------
@@ -485,8 +511,10 @@
           bind:this={
             () => views.get(path),
             (v) => {
-              if (v) views.set(path, v)
-              else views.delete(path)
+              if (v) {
+                views.set(path, v)
+                measureRows(path)
+              } else views.delete(path)
             }
           }
         />

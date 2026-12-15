@@ -16,6 +16,10 @@
     '.cm-deletedNumbers div': { lineHeight: '1.55' },
     '&.cm-focused': { outline: 'none' },
     '.cm-hunkHeader': { color: 'var(--dim)', backgroundColor: 'var(--s1)' },
+    // CodeMirror sets a 12px image beside an inline widget, text-top aligned;
+    // with a monospace font whose line box rounds tall it stretches the
+    // header's row past a line's, and the rows held for undrawn files drift.
+    '.cm-widgetBuffer': { verticalAlign: 'baseline', height: '0' },
     '.cm-gap': { marginLeft: '12px', color: 'var(--dim)', fontStyle: 'italic' },
     '.cm-gapMissing': { marginLeft: '8px', color: 'var(--wait)' },
     '.cm-gapShow': {
