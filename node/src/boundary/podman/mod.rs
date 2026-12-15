@@ -275,21 +275,31 @@ fn parse_transfer_list(out: &str) -> Result<Vec<super::TransferInfo>, BoundaryEr
 }
 
 pub struct PodmanBackend {
-    cfg: Config,
+    /// The node's own, shared, so live keys it reads (`reserve_memory`)
+    /// follow an edit.
+    cfg: Arc<Config>,
     /// Who may leave through the node's proxy, and to where. Issued here,
     /// honoured by the listener the node serves behind the gateway's forward.
     grants: crate::gateway::proxy::Grants,
+    /// How much memory the machine has available ([`PodmanMemory`]).
+    memory: Arc<dyn crate::provider::room::MemoryReader>,
 }
 
 impl PodmanBackend {
-    pub async fn detect(cfg: &Config) -> Self {
+    pub async fn detect(cfg: &Arc<Config>) -> Self {
         // Before the first spawn: everything after this goes through
         // `podman()`.
         let _ = PODMAN_BIN.set(resolve_podman_env(cfg));
         Self {
             cfg: cfg.clone(),
             grants: Default::default(),
+            memory: Arc::new(PodmanMemory),
         }
+    }
+
+    /// The same, reading the machine's available memory from `memory`.
+    pub fn with_memory(self, memory: Arc<dyn crate::provider::room::MemoryReader>) -> Self {
+        Self { memory, ..self }
     }
 
     pub fn spec(&self) -> RunSpec {
@@ -298,7 +308,7 @@ impl PodmanBackend {
 
     /// The runner for `spec`: a sandbox per command, over the protocol.
     fn runner_with(&self, spec: RunSpec) -> Arc<dyn Runner> {
-        protocol_runner(&self.cfg, spec)
+        measured_runner(&self.cfg, spec, self.memory.clone())
     }
 }
 
@@ -307,7 +317,15 @@ impl PodmanBackend {
 /// working directory, sends the trees in and takes them back over the files
 /// channel, opens the gateway's tunnels, runs bundled services under the
 /// supervisor, and hands image identity on to a `PodmanRunner`.
-pub fn protocol_runner(cfg: &Config, spec: RunSpec) -> Arc<dyn Runner> {
+pub fn protocol_runner(cfg: &Arc<Config>, spec: RunSpec) -> Arc<dyn Runner> {
+    measured_runner(cfg, spec, Arc::new(PodmanMemory))
+}
+
+fn measured_runner(
+    cfg: &Arc<Config>,
+    spec: RunSpec,
+    memory: Arc<dyn crate::provider::room::MemoryReader>,
+) -> Arc<dyn Runner> {
     let mounts = spec.extra_mounts.clone();
     let image = spec.image.clone();
     let workdir = spec.workdir.clone();
@@ -322,18 +340,17 @@ pub fn protocol_runner(cfg: &Config, spec: RunSpec) -> Arc<dyn Runner> {
         .with_sandbox_services(true)
         .with_files(crate::runner::sandbox_files::FilesStore::for_node())
         .with_tunnels(crate::runner::tunnels::gateway_tunnels(cfg))
-        .with_host_room(host_room(cfg));
+        .with_host_room(host_room(cfg, memory));
     Arc::new(runner)
 }
 
 /// The machine that runs the containers, as its sandboxes share it
 /// (`provider::room`).
-fn host_room(cfg: &Config) -> crate::provider::room::HostRoom {
-    crate::provider::room::HostRoom::new(
-        crate::provider::ProviderKind::Podman,
-        cfg,
-        Arc::new(PodmanMemory),
-    )
+fn host_room(
+    cfg: &Arc<Config>,
+    memory: Arc<dyn crate::provider::room::MemoryReader>,
+) -> crate::provider::room::HostRoom {
+    crate::provider::room::HostRoom::new(crate::provider::ProviderKind::Podman, cfg, memory)
 }
 
 /// `MemAvailable` of the machine that runs the containers: this host's
@@ -393,7 +410,11 @@ impl Backend for PodmanBackend {
         &self,
         figure: Option<u64>,
     ) -> Option<Result<crate::provider::room::Fit, String>> {
-        Some(host_room(&self.cfg).fit(true, figure).await)
+        Some(
+            host_room(&self.cfg, self.memory.clone())
+                .fit(true, figure)
+                .await,
+        )
     }
 
     fn holds_every_start_to_room(&self) -> bool {

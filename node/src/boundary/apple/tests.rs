@@ -75,7 +75,10 @@ fn backend(fake: Fake) -> (AppleBackend, Arc<Fake>) {
     cfg.runtime.kind = crate::config::RuntimeKind::Apple;
     cfg.gateway.qa_proxy_port = 7423;
     let fake = Arc::new(fake);
-    (AppleBackend::with_cli(&cfg, fake.clone()), fake)
+    (
+        AppleBackend::with_cli(&std::sync::Arc::new(cfg.clone()), fake.clone()),
+        fake,
+    )
 }
 
 #[tokio::test]
@@ -282,7 +285,7 @@ async fn a_repository_is_prepared_once_and_its_sessions_start_from_the_snapshot(
     cfg.runtime.kind = crate::config::RuntimeKind::Apple;
     cfg.sandbox.bundle = Some(bundle.into());
     cfg.sandbox.base_image = Some(base);
-    let b = AppleBackend::new(&cfg);
+    let b = AppleBackend::new(&std::sync::Arc::new(cfg.clone()));
     b.converge_images().await.unwrap();
 
     let repo = tempfile::tempdir().unwrap();
@@ -454,7 +457,7 @@ async fn build_steps_reach_only_their_egress_and_end_as_the_bases_user() {
         ..Default::default()
     }];
     crate::config::validate_repos(&cfg.repo).unwrap();
-    let b = AppleBackend::new(&cfg);
+    let b = AppleBackend::new(&std::sync::Arc::new(cfg.clone()));
     b.converge_images().await.unwrap();
     let store = crate::store::Store::open_in_memory().unwrap();
 
@@ -574,7 +577,7 @@ async fn a_sweep_removes_only_this_nodes_superseded_images() {
     let cli = crate::provider::apple::SystemCli::default();
     let mut cfg = Config::default();
     cfg.runtime.kind = crate::config::RuntimeKind::Apple;
-    let b = AppleBackend::new(&cfg);
+    let b = AppleBackend::new(&std::sync::Arc::new(cfg.clone()));
     if let Some(why) = AppleBackend::unavailable(&b).await {
         panic!("{why}");
     }
@@ -714,7 +717,7 @@ async fn while_the_node_fetches_its_bundles_the_check_is_pending_not_fetching() 
     };
     assert!(!bundle.exists(), "{}", bundle.display());
     let fake = Arc::new(Fake::default());
-    let backend = AppleBackend::with_cli(&cfg, fake.clone());
+    let backend = AppleBackend::with_cli(&std::sync::Arc::new(cfg.clone()), fake.clone());
 
     let report = tokio::time::timeout(
         std::time::Duration::from_secs(5),

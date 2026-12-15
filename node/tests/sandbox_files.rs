@@ -453,7 +453,8 @@ async fn a_sessions_trees_go_in_come_back_and_resume() {
         .run(&format!("echo two > {w}/a.txt; echo new > {w}/b.txt"))
         .await;
     let cfg = tracon::config::Config::default();
-    let backend = tracon::boundary::podman::PodmanBackend::detect(&cfg).await;
+    let backend =
+        tracon::boundary::podman::PodmanBackend::detect(&std::sync::Arc::new(cfg.clone())).await;
     let workspace = tracon::workspace::Workspace {
         id: "p3loop".into(),
         volume: WORKSPACE.into(),

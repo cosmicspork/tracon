@@ -47,27 +47,37 @@ pub(crate) const VM_ARCH: &str = "arm64";
 const VM_PLATFORM: &str = "linux/arm64";
 
 pub struct AppleBackend {
-    cfg: Config,
+    /// The node's own, shared, so live keys it reads (`reserve_memory`)
+    /// follow an edit.
+    cfg: Arc<Config>,
     cli: Arc<dyn ContainerCli>,
+    /// How much memory the Mac has available ([`MacMemory`]).
+    memory: Arc<dyn crate::provider::room::MemoryReader>,
     /// Every live per-client grant, served by the node on its egress
     /// listener and reached through each sandbox's egress tunnel.
     grants: Grants,
 }
 
 impl AppleBackend {
-    pub fn new(cfg: &Config) -> Self {
+    pub fn new(cfg: &Arc<Config>) -> Self {
         let cli = SystemCli {
             bin: cfg.runtime.apple.container.clone(),
         };
         Self::with_cli(cfg, Arc::new(cli))
     }
 
-    pub fn with_cli(cfg: &Config, cli: Arc<dyn ContainerCli>) -> Self {
+    pub fn with_cli(cfg: &Arc<Config>, cli: Arc<dyn ContainerCli>) -> Self {
         AppleBackend {
             cfg: cfg.clone(),
             cli,
+            memory: Arc::new(MacMemory),
             grants: Grants::default(),
         }
+    }
+
+    /// The same, reading the Mac's available memory from `memory`.
+    pub fn with_memory(self, memory: Arc<dyn crate::provider::room::MemoryReader>) -> Self {
+        Self { memory, ..self }
     }
 
     async fn container(&self, args: &[&str]) -> Result<String, CliError> {
@@ -190,7 +200,7 @@ impl AppleBackend {
         crate::provider::room::HostRoom::new(
             crate::provider::ProviderKind::Apple,
             &self.cfg,
-            Arc::new(MacMemory),
+            self.memory.clone(),
         )
     }
 

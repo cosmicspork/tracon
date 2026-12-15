@@ -133,7 +133,8 @@ async fn runs_asked_for_together_build_once_and_a_removed_image_is_never_pulled(
         }],
         ..Config::default()
     };
-    let backend = tracon::boundary::podman::PodmanBackend::detect(&cfg).await;
+    let backend =
+        tracon::boundary::podman::PodmanBackend::detect(&std::sync::Arc::new(cfg.clone())).await;
     let store = Store::open_in_memory().unwrap();
     let path = repo.to_string_lossy().into_owned();
 

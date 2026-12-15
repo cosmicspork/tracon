@@ -119,8 +119,9 @@ pub struct CapabilityReport {
     /// node, and whether it can take a session now.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub elsewhere: Option<Elsewhere>,
-    /// For a local Kubernetes runtime: its cluster's room for one more
-    /// session and its checks, as placement reads it.
+    /// For a local runtime: its room for one more session, as placement
+    /// reads it (a cluster's with one check's pod; Apple's and Podman's
+    /// machine for the session alone).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub room: Option<super::Room>,
 }

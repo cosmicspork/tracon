@@ -304,8 +304,8 @@ pub struct HarnessImage {
 pub trait Backend: Send + Sync {
     /// `podman` or `kubernetes`; shown in logs and `/api/nodes`.
     fn kind(&self) -> &'static str;
-    /// How much room the runtime has for one more session and its checks,
-    /// for placement (`provider::kubernetes::room`): `None` where it has no
+    /// How much room the runtime has for one more session (on a cluster, with
+    /// one check's pod), for placement (`provider::kubernetes::room`): `None` where it has no
     /// such measure and counts sessions alone, `Err` with why where it could
     /// not be read.
     ///
@@ -316,7 +316,8 @@ pub trait Backend: Send + Sync {
     /// short of, and its own limits (`max_sessions`, `[spend]`) hold it.
     ///
     /// `figure` is the repository's own (`[[repo]] memory`), which sizes a
-    /// session and its check on a machine (`provider::memory::limit`).
+    /// session on a machine (`provider::memory::limit`); its checks are
+    /// admitted as each starts.
     async fn room(
         &self,
         _figure: Option<u64>,
@@ -885,7 +886,7 @@ pub async fn clone_directory_volume_with(
 
 /// The backend `[runtime] kind` selects. Detection that needs the host (the
 /// SELinux probe) happens here, once, rather than per session.
-pub async fn backend_for(cfg: &Config) -> Arc<dyn Backend> {
+pub async fn backend_for(cfg: &Arc<Config>) -> Arc<dyn Backend> {
     match cfg.runtime.kind {
         RuntimeKind::Podman => Arc::new(podman::PodmanBackend::detect(cfg).await),
         RuntimeKind::Kubernetes => Arc::new(kubernetes::KubeBackend::new(cfg)),
@@ -1048,6 +1049,44 @@ mod tests {
                     .await
                     .is_err()
             );
+        }
+    }
+
+    /// #1568: Apple's and Podman's backends hold the node's own config, so
+    /// the room placement reads follows an edit to `reserve_memory` made
+    /// after they were built.
+    #[tokio::test]
+    async fn a_backends_room_follows_an_edited_reserve() {
+        use crate::provider::room::MemoryReader;
+        struct Available;
+        #[async_trait]
+        impl MemoryReader for Available {
+            async fn available(&self) -> Result<u64, String> {
+                Ok(64 << 30)
+            }
+        }
+        for table in ["apple", "podman"] {
+            let boot = format!("[runtime]\nkind = \"{table}\"\n");
+            let (cfg, save, _dir) = crate::provider::room::tests::editable(&boot);
+            let reader: Arc<dyn MemoryReader> = Arc::new(Available);
+            let backend: Arc<dyn Backend> = match table {
+                "apple" => Arc::new(apple::AppleBackend::new(&cfg).with_memory(reader)),
+                _ => Arc::new(
+                    podman::PodmanBackend::detect(&cfg)
+                        .await
+                        .with_memory(reader),
+                ),
+            };
+            let reserve = |fit: Option<Result<crate::provider::room::Fit, String>>| {
+                let fit = fit.unwrap().unwrap();
+                (fit.reserve_memory, fit.reserve_key)
+            };
+            let key = format!("runtime.{table}.reserve_memory");
+            assert_ne!(reserve(backend.room(None).await).0, 1 << 20, "{table}");
+            save(&format!(
+                "{boot}\n[runtime.{table}]\nreserve_memory = \"1MB\"\n"
+            ));
+            assert_eq!(reserve(backend.room(None).await), (1 << 20, key.as_str()));
         }
     }
 }

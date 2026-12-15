@@ -279,7 +279,7 @@ impl Rig {
     }
 
     fn runner(&self, mounts: Vec<Mount>) -> Arc<dyn Runner> {
-        tracon::boundary::podman::protocol_runner(&self.cfg, self.spec(mounts))
+        tracon::boundary::podman::protocol_runner(&Arc::new(self.cfg.clone()), self.spec(mounts))
     }
 
     fn command(&self, what: &str, script: &str) -> RunnerCommand {

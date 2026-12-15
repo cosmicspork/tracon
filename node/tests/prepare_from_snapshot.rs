@@ -148,7 +148,7 @@ async fn start(
 
     let mut spec = tracon::runner::podman::RunSpec::for_harness(cfg, "claude");
     spec.image = environment.image.clone();
-    let runner = tracon::boundary::podman::protocol_runner(cfg, spec);
+    let runner = tracon::boundary::podman::protocol_runner(&std::sync::Arc::new(cfg.clone()), spec);
     let began = Instant::now();
     let out = runner
         .run_capture(RunnerCommand {
@@ -219,7 +219,8 @@ async fn a_session_at_its_snapshots_commit_skips_prepare_and_another_prepares_on
     tracon::config::validate_sandbox(&cfg).unwrap();
     tracon::sandbox_images::converge(&cfg).await.unwrap();
     let pinned = tracon::sandbox_images::base_image(&cfg);
-    let backend = tracon::boundary::podman::PodmanBackend::detect(&cfg).await;
+    let backend =
+        tracon::boundary::podman::PodmanBackend::detect(&std::sync::Arc::new(cfg.clone())).await;
     assert!(tracon::boundary::Backend::workspace_over_image(&backend));
 
     let repo_dir = tempfile::tempdir().unwrap();

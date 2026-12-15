@@ -1544,7 +1544,10 @@ export default [
   // --- System and Access (Maintenance was split between them) -----------------
   // The ids keep their old `maintenance` names so the audit history lines up.
   S('maintenance', '/settings#nodes', 'System: configuration, boundary, service, harnesses, storage, data', {
-    note: 'Two harnesses (native image stale), Podman room for one session, the Restart card, runtime storage and the data inventory.',
+    note: 'Two harnesses (native image stale), service capabilities, the Restart card, runtime storage and the data inventory. The session transfer inbox is on Sessions now (docs-transfer-inbox).',
+  }),
+  S('maintenance-machine-room', '/settings#nodes', "System: a Podman node's machine room for one session", {
+    note: 'The room line a rechecked Podman runtime shows: available memory against one session and the host reserve, without a check.',
     over: {
       'POST /api/admin/maintenance/boundary-check': {
         state: 'ready',

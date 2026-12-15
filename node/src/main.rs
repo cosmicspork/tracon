@@ -1250,7 +1250,7 @@ async fn main() -> Result<()> {
                     }
                 }
                 None => {
-                    let backend = boundary::backend_for(&cfg).await;
+                    let backend = boundary::backend_for(&std::sync::Arc::new(cfg.clone())).await;
                     // Never beside the node's own setup of the same boundary.
                     boundary::reconcile::exclusive(backend.setup(&cfg, rebuild)).await??;
                     println!("{} boundary is in place", backend.kind());
@@ -1523,7 +1523,7 @@ async fn check_boundary(deep: bool) -> Result<()> {
 /// The checks run in this process, shaped as `POST /api/boundary/check`
 /// answers them.
 async fn local_boundary_check(cfg: &config::Config, deep: bool) -> serde_json::Value {
-    let backend = boundary::backend_for(cfg).await;
+    let backend = boundary::backend_for(&std::sync::Arc::new(cfg.clone())).await;
     let report = backend.check_all(cfg, deep).await;
     let providers: Vec<_> = tracon::provider::backend_report(backend.kind(), &report)
         .into_iter()

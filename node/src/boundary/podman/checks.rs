@@ -412,8 +412,9 @@ pub async fn check_egress(cfg: &Config, probe: &str) -> CheckResult {
     // this run fails with a name conflict instead of re-probing.
     let _ = podman(&["rm", "-f", "-i", probe]).await;
     // Run as everything else runs: in a sandbox, over the protocol, through
-    // the tunnels a session gets.
-    let runner = super::protocol_runner(cfg, spec);
+    // the tunnels a session gets. A one-shot probe: a copy of the
+    // configuration it was given is enough.
+    let runner = super::protocol_runner(&std::sync::Arc::new(cfg.clone()), spec);
     let cmd = RunnerCommand {
         name: probe.into(),
         ..cmd

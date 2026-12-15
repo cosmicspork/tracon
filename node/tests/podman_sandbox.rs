@@ -97,7 +97,7 @@ impl Rig {
         let mut spec = RunSpec::from_config(&self.cfg);
         spec.image = self.image.clone();
         spec.extra_mounts = mounts;
-        tracon::boundary::podman::protocol_runner(&self.cfg, spec)
+        tracon::boundary::podman::protocol_runner(&Arc::new(self.cfg.clone()), spec)
     }
 
     fn command(&self, what: &str, script: &str) -> RunnerCommand {

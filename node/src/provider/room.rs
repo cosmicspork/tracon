@@ -30,8 +30,8 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 
 use super::ProviderKind;
-use crate::config::Config;
 use crate::config::limits::parse_size;
+use crate::config::Config;
 
 /// Where a [`Fit`] was read: a cluster's node, or this node's own machine.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
@@ -296,12 +296,14 @@ pub fn reserve(cfg: &Config, runtime: ProviderKind) -> (u64, &'static str) {
 #[derive(Clone)]
 pub struct HostRoom {
     runtime: ProviderKind,
-    cfg: Config,
+    /// The node's own, shared: a clone of a `Config` stops taking in edits
+    /// (`config::live`), and `reserve_memory` is live.
+    cfg: Arc<Config>,
     reader: Arc<dyn MemoryReader>,
 }
 
 impl HostRoom {
-    pub fn new(runtime: ProviderKind, cfg: &Config, reader: Arc<dyn MemoryReader>) -> Self {
+    pub fn new(runtime: ProviderKind, cfg: &Arc<Config>, reader: Arc<dyn MemoryReader>) -> Self {
         Self {
             runtime,
             cfg: cfg.clone(),
@@ -404,7 +406,7 @@ pub fn mac_available(free: u64, inactive: u64, purgeable: u64, speculative: u64,
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     const GI: u64 = 1 << 30;
@@ -513,7 +515,7 @@ mod tests {
         }
         let mut cfg = Config::default();
         cfg.runtime.apple.memory = "6G".into();
-        let room = HostRoom::new(ProviderKind::Apple, &cfg, Arc::new(Plenty));
+        let room = HostRoom::new(ProviderKind::Apple, &Arc::new(cfg), Arc::new(Plenty));
         assert_eq!(room.needs(true, None).bytes, Some(6 * GI));
         assert_eq!(room.needs(false, None).bytes, Some(6 * GI));
         assert_eq!(room.sandbox_memory(true, None), None);
@@ -523,5 +525,85 @@ mod tests {
         assert_eq!(room.needs(false, Some(2 * GI)).bytes, Some(2 * GI));
         assert_eq!(room.sandbox_memory(true, Some(2 * GI)), Some(3 * GI));
         assert_eq!(room.sandbox_memory(false, Some(2 * GI)), Some(2 * GI));
+    }
+
+    /// A machine with a fixed amount available.
+    struct Available(u64);
+
+    #[async_trait::async_trait]
+    impl MemoryReader for Available {
+        async fn available(&self) -> Result<u64, String> {
+            Ok(self.0)
+        }
+    }
+
+    /// The node's config, and a way to save `text` as its file and take in
+    /// its live keys, as a save from Settings does.
+    pub(crate) fn editable(boot: &str) -> (Arc<Config>, impl Fn(&str), tempfile::TempDir) {
+        let load = |text: &str| Config::from_toml(text, std::path::Path::new("node.toml")).unwrap();
+        let cfg = Arc::new(load(boot));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("node.toml");
+        let node = cfg.clone();
+        let save = move |text: &str| {
+            std::fs::write(&path, text).unwrap();
+            node.apply_live_at(
+                &path,
+                &load(text),
+                &crate::config::edit::hash(text.as_bytes()),
+            );
+        };
+        (cfg, save, dir)
+    }
+
+    /// #1568: a room made before `reserve_memory` is edited admits by the
+    /// edited reserve, as the room a runtime's runners hold does; clearing
+    /// it brings back the runtime's default, and `memory`, which waits for a
+    /// restart, keeps the value the node started with.
+    #[tokio::test]
+    async fn an_edited_reserve_reaches_a_room_made_before_it() {
+        const MI: u64 = 1 << 20;
+        for (runtime, table, key, default) in [
+            (
+                ProviderKind::Apple,
+                "apple",
+                "runtime.apple.reserve_memory",
+                2 * GI,
+            ),
+            (
+                ProviderKind::Podman,
+                "podman",
+                "runtime.podman.reserve_memory",
+                512 * MI,
+            ),
+        ] {
+            let boot = format!("[runtime.{table}]\nmemory = \"2G\"\n");
+            let (cfg, save, _dir) = editable(&boot);
+            // Short of a 2G check by a byte with the default reserve.
+            let room = HostRoom::new(runtime, &cfg, Arc::new(Available(2 * GI + default - 1)));
+            let name = format!("reserve-edit-{table}");
+
+            let before = room.fit(false, None).await.unwrap();
+            assert_eq!((before.reserve_memory, before.reserve_key), (default, key));
+            assert!(!before.fits, "{table}");
+            assert!(room.admit(&name, None).await.is_err(), "{table}");
+
+            save(&format!(
+                "[runtime.{table}]\nmemory = \"8G\"\nreserve_memory = \"1MB\"\n"
+            ));
+            let after = room.fit(false, None).await.unwrap();
+            assert_eq!((after.reserve_memory, after.reserve_key), (MI, key));
+            assert_eq!(
+                after.needs_memory,
+                2 * GI,
+                "{table}: memory waits for a restart"
+            );
+            assert!(after.fits, "{table}");
+            room.admit(&name, None).await.unwrap();
+            ledger().release(&name);
+
+            save(&boot);
+            assert_eq!(room.fit(false, None).await.unwrap().reserve_memory, default);
+        }
     }
 }
