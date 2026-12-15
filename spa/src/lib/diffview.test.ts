@@ -250,8 +250,10 @@ test('a diff of thousands of lines, or of very long lines, is large', () => {
 
 test("a file's place is held at the rows its merge view will take", () => {
   const [x] = sides
+  const headers = x.bLines.filter((line) => line === null).length
+  expect(headers).toBeGreaterThan(0)
   // Side by side, a removed row with no added row opposite takes a row of its own.
-  expect(estimatedRows(x, 'split')).toBe(x.bLines.length + 1)
+  expect(estimatedRows(x, 'split')).toEqual({ lines: x.bLines.length - headers + 1, headers })
   // Unified, every removed row does.
-  expect(estimatedRows(x, 'unified')).toBe(x.bLines.length + 2)
+  expect(estimatedRows(x, 'unified')).toEqual({ lines: x.bLines.length - headers + 2, headers })
 })
