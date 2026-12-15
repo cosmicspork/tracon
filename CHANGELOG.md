@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.78.0](https://github.com/cosmicspork/tracon/compare/v0.77.0...v0.78.0) (2026-12-15)
+
+
+### Features
+
+* **runtime:** add [runtime] local_sessions to turn off the node's own runtime ([#1560](https://github.com/cosmicspork/tracon/issues/1560)) ([d375771](https://github.com/cosmicspork/tracon/commit/d37577151f359af2e8068aa528dea282496650af))
+
+
+### Bug Fixes
+
+* **boundary:** fetch the bundle once per setup attempt and stop retrying a full disk ([#1558](https://github.com/cosmicspork/tracon/issues/1558)) ([9e44ca9](https://github.com/cosmicspork/tracon/commit/9e44ca980861bb8635fcb61cee52f6cc3c3c16e8))
+* **boundary:** suggest a remedy that fits the node's runtime and error ([#1559](https://github.com/cosmicspork/tracon/issues/1559)) ([28cff9d](https://github.com/cosmicspork/tracon/commit/28cff9d7f048dc838bfe4a224747aef1ce571297))
+* **bundle:** remove an old bundle's served tar along with it ([#1557](https://github.com/cosmicspork/tracon/issues/1557)) ([456a065](https://github.com/cosmicspork/tracon/commit/456a065b6d49e8a8d442c25b4cbfc135fe174fb2))
+* **bundle:** remove old harness bundles before fetching the new one ([#1556](https://github.com/cosmicspork/tracon/issues/1556)) ([525cdfb](https://github.com/cosmicspork/tracon/commit/525cdfbc64e0bde0b1e7ce8e85946a6f7aa8ba57))
+* **providers:** leave out the Codex reasoning levels the API refuses as an effort ([#1567](https://github.com/cosmicspork/tracon/issues/1567)) ([b54970a](https://github.com/cosmicspork/tracon/commit/b54970a94555cb0a529cc407e578647f0b28fc21))
+* **providers:** list the Codex models the backend withholds from an old client version ([#1566](https://github.com/cosmicspork/tracon/issues/1566)) ([40c1535](https://github.com/cosmicspork/tracon/commit/40c153536ca2745ae69b8df628fedc120ca76cd6))
+* **remote:** listen on 7427 by default, clear of the Kubernetes sandbox port ([#1564](https://github.com/cosmicspork/tracon/issues/1564)) ([109cf60](https://github.com/cosmicspork/tracon/commit/109cf60dd3d21e2357676dde2140772691ffa9f5))
+* **remote:** print a PKCS[#8](https://github.com/cosmicspork/tracon/issues/8) key and a ttl agentgateway's token fits under ([#1563](https://github.com/cosmicspork/tracon/issues/1563)) ([99a963e](https://github.com/cosmicspork/tracon/commit/99a963e906fcacd616d87cda0443ecec6a8fc54e))
+* **spa:** stop the review diff jumping when the monospace font has tall rows ([#1561](https://github.com/cosmicspork/tracon/issues/1561)) ([e36d082](https://github.com/cosmicspork/tracon/commit/e36d082ef6f96f68e0b0d28288bba5076e80b001))
+
 ## [0.77.0](https://github.com/cosmicspork/tracon/compare/v0.76.0...v0.77.0) (2026-12-14)
 
 
