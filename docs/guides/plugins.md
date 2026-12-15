@@ -49,7 +49,7 @@ arguments), or in a file under the run's home (`credential_files`, its path as
 `{file.FIELD}`), which goes with the run. `allow` says only how the agent's
 arguments begin, so anything may follow an allowed prefix: list in `deny_args` every
 global option that loads a config, plugin or hook, names a file to write, or changes
-the endpoint (for himalaya, `-c`, `--config` and `--log-file`). An agent's argument
+the endpoint (for example `-c`, `--config` and `--log-file`). An agent's argument
 that passes one is refused before anything is asked, after a `--` too.
 
 A run whose arguments begin with one of the entry's `allow` prefixes, word by
