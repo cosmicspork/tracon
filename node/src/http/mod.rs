@@ -1724,8 +1724,14 @@ async fn harness_states(
 /// Whether this node sets its boundary up itself, and so pins the sandbox
 /// base in its own process.
 pub(crate) fn self_reconciles(cfg: &Config, backend: &dyn boundary::Backend) -> bool {
-    cfg.boundary.auto_reconcile && backend.converges()
+    cfg.runtime.local_sessions && cfg.boundary.auto_reconcile && backend.converges()
 }
+
+/// What a node whose `[runtime] local_sessions` is off records instead of a
+/// boundary verdict.
+pub(crate) const LOCAL_SESSIONS_OFF: &str = "local sessions are off by configuration \
+     ([runtime] local_sessions = false): this node does not set up its own runtime, and \
+     places sessions on DigitalOcean or a peer";
 
 /// One verification at a time. A re-check that began while the node was
 /// setting up its boundary must not land after the check that followed the
@@ -1750,14 +1756,20 @@ pub(crate) async fn verify_node(
     identity: Option<&proto::keys::Identity>,
 ) -> Result<NodeRow> {
     let _one = VERIFY.lock().await;
-    backend.recover(cfg).await;
-    let mut report = backend.check_all(cfg, false).await;
-    boundary::reconcile::hold_unpinned(&mut report, self_reconciles(cfg, backend), cfg);
-    let mut failed = report.first_failure().cloned();
-    if let (Some(f), Some(note)) = (failed.as_mut(), boundary::reconcile::note()) {
-        f.detail = format!("{}; {note}", f.detail);
+    let local = cfg.runtime.local_sessions;
+    let mut failed = None;
+    if local {
+        backend.recover(cfg).await;
+        let mut report = backend.check_all(cfg, false).await;
+        boundary::reconcile::hold_unpinned(&mut report, self_reconciles(cfg, backend), cfg);
+        failed = report.first_failure().cloned();
+        if let (Some(f), Some(note)) = (failed.as_mut(), boundary::reconcile::note()) {
+            f.detail = format!("{}; {note}", f.detail);
+        }
+    } else {
+        tracing::info!("local sessions are off by configuration; not checking this node's runtime");
     }
-    let ready = failed.is_none();
+    let ready = local && failed.is_none();
     match &failed {
         Some(f) if f.pending => tracing::info!(
             check = f.id.as_str(),
@@ -1812,13 +1824,24 @@ pub(crate) async fn verify_node(
             cfg,
             backend.kind(),
             ready,
-            failed.as_ref().map(|f| f.detail.clone()),
+            match local {
+                true => failed.as_ref().map(|f| f.detail.clone()),
+                false => Some(LOCAL_SESSIONS_OFF.into()),
+            },
         ))
         .ok(),
         name: cfg.node_name.clone(),
-        state: if ready { "ready" } else { "refused" }.into(),
+        state: match (local, ready) {
+            (false, _) => "off",
+            (true, true) => "ready",
+            (true, false) => "refused",
+        }
+        .into(),
         failed_check: failed.as_ref().map(|f| f.id.as_str().to_string()),
-        failed_detail: failed.as_ref().map(|f| f.detail.clone()),
+        failed_detail: match local {
+            true => failed.as_ref().map(|f| f.detail.clone()),
+            false => Some(LOCAL_SESSIONS_OFF.into()),
+        },
         harness_id: adapter.id().into(),
         harness_pinned: adapter.pinned_version().into(),
         harness_found: found,
@@ -2318,6 +2341,35 @@ mod tests {
                 .find(|h| h.id == NativeAdapter::ID)
                 .unwrap();
             assert!(!native.mismatch(), "{native:?}");
+        }
+
+        /// `[runtime] local_sessions = false`: no check runs (no probe pod),
+        /// the node does not set its runtime up, and its row says `off`
+        /// rather than refused, with placement's local runtime not ready.
+        #[tokio::test]
+        async fn local_sessions_off_runs_no_check_and_records_off() {
+            let mut cfg = (*kubernetes(None)).clone();
+            cfg.runtime.local_sessions = false;
+            let cfg = Arc::new(cfg);
+            let (row, _, pods) = verify(&cfg).await;
+            assert!(pods.is_empty(), "{pods:?}");
+            assert_eq!(row.state, "off", "{row:?}");
+            assert_eq!(row.failed_check, None);
+            assert!(row
+                .failed_detail
+                .as_deref()
+                .is_some_and(|d| d.contains("local_sessions = false")));
+            assert!(crate::session::placing::node_health(Some(&row)).is_err());
+            assert!(row.runtimes().iter().all(|r| r.ready != Some(true)));
+            let backend = EmptyPool {
+                pods: Arc::default(),
+            };
+            assert!(!super::super::self_reconciles(&cfg, &backend));
+            // On, as every node is by default, it checks as before.
+            assert!(Config::default().runtime.local_sessions);
+            let (row, _, pods) = verify(&kubernetes(None)).await;
+            assert_eq!(pods, vec![gated_probe()]);
+            assert_ne!(row.state, "off");
         }
 
         /// No bundle yet: nothing is found, which is not a mismatch.

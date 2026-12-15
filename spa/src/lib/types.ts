@@ -32,7 +32,8 @@ export interface RepoNeeds {
 export interface NodeInfo {
   id: string
   name: string
-  state: 'ready' | 'refused' | 'unknown'
+  /** `off`: `[runtime] local_sessions = false`, so the node sets up no runtime of its own. */
+  state: 'ready' | 'refused' | 'unknown' | 'off'
   failed_check: string | null
   failed_detail: string | null
   /** What fixes the failed check, for this node's runtime and error. Absent from older builds. */

@@ -220,6 +220,7 @@ pub const KEYS: &[KeySpec] = &[
     live("mesh.home_url"),
     // [runtime]
     restart("runtime.kind"),
+    restart("runtime.local_sessions"),
     live("runtime.approved_images"),
     live("runtime.harness_memory"),
     // [runtime.podman]

@@ -115,6 +115,15 @@ export function nodeReadiness(node: NodeInfo): { canRun: boolean; label: string;
       detail: 'This node has not reported whether its isolated runtime is ready.',
     }
   }
+  // Off by configuration, its own runtime runs nothing: it can still take
+  // work while another of its runtimes (DigitalOcean) is ready.
+  if (node.state === 'off' && !node.runtimes?.some((runtime) => runtime.ready === true)) {
+    return {
+      canRun: false,
+      label: 'Local sessions off',
+      detail: 'This node runs no sessions of its own ([runtime] local_sessions = false) and has no other runtime ready.',
+    }
+  }
   if (node.state === 'refused') {
     const failure = [node.failed_check, node.failed_detail].filter((part): part is string => Boolean(part)).join(': ')
     return {
@@ -236,8 +245,11 @@ export function servingBanner(nodes: NodeInfo[]): { detail: string; href: string
   if (!self || self.state === 'refused') return null
   const readiness = nodeReadiness(self)
   if (readiness.canRun) return null
-  if (readiness.label === 'No model offered') {
+  if (readiness.label === 'No model offered' || readiness.label === 'Local sessions off') {
     if (nodes.some((node) => !node.is_self && nodeReadiness(node).canRun)) return null
+    if (readiness.label === 'Local sessions off') {
+      return { detail: 'its local sessions are off by configuration, and no other runtime or node is ready.', href: '/settings#nodes', action: 'Review setup' }
+    }
     return { detail: 'no connected provider offers it a model.', href: '/settings#nodes', action: 'Connect a provider' }
   }
   return {

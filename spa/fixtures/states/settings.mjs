@@ -1606,6 +1606,24 @@ export default [
       ],
     },
   }),
+  S('maintenance-local-off', '/settings#nodes', 'System: local sessions off by configuration', {
+    since: '#1547',
+    note: '`[runtime] local_sessions = false`: no isolation failure and no critical banner; the Runtime boundary card says local sessions are off by configuration, and DigitalOcean still runs sessions.',
+    over: {
+      '/api/nodes': [
+        selfNode({
+          state: 'off',
+          failed_check: null,
+          failed_detail: 'local sessions are off by configuration ([runtime] local_sessions = false): this node does not set up its own runtime, and places sessions on DigitalOcean or a peer',
+          runtimes: [
+            { runtime: 'kubernetes', tier: 'container', default: false, ready: false, not_ready: 'local sessions are off by configuration ([runtime] local_sessions = false)', limits: true },
+            { runtime: 'digitalocean', tier: 'microvm', default: true, cpu: 4, memory_bytes: 8 * 2 ** 30, max_sessions: 6, ready: true, sized_to_fit: true, limits: true },
+          ],
+        }),
+        peerNode(),
+      ],
+    },
+  }),
   S('maintenance-setup-disk-full', '/settings#nodes', 'System: the boundary setup ran out of disk and is not retried', {
     since: '#1549',
     note: 'A setup that failed with ENOSPC is not retried unchanged: the note says so and where to find room, with Set up again. The remedy is the node\'s own (#1548), for a full disk rather than the Podman wording.',
