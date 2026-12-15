@@ -360,7 +360,7 @@ pub async fn ensure(cfg: &Config) -> Result<Option<Ensured>, BundleError> {
     // Other Chrome versions go first, so their space is there for the fetch
     // (`crate::bundle::ensure` does the same).
     for old in superseded(&state, CHROME_VERSION) {
-        match std::fs::remove_dir_all(&old) {
+        match crate::bundle::remove_with_served_tars(&old, &state.join(crate::bundle::DIR)) {
             Ok(()) => {
                 tracing::info!(bundle = %old.display(), "removed a browser bundle of another Chrome version")
             }
