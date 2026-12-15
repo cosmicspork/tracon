@@ -759,6 +759,7 @@ fn setup_json() -> serde_json::Value {
                 "failures": retry.failures,
                 "retry_at_ms": retry.next_ms,
                 "stopped": retry.stopped(),
+                "disk_full": retry.disk_full,
             })
         }
         _ => serde_json::Value::Null,

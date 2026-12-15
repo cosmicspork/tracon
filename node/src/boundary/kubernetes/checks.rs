@@ -482,22 +482,36 @@ async fn sandbox_runtime(
     // own converge runs (as it does from its start) it is that converge's
     // to fetch: the check waits for it rather than holding the node's
     // start, and its listeners, for the download.
-    let building = crate::boundary::reconcile::running();
-    if building {
-        if let Some(why) = crate::boundary::checks::awaited_bundles(&b.cfg) {
-            return CheckResult::pending(CheckId::Runtime, why);
+    // Once that converge has failed, its error is the answer: fetching the
+    // bundle again here would download it twice per attempt, and fail the
+    // same way.
+    use crate::boundary::reconcile::Status;
+    let status = crate::boundary::reconcile::status();
+    let own_converge = status != Status::Idle;
+    match &status {
+        Status::Running => {
+            if let Some(why) = crate::boundary::checks::awaited_bundles(&b.cfg) {
+                return CheckResult::pending(CheckId::Runtime, why);
+            }
         }
-    } else if crate::bundle::managed(&b.cfg) {
-        if let Err(e) = crate::bundle::ensure(&b.cfg).await {
-            return CheckResult::fail(CheckId::Runtime, format!("harness bundle: {e}"));
+        Status::Failed(error) => {
+            if crate::boundary::checks::awaited_bundles(&b.cfg).is_some() {
+                return CheckResult::fail(CheckId::Runtime, error.clone());
+            }
         }
+        Status::Idle if crate::bundle::managed(&b.cfg) => {
+            if let Err(e) = crate::bundle::ensure(&b.cfg).await {
+                return CheckResult::fail(CheckId::Runtime, format!("harness bundle: {e}"));
+            }
+        }
+        Status::Idle => {}
     }
     let bundle = match provider.bundle(&dispatcher).await {
         Ok(bundle) => bundle,
         Err(e) => return CheckResult::fail(CheckId::Runtime, format!("harness bundle: {e}")),
     };
     // The catalogue's bundles, which a session's pod copies in the same way.
-    if !building {
+    if !own_converge {
         if let Err(e) = crate::service_bundle::ensure(&b.cfg).await {
             return CheckResult::fail(CheckId::Runtime, format!("browser bundle: {e}"));
         }

@@ -111,8 +111,10 @@ export interface SetupFailure {
   failures: number
   /** When the node tries again by itself; null when it will not. */
   retry_at_ms: number | null
-  /** The node has failed as often as it retries, and stopped. */
+  /** The node has failed as often as it retries, or for want of disk, and stopped. */
   stopped: boolean
+  /** The last setup failed because the disk is full, so the node does not retry it unchanged. */
+  disk_full?: boolean
 }
 
 export interface ProbeFailure {

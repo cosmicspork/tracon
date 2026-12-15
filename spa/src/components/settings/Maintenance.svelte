@@ -108,7 +108,7 @@
       <button class="btn" onclick={recheckBoundary} disabled={busy !== '' || !local}>{busy === 'boundary' ? 'Checking boundary…' : 'Recheck runtime boundary'}</button>
       {#if setupFailed}
         <p class="setup-failed" role="status">
-          {setupFailed.stopped ? `The node stopped setting up its boundary after ${setupFailed.failures} failed attempts` : 'The node’s last boundary setup failed'}: {setupFailed.error}. A recheck does not repair it; set it up again.
+          {setupFailed.disk_full ? 'The node’s last boundary setup ran out of disk, so it does not try again until there is room' : setupFailed.stopped ? `The node stopped setting up its boundary after ${setupFailed.failures} failed attempts` : 'The node’s last boundary setup failed'}: {setupFailed.error}. A recheck does not repair it; set it up again.
         </p>
         <button class="btn" onclick={setUpAgain} disabled={busy !== '' || !local}>{busy === 'setup' ? 'Setting up boundary…' : 'Set up again'}</button>
       {/if}
