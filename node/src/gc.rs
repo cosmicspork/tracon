@@ -1203,11 +1203,17 @@ pub async fn apple_builder(
 pub const DISK_FULL_HINT: &str = "the disk is full: `tracon gc` lists what can be reclaimed, \
      the image builder's cache included (`tracon gc --builder --apply`)";
 
+/// Whether an error says the disk is full (ENOSPC): a failure that trying
+/// again will not change until someone makes room.
+pub fn is_disk_full(text: &str) -> bool {
+    text.contains("No space left on device")
+}
+
 /// `failure`, with [`DISK_FULL_HINT`] when it failed for want of disk.
 pub fn with_disk_full_hint(
     mut failure: crate::boundary::BuildFailure,
 ) -> crate::boundary::BuildFailure {
-    let full = |text: &str| text.contains("No space left on device");
+    let full = is_disk_full;
     if (full(&failure.error) || full(&failure.log_tail)) && !failure.error.contains(DISK_FULL_HINT)
     {
         failure.error = format!("{}; {DISK_FULL_HINT}", failure.error.trim_end());

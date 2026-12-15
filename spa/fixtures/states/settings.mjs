@@ -1624,6 +1624,27 @@ export default [
       ],
     },
   }),
+  S('maintenance-setup-disk-full', '/settings#nodes', 'System: the boundary setup ran out of disk and is not retried', {
+    since: '#1549',
+    note: 'A setup that failed with ENOSPC is not retried unchanged: the note says so and where to find room, with Set up again.',
+    over: {
+      '/api/nodes': [
+        selfNode({
+          state: 'refused',
+          failed_check: 'runtime',
+          failed_detail: 'harness bundle: io: No space left on device (os error 28)',
+          setup: {
+            error: 'harness bundle: io: No space left on device (os error 28)',
+            failures: 1,
+            retry_at_ms: null,
+            stopped: true,
+            disk_full: true,
+          },
+        }),
+        peerNode(),
+      ],
+    },
+  }),
   // --- Configuration ---------------------------------------------------------
   S('config', '/settings#nodes', 'Configuration: every node.toml table', {
     since: 'PR 17',

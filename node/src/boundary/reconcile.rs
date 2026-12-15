@@ -27,7 +27,8 @@
 //!
 //! A converge that fails is tried again ([`upkeep`]): first a minute later,
 //! then twice as long after each failure, at most [`RETRY_CAP`] apart, and
-//! not again once [`RETRY_LIMIT`] in a row have failed. A success, a change
+//! not again once [`RETRY_LIMIT`] in a row have failed, nor at all after one
+//! that failed for want of disk, which waiting does not change. A success, a change
 //! in the definitions, or a setup the operator runs through the node
 //! ([`operator_setup`]) starts the count again. Only a setup in the node's
 //! own process pins the sandbox base the node runs ([`hold_unpinned`]), so
@@ -105,12 +106,16 @@ pub struct Retry {
     pub next: Option<Instant>,
     /// The same, as Unix milliseconds, for what the interface shows.
     pub next_ms: Option<i64>,
+    /// The last one failed because the disk is full: trying again unchanged
+    /// would only fail the same way (and fetch the bundle again), so the
+    /// node waits for someone to make room and set up again.
+    pub disk_full: bool,
 }
 
 impl Retry {
     /// Failed as often as it may: the node no longer tries by itself.
     pub fn stopped(&self) -> bool {
-        self.failures >= RETRY_LIMIT
+        self.failures >= RETRY_LIMIT || self.disk_full
     }
 }
 
@@ -118,6 +123,7 @@ static RETRY: Mutex<Retry> = Mutex::new(Retry {
     failures: 0,
     next: None,
     next_ms: None,
+    disk_full: false,
 });
 
 /// Woken whenever [`RETRY`] changes, so [`upkeep`] never sleeps past an
@@ -152,13 +158,18 @@ fn record<T>(result: &Result<T, BoundaryError>) {
             set_retry(Retry::default());
         }
         Err(error) => {
-            set(Status::Failed(error.to_string()));
+            let error = error.to_string();
+            let disk_full = crate::gc::is_disk_full(&error);
+            set(Status::Failed(error));
             let failures = retry().failures.saturating_add(1);
-            let delay = retry_delay(failures).filter(|_| UPKEEP.load(Ordering::Relaxed));
+            let delay = retry_delay(failures)
+                .filter(|_| UPKEEP.load(Ordering::Relaxed))
+                .filter(|_| !disk_full);
             set_retry(Retry {
                 failures,
                 next: delay.map(|d| Instant::now() + d),
                 next_ms: delay.map(|d| crate::store::now_ms() + d.as_millis() as i64),
+                disk_full,
             });
         }
     }
@@ -321,6 +332,17 @@ fn failed_note(error: &str, retry: Retry, now_ms: i64) -> String {
                 retry.failures + 1
             )
         }
+        None if retry.disk_full => {
+            let hint = match error.contains(crate::gc::DISK_FULL_HINT) {
+                true => String::new(),
+                false => format!("; {}", crate::gc::DISK_FULL_HINT),
+            };
+            format!(
+                "the node could not set up its boundary itself ({error}) and does not try again \
+                 by itself, since that would fail the same way until there is room{hint}; then \
+                 {again}"
+            )
+        }
         None if retry.stopped() => format!(
             "the node could not set up its boundary itself ({error}) and stopped trying after \
              {} attempts; {again}",
@@ -426,6 +448,7 @@ mod tests {
             failures: 2,
             next: None,
             next_ms: Some(1_000 + 120_000),
+            disk_full: false,
         };
         let note = failed_note("no network", retrying, 1_000);
         assert!(note.contains("(no network)"), "{note}");
@@ -443,6 +466,7 @@ mod tests {
             failures: RETRY_LIMIT,
             next: None,
             next_ms: None,
+            disk_full: false,
         };
         let note = failed_note("no network", stopped, 1_000);
         assert!(note.contains("stopped trying after 8 attempts"), "{note}");
@@ -455,6 +479,7 @@ mod tests {
             failures: 1,
             next: None,
             next_ms: None,
+            disk_full: false,
         };
         let note = failed_note("no network", unretried, 1_000);
         assert!(
@@ -462,5 +487,24 @@ mod tests {
             "{note}"
         );
         assert!(note.contains("`tracon setup`"), "{note}");
+    }
+
+    /// A disk-full failure is not retried unchanged: the note says so and
+    /// where to find room, and no attempt is scheduled.
+    #[test]
+    fn a_full_disk_is_not_tried_again_unchanged() {
+        let full = Retry {
+            failures: 1,
+            next: None,
+            next_ms: None,
+            disk_full: true,
+        };
+        assert!(full.stopped());
+        let error = "harness bundle: io: No space left on device (os error 28)";
+        let note = failed_note(error, full, 1_000);
+        assert!(note.contains("does not try again by itself"), "{note}");
+        assert!(note.contains("`tracon gc`"), "{note}");
+        assert!(!note.contains("after 1 attempts"), "{note}");
+        assert!(crate::gc::is_disk_full(error));
     }
 }

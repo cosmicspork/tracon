@@ -357,15 +357,8 @@ pub async fn ensure(cfg: &Config) -> Result<Option<Ensured>, BundleError> {
             error: e.to_string(),
         })?;
     let state = Config::state_dir();
-    let ensured = ensure_at(
-        &client,
-        &cfg.sandbox.release_url(),
-        &state,
-        env!("CARGO_PKG_VERSION"),
-        CHROME_VERSION,
-        arch,
-    )
-    .await?;
+    // Other Chrome versions go first, so their space is there for the fetch
+    // (`crate::bundle::ensure` does the same).
     for old in superseded(&state, CHROME_VERSION) {
         match std::fs::remove_dir_all(&old) {
             Ok(()) => {
@@ -376,6 +369,15 @@ pub async fn ensure(cfg: &Config) -> Result<Option<Ensured>, BundleError> {
             }
         }
     }
+    let ensured = ensure_at(
+        &client,
+        &cfg.sandbox.release_url(),
+        &state,
+        env!("CARGO_PKG_VERSION"),
+        CHROME_VERSION,
+        arch,
+    )
+    .await?;
     Ok(Some(ensured))
 }
 

@@ -768,10 +768,16 @@ pub async fn ensure(cfg: &Config) -> Result<Option<Ensured>, BundleError> {
     if !managed(cfg) {
         return Ok(None);
     }
-    let ensured = ensure_release(cfg).await?;
-    let state = Config::state_dir();
-    let version = env!("CARGO_PKG_VERSION");
-    for old in superseded(&state, version) {
+    // The old bundles go first: on a nearly full volume the space they hold
+    // is what the new one is fetched into, and a fetch that failed for want
+    // of it would otherwise leave them in place for every retry.
+    remove_superseded(&Config::state_dir(), env!("CARGO_PKG_VERSION"));
+    ensure_release(cfg).await.map(Some)
+}
+
+/// Removes [`superseded`] bundles, each logged.
+pub fn remove_superseded(state_dir: &Path, keep_version: &str) {
+    for old in superseded(state_dir, keep_version) {
         match std::fs::remove_dir_all(&old) {
             Ok(()) => {
                 tracing::info!(bundle = %old.display(), "removed a harness bundle of another version")
@@ -781,7 +787,6 @@ pub async fn ensure(cfg: &Config) -> Result<Option<Ensured>, BundleError> {
             }
         }
     }
-    Ok(Some(ensured))
 }
 
 /// This release's bundle for this host, fetched into the node's own place
@@ -963,6 +968,37 @@ pub(crate) mod tests {
             std::fs::read(refetched.path().join("bin/claude")).unwrap(),
             b"claude"
         );
+    }
+
+    /// The old version's bundle is removed before the new one is fetched,
+    /// so a fetch that fails (as one does for want of disk) does not leave
+    /// it holding the space every retry needs.
+    #[tokio::test]
+    async fn the_old_bundle_is_gone_before_the_new_one_is_fetched() {
+        let release = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        publish(release.path(), "1.0.0", FILES);
+        let (url, _) = serve(release.path().to_path_buf()).await;
+        let client = reqwest::Client::new();
+        let old = ensure_at(&client, &url, state.path(), "1.0.0", "amd64")
+            .await
+            .unwrap();
+        assert!(old.path().is_dir());
+
+        // 1.1.0 is not published: its fetch fails, as a full disk makes it.
+        remove_superseded(state.path(), "1.1.0");
+        let failed = ensure_at(&client, &url, state.path(), "1.1.0", "amd64").await;
+        assert!(failed.is_err());
+        assert!(!old.path().exists(), "the 1.0.0 bundle was kept");
+
+        // Once it is published, it fetches into the room the old one left.
+        publish(release.path(), "1.1.0", FILES);
+        remove_superseded(state.path(), "1.1.0");
+        let new = ensure_at(&client, &url, state.path(), "1.1.0", "amd64")
+            .await
+            .unwrap();
+        assert!(matches!(new, Ensured::Fetched(_)), "{new:?}");
+        assert!(superseded(state.path(), "1.1.0").is_empty());
     }
 
     #[tokio::test]
