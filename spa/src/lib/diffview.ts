@@ -450,11 +450,19 @@ export function heavy(file: DiffFile): { kind: 'generated' | 'large'; why: strin
   return null
 }
 
-/** Rows a file's merge view will take, before it is drawn: what its place is held at. */
-export function estimatedRows(sides: Pick<FileSides, 'bLines' | 'blocks'>, mode: DiffMode): number {
-  let rows = sides.bLines.length
-  for (const k of sides.blocks) rows += mode === 'split' ? Math.max(0, k.aN - k.bN) : k.aN
-  return rows
+/**
+ * Rows a file's merge view will take, before it is drawn: what its place is
+ * held at. Hunk headers (the rows with no line number) are counted apart
+ * from the lines, since a header row can be drawn taller than a line.
+ */
+export function estimatedRows(
+  sides: Pick<FileSides, 'bLines' | 'blocks'>,
+  mode: DiffMode,
+): { lines: number; headers: number } {
+  const headers = sides.bLines.filter((line) => line === null).length
+  let lines = sides.bLines.length - headers
+  for (const k of sides.blocks) lines += mode === 'split' ? Math.max(0, k.aN - k.bN) : k.aN
+  return { lines, headers }
 }
 
 /** The nearest ancestor that scrolls `from` vertically, or null for the window. */
