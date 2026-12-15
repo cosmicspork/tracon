@@ -775,10 +775,11 @@ pub async fn ensure(cfg: &Config) -> Result<Option<Ensured>, BundleError> {
     ensure_release(cfg).await.map(Some)
 }
 
-/// Removes [`superseded`] bundles, each logged.
+/// Removes [`superseded`] bundles, each logged, and the tars served from
+/// them.
 pub fn remove_superseded(state_dir: &Path, keep_version: &str) {
     for old in superseded(state_dir, keep_version) {
-        match std::fs::remove_dir_all(&old) {
+        match remove_with_served_tars(&old, &state_dir.join(DIR)) {
             Ok(()) => {
                 tracing::info!(bundle = %old.display(), "removed a harness bundle of another version")
             }
@@ -787,6 +788,32 @@ pub fn remove_superseded(state_dir: &Path, keep_version: &str) {
             }
         }
     }
+}
+
+/// Removes a bundle's version directory and, from `served`, the tar packed
+/// from each of its architectures' directories
+/// (`crate::provider::kubernetes::served_tar_name`), which nothing will serve
+/// again either. Without this a Kubernetes node keeps every past release's
+/// tar until a `tracon gc` sweep.
+pub fn remove_with_served_tars(version_dir: &Path, served: &Path) -> std::io::Result<()> {
+    let tars: Vec<PathBuf> = std::fs::read_dir(version_dir)?
+        .flatten()
+        .filter(|entry| entry.path().is_dir())
+        .map(|entry| served.join(crate::provider::kubernetes::served_tar_name(&entry.path())))
+        .collect();
+    std::fs::remove_dir_all(version_dir)?;
+    for tar in tars {
+        match std::fs::remove_file(&tar) {
+            Ok(()) => {
+                tracing::info!(tar = %tar.display(), "removed the served tar of an old bundle")
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                tracing::warn!(tar = %tar.display(), %error, "could not remove the served tar of an old bundle")
+            }
+        }
+    }
+    Ok(())
 }
 
 /// This release's bundle for this host, fetched into the node's own place
@@ -999,6 +1026,34 @@ pub(crate) mod tests {
             .unwrap();
         assert!(matches!(new, Ensured::Fetched(_)), "{new:?}");
         assert!(superseded(state.path(), "1.1.0").is_empty());
+    }
+
+    /// The tar a Kubernetes node packed from an old bundle goes with it;
+    /// the current bundle's tar stays.
+    #[test]
+    fn an_old_bundles_served_tar_goes_with_it() {
+        let state = tempfile::tempdir().unwrap();
+        let served = state.path().join(DIR);
+        let old = managed_dir(state.path(), "1.0.0", "amd64");
+        let new = managed_dir(state.path(), "1.1.0", "amd64");
+        for dir in [&old, &new] {
+            std::fs::create_dir_all(dir).unwrap();
+            let tar = served.join(crate::provider::kubernetes::served_tar_name(dir));
+            std::fs::write(tar, b"tar").unwrap();
+        }
+        remove_superseded(state.path(), "1.1.0");
+        let tars: Vec<String> = std::fs::read_dir(&served)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with("served-"))
+            .collect();
+        assert_eq!(
+            tars,
+            vec![crate::provider::kubernetes::served_tar_name(&new)]
+        );
+        assert!(!old.exists());
+        assert!(new.is_dir());
     }
 
     #[tokio::test]
