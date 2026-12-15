@@ -1268,7 +1268,7 @@
         <span class="chip" class:bad={refused && !store.node?.reconciling}>{store.node?.reconciling ? 'setting up' : store.node?.state ?? '…'}</span>
       </div>
       {#if refused && store.node}
-        <p class="why"><b>{store.node.failed_check}: {store.node.failed_detail}</b>{#if !store.node.reconciling}<i>{remedy(store.node.failed_check)}</i>{/if}</p>
+        <p class="why"><b>{store.node.failed_check}: {store.node.failed_detail}</b>{#if !store.node.reconciling}<i>{remedy(store.node.failed_check, store.node.remedy)}</i>{/if}</p>
       {/if}
       <!-- Off the rail, which shows a light rather than this sentence. -->
       {#if store.awake?.error}

@@ -1608,13 +1608,14 @@ export default [
   }),
   S('maintenance-setup-disk-full', '/settings#nodes', 'System: the boundary setup ran out of disk and is not retried', {
     since: '#1549',
-    note: 'A setup that failed with ENOSPC is not retried unchanged: the note says so and where to find room, with Set up again.',
+    note: 'A setup that failed with ENOSPC is not retried unchanged: the note says so and where to find room, with Set up again. The remedy is the node\'s own (#1548), for a full disk rather than the Podman wording.',
     over: {
       '/api/nodes': [
         selfNode({
           state: 'refused',
           failed_check: 'runtime',
           failed_detail: 'harness bundle: io: No space left on device (os error 28)',
+          remedy: 'the disk is full: `tracon gc` lists what can be reclaimed, the image builder\'s cache included (`tracon gc --builder --apply`), or grow the volume; then Set up again under Settings › Nodes',
           setup: {
             error: 'harness bundle: io: No space left on device (os error 28)',
             failures: 1,

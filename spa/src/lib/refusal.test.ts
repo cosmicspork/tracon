@@ -22,3 +22,9 @@ test('an unknown or absent check still says where to look', () => {
   expect(remedy(null)).toBe(fallback)
   expect(remedy(undefined)).toBe(fallback)
 })
+
+test("the node's own remedy wins over the table", () => {
+  const given = 'the disk is full: `tracon gc` lists what can be reclaimed'
+  expect(remedy('runtime', given)).toBe(given)
+  expect(remedy('runtime', null)).toContain('node.toml')
+})
