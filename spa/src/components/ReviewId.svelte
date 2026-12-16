@@ -1,7 +1,8 @@
 <script lang="ts">
   // A review as its header names it: the generated name (renamable, as
   // everywhere) and a short id chip, the form agents write in notes. Clicking
-  // either opens the full id with a Copy button: a click, never a hover, so a
+  // either opens the full id with a Copy id button (the name's own copy
+  // button copies the name): a click, never a hover, so a
   // phone reads it the same way.
   import { tick } from 'svelte'
 
@@ -80,7 +81,7 @@
   {#if open}
     <span class="panel popover" id={panelId} role="dialog" aria-label="Review id" bind:this={panel} style:top="{at.top}px" style:left="{at.left}px">
       <code>{id}</code>
-      <button type="button" class="btn" onclick={copy}>{copied ? 'Copied' : 'Copy'}</button>
+      <button type="button" class="btn" onclick={copy}>{copied ? 'Copied' : 'Copy id'}</button>
     </span>
   {/if}
 </span>
@@ -104,6 +105,7 @@
     background: var(--s2);
     color: var(--ink2);
     cursor: pointer;
+    user-select: none;
   }
   .idchip:hover,
   .idchip[aria-expanded='true'] {

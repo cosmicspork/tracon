@@ -215,6 +215,8 @@ impl Store {
             }
             "task" => "SELECT id, channel, created_ms FROM work_item WHERE deleted = 0",
             "transfer" => "SELECT id, channel, created_ms FROM transfer",
+            "issue" => "SELECT id, channel, created_ms FROM operator_issue",
+            "question" => "SELECT id, channel, created_ms FROM operator_question",
             "check" => {
                 "SELECT c.id, COALESCE(s.channel, ''), c.started_ms FROM check_run c
                  LEFT JOIN session s ON s.id = c.session_id"
@@ -235,7 +237,7 @@ impl Store {
     }
 
     /// Which named kind the record `id` is, if it is a session, review,
-    /// report, approval or task this node holds. Ids are global, so one id
+    /// report, approval, task, issue draft or question this node holds. Ids are global, so one id
     /// is at most one of them.
     pub fn kind_of_record(&self, id: &str) -> Result<Option<String>> {
         let conn = self.conn.lock().unwrap();
@@ -246,6 +248,8 @@ impl Store {
                    FROM review WHERE id = ?1
                  UNION ALL SELECT 'approval' FROM approval WHERE id = ?1
                  UNION ALL SELECT 'task' FROM work_item WHERE id = ?1 AND deleted = 0
+                 UNION ALL SELECT 'issue' FROM operator_issue WHERE id = ?1
+                 UNION ALL SELECT 'question' FROM operator_question WHERE id = ?1
                  LIMIT 1",
                 [id],
                 |r| r.get(0),

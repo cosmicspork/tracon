@@ -40,6 +40,10 @@ pub mod kind {
     pub const TASK: &str = "task";
     pub const TRANSFER: &str = "transfer";
     pub const CHECK: &str = "check";
+    /// An issue a session drafted with `report_issue`.
+    pub const ISSUE: &str = "issue";
+    /// A question a session asked the operator.
+    pub const QUESTION: &str = "question";
     pub const NODE: &str = "node";
 }
 

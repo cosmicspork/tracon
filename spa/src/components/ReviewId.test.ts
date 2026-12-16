@@ -110,7 +110,7 @@ test.skipIf(!browser)('the id chip shows the first 8 hex digits and opens the fu
   expect(await page.getByRole('dialog').count()).toBe(0)
   await chip.click()
   expect(await page.getByRole('dialog').locator('code').textContent()).toBe(ID)
-  await page.getByRole('dialog').getByRole('button', { name: 'Copy' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Copy id' }).click()
   expect(await page.evaluate(() => (window as unknown as { copied?: string }).copied)).toBe(ID)
   expect(await page.getByRole('dialog').getByRole('button', { name: 'Copied' }).isVisible()).toBe(true)
   await page.close()
@@ -125,5 +125,34 @@ test.skipIf(!browser)('clicking the name opens it too, and a click outside or Es
   await page.locator('.idchip').click()
   await page.keyboard.press('Escape')
   expect(await page.getByRole('dialog').count()).toBe(0)
+  await page.close()
+})
+
+test.skipIf(!browser)("the name's copy button takes the name; Alt-click takes the raw id", async () => {
+  const page = await open()
+  const name = await page.locator('[data-testid="name"] .n').textContent()
+  expect(name).toMatch(/^review-/)
+  const button = page.locator('[data-testid="name"] .copy').first()
+  expect(await button.getAttribute('title')).toContain('Copy name')
+  await button.click()
+  expect(await page.evaluate(() => (window as unknown as { copied?: string }).copied)).toBe(name!)
+  await button.click({ modifiers: ['Alt'] })
+  expect(await page.evaluate(() => (window as unknown as { copied?: string }).copied)).toBe(ID)
+  await page.close()
+})
+
+test.skipIf(!browser)('selecting across the name copies the name and no button glyphs', async () => {
+  const page = await open()
+  const text = await page.evaluate(() => {
+    const el = document.querySelector('[data-testid="name"]')!
+    const range = document.createRange()
+    range.selectNodeContents(el)
+    const sel = window.getSelection()!
+    sel.removeAllRanges()
+    sel.addRange(range)
+    return sel.toString()
+  })
+  const name = await page.locator('[data-testid="name"] .n').textContent()
+  expect(text.trim()).toBe(name!)
   await page.close()
 })

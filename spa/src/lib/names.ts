@@ -22,6 +22,8 @@ export type NameKind =
   | 'task'
   | 'transfer'
   | 'check'
+  | 'issue'
+  | 'question'
   | 'node'
 
 export const DOMAIN = 'tracon/name/v1'
