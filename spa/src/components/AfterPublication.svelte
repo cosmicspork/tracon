@@ -44,11 +44,11 @@
 
 {#if forge && forge.state === 'open' && (checks.length > 0 || followNote)}
   <div class="after m" aria-label="After publication">
-    <span class="h">after publication</span>
-    {#if forge.published_sha}<span title="the revision the node published">published {short(forge.published_sha)}</span>{/if}
-    {#if moved}<span class="wait" title="commits the node did not publish">head {short(forge.head_sha)}</span>{/if}
+    <span class="h">After publication</span>
+    {#if forge.published_sha}<span title="the revision the node published">published <code>{short(forge.published_sha)}</code></span>{/if}
+    {#if moved}<span class="wait" title="commits the node did not publish">head <code>{short(forge.head_sha)}</code></span>{/if}
     {#each checks as [name, state] (name)}
-      <span class="chk {state}">{name} · {state}</span>
+      <span class="chk {state}"><code>{name}</code> · {state}</span>
     {/each}
     {#if followNote}
       <span>{followNote}</span>
@@ -71,7 +71,7 @@
     flex-wrap: wrap;
     align-items: baseline;
     gap: 4px 14px;
-    font: 12px var(--mono);
+    font: 12.5px var(--sans);
     color: var(--dim);
     margin: 6px 0 0;
   }

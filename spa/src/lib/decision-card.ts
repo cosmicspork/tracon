@@ -9,7 +9,7 @@ import { api } from './api'
 import { intentLabel } from './attention'
 import { formatExpiry } from './format'
 import { ICON } from './icons'
-import { draftHref, draftSummary } from './issue-draft'
+import { draftHref, draftSummary, ISSUE_REPO } from './issue-draft'
 import { cannotReach, HELD_TITLE, nodeById, nodeLabel, STALE_TITLE, staleReason, unreachableReason } from './nodes'
 import {
   argumentsHash,
@@ -89,7 +89,7 @@ export interface DecisionModel {
   titleHref: string | null
   meta: MetaPart[]
   /** What the session was started to do, and the ways into it. */
-  intent: { text: string; session_id: string | null; task_id: string | null } | null
+  intent: { text: string; branch: string | null; session_id: string | null; task_id: string | null } | null
   /** The item's own page. */
   href: string | null
   slots: { open: CardAction | null; no: CardAction | null; yes: CardAction | null }
@@ -124,6 +124,13 @@ function rawCommand(p: Pick<Permission, 'raw_input'>): string | null {
   }
 }
 
+/** What the session was started to do, its branch apart so it is set as an identifier. */
+function intentLine(p: Permission): DecisionModel['intent'] {
+  const branch = p.intent?.branch ?? null
+  const text = intentLabel(p.intent && branch ? { ...p, intent: { ...p.intent, branch: null } } : p)
+  return { text, branch, session_id: p.session_id ?? null, task_id: p.intent?.work_item_id ?? null }
+}
+
 export function permissionCard(p: Permission, ctx: CardContext): DecisionModel {
   const owner = nodeById(ctx.nodes, p.node_id)
   const peer = !owner?.is_self
@@ -152,7 +159,7 @@ export function permissionCard(p: Permission, ctx: CardContext): DecisionModel {
   const named = egress || options.some((o) => o.kind === 'allow_channel')
   const label = (kind: string, name: string) => (named ? name : ({ allow_once: 'Allow', reject_once: 'Deny' } as Record<string, string>)[kind] ?? name)
 
-  const meta: MetaPart[] = [{ text: where, icon: ICON.runner }, { text: p.kind ?? 'tool' }]
+  const meta: MetaPart[] = [{ text: where, icon: ICON.runner, code: true }, { text: p.kind ?? 'tool' }]
   meta.push({ text: lapsed ? (approval ? 'expired · nothing ran' : 'expired · denied by default') : formatExpiry(p.expires_ms, ctx.now) })
   if (!lapsed) {
     const why = warmUp
@@ -256,7 +263,7 @@ export function permissionCard(p: Permission, ctx: CardContext): DecisionModel {
     title: p.title,
     titleHref: null,
     meta,
-    intent: { text: intentLabel(p), session_id: p.session_id ?? null, task_id: p.intent?.work_item_id ?? null },
+    intent: intentLine(p),
     href: open?.href ?? null,
     slots: { open, no, yes },
     extras,
@@ -274,9 +281,10 @@ export function issueCard(i: OperatorIssue, ctx: CardContext): DecisionModel {
   const waiting = i.state === 'draft' || i.state === 'uncertain'
   const stale = held === null ? staleReason(ctx.nodes, i.held_by) : null
   const href = draftHref(i)
-  const meta: MetaPart[] = draftSummary(i).map((text) => ({ text }))
+  // The repository it publishes to is an identifier; the counts are words.
+  const meta: MetaPart[] = draftSummary(i).map((text) => (text === `→ ${ISSUE_REPO}` ? { text: ISSUE_REPO, icon: '→', code: true } : { text }))
   if (i.state !== 'draft') meta.push({ text: i.state === 'uncertain' ? 'publication uncertain · open it to reconcile' : i.state })
-  if (i.held_by) meta.push({ text: nodeLabel(ctx.nodes, i.held_by), icon: ICON.runner })
+  if (i.held_by) meta.push({ text: nodeLabel(ctx.nodes, i.held_by), icon: ICON.runner, code: true })
   if (i.session_id) meta.push({ text: 'session', href: `/sessions/${i.session_id}` })
   const notes: CardNote[] = []
   if (stale) notes.push({ kind: 'stale', text: stale, title: STALE_TITLE })

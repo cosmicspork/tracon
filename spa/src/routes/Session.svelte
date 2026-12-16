@@ -814,7 +814,7 @@
           : 'its work is published and it went idle; container stopped, egress revoked, workspace kept'}</b
       >
       {#if continuedAs}
-        <Name kind="session" id={continuedAs.id} href="/sessions/{continuedAs.id}" class="lnk" prefix="continued as " />
+        continued as <Name kind="session" id={continuedAs.id} href="/sessions/{continuedAs.id}" class="lnk" />
       {/if}
     </div>
   {:else if session.end_reason === 'continued' && continuedAs}
@@ -826,14 +826,14 @@
     <div class="banner dim">
       moved to another node <b>· its open reviews stay here as they were; its workspace is kept until gc</b>
       {#if continuedAs}
-        <Name kind="session" id={continuedAs.id} href="/sessions/{continuedAs.id}" class="lnk" prefix="continues as " />
+        continues as <Name kind="session" id={continuedAs.id} href="/sessions/{continuedAs.id}" class="lnk" />
       {/if}
     </div>
   {:else if session.end_reason === 'node_restart'}
     <div class="banner dim">
       ended by a node restart <b>· you did not stop it; its workspace is kept</b>
       {#if continuedAs}
-        <Name kind="session" id={continuedAs.id} href="/sessions/{continuedAs.id}" class="lnk" prefix="continued as " />
+        continued as <Name kind="session" id={continuedAs.id} href="/sessions/{continuedAs.id}" class="lnk" />
       {/if}
     </div>
   {:else if session.end_reason === 'provider_exhausted'}
@@ -842,14 +842,14 @@
         >· {exhaustion?.fallback ? `to carry on with ${exhaustion.fallback}` : 'its workspace is kept'}</b
       >
       {#if continuedAs}
-        <Name kind="session" id={continuedAs.id} href="/sessions/{continuedAs.id}" class="lnk" prefix="continued as " />
+        continued as <Name kind="session" id={continuedAs.id} href="/sessions/{continuedAs.id}" class="lnk" />
       {/if}
     </div>
   {:else if session.end_reason === 'harness_died'}
     <div class="banner crit">
       its harness died <b>· {session.last_error ?? 'it was not started again'} · its workspace is kept</b>
       {#if continuedAs}
-        <Name kind="session" id={continuedAs.id} href="/sessions/{continuedAs.id}" class="lnk" prefix="continued as " />
+        continued as <Name kind="session" id={continuedAs.id} href="/sessions/{continuedAs.id}" class="lnk" />
       {/if}
     </div>
   {:else if session.end_reason === 'item_close'}

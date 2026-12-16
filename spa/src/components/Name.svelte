@@ -160,7 +160,10 @@
   .name {
     white-space: nowrap;
   }
-  .n {
+  /* A name is an identifier, so it is set in mono whether or not it links,
+     inside a sentence or a row of facts in the text face. */
+  .n,
+  .name a {
     font-family: var(--mono);
     font-size: 0.95em;
   }

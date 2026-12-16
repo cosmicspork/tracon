@@ -240,7 +240,7 @@
     <div class="phead">
       <h1 class="h4">
         {doc?.title || slug}
-        <b>{slug}{doc ? ` · ${formatAge(doc.updated_ms, clock.now)}` : missing ? ' · new' : ''}{#if doc}{' · '}<Name id={doc.hash} label={shortHash(doc.hash)} />{/if}</b>
+        <b><code>{slug}</code>{doc ? ` · ${formatAge(doc.updated_ms, clock.now)}` : missing ? ' · new' : ''}{#if doc}{' · '}<Name id={doc.hash} label={shortHash(doc.hash)} />{/if}</b>
         {#if doc?.format === 'html'}<span class="chip solid">HTML</span>{/if}
         {#if doc?.archived}<span class="chip solid">archived</span>{/if}
         {#if doc?.pinned}<span class="chip solid">pinned</span>{/if}
@@ -322,8 +322,8 @@
           {#if doc.bundle_files?.length}<span class="acts"><button class="lnk" type="button" aria-expanded={showFiles} onclick={() => (showFiles = !showFiles)}>{showFiles ? 'hide files' : 'show files'}</button></span>{/if}
         </div>
         <dl class="kv">
-          <dt>Source</dt><dd>{doc.source_name}</dd>
-          <dt>Entry</dt><dd>{doc.entry_path}</dd>
+          <dt>Source</dt><dd><code>{doc.source_name}</code></dd>
+          <dt>Entry</dt><dd><code>{doc.entry_path}</code></dd>
           <dt>Generation</dt><dd><Name id={doc.hash} label={shortHash(doc.hash)} /></dd>
         </dl>
         {#if showFiles && doc.bundle_files?.length}

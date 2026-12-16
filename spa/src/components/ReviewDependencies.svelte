@@ -40,7 +40,7 @@
       {#each together as r (r.review_id)}
         <li>
           <Name kind="review" id={r.review_id} href="/reviews/{r.review_id}" hint={r.title} />
-          {#if r.project}<span>{r.project}</span>{/if}
+          {#if r.project}<code>{r.project}</code>{/if}
           <span class="state">{r.state}</span>
           {#if r.order}<span class="order">{r.order}</span>{/if}
         </li>

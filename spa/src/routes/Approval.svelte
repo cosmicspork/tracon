@@ -471,6 +471,11 @@
     else leaveAfterVerdict(router, { prefix: '/approvals', id, from: openedFrom, fallback })
   }
 
+  /** An argument whose value is an identifier (a sha, an id, a path, a branch): typed in mono. */
+  function identifierKey(key: string): boolean {
+    return /(^|_)(sha|id|path|branch|slug|ref|repo)$/.test(key)
+  }
+
   function display(v: unknown): string {
     if (v === undefined || v === null || v === '') return '—'
     return typeof v === 'string' ? v : JSON.stringify(v)
@@ -1105,6 +1110,7 @@
                 </select>
               {:else}
                 <input
+                  class:mono={identifierKey(f.key)}
                   value={String(v ?? '')}
                   inputmode={f.kind === 'integer' || f.kind === 'number' ? 'decimal' : undefined}
                   disabled={busy}
@@ -1386,6 +1392,9 @@
   }
   .afield textarea.mono {
     font: 12.5px/1.45 var(--mono);
+  }
+  .afield input.mono {
+    font: 12.5px var(--mono);
   }
   .afield textarea.list {
     white-space: pre;

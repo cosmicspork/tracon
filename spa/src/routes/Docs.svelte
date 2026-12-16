@@ -236,7 +236,7 @@
     <div>
       <div class="ti">{d.title}</div>
       <div class="qrow-meta">
-        <span>{d.slug.startsWith('plan-') ? 'plan' : d.slug}</span>
+        {#if d.slug.startsWith('plan-')}<span>plan</span>{:else}<code>{d.slug}</code>{/if}
         {#if d.format === 'html'}<span class="chip solid">HTML</span>{/if}
         {#if d.pinned}<span class="chip solid">pinned</span>{/if}
       </div>

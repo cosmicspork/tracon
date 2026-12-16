@@ -26,6 +26,7 @@ export interface SetupStatus {
 export interface SetupStep {
   id: 'podman' | 'container' | 'services' | 'service' | 'cli'
   title: string
+  /** A sentence; a path in it is between backticks, and is shown as code. */
   detail: string
   command?: string
   href?: string
@@ -71,22 +72,22 @@ function serviceStep(s: SetupStatus): SetupStep {
 function cliStep(s: SetupStatus): SetupStep {
   const step = { id: 'cli' as const, title: 'Command line', blocking: false }
   if (s.cli_version === null) {
-    return { ...step, done: false, detail: `Installs tracon at ${s.cli_path ?? '~/.local/bin/tracon'} for your terminal and the service.` }
+    return { ...step, done: false, detail: `Installs tracon at \`${s.cli_path ?? '~/.local/bin/tracon'}\` for your terminal and the service.` }
   }
   if (s.sidecar_version && s.cli_version !== s.sidecar_version) {
-    return { ...step, done: false, detail: `${s.cli_path} is v${s.cli_version}; this app carries v${s.sidecar_version}.` }
+    return { ...step, done: false, detail: `\`${s.cli_path}\` is v${s.cli_version}; this app carries v${s.sidecar_version}.` }
   }
   if (s.path_hint) {
     return { ...step, done: false, detail: 'Installed, but your shell does not look there. Add this to your shell profile:', command: s.path_hint }
   }
-  return { ...step, done: true, detail: `v${s.cli_version} at ${s.cli_path}.` }
+  return { ...step, done: true, detail: `v${s.cli_version} at \`${s.cli_path}\`.` }
 }
 
 // Linux: rootless Podman.
 function podmanSteps(s: SetupStatus): SetupStep[] {
   return [
     s.podman
-      ? { id: 'podman', title: 'Podman', done: true, blocking: true, detail: `Found at ${s.podman}.` }
+      ? { id: 'podman', title: 'Podman', done: true, blocking: true, detail: `Found at \`${s.podman}\`.` }
       : {
           id: 'podman',
           title: 'Podman',
@@ -115,7 +116,7 @@ function containerSteps(s: SetupStatus): SetupStep[] {
       },
     ]
   }
-  const found: SetupStep = { id: 'container', title: 'Apple container', done: true, blocking: true, detail: `Found at ${s.container}.` }
+  const found: SetupStep = { id: 'container', title: 'Apple container', done: true, blocking: true, detail: `Found at \`${s.container}\`.` }
   const services: SetupStep =
     s.services === 'running'
       ? { id: 'services', title: 'container services', done: true, blocking: true, detail: 'Running.' }

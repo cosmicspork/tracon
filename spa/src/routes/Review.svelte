@@ -1268,7 +1268,7 @@
       {:else}
         <!-- The review's older record of the same checks. -->
         <div class="checks">
-          {#each checks as c, index (index)}{@const running = c.outcome === 'running'}<span class="chip" class:ok={c.ok} class:bad={!c.ok && !running} title={c.ok ? undefined : c.tail}>{c.ok ? '✓' : running ? '…' : '✗'} {c.command}{running ? ' · running' : ` · ${Math.round(c.ms / 1000)}s`}</span>{/each}
+          {#each checks as c, index (index)}{@const running = c.outcome === 'running'}<span class="chip" class:ok={c.ok} class:bad={!c.ok && !running} title={c.ok ? undefined : c.tail}>{c.ok ? '✓' : running ? '…' : '✗'} <code>{c.command}</code>{running ? ' · running' : ` · ${Math.round(c.ms / 1000)}s`}</span>{/each}
         </div>
       {/if}
     </div>
@@ -1324,7 +1324,7 @@
         <span
           class="chip warn"
           title="Force-push over the branch as submitted"
-          >rewrites history · replaces {intent.lease?.slice(0, 8)}</span
+          >rewrites history · replaces <code>{intent.lease?.slice(0, 8)}</code></span
         >
       {/if}
       {#if drafting}
@@ -1377,7 +1377,7 @@
     <section class="since">
       <div class="h4">
         Since your last verdict
-        <b>{sinceReviewed.head_sha.slice(0, 8)} → {review.head_sha.slice(0, 8)}</b>
+        <b><code>{sinceReviewed.head_sha.slice(0, 8)}</code> → <code>{review.head_sha.slice(0, 8)}</code></b>
       </div>
       {#each sinceReviewed.responses as r, i (i)}
         <div class="response">
@@ -1391,7 +1391,7 @@
             {:else if r.files.length === 0}
               answered with no change to the files
             {:else}
-              answered in {r.files.map((f) => f.path).join(', ')}
+              answered in {#each r.files as f, fi (fi)}{fi ? ', ' : ''}<code>{f.path}</code>{/each}
             {/if}
           </span>
         </div>
@@ -1497,7 +1497,7 @@
 
   {#if !closed && stale.length > 0}
     <div class="banner crit">
-      changed since submit <b>· {stale.join(', ')} · approve is disabled; ask the agent to resubmit</b>
+      changed since submit <b>· {#each stale as p, i (p)}{i ? ', ' : ''}<code>{p}</code>{/each} · approve is disabled; ask the agent to resubmit</b>
     </div>
   {/if}
 
@@ -1787,15 +1787,15 @@
     <div class="decided" class:approved={review.state === 'approved'}>
       {#if review.state === 'approved'}
         {#if landed}
-          approved and published as
+          Approved and published as
           <a href={landed.url} target="_blank" rel="noreferrer">{landed.number !== null ? `${noun} ${landed.number}` : landed.url}</a>
         {:else}
-          approved
+          Approved
         {/if}
       {:else if review.state === 'gone'}
-        closed <b>· no longer open on the node that held it</b>
+        Closed <b>· no longer open on the node that held it</b>
       {:else}
-        {review.state}{#if review.verdict_reason}<b>{` · ${review.verdict_reason}`}</b>{/if}
+        {CLOSED_LABEL[review.state] ?? review.state}{#if review.verdict_reason}<b>{` · ${review.verdict_reason}`}</b>{/if}
       {/if}
     </div>
     {#if session?.work_item_id}
@@ -2466,7 +2466,7 @@
     margin: 10px 0 6px;
   }
   .tabs button {
-    font: 12px var(--mono);
+    font: 12.5px var(--sans);
     padding: 4px 10px;
     border: 1px solid var(--rule);
     border-radius: 4px;
@@ -2519,7 +2519,7 @@
     border-radius: 4px;
     background: linear-gradient(90deg, var(--wash-dim), var(--s1) 50%);
     padding: 10px 12px;
-    font: 12.5px var(--mono);
+    font: 13px var(--sans);
     color: var(--ink2);
     overflow-wrap: anywhere;
   }

@@ -420,15 +420,15 @@ kbd.outline {
   padding: 2px 5px;
 }
 
-/* A compact segmented choice, in mono, as the transcript's density: a --s1
-   track and a --s3 chosen segment. */
+/* A compact segmented choice, at the transcript's density: a --s1 track and
+   a --s3 chosen segment. */
 .segmented.compact {
   background: var(--s1);
   border-radius: 4px;
   padding: 2px;
 }
 .segmented.compact button {
-  font: 12px/1 var(--mono);
+  font: 12.5px/1 var(--sans);
   padding: 8px 12px;
   min-height: 32px;
   border-radius: 3px;
@@ -480,7 +480,7 @@ a.qrow:hover { --tone-ground: var(--s2); background-color: var(--s2); }
 .qrow.tone-crit .ti > em { color: var(--crit); }
 .qrow .ti .br { font: 13px var(--mono); }
 .qrow .ti .sid { font: 11.5px var(--mono); color: var(--dim); margin-left: 8px; }
-.qrow > .side { display: flex; align-items: center; gap: 10px; align-self: center; font: 12px var(--mono); color: var(--ink2); white-space: nowrap; }
+.qrow > .side { display: flex; align-items: center; gap: 10px; align-self: center; font: 12.5px var(--sans); font-variant-numeric: tabular-nums; color: var(--ink2); white-space: nowrap; }
 .qrow-meta { font: 12px var(--sans); font-variant-numeric: tabular-nums; color: var(--ink2); margin-top: 3px; display: flex; gap: 3px 6px; flex-wrap: wrap; align-items: center; min-width: 0; }
 /* A fact with no break in it (a digest, a path, a long error) breaks
    anywhere rather than widening the row, and with it the page. */
@@ -614,8 +614,10 @@ details.card[open] > summary.chead { padding-bottom: 8px; }
 .card .sub { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--rule); }
 .card .sub > .lbl-caps { margin: 0; }
 
-/* Facts as label | value pairs; .two puts two pairs on a wide line. */
-.kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 16px; margin: 0; font: 12.5px var(--mono); }
+/* Facts as label | value pairs; .two puts two pairs on a wide line. In the
+   text face: a value that is an identifier (a path, a slug, a branch) is in
+   <code>. */
+.kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 16px; margin: 0; font: 13px var(--sans); }
 .kv > dt { color: var(--dim); }
 .kv > dd { margin: 0; color: var(--ink2); overflow-wrap: anywhere; }
 .kv.two { grid-template-columns: max-content minmax(0, 1fr) max-content minmax(0, 1fr); }
@@ -738,7 +740,7 @@ details.card[open] > summary.chead { padding-bottom: 8px; }
   color: var(--ink);
 }
 :where(.decision-page) .request { color: var(--dim); }
-:where(.decision-page) .request summary { cursor: pointer; font: 11.5px var(--mono); }
+:where(.decision-page) .request summary { cursor: pointer; font: 11.5px var(--sans); }
 :where(.decision-page) .request pre { background: var(--s1); border-radius: 4px; padding: 8px 10px; margin-top: 6px; max-height: 360px; overflow: auto; }
 :where(.decision-page) .decide { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; border-top: 1px solid var(--rule); padding-top: 14px; }
 :where(.decision-page) .decide input { flex: 1; min-width: 200px; width: auto; font-size: 13px; }

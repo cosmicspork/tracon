@@ -88,7 +88,7 @@
   <header>
     <b>{item.title}</b>
     {@render tags(item)}
-    <span class="mono" title={item.head_sha}>at {item.head_sha.slice(0, 12)}</span>
+    <span title={item.head_sha}>at <code>{item.head_sha.slice(0, 8)}</code></span>
     <span class="mono dim">{formatAge(item.created_ms, clock.now)}</span>
   </header>
 {/snippet}
@@ -98,7 +98,7 @@
     {#if item.checks.length}
       checks the node ran at this commit:
       {#each item.checks as check, i (i)}
-        <span class:ok={passed(check)} class:bad={!passed(check) && check.outcome !== 'running'}>{passed(check) ? '✓' : check.outcome === 'running' ? '…' : '✗'} {check.command ?? 'command not recorded'}</span>
+        <span class:ok={passed(check)} class:bad={!passed(check) && check.outcome !== 'running'}>{passed(check) ? '✓' : check.outcome === 'running' ? '…' : '✗'} {#if check.command}<code>{check.command}</code>{:else}command not recorded{/if}</span>
       {/each}
     {:else}
       no required checks ran at this commit
@@ -146,7 +146,7 @@
             <span class="sep">·</span>
             <span>{who(item)}</span>
             <span class="sep">·</span>
-            <span class="mono" title={item.head_sha}>at {item.head_sha.slice(0, 8)}</span>
+            <span title={item.head_sha}>at <code>{item.head_sha.slice(0, 8)}</code></span>
             {#if item.stale}
               <span class="sep">·</span>
               <span class="chip warn">stale</span>
@@ -269,7 +269,7 @@
   .actions {
     display: flex;
     gap: 12px;
-    font: 12px var(--mono);
+    font: 12.5px var(--sans);
   }
   iframe {
     width: 100%;
@@ -322,7 +322,7 @@
   .files summary {
     cursor: pointer;
     color: var(--ink2);
-    font: 11.5px var(--mono);
+    font: 12px var(--sans);
   }
   ul {
     margin: 4px 0 0;

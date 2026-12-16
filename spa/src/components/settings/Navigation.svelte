@@ -189,7 +189,7 @@
     color: var(--ink2);
   }
   .fixed {
-    font: 12px var(--mono);
+    font: 12.5px var(--sans);
     color: var(--dim);
   }
   .foot,

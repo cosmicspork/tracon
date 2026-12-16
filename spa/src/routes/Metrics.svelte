@@ -375,11 +375,11 @@
     color: var(--ink);
   }
   .stat b.u {
-    font: 13px/22px var(--mono);
+    font: 13px/22px var(--sans);
     color: var(--dim);
   }
   .stat span {
-    font: 11px var(--mono);
+    font: 11.5px var(--sans);
     color: var(--dim);
   }
   .figs {
@@ -413,7 +413,7 @@
   }
   .figs dd small {
     display: block;
-    font: 11px var(--mono);
+    font: 11.5px var(--sans);
     color: var(--dim);
   }
   .figs .crit {
@@ -484,7 +484,6 @@
   .methodology > summary {
     cursor: pointer;
     font: 600 12.5px var(--sans);
-    letter-spacing: 0.04em;
     color: var(--ink);
   }
   .methodology dl {

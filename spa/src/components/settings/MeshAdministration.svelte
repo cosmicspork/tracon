@@ -199,7 +199,7 @@
               <dl class="kv two">
                 {#if c.harnesses?.length}
                   {#each c.harnesses as h (h.id)}
-                    <dt>{h.id}{h.default ? ' (default)' : ''}</dt><dd>{#if h.runtime === 'mismatch'}<span class="chip bad">{h.runtime}{h.pinned ? ` · expects ${h.pinned}` : ''}{h.found ? ` · reports ${h.found}` : ''}</span>{:else}{h.runtime}{h.pinned ? ` · expects ${h.pinned}` : ''}{h.found ? ` · reports ${h.found}` : ''}{h.image_state !== 'unknown' ? ` · image ${h.image_state}` : ''}{/if}</dd>
+                    <dt><code>{h.id}</code>{h.default ? ' (default)' : ''}</dt><dd>{#if h.runtime === 'mismatch'}<span class="chip bad">{h.runtime}{h.pinned ? ` · expects ${h.pinned}` : ''}{h.found ? ` · reports ${h.found}` : ''}</span>{:else}{h.runtime}{h.pinned ? ` · expects ${h.pinned}` : ''}{h.found ? ` · reports ${h.found}` : ''}{h.image_state !== 'unknown' ? ` · image ${h.image_state}` : ''}{/if}</dd>
                   {/each}
                 {:else}
                   {@render fact('runtime', c.runtime === 'mismatch', `${c.runtime}${c.pinned ? ` · expects ${c.pinned}` : ''}${c.found ? ` · reports ${c.found}` : ''}`)}

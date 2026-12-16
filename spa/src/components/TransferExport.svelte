@@ -253,7 +253,7 @@
   {#if result}
     <p class="ok">
       {result}
-      {#if forked}<Name kind="session" id={forked.id} href="/sessions/{forked.id}" class="lnk" prefix="Open " />{/if}
+      {#if forked}Open <Name kind="session" id={forked.id} href="/sessions/{forked.id}" class="lnk" />{/if}
     </p>
   {/if}
   {#if error}<p class="bad">{error}</p>{/if}

@@ -78,7 +78,7 @@
 
 <div class="card on-s1 html-import">
   <div class="chead">
-    <b>{replacing ? 'Replace bundle' : 'Import HTML'}</b><span class="scope">{replacing ? initialSlug : `on ${channel || '…'}`}</span>
+    <b>{replacing ? 'Replace bundle' : 'Import HTML'}</b><span class="scope">{#if replacing}<code>{initialSlug}</code>{:else}on {channel || '…'}{/if}</span>
     {#if oncancel}<span class="acts"><button class="lnk" type="button" onclick={oncancel}>Cancel</button></span>{/if}
   </div>
   <div class="pickers">
@@ -105,10 +105,10 @@
 
   {#if selection}
     <dl class="kv picked">
-      <dt>Entry</dt><dd>{selection.entryPath}</dd>
+      <dt>Entry</dt><dd><code>{selection.entryPath}</code></dd>
       <dt>Files</dt><dd>{selection.files.length}</dd>
       <dt>Size</dt><dd>{selection.totalBytes.toLocaleString()} bytes</dd>
-      <dt>Channel</dt><dd>{channel}</dd>
+      <dt>Channel</dt><dd><code>{channel}</code></dd>
     </dl>
     <form class="slugform" onsubmit={(event) => { event.preventDefault(); void upload() }}>
       <label class="field"><span>Slug</span><input class="input mono" bind:value={slug} disabled={replacing} placeholder="ref-document" /></label>

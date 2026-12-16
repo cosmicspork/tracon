@@ -91,6 +91,10 @@
   .t.off small {
     color: var(--dim);
   }
+  /* Not offered: a sentence, where an offered plugin's line is identifiers. */
+  .t.off small {
+    font: 12.5px var(--sans);
+  }
   .note {
     color: var(--ink2);
     font-size: 12.5px;

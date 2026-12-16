@@ -78,7 +78,7 @@
             <span class="si" aria-hidden="true">{#if s.done}{ICON.passed}{:else if failing}{ICON.failed}{:else}<span class="sn">{i + 1}</span>{/if}</span>
             <span class="tx">
               <span class="st">{s.title}</span>
-              <span class="sd">{s.detail}</span>
+              <span class="sd">{#each s.detail.split('`') as part, n (n)}{#if n % 2}<code>{part}</code>{:else}{part}{/if}{/each}</span>
               {#if s.reason}
                 <code class="cmd reason">{s.reason}</code>
               {/if}
