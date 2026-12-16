@@ -127,7 +127,7 @@
 
 {#if view?.enabled && (lanes.length || hidden || stopped.length)}
   <section>
-    <LaneHeader heading="your own agents" count={lanes.length} hint="external harnesses on this node's channels">
+    <LaneHeader heading="your own agents" count={lanes.length}>
       {#snippet aside()}
         {#if hidden}<button class="lnk" onclick={showAll}>show {hidden} dismissed</button>{/if}
       {/snippet}

@@ -23,7 +23,7 @@
   import { attention, type Thread } from '../lib/attention'
   import { defaultChannel, rememberedChannel } from '../lib/channel'
   import { clock } from '../lib/clock.svelte'
-  import { formatAge, formatTokens } from '../lib/format'
+  import { formatAge } from '../lib/format'
   import { ICON } from '../lib/icons'
   import { combineLoads, hasAnswer, loadPhase } from '../lib/load'
   import { eligibleNodes, isHeldReason, modelsForChannel } from '../lib/nodes'
@@ -135,7 +135,6 @@
   )
   const composerNodeId = $derived(selectedTarget?.node.id ?? null)
   const composerChannel = $derived(selectedTarget?.channel ?? null)
-  const composerChannelInfo = $derived(store.channels.find((channel) => channel.name === composerChannel) ?? null)
   const canCompose = $derived(taskTargets.length > 0)
   // Until these answer, no task target only means nothing is known yet: the
   // setup checklist would tell a configured node it needs setting up.
@@ -229,10 +228,10 @@
   {/if}
 {/snippet}
 
-{#snippet lane(threads: Thread[], heading: string, note: string, empty: string | null = null)}
+{#snippet lane(threads: Thread[], heading: string, empty: string | null = null)}
   {#if threads.length}
     <section>
-      <LaneHeader {heading} count={threads.length} hint={note} />
+      <LaneHeader {heading} count={threads.length} />
       <div class="rows">
         {#each threads as thread (thread.key)}
           <!-- Off the decision lane: dimmed, with why on the right. A card
@@ -263,15 +262,14 @@
 {@render lane(
   bay.decisions,
   'waiting on you',
-  'questions and requests before reviews · oldest first',
-  firstTask ? 'nothing yet · requests from sessions and your own agents land here' : null,
+  firstTask ? 'Nothing waiting.' : null,
 )}
-{@render lane(bay.agent, 'with the agent', 'nothing to decide until it comes back')}
-{@render lane(bay.external, 'outside this node', 'in flight, or waiting on something to return')}
+{@render lane(bay.agent, 'with the agent')}
+{@render lane(bay.external, 'outside this node')}
 
 {#if notRun.length}
   <section>
-    <LaneHeader heading="allowed, didn't run" count={notRun.length} hint="until you open it" />
+    <LaneHeader heading="allowed, didn't run" count={notRun.length} />
     <div class="rows">
       {#each notRun as o (o.id)}
         <a class="qrow gutter tone-crit" href="/approvals/{o.id}">
@@ -311,9 +309,7 @@
   <section>
     <LaneHeader heading="running" count={0} />
     <div class="empty-line tone-none">
-      no sessions yet{composerChannelInfo?.ceiling.ceiling
-        ? ` · ${composerChannelInfo.name} allows ${formatTokens(composerChannelInfo.ceiling.ceiling)} tokens a day`
-        : ''}
+      Nothing running.
     </div>
   </section>
 {/if}

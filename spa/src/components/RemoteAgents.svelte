@@ -78,7 +78,7 @@
 
 {#if view?.enabled && (lanes.length || stopped.length)}
   <section>
-    <LaneHeader heading="remote agents" count={lanes.length} hint="agents off this host, through a gateway">
+    <LaneHeader heading="remote agents" count={lanes.length}>
       {#snippet aside()}
         {#each running as channel (channel)}
           <button class="lnk" onclick={() => act(channel, true)} disabled={busy !== ''}>Stop remote agents on {channel}</button>

@@ -129,7 +129,6 @@
   variant="pill"
   class="threads-head"
   detail={threads.length ? `${open.length} open · ${resolved.length} resolved` : 'none'}
-  hint="the agent reads them · request changes sends the open ones"
 >
   {#if threads.length}
     <button class="fold" aria-expanded={expanded} onclick={() => (userOpen = !expanded)}>threads</button>
