@@ -3,7 +3,12 @@
 // nothing on it is clicked.
 //
 //   cd spa && bun scripts/page-timing.mjs [--node http://127.0.0.1:7420]
-//     [--runs 3] [--pages /,/reviews,/reviews/<id>] [--json FILE]
+//     [--runs 3] [--pages /,/reviews,/reviews/<id>] [--json FILE] [--dist dist]
+//
+// --dist serves the interface from a local build (`bun run build`) in place of
+// the one the node embeds, on the node's own origin, while every /api request
+// still goes to the node: a change to the interface is timed against real
+// data before it is released.
 //
 // Without --pages it opens each list screen, then the first review, session,
 // task and document those lists link to. For each page it prints the median
@@ -25,7 +30,8 @@
 // TRACON_CHROMIUM names a Chromium binary when playwright-core has not
 // downloaded its own, as for scripts/ui-audit.mjs.
 
-import { writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { extname, join, resolve } from 'node:path'
 import { chromium } from 'playwright-core'
 
 const args = process.argv.slice(2)
@@ -36,6 +42,8 @@ const flag = (name, fallback) => {
 const node = flag('node', 'http://127.0.0.1:7420').replace(/\/$/, '')
 const runs = Math.max(1, Number(flag('runs', '3')))
 const json = flag('json', null)
+const dist = flag('dist', null) && resolve(flag('dist', null))
+const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png' }
 const LISTS = ['/', '/reviews', '/sessions', '/tasks', '/docs', '/memories', '/schedules', '/plugins', '/usage', '/settings']
 const DETAILS = [/^\/reviews\/[^/?#]+$/, /^\/sessions\/[^/?#]+$/, /^\/tasks\/[^/?#]+$/, /^\/docs\/[^/]+\/[^/?#]+$/]
 const QUIET_MS = 750
@@ -64,6 +72,18 @@ async function open(path) {
     })
   })
   const page = await context.newPage()
+  if (dist) {
+    await page.route(
+      (url) => url.origin === node && !url.pathname.startsWith('/api/'),
+      (route) => {
+        const path = new URL(route.request().url()).pathname
+        const file = join(dist, path)
+        const found = path !== '/' && file.startsWith(dist) && existsSync(file)
+        const served = found ? file : join(dist, 'index.html')
+        route.fulfill({ body: readFileSync(served), contentType: TYPES[extname(served)] ?? 'application/octet-stream' })
+      },
+    )
+  }
   const inFlight = new Map()
   const calls = []
   let last = Date.now()

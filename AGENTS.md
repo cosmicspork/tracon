@@ -78,4 +78,5 @@ same pull request:
 interface, `http://127.0.0.1:7420` unless `--node` says otherwise) in headless Chromium
 and prints when its content was there, when it went quiet, and its slowest `/api` calls.
 It only reads. Run it before and after a change meant to make a screen faster, and give
-both in the review's note.
+both in the review's note: `--dist dist` times a local `bun run build` against the node's
+data, so an interface change is measured before it ships.
