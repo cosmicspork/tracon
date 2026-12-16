@@ -338,7 +338,8 @@ name = kind "-" adjectives[h mod A] "-" nouns[(h / A) mod N] "-" zero_pad2((h / 
 - `A` and `N` are the lengths of the lists in `proto/src/names-v1.json`, which both
   sides embed. The lists are frozen: a changed list is `v2`, with a new domain.
 - Kinds: `session`, `review`, `report`, `approval`, `manifest`, `agent`, `task`,
-  `transfer`, `check`, `node`.
+  `transfer`, `check`, `issue` (an issue a session drafted), `question` (one a
+  session asked the operator), `node`.
 
 A name is a label, never a key; two records of a kind may share one.
 
@@ -350,7 +351,8 @@ name still resolves after a rename. Resolution (`GET /api/resolve`, CLI id
 arguments, tool id arguments) tries, in order: an operator name (ignoring case),
 a generated name, the full id, then an id prefix of at least 6 characters; the
 first step that finds anything answers, and several answers are an ambiguity
-listed by name and id, never a guess.
+listed by name and id, never a guess. The interface's copy button beside a name
+copies the name; Alt-click copies the full id.
 
 ## Vectors
 

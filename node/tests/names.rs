@@ -358,4 +358,108 @@ async fn tools_name_records_and_take_names_for_ids() {
         raw.contains(&generated("task", &a)) && raw.contains(&b),
         "{raw}"
     );
+
+    // An issue draft and a question are named too, and their status tools
+    // take the name the page copies.
+    let issue = uuid();
+    h.store
+        .insert_issue_draft(&tracon::store::IssueDraftRow {
+            id: issue.clone(),
+            session_id: Some(sid.clone()),
+            channel: "personal".into(),
+            title: "Flaky test".into(),
+            body: "b".into(),
+            attachments_json: "[]".into(),
+            state: "draft".into(),
+            published_url: None,
+            publish_error: None,
+            created_ms: 1,
+            approved_ms: None,
+            published_number: None,
+            decided_ms: None,
+            discard_reason: None,
+            node_id: None,
+        })
+        .unwrap();
+    let v = mcp(
+        &h.harness,
+        &sid,
+        &token,
+        "issue_report_status",
+        json!({ "issue_id": generated("issue", &issue), "wait_secs": 0 }),
+    )
+    .await;
+    assert_eq!(v["issue_id"], issue.as_str(), "{v}");
+    assert_eq!(v["issue_name"], generated("issue", &issue), "{v}");
+
+    let question = uuid();
+    h.store
+        .insert_operator_question(&tracon::store::OperatorQuestionRow {
+            id: question.clone(),
+            session_id: Some(sid.clone()),
+            channel: "personal".into(),
+            node_id: "n1".into(),
+            request_key: Some("q1".into()),
+            prompt: "Which one?".into(),
+            choices_json: "[]".into(),
+            state: "unanswered".into(),
+            answer_json: None,
+            created_ms: 1,
+            answered_ms: None,
+        })
+        .unwrap();
+    let v = mcp(
+        &h.harness,
+        &sid,
+        &token,
+        "question_status",
+        json!({ "question_id": generated("question", &question), "wait_secs": 0 }),
+    )
+    .await;
+    assert_eq!(v["question_id"], question.as_str(), "{v}");
+}
+
+/// What the CLI resolves through: a copied generated name of each kind its
+/// commands take answers with the record's id.
+#[tokio::test]
+async fn a_copied_name_of_every_cli_kind_resolves() {
+    state::isolate();
+    let h = harness().await;
+    let sid = uuid();
+    h.store
+        .insert_session(&session_row(&sid, "n1", "personal"))
+        .unwrap();
+    let rv = uuid();
+    h.store
+        .insert_review(&review_row(&rv, &sid, "new"))
+        .unwrap();
+    let tid = format!("abcdef03{}", "0".repeat(56));
+    h.store
+        .write_change(
+            "n1",
+            "personal",
+            "work_item",
+            tracon_sync::ChangeOp::Upsert,
+            &tid,
+            json!({"channel": "personal", "title": "Ship it", "body": "", "state": "open",
+                   "priority": 0, "deps_json": "[]", "created_ms": 1, "updated_ms": 1}),
+        )
+        .unwrap();
+    for (kind, id) in [("session", &sid), ("review", &rv), ("task", &tid)] {
+        let (st, v) = call(
+            &h.operator,
+            "GET",
+            &format!(
+                "/api/resolve?kind={kind}&q={}",
+                url_escape(&generated(kind, id))
+            ),
+            None,
+        )
+        .await;
+        assert_eq!(
+            (st, v["id"].clone()),
+            (StatusCode::OK, json!(id)),
+            "{kind}: {v}"
+        );
+    }
 }

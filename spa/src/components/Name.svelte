@@ -1,7 +1,8 @@
 <script lang="ts">
   // A record as the operator reads it: its generated name (or a label the
   // caller gives, such as a node's own name or a policy's `vN`), the raw id one
-  // hover away and one click from the clipboard.
+  // hover away. A click copies the name, the handle every tool and command
+  // takes; Alt-click (Option-click) copies the raw id.
   //
   // With `renamable`, it also renames the record in place: Enter saves, Esc
   // cancels, and an empty name puts the generated one back. The name shows
@@ -24,7 +25,7 @@
   }: {
     /** Names the record; leave out only with `label`. */
     kind?: NameKind
-    /** The full raw id: the tooltip and what is copied. */
+    /** The full raw id: the tooltip, and what Alt-click copies. */
     id: string
     /** Shown in place of the generated name. */
     label?: string
@@ -104,18 +105,21 @@
     }
   }
   let copied = $state(false)
+  let copiedId = $state(false)
   let timer: ReturnType<typeof setTimeout> | undefined
 
   async function copy(event: MouseEvent) {
     event.preventDefault()
     event.stopPropagation()
     try {
-      await navigator.clipboard.writeText(id)
+      // The name the page shows is the handle; the raw id is one modifier away.
+      await navigator.clipboard.writeText(event.altKey ? id : shown)
+      copiedId = event.altKey
       copied = true
       clearTimeout(timer)
       timer = setTimeout(() => (copied = false), 1200)
     } catch {
-      // The id is in the tooltip to read by hand.
+      // The name is on the page and the id in the tooltip, to copy by hand.
     }
   }
 </script>
@@ -136,8 +140,8 @@
     >{#if href}<a class={linkClass || undefined} {href} title={tip}>{prefix}{shown}</a>{:else}{prefix}<span class="n" title={tip}>{shown}</span>{/if}<button
       type="button"
       class="copy"
-      title={copied ? 'Copied' : `Copy id ${id}`}
-      aria-label={copied ? 'Id copied' : `Copy the id of ${shown}`}
+      title={copied ? 'Copied' : `Copy name · Alt-click copies the id ${id}`}
+      aria-label={copied ? (copiedId ? 'Id copied' : 'Name copied') : `Copy the name of ${shown}`}
       onclick={copy}>{copied ? '✓' : '⧉'}</button
     >{#if renamable && kind}<button
         type="button"
@@ -167,6 +171,7 @@
     font-size: 0.85em;
     cursor: pointer;
     opacity: 0.55;
+    user-select: none;
   }
   .name:hover .copy,
   .copy:focus-visible {

@@ -38,6 +38,8 @@ pub const RESOLVABLE: &[&str] = &[
     kind::TASK,
     kind::TRANSFER,
     kind::CHECK,
+    kind::ISSUE,
+    kind::QUESTION,
 ];
 
 /// The longest name, in characters.
