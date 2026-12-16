@@ -54,11 +54,10 @@ pub fn in_play(digitalocean: bool, resolved: &Resolved) -> bool {
 }
 
 /// Whether placement has something to decide beyond the session's own
-/// requirements: DigitalOcean to overflow to, a `max_sessions` of the
-/// node's own, or a local runtime that holds every start to its machine's
-/// free memory (`Backend::holds_every_start_to_room`).
-pub fn counts_locally(digitalocean: bool, local_limit: Option<u32>, room: bool) -> bool {
-    digitalocean || local_limit.is_some() || room
+/// requirements: DigitalOcean to overflow to, or a `max_sessions` of the
+/// node's own. This node's own machine is not measured (`provider::room`).
+pub fn counts_locally(digitalocean: bool, local_limit: Option<u32>) -> bool {
+    digitalocean || local_limit.is_some()
 }
 
 /// The node's own runtime as placement sees it: what its verified boundary
@@ -705,15 +704,14 @@ mod tests {
         toml::from_str(text).unwrap()
     }
 
-    /// A Mac or a Podman host is held to its free memory on every start,
-    /// with no `max_sessions` and no DigitalOcean.
+    /// A Mac or a Podman host is not held to its free memory (#1581): with
+    /// no `max_sessions` and no DigitalOcean, placement is out of play.
     #[test]
-    fn a_machine_that_holds_starts_to_its_room_puts_placement_in_play() {
+    fn only_a_count_or_digitalocean_puts_placement_in_play() {
         let resolved = placement("").resolve("personal", Some(Path::new("/src/blog")));
-        assert!(!in_play(counts_locally(false, None, false), &resolved));
-        assert!(in_play(counts_locally(false, None, true), &resolved));
-        assert!(in_play(counts_locally(false, Some(4), false), &resolved));
-        assert!(in_play(counts_locally(true, None, false), &resolved));
+        assert!(!in_play(counts_locally(false, None), &resolved));
+        assert!(in_play(counts_locally(false, Some(4)), &resolved));
+        assert!(in_play(counts_locally(true, None), &resolved));
     }
 
     #[test]

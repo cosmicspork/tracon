@@ -1002,7 +1002,6 @@ async fn submit(
             cancelled: None,
             prepared: None,
             no_room: None,
-            no_room_measured: false,
             elsewhere: None,
             no_checks: None,
         };
@@ -1184,7 +1183,7 @@ async fn submit(
                 {
                     Some(why) => {
                         stay_here = no_checks;
-                        Checked::NoRoom(why, false)
+                        Checked::NoRoom(why)
                     }
                     None => {
                         run_checks(
@@ -1200,11 +1199,8 @@ async fn submit(
                 };
                 drop(slot);
                 match checked {
-                    Checked::NoRoom(why, measured) => {
-                        let now = match measured {
-                            true => checking.waits_for_room(&entry, why.clone()),
-                            false => checking.stopped_short(&entry, why.clone()),
-                        };
+                    Checked::NoRoom(why) => {
+                        let now = checking.stopped_short(&entry, why.clone());
                         queue_checks(&manager, &session_id, &entry, Some(&now));
                         short = Some(why);
                         // Held, the session waits on the operator now, and
@@ -2539,20 +2535,13 @@ where
         let report = here().await;
         drop(running);
         let why = match &report {
-            Ok(ran) if ran.cancelled.is_none() => {
-                ran.no_room.clone().map(|why| (why, ran.no_room_measured))
-            }
+            Ok(ran) if ran.cancelled.is_none() => ran.no_room.clone(),
             _ => None,
         };
-        let Some((why, measured)) = why else {
+        let Some(why) = why else {
             return Some(report);
         };
-        // This node's own measure started nothing: they wait in line for
-        // room, however long, rather than ending as a failed preparation.
-        let now = match measured {
-            true => checking.waits_for_room(entry, why.clone()),
-            false => checking.stopped_short(entry, why.clone()),
-        };
+        let now = checking.stopped_short(entry, why.clone());
         if now.held.is_some() {
             checking.leave(entry);
             return Some(report);
@@ -3676,9 +3665,8 @@ enum Checked {
     /// A verdict, or the refusal `submit_review` gives.
     Ran(Box<Result<review::checks::CheckReport, String>>),
     /// The machine had no room for them, as this says: no verdict, and the
-    /// run is made again when there is room. Whether it was this node's own
-    /// measure, which started nothing and is never held.
-    NoRoom(String, bool),
+    /// run is made again when there is room.
+    NoRoom(String),
 }
 
 /// Required checks against the immutable candidate snapshot, after
@@ -3710,7 +3698,7 @@ async fn run_checks(
     // Withdrawn while it ran is a cancellation, whatever else it met.
     if let Ok(report) = &report {
         if let (Some(why), None) = (&report.no_room, &report.cancelled) {
-            return Checked::NoRoom(why.clone(), report.no_room_measured);
+            return Checked::NoRoom(why.clone());
         }
     }
     Checked::Ran(Box::new(judge_checks(

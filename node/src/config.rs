@@ -2273,12 +2273,10 @@ pub struct PodmanRuntime {
     /// of its own (`[placement] local_limit`, read for one release).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_sessions: Option<u32>,
-    /// Memory kept free for the machine itself (`"512M"`): a sandbox starts
-    /// only while what is available, less this and less what sandboxes
-    /// started in the last few minutes may still grow into, holds it
-    /// (`provider::room`). Empty: 512M. `"0"` keeps none.
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub reserve_memory: String,
+    /// The most check and preparation sandboxes at once on this machine;
+    /// one more waits in the check line (`mcp::checking`). Unset: 2.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_checks: Option<u32>,
     /// The bounds of a repository's own figure (`[[repo]] memory`): one
     /// below `min_memory` is raised to it, one above `max_memory` is refused
     /// at load. Empty: no bound.
@@ -2404,6 +2402,27 @@ fn retired_kubernetes_keys(text: &str, kind: RuntimeKind) -> Vec<String> {
         .into_iter()
         .filter(|key| kube.get(*key).is_some())
         .map(|key| format!("runtime.kubernetes.{key}"))
+        .collect()
+}
+
+/// The `reserve_memory` keys `text` sets under `[runtime.apple]` and
+/// `[runtime.podman]`, as `[runtime.<table>] reserve_memory`: what was kept
+/// free for the machine when it was measured before each start (#1581).
+/// Ignored, with one line in the log.
+fn retired_reserve_memory(text: &str) -> Vec<String> {
+    let Ok(value) = toml::from_str::<toml::Value>(text) else {
+        return Vec::new();
+    };
+    ["apple", "podman"]
+        .into_iter()
+        .filter(|table| {
+            value
+                .get("runtime")
+                .and_then(|runtime| runtime.get(*table))
+                .and_then(|table| table.get("reserve_memory"))
+                .is_some()
+        })
+        .map(|table| format!("[runtime.{table}] reserve_memory"))
         .collect()
 }
 
@@ -2579,12 +2598,10 @@ pub struct AppleRuntime {
     pub disk: String,
     /// How long one `container build` of a repository's image may take.
     pub build_timeout_secs: u64,
-    /// Memory kept free for the Mac itself (`"2G"`): a sandbox starts only
-    /// while what is available, less this and less what sandboxes started
-    /// in the last few minutes may still grow into, holds it
-    /// (`provider::room`). Empty: 2G. `"0"` keeps none.
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub reserve_memory: String,
+    /// The most check and preparation sandboxes at once on this Mac, as
+    /// `[runtime.podman]`'s. Unset: 2.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_checks: Option<u32>,
     /// The bounds of a repository's own figure (`[[repo]] memory`), as
     /// `[runtime.podman]`'s.
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -2602,7 +2619,7 @@ impl Default for AppleRuntime {
             memory: String::new(),
             disk: String::new(),
             build_timeout_secs: 30 * 60,
-            reserve_memory: String::new(),
+            max_checks: None,
             min_memory: String::new(),
             max_memory: String::new(),
         }
@@ -4946,6 +4963,12 @@ impl Config {
                 path.display()
             );
         }
+        for key in retired_reserve_memory(text) {
+            tracing::warn!(
+                "{}: {key} is ignored; this node's machine is no longer measured, and                  sandboxes on this runtime are bounded by max_sessions and max_checks, so                  the line can go",
+                path.display()
+            );
+        }
         if retired_supervision_checks(text) {
             tracing::warn!(
                 "{}: [supervision] checks is retired and ignored; required checks come only \
@@ -5679,6 +5702,31 @@ mod tests {
         let podman = "[runtime.kubernetes]\nsandbox_protocol = false\n";
         assert!(refuse_kubernetes_without_protocol(podman, RuntimeKind::Podman).is_ok());
         assert!(load(podman).is_ok());
+    }
+
+    /// #1581: `reserve_memory` under `[runtime.apple]` or `[runtime.podman]`
+    /// still loads, is named for the log line, and changes nothing;
+    /// `max_checks` is 2 on a machine when unset and none on a cluster.
+    #[test]
+    fn a_retired_reserve_memory_loads_and_max_checks_defaults_to_two() {
+        let text = "[runtime]\nkind = \"podman\"\n[runtime.podman]\nreserve_memory = \"2G\"\n\
+                    [runtime.apple]\nreserve_memory = \"bogus\"\n";
+        let cfg = Config::from_toml(text, Path::new("node.toml")).unwrap();
+        assert_eq!(
+            retired_reserve_memory(text),
+            [
+                "[runtime.apple] reserve_memory",
+                "[runtime.podman] reserve_memory"
+            ]
+        );
+        assert_eq!(cfg.local_max_checks(), Some(2));
+        let one = "[runtime]\nkind = \"podman\"\n[runtime.podman]\nmax_checks = 1\n";
+        let cfg = Config::from_toml(one, Path::new("node.toml")).unwrap();
+        assert_eq!(cfg.local_max_checks(), Some(1));
+        assert!(retired_reserve_memory(one).is_empty());
+        let mut kube = Config::default();
+        kube.runtime.kind = RuntimeKind::Kubernetes;
+        assert_eq!(kube.local_max_checks(), None);
     }
 
     /// #1236: an old `node.toml` that still sets `[supervision] checks`

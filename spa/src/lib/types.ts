@@ -2090,10 +2090,11 @@ export interface ProviderCapabilities {
    * (`free_cpu`, `free_memory`, `needs_cpu`, `needs_memory` in millicores
    * and bytes, `fits`, and `awaits_node` when a sandbox pool has no node
    * yet and the autoscaler adds one), or `unread` with why it was not read.
-   * Apple and Podman report `place: 'machine'` and the host memory reserve.
-   * Absent elsewhere and from older nodes.
+   * A cluster's only. Absent elsewhere and from older nodes.
    */
   room?: Record<string, unknown>
+  /** Apple and Podman: sessions and checks running against their limits. */
+  load?: import('./capabilities').Load
 }
 
 export interface BoundaryResult {

@@ -47,12 +47,9 @@ pub(crate) const VM_ARCH: &str = "arm64";
 const VM_PLATFORM: &str = "linux/arm64";
 
 pub struct AppleBackend {
-    /// The node's own, shared, so live keys it reads (`reserve_memory`)
-    /// follow an edit.
+    /// The node's own, shared.
     cfg: Arc<Config>,
     cli: Arc<dyn ContainerCli>,
-    /// How much memory the Mac has available ([`MacMemory`]).
-    memory: Arc<dyn crate::provider::room::MemoryReader>,
     /// Every live per-client grant, served by the node on its egress
     /// listener and reached through each sandbox's egress tunnel.
     grants: Grants,
@@ -70,14 +67,8 @@ impl AppleBackend {
         AppleBackend {
             cfg: cfg.clone(),
             cli,
-            memory: Arc::new(MacMemory),
-            grants: Grants::default(),
+            grants: Default::default(),
         }
-    }
-
-    /// The same, reading the Mac's available memory from `memory`.
-    pub fn with_memory(self, memory: Arc<dyn crate::provider::room::MemoryReader>) -> Self {
-        Self { memory, ..self }
     }
 
     async fn container(&self, args: &[&str]) -> Result<String, CliError> {
@@ -195,13 +186,9 @@ impl AppleBackend {
         )
     }
 
-    /// The Mac, as its sandboxes share it (`provider::room`).
+    /// The Mac, as its sandboxes are sized on it (`provider::room`).
     fn host_room(&self) -> crate::provider::room::HostRoom {
-        crate::provider::room::HostRoom::new(
-            crate::provider::ProviderKind::Apple,
-            &self.cfg,
-            self.memory.clone(),
-        )
+        crate::provider::room::HostRoom::new(crate::provider::ProviderKind::Apple, &self.cfg)
     }
 
     /// `image` as `name@sha256:…`, if `container` holds it.
@@ -671,17 +658,6 @@ impl Backend for AppleBackend {
         "apple"
     }
 
-    async fn room(
-        &self,
-        figure: Option<u64>,
-    ) -> Option<Result<crate::provider::room::Fit, String>> {
-        Some(self.host_room().fit(true, figure).await)
-    }
-
-    fn holds_every_start_to_room(&self) -> bool {
-        true
-    }
-
     async fn setup(&self, _cfg: &Config, _rebuild: bool) -> Result<(), BoundaryError> {
         self.converge_images()
             .await
@@ -891,55 +867,3 @@ impl Backend for AppleBackend {
 
 #[cfg(test)]
 mod tests;
-
-/// The Mac's available memory, read from the kernel with no subprocess.
-pub struct MacMemory;
-
-#[async_trait]
-impl crate::provider::room::MemoryReader for MacMemory {
-    async fn available(&self) -> Result<u64, String> {
-        mac_memory()
-    }
-}
-
-/// `host_statistics64(HOST_VM_INFO64)`: free, inactive, purgeable and
-/// speculative pages, at the kernel's page size.
-#[cfg(target_os = "macos")]
-fn mac_memory() -> Result<u64, String> {
-    let mut stats = std::mem::MaybeUninit::<libc::vm_statistics64>::zeroed();
-    let mut count = libc::HOST_VM_INFO64_COUNT;
-    // SAFETY: `stats` is as large as `count` says, and the kernel writes at
-    // most that much; `mach_host_self` only names this host.
-    let status = unsafe {
-        #[allow(deprecated)]
-        let host = libc::mach_host_self();
-        libc::host_statistics64(
-            host,
-            libc::HOST_VM_INFO64,
-            stats.as_mut_ptr() as libc::host_info64_t,
-            &mut count,
-        )
-    };
-    if status != libc::KERN_SUCCESS {
-        return Err(format!("host_statistics64 failed ({status})"));
-    }
-    // SAFETY: zeroed, then filled by the kernel.
-    let stats = unsafe { stats.assume_init() };
-    // SAFETY: sysconf reads a constant.
-    let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-    if page <= 0 {
-        return Err("the page size could not be read".into());
-    }
-    Ok(crate::provider::room::mac_available(
-        u64::from(stats.free_count),
-        u64::from(stats.inactive_count),
-        u64::from(stats.purgeable_count),
-        u64::from(stats.speculative_count),
-        page as u64,
-    ))
-}
-
-#[cfg(not(target_os = "macos"))]
-fn mac_memory() -> Result<u64, String> {
-    Err("a Mac's memory is read only on a Mac".into())
-}

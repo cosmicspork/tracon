@@ -11,6 +11,10 @@
 //! for them (`Store::reconcile_interrupted_runs`,
 //! `session::reconcile_after_restart`).
 //!
+//! On this node's own machine (Apple, Podman) at most `max_checks` runs go
+//! at once ([`Checking::set_limit`]): one more joins the line and starts
+//! when one ends. That wait is no stop short of room, and never held.
+//!
 //! Checks the machine had no room for (`review::checks::no_room`: the pod
 //! could not be scheduled, was refused, or was evicted) are no verdict on
 //! the candidate, so they are not refused: the submission joins a line,
@@ -60,6 +64,8 @@ pub struct Checking {
     line: Mutex<Line>,
     moved: tokio::sync::Notify,
     retry_after_ms: AtomicU64,
+    /// The most runs at once (`max_checks`); `usize::MAX` for no limit.
+    limit: std::sync::atomic::AtomicUsize,
 }
 
 impl Default for Checking {
@@ -69,6 +75,7 @@ impl Default for Checking {
             line: Mutex::default(),
             moved: tokio::sync::Notify::new(),
             retry_after_ms: AtomicU64::new(RETRY_AFTER.as_millis() as u64),
+            limit: std::sync::atomic::AtomicUsize::new(usize::MAX),
         }
     }
 }
@@ -255,6 +262,11 @@ impl Checking {
             .count()
     }
 
+    /// How many check runs are under way now, however they started.
+    pub fn running_now(&self) -> usize {
+        self.line.lock().unwrap().running
+    }
+
     /// How long a check that stopped short of room waits before its next
     /// try.
     pub fn set_retry_after(&self, after: Duration) {
@@ -262,12 +274,27 @@ impl Checking {
             .store(after.as_millis() as u64, Ordering::Relaxed);
     }
 
-    /// Start `entry`'s checks now, when nothing waits for room and no run
-    /// taken from the line is under way: its slot. Otherwise it joins the
-    /// end of the line, and [`Self::turn`] waits for its slot.
+    /// Hold the runs at once to `limit` (`Config::local_max_checks`);
+    /// `None` for no limit. Read again at each start and turn, so an edit
+    /// applies to the next.
+    pub fn set_limit(&self, limit: Option<u32>) {
+        let limit = limit.map_or(usize::MAX, |n| n.max(1) as usize);
+        if self.limit.swap(limit, Ordering::Relaxed) != limit {
+            self.moved.notify_waiters();
+        }
+    }
+
+    fn limit(&self) -> usize {
+        self.limit.load(Ordering::Relaxed)
+    }
+
+    /// Start `entry`'s checks now, when nothing waits for room, no run
+    /// taken from the line after stopping short is under way, and fewer
+    /// than the limit run: its slot. Otherwise it joins the end of the
+    /// line, and [`Self::turn`] waits for its slot.
     pub fn start(self: &Arc<Self>, entry: &Arc<Entry>) -> Option<Slot> {
         let mut line = self.line.lock().unwrap();
-        if line.waiting.is_empty() && line.serial == 0 {
+        if line.waiting.is_empty() && line.serial == 0 && line.running < self.limit() {
             line.running += 1;
             return Some(Slot {
                 checking: self.clone(),
@@ -285,8 +312,10 @@ impl Checking {
         None
     }
 
-    /// Wait for `entry`'s turn: first in line, no run under way, and past
-    /// its wait after stopping short. A held entry waits until it is
+    /// Wait for `entry`'s turn: first in line, past its wait after stopping
+    /// short, and either no run under way or, when it only waited behind
+    /// the limit, fewer than the limit and none taken from the line after
+    /// stopping short. A held entry waits until it is
     /// released. `cancelled` is asked as it waits, and says why the checks
     /// are no longer wanted.
     pub async fn turn(
@@ -319,14 +348,32 @@ impl Checking {
                         .not_before
                         .is_none_or(|at| tokio::time::Instant::now() >= at)
                 });
-                if first && due && line.running == 0 {
+                // Out of the line one at a time, as the machine may have
+                // room for nothing else: after stopping short of room, or
+                // where there is no limit, so that only room put it there.
+                // Behind the limit alone, as soon as one ends.
+                let limit = self.limit();
+                let short = entry.short.load(Ordering::Relaxed) > 0
+                    || entry
+                        .queued
+                        .borrow()
+                        .as_ref()
+                        .is_some_and(|queued| queued.why.is_some());
+                let serial = short || limit == usize::MAX;
+                let room = match serial {
+                    true => line.running == 0,
+                    false => line.serial == 0 && line.running < limit,
+                };
+                if first && due && room {
                     line.waiting.pop_front();
                     line.running += 1;
-                    line.serial += 1;
+                    if serial {
+                        line.serial += 1;
+                    }
                     entry.queued.send_replace(None);
                     return Ok(Slot {
                         checking: self.clone(),
-                        serial: true,
+                        serial,
                     });
                 }
             }
@@ -342,16 +389,6 @@ impl Checking {
     /// [`MAX_SHORT`]th time, held. Where it stands now.
     pub fn stopped_short(&self, entry: &Arc<Entry>, why: String) -> Queued {
         self.short_of_room(entry, why, true)
-    }
-
-    /// `entry`'s checks were not started because this node measured its own
-    /// machine and found no room for them (`provider::room::HOST_SHORT`):
-    /// back to the end of the line to be tried again after a wait, for as
-    /// long as that takes. Nothing ran and nothing was put out, so trying
-    /// again costs nothing and is never held: the machine's free memory is
-    /// what changes, when something else on it ends.
-    pub fn waits_for_room(&self, entry: &Arc<Entry>, why: String) -> Queued {
-        self.short_of_room(entry, why, false)
     }
 
     fn short_of_room(&self, entry: &Arc<Entry>, why: String, counts: bool) -> Queued {
@@ -635,26 +672,48 @@ mod tests {
         assert!(checking.start(&e).is_some());
     }
 
-    /// A check this node's own measure found no room for was never started:
-    /// it waits in line however often that happens, and is never held.
+    /// #1581: on a machine held to `max_checks`, one run more waits in line
+    /// behind the limit, starts as soon as one ends, and is never counted
+    /// as stopping short of room or held.
     #[tokio::test]
-    async fn checks_the_node_measured_no_room_for_wait_in_line_and_are_never_held() {
+    async fn runs_past_max_checks_wait_for_one_to_end() {
         let checking = Arc::new(Checking::default());
+        checking.set_limit(Some(1));
         let a = checking.begin("a", "s1", "c1", vec!["just check".into()]);
-        assert!(checking.start(&a).is_some());
-        for _ in 0..MAX_SHORT * 3 {
-            let now = checking.waits_for_room(&a, "needs 8 Gi, 5 Gi free".into());
-            assert!(now.held.is_none(), "{now:?}");
-            assert_eq!(now.short, 0, "a measure is no stop short");
-            assert_eq!(now.why.as_deref(), Some("needs 8 Gi, 5 Gi free"));
-        }
-        assert!(a.held().is_none());
-        assert_eq!(checking.position(&a), Some(1), "still in line");
-        // A cluster's stops short after it still count toward holding it.
-        for _ in 1..MAX_SHORT {
-            assert!(checking.stopped_short(&a, "evicted".into()).held.is_none());
-        }
-        assert!(checking.stopped_short(&a, "evicted".into()).held.is_some());
+        let a_runs = checking.start(&a).expect("under the limit");
+        let b = checking.begin("b", "s2", "c2", vec!["just check".into()]);
+        assert!(checking.start(&b).is_none(), "at the limit");
+        let queued = b.queued().expect("in line");
+        assert_eq!((queued.why, queued.short, queued.held), (None, 0, None));
+        let turn = tokio::spawn({
+            let checking = checking.clone();
+            let b = b.clone();
+            async move { checking.turn(&b, never).await.is_ok() }
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!turn.is_finished(), "waits while a runs");
+        drop(a_runs);
+        let took = tokio::time::timeout(Duration::from_secs(2), turn)
+            .await
+            .expect("its turn comes when a ends")
+            .unwrap();
+        assert!(took);
+        assert!(b.held().is_none());
+
+        // Two at once: both start, the third waits.
+        let checking = Arc::new(Checking::default());
+        checking.set_limit(Some(2));
+        let runs: Vec<_> = ["x", "y"]
+            .into_iter()
+            .map(|id| {
+                let e = checking.begin(id, id, id, vec!["just check".into()]);
+                checking.start(&e).expect("under two")
+            })
+            .collect();
+        let z = checking.begin("z", "z", "z", vec!["just check".into()]);
+        assert!(checking.start(&z).is_none());
+        drop(runs);
+        drop(checking.turn(&z, never).await.unwrap());
     }
 
     /// Stopping short of room again and again holds the submission instead

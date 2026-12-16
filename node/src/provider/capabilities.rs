@@ -119,11 +119,25 @@ pub struct CapabilityReport {
     /// node, and whether it can take a session now.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub elsewhere: Option<Elsewhere>,
-    /// For a local runtime: its room for one more session, as placement
-    /// reads it (a cluster's with one check's pod; Apple's and Podman's
-    /// machine for the session alone).
+    /// For a local runtime on a cluster: its room for one more session
+    /// with one check's pod, as placement reads it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub room: Option<super::Room>,
+    /// For Apple and Podman, whose machine is bounded by counts rather than
+    /// measured (`provider::room`): sessions and checks running against
+    /// their limits.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub load: Option<Load>,
+}
+
+/// What runs on this node's own machine now, against its limits.
+#[derive(Debug, Clone, Copy, Default, Serialize, PartialEq, Eq)]
+pub struct Load {
+    pub sessions: u32,
+    /// `max_sessions`; `None` for no limit of the runtime's own.
+    pub max_sessions: Option<u32>,
+    pub checks: u32,
+    pub max_checks: u32,
 }
 
 /// A provider elsewhere as the node sees it now.
@@ -383,6 +397,7 @@ pub fn from_checks(provider: ProviderKind, report: &BoundaryReport) -> Capabilit
         enforced: false,
         elsewhere: None,
         room: None,
+        load: None,
     }
 }
 

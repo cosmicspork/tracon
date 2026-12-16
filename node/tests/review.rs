@@ -6264,45 +6264,6 @@ async fn a_check_the_machine_had_no_room_for_queues_and_runs_again() {
     );
 }
 
-/// A check this node's own machine has no room for (Apple, Podman) waits in
-/// line and runs again, as a cluster's does. Unlike a cluster's, it is never
-/// held: nothing was started, so it waits for room however many times the
-/// node measures too little (#1465), and never ends as a failed preparation.
-#[tokio::test]
-async fn a_check_the_nodes_own_machine_had_no_room_for_queues_and_runs_again() {
-    state::isolate();
-    let short = tracon::provider::room::HOST_SHORT;
-    let backend = ShortOfRoom::new(&[short, short]);
-    let f = short_fixture(test_name!(), backend.clone(), |_| {}).await;
-    let v = f.tool("s1", "submit_review", submit_waiting(&f, 0)).await;
-    let handle = v["review_id"].as_str().unwrap().to_string();
-    let queued = until_state(&f, &handle, "queued").await;
-    assert_eq!(queued["still_waiting"], true, "{queued}");
-    let v = settled(&f, &handle).await;
-    assert_eq!(v["state"], "new", "the review opened once they ran: {v}");
-    let kinds = f.event_kinds("s1");
-    assert!(!kinds.contains(&"review_rejected".to_string()), "{kinds:?}");
-
-    // More measures short than a cluster's stops would take to hold it:
-    // still in line, never held, and run once there is room.
-    let backend = ShortOfRoom::new(&[short, short, short, short]);
-    let f = short_fixture(&format!("{}-long", test_name!()), backend, |_| {}).await;
-    let v = f.tool("s1", "submit_review", submit_waiting(&f, 0)).await;
-    let handle = v["review_id"].as_str().unwrap().to_string();
-    let mut seen = Value::Null;
-    for _ in 0..400 {
-        seen = f.status_tool(&handle).await;
-        assert_ne!(seen["held"], true, "a measure short is never held: {seen}");
-        if seen["state"] == "new" {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    }
-    assert_eq!(seen["state"], "new", "{seen}");
-    let kinds = f.event_kinds("s1");
-    assert!(!kinds.contains(&"check_held".to_string()), "{kinds:?}");
-}
-
 /// A check that never fits is not tried for ever, and not rejected either:
 /// held, with the cause, the session told and left waiting on the operator.
 /// Submitting the same commit again puts it back in line.

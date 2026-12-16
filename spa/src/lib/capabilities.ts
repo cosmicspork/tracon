@@ -51,16 +51,6 @@ export function roomWords(room: Record<string, unknown> | null | undefined): str
   const n = (k: string) => (typeof room[k] === 'number' ? (room[k] as number) : null)
   const [freeCpu, freeMemory, needsCpu, needsMemory] = [n('free_cpu'), n('free_memory'), n('needs_cpu'), n('needs_memory')]
   if (freeCpu === null || freeMemory === null || needsCpu === null || needsMemory === null) return ''
-  if (room.place === 'machine') {
-    // This node's own machine (Apple, Podman): its available memory, less
-    // what recent starts may still grow into, against a session's limit
-    // and what is kept for the host.
-    const reserve = n('reserve_memory') ?? 0
-    const needs = needsMemory > 0 ? memoryWords(needsMemory) : 'no memory limit'
-    return room.fits === true
-      ? `this node's machine has ${memoryWords(freeMemory)} free; a session needs ${needs} and ${memoryWords(reserve)} kept for the host`
-      : `this node's machine is short of memory: a session needs ${needs} and ${memoryWords(reserve)} kept for the host; ${memoryWords(freeMemory)} is free`
-  }
   if (room.awaits_node === true) {
     return `the sandbox pool has no node now, and the cluster's autoscaler adds one when a pod asks; a session and its checks need ${memoryWords(needsMemory)} and ${cpuWords(needsCpu)} CPU`
   }
@@ -86,6 +76,39 @@ export function roomLine(room: Record<string, unknown> | null | undefined): Else
     text: room.fits === false ? 'full' : 'room for a session',
     detail: room.fits === false ? `${text}: a new session overflows or is refused` : text,
   }
+}
+
+/** What runs on this node's own machine (Apple, Podman), against its limits. */
+export interface Load {
+  sessions: number
+  max_sessions?: number | null
+  checks: number
+  max_checks: number
+}
+
+/**
+ * The lines an Apple or Podman runtime shows in place of a room: sessions
+ * and checks running against their limits. The machine is not measured, so
+ * these counts are what holds it.
+ */
+export function loadLines(load: Load | null | undefined): ElsewhereLine[] {
+  if (!load) return []
+  const full = (n: number, max: number | null | undefined) => max != null && n >= max
+  const sessionsLimit = load.max_sessions != null ? ` of ${load.max_sessions}` : ''
+  return [
+    {
+      label: 'sessions',
+      tone: full(load.sessions, load.max_sessions) ? 'warn' : '',
+      text: `${load.sessions}${sessionsLimit} running`,
+      detail: load.max_sessions != null ? 'max_sessions' : 'no max_sessions set',
+    },
+    {
+      label: 'checks',
+      tone: full(load.checks, load.max_checks) ? 'warn' : '',
+      text: `${load.checks} of ${load.max_checks} running`,
+      detail: 'max_checks; one more waits in line',
+    },
+  ]
 }
 
 /** One line of what a provider elsewhere stands at, in the checks list. */

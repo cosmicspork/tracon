@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { capabilityName, capabilityTone, elsewhereLines, memoryWords, roomLine, roomWords } from './capabilities'
+import { capabilityName, capabilityTone, elsewhereLines, loadLines, memoryWords, roomLine, roomWords } from './capabilities'
 import type { Elsewhere } from './types'
 
 const line = (value: string | null) => ({ capability: 'route', value, check: 'network_isolated', detail: '' })
@@ -203,13 +203,11 @@ describe("a cluster's room", () => {
 })
 
 describe("this node's machine", () => {
-  test('says what it has free against a session and the reserve', () => {
-    const GI = 1024 ** 3
-    expect(roomWords({ place: 'machine', free_cpu: 0, free_memory: 7 * GI, needs_cpu: 0, needs_memory: 6 * GI, reserve_memory: 2 * GI, fits: false })).toBe(
-      "this node's machine is short of memory: a session needs 6 Gi and 2 Gi kept for the host; 7 Gi is free",
-    )
-    expect(roomWords({ place: 'machine', free_cpu: 0, free_memory: 9 * GI, needs_cpu: 0, needs_memory: 0, reserve_memory: 512 * 1024 ** 2, fits: true })).toBe(
-      "this node's machine has 9 Gi free; a session needs no memory limit and 512 Mi kept for the host",
-    )
+  test('shows sessions and checks against their limits, not a room', () => {
+    expect(loadLines(null)).toEqual([])
+    const [sessions, checks] = loadLines({ sessions: 1, max_sessions: null, checks: 2, max_checks: 2 })
+    expect(sessions).toEqual({ label: 'sessions', tone: '', text: '1 running', detail: 'no max_sessions set' })
+    expect(checks).toEqual({ label: 'checks', tone: 'warn', text: '2 of 2 running', detail: 'max_checks; one more waits in line' })
+    expect(loadLines({ sessions: 3, max_sessions: 3, checks: 0, max_checks: 2 })[0].tone).toBe('warn')
   })
 })

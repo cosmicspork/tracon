@@ -1083,6 +1083,7 @@ impl DoRuntime {
             capabilities: Some(caps),
             enforced: true,
             room: None,
+            load: None,
             elsewhere: Some(Elsewhere {
                 reach,
                 dial,

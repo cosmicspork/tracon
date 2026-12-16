@@ -1443,12 +1443,14 @@ sandbox not isolated as required, a failed checkpoint or fork) sends them back t
 line. Stopped short of room three times, they are held
 rather than tried for ever: the agent is told why, the session waits on the operator,
 and submitting the same commit again puts them back in line. On Apple and Podman the
-room is the machine's available memory (`provider::room`), and what a sandbox needs
-comes from its repository: `[[repo]] memory` is one run of its own suite, so a check is
-given that figure and a session that plus `[runtime] harness_memory`
-(`provider::memory::limit`). Each sandbox needs room for its own limit plus
-`reserve_memory` when it starts (a session's checks wait in line for theirs), and a
-refusal names each part and the key behind it. On Kubernetes the same figure is a check
+machine is not measured (`provider::room`): a Mac compresses and swaps rather than
+putting a VM out, and the memory it reports available is a floor, not where a sandbox
+fails. Sandboxes there are bounded by counts instead: `max_sessions` for sessions and
+`max_checks` (default 2) for check and preparation runs, one more of which waits in
+the line behind the limit and starts as soon as one ends, never counted as stopping
+short of room. What a sandbox is made with comes from its repository: `[[repo]]
+memory` is one run of its own suite, so a check is given that figure and a session
+that plus `[runtime] harness_memory` (`provider::memory::limit`). On Kubernetes the same figure is a check
 pod's memory limit and, with the harness's, a session pod's, capped by the session pod's
 own; a DigitalOcean sandbox is sized at least that big. A
 restart interrupts whatever was still `running` and closes the sessions that asked for

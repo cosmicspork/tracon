@@ -1579,8 +1579,8 @@ export default [
   S('maintenance', '/settings#nodes', 'System: configuration, boundary, service, harnesses, storage, data', {
     note: 'Two harnesses (native image stale), service capabilities, the Restart card, runtime storage and the data inventory. The session transfer inbox is on Sessions now (docs-transfer-inbox).',
   }),
-  S('maintenance-machine-room', '/settings#nodes', "System: a Podman node's machine room for one session", {
-    note: 'The room line a rechecked Podman runtime shows: available memory against one session and the host reserve, without a check.',
+  S('maintenance-machine-room', '/settings#nodes', "System: a Podman node's sessions and checks against their limits", {
+    note: 'A rechecked Podman runtime is not measured for memory (#1581): it shows sessions and checks running against max_sessions and max_checks, the checks at their limit.',
     over: {
       'POST /api/admin/maintenance/boundary-check': {
         state: 'ready',
@@ -1590,16 +1590,13 @@ export default [
           verified: true,
           enforced: true,
           lines: [],
-          room: {
-            place: 'machine', fits: true, free_cpu: 0, needs_cpu: 0,
-            free_memory: 4 * 2 ** 30, needs_memory: 3 * 2 ** 30, reserve_memory: 512 * 2 ** 20,
-          },
+          load: { sessions: 1, max_sessions: 4, checks: 2, max_checks: 2 },
         }],
       },
     },
     act: async (page) => {
       await page.getByRole('button', { name: 'Recheck runtime boundary' }).click()
-      await scrollTo(page, 'a session needs 3 Gi')
+      await scrollTo(page, '2 of 2 running')
     },
   }),
   S('access', '/settings#nodes', 'Access & devices: operator token, administrator access, devices, your own harness', {

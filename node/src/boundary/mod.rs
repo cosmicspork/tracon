@@ -309,27 +309,17 @@ pub trait Backend: Send + Sync {
     /// such measure and counts sessions alone, `Err` with why where it could
     /// not be read.
     ///
-    /// Every runtime whose sandboxes share a machine answers it: a cluster's
-    /// node, or this node's own machine on Apple and Podman
-    /// (`provider::room`). DigitalOcean is the exception by design: it makes
-    /// a droplet sized to each sandbox, so there is no shared machine to run
-    /// short of, and its own limits (`max_sessions`, `[spend]`) hold it.
+    /// Only a cluster answers it. This node's own machine on Apple and
+    /// Podman is bounded by counts, not measured (`provider::room`), and
+    /// DigitalOcean makes a droplet sized to each sandbox, held by its own
+    /// limits (`max_sessions`, `[spend]`).
     ///
-    /// `figure` is the repository's own (`[[repo]] memory`), which sizes a
-    /// session on a machine (`provider::memory::limit`); its checks are
-    /// admitted as each starts.
+    /// `figure` is the repository's own (`[[repo]] memory`).
     async fn room(
         &self,
         _figure: Option<u64>,
     ) -> Option<Result<crate::provider::room::Fit, String>> {
         None
-    }
-    /// Whether every session start here is held to `room`, whatever else
-    /// placement has to decide: this node's own machine, which runs short
-    /// however few limits are set. A cluster's room is read only when
-    /// placement is in play, as before.
-    fn holds_every_start_to_room(&self) -> bool {
-        false
     }
     /// How much longer than a harness's usual start a session's sandbox may
     /// take here before it is given up: the time a cluster's autoscaler may
@@ -1052,41 +1042,21 @@ mod tests {
         }
     }
 
-    /// #1568: Apple's and Podman's backends hold the node's own config, so
-    /// the room placement reads follows an edit to `reserve_memory` made
-    /// after they were built.
+    /// #1581: Apple's and Podman's machines are not measured, so placement
+    /// reads no room from them, however `reserve_memory` is set.
     #[tokio::test]
-    async fn a_backends_room_follows_an_edited_reserve() {
-        use crate::provider::room::MemoryReader;
-        struct Available;
-        #[async_trait]
-        impl MemoryReader for Available {
-            async fn available(&self) -> Result<u64, String> {
-                Ok(64 << 30)
-            }
-        }
+    async fn a_machines_backend_reads_no_room() {
         for table in ["apple", "podman"] {
-            let boot = format!("[runtime]\nkind = \"{table}\"\n");
-            let (cfg, save, _dir) = crate::provider::room::tests::editable(&boot);
-            let reader: Arc<dyn MemoryReader> = Arc::new(Available);
+            let text = format!(
+                "[runtime]\nkind = \"{table}\"\n[runtime.{table}]\nreserve_memory = \"1000G\"\n"
+            );
+            let cfg =
+                Arc::new(Config::from_toml(&text, std::path::Path::new("node.toml")).unwrap());
             let backend: Arc<dyn Backend> = match table {
-                "apple" => Arc::new(apple::AppleBackend::new(&cfg).with_memory(reader)),
-                _ => Arc::new(
-                    podman::PodmanBackend::detect(&cfg)
-                        .await
-                        .with_memory(reader),
-                ),
+                "apple" => Arc::new(apple::AppleBackend::new(&cfg)),
+                _ => Arc::new(podman::PodmanBackend::detect(&cfg).await),
             };
-            let reserve = |fit: Option<Result<crate::provider::room::Fit, String>>| {
-                let fit = fit.unwrap().unwrap();
-                (fit.reserve_memory, fit.reserve_key)
-            };
-            let key = format!("runtime.{table}.reserve_memory");
-            assert_ne!(reserve(backend.room(None).await).0, 1 << 20, "{table}");
-            save(&format!(
-                "{boot}\n[runtime.{table}]\nreserve_memory = \"1MB\"\n"
-            ));
-            assert_eq!(reserve(backend.room(None).await), (1 << 20, key.as_str()));
+            assert!(backend.room(Some(2 << 30)).await.is_none(), "{table}");
         }
     }
 }

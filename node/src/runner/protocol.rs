@@ -366,9 +366,9 @@ pub struct ProtocolRunner {
     /// Why a catalogue service cannot run in one of this runner's
     /// sandboxes, said before anything reaches it.
     service_refusal: Option<ServiceRefusal>,
-    /// This node's machine, where its sandboxes share it (Apple, Podman): a
-    /// check or a preparation that does not fit is refused before it is
-    /// made, and every sandbox made is counted while it settles.
+    /// This node's machine, where its sandboxes share it (Apple, Podman):
+    /// how each sandbox is sized. Nothing is refused for memory here; the
+    /// machine is bounded by counts (`provider::room`).
     host_room: Option<crate::provider::room::HostRoom>,
     /// Where sandboxes are not on this node's machine (Kubernetes,
     /// DigitalOcean): the configuration and runtime a repository's own
@@ -412,7 +412,7 @@ impl ProtocolRunner {
         self
     }
 
-    /// Hold the sandboxes this runner makes to `room` (`provider::room`).
+    /// Size the sandboxes this runner makes on `room` (`provider::room`).
     pub fn with_host_room(mut self, room: crate::provider::room::HostRoom) -> Self {
         self.host_room = Some(room);
         self
@@ -693,8 +693,6 @@ impl ProtocolRunner {
         provided: &[Mount],
         image: &str,
     ) -> Result<(Handle, SandboxConn, Teardown), RunnerError> {
-        // Before anything of it exists: a check this machine has no room for
-        // waits in line rather than starting.
         // On a machine, a repository that states its own figure
         // (`[[repo]] memory`) sizes the sandbox: the figure for a check, it
         // and the harness's for a session (`provider::memory::limit`).
@@ -704,11 +702,6 @@ impl ProtocolRunner {
                 .labels
                 .memory
                 .or_else(|| room.figure_named(cmd.labels.repo.as_deref()));
-            match shape {
-                Shape::Session => room.started(name, figure),
-                Shape::Command => room.admit(name, figure).await?,
-                Shape::Probe => {}
-            }
             if self.resources.memory_bytes.is_none() && shape != Shape::Probe {
                 sized = room
                     .sandbox_memory(shape == Shape::Session, figure)
@@ -769,7 +762,6 @@ impl ProtocolRunner {
             Ok(handle) => handle,
             Err(error) => {
                 server.tokens().revoke(&run);
-                crate::provider::room::ledger().release(name);
                 return Err(failed(error, || format!("start sandbox {name}")));
             }
         };
@@ -1012,7 +1004,6 @@ async fn teardown(
     files: Option<super::sandbox_files::Attached>,
 ) -> Result<(), super::sandbox_files::FilesError> {
     super::services::unregister(&name, &run);
-    crate::provider::room::ledger().release(&name);
     // While the sandbox is still there to read from, and may still come
     // back to be read from: its resume secret goes after.
     let taken_back = match files {
