@@ -546,7 +546,10 @@ holds no credential, catalogue or settings, reaches models through the gateway, 
 the node at the permission gate. Its wire protocol is `adapter/types.rs` itself, so its
 adapter has nothing to translate: `adapter/native.rs` is the retired omp adapter's
 handshake and pump over that shared vocabulary (the `acp` crate). Every node runs it,
-since a model that is not Claude has no other harness. See `agent/README.md`. It speaks Chat Completions to an
+since a model that is not Claude has no other harness. The node launches it with
+`--sandbox-files`, so its file tools reach what the sandbox does (a delivered handoff
+bundle, the scratchpad), as its shell already can; a standalone or host-launched run keeps
+them under its working directory. See `agent/README.md`. It speaks Chat Completions to an
 `openai`-shaped provider and the Responses API to the Codex backend (`openai-codex`). The
 wire is the harness's concern: the gateway forwards either body untouched, adding only the
 credential and, for Codex, the account id.

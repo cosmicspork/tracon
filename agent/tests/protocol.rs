@@ -1299,3 +1299,78 @@ async fn a_sub_agent_wraps_up_at_its_budget_and_is_stopped_past_it() {
     let last = updates(&seen, "subagent").last().unwrap()["update"].clone();
     assert_eq!(last["status"], "stopped");
 }
+
+/// A continued session's first prompt names its delivered brief by an
+/// absolute path outside its workspace. Launched by the node in a sandbox
+/// (`--sandbox-files`), `read`, `glob` and `grep` open it as named; without
+/// the flag the same read stays refused (#1569).
+#[tokio::test]
+async fn in_a_sandbox_a_delivered_brief_outside_the_workspace_is_read_as_named() {
+    let work = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let bundle = home.path().join("handoff/predecessor");
+    std::fs::create_dir_all(&bundle).unwrap();
+    std::fs::write(
+        bundle.join("brief.md"),
+        "# Brief\nCarry on with the parser.\n",
+    )
+    .unwrap();
+    let brief = bundle.join("brief.md").display().to_string();
+    let bundle_s = bundle.display().to_string();
+    let calls = || {
+        vec![
+            tool_calls(&[
+                ("c1", "read", json!({"path": brief})),
+                ("c2", "glob", json!({"pattern": "*.md", "path": bundle_s})),
+                ("c3", "grep", json!({"pattern": "parser", "path": bundle_s})),
+            ]),
+            answer("Read it."),
+        ]
+    };
+    let result_of = |requests: &[Value], id: &str| -> String {
+        let messages = requests.last().unwrap()["messages"]
+            .as_array()
+            .unwrap()
+            .clone();
+        let found = messages.iter().find(|m| m["tool_call_id"] == id).unwrap();
+        found["content"].as_str().unwrap().to_string()
+    };
+
+    let (base, fake) = serve(calls()).await;
+    let node = start_with(
+        &base,
+        &work.path().join(".events.jsonl"),
+        &["--sandbox-files"],
+    )
+    .await;
+    let session = new_session(&node, work.path()).await;
+    let _: PromptResult = node
+        .peer
+        .request(
+            methods::SESSION_PROMPT,
+            &prompt(&session, "start with the brief"),
+        )
+        .await
+        .unwrap();
+    let requests = fake.requests.lock().unwrap().clone();
+    assert!(
+        result_of(&requests, "c1").contains("Carry on with the parser."),
+        "{requests:?}"
+    );
+    assert!(result_of(&requests, "c2").contains("brief.md"));
+    assert!(result_of(&requests, "c3").contains("brief.md"));
+
+    let (base, fake) = serve(calls()).await;
+    let node = start(&base, &work.path().join(".events2.jsonl")).await;
+    let session = new_session(&node, work.path()).await;
+    let _: PromptResult = node
+        .peer
+        .request(
+            methods::SESSION_PROMPT,
+            &prompt(&session, "start with the brief"),
+        )
+        .await
+        .unwrap();
+    let requests = fake.requests.lock().unwrap().clone();
+    assert!(result_of(&requests, "c1").contains("outside the working directory"));
+}

@@ -62,7 +62,7 @@ impl Tool for Glob {
             "type": "object",
             "properties": {
                 "pattern": {"type": "string", "description": "Glob pattern."},
-                "path": {"type": "string", "description": "Directory to search. Default: the working directory."}
+                "path": {"type": "string", "description": "Directory to search, relative to the working directory or absolute (under the node, any the sandbox can reach). Default: the working directory."}
             },
             "required": ["pattern"]
         })

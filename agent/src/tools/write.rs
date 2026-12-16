@@ -27,7 +27,7 @@ impl Tool for Write {
         json!({
             "type": "object",
             "properties": {
-                "path": {"type": "string", "description": "File path, relative to the working directory."},
+                "path": {"type": "string", "description": "File path, relative to the working directory or absolute. Under the node, any path the sandbox can reach (some, such as a delivered handoff, are read-only); standalone, it must be under the working directory."},
                 "content": {"type": "string", "description": "The complete file content."}
             },
             "required": ["path", "content"]

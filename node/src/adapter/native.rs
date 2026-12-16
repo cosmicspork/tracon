@@ -83,6 +83,10 @@ impl NativeAdapter {
             spec.model.clone(),
             "--events".into(),
             format!("{state}/{}/events.jsonl", Self::RUN_DIR),
+            // Launched in a sandbox this node manages: the file tools reach
+            // what the sandbox does (a delivered handoff bundle, the
+            // scratchpad), as the shell already can.
+            "--sandbox-files".into(),
         ];
         if let Some(file) = &spec.system_prompt_file {
             argv.push("--system-prompt-file".into());
@@ -1104,6 +1108,7 @@ mod tests {
                 "local/qwen3-8b",
                 "--events",
                 "/root/.tracon-agent/run/events.jsonl",
+                "--sandbox-files",
                 "--system-prompt-file",
                 "/root/.tracon/orientation.md",
             ]

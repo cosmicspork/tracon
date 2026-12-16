@@ -54,6 +54,11 @@ struct Cli {
     /// Standalone only: under the node, `session/new` names it.
     #[arg(long, default_value = ".")]
     cwd: PathBuf,
+    /// Under the node only: this process runs in a sandbox the node manages,
+    /// so the file tools may open any path the sandbox can reach, as `shell`
+    /// already can. Without it they stay under the working directory.
+    #[arg(long)]
+    sandbox_files: bool,
     /// Text appended to the orientation: the node's operator notes.
     #[arg(long)]
     system_prompt_file: Option<PathBuf>,
@@ -208,6 +213,9 @@ async fn run(mut cli: Cli) -> anyhow::Result<ExitCode> {
             parallel_tools,
         )?),
     };
+    if cli.standalone && cli.sandbox_files {
+        bail!("--sandbox-files is the node's to set when it launches this in a sandbox; a standalone run stays in --cwd");
+    }
     if !cli.standalone {
         if cli.prompt.is_some() {
             bail!(
@@ -237,6 +245,11 @@ async fn run(mut cli: Cli) -> anyhow::Result<ExitCode> {
                 events: cli.events,
                 journal_dir,
                 spawner: Some(spawner.clone()),
+                file_scope: if cli.sandbox_files {
+                    tracon_agent::tools::Scope::Sandbox
+                } else {
+                    tracon_agent::tools::Scope::Workspace
+                },
             },
             Box::new(tokio::io::stdin()),
             Box::new(tokio::io::stdout()),
