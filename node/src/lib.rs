@@ -19,7 +19,6 @@ pub mod data;
 pub mod do_harness;
 pub mod embed;
 pub mod environment;
-pub mod explain;
 pub mod external_files;
 #[cfg(unix)]
 pub mod fd_limit;
@@ -42,7 +41,6 @@ pub mod node_list;
 pub mod node_target;
 pub mod notify;
 pub mod oauth;
-pub mod outcome;
 pub mod plugin;
 pub mod plugin_move;
 pub mod plugin_owner;

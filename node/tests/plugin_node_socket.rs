@@ -756,15 +756,7 @@ async fn a_plugin_withdraws_a_card_it_raised_and_nobody_is_said_to_have_decided_
         .expect("the session waited on it");
     assert_eq!(wait.decided.as_ref().unwrap()["state"], "withdrawn");
 
-    // The audit names the plugin as who ended it, never the operator.
-    let audit = tracon::mcp::audit::session_audit(&rig.store, "withdraw").unwrap();
-    let entry = audit
-        .iter()
-        .find(|e| e["approval_id"] == id.as_str())
-        .unwrap_or_else(|| panic!("{audit:?}"));
-    assert_eq!(entry["decision"], "withdrawn", "{entry}");
-    assert_eq!(entry["decided_by"], "plugin:caller", "{entry}");
-    assert_eq!(entry["reason"], "accepted in the plugin's page");
+    // Its settling names the plugin as who ended it, never the operator.
     let events = rig
         .store
         .session_events_of_kinds("withdraw", &["approval_settled"])

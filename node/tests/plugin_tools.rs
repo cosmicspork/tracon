@@ -899,28 +899,7 @@ async fn plugin_entries_decide_as_mcp_server_entries_do() {
     // The signed policy alone allows a tool of a plugin with no entry.
     echo(&rig.call("open__query", json!({})).await);
     assert_eq!(rig.lines("open", "entries", "calls.jsonl"), 1);
-    // A session's explained standing agrees.
-    let session = rig.store.get_session("entries").unwrap().unwrap();
-    let explained =
-        tracon::explain::session_authority(&rig.store, &rig.tools, &rig.tools.cfg, &session, None);
-    let standing = |name: &str| {
-        explained
-            .actions
-            .iter()
-            .find(|a| a.name == name)
-            .map(|a| (a.standing.verdict, a.standing.rule_id.clone()))
-    };
-    use tracon::policy::Verdict;
-    assert_eq!(
-        standing("fake__query"),
-        Some((Verdict::Allow, Some("plugin.fake.allow".into())))
-    );
-    assert_eq!(
-        standing("fake__describe"),
-        Some((Verdict::Deny, Some("plugin.fake.deny".into())))
-    );
-    assert_eq!(standing("fake__fail").map(|s| s.0), Some(Verdict::Ask));
-    // And so does what the operator is shown of each tool.
+    // What the operator is shown of each tool agrees.
     let build = rig
         .store
         .plugin_get("fake")

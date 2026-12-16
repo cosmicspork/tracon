@@ -295,96 +295,6 @@ function workTurn(sid, at = -2620000) {
 
 // ---- panels a page fetches --------------------------------------------------
 
-function authority(s, o = {}) {
-  return {
-    session_id: s.id,
-    channel: s.channel,
-    node: { id: s.node_id, name: s.node_id === SELF ? 'laptop' : 'work-pod', is_self: s.node_id === SELF, reachable: true, isolation: 'podman (rootless, gateway egress)', failed_check: null, failed_detail: null },
-    harness: { id: s.harness_id, expected: s.harness_version, found: s.harness_found, agent: s.harness_agent, protocol: s.harness_protocol },
-    image: { runtime: 'podman', execution: 'tracon-repo/orbit:9c1e4a', manifest_digest: s.manifest_digest },
-    access: {
-      credentials: ['anthropic (model, via gateway)', 'github · cosmic-example (review publication only)'],
-      egress: ['crates.io', 'static.crates.io', 'index.crates.io', 'registry.npmjs.org'],
-      workspace: s.harness_id === 'external' ? s.worktree_path : '/work',
-      workspace_in: s.harness_id === 'external' ? 'host' : 'sandbox',
-      node_copy: s.harness_id === 'external' ? null : `tracon-workspace-${s.id}`,
-      repo: s.repo_path,
-      branch: s.branch,
-      external_broker: false,
-    },
-    limits: { budget_tokens: s.budget_tokens, tokens_used: s.tokens_used, permission_timeout_secs: 900, ceiling: ceilingUnder },
-    policy: { version: 12, trusted: true, rules: 41 },
-    actions: [
-      { name: 'read', surface: 'tool', verdict: 'allow', rule_id: 'workspace-read', reason: 'Reading inside the workspace.', scoped: [] },
-      { name: 'edit', surface: 'tool', verdict: 'allow', rule_id: 'workspace-edit', reason: 'Editing inside the worktree.', scoped: [] },
-      {
-        name: 'execute',
-        surface: 'tool',
-        verdict: 'ask',
-        rule_id: null,
-        reason: null,
-        scoped: [{ rule_id: 'cargo-local', reason: 'Local builds and tests.', args: { command: ['cargo build*', 'cargo test*', 'cargo clippy*', 'just check', 'just test'] } }],
-      },
-      { name: 'fetch', surface: 'tool', verdict: 'ask', rule_id: null, reason: null, scoped: [] },
-      { name: 'publish', surface: 'authority', verdict: 'ask', rule_id: 'publish-review', reason: 'Publication goes through review.', scoped: [], grants: [] },
-      {
-        name: 'merge',
-        surface: 'authority',
-        verdict: 'ask',
-        rule_id: null,
-        reason: null,
-        scoped: [],
-        grants: [{ id: 'g-1', action: 'merge', verdict: 'allow', target: 'cosmic-example/orbit#412', channel: 'personal', session_id: null, revision: '8c4be91', expires_ms: 3600000, revoked_ms: null, reason: 'Release PR, approved in chat', created_ms: -600000 }],
-      },
-      { name: 'deploy', surface: 'authority', verdict: 'deny', rule_id: 'no-deploy', reason: 'Deploys happen on merge, never from a session.', scoped: [] },
-      { name: 'git push', surface: 'capability', verdict: 'deny', rule_id: 'no-direct-push', reason: 'The node publishes approved reviews; a session never pushes.', scoped: [] },
-    ],
-    unattended_commands: [
-      { rule_id: 'operator-checks', reason: "The operator's required checks, exactly as configured.", commands: ['just check', 'just test'], any: false },
-    ],
-    grants: [],
-    ...o,
-  }
-}
-
-function outcome(s, o = {}) {
-  return {
-    session_id: s.id,
-    channel: s.channel,
-    state: s.state,
-    end_reason: s.end_reason,
-    head_sha: null,
-    changed: { reviews: [], files: [], added: 0, removed: 0, workspace_changes: 0 },
-    verified: [],
-    claims: [],
-    needs_decision: [],
-    uncertain: [],
-    cost: { tokens_used: s.tokens_used, budget_tokens: s.budget_tokens, cost_usd: s.cost_usd, gateway_tokens: s.tokens_used, charged_tokens: s.tokens_used, unmetered_turns: 0, mismatched_turns: 0 },
-    ...o,
-  }
-}
-
-const outcomeDone = (s) =>
-  outcome(s, {
-    head_sha: '8c4be91f03a2d6e7b5c1f0a9e3d4b2c7a6f5e1d0',
-    changed: {
-      reviews: [{ id: 'rev-7', kind: 'pr', title: 'Per-channel rate limits in the gateway', state: 'published', head_sha: '8c4be91f03a2d6e7b5c1f0a9e3d4b2c7a6f5e1d0', added: 184, removed: 32, files: 4, request: { url: 'https://github.com/cosmic-example/orbit/pull/418', state: 'merged' } }],
-      files: ['node/src/gateway/model.rs', 'node/src/metrics.rs', 'node/tests/gateway.rs', 'docs/ARCHITECTURE.md'],
-      added: 184,
-      removed: 32,
-      workspace_changes: 6,
-    },
-    verified: [
-      { check_id: 'chk-1', command: 'just check', outcome: 'passed', source_outcome: null, head_sha: '8c4be91f03a2d6e7b5c1f0a9e3d4b2c7a6f5e1d0', passed: true, failed: false, current: true, finished_ms: -1700000 },
-      { check_id: 'chk-2', command: 'just test', outcome: 'reused', source_outcome: 'passed', head_sha: '8c4be91f03a2d6e7b5c1f0a9e3d4b2c7a6f5e1d0', passed: true, failed: false, current: true, finished_ms: -1690000 },
-      { check_id: 'chk-0', command: 'just test', outcome: 'failed', source_outcome: null, head_sha: '1d0e9a7c4b2f5e8d3a6c9b0f1e4d7a2c5b8e3f60', passed: false, failed: true, current: false, finished_ms: -2100000 },
-    ],
-    claims: [
-      { source: 'review', id: 'rev-7', title: 'Per-channel rate limits in the gateway', text: 'Refusals read like the ceiling; tests cover the window boundary.', head_sha: '8c4be91f03a2d6e7b5c1f0a9e3d4b2c7a6f5e1d0', backed_by: ['chk-1', 'chk-2'], backed: true },
-      { source: 'report', id: 'rep-2', title: 'Why the limiter reuses the ceiling window', text: 'No new table; the window already counts per channel.', head_sha: null, backed_by: [], backed: false },
-    ],
-  })
-
 function continuation(s, o = {}) {
   return {
     kind: 'item',
@@ -415,8 +325,6 @@ function page(s, o = {}) {
     [`GET /api/sessions/${s.id}/events`]: o.events ?? [],
     [`GET /api/sessions/${s.id}/draft`]: { text: o.draft ?? '', updated_ms: o.draft ? -60000 : null },
     [`PUT /api/sessions/${s.id}/draft`]: { status: 204, body: null },
-    [`GET /api/sessions/${s.id}/authority`]: o.authority ?? authority(s),
-    [`GET /api/sessions/${s.id}/outcome`]: o.outcome ?? outcome(s),
     [`GET /api/sessions/${s.id}/continuation`]: o.continuation ?? continuation(s),
     'GET /api/queue': o.queue ?? NO_QUEUE,
     ...o.api,
@@ -780,10 +688,10 @@ export default [
   {
     id: 'sessions-running-files-sync-failing',
     area: 'sessions',
-    route: `/sessions/${S.working.id}#authority`,
+    route: `/sessions/${S.working.id}`,
     title: "Running, the node cannot take the sandbox's work back",
     since: '#980',
-    note: 'The header says how old the node copy is and that the last 3 syncs failed, in red; the log has one red workspace_sync line for the run, not one per attempt; "Can reach" shows /work in its sandbox with the same note, never the export path.',
+    note: 'The header says how old the node copy is and that the last 3 syncs failed, in red, without opening anything; the log has one red workspace_sync line for the run, not one per attempt.',
     api: page(S.working, {
       events: [
         ...opening(S.working.id, { model: 'openai-codex/gpt-6-luna', branch: 'feat/service-sidecars', prompt: 'Run the whole test suite and fix what fails.' }),
@@ -921,18 +829,16 @@ export default [
     area: 'sessions',
     route: `/sessions/${S.transcript.id}`,
     title: 'A session reading two other repositories beside its own',
-    note: 'The header chip names the read-only copies under /repos, and its tooltip gives each one\'s repository, branch and commit; the authority panel says it reads them without changing them.',
+    note: 'The header chip names the read-only copies under /repos, and its tooltip gives each one\'s repository, branch and commit.',
     since: 'feat/also-read',
     api: (() => {
       const reads = [
         { repository: 'github.com/acme/orbit-proto', reference: null, name: 'orbit-proto', commit_sha: '4d1c9a07e2b85f3361c0aa9d7e214b5c08f3e6a1' },
         { repository: 'github.com/acme/orbit-docs', reference: 'release/2.4', name: 'orbit-docs', commit_sha: 'b7e02f91c4d36a85e19f0c3b2a7d6e48f15c9a20' },
       ]
-      const a = authority(S.transcript)
       return page(S.transcript, {
         events: opening(S.transcript.id, { prompt: 'Make the gateway match the retry window the proto and the docs describe.' }),
         detail: { also_read: reads },
-        authority: { ...a, access: { ...a.access, also_read: reads } },
       })
     })(),
   },
@@ -1338,7 +1244,7 @@ export default [
     route: `/sessions/${S.restart.id}`,
     title: 'Ended by a node restart, with Continue',
     since: '#375',
-    note: 'Banner: "ended by a node restart · you did not stop it", no button of its own; the continuation panel holds the one Continue. Outcome opens (terminal). The unsent prompt retained.',
+    note: 'Banner: "ended by a node restart · you did not stop it", no button of its own; the continuation panel holds the one Continue. The unsent prompt retained.',
     api: page(S.restart, {
       events: [
         ...opening(S.restart.id, { branch: 'feat/awake-inhibitor', prompt: 'Hold a logind inhibitor while any session works; release it when none does.' }),
@@ -1347,7 +1253,6 @@ export default [
         ev(S.restart.id, 'late_refused', { what: 'tool_result', state: 'closed' }, -16900000),
         ev(S.restart.id, 'state', { state: 'closed' }, -17000000),
       ],
-      outcome: outcome(S.restart, { changed: { reviews: [], files: ['node/src/awake.rs'], added: 96, removed: 4, workspace_changes: 3 }, uncertain: ['A tool call was in flight when the node stopped; its result was never recorded.'] }),
       continuation: continuation(S.restart, { next: { kind: 'continue', text: 'The node restarted mid-turn. Carry on from its workspace.', session_id: S.restart.id } }),
     }),
   },
@@ -1424,7 +1329,7 @@ export default [
     route: `/sessions/${S.done.id}`,
     title: 'Ended normally at item close, outcome populated',
     since: '#386',
-    note: 'Links bar under the header: Task, Plan doc, Sessions, Review published, "PR #418 merged", Branch; Next says done. The first prompt folds as the node\'s prompt for the execute phase; "on the forge · merged · PR #418". Outcome panel open: changed review, checks (one from an earlier commit), claims backed / unbacked.',
+    note: 'Links bar under the header: Task, Plan doc, Sessions, Review published, "PR #418 merged", Branch; Next says done. The first prompt folds as the node\'s prompt for the execute phase; "on the forge · merged · PR #418".',
     api: page(S.done, {
       events: [
         // Opened just before the work it did, a day ago.
@@ -1437,7 +1342,6 @@ export default [
         ev(S.done.id, 'work_closed', { summary: 'Per-channel limits shipped in #418' }, -90000000),
         ev(S.done.id, 'forge_follow', { changes: ['merged'], url: 'https://github.com/cosmic-example/orbit/pull/418' }, -89000000),
       ],
-      outcome: outcomeDone(S.done),
       continuation: continuation(S.done, {
         next: { kind: 'done', text: 'The work item is closed.', session_id: null },
         actions: { continue_from: null, abandon: false },
@@ -1459,7 +1363,6 @@ export default [
         ...opening(S.plan.id, { phase: 'plan', branch: 'plan/repo-entry', prompt: 'Plan how a session drafts, tries and proposes a repository entry.' }),
         ev(S.plan.id, 'plan_artifact', { channel: 'personal', slug: 'plan-repo-entry-from-session' }, -99000000),
       ],
-      outcome: outcome(S.plan),
       api: {
         'GET /api/docs/personal/plan-repo-entry-from-session': {
           id: 'doc-plan-repo-entry',
@@ -1485,7 +1388,7 @@ export default [
     area: 'sessions',
     route: `/sessions/${S.failed.id}`,
     title: 'Failed: harness out of memory',
-    note: 'Crit banner with the humanised error; failed tool group; outcome with a failing check and uncertain items; continuation offers change approach.',
+    note: 'Crit banner with the humanised error; failed tool group; continuation offers change approach.',
     api: page(S.failed, {
       events: [
         ...opening(S.failed.id, { branch: 'feat/build-cache', prompt: 'Keep target/ in a per-repository cache volume so a second session does not rebuild from scratch.' }),
@@ -1494,12 +1397,6 @@ export default [
         ev(S.failed.id, 'error', { harness_exit_code: 137, error: 'harness exited with code 137 (out of memory)' }, -139000000),
         ev(S.failed.id, 'state', { state: 'failed' }, -139000000),
       ],
-      outcome: outcome(S.failed, {
-        head_sha: '3e2d1c0b9a8f7e6d5c4b3a291807f6e5d4c3b2a1',
-        verified: [{ check_id: 'chk-9', command: 'just test', outcome: 'failed', source_outcome: null, head_sha: '3e2d1c0b9a8f7e6d5c4b3a291807f6e5d4c3b2a1', passed: false, failed: true, current: true, finished_ms: -139200000 }],
-        uncertain: ['The cache volume was created but the session ended before recording whether it was mounted read-write.'],
-        needs_decision: [{ kind: 'report', id: 'rep-5', title: 'Build cache: what was tried', since_ms: -139000000 }],
-      }),
       continuation: continuation(S.failed, { next: { kind: 'change_approach', text: 'The last attempt failed. Change the approach before trying again.', session_id: S.failed.id } }),
     }),
   },
@@ -1518,7 +1415,7 @@ export default [
     area: 'sessions',
     route: `/sessions/${S.killed.id}`,
     title: 'Stopped by the operator (cancelled)',
-    note: 'No end banner for killed_user; outcome headline; continuation with Continue / Change approach / Abandon open on abandon.',
+    note: 'No end banner for killed_user; continuation with Continue / Change approach / Abandon open on abandon.',
     api: page(S.killed, {
       events: [...opening(S.killed.id, { branch: 'spike/pty-capture' }), ev(S.killed.id, 'state', { state: 'closed' }, -118000000)],
       continuation: continuation(S.killed, { next: { kind: 'continue', text: 'You stopped this attempt. Continue it, or put it away.', session_id: S.killed.id } }),
@@ -1530,83 +1427,15 @@ export default [
 
   // ---------------- panels and edges ----------------
   {
-    id: 'sessions-authority-open',
-    area: 'sessions',
-    route: `/sessions/${S.waiting.id}#authority`,
-    title: '"What this session may do" opened by its anchor',
-    note: 'A permission card\'s "why this is asked" or the kind chip\'s popover link opens it; it is not on the page otherwise. Scoped ask, a grant, refusals, unattended checks, the policy footer.',
-    api: page(S.waiting, {
-      events: [...opening(S.waiting.id), ev(S.waiting.id, 'permission_request', { title: 'Bash: cargo test -p tracon-node --test gateway' }, -95000, 'perm-41')],
-      queue: { ...NO_QUEUE, waiting: [perm(S.waiting.id)] },
-    }),
-  },
-  {
-    id: 'sessions-kind-popover',
-    area: 'sessions',
-    route: `/sessions/${S.idle.id}`,
-    title: 'The kind chip, hovered: what the session may and may not do',
-    note: 'Ticks and crosses from the node\'s answer, the same lines the panel opens with, and a link to the panel.',
-    since: '#1305',
-    full: false,
-    api: page(S.idle, { events: [...opening(S.idle.id)] }),
-    act: async (page) => {
-      await page.locator('header.sess .kind .chip').hover()
-      await page.getByText('Grants, policy and limits in full').waitFor()
-    },
-  },
-  {
-    id: 'sessions-authority-from-header',
-    area: 'sessions',
-    route: `/sessions/${S.idle.id}`,
-    title: 'The panel followed from the kind chip, no permission card',
-    note: 'The popover\'s link opens the panel and scrolls it into view on a session that has nothing waiting.',
-    api: page(S.idle, { events: [...opening(S.idle.id)] }),
-    act: async (page) => {
-      await page.locator('header.sess .kind .chip').focus()
-      await page.getByRole('link', { name: 'Grants, policy and limits in full' }).click()
-      await page.getByText('Supervised by').waitFor()
-    },
-  },
-  {
-    id: 'sessions-authority-untrusted',
-    area: 'sessions',
-    route: `/sessions/${S.idle.id}#authority`,
-    title: 'Authority with the policy bundle untrusted',
-    note: 'Fail-closed warning; no egress, no credentials.',
-    api: page(S.idle, {
-      events: [...opening(S.idle.id)],
-      authority: authority(S.idle, {
-        policy: { version: 12, trusted: false, rules: 0 },
-        actions: [
-          { name: 'read', surface: 'tool', verdict: 'ask', rule_id: null, reason: null, scoped: [] },
-          { name: 'edit', surface: 'tool', verdict: 'ask', rule_id: null, reason: null, scoped: [] },
-          { name: 'execute', surface: 'tool', verdict: 'ask', rule_id: null, reason: null, scoped: [] },
-        ],
-        unattended_commands: [],
-        access: { ...authority(S.idle).access, egress: [], credentials: [] },
-      }),
-    }),
-  },
-  {
     id: 'sessions-panels-error',
     area: 'sessions',
-    route: `/sessions/${S.restart.id}#authority`,
-    title: 'Authority, outcome and continuation all fail (500)',
-    note: 'How each panel reports its own failure.',
+    route: `/sessions/${S.restart.id}`,
+    title: 'The continuation fails to load (404)',
+    note: 'How the continuation panel reports its own failure.',
     api: page(S.restart, {
       events: [...opening(S.restart.id, { branch: 'feat/awake-inhibitor' })],
-      authority: fail(500, 'policy bundle could not be read: permission denied'),
-      outcome: fail(500, 'database is locked'),
       continuation: fail(404, 'no such work item'),
     }),
-  },
-  {
-    id: 'sessions-outcome-loading',
-    area: 'sessions',
-    route: `/sessions/${S.done.id}`,
-    title: 'Outcome still being read',
-    since: '#386',
-    api: page(S.done, { events: [...opening(S.done.id)], outcome: never, continuation: continuation(S.done, { next: { kind: 'done', text: 'The work item is closed.', session_id: null }, actions: { continue_from: null, abandon: false } }) }),
   },
   {
     id: 'sessions-long',

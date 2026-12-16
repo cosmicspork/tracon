@@ -71,11 +71,8 @@ import type {
   Queue,
   RecallHit,
   RecentRepo,
-  SessionAudit,
-  SessionAuthority,
   PreparationPreview,
   RepoReadiness,
-  SessionOutcome,
   SavedContext,
   SavedContextManifest,
   Session,
@@ -491,10 +488,6 @@ export const api = {
   /** What a new session on `repo` reads beside it by default: its `[[repo]]` entry's `also_read`. */
   alsoReadDefault: (repo: string) =>
     call<{ also_read: string[] }>('GET', `/api/repos/also-read?repo=${encodeURIComponent(repo)}`),
-  /** What this session may do, and what it would still have to ask about.
-      Read-only: the node answers it by running its own policy and grants. */
-  sessionAuthority: (id: string) =>
-    call<SessionAuthority>('GET', `/api/sessions/${id}/authority`),
   /** What preparing `repo` would do and what in it the node would not do. */
   preparationPreview: (repo: string) =>
     call<PreparationPreview>('GET', `/api/preparation?repo=${encodeURIComponent(repo)}`),
@@ -506,8 +499,6 @@ export const api = {
         workItem ? `&work_item=${encodeURIComponent(workItem)}` : ''
       }`,
     ),
-  /** What the session came to: changed, verified, pending, uncertain, cost. */
-  sessionOutcome: (id: string) => call<SessionOutcome>('GET', `/api/sessions/${id}/outcome`),
   // Page through the whole history: a long session has more events than one
   // request returns, and stopping at a fixed cap would show the oldest events
   // with a gap before the live tail.
@@ -847,8 +838,6 @@ export const api = {
     said: { reason?: string; notes?: string; argumentsHash?: string; previewHash?: string } = {},
   ) =>
     call<void>('POST', `/api/permissions/${permissionId}/answer`, answerBody(optionId, args, said)),
-  /** Every call the session made to the node's tools and who decided each. */
-  sessionAudit: (id: string) => call<SessionAudit>('GET', `/api/sessions/${id}/audit`),
   /** Reading an approval claims it, as opening a review does. */
   /** An approval's page, read from this node, or (`node`) from the peer that
       holds it: reading it there is what asks its plugin's preview, which

@@ -180,7 +180,7 @@ In the web interface the composer has two segments for this: **node**, the node 
 supervises the session (shown when there is more than one to choose), then **runs
 on**, the runtimes that node offers. Its first option lets the node decide and says
 what that resolves to now; picking another node clears the runtime choice. Session
-rows, task rows, the session header and its "What this session may do" panel show
+rows, task rows and the session header show
 both, the node chip and then the runtime with the runner icon (`cloud sandbox`, or
 `runs here · podman` on this node's own runtime and `runs there · podman` on a
 peer's). "Move or fork" lists each node with its runtimes as one choice, so "fork

@@ -123,20 +123,21 @@ async fn another_repository_is_read_only_where_the_channel_can_clone_it() {
     );
     assert!(told.contains("read-only"), "{told}");
 
-    let (_, authority) = support::http::call(
-        &h.operator,
-        "GET",
-        &format!("/api/sessions/{id}/authority"),
-        None,
-    )
-    .await;
-    assert_eq!(
-        authority["access"]["also_read"][0]["repository"], lib,
-        "{authority}"
-    );
     let (_, detail) =
         support::http::call(&h.operator, "GET", &format!("/api/sessions/{id}"), None).await;
     assert_eq!(detail["also_read"][0]["name"], "repo", "{detail}");
+    // The session page reads it from the session itself: the authority,
+    // audit and outcome views are gone (#1584).
+    for view in ["authority", "audit", "outcome"] {
+        let (status, _) = support::http::call(
+            &h.operator,
+            "GET",
+            &format!("/api/sessions/{id}/{view}"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{view}");
+    }
 }
 
 #[tokio::test]

@@ -2,11 +2,7 @@
   import { tick } from 'svelte'
   import { SectionHeader } from '@tracon/ui/svelte'
   import Log from '../components/Log.svelte'
-  import OutcomePanel from '../components/OutcomePanel.svelte'
   import DecisionCard from '../components/DecisionCard.svelte'
-  import SessionAuditPanel from '../components/SessionAuditPanel.svelte'
-  import SessionAuthorityPanel from '../components/SessionAuthorityPanel.svelte'
-  import KindChip from '../components/KindChip.svelte'
   import SubagentRoster from '../components/SubagentRoster.svelte'
   import ShownWork from '../components/ShownWork.svelte'
   import ContinuationPanel from '../components/ContinuationPanel.svelte'
@@ -31,7 +27,7 @@
   import { askMode, compactOffered, compactionRunning, composerState, sessionControls } from '../lib/session-actions'
   import { router } from '../lib/router.svelte'
   import { chipLabel, nodeById, unreachableReason } from '../lib/nodes'
-  import { outOfMemory, roomierRuntimes, sessionRunsOn, sessionRunsOnDetail, tierName } from '../lib/runtimes'
+  import { outOfMemory, roomierRuntimes, sessionRunsOn, tierName } from '../lib/runtimes'
   import { ICON } from '../lib/icons'
   import { meterShare, sessionIcon, sessionLabel, sessionTone } from '../lib/tone'
   import {
@@ -189,15 +185,6 @@
   }
 
   const unreachable = $derived(session ? unreachableReason(store.nodes, store.mesh, session.node_id) : null)
-
-  // The panel renders below the log, and an in-app hash change does not
-  // scroll: bring it into view whenever a link opens it.
-  const shown = $derived(session !== undefined)
-  $effect(() => {
-    if (!shown || router.hash !== '#authority') return
-    void router.revision
-    void tick().then(() => document.getElementById('authority')?.scrollIntoView({ block: 'start', behavior: 'smooth' }))
-  })
 
   $effect(() => {
     void store.open(id)
@@ -549,7 +536,7 @@
             : undefined}
           ><span class="i" aria-hidden="true">{ICON.thought_or_model}</span>{session.harness_id === 'external' ? ['External agent', externalAgent(session.harness_session_id, session.harness_agent)].filter(Boolean).join(' · ') : session.model}</span
         >
-        <KindChip id={session.id} phase={session.phase} />
+        <span class="chip">{session.phase}</span>
         <span class="chip" class:self={owner?.is_self} class:off={unreachable !== null}
           >{chipLabel(store.nodes, session.node_id)}{unreachable !== null && owner?.last_seen_ms
             ? ` · last seen ${formatAge(owner.last_seen_ms, clock.now)}`
@@ -925,12 +912,8 @@
   {:else}
     <Log events={store.events} openChunks={store.openChunks} toolProgress={store.toolProgress} toolOutput={store.toolOutput} root={logRoot(session)} onfocus={(sub) => (focus = sub)} onmute={mute} {muted} />
   {/if}
-  <!-- Open by default once the session has ended: that is when what it came
-       to is the question. -->
   <section class="panels" aria-label="About this session">
-    <SectionHeader variant="pill" hint="folded until opened · open when it has ended">about this session</SectionHeader>
-    <OutcomePanel {id} open={isTerminal(session.state) || router.hash === '#outcome'} />
-    <SessionAuditPanel {id} open={router.hash === '#audit'} />
+    <SectionHeader variant="pill">about this session</SectionHeader>
     <ShownWork items={shownWork} />
     <TransferExport channel={session.channel} {session} />
   </section>
@@ -942,15 +925,6 @@
   {#each waiting as p (p.id)}
     <DecisionCard thread={{ kind: 'permission', permission: p }} inline />
   {/each}
-
-  <!-- Not part of the page until asked for: the kind chip's popover or
-       a permission card's "why this is asked" opens it. Keyed on navigation so
-       following either link again reopens a panel the operator collapsed. -->
-  {#if router.hash === '#authority'}
-    {#key router.revision}
-      <SessionAuthorityPanel {id} open copy={syncNote} phase={session.phase} runsOn={sessionRunsOnDetail(session, store.nodes)} />
-    {/key}
-  {/if}
 
   {#if error}
     <div class="banner crit">refused <b>· {error}</b></div>
