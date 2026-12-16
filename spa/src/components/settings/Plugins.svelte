@@ -283,10 +283,10 @@
           {:else}
             <ul class="srows instances">
               {#each plugin.instances as instance (key(instance))}
-                <li class="srow tone-{instance.state === 'ready' ? 'ok' : instance.state === 'unhealthy' ? 'crit' : instance.state === 'stopped' ? 'dim' : 'run'}">
+                <li class="srow {instance.state === 'ready' ? '' : `tone-${instance.state === 'unhealthy' ? 'crit' : instance.state === 'stopped' ? 'dim' : 'run'}`}">
                   <div class="line">
                     <span>
-                      <span class="chip {instance.state}">{word[instance.state]}</span>
+                      {#if instance.state === 'ready'}<span class="dim">{word.ready} ·</span>{:else}<span class="chip {instance.state}">{word[instance.state]}</span>{/if}
                       {instance.channel}
                     </span>
                     <span class="acts">
@@ -392,7 +392,6 @@
     background: var(--s2);
     white-space: nowrap;
   }
-  .chip.ready,
   .chip.allow {
     color: var(--ok);
   }

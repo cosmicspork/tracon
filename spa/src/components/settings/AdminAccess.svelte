@@ -44,7 +44,7 @@
 <Card title="Administrator access">
   {#snippet actions()}
     {#if access?.authenticated}
-      <span class="chip">unlocked for this browser</span>
+      <small class="dim">Unlocked for this browser</small>
     {:else}
       <span class="chip off">locked</span>
     {/if}
