@@ -716,7 +716,8 @@ The links are to the toolchain's own binaries, not rustup's proxies, which would
 
 **From a devcontainer Dockerfile.** Take its `RUN` lines as steps, in order, and drop
 what the base already has (git, curl, a C toolchain, jq, Node, Python with uv, PHP 8.5
-with Composer: see `containers/sandbox-base/Containerfile`). `ENV` and `ARG` values go
+with Composer, and `rodney` to drive the `browser` service: see
+`containers/sandbox-base/Containerfile`). `ENV` and `ARG` values go
 into the steps that read them (`export NAME=value && …`); a `COPY` from the repository
 becomes a step that writes or fetches the file, since there is no build context. Name
 the hosts the steps fetch from in `egress`, then drop `dockerfile` (or `image`): an

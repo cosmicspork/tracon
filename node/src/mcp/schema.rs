@@ -326,7 +326,7 @@ fn registry() -> &'static HashMap<String, Value> {
             super::egress::definitions(),
             super::fetch::definitions(),
             super::setup::definitions(),
-            super::services::definitions_for(&[], ""),
+            super::services::definitions_for(&[], "", None),
             super::provider_cli::definitions_for(&[], ""),
             work::definitions(),
             review::definitions(),

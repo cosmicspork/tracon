@@ -998,7 +998,9 @@ impl Tools {
             }
             // Showing work reaches the operator and nothing else: it is read
             // from the node's own snapshot and never leaves tracon.
-            out.extend(show::definitions());
+            out.extend(show::definitions(
+                services::browser_port(&self.cfg).is_some(),
+            ));
             // The stash is read from and restored into a session's own
             // workspace, and kept on this node for its repository only.
             out.extend(stash::definitions());

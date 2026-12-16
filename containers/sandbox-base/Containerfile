@@ -11,7 +11,7 @@
 # - the base image by digest (Dependabot moves the tag and digest together);
 # - Ubuntu's own packages through snapshot.ubuntu.com at one date, for both
 #   architectures (the snapshot carries ports' arm64 under the same path);
-# - Node, uv and Composer by release digest, never through an installer;
+# - Node, uv, Composer and Rodney by release digest, never through an installer;
 # - PHP from the ondrej/php PPA, whose signing key is checked in here. That
 #   PPA keeps only its newest build and has no snapshot service, so the minor
 #   version is pinned and the patch level is whatever the build saw: the
@@ -19,7 +19,7 @@
 FROM docker.io/library/ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b
 
 LABEL org.opencontainers.image.source="https://github.com/cosmicspork/tracon" \
-      org.opencontainers.image.description="Stock base image for tracon sandboxes: Ubuntu 24.04 with git, a C toolchain, Node, Python with uv, and PHP with Composer"
+      org.opencontainers.image.description="Stock base image for tracon sandboxes: Ubuntu 24.04 with git, a C toolchain, Node, Python with uv, PHP with Composer, and Rodney to drive the browser service"
 
 ARG UBUNTU_SNAPSHOT=20261123T000000Z
 ARG PHP_VERSION=8.5
@@ -31,6 +31,9 @@ ARG UV_LINUX_ARM64_SHA256=819692e404d23e5aae6bc44c0e260f1f5492fd1910ab4693b2c650
 ARG UV_LINUX_X64_SHA256=5d61f26b6c7213779eda90edc6971ea6b0b796bfb8d49a574c8ad69b59838548
 ARG COMPOSER_VERSION=2.11.1
 ARG COMPOSER_SHA256=6f1b891e1d4927d62740276c540fb490e47689e19e102c49e8da849794882f8c
+ARG RODNEY_VERSION=0.4.0
+ARG RODNEY_LINUX_ARM64_SHA256=c74ba09b82d46458abe21111bc324f02a3d61594fb289e10de59e00315d6ea26
+ARG RODNEY_LINUX_X64_SHA256=5d34528bf63f44029f9a571176bd59fbd8b0e51cd8430befbdae07ef3b9d4194
 ARG TARGETARCH
 
 ENV DEBIAN_FRONTEND=noninteractive \
@@ -123,6 +126,24 @@ RUN set -eu; \
     install -m 0755 /tmp/composer.phar /usr/local/bin/composer; \
     rm -f /tmp/composer.phar; \
     composer --version
+
+# Rodney (Apache-2.0) is a command-line client for the Chrome DevTools
+# Protocol. It brings no browser: it attaches to the one the `browser`
+# catalogue service runs (`rodney connect 127.0.0.1:9222`), so a session can
+# open, click and screenshot what it changed without fetching a client. Its
+# PyPI wheel holds only the Go binary; nothing of uv or Python is used to run it.
+RUN set -eu; case "${TARGETARCH}" in \
+      amd64) platform=manylinux_2_17_x86_64; digest="${RODNEY_LINUX_X64_SHA256}" ;; \
+      arm64) platform=manylinux_2_17_aarch64; digest="${RODNEY_LINUX_ARM64_SHA256}" ;; \
+      *) echo "unsupported arch ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    wheel="rodney-${RODNEY_VERSION}-py3-none-${platform}.whl"; \
+    curl -fsSL -o "/tmp/${wheel}" "https://files.pythonhosted.org/packages/py3/r/rodney/${wheel}"; \
+    echo "${digest}  /tmp/${wheel}" | sha256sum -c -; \
+    unzip -q -j "/tmp/${wheel}" rodney/bin/rodney -d /tmp/rodney; \
+    install -m 0755 /tmp/rodney/rodney /usr/local/bin/rodney; \
+    rm -rf "/tmp/${wheel}" /tmp/rodney; \
+    rodney --version
 
 # The session user is the one layered repository images already run as:
 # uid and gid 65532, home /home/harness, working in /work with /cache beside

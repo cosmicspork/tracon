@@ -13,11 +13,13 @@ set -euo pipefail
 image=${1:?usage: smoke.sh IMAGE BUNDLE_DIR}
 bundle=$(cd "${2:?usage: smoke.sh IMAGE BUNDLE_DIR}" && pwd)
 engine=${ENGINE:-$(command -v podman >/dev/null 2>&1 && echo podman || echo docker)}
+rodney=$(sed -n 's/^ARG RODNEY_VERSION=//p' "$(dirname "$0")/Containerfile")
+[[ -n $rodney ]] || { echo "no ARG RODNEY_VERSION in containers/sandbox-base/Containerfile" >&2; exit 1; }
 
 # `:Z` relabels for SELinux hosts; Docker without SELinux ignores it. The
 # script runs inside the container, so it is single-quoted on purpose.
 # shellcheck disable=SC2016
-"$engine" run --rm --network none -v "$bundle:/opt/tracon:ro,Z" "$image" bash -euo pipefail -c '
+"$engine" run --rm --network none -e RODNEY_PINNED="$rodney" -v "$bundle:/opt/tracon:ro,Z" "$image" bash -euo pipefail -c '
   test "$(id -u):$(id -g)" = 65532:65532
   test "$PWD" = /work
   touch /work/.probe /cache/.probe "$HOME/.probe"
@@ -40,6 +42,8 @@ engine=${ENGINE:-$(command -v podman >/dev/null 2>&1 && echo podman || echo dock
   jq --version
   rg --version | head -n1
   sqlite3 --version
+  rodney --version | grep -qxF "$RODNEY_PINNED" \
+    || { echo "rodney --version is not $RODNEY_PINNED: $(rodney --version)" >&2; exit 1; }
 
   cd /opt/tracon
   jq -e ".schema == 1 and .arch == \"$(dpkg --print-architecture)\"" manifest.json >/dev/null
