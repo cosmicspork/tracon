@@ -9067,6 +9067,53 @@ fn squashing(c: &mut Config) {
     c.publish.commits = tracon::config::Commits::Squash;
 }
 
+/// Where the repository keeps its commits, `message` names nothing that
+/// ships: the result says so, and the review stores no message (#1572).
+#[tokio::test]
+async fn a_message_under_keep_is_reported_unused_and_not_stored() {
+    state::isolate();
+    let f = fixture(test_name!(), WITH_GH).await;
+    let base = f.base_sha();
+    gh_forge(&f, pull_seven(&base));
+    let wt = std::path::Path::new(&f.worktree);
+    sh(
+        wt,
+        "echo more >> a.txt && git add -A && git commit -qm 'wip: more'",
+    );
+    let mut args = f.submit_args();
+    args["message"] = json!("fix(x): something");
+    let submitted = f.tool("s1", "submit_review", args).await;
+    assert_eq!(submitted["ships"], "own", "{submitted}");
+    assert_eq!(submitted["commit_message"], Value::Null, "{submitted}");
+    assert!(
+        submitted["message_unused"]
+            .as_str()
+            .is_some_and(|m| m.contains("ship as written") && m.contains("reword your commits")),
+        "{submitted}"
+    );
+    let id = review_id(&submitted);
+    let revision = f.store.latest_review_revision(&id).unwrap().unwrap();
+    let intent = tracon::authority::revision_intent(&f.store, Some(&revision.id)).unwrap();
+    assert_eq!(intent.forge.commit, None, "no message is kept under keep");
+}
+
+/// Under squash `message` is what ships, and nothing says it went unused.
+#[tokio::test]
+async fn a_message_under_squash_is_not_reported_unused() {
+    state::isolate();
+    let f = fixture_with(test_name!(), WITH_GH, squashing).await;
+    let base = f.base_sha();
+    gh_forge(&f, pull_seven(&base));
+    let mut args = f.submit_args();
+    args["message"] = json!("feat: the thing");
+    let submitted = f.tool("s1", "submit_review", args).await;
+    assert!(submitted.get("message_unused").is_none(), "{submitted}");
+    assert_eq!(
+        submitted["commit_message"], "feat: the thing",
+        "{submitted}"
+    );
+}
+
 /// By default the forge gets one commit holding exactly the reviewed tree,
 /// carrying the message and on the branch the operator approved; the
 /// agent's commits are listed beside the diff and go no further.

@@ -105,7 +105,7 @@ pub fn definitions() -> Vec<Value> {
                             "draft": { "type": "boolean", "description": "Open the new change as a draft. Not for an existing change." },
                         },
                     },
-                    "message": { "type": "string", "description": "The commit message the change ships with; the title, body and forge description never become it. Omitted, it is your one commit's own message, and that commit ships as it is, SHA and signature, when it sits directly on the base; with several commits beyond the base, `message` is required. Another message ships one new, unsigned commit of the reviewed tree (a repository set to keep its commits pushes them as written). The operator may edit it; the result says what ships (`ships`, `commit_message`, `drops_signatures`)." },
+                    "message": { "type": "string", "description": "Only where commits are squashed (`commits = \"squash\"`, the default): the message of the one commit of the reviewed tree that ships; the title, body and forge description never become it. Omitted, that is your one commit's own message, and that commit ships as it is, SHA and signature, when it sits directly on the base; with several commits beyond the base under squash it is required. Another message ships one new, unsigned commit. Where the repository keeps its commits, they ship as written and `message` is not used; the result says so (`message_unused`). The operator may edit what ships; the result says what that is (`ships`, `commit_message`, `drops_signatures`)." },
                     "branch": { "type": "string", "description": "The forge branch a new change is pushed to, e.g. feat/short-description. Defaults to your worktree's branch, or one named from the title. Fixed by a review's first submit; an existing change is pushed to its own branch. Naming the base itself (branch equal to base) pushes straight to it: approval fast-forwards the base, opens no change, and CI runs after the push; your work must build on origin/<base>, a rewrite is refused, and a base the forge protects (a pull request required, say) rejects the push, which the result's `direct.protection` says before the operator decides." },
                     "rewrite": { "type": "boolean", "description": "The branch's history was rewritten (rebase, amend), so the push replaces what the forge's branch holds, only over what it held at submit and always approved by the operator." },
                     "after": {
@@ -734,6 +734,9 @@ async fn submit(
     );
     // A first commit has nothing to be squashed onto, so it ships as written.
     let squash = commit_mode == crate::config::Commits::Squash && !target.initial;
+    // Where the commits ship as written, `message` names nothing that ships:
+    // the result says so, and the review keeps no value it would never read.
+    let message_unused = !squash && forge.commit.take().is_some();
     let commits = review::commits(&worktree, range_base.as_deref())
         .await
         .map_err(|e| e.to_string())?;
@@ -912,6 +915,15 @@ async fn submit(
         ));
     }
     let mut ships = what_ships(&intent);
+    if message_unused {
+        ships["message_unused"] = json!(if target.initial {
+            "this is the repository's first commit, which ships as written, so message is not \
+             used: reword your commit to change what ships"
+        } else {
+            "this repository's commits ship as written (commits = \"keep\"), so message is not \
+             used: reword your commits to change what ships"
+        });
+    }
     if let Some(destination) = target.destination() {
         ships["publishes_to"] = json!(destination);
     }
