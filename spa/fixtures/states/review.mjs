@@ -240,7 +240,7 @@ const READY = {
   credential: 'GITHUB_TOKEN',
   project: 'example-org/orbit',
   problem: null,
-  note: 'A GitHub token is bound to this channel. Whether it may push to example-org/orbit is only known when GitHub answers.',
+  note: "GitHub hasn't been asked whether this channel's token can push to example-org/orbit; publishing reports it if not.",
   settings: `/settings?node=${SELF}#connections`,
 }
 
@@ -1405,7 +1405,7 @@ export default [
             { id: 'dm-2', candidate_id: 'cand-7d3f9a1c', channel: 'personal', document_id: 'doc-4', document_slug: 'ref-headroom-dashboard', document_hash: 'bb22', label: 'Headroom dashboard mock', created_ms: -9200000, stale: true },
           ],
         }),
-        publication: { readiness: { ...READY, provider: 'gitlab', credential: 'GITLAB_TOKEN', project: 'platform/orbit', note: 'A GitLab token is bound to this channel. Whether it may push to platform/orbit is only known when GitLab answers.' }, latest: null },
+        publication: { readiness: { ...READY, provider: 'gitlab', credential: 'GITLAB_TOKEN', project: 'platform/orbit', note: "GitLab hasn't been asked whether this channel's token can push to platform/orbit; publishing reports it if not." }, latest: null },
       }),
     ),
   }),

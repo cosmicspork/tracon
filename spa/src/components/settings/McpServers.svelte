@@ -65,7 +65,7 @@
             <p class="crit">{server.listed ? 'Last listing failed: ' : ''}{server.error}</p>
           {/if}
           {#if server.last_exit}
-            <p class="dim">Last stopped or failed to start: {server.last_exit}</p>
+            <p class="dim">Last exit: {server.last_exit}</p>
           {/if}
           {#if server.listed}
             <ul class="tools">
