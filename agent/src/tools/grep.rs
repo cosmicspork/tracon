@@ -36,7 +36,7 @@ impl Tool for Grep {
             "type": "object",
             "properties": {
                 "pattern": {"type": "string", "description": "Regular expression (Rust syntax)."},
-                "path": {"type": "string", "description": "File or directory to search. Default: the working directory."},
+                "path": {"type": "string", "description": "File or directory to search, relative to the working directory or absolute (under the node, any the sandbox can reach). Default: the working directory."},
                 "glob": {"type": "string", "description": "Only search files matching this glob, e.g. `*.py`."},
                 "case_insensitive": {"type": "boolean"}
             },

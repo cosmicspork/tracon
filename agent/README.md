@@ -167,8 +167,16 @@ each `update` with its `session_id` and `seq`. The file is appended to, never tr
 
 The tools are `read`, `edit`, `write`, `glob`, `grep` and `shell`, plus `spawn` (see
 Subagents), and nothing else.
-Every path is resolved inside `--cwd`: escapes with `..`, absolute paths and symlinks
-are refused. `glob` and `grep` respect `.gitignore`. `shell` runs `sh -c` with piped
+Standalone, and under any ACP caller that does not say otherwise, every path is
+resolved inside the working directory (`--cwd`, or the session's `cwd`): escapes with
+`..`, absolute paths and symlinks that lead outside it are refused. The node launches the
+agent inside a sandbox it manages with `--sandbox-files`; there the five file tools take
+any path the sandbox process can reach, as `shell` already does, with relative paths
+starting at the session's working directory. The sandbox's mounts and file permissions
+decide, so a delivered handoff bundle (mounted read-only) can be read, globbed and
+grepped at the absolute path its first prompt names, and not written, and the node's
+permission gate still asks before every call. `--sandbox-files` is refused with
+`--standalone`. `glob` and `grep` respect `.gitignore`. `shell` runs `sh -c` with piped
 output, a timeout, and its process group killed on timeout. It is not a PTY (see *Not
 built*). While a
 command runs, the last 2 KiB of what it has printed goes to the node once a second (a

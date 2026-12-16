@@ -34,7 +34,7 @@ impl Tool for Read {
         json!({
             "type": "object",
             "properties": {
-                "path": {"type": "string", "description": "File path, relative to the working directory."},
+                "path": {"type": "string", "description": "File path, relative to the working directory or absolute. Under the node, any path the sandbox can reach (some, such as a delivered handoff, are read-only); standalone, it must be under the working directory."},
                 "offset": {"type": "integer", "description": "First line to show, 1-based. Default 1."},
                 "limit": {"type": "integer", "description": "Number of lines to show. Default 400."}
             },

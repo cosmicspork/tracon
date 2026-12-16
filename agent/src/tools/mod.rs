@@ -1,10 +1,13 @@
 //! The in-boundary tools, and nothing else: `read`, `edit`, `write`, `glob`,
 //! `grep`, `shell`. Node tools arrive over MCP once there is a node.
 //!
-//! Every path a tool touches is resolved inside the root. Inside a session the
-//! container is the real boundary; this keeps a standalone run from wandering
-//! out of its scratch directory, and gives the model a plain refusal rather
-//! than a surprise.
+//! Where a path may lead depends on the [`Scope`] the run was started with.
+//! Standalone, and in any ACP run the node did not say is sandboxed, every
+//! path a tool touches is resolved inside the root: this keeps a run from
+//! wandering out of its scratch directory, and gives the model a plain
+//! refusal rather than a surprise. In a node-managed sandbox the sandbox is
+//! the boundary, as it already is for `shell`: the file tools open any path
+//! its process can, and mount flags and OS permissions decide.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -50,21 +53,44 @@ impl Output {
     }
 }
 
+/// How far the file tools reach.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Scope {
+    /// Only under the working directory. The default: a standalone run, or
+    /// an ACP run nothing says is sandboxed.
+    #[default]
+    Workspace,
+    /// Anywhere the process can reach. Only the node chooses this, when it
+    /// launches the agent inside a sandbox it manages: the sandbox, the
+    /// node's permission gate and its gateway are the boundary, as they are
+    /// for `shell`.
+    Sandbox,
+}
+
 pub struct Context {
     /// Canonical.
     pub root: PathBuf,
+    pub scope: Scope,
 }
 
 impl Context {
     pub fn new(root: &Path) -> std::io::Result<Self> {
+        Self::scoped(root, Scope::Workspace)
+    }
+
+    pub fn scoped(root: &Path, scope: Scope) -> std::io::Result<Self> {
         Ok(Self {
             root: root.canonicalize()?,
+            scope,
         })
     }
 
-    /// Resolves a path the model named to one inside the root, or says why
-    /// not. Absolute paths are accepted when they are inside it: models copy
-    /// them out of shell output.
+    /// Resolves a path the model named. A relative path is read from the
+    /// working directory. In [`Scope::Workspace`] the result must be inside
+    /// the root, or this says why not; absolute paths are accepted when they
+    /// are inside it, since models copy them out of shell output. In
+    /// [`Scope::Sandbox`] the path is the OS's to judge, symlinks and `..`
+    /// included.
     pub fn resolve(&self, path: &str) -> Result<PathBuf, String> {
         let path = path.trim();
         let joined = if Path::new(path).is_absolute() {
@@ -72,6 +98,9 @@ impl Context {
         } else {
             self.root.join(path)
         };
+        if self.scope == Scope::Sandbox {
+            return Ok(joined);
+        }
         let mut normal = PathBuf::new();
         for part in joined.components() {
             match part {
@@ -273,5 +302,112 @@ mod tests {
         std::os::unix::fs::symlink(outside.path(), dir.path().join("out")).unwrap();
         assert!(cx.resolve("out").is_err());
         assert!(cx.resolve("out/new-file").is_err());
+    }
+
+    /// In a node-managed sandbox the file tools reach what the sandbox does
+    /// (a delivered handoff, the scratchpad); relative paths still start at
+    /// the working directory (#1569).
+    #[tokio::test]
+    async fn in_a_sandbox_every_file_tool_reaches_outside_the_workspace() {
+        let work = tempfile::tempdir().unwrap();
+        let handoff = tempfile::tempdir().unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        std::fs::write(work.path().join("here.txt"), "here\n").unwrap();
+        std::fs::write(handoff.path().join("brief.md"), "# Brief\nthe plan\n").unwrap();
+        let cx = Context::scoped(work.path(), Scope::Sandbox).unwrap();
+        let brief = handoff.path().join("brief.md");
+        let brief = brief.to_str().unwrap();
+
+        let read = Read
+            .run(&cx, json!({"path": brief, "offset": 2, "limit": 1}))
+            .await;
+        assert!(
+            !read.is_error && read.content.contains("the plan"),
+            "{read:?}"
+        );
+        assert!(
+            !read.content.contains("# Brief"),
+            "offset and limit apply: {read:?}"
+        );
+        let here = Read.run(&cx, json!({"path": "here.txt"})).await;
+        assert!(!here.is_error && here.content.contains("here"), "{here:?}");
+
+        let base = handoff.path().to_str().unwrap();
+        let globbed = Glob
+            .run(&cx, json!({"pattern": "*.md", "path": base}))
+            .await;
+        assert!(
+            !globbed.is_error && globbed.content.contains("brief.md"),
+            "{globbed:?}"
+        );
+        let grepped = Grep
+            .run(&cx, json!({"pattern": "the plan", "path": base}))
+            .await;
+        assert!(
+            !grepped.is_error && grepped.content.contains("brief.md"),
+            "{grepped:?}"
+        );
+
+        let note = scratch.path().join("note.txt");
+        let note_s = note.to_str().unwrap();
+        let wrote = Write
+            .run(&cx, json!({"path": note_s, "content": "one\n"}))
+            .await;
+        assert!(!wrote.is_error, "{wrote:?}");
+        let edited = Edit
+            .run(
+                &cx,
+                json!({"path": note_s, "edits": [
+                    {"op": "replace", "start": crate::hashline::anchor(1, "one"), "text": "two"}
+                ]}),
+            )
+            .await;
+        assert!(!edited.is_error, "{edited:?}");
+        assert_eq!(std::fs::read_to_string(&note).unwrap(), "two\n");
+
+        // The same calls in the default scope stay refused.
+        let fenced = Context::new(work.path()).unwrap();
+        let refused = Read.run(&fenced, json!({"path": brief})).await;
+        assert!(refused.is_error && refused.content.contains("outside the working directory"));
+        assert!(
+            Write
+                .run(&fenced, json!({"path": note_s, "content": ""}))
+                .await
+                .is_error
+        );
+    }
+
+    /// What the sandbox mounts read-only stays so: the OS refuses the write
+    /// and the file is untouched. (Root ignores file modes, so this is only
+    /// checked as another user.)
+    #[tokio::test]
+    async fn in_a_sandbox_a_read_only_file_is_refused_by_the_os() {
+        use std::os::unix::fs::PermissionsExt;
+        let work = tempfile::tempdir().unwrap();
+        let bundle = tempfile::tempdir().unwrap();
+        let brief = bundle.path().join("brief.md");
+        std::fs::write(&brief, "kept\n").unwrap();
+        std::fs::set_permissions(&brief, std::fs::Permissions::from_mode(0o444)).unwrap();
+        std::fs::set_permissions(bundle.path(), std::fs::Permissions::from_mode(0o555)).unwrap();
+        let probe = std::fs::OpenOptions::new().write(true).open(&brief);
+        if probe.is_ok() {
+            std::fs::set_permissions(bundle.path(), std::fs::Permissions::from_mode(0o755))
+                .unwrap();
+            return;
+        }
+        let cx = Context::scoped(work.path(), Scope::Sandbox).unwrap();
+        let path = brief.to_str().unwrap();
+        assert!(
+            Write
+                .run(&cx, json!({"path": path, "content": "gone\n"}))
+                .await
+                .is_error
+        );
+        let edit = json!({"path": path, "edits": [
+            {"op": "replace", "start": crate::hashline::anchor(1, "kept"), "text": "gone"}
+        ]});
+        assert!(Edit.run(&cx, edit).await.is_error);
+        assert_eq!(std::fs::read_to_string(&brief).unwrap(), "kept\n");
+        std::fs::set_permissions(bundle.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 }

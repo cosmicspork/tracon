@@ -36,7 +36,7 @@ use crate::events::{self, Events};
 use crate::journal::{self, Journal, Record, Restored};
 use crate::prompt::ORIENTATION;
 use crate::subagent::{self, Spawner};
-use crate::tools::{mcp, Context, Output, Registry};
+use crate::tools::{mcp, Context, Output, Registry, Scope};
 use crate::wire::{Client, Delta};
 use crate::wire::{Usage, WireError};
 
@@ -60,6 +60,10 @@ pub struct Settings {
     pub journal_dir: Option<PathBuf>,
     /// Which models a subagent may be given; `None` turns `spawn` off.
     pub spawner: Option<Spawner>,
+    /// How far the file tools reach in every session this serves, new,
+    /// loaded or a sub-agent's: `Sandbox` only when the node said it
+    /// launched this process in a sandbox it manages.
+    pub file_scope: Scope,
 }
 
 /// Serves one node connection until it closes stdin.
@@ -393,7 +397,8 @@ impl Session {
         peer: &Peer,
         events: &Arc<Events>,
     ) -> Result<Self, String> {
-        let cx = Context::new(std::path::Path::new(cwd)).map_err(|e| format!("cwd {cwd}: {e}"))?;
+        let cx = Context::scoped(std::path::Path::new(cwd), settings.file_scope)
+            .map_err(|e| format!("cwd {cwd}: {e}"))?;
         let mut tools = Registry::default();
         for config in mcp_servers {
             let server = mcp::Server::from_config(config)?;
