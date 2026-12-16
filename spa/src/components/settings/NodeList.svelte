@@ -106,7 +106,7 @@
                       <td
                         >{r.limits ? (r.max_sessions ? `${r.max_sessions} at once` : 'no limit') : 'unknown'}{#if r.limits}<small>{limitKey(r.runtime, 'max_sessions')}</small>{/if}</td
                       >
-                      <td class:bad={r.ready === false}>{r.ready === true ? 'ready' : r.ready === false ? (r.not_ready ?? 'not ready') : 'unknown'}</td>
+                      <td class="state" class:bad={r.ready === false}>{r.ready === true ? 'ready' : r.ready === false ? (r.not_ready ?? 'not ready') : 'unknown'}</td>
                     </tr>
                   {/each}
                 </tbody>
@@ -157,6 +157,10 @@
   }
   .runtimes .bad {
     color: var(--crit);
+  }
+  /* Its state is a word or, when not ready, the node's sentence. */
+  .runtimes .state {
+    font: 13px var(--sans);
   }
   .unknown {
     margin: 0 0 0 84px;

@@ -115,11 +115,11 @@
         <dl class="kv">
           {#if view.kind === 'step-up' && view.action}
             <dt>Action</dt>
-            <dd>{view.action}</dd>
+            <dd><code>{view.action}</code></dd>
           {/if}
           {#if view.requester_session}
             <dt>Session</dt>
-            <dd>{view.requester_session}{#if view.requester_delegated_from}{' · '}signed in by approval from {view.requester_delegated_from}{/if}</dd>
+            <dd><code>{view.requester_session}</code>{#if view.requester_delegated_from}{' · '}signed in by approval from {view.requester_delegated_from}{/if}</dd>
           {/if}
           {#if view.requester_agent}
             <dt>Claims to be</dt>
@@ -127,7 +127,7 @@
           {/if}
           {#if view.requester_addr}
             <dt>From</dt>
-            <dd>{view.requester_addr} · as reported</dd>
+            <dd><code>{view.requester_addr}</code> · as reported</dd>
           {/if}
         </dl>
         {#if view.same_session && !done}

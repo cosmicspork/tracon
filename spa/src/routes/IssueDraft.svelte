@@ -142,7 +142,7 @@
 
     {#each files as file, i (i)}
       <section class="doc">
-        <div class="dochead"><span>Attachment · {file.name}</span></div>
+        <div class="dochead"><span>Attachment · <code>{file.name}</code></span></div>
         <pre class="src">{file.content}</pre>
       </section>
     {/each}

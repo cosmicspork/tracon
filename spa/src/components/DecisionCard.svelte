@@ -119,7 +119,7 @@
     {/each}
     {#if m.intent}
       <p class="cnote intent">
-        {m.intent.text}{#if m.intent.session_id}{' · '}<a href="/sessions/{m.intent.session_id}">open the session</a
+        {m.intent.text}{#if m.intent.branch}{' · '}<code>{m.intent.branch}</code>{/if}{#if m.intent.session_id}{' · '}<a href="/sessions/{m.intent.session_id}">open the session</a
           >{#if m.intent.task_id}{' · '}<a href="/tasks/{m.intent.task_id}">the task</a>{/if}{/if}
       </p>
     {/if}

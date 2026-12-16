@@ -1320,9 +1320,9 @@
               {#each nodeHarnesses(store.node) as h (h.id)}
                 <tr>
                   <td>{h.id}{#if h.default}{' '}<span class="tag">default</span>{/if}</td>
-                  <td>{h.pinned || 'image default'}</td>
-                  <td>{#if h.mismatch}<span class="chip bad">{h.found ?? 'not installed yet'}</span>{:else}{h.found ?? 'not installed yet'}{/if}</td>
-                  <td class="wrap">{imageNote(h)}{#if h.mismatch}<br /><span class="note crit">Sessions on {h.id} are refused until the harness bundle carries {h.pinned}.</span>{/if}</td>
+                  <td>{#if h.pinned}<code>{h.pinned}</code>{:else}image default{/if}</td>
+                  <td>{#if h.mismatch}<span class="chip bad">{#if h.found}<code>{h.found}</code>{:else}not installed yet{/if}</span>{:else if h.found}<code>{h.found}</code>{:else}not installed yet{/if}</td>
+                  <td class="wrap">{#each imageNote(h).split('`') as part, n (n)}{#if n % 2}<code>{part}</code>{:else}{part}{/if}{/each}{#if h.mismatch}<br /><span class="note crit">Sessions on <code>{h.id}</code> are refused until the harness bundle carries <code>{h.pinned}</code>.</span>{/if}</td>
                 </tr>
               {/each}
             </tbody>
@@ -1421,6 +1421,10 @@
   }
   .tablewrap {
     overflow-x: auto;
+  }
+  /* Its notes are sentences; a version or a command in one is in <code>. */
+  .harnesses td:not(:first-child) {
+    font: 13px var(--sans);
   }
   .harnesses .wrap {
     white-space: normal;

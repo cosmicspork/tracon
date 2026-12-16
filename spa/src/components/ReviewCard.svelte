@@ -53,8 +53,8 @@
     <span class="qrow-meta">
       {#if narrative}
         <span>Narrative report · no code publication</span>
-        <span><span class="i">{ICON.runner}</span>{nodeLabel(store.nodes, review.node_id)}</span>
-        <span><span class="i">{ICON.node_tool}</span>{review.channel}</span>
+        <span><span class="i">{ICON.runner}</span><code>{nodeLabel(store.nodes, review.node_id)}</code></span>
+        <span><span class="i">{ICON.node_tool}</span><code>{review.channel}</code></span>
         {#if review.claimed_ms}<span>claimed</span>{/if}
       {:else}
         <span class="chip solid" title="{files} file{files === 1 ? '' : 's'}"><span aria-hidden="true">{ICON.read}</span> {files}</span>
@@ -67,8 +67,8 @@
             {checks === 'running' ? 'checks running' : checks === 'passed' ? 'checks' : 'checks failed'}</span
           >
         {/if}
-        <span><span class="i">{ICON.runner}</span>{nodeLabel(store.nodes, review.node_id)}</span>
-        <span><span class="i">{ICON.node_tool}</span>{review.channel}</span>
+        <span><span class="i">{ICON.runner}</span><code>{nodeLabel(store.nodes, review.node_id)}</code></span>
+        <span><span class="i">{ICON.node_tool}</span><code>{review.channel}</code></span>
         <span>{direct ? 'no ' + noun : noun}</span>
         {#if direct}<span class="warn">{direct}</span>{/if}
         {#if review.claimed_ms}<span>claimed</span>{/if}
@@ -113,7 +113,7 @@
     padding: 0 6px;
   }
   .act.quiet {
-    font: 11.5px var(--mono);
+    font: 12px var(--sans);
     color: var(--ink2);
     white-space: normal;
     text-align: right;

@@ -74,7 +74,7 @@
 <style>
   dl { margin: 0; display: grid; gap: 5px; }
   dl div { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 12px; align-items: baseline; }
-  dt { color: var(--dim); font: 12px var(--mono); }
+  dt { color: var(--dim); font: 12.5px var(--sans); }
   dd { margin: 0; color: var(--ink2); font-size: 13px; overflow-wrap: anywhere; }
   dd.crit { color: var(--crit); }
   .act { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }

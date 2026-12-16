@@ -374,7 +374,7 @@
           data-section={sec.id}
         >
           <summary>
-            <code>{title(sec)}</code>
+            {#if sec.id}<code>{title(sec)}</code>{:else}<b>{title(sec)}</b>{/if}
             <small>{sec.fields.length + sec.maps.length + sec.arrays.length} key{sec.fields.length + sec.maps.length + sec.arrays.length === 1 ? '' : 's'}</small>
             {#if count}<span class="unsaved">{count} unsaved</span>{/if}
           </summary>
@@ -512,7 +512,7 @@
     {/each}
 
     <details class="section advanced" data-testid="config-advanced" open={!!cfg.migrations?.length}>
-      <summary><code>Advanced</code><small>node.toml as the node reads it</small></summary>
+      <summary><b>Advanced</b><small>node.toml as the node reads it</small></summary>
       <p class="lede">
         Read-only. Secrets and unread keys show as <code>{cfg.redacted}</code>; comments are left out.
       </p>
@@ -574,6 +574,11 @@
     font: 500 13.5px var(--mono);
     color: var(--ink);
     overflow-wrap: anywhere;
+  }
+  /* A section that is not a table of the file is named in words. */
+  .section > summary b {
+    font: 500 14px var(--sans);
+    color: var(--ink);
   }
   .section > summary::-webkit-details-marker {
     display: none;

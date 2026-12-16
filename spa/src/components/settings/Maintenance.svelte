@@ -136,7 +136,7 @@
     {#if !desktop}<p class="source">Service changes can disconnect this page.</p>{/if}
     <dl class="kv">
       <dt>Platform</dt><dd>{data.service.platform} · {data.service.supervisor}</dd>
-      <dt>Unit</dt><dd>{data.service.unit_installed ? data.service.unit_path ?? 'installed at an unknown path' : 'not installed'}</dd>
+      <dt>Unit</dt><dd>{#if data.service.unit_installed && data.service.unit_path}<code>{data.service.unit_path}</code>{:else}{data.service.unit_installed ? 'installed at an unknown path' : 'not installed'}{/if}</dd>
       <dt>State</dt><dd>{#if data.service.state.state === 'running'}running{:else}<span class="chip off">{data.service.state.state}</span>{/if} · {data.service.state.detail}</dd>
       <dt>Active sessions</dt><dd>{data.active_sessions}</dd>
       {#if data.service.container}<dt>Runtime</dt><dd>{data.service.container}</dd>{/if}

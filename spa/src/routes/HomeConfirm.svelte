@@ -67,7 +67,7 @@
         {#if ask.summary || ask.action}
           <dl class="kv">
             {#if ask.summary}<dt>Asks</dt><dd data-testid="home-confirm-summary">{ask.summary}</dd>{/if}
-            {#if ask.action}<dt>Action</dt><dd>{ask.action}</dd>{/if}
+            {#if ask.action}<dt>Action</dt><dd><code>{ask.action}</code></dd>{/if}
           </dl>
         {/if}
         <p class="note">This is what {name} says it is asking. Confirm only if you just asked for it there.</p>
