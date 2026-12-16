@@ -544,6 +544,7 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/reviews", get(api::list_reviews))
         .route("/api/reviews/{id}", get(api::get_review))
+        .route("/api/reviews/{id}/forge", get(api::review_forge))
         .route("/api/reviews/{id}/file", get(api::review_file))
         .route("/api/reviews/{id}/context", get(api::review_context))
         .route("/api/reviews/{id}/verdict", post(api::decide_review))

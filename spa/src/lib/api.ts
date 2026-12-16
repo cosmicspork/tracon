@@ -77,6 +77,7 @@ import type {
   Session,
   SessionUsage,
   ReviewDetails,
+  ReviewForge,
   RepoNeeds,
   ReviewHistoryPage,
   ReviewSummary,
@@ -723,6 +724,7 @@ export const api = {
   draft: (id: string) =>
     call<{ text: string; updated_ms: number | null }>('GET', `/api/sessions/${id}/draft`),
   review: (id: string) => call<ReviewDetails>('GET', `/api/reviews/${id}`),
+  reviewForge: (id: string) => call<ReviewForge>('GET', `/api/reviews/${id}/forge`),
   /** A page of decided reviews, newest first (`historyQuery` builds the query). */
   reviewHistory: (query: string) => call<ReviewHistoryPage>('GET', `/api/reviews?${query}`),
   /** One reviewed file as it was submitted, for the diff editor. */

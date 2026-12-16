@@ -257,6 +257,7 @@
         requirements = d.requirements
         threads = d.threads ?? []
         dependencies = d.dependencies ?? null
+        if (d.forge_pending) askForge(id)
         approveAnyway = false
         threadAnchor = { kind: 'general' }
         threadComposing = false
@@ -377,6 +378,22 @@
   // The editor is fetched when the operator asks to edit rather than on every
   // page load; the diff fetches CodeMirror itself, once it shows.
   let DiffEditor = $state<typeof import('../components/DiffEditor.svelte').default | null>(null)
+  /** What the review opened without, asked of the forge now: where the
+      reviews it publishes after stand, and what protects the base. Approval
+      asks again itself, so this only keeps the page true. */
+  function askForge(forId: string) {
+    api
+      .reviewForge(forId)
+      .then((f) => {
+        if (forId !== id) return
+        if (f.dependencies !== undefined) dependencies = f.dependencies
+        if (f.protection !== undefined) protection = f.protection
+      })
+      .catch(() => {
+        /* the page keeps what following last saw */
+      })
+  }
+
   let loadingFiles = $state(false)
   let fileError = $state<string | null>(null)
   /** path → { original: before the change, head: as submitted, now: edited } */

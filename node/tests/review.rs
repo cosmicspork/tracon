@@ -10589,9 +10589,16 @@ async fn the_bases_protection_is_shown_before_approval() {
         protection.found,
         ["requires a pull request", "required checks spa, title"]
     );
+    // The page opens without asking the forge, and says there is more to ask.
     let (status, detail) = f.call("GET", &format!("/api/reviews/{id}"), None).await;
     assert_eq!(status, StatusCode::OK, "{detail}");
-    assert_eq!(detail["protection"]["rejects"], rejects, "{detail}");
+    assert!(detail["protection"].is_null(), "{detail}");
+    assert_eq!(detail["forge_pending"], true, "{detail}");
+    let (status, forge) = f
+        .call("GET", &format!("/api/reviews/{id}/forge"), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{forge}");
+    assert_eq!(forge["protection"]["rejects"], rejects, "{forge}");
 
     // The stub `gh` answers anything else with a URL, not JSON.
     let unknown = fixture(&format!("{}-unknown", test_name!()), WITH_GH).await;
@@ -10601,10 +10608,10 @@ async fn the_bases_protection_is_shown_before_approval() {
         reason.as_deref().is_some_and(|r| r.contains("not JSON")),
         "{reason:?}"
     );
-    let (_, detail) = unknown
-        .call("GET", &format!("/api/reviews/{id}"), None)
+    let (_, forge) = unknown
+        .call("GET", &format!("/api/reviews/{id}/forge"), None)
         .await;
-    assert!(detail["protection"]["unknown"].is_string(), "{detail}");
+    assert!(forge["protection"]["unknown"].is_string(), "{forge}");
 }
 
 /// A forge that refuses the push says why in the publication error, and
@@ -11268,6 +11275,22 @@ async fn a_review_submitted_after_another_waits_for_its_merge_and_names_it_both_
             .contains("waiting on merge"),
         "{body}"
     );
+    // The page says so from what following last saw, and leaves the forge
+    // to be asked on its own: the stub's answer is no state, so it stands.
+    let (_, page) = f.call("GET", &format!("/api/reviews/{second}"), None).await;
+    assert_eq!(
+        page["dependencies"]["after"][0]["says"], "waiting on merge",
+        "{page}"
+    );
+    assert_eq!(page["forge_pending"], true, "{page}");
+    let (code, forge) = f
+        .call("GET", &format!("/api/reviews/{second}/forge"), None)
+        .await;
+    assert_eq!(code, StatusCode::OK, "{forge}");
+    assert_eq!(
+        forge["dependencies"]["after"][0]["says"], "waiting on merge",
+        "{forge}"
+    );
 
     // Merged, it is satisfied, and the approval goes through.
     sh(worktree, &format!("git reset -q --hard {head}"));
@@ -11289,6 +11312,7 @@ async fn a_review_submitted_after_another_waits_for_its_merge_and_names_it_both_
     let (_, page) = f.call("GET", &format!("/api/reviews/{second}"), None).await;
     assert_eq!(page["dependencies"]["after"][0]["says"], "merged", "{page}");
     assert_eq!(page["dependencies"]["after"][0]["satisfied"], true);
+    assert_eq!(page["forge_pending"], false, "nothing left to ask: {page}");
     let (code, body) = f.approve(&second).await;
     assert_eq!(code, StatusCode::OK, "{body}");
     let approved = f.store.get_review(&second).unwrap().unwrap();

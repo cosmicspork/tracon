@@ -3762,6 +3762,47 @@ pub async fn get_review(
     Ok(Json(detail))
 }
 
+/// What a review's detail leaves to the forge, asked of it now: where each
+/// review it publishes after that is waiting on a merge stands, and what
+/// protects the base a direct push lands on. Kept out of `get_review` so the
+/// page opens on what the node holds and fills these in when they arrive.
+/// Node-local: only the owner holds the credential, so a mirror's is empty.
+pub async fn review_forge(
+    State(s): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let r = s
+        .store()
+        .get_review(&id)?
+        .ok_or(ApiError(StatusCode::NOT_FOUND, "no such review".into()))?;
+    if r.node_id != s.node_id || r.kind == crate::store::reports::KIND {
+        return Ok(Json(json!({})));
+    }
+    let protection = match serde_json::from_str::<crate::review::publish::Target>(&r.target) {
+        Ok(target) if asks_protection(&r) => Some(
+            crate::mcp::review::base_protection(&s.manager, &r.channel, &s.node_id, &target).await,
+        ),
+        _ => None,
+    };
+    let after = crate::review::dependencies::after(s.store(), &r)?;
+    let after = crate::review::dependencies::looked(&s.tools, s.store(), &s.node_id, after).await;
+    let dependencies = crate::review::dependencies::view(s.store(), &r, &after)?;
+    Ok(Json(json!({
+        "dependencies": dependencies,
+        "protection": protection,
+    })))
+}
+
+/// Whether the base's protection is worth asking about: a direct push not
+/// yet decided.
+fn asks_protection(r: &crate::store::ReviewRow) -> bool {
+    !matches!(
+        r.state.as_str(),
+        "approved" | "rejected" | "acknowledged" | "gone"
+    ) && serde_json::from_str::<crate::review::publish::Target>(&r.target)
+        .is_ok_and(|target| target.direct)
+}
+
 /// A code review as this node holds it.
 ///
 /// A review mirrored from another node is shown here but owned there: its
@@ -3932,29 +3973,10 @@ async fn review_detail(s: &AppState, r: &crate::store::ReviewRow) -> ApiResult<s
         }
         _ => None,
     };
-    // What protects the base a direct push lands on, asked of the forge
-    // again now: rules change between submit and approval. Node-local: the
-    // owner holds the credential.
-    let protection = match (&remote_owner, &r.target) {
-        (None, target) => match serde_json::from_str::<crate::review::publish::Target>(target) {
-            Ok(target)
-                if target.direct
-                    && !matches!(
-                        r.state.as_str(),
-                        "approved" | "rejected" | "acknowledged" | "gone"
-                    ) =>
-            {
-                Some(
-                    crate::mcp::review::base_protection(
-                        &s.manager, &r.channel, &s.node_id, &target,
-                    )
-                    .await,
-                )
-            }
-            _ => None,
-        },
-        _ => None,
-    };
+    // What protects the base a direct push lands on is asked of the forge
+    // again, since rules change between submit and approval, but not here:
+    // `review_forge` asks, so the page does not wait on the forge to open.
+    let protection_asked = remote_owner.is_none() && asks_protection(r);
     // Why no reviewer is reading it, as the node last found when it tried.
     // Node-local: the owner is what starts one, and a mirror reads these
     // three from it (`OWNER_FIELDS`).
@@ -3979,11 +4001,11 @@ async fn review_detail(s: &AppState, r: &crate::store::ReviewRow) -> ApiResult<s
     // What it publishes after, each with where it stands, and what publishes
     // after it. The owner's account wins over a mirror's (`OWNER_FIELDS`):
     // it is the one that follows the dependencies' changes.
+    // As following last saw them: `review_forge` looks again at any still
+    // waiting on a merge, which approval does too before it goes ahead.
     let after = crate::review::dependencies::after(s.store(), r)?;
-    let after = match remote_owner {
-        Some(_) => after,
-        None => crate::review::dependencies::looked(&s.tools, s.store(), &s.node_id, after).await,
-    };
+    let forge_pending = protection_asked
+        || (remote_owner.is_none() && after.iter().any(|d| d.says == "waiting on merge"));
     let dependencies = crate::review::dependencies::view(s.store(), r, &after)?;
     Ok(json!({
         "review": r,
@@ -4009,7 +4031,8 @@ async fn review_detail(s: &AppState, r: &crate::store::ReviewRow) -> ApiResult<s
         "shown_work": shown_work,
         "summary": summary,
         "authorship": authorship,
-        "protection": protection,
+        "protection": serde_json::Value::Null,
+        "forge_pending": forge_pending,
         // Whether an approval's description goes out behind an opener the
         // operator writes (`[review] generated_details`), as this node holds
         // it now; a mirror reads its owner's, which is what decides.
