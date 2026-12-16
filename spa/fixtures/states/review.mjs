@@ -629,6 +629,20 @@ export default [
     },
   }),
 
+  state('after-checking', 'Publishes after a change, while the forge is asked whether it merged', {
+    note: 'The forge never answers: the dependency reads "checking whether it has merged" with a spinner, and the verdict bar says Approve waits for GitHub, with no Approve anyway yet.',
+    detail: raw(
+      details({
+        forge_pending: true,
+        dependencies: {
+          after: [{ review_id: 'r-docs-0192', title: 'docs: the retry default is 5, and the queue is capped', state: 'approved', says: 'waiting on merge', satisfied: false }],
+          before: [],
+        },
+      }),
+    ),
+    api: { [`/api/reviews/${ID}/forge`]: () => new Promise(() => {}) },
+  }),
+
   state('loading', 'Loading', {
     note: 'The review request never answers.',
     detail: () => new Promise(() => {}),

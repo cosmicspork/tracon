@@ -9,7 +9,7 @@
   import ReviewThreads from '../components/ReviewThreads.svelte'
   import ReviewDependencyLinks from '../components/ReviewDependencies.svelte'
   import AfterPublication from '../components/AfterPublication.svelte'
-  import { anywayReason, waitsOnLine } from '../lib/reviewDependencies'
+  import { anywayReason, checkingLine, waitsOnLine } from '../lib/reviewDependencies'
   import { anchorAt, threadsOn, threadsBlockedReason, unresolvedCount, type Anchor, type Numbered, type ReviewThread } from '../lib/reviewThreads'
   import { splitDiff } from '../lib/diff'
   import { ViewedFiles } from '../lib/viewedFiles.svelte'
@@ -123,7 +123,9 @@
   let dependencies = $state<ReviewDependencies | null>(null)
   /** The operator chose Approve anyway: the approval goes before what it waits on, saying so. */
   let approveAnyway = $state(false)
-  const waitsOn = $derived(waitsOnLine(dependencies))
+  /** The forge is being asked what the review opened without. */
+  let forgeChecking = $state(false)
+  const waitsOn = $derived(forgeChecking ? checkingLine(dependencies, review?.provider ?? '') : waitsOnLine(dependencies))
   /** Where the next thread goes: the composer's, or a line picked in the diff. */
   let threadAnchor = $state<Anchor>({ kind: 'general' })
   /** The thread composer is open: from `+ Thread`, or a line picked in the diff. */
@@ -257,6 +259,7 @@
         requirements = d.requirements
         threads = d.threads ?? []
         dependencies = d.dependencies ?? null
+        forgeChecking = false
         if (d.forge_pending) askForge(id)
         approveAnyway = false
         threadAnchor = { kind: 'general' }
@@ -382,6 +385,7 @@
       reviews it publishes after stand, and what protects the base. Approval
       asks again itself, so this only keeps the page true. */
   function askForge(forId: string) {
+    forgeChecking = true
     api
       .reviewForge(forId)
       .then((f) => {
@@ -391,6 +395,9 @@
       })
       .catch(() => {
         /* the page keeps what following last saw */
+      })
+      .finally(() => {
+        if (forId === id) forgeChecking = false
       })
   }
 
@@ -1159,7 +1166,7 @@
       <a class="pr" href={landed.url} target="_blank" rel="noreferrer">{publishedLabel(review.provider, landed, forgeState)}</a>
     {/if}
   </div>
-  <ReviewDependencyLinks {dependencies} />
+  <ReviewDependencyLinks {dependencies} checking={forgeChecking} />
   {#if landed}<AfterPublication reviewId={review.id} forge={forgeState} bind:followUp />{/if}
 
   <!-- Who checked this, in one line under the title: checks, reviewer, task,
@@ -1891,7 +1898,7 @@
       <p class="why">
         {#if approveBlocked}
           Approve: {approveBlocked}.
-          {#if waitsOn && approveBlocked === waitsOn}
+          {#if waitsOn && approveBlocked === waitsOn && !forgeChecking}
             <button class="lnk" onclick={() => (approveAnyway = true)}>Approve anyway</button>
           {/if}
           {#if readiness && !readiness.ready && !busy && !publishing && stale.length === 0}
