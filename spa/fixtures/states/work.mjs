@@ -351,7 +351,7 @@ const states = [
     area: 'work',
     route: '/tasks',
     title: 'Unbroken title strings',
-    note: 'a title that is one long token; ellipsis must hold on phone',
+    note: 'A title that is one long token, and a path with no spaces: each wraps onto as many lines as it needs, on a phone too, and nothing reaches past the window.',
     api: {
       '/api/work': {
         items: [
@@ -783,11 +783,12 @@ const states = [
     })(),
   },
   {
-    id: 'work-item-continuation-error',
+    id: 'work-item-links-error',
     area: 'work',
     route: `/tasks/${ID.export}`,
     title: 'Links unavailable',
     since: '#385',
+    note: 'The links route fails: "links unavailable" with the node\'s words stands where the links row would be; the task\'s fields, requirements and actions still show.',
     api: itemApi(ledger.find((i) => i.id === ID.export), {
       api: { [`/api/work/${ID.export}/links`]: err(500, 'reading sessions of the item: database is locked') },
     }),

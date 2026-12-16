@@ -72,6 +72,12 @@ const harness = (id, pinned, found, extra = {}) => ({
   ...extra,
 })
 
+const GB = 1024 ** 3
+/** What a node's own Podman gives each session; a refused node's is not ready. */
+const podman = (o = {}) => ({ runtime: 'podman', tier: 'container', default: true, memory_bytes: 8 * GB, cpu: 4, disk_bytes: 40 * GB, max_sessions: 3, ready: true, not_ready: null, limits: true, ...o })
+/** DigitalOcean sandboxes, sized to the repository. */
+const cloud = { runtime: 'digitalocean', tier: 'microvm', default: false, memory_bytes: 4 * GB, cpu: 2, disk_bytes: null, max_sessions: 10, ready: true, not_ready: null, sized_to_fit: true, limits: true }
+
 const node = (o) => {
   const harnesses = o.harnesses ?? [harness('claude', '2.5.0', '2.5.0'), harness('native', '0.35.0', '0.35.0')]
   const first = harnesses[0] ?? { id: 'claude', pinned: '2.5.0', found: null, mismatch: false }
@@ -90,11 +96,17 @@ const node = (o) => {
     last_seen_ms: o.last_seen_ms ?? (o.is_self ? null : -22_000),
     providers: o.providers ?? [anthropic(['personal', 'work'])],
     application_version: o.application_version ?? '0.29.0',
+    // A node not yet checked runs a build that has not said what its runtimes give.
+    ...(o.runtimes !== undefined
+      ? { runtimes: o.runtimes }
+      : o.state === 'unknown'
+        ? {}
+        : { runtimes: o.state === 'refused' ? [podman({ ready: false, not_ready: 'the isolation check failed' })] : [podman()] }),
     ...(o.is_self ? { loopback: true, default_channel: 'personal' } : {}),
   }
 }
 
-const self = node({ id: SELF, name: 'laptop', is_self: true })
+const self = node({ id: SELF, name: 'laptop', is_self: true, runtimes: [podman(), cloud] })
 const pod = node({ id: POD, name: 'work-pod', providers: [anthropic(['work'])] })
 
 const awakeIdle = { held: false, reason: null, method: 'logind', error: null, last_suspend: null }
@@ -582,7 +594,7 @@ export default [
     area: 'insight',
     route: '/settings#everywhere',
     title: 'Nodes: several peers in every state',
-    note: 'Ready, offline, isolation refused, runtime mismatch with a harness not installed, isolation unknown, no model offered (provider disconnected). Only ready nodes have a green bar; the serving row keeps "holds" with a decision waiting.',
+    note: 'Ready, offline, isolation refused (its sandbox not ready), runtime mismatch with a harness not installed, isolation unknown (an older build: "limits unknown"), no model offered (provider disconnected); every other node lists its sandboxes and what each session gets. work-pod, ready and running, has the green bar; the serving row is amber with a decision waiting and keeps "holds".',
     api: nodesApi({
       nodes: [
         self,
@@ -609,7 +621,7 @@ export default [
         }),
       ],
       queue: {
-        waiting: [permission('perm-a', 's-a', POD), permission('perm-b', 's-b', POD), permission('perm-c', 's-c', SELF)],
+        waiting: [permission('perm-c', 's-c', SELF)],
         reviews: [],
         promotions: [],
         running: [session('s-a', POD), session('s-b', POD), session('s-c', SELF, { channel: 'personal' })],
@@ -713,7 +725,7 @@ export default [
     route: '/settings#everywhere',
     title: 'Rail: cannot keep awake, and slept recently',
     since: '#379',
-    note: 'Both warn lines in the rail foot together.',
+    note: 'The rail foot has no warn lines now (#1589): its status light keeps its tone, and that the hold failed and the machine slept 47 min are in the light\'s tooltip only.',
     api: nodesApi({
       // asleep_ms is a duration, but the runner stamps every small *_ms as
       // an offset from now; a string body reaches call() unstamped.

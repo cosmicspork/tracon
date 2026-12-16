@@ -202,7 +202,7 @@ export default [
     area: 'plugins',
     route: '/',
     title: 'Navigation: Workboard added and moved up, Memories hidden',
-    note: 'A plugin entry shows its icon and title; hora is in the list but skipped while it is offered on no channel. On a phone the first four fill the bar.',
+    note: 'A plugin entry shows its icon and title; hora is in the list but skipped while it is offered on no channel. A phone has no bar: the mark in the corner opens the navigation (the home-mark states).',
     since: '#1150',
     init: withNav,
     api: { '/api/plugins': PLUGINS, ...ICONS, ...COMPOSER },

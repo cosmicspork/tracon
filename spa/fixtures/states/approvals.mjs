@@ -595,7 +595,10 @@ export default [
     id: 'approvals-issue-transition',
     since: 'plugins U7',
     title: 'Jira transition through the jira-review plugin: consequential',
-    note: 'jira-review__transition is consequential in its manifest: the node added operation_id, the card says "writes, consequential" and names the plugin_call grant target for exactly this call, and the preview shows where the issue moves.',
+    note: 'jira-review__transition is consequential in its manifest: the preview shows where the issue moves, and "Request as the agent sent it", opened, says "writes, consequential", names the plugin_call grant target for exactly this call, and holds the operation_id the node added.',
+    act: async (page) => {
+      await page.locator('summary', { hasText: 'Request as the agent sent it' }).first().click()
+    },
   }),
   at(ID.create, create, {
     id: 'approvals-issue-create-jira',
@@ -622,7 +625,7 @@ export default [
     id: 'approvals-setup-propose',
     since: '#391',
     title: "Repository entry proposed from a session",
-    note: 'repo_setup_propose: why renders as a document, the locked repo leads the form, checks/prepare/egress are one entry per line (a comma inside a command stays in it), long field descriptions, and a title from the first line of why.',
+    note: 'repo_setup_propose: why renders as a document, the locked fields lead the form (blocked and blocked_on, empty for a session that is not blocked, then repo), checks/prepare/egress are one entry per line (a comma inside a command stays in it), long field descriptions, and a title from the first line of why.',
   }),
   at(ID.proposeBlocked, proposeBlocked, {
     id: 'approvals-setup-propose-blocked',
@@ -1048,7 +1051,7 @@ function promotionStates() {
       area: 'approvals',
       route: '/promotions/pb-missing',
       title: 'Batch not found (404)',
-      note: 'Plain "no such batch" in the empty style.',
+      note: 'A crit "not found · no such batch" banner with a way Home, and nothing else.',
       api: { 'GET /api/promotions/*': { status: 404, body: { error: { code: 404, message: 'no such batch' } } } },
     },
     {

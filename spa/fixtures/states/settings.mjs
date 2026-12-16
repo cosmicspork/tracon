@@ -91,6 +91,10 @@ const HARNESSES = [
   { id: 'native', pinned: '0.35.0', found: '0.35.0', mismatch: false, default: false, image: 'localhost/tracon-harness-native', image_state: 'stale' },
 ]
 
+// What each node's sandboxes give a session, as a current build says.
+const PODMAN = { runtime: 'podman', tier: 'container', default: true, cpu: 4, memory_bytes: 8 * 2 ** 30, disk_bytes: 40 * 2 ** 30, max_sessions: 3, ready: true, not_ready: null, limits: true }
+const DIGITALOCEAN = { runtime: 'digitalocean', tier: 'microvm', default: false, cpu: 2, memory_bytes: 4 * 2 ** 30, max_sessions: 10, ready: true, not_ready: null, sized_to_fit: true, limits: true }
+
 const selfNode = (over = {}) => ({
   id: SELF,
   name: 'laptop',
@@ -108,6 +112,7 @@ const selfNode = (over = {}) => ({
   loopback: true,
   default_channel: 'personal',
   application_version: '0.29.0',
+  runtimes: [PODMAN, DIGITALOCEAN],
   ...over,
 })
 const peerNode = (over = {}) => ({
@@ -124,6 +129,7 @@ const peerNode = (over = {}) => ({
   last_seen_ms: -22000,
   providers: [{ ...P_ANTHROPIC, channels: ['work'], expires_ms: 4100000 }],
   application_version: '0.29.0',
+  runtimes: [PODMAN],
   ...over,
 })
 const goneNode = (over = {}) => ({
@@ -134,6 +140,8 @@ const goneNode = (over = {}) => ({
   last_seen_ms: -86400000 * 2,
   application_version: '0.27.1',
   providers: [],
+  // An older build: it never said what its runtimes give a session.
+  runtimes: undefined,
   ...over,
 })
 const NODES = [selfNode(), peerNode(), goneNode()]
@@ -900,7 +908,7 @@ const S = (id, route, title, rest = {}) => {
 export default [
   // --- General ---------------------------------------------------------------
   S('general', '/settings#device', 'General: appearance and versions', {
-    note: 'Theme segmented control and the per-node version list, including a peer last reported on an older release.',
+    note: 'This device: the theme segmented control, the navigation list with its order and Shown boxes, push for this device off, and three registered devices. The per-node versions are on Everywhere now (settings-mesh).',
   }),
   S('general-mark-side', '/settings#device', 'General on a phone: the mark side and the petals note', {
     note: 'Navigation gains "Mark side": Left / Right, shown only at phone width, kept per device. The note says the first six shown are petals.',
@@ -1005,7 +1013,7 @@ export default [
     },
   }),
   S('connections-empty', '/settings#nodes', 'Connections: nothing connected yet', {
-    note: 'Onboarding call to action, no forge tokens, and the Credentials card with its collapsed import and an empty note.',
+    note: 'The crit "cannot run tasks" banner, and Providers empty: "No providers. Sessions need one." with Add a provider. Credentials and forge tokens are on Channels now (connections-empty-import).',
     over: CONNECTIONS_EMPTY,
   }),
   S('connections-empty-import', '/settings#channels', 'Connections: importing the first credential', {
@@ -1090,8 +1098,10 @@ export default [
 
   // --- The Nodes tab's index of its cards (#1580) -----------------------------
   S('nodes-index', '/settings#nodes', 'Nodes: the index of its cards, Providers marked', {
-    note: 'A sticky column beside the cards lists each in page order; after a click on Providers it is marked and the address names it. The default fixtures carry a failed provider and an unhealthy plugin, so those entries carry crit bars.',
+    note: 'A sticky column beside the cards lists each in page order; after a click on Providers the page scrolls to it, it is marked and the address names it. The default fixtures carry a failed provider, an unhealthy plugin and an MCP server in trouble, so those three entries carry crit bars.',
     sizes: ['desktop'],
+    // The window as the click left it: a whole-page shot scrolls back to the top, where the index marks the first card.
+    full: false,
     act: async (page) => {
       await page.getByRole('navigation', { name: 'On this page' }).getByRole('link', { name: 'Providers' }).click()
       await page.waitForFunction(() => location.hash === '#nodes/providers')
@@ -1176,7 +1186,19 @@ export default [
   // --- Channels --------------------------------------------------------------
   S('channels', '/settings#channels', 'Channels: models, exhaustion policy, archived, meters, customization', {
     since: '#384',
-    note: 'Each open channel row has the new "When a provider is exhausted" select: fall back then wait (fallback chosen), pause, and a fallback policy with no model ("not saved until…"). A model no node offers (haiku-legacy). Meters at near/at with unmetered turns.',
+    note: 'The tab shows one channel at a time, picked top right: personal, held by laptop and work-pod, with its phase models, review triggers, "fall back, else pause until reset" with its fallback chosen, the archived scratch, shared notifications and its usage meter well under the ceiling. work and client-hdr have states of their own.',
+  }),
+  S('channels-work', '/settings#channels', 'Channels: a channel near its ceiling, held by a node that is gone', {
+    note: 'work picked: held by three nodes, one of them gone; "pause until reset" with no fallback field; the usage meter near the ceiling with unmetered turns.',
+    act: async (page) => {
+      await page.getByLabel('Channel to show').selectOption('work')
+    },
+  }),
+  S('channels-client-hdr', '/settings#channels', 'Channels: a model no node offers, and a fallback with none chosen', {
+    note: 'client-hdr picked: its execute model (haiku-legacy) is one no node offers; a fallback policy with no fallback model ("Needs a fallback model."); the usage meter at the ceiling.',
+    act: async (page) => {
+      await page.getByLabel('Channel to show').selectOption('client-hdr')
+    },
   }),
   S('channels-exhaustion-draft', '/settings#channels', 'Channels: choosing a fallback before its model', {
     since: '#384',
@@ -1187,8 +1209,12 @@ export default [
     },
   }),
   S('channels-model-picker-open', '/settings#channels', 'Channels: fallback model picker open', {
-    note: 'The fallback ModelPicker list for client-hdr (no fallback chosen yet).',
+    note: 'The fallback ModelPicker list for client-hdr (no fallback chosen yet): the OpenRouter models its provider offers on that channel.',
     since: '#384',
+    over: {
+      '/api/nodes': [selfNode({ providers: PROVIDERS.map((p) => (p === P_OPENROUTER ? { ...p, channels: [...p.channels, 'client-hdr'] } : p)) }), peerNode(), goneNode()],
+      '/api/providers': PROVIDERS.map((p) => (p === P_OPENROUTER ? { ...p, channels: [...p.channels, 'client-hdr'] } : p)),
+    },
     act: async (page) => {
       await page.getByLabel('Channel to show').selectOption('client-hdr')
       await page.locator('.channel-fields input[role=combobox]').last().click()
@@ -1245,6 +1271,10 @@ export default [
     },
   }),
   S('channels-long', '/settings#channels', 'Channels: many channels with long names', {
+    note: 'Nine open channels; the one picked has a long name, which the picker, its Archive link and its notifications row carry whole, and the usage meter\'s label cuts short with an ellipsis.',
+    act: async (page) => {
+      await page.getByLabel('Channel to show').selectOption('client-acme-platform-modernisation-2026')
+    },
     over: {
       '/api/channels': [
         ...CHANNELS,
@@ -1424,8 +1454,11 @@ export default [
   }),
 
   // --- Permissions & policies ------------------------------------------------
-  S('policies', '/settings#everywhere', 'Policies: signed policy, rollouts, local grants', {
-    note: 'Installed and running policy, rollout history (newest shown, the settled v11 folded behind Show 1 older rollout), grants: active with revision and expiry, terminal, long target deny, revoked.',
+  S('policies', '/settings#everywhere', 'Policies: signed policy and its rollouts', {
+    note: 'Installed and running policy with its key holders, and the rollout history opened: the newest rollout shown, the settled v11 folded behind "Show 1 older rollout". Local grants are on Nodes now (the policies-grant states).',
+    act: async (page) => {
+      await page.locator('details.hist').evaluate((el) => (el.open = true))
+    },
   }),
   S('policies-rollouts-older', '/settings#everywhere', 'Policies: older rollouts shown', {
     note: 'Rollout history opened, Show 1 older rollout clicked: the settled v11 rollout with its rejected target, then Hide older rollouts.',
@@ -1712,7 +1745,9 @@ export default [
       await page.locator('[data-section="session"] > summary').click()
       await page.locator('[data-section="session"] input[id$="budget_tokens"]').fill('3500000')
       await page.locator('[data-section="session"] input[id$="permission_timeout_secs"]').fill('1800')
-      await scrollTo(page, '[session]')
+      // Past the page's height cap: the cut is kept around where this leaves
+      // the window, so centre the table's Save there, with the table above it.
+      await page.locator('[data-section="session"] .acts.save').evaluate((el) => el.scrollIntoView({ block: 'center' }))
     },
   }),
   S('config-refused', '/settings#nodes', 'Configuration: a save refused, key by key', {
@@ -1863,13 +1898,14 @@ export default [
   }),
   S('awake-held', '/settings', 'Rail: keeping the machine awake, slept recently', {
     since: '#379',
-    note: 'Rail node light tooltip lines: "keeping awake: <reason>" and "slept N min, woke N ago". asleep_ms is a duration sent as a string here: the runner stamps every small *_ms number as an offset from now.',
+    note: 'The rail foot\'s node light, its tone set by the work. "keeping awake: <reason>" and "slept N min, woke N ago" are in its tooltip (a title attribute), which a screenshot cannot show. asleep_ms is a duration sent as a string here: the runner stamps every small *_ms number as an offset from now.',
     over: { '/api/awake': { held: true, reason: '2 sessions working on personal and work', method: 'logind', error: null, last_suspend: { woke_ms: -900000, asleep_ms: '2520000' } } },
     sizes: ['desktop'],
     full: false,
   }),
   S('awake-error', '/settings', 'Rail: cannot keep the machine awake', {
     since: '#379',
+    note: 'The rail foot\'s node light looks as it would otherwise: "cannot keep this machine awake: …" is in its tooltip (a title attribute) only, which a screenshot cannot show.',
     over: { '/api/awake': { held: false, reason: null, method: null, error: 'systemd-inhibit: Failed to inhibit: Access denied (org.freedesktop.login1.inhibit-block-sleep)', last_suspend: null } },
     sizes: ['desktop'],
     full: false,
