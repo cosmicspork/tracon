@@ -1,5 +1,37 @@
 # Changelog
 
+## [0.79.0](https://github.com/cosmicspork/tracon/compare/v0.78.0...v0.79.0) (2026-12-16)
+
+
+### ⚠ BREAKING CHANGES
+
+* **work:** work_update's acceptance argument and the acceptance result field are removed; a task closes when its change merges ([#1602](https://github.com/cosmicspork/tracon/issues/1602))
+* **review:** show_work needs paths and a pull request body over 1,500 characters is refused; the operator's account goes in submit_review's note ([#1601](https://github.com/cosmicspork/tracon/issues/1601))
+* **runtime:** [runtime.apple] and [runtime.podman] reserve_memory is ignored; sandboxes there start without a memory check ([#1598](https://github.com/cosmicspork/tracon/issues/1598))
+
+### Features
+
+* **review:** show_work needs paths and a pull request body over 1,500 characters is refused; the operator's account goes in submit_review's note ([#1601](https://github.com/cosmicspork/tracon/issues/1601)) ([6a21e8f](https://github.com/cosmicspork/tracon/commit/6a21e8f037884716918bfe01ef7fe087bcbb6c80))
+* **sandbox:** ship Rodney in the base image so a session can drive the browser service ([#1594](https://github.com/cosmicspork/tracon/issues/1594)) ([a0d87f1](https://github.com/cosmicspork/tracon/commit/a0d87f1bb546fcbb273f3ed10c94eae3bee9ee91))
+* **settings:** an in-page section index for the Nodes tab ([#1597](https://github.com/cosmicspork/tracon/issues/1597)) ([93829ae](https://github.com/cosmicspork/tracon/commit/93829aeea27dc0371c6c3062d05f6dc814d7a21f))
+* **work:** work_update's acceptance argument and the acceptance result field are removed; a task closes when its change merges ([#1602](https://github.com/cosmicspork/tracon/issues/1602)) ([496b96e](https://github.com/cosmicspork/tracon/commit/496b96e00bb0642004e6a2cff5c77db952d14b37))
+
+
+### Bug Fixes
+
+* **composer:** keep the Start button's label as the action while it is disabled ([#1590](https://github.com/cosmicspork/tracon/issues/1590)) ([35b306d](https://github.com/cosmicspork/tracon/commit/35b306d02d9529f6cd2bf402743f173f69ab39a7))
+* **harness:** use the sandbox filesystem boundary for native file tools ([#1593](https://github.com/cosmicspork/tracon/issues/1593)) ([a1c1991](https://github.com/cosmicspork/tracon/commit/a1c1991ec8485d5a99a89daff03bcf5c542a09a2))
+* **review:** say when submit_review's message goes unused under commits = keep ([#1592](https://github.com/cosmicspork/tracon/issues/1592)) ([8606fe7](https://github.com/cosmicspork/tracon/commit/8606fe7a6d564e24f08a2efb86a57f3f1884c173))
+* **runtime:** [runtime.apple] and [runtime.podman] reserve_memory is ignored; sandboxes there start without a memory check ([#1598](https://github.com/cosmicspork/tracon/issues/1598)) ([6bf3e57](https://github.com/cosmicspork/tracon/commit/6bf3e576dda10208db4237cb99ed7acce9d5f7c0))
+* **runtime:** admit Apple and Podman sessions by their own memory and a live reserve ([#1570](https://github.com/cosmicspork/tracon/issues/1570)) ([8e5cd86](https://github.com/cosmicspork/tracon/commit/8e5cd8680b9a81b14bc3d7b66ce748b955bf5f8b))
+* **settings:** show a card's scope only where it differs from the page's ([#1588](https://github.com/cosmicspork/tracon/issues/1588)) ([5bc5a55](https://github.com/cosmicspork/tracon/commit/5bc5a55b3d44ed6c764c3d82a25acd2abbe2b184))
+* **ui:** copy a record's name, not its id, and let issue and question ids take names ([#1600](https://github.com/cosmicspork/tracon/issues/1600)) ([4b34998](https://github.com/cosmicspork/tracon/commit/4b34998a3dbdab210b4b481ead4cae60774d9400))
+* **ui:** cut section-header hints that narrate sort order or how the screen works ([#1587](https://github.com/cosmicspork/tracon/issues/1587)) ([b971831](https://github.com/cosmicspork/tracon/commit/b9718317db47a2949731ab1f7a6546edb6ca0f39))
+* **ui:** drop eyebrows and uppercase monospace labels ([#1596](https://github.com/cosmicspork/tracon/issues/1596)) ([fe57056](https://github.com/cosmicspork/tracon/commit/fe570562e951baa80e5613efc7b278a33d4eeb96))
+* **ui:** rewrite copy that explains internals instead of what to do ([#1591](https://github.com/cosmicspork/tracon/issues/1591)) ([ee31f25](https://github.com/cosmicspork/tracon/commit/ee31f256f8521508f74d529469a4d3fd46b215f2))
+* **ui:** set sentences in the sans face, not monospace ([#1599](https://github.com/cosmicspork/tracon/issues/1599)) ([2d8f0a0](https://github.com/cosmicspork/tracon/commit/2d8f0a01c821f06dd08d6ffb8d11ff3919083b81))
+* **ui:** stop marking normal, lasting states with status lights ([#1589](https://github.com/cosmicspork/tracon/issues/1589)) ([2db4fcb](https://github.com/cosmicspork/tracon/commit/2db4fcb1d80ec4815b71e8d55986771c5e3d5f91))
+
 ## [0.78.0](https://github.com/cosmicspork/tracon/compare/v0.77.0...v0.78.0) (2026-12-15)
 
 
