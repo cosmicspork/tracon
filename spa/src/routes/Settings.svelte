@@ -69,7 +69,7 @@
   import { clock } from '../lib/clock.svelte'
   import { formatAge } from '../lib/format'
   import { remedy } from '../lib/refusal'
-  import { capabilityName, capabilityTone, elsewhereLines, roomLine } from '../lib/capabilities'
+  import { capabilityName, capabilityTone, elsewhereLines, loadLines, roomLine } from '../lib/capabilities'
   import { modelsForChannel, nodeHarnesses } from '../lib/nodes'
   import { versionLabel } from '../lib/version'
   import type { HarnessState } from '../lib/types'
@@ -1294,6 +1294,9 @@
             {@const r = roomLine(p.room)!}
             <li><span class="chip" class:off={r.tone === 'off'} class:warn={r.tone === 'warn'}>{r.label}</span> {r.text}{#if r.detail} · <small>{r.detail}</small>{/if}</li>
           {/if}
+          {#each loadLines(p.load) as l (l.label)}
+            <li><span class="chip" class:warn={l.tone === 'warn'}>{l.label}</span> {l.text}{#if l.detail} · <small>{l.detail}</small>{/if}</li>
+          {/each}
           {#each p.lines as l (l.capability)}
             <li><span class="chip" class:off={capabilityTone(l) === 'off'} class:warn={capabilityTone(l) === 'warn'}>{capabilityName(l.capability)}</span> {l.value ?? 'not established'} · <small>{l.detail}</small></li>
           {/each}

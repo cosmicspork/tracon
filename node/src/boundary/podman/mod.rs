@@ -275,14 +275,11 @@ fn parse_transfer_list(out: &str) -> Result<Vec<super::TransferInfo>, BoundaryEr
 }
 
 pub struct PodmanBackend {
-    /// The node's own, shared, so live keys it reads (`reserve_memory`)
-    /// follow an edit.
+    /// The node's own, shared.
     cfg: Arc<Config>,
     /// Who may leave through the node's proxy, and to where. Issued here,
     /// honoured by the listener the node serves behind the gateway's forward.
     grants: crate::gateway::proxy::Grants,
-    /// How much memory the machine has available ([`PodmanMemory`]).
-    memory: Arc<dyn crate::provider::room::MemoryReader>,
 }
 
 impl PodmanBackend {
@@ -293,13 +290,7 @@ impl PodmanBackend {
         Self {
             cfg: cfg.clone(),
             grants: Default::default(),
-            memory: Arc::new(PodmanMemory),
         }
-    }
-
-    /// The same, reading the machine's available memory from `memory`.
-    pub fn with_memory(self, memory: Arc<dyn crate::provider::room::MemoryReader>) -> Self {
-        Self { memory, ..self }
     }
 
     pub fn spec(&self) -> RunSpec {
@@ -308,7 +299,7 @@ impl PodmanBackend {
 
     /// The runner for `spec`: a sandbox per command, over the protocol.
     fn runner_with(&self, spec: RunSpec) -> Arc<dyn Runner> {
-        measured_runner(&self.cfg, spec, self.memory.clone())
+        sized_runner(&self.cfg, spec)
     }
 }
 
@@ -318,14 +309,10 @@ impl PodmanBackend {
 /// channel, opens the gateway's tunnels, runs bundled services under the
 /// supervisor, and hands image identity on to a `PodmanRunner`.
 pub fn protocol_runner(cfg: &Arc<Config>, spec: RunSpec) -> Arc<dyn Runner> {
-    measured_runner(cfg, spec, Arc::new(PodmanMemory))
+    sized_runner(cfg, spec)
 }
 
-fn measured_runner(
-    cfg: &Arc<Config>,
-    spec: RunSpec,
-    memory: Arc<dyn crate::provider::room::MemoryReader>,
-) -> Arc<dyn Runner> {
+fn sized_runner(cfg: &Arc<Config>, spec: RunSpec) -> Arc<dyn Runner> {
     let mounts = spec.extra_mounts.clone();
     let image = spec.image.clone();
     let workdir = spec.workdir.clone();
@@ -340,37 +327,14 @@ fn measured_runner(
         .with_sandbox_services(true)
         .with_files(crate::runner::sandbox_files::FilesStore::for_node())
         .with_tunnels(crate::runner::tunnels::gateway_tunnels(cfg))
-        .with_host_room(host_room(cfg, memory));
+        .with_host_room(host_room(cfg));
     Arc::new(runner)
 }
 
-/// The machine that runs the containers, as its sandboxes share it
+/// The machine that runs the containers, as its sandboxes are sized on it
 /// (`provider::room`).
-fn host_room(
-    cfg: &Arc<Config>,
-    memory: Arc<dyn crate::provider::room::MemoryReader>,
-) -> crate::provider::room::HostRoom {
-    crate::provider::room::HostRoom::new(crate::provider::ProviderKind::Podman, cfg, memory)
-}
-
-/// `MemAvailable` of the machine that runs the containers: this host's
-/// `/proc/meminfo` on Linux, the Podman machine's elsewhere.
-pub struct PodmanMemory;
-
-#[async_trait::async_trait]
-impl crate::provider::room::MemoryReader for PodmanMemory {
-    async fn available(&self) -> Result<u64, String> {
-        let meminfo = if cfg!(target_os = "linux") {
-            tokio::fs::read_to_string("/proc/meminfo")
-                .await
-                .map_err(|e| format!("/proc/meminfo: {e}"))?
-        } else {
-            podman(&["machine", "ssh", "cat /proc/meminfo"])
-                .await
-                .map_err(|e| format!("the Podman machine's /proc/meminfo: {e}"))?
-        };
-        crate::provider::room::mem_available(&meminfo)
-    }
+fn host_room(cfg: &Arc<Config>) -> crate::provider::room::HostRoom {
+    crate::provider::room::HostRoom::new(crate::provider::ProviderKind::Podman, cfg)
 }
 
 /// The image the node's own short-lived containers (volume transfers and
@@ -404,21 +368,6 @@ impl Backend for PodmanBackend {
 
     fn kind(&self) -> &'static str {
         "podman"
-    }
-
-    async fn room(
-        &self,
-        figure: Option<u64>,
-    ) -> Option<Result<crate::provider::room::Fit, String>> {
-        Some(
-            host_room(&self.cfg, self.memory.clone())
-                .fit(true, figure)
-                .await,
-        )
-    }
-
-    fn holds_every_start_to_room(&self) -> bool {
-        true
     }
 
     async fn setup(&self, cfg: &Config, rebuild: bool) -> Result<(), BoundaryError> {

@@ -10508,12 +10508,13 @@ pub(crate) async fn recheck_boundary_with(
         .into_iter()
         .collect();
     // A cluster's room for a session, which placement counts beside the
-    // session count.
+    // session count; a machine's sessions and checks against their limits.
     if let Some(local) = providers.first_mut() {
         local.room = backend.room(None).await.map(|read| match read {
             Ok(fit) => crate::provider::Room::Read(fit),
             Err(unread) => crate::provider::Room::Unread { unread },
         });
+        local.load = s.manager.local_load().await;
     }
     {
         use crate::provider::digitalocean::runtime as do_runtime;

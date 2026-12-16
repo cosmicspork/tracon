@@ -1415,12 +1415,12 @@
       "editable_by_peer": true,
       "exec_path": false,
       "fs_path": false,
-      "key": "runtime.podman.reserve_memory",
+      "key": "runtime.podman.max_checks",
       "path": null,
       "secret": false,
       "shape": {
-        "kind": "string",
-        "optional": false
+        "kind": "integer",
+        "optional": true
       }
     },
     {
@@ -1559,12 +1559,12 @@
       "editable_by_peer": true,
       "exec_path": false,
       "fs_path": false,
-      "key": "runtime.apple.reserve_memory",
+      "key": "runtime.apple.max_checks",
       "path": null,
       "secret": false,
       "shape": {
-        "kind": "string",
-        "optional": false
+        "kind": "integer",
+        "optional": true
       }
     },
     {

@@ -102,6 +102,9 @@ fn memory(key: &str, value: &str) -> Result<Option<u64>, String> {
     }
 }
 
+/// `max_checks` when it is not set: two checks at once on a machine.
+pub const DEFAULT_MAX_CHECKS: u32 = 2;
+
 /// Refuse a limit no runtime would hold, and write the ones Kubernetes
 /// holds into the session pod's sizing: `memory` over
 /// `resources.session.memory_limit` (with the request lowered to it when it
@@ -110,7 +113,6 @@ fn memory(key: &str, value: &str) -> Result<Option<u64>, String> {
 pub fn apply(config: &mut Config) -> Result<(), String> {
     let podman = &config.runtime.podman;
     memory("runtime.podman.memory", &podman.memory)?;
-    memory("runtime.podman.reserve_memory", &podman.reserve_memory)?;
     if let Some(cpu) = podman.cpu {
         millis("runtime.podman.cpu", cpu)?;
     }
@@ -124,7 +126,6 @@ pub fn apply(config: &mut Config) -> Result<(), String> {
 
     let apple = &config.runtime.apple;
     memory("runtime.apple.memory", &apple.memory)?;
-    memory("runtime.apple.reserve_memory", &apple.reserve_memory)?;
     if let Some(cpu) = apple.cpu {
         if cpu < 1.0 || cpu.fract() != 0.0 {
             return Err(format!(
@@ -273,6 +274,19 @@ impl Config {
             RuntimeKind::Kubernetes => self.runtime.kubernetes.max_sessions,
         };
         own.or(self.placement.local_limit)
+    }
+
+    /// The most check and preparation sandboxes at once on this node's own
+    /// machine (`[runtime.apple]`/`[runtime.podman] max_checks`, 2 when
+    /// unset, never under 1); `None` on Kubernetes, whose cluster says
+    /// when it has no room (#1581).
+    pub fn local_max_checks(&self) -> Option<u32> {
+        let own = match self.runtime.kind {
+            RuntimeKind::Podman => self.runtime.podman.max_checks,
+            RuntimeKind::Apple => self.runtime.apple.max_checks,
+            RuntimeKind::Kubernetes => return None,
+        };
+        Some(own.unwrap_or(DEFAULT_MAX_CHECKS).max(1))
     }
 
     /// What a Podman sandbox gets when its spec says nothing:

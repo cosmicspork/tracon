@@ -1257,8 +1257,10 @@ impl Manager {
     }
 
     /// The required checks `submit_review` has running, and what the recent
-    /// ones came to.
+    /// ones came to: held to `max_checks` on this node's own machine, as
+    /// the live config has it now.
     pub fn checking(&self) -> &Arc<crate::mcp::checking::Checking> {
+        self.checking.set_limit(self.cfg.live().local_max_checks());
         &self.checking
     }
 
@@ -4235,6 +4237,19 @@ impl Manager {
 
     /// Sessions running on this node's own runtime now, or placed there and
     /// still starting, besides `id`.
+    /// What runs on this node's own machine now, against its limits, on
+    /// Apple and Podman (`provider::room`); `None` on a cluster.
+    pub async fn local_load(&self) -> Option<crate::provider::capabilities::Load> {
+        let live = self.cfg.live();
+        let max_checks = live.local_max_checks()?;
+        Some(crate::provider::capabilities::Load {
+            sessions: self.running_locally("").await,
+            max_sessions: live.local_max_sessions(),
+            checks: self.checking().running_now() as u32,
+            max_checks,
+        })
+    }
+
     async fn running_locally(&self, id: &str) -> u32 {
         let live: Vec<String> = self.live.lock().await.keys().cloned().collect();
         self.slots.running_locally(&live, id)
@@ -4280,11 +4295,7 @@ impl Manager {
         if unschedulable.is_none()
             && chosen.is_none()
             && !placing::in_play(
-                placing::counts_locally(
-                    runtime.is_some(),
-                    local_limit,
-                    self.backend.holds_every_start_to_room(),
-                ),
+                placing::counts_locally(runtime.is_some(), local_limit),
                 &resolved,
             )
         {
