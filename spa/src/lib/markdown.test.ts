@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { codeSpans, render, renderForge, renderMessage, renderWithoutFetching } from './markdown'
+import { codeSpans, previewLine, render, renderForge, renderMessage, renderWithoutFetching } from './markdown'
 
 describe('markdown rendering', () => {
   test('escapes embedded HTML instead of trusting document authors', () => {
@@ -78,4 +78,13 @@ describe('renderForge', () => {
     expect(renderForge('[x](https://example.com)')).toContain('target="_blank"')
     expect(renderForge('one\ntwo')).toContain('<br>')
   })
+})
+
+test('a preview line drops block marks and keeps code, without the marks of emphasis or links', () => {
+  expect(previewLine('## What changed')).toBe('What changed')
+  expect(previewLine('- Verified: `just check` and **the new** test')).toBe('Verified: <code>just check</code> and the new test')
+  expect(previewLine('1. see [the plan](https://x.test/p) _first_')).toBe('see the plan first')
+  expect(previewLine('> `__init__` and `a_b_c` stay as written')).toBe('<code>__init__</code> and <code>a_b_c</code> stay as written')
+  expect(previewLine('snake_case_name is not emphasis')).toBe('snake_case_name is not emphasis')
+  expect(previewLine('<b>x</b> & y')).toBe('&lt;b&gt;x&lt;/b&gt; &amp; y')
 })

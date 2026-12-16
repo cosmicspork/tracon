@@ -68,6 +68,8 @@
 
 <style>
   .tablewrap { overflow-x: auto; }
+  /* A figure and its unit stay together; the sentences beside them take the wrapping. */
+  td.num { white-space: nowrap; }
   /* What a row means is a sentence, not a figure. */
   .wrap { white-space: normal; min-width: 18ch; font-family: var(--sans); }
   .how {

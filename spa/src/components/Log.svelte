@@ -828,7 +828,7 @@
             <div class="head">Outline</div>
             {#each jumps as j, k (k)}
               <a href="#{j.target}" onclick={(ev) => jump(j.target, ev)}>
-                <span class="t">{at(j.at_ms)}</span><span class="i {j.tone}">{j.glyph}</span><span class:ink={j.turn}>{j.text}</span>
+                <span class="t">{at(j.at_ms)}</span><span class="i {j.tone}">{j.glyph}</span><span class="x" class:ink={j.turn} title={j.text}>{j.text}</span>
               </a>
             {/each}
           </div>
@@ -1295,6 +1295,13 @@
   }
   .rail .t {
     font-size: 10.5px;
+  }
+  /* One line an entry, for scanning; the whole of it is on hover and in the log. */
+  .rail .x {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .rail .i {
     font-size: 13px;

@@ -54,7 +54,9 @@ export interface WorkLinkGroup {
 /**
  * Everything linked to a piece of work, in the order its links row shows it:
  * Task · Plan doc · Sessions · Review · pull or merge request · Branch. `here`
- * is the page the row is on, so it does not link that page to itself.
+ * is the page the row is on, so it does not link that page to itself. On a
+ * task's page the row is its plan and branch: the page lists its sessions and
+ * reviews, with their outcomes, in sections of their own.
  */
 export function workLinks(l: WorkLinks, here: { itemId?: string | null; sessionId?: string | null }): WorkLinkGroup[] {
   const groups: WorkLinkGroup[] = []
@@ -64,7 +66,7 @@ export function workLinks(l: WorkLinks, here: { itemId?: string | null; sessionI
   if (l.plan) {
     groups.push({ label: null, links: [{ text: 'Plan doc', href: `/docs/${l.channel}/${l.plan}`, title: l.plan }] })
   }
-  if (l.sessions.length) {
+  if (l.sessions.length && !here.itemId) {
     groups.push({
       label: 'Sessions',
       links: l.sessions.map((s) => ({
@@ -76,7 +78,7 @@ export function workLinks(l: WorkLinks, here: { itemId?: string | null; sessionI
       })),
     })
   }
-  const reviews = [...l.reviews].sort((a, b) => a.created_ms - b.created_ms)
+  const reviews = here.itemId ? [] : [...l.reviews].sort((a, b) => a.created_ms - b.created_ms)
   if (reviews.length) {
     groups.push({
       label: null,

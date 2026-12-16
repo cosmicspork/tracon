@@ -127,6 +127,16 @@
   .chip.deny {
     color: var(--crit);
   }
+  /* The dot says what the word does. */
+  .chip.deny::before {
+    background: var(--crit);
+  }
+  .chip.ask {
+    color: var(--wait);
+  }
+  .chip.ask::before {
+    background: var(--wait);
+  }
   .dim {
     color: var(--dim);
     margin: 0;

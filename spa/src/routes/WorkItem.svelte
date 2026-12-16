@@ -1,7 +1,6 @@
 <script lang="ts">
   import { Banner, Empty, SectionHeader } from '@tracon/ui/svelte'
   import Name from '../components/Name.svelte'
-  import PlanLink from '../components/PlanLink.svelte'
   import WorkLinksRow from '../components/WorkLinksRow.svelte'
   import { api } from '../lib/api'
   import { autogrow } from '../lib/autogrow'
@@ -193,13 +192,10 @@
       <dd>{priorityLabel(item.priority, levels)}{levels.length ? '' : ' · higher runs first'}</dd>
       <dt>Project</dt>
       <dd>{projectName(item, projects) ?? 'none'}</dd>
-      <dt>Plan</dt>
-      <dd>
-        {#if item.phase_plan_slug}<PlanLink channel={item.channel} slug={item.phase_plan_slug} />{:else}none yet · a plan session writes it{/if}
-      </dd>
-      {#if links?.branch}
-        <dt>Branch</dt>
-        <dd>{links.branch}</dd>
+      <!-- A written plan and the branch are in the links row above. -->
+      {#if !item.phase_plan_slug}
+        <dt>Plan</dt>
+        <dd>none yet · a plan session writes it</dd>
       {/if}
       <dt>Waits on</dt>
       <dd>

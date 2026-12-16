@@ -436,7 +436,7 @@
                 {#each rollout.targets as target (target.node_id)}
                   {@const node = store.nodes.find((candidate) => candidate.id === target.node_id)}
                   <div class="qrow-meta target">
-                    <span class="chip" class:bad={target.confirmation === 'rejected'} class:off={target.confirmation === 'superseded'}>{targetLabel(target)}</span>
+                    <span class="chip" class:bad={target.confirmation === 'rejected'} class:warn={target.confirmation === 'unconfirmed'} class:off={target.confirmation === 'superseded'}>{targetLabel(target)}</span>
                     <span>{node?.name || generatedName('node', target.node_id)}</span>
                     <span>attempts {target.attempts}</span>
                     <span>last sent {when(target.last_sent_ms)}</span>
