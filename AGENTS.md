@@ -71,3 +71,12 @@ same pull request:
 - Run `cd spa && bun scripts/ui-audit.mjs --state <id>` for the states you touched. The
   run should print nothing after the file name: no `missing` (a route without a fixture)
   and no `errors`.
+
+## Page timing
+
+`cd spa && bun scripts/page-timing.mjs` opens each screen of a running node (the loopback
+interface, `http://127.0.0.1:7420` unless `--node` says otherwise) in headless Chromium
+and prints when its content was there, when it went quiet, and its slowest `/api` calls.
+It only reads. Run it before and after a change meant to make a screen faster, and give
+both in the review's note: `--dist dist` times a local `bun run build` against the node's
+data, so an interface change is measured before it ships.
