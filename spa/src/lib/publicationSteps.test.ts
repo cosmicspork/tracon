@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
-import { changeNumber, fromView, latestProgress, stepRows } from './publicationSteps'
+import { changeNumber, fromView, latestProgress, stepCount, stepRows } from './publicationSteps'
 import type { PublicationProgress, PublicationView } from './types'
 
 const PLAN = ['verifying', 'inspecting_forge', 'pushing', 'confirming_push', 'opening_change', 'published'] as const
@@ -120,4 +120,10 @@ test('changeNumber reads the number off a change address', () => {
   expect(changeNumber('https://gitlab.com/o/n/-/merge_requests/12/')).toBe('12')
   expect(changeNumber('https://github.com/o/n/tree/main')).toBeNull()
   expect(changeNumber(null)).toBeNull()
+})
+
+test('the count is the steps done of those planned', () => {
+  expect(stepCount(stepRows(frame(), 10_000))).toBe('2 of 6')
+  expect(stepCount(stepRows(frame({ outcome: 'published', step: 'published', url: 'https://x/pull/7' }), 10_000))).toBe('6 of 6')
+  expect(stepCount(stepRows(frame({ outcome: 'failed', reason: 'refused' }), 10_000))).toBe('2 of 6')
 })

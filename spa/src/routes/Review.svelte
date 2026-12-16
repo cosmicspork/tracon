@@ -22,7 +22,8 @@
   import ShownWork from '../components/ShownWork.svelte'
   import CheckDetail from '../components/CheckDetail.svelte'
   import PublicationSteps from '../components/PublicationSteps.svelte'
-  import { fromView, latestProgress } from '../lib/publicationSteps'
+  import PublicationPopover from '../components/PublicationPopover.svelte'
+  import { fromView, latestProgress, stepCount, stepRows } from '../lib/publicationSteps'
   import { tick } from 'svelte'
   import CloseTask from '../components/CloseTask.svelte'
   import DirectPush from '../components/DirectPush.svelte'
@@ -1108,6 +1109,24 @@
         : null
       : null,
   )
+  /** The publish pop-over on the Approve button: opened by an attempt this
+      page sees running, hidden by its ×, and left open on an attempt that
+      ended without publishing until it is closed. */
+  let popShown = $state(false)
+  let popHidden = $state(false)
+  $effect(() => {
+    if (publishingNow && !remoteOwner && !popShown) {
+      popShown = true
+      popHidden = false
+    }
+  })
+  const popEnded = $derived(popShown && !publishingNow ? settled : null)
+  const popOpen = $derived(popShown && !popHidden && (publishingNow || popEnded !== null))
+  const popCount = $derived(progress ? stepCount(stepRows(progress, Date.now())) : null)
+  function hidePop() {
+    if (publishingNow) popHidden = true
+    else popShown = false
+  }
 </script>
 
 {#if !loaded}
@@ -1420,7 +1439,7 @@
       {OUTCOME[settled.outcome]}
       <b>· {settled.note ?? `${settled.provider} ${settled.project} · ${settled.branch}`}</b>
     </div>
-    <PublicationSteps reviewId={id} live={liveProgress} loaded={settled} />
+    {#if !popOpen}<PublicationSteps reviewId={id} live={liveProgress} loaded={settled} />{/if}
     <div class="recover">
       {#if settled.recoverable}
         <span class="note">{settled.remedy}</span>
@@ -1808,11 +1827,6 @@
     {#if error}
       <div class="banner crit">refused <b>· {error}</b></div>
     {/if}
-    {#if publishingNow && !remoteOwner}
-      <!-- While approving, only this attempt's steps: the record loaded
-           before it is an earlier attempt's. -->
-      <PublicationSteps reviewId={id} live={liveProgress} loaded={approving ? null : (publication?.latest ?? null)} />
-    {/if}
     {#if draftState === 'conflict'}
       <div class="banner crit draft-conflict">
         <span>changed on another device <b>· {draftTheirs?.reason ? `it says “${draftTheirs.reason}”` : 'its draft differs from this one'}</b></span>
@@ -1851,9 +1865,29 @@
     <!-- The reason box is the composer: Request changes and Reject send what
          it holds, in one click each. -->
     <div class="row verdicts">
-      <button class="btn p" disabled={approveBlocked !== null} onclick={() => decide('approve')}>
-        Approve and publish
-      </button>
+      <span class="approve">
+        {#if popOpen}
+          <!-- While approving, only this attempt's steps: the record loaded
+               before it is an earlier attempt's. -->
+          <PublicationPopover
+            reviewId={id}
+            live={liveProgress}
+            loaded={approving ? null : (publication?.latest ?? null)}
+            count={popCount}
+            ended={popEnded}
+            {busy}
+            onhide={hidePop}
+            onretry={retry}
+          />
+        {/if}
+        {#if publishingNow && popHidden}
+          <button class="btn p" onclick={() => (popHidden = false)}>Publishing{popCount ? ` ${popCount}` : '…'}</button>
+        {:else}
+          <button class="btn p" disabled={approveBlocked !== null} onclick={() => decide('approve')}>
+            Approve and publish
+          </button>
+        {/if}
+      </span>
       <textarea
         class="input reason"
         rows="1"
@@ -1870,7 +1904,7 @@
       </button>
       <button class="btn d" disabled={rejectBlocked !== null} title={rejectBlocked ?? undefined} onclick={() => decide('reject')}>Reject</button>
     </div>
-    {#if approveBlocked || (reason.trim() === '' && composing)}
+    {#if (approveBlocked && !publishingNow) || (reason.trim() === '' && composing)}
       <p class="why">
         {#if approveBlocked}
           Approve: {approveBlocked}.
@@ -2488,6 +2522,11 @@
     background: var(--bg);
     border-top: 1px solid var(--rule);
     padding: 12px 0 calc(12px + env(safe-area-inset-bottom));
+  }
+  /* The publish pop-over is placed against the Approve button. */
+  .decide .approve {
+    position: relative;
+    display: inline-flex;
   }
   .decide .row {
     display: flex;
