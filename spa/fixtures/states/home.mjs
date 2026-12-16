@@ -675,6 +675,20 @@ export default [
     api: base({ '/api/queue': queue() }),
   },
   {
+    id: 'home-composer-at-ceiling',
+    area: 'home',
+    route: '/',
+    title: 'Composer at the channel\'s daily ceiling',
+    note: 'personal is at its ceiling: the banner says so, the channel and today segments are marked, and Start still reads "Start", disabled and described by the today segment (#1578).',
+    api: base({
+      '/api/queue': queue(),
+      '/api/channels': [
+        channel('personal', [SELF, PEER], { ceiling: { usage_today: 4000000, ceiling: 4000000, state: 'at' } }),
+        ...CHANNELS.slice(1),
+      ],
+    }),
+  },
+  {
     id: 'home-first-task-peer-selected',
     area: 'home',
     route: '/',

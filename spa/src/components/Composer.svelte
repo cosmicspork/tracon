@@ -44,6 +44,7 @@
   import { router } from '../lib/router.svelte'
   import { atOnce, defaultRuntime, isRemote, limitsLine, nodeFit, nodeLimits, offeredRuntimes, runsOnLabel, runtimeChoiceText, runtimeVisible, shortOf, tierName } from '../lib/runtimes'
   import { store } from '../lib/store.svelte'
+  import { startBlock, startLabel as startLabelFor } from '../lib/composerStart'
   import { defaultWhen, ruleOf, whenLabel, type WhenForm } from '../lib/schedules'
   import type { ManagedRepo, NodeInfo, PreparationPreview as Preparation, RepoNeeds, RepoReadiness, WorkView } from '../lib/types'
 
@@ -666,26 +667,24 @@
     }
   }
 
-  const startLabel = $derived(
-    busy
-      ? 'Starting…'
-      : offline
-        ? 'Offline'
-        : atCeiling
-          ? 'At ceiling'
-          : !hasRepo && !coordinator
-            ? 'Choose a repository'
-            : notWorkable
-              ? 'Cannot run here'
-              : prepBlocked
-                ? 'Cannot prepare'
-                : scheduling && !item && !coordinator
-                  ? 'Save schedule'
-                  : item
-                  ? `Start ${phase}`
-                  : structured
-                    ? 'Plan it'
-                    : 'Start',
+  // The button always names its action; a reason it can't be pressed is
+  // shown where the problem is, and describes the button (#1578).
+  const startLabel = $derived(startLabelFor({ busy, scheduling, item: !!item, coordinator, phase, structured }))
+  const block = $derived(busy ? null : startBlock({ offline, atCeiling, hasRepo, coordinator, notWorkable, prepBlocked }))
+  const uid = $props.id()
+  const segId = (key: string) => `${uid}-seg-${key}`
+  const blockedBy = $derived(
+    !block
+      ? undefined
+      : block.on === 'offline'
+        ? `${uid}-offline`
+        : block.on === 'prepare'
+          ? `${uid}-prepare`
+          : block.on === 'repo'
+            ? segId('repo')
+            : right.some((s) => s.key === 'usage')
+              ? segId('usage')
+              : segId('channel'),
   )
   const plainStart = $derived(!busy && !offline && !atCeiling && (hasRepo || coordinator) && !notWorkable && !prepBlocked && !item)
   const modelRows = $derived.by(() => {
@@ -716,9 +715,9 @@
       <ReadinessBanner {channel} {repo} workItem={item?.id ?? null} bind:view={readiness} inbox />
     {/if}
     {#if prepBlocked}
-      <Banner tone="crit" icon={ICON.failed} class="cbanner"
+      <div id="{uid}-prepare" class="cbanner-wrap"><Banner tone="crit" icon={ICON.failed} class="cbanner"
         >{prepBlocked} · <button type="button" class="lnk" onclick={(e) => { e.stopPropagation(); toggle('repo') }}>show why</button></Banner
-      >
+      ></div>
     {/if}
     {#if needsPlan}
       <Banner tone="crit" icon={ICON.failed} class="cbanner">This task has no plan yet: run a plan session first.</Banner>
@@ -761,6 +760,7 @@
               class:bad={!!s.bad}
               class:want={!!s.want && openKey !== s.key}
               style="background: {bg}"
+              id={segId(s.key)}
               bind:this={segEls[s.key]}
               onclick={(e) => {
                 e.stopPropagation()
@@ -792,6 +792,7 @@
                 class:last={i === right.length - 1}
                 style="background: {bg}"
                 role="note"
+                id={segId(s.key)}
                 aria-label={segmentAria(s)}
                 title="Today's usage on {channel} against its ceiling"
                 data-seg={s.key}
@@ -808,6 +809,7 @@
                 class:set={s.changed}
                 class:on={openKey === s.key}
                 style="background: {bg}"
+                id={segId(s.key)}
                 bind:this={segEls[s.key]}
                 onclick={(e) => {
                   e.stopPropagation()
@@ -828,7 +830,8 @@
           {/each}
         </div>
       </div>
-      <button class="go" type="submit" disabled={!ready} aria-label={startLabel}>
+      {#if block?.on === 'offline'}<span id="{uid}-offline" class="vh">Offline</span>{/if}
+      <button class="go" type="submit" disabled={!ready} aria-label={startLabel} aria-describedby={blockedBy} title={block?.text}>
         <span class="gl">{startLabel}</span>
         {#if plainStart}<span class="k" aria-hidden="true">↵</span>{/if}
         <span class="gs" aria-hidden="true">{sessionPhase === 'plan' ? ICON.plan_update : ICON.submitted}</span>
@@ -1194,6 +1197,17 @@
 </form>
 
 <style>
+  .cbanner-wrap {
+    display: contents;
+  }
+  .vh {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
   .cmp {
     position: relative;
     min-width: 0;

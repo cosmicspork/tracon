@@ -64,7 +64,7 @@
   <LoadGate status={store.loads.sessions} what="sessions" onretry={() => void store.refetch()} retrying={store.refetching}>
     <div class="lanes">
       <section class="lane">
-        <SectionHeader variant="pill" detail={running.length} hint="newest first">running</SectionHeader>
+        <SectionHeader variant="pill" detail={running.length}>running</SectionHeader>
         {#if running.length === 0}
           <Empty>No sessions running. <a href="/">Start one.</a></Empty>
         {:else}
@@ -80,7 +80,7 @@
       {/if}
 
       <section class="lane">
-        <SectionHeader variant="pill" detail={ended.length} hint="newest first · archive puts one away">ended</SectionHeader>
+        <SectionHeader variant="pill" detail={ended.length}>ended</SectionHeader>
         {#if ended.length === 0}
           <Empty>Nothing has ended yet.</Empty>
         {:else}
@@ -90,7 +90,7 @@
 
       {#if archived.length}
         <section class="lane">
-          <SectionHeader variant="pill" detail={archived.length} hint="put away · unarchive brings one back">
+          <SectionHeader variant="pill" detail={archived.length}>
             archived
             {#snippet aside()}<button class="lnk" type="button" aria-expanded={showArchived} onclick={() => (showArchived = !showArchived)}>{showArchived ? 'hide' : 'show'}</button>{/snippet}
           </SectionHeader>

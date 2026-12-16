@@ -23,6 +23,8 @@ export function usageNote(usage: SessionUsage | null): UsageNote | null {
   const requests =
     matched !== null ? ` · ${matched} of ${matched + (usage.requests_unmatched ?? 0)} requests matched` : ''
   const both = `gw ${formatTokens(usage.gateway_tokens)} · harness ${formatTokens(usage.harness_tokens)}${cached}`
+  // When the two agree, one figure: the gateway's, which the budget charged.
+  // The split only matters when they disagree or a turn went uncounted.
   if (usage.unmetered_turns > 0)
     return {
       warn: true,
@@ -37,7 +39,7 @@ export function usageNote(usage: SessionUsage | null): UsageNote | null {
     }
   return {
     warn: false,
-    text: `${both} · reconciled${requests}`,
+    text: `${formatTokens(usage.gateway_tokens)} tok${cached}${requests}`,
     title: 'The two usage sources agree within tolerance.',
   }
 }

@@ -26,7 +26,7 @@ test('a harness that reports no requests says nothing about them', () => {
 
 test('requests matched one by one are counted against all of them', () => {
   expect(usageNote({ ...base, requests_matched: 4, requests_unmatched: 0 })?.text).toEndWith(
-    '· reconciled · 4 of 4 requests matched',
+    '1k tok · 4 of 4 requests matched',
   )
   const note = usageNote({
     ...base,
@@ -59,4 +59,15 @@ test('a session that ran on DigitalOcean shows its runtime cost beside the model
   expect(note?.text).toBe('runtime $0.25')
   expect(note?.title).toContain('2.5h at small, still running')
   expect(runtimeNote({ cost_usd: null, hours: 0.5, running: false, sandboxes: [sandbox] })?.text).toBe('runtime unpriced')
+})
+
+test('agreeing counts read as one figure; a disagreement shows the split', () => {
+  const agreed = usageNote({ ...base, cache_read_tokens: 500 })
+  expect(agreed?.warn).toBe(false)
+  expect(agreed?.text).not.toContain('gw ')
+  expect(agreed?.text).not.toContain('reconciled')
+  const split = usageNote({ ...base, harness_tokens: 900, state: 'mismatch', mismatched_turns: 1 })
+  expect(split?.warn).toBe(true)
+  expect(split?.text).toStartWith('gw ')
+  expect(usageNote({ ...base, unmetered_turns: 2 })?.text).toContain('harness ')
 })

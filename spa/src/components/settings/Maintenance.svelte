@@ -137,14 +137,14 @@
     <dl class="kv">
       <dt>Platform</dt><dd>{data.service.platform} · {data.service.supervisor}</dd>
       <dt>Unit</dt><dd>{data.service.unit_installed ? data.service.unit_path ?? 'installed at an unknown path' : 'not installed'}</dd>
-      <dt>State</dt><dd><span class="chip" class:off={data.service.state.state !== 'running'}>{data.service.state.state}</span> · {data.service.state.detail}</dd>
+      <dt>State</dt><dd>{#if data.service.state.state === 'running'}running{:else}<span class="chip off">{data.service.state.state}</span>{/if} · {data.service.state.detail}</dd>
       <dt>Active sessions</dt><dd>{data.active_sessions}</dd>
       {#if data.service.container}<dt>Runtime</dt><dd>{data.service.container}</dd>{/if}
     </dl>
     {#if install}
       <div class="cap">
         <details class="capability" class:unavailable={!install.available}>
-          <summary>{install.available ? 'Installation available' : 'Installation unavailable'}</summary>
+          <summary>Installing the service{install.available ? '' : ' · unavailable'}</summary>
           <p>{install.reason}</p>
           <small>{install.recovery}</small>
         </details>
@@ -163,7 +163,7 @@
     {#if uninstall}
       <div class="cap">
         <details class="capability" class:unavailable={!uninstall.available}>
-          <summary>{uninstall.available ? 'Removal available' : 'Removal unavailable'}</summary>
+          <summary>Removing the service{uninstall.available ? '' : ' · unavailable'}</summary>
           <p>{uninstall.reason}</p>
           <small>{uninstall.recovery}</small>
         </details>
@@ -190,8 +190,9 @@
   .recheck { display: grid; gap: 8px; justify-items: start; padding-top: 12px; border-top: 1px solid var(--rule); }
   .recheck p { margin: 0; color: var(--ink2); }
   .recheck p.setup-failed { color: var(--crit); }
-  .cap { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 8px 12px; box-shadow: inset 3px 0 0 var(--ok); border-radius: 4px; background: var(--s2); padding: 9px 12px; }
-  .cap:has(.capability.unavailable) { box-shadow: inset 3px 0 0 var(--dim); }
+  .cap { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 8px 12px; }
+  .cap:has(.capability.unavailable) { box-shadow: inset 3px 0 0 var(--dim); border-radius: 4px; background: var(--s2); padding: 9px 12px; }
+  .capability.unavailable summary { color: var(--dim); }
   .cap > .btn, .cap > .lnk { align-self: center; }
   .cap .restart-confirm { grid-column: 1 / -1; }
   .capability { display: grid; gap: 3px; }

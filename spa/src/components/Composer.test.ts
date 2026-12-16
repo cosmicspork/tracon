@@ -105,3 +105,28 @@ test.skipIf(!browser)('on a desktop the bar is one row with drawn arrows, and a 
   expect(out.tag).toBe('1')
   expect(out.ring).toContain('inset')
 })
+
+// #1578: the button names its action whatever stops it; the reason is shown
+// where the problem is and describes the button.
+import { startBlock, startLabel } from '../lib/composerStart'
+
+const free = { offline: false, atCeiling: false, hasRepo: true, coordinator: false, notWorkable: null, prepBlocked: null }
+const plain = { busy: false, scheduling: false, item: false, coordinator: false, phase: 'execute', structured: false }
+
+test('the label names the action, never a reason it is disabled', () => {
+  expect(startLabel(plain)).toBe('Start')
+  expect(startLabel({ ...plain, busy: true })).toBe('Starting…')
+  expect(startLabel({ ...plain, scheduling: true })).toBe('Save schedule')
+  expect(startLabel({ ...plain, item: true })).toBe('Start execute')
+  expect(startLabel({ ...plain, structured: true })).toBe('Plan it')
+})
+
+test('each disabled reason says where it is shown, for aria-describedby and the title', () => {
+  expect(startBlock(free)).toBeNull()
+  expect(startBlock({ ...free, hasRepo: false })).toEqual({ on: 'repo', text: 'Choose a repository' })
+  expect(startBlock({ ...free, hasRepo: false, coordinator: true })).toBeNull()
+  expect(startBlock({ ...free, notWorkable: 'no clone' })).toEqual({ on: 'repo', text: 'Cannot run here: no clone' })
+  expect(startBlock({ ...free, prepBlocked: 'needs arm64' })).toEqual({ on: 'prepare', text: 'Cannot prepare: needs arm64' })
+  expect(startBlock({ ...free, atCeiling: true })?.on).toBe('ceiling')
+  expect(startBlock({ ...free, offline: true, atCeiling: true })?.on).toBe('offline')
+})

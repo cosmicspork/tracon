@@ -2,7 +2,8 @@
   /**
    * The context key a page sets (to a function returning a label) to say
    * what the cards inside it apply to: every node, a channel, a node, this
-   * device. A card's own `scope` wins.
+   * device. The page says it once; a card shows its own `scope` only where
+   * it differs from the page's.
    */
   export const CARD_SCOPE = Symbol('tracon-card-scope')
 </script>
@@ -26,14 +27,14 @@
   }: {
     title: string
     note?: string
-    /** What the card applies to, when not the page's (`CARD_SCOPE`). */
+    /** What the card applies to, when not the page's (`CARD_SCOPE`): shown only where it differs. */
     scope?: string
     tone?: RowTone
     actions?: Snippet
     children?: Snippet
   } = $props()
   const pageScope = getContext<(() => string) | undefined>(CARD_SCOPE)
-  const applies = $derived(scope ?? pageScope?.() ?? null)
+  const applies = $derived(scope && scope !== pageScope?.() ? scope : null)
 </script>
 
 <section class="card tcard {tone ? `tone-${tone}` : ''}">

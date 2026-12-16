@@ -1507,7 +1507,7 @@
 
   <SectionHeader
     variant="pill"
-    hint={closed ? 'as decided' : remoteOwner ? `as the agent asked · edited on ${nodeLabel(store.nodes, remoteOwner)}` : surface.phone ? 'edited on the desktop' : 'what approval sends with the commits'}
+    hint={closed ? 'as decided' : remoteOwner ? `as the agent asked · edited on ${nodeLabel(store.nodes, remoteOwner)}` : surface.phone ? 'edited on the desktop' : ''}
   >
     on the forge
     {#snippet aside()}<Help label="About On the forge">What approval sends with the commits: the text, the branch and the commits themselves. Edit the text in Source.</Help>{/snippet}
@@ -1680,10 +1680,11 @@
       ? editedFiles === 0
         ? 'no edits yet'
         : `${editedFiles} file${editedFiles === 1 ? '' : 's'} edited · sent with Request changes`
-      : 'viewed marks are your own progress, never approval'}
+      : ''}
   >
     files
     {#snippet aside()}
+      <Help label="About files">Viewed marks are your own progress, never approval.</Help>
       {#if !closed && !remoteOwner && !surface.phone}
         {#if !editing}
           <button class="lnk" disabled={busy || publishing} onclick={startEditing}>Edit the diff</button>
