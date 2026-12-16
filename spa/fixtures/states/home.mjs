@@ -476,6 +476,12 @@ const stream = ({ fail = false } = {}) => `(() => {
   window.EventSource = Stream;
 })()`
 
+// The interface says the connection is lost only once the stream has been
+// down for its grace (STREAM_LOST_GRACE_MS, 5s): wait for the banner.
+const lost = async (page) => {
+  await page.getByText('Connection lost').first().waitFor({ timeout: 9000 })
+}
+
 const emit = (frames) => async (page) => {
   await page.evaluate((f) => window.__stream.emit(f), frames)
 }
@@ -504,8 +510,9 @@ const setupStatus = (o = {}) => ({
   service_failing: false,
   service_error: null,
   podman: '/usr/bin/podman',
-  machine: null,
-  machine_error: null,
+  container: null,
+  services: null,
+  services_error: null,
   ...o,
 })
 
@@ -571,7 +578,7 @@ export default [
     area: 'home',
     route: '/',
     title: 'Home, typical day',
-    note: 'Baseline home with corrected session states: landed rows should read "Reviewed"/"Ended · item closed" and "ran …".',
+    note: 'Baseline home with corrected session states: landed rows should read "Reviewed"/"Ended · task closed" and "ran …".',
     api: base(),
   },
   {
@@ -721,7 +728,7 @@ export default [
     area: 'home',
     route: '/',
     title: 'Setup checklist, fresh node',
-    note: 'No provider, no channel, no peer: SetupCard with the local steps outstanding. Check the divider above "Use an existing setup" (uses --line).',
+    note: 'No provider, no channel, no peer: SetupCard with the local steps outstanding. Check the divider above "Have a node already? Connect laptop to its mesh" (uses --line).',
     api: base({
       '/api/queue': queue(),
       '/api/nodes': [node({ models: [], providers: [] })],
@@ -799,7 +806,7 @@ export default [
     route: '/',
     title: 'Footer: cannot keep awake, and slept recently',
     since: '#379',
-    note: 'Both warning lines: the hold failed, and the machine slept 47 min twelve minutes ago.',
+    note: 'The rail foot has no warning lines now: its status light keeps the tone of the work, and that the hold failed and the machine slept 47 min twelve minutes ago is in the light\'s tooltip only.',
     api: base({
       '/api/awake': awake({
         held: false,
@@ -817,7 +824,7 @@ export default [
     route: '/',
     title: 'Footer awake state with the rail collapsed',
     since: '#379',
-    note: 'Collapsed rail hides the footer, so the awake/slept lines vanish: is there any other cue?',
+    note: 'Collapsed, the rail foot keeps only its status light, a dot; keeping awake and the last sleep are in its tooltip either way.',
     init: () => localStorage.setItem('tracon-rail', 'narrow'),
     api: base({
       '/api/awake': awake({ held: true, reason: '2 sessions working', method: 'logind', error: null, last_suspend: { woke_ago: 300000, asleep_ms: 600000 } }),
@@ -831,6 +838,7 @@ export default [
     title: 'Banner: connection lost',
     note: 'Stream dropped after it opened; footer reads "offline".',
     init: stream({ fail: true }),
+    act: lost,
     api: base(),
   },
   {
@@ -952,6 +960,7 @@ export default [
     title: 'Every banner at once',
     note: 'Connection lost + refused + stale version + hub down stacked above the composer; especially on phone.',
     init: stream({ fail: true }),
+    act: lost,
     api: base({
       '/api/nodes': [
         node({ state: 'refused', failed_check: 'runtime', failed_detail: 'podman: cannot connect to the Podman socket', application_version: '0.30.0' }),
@@ -1062,7 +1071,7 @@ export default [
     area: 'home',
     route: '/',
     title: 'Permission card with the full request open',
-    note: 'Expanded "Full request" with a long multi-line command; the summary line ellipsises the command.',
+    note: 'Expanded "Full request" with a long multi-line command; the summary line above it shows the whole command, wrapped.',
     api: base({
       '/api/queue': queue({
         waiting: [
@@ -1422,7 +1431,7 @@ export default [
           session({ id: 's-ct', branch: 'feat/rate-limits', state: 'closed', end_reason: 'continued', created_ms: -12000000, updated_ms: -7200000 }),
           session({ id: 's-fl', branch: 'chore/bump-deps', state: 'failed', last_error: 'rpc: rpc error -32603: Internal error (Unknown tool mcp__tracon__pipeline_wait)', created_ms: -20000000, updated_ms: -19000000 }),
           session({ id: 's-kb', branch: 'feat/full-text-search', state: 'killed_budget', tokens_used: 2004000, created_ms: -30000000, updated_ms: -25000000 }),
-          session({ id: 's-dt', harness_id: 'external', harness_version: '', harness_agent: 'opencode', repo_path: '', branch: 'lane-docs', state: 'closed', end_reason: 'detached', tokens_used: 0, budget_tokens: 0, created_ms: -40000000, updated_ms: -36000000 }),
+          session({ id: 's-dt', harness_id: 'external', harness_version: '', harness_agent: 'codex', repo_path: '', branch: 'lane-docs', state: 'closed', end_reason: 'detached', tokens_used: 0, budget_tokens: 0, created_ms: -40000000, updated_ms: -36000000 }),
         ],
       })
       return base({ '/api/queue': q, '/api/sessions': sessionsOf(q), '/api/nodes': [node(), peer({ reachable: false, last_seen_ms: -1500000 })] })
@@ -1888,11 +1897,11 @@ export default [
     init: tauri(setupStatus({ owner: 'none', node_version: null, cli_version: null, service_installed: false, service_running: false, podman: null })),
   },
   {
-    id: 'home-setup-desktop-macos-machine',
+    id: 'home-setup-desktop-macos-services',
     area: 'home',
     route: '/setup.html',
-    title: 'Desktop setup, macOS Podman machine undetectable',
-    note: 'Podman found, machine detection failed with an error, and the CLI is an older version.',
+    title: "Desktop setup, macOS container services undetectable",
+    note: 'Apple container found; whether its services run could not be told, with the CLI\'s error and `container system status` to try; the CLI is an older version.',
     init: tauri(
       setupStatus({
         platform: 'macos',
@@ -1900,9 +1909,10 @@ export default [
         node_version: null,
         service_installed: false,
         service_running: false,
-        podman: '/opt/homebrew/bin/podman',
-        machine: 'error',
-        machine_error: 'podman machine list: exit status 125: Error: cannot connect to Podman socket at /var/folders/7x/q1w2e3r4t5y6u7i8o9p0/T/podman/podman-machine-default-api.sock',
+        podman: null,
+        container: '/usr/local/bin/container',
+        services: 'error',
+        services_error: 'container system status: exit status 1: Error: failed to connect to the apiserver at /var/folders/7x/q1w2e3r4t5y6u7i8o9p0/T/com.apple.container.apiserver.sock: connection refused',
         cli_version: '0.27.2',
         cli_path: '/Users/op/.local/bin/tracon',
       }),

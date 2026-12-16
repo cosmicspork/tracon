@@ -268,6 +268,22 @@ const LONG_SUMMARY = {
     '\n\n## Also checked\n\n- The burst error names the channel and the limit.\n- The ceiling still refuses a day\'s overuse after a burst is refused.\n- `docs/config.md` documents `per_minute` with its default.\n\n## Left for later\n\nA per-credential limit would need the credential in `admit`; that is a larger change and is not in this one.',
 }
 
+/** A review model the channel binds, still reading the review. */
+const TINY_REVIEWER = {
+  state: 'running',
+  model: 'opus',
+  trigger: 'auto',
+  source: 'external',
+  bound: true,
+  reason: null,
+  revision: 1,
+  session_id: 's-review',
+  session_state: 'running',
+  started_ms: -280000,
+  started_by: 'submission',
+  verdict_revision: null,
+}
+
 function details(o = {}) {
   const { review: r, ...rest } = o
   return {
@@ -665,9 +681,27 @@ export default [
   }),
 
   state('tiny', 'One-line change from an external harness, review model still reading', {
-    note: 'Submitted by an agent you run yourself: no session, no node checks, the review model has not answered yet.',
+    note: 'Submitted by an agent you run yourself: no session, no node checks, a one-line summary, and "reviewing…" in the status line while the review model has not answered yet.',
+    api: {
+      // The reviewer's session still running: a closed one is read again at once.
+      '/api/sessions': [...baseline['/api/sessions'], { ...REVIEWER, state: 'running', turn_active: 1, updated_ms: -5000 }],
+      [`/api/reviews/${ID}/review-session`]: {
+        state: 'claimed',
+        review_session_id: 's-review',
+        ai_verdict_json: null,
+        review_session_reason: null,
+        review_session_starting: false,
+        reviewer: TINY_REVIEWER,
+      },
+    },
     detail: raw(
       details({
+        reviewer: TINY_REVIEWER,
+        summary: {
+          ...SUMMARY,
+          markdown: 'Spelling only: the message string changes, nothing that matches on it. Not run: no test asserts this text.',
+          created_ms: -300000,
+        },
         review: {
           session_id: null,
           lane: 'claude-code · ~/src/orbit',
@@ -680,7 +714,8 @@ export default [
           removed: 1,
           checks_json: null,
           ai_verdict_json: null,
-          created_ms: -45000,
+          // Minutes, not seconds: a ticking seconds count never lets the page settle.
+          created_ms: -300000,
         },
         evidence: evidence({ checks: [] }),
         intent: { forge: {}, commits: [{ sha: HEAD, subject: 'fix(gateway): spell ceiling' }] },
@@ -753,7 +788,7 @@ export default [
   }),
 
   state('update-pr', 'Updates an open pull request, rewriting its history', {
-    note: 'Existing change: no title or description is sent, the comment shows once, the Summary row sits under it, the rewrite chip, and the review model requesting changes with a blocking finding.',
+    note: 'Existing change: the comment ticked and open in its editor, What the pull request gets previewing it under "No title or description is sent", the Summary row under that, the rewrites-history chip on the Publishes line, and the review model requesting changes with a blocking finding.',
     existing: true,
     detail: raw(
       details({
@@ -785,7 +820,18 @@ export default [
   state('squash', 'Ships as one commit of the reviewed tree', {
     note: 'The agent\'s commits struck through (dimmed), the proposed message, and the branch name; phone shows them read-only.',
     since: '#394',
-    detail: raw(details({ intent: { forge: { draft: true }, squash_onto: BASE_SHA, commits: COMMITS } })),
+    detail: raw(
+      details({
+        intent: {
+          forge: {
+            draft: true,
+            commit: 'feat(gateway): smooth bursts with a per-channel token bucket\n\nA call over `per_minute` is refused before it counts against the daily ceiling, and an idle bucket refills to capacity and no further.',
+          },
+          squash_onto: BASE_SHA,
+          commits: COMMITS,
+        },
+      }),
+    ),
   }),
 
   state('squash-edited', 'Commit message and branch edited before approving', {
@@ -1503,7 +1549,7 @@ export default [
   }),
 
   state('shown-work', 'What the agent showed of its work', {
-    note: 'A capture of a load run with its checks, the reviewer\'s text-only items from before captures were required folded to one row each, and a stale file listing with a failed check.',
+    note: 'A capture of a load run as a files item (its account, "Open the files" and a folded "2 files" list, with the checks the node ran at that commit), the reviewer\'s text-only items from before captures were required folded to one row each, and a stale item folded with its stale dot.',
     detail: raw(details({ shown_work: SHOWN })),
   }),
 
@@ -1535,7 +1581,7 @@ export default [
   }),
 
   state('shown-work-capture-beside-text', 'A screenshot beside a recorded text-only item', {
-    note: 'An image capture shows in full; a text-only item recorded before captures were required folds to one row.',
+    note: 'A capture whose files include a screenshot shows open, as a files list ("Open the files", "2 files"; no image is drawn inline); a text-only item recorded before captures were required folds to one row.',
     since: '#1583',
     detail: raw(details({ shown_work: [SHOWN[2], SHOWN[0]] })),
   }),

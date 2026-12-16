@@ -33,8 +33,11 @@ const exact = (value) => () => JSON.stringify(stampExact(value))
 const never = () => new Promise(() => {})
 const fail = (status, message) => ({ status, body: { error: { code: status, message } } })
 
+/** Each session as a state builds it, by id: what its log opens with. */
+const BUILT = new Map()
+
 function session(id, o = {}) {
-  return {
+  const s = {
     id,
     node_id: SELF,
     channel: 'personal',
@@ -71,6 +74,8 @@ function session(id, o = {}) {
     manifest_digest: 'b71e04c9d2a85f3e6c0b9d47a1e28f53c6d9b0a4e7f1c2d8a5b3e6f9c0d1a2b4',
     ...o,
   }
+  BUILT.set(id, s)
+  return s
 }
 
 const usageReconciled = {
@@ -106,9 +111,14 @@ function ev(sid, kind, payload = {}, at_ms = -2600000, ref_id = null) {
   return { seq, node_id: SELF.slice(0, 6), session_id: sid, kind, ref_id, payload, at_ms, mono_ms: seq * 1000 }
 }
 
+// A session's log opens when the session was made, with the model and phase
+// its row names, so the log's times run forward from 0:00 and the header and
+// the log agree.
 function opening(sid, o = {}) {
+  const s = BUILT.get(sid)
+  const t = s?.created_ms ?? -2700000
   return [
-    ev(sid, 'session_started', { model: o.model ?? 'sonnet', phase: o.phase ?? 'execute', policy_version: 12, image: 'tracon-repo/orbit:9c1e4a' }, -2700000),
+    ev(sid, 'session_started', { model: o.model ?? s?.model ?? 'sonnet', phase: o.phase ?? s?.phase ?? 'execute', policy_version: 12, image: 'tracon-repo/orbit:9c1e4a' }, t),
     ev(
       sid,
       'orientation',
@@ -117,9 +127,10 @@ function opening(sid, o = {}) {
         trimmed: false,
         text: 'You are executing work item wi-2 on channel personal. The plan is plan-rate-limits. Directives: worktree only, review before publish, no merge.',
       },
-      -2700000,
+      t,
     ),
-    ev(sid, 'worktree', { path: `/var/lib/tracon/worktrees/orbit-${sid.slice(0, 6)}`, branch: o.branch ?? 'feat/rate-limits', base: 'origin/main', main_checkout_dirty: false }, -2699000),
+    // A session with no repository (a coordinator) has no worktree.
+    ...(s && !s.repo_path ? [] : [ev(sid, 'worktree', { path: `/var/lib/tracon/worktrees/orbit-${sid.slice(0, 6)}`, branch: o.branch ?? s?.branch ?? 'feat/rate-limits', base: 'origin/main', main_checkout_dirty: false }, t + 1000)]),
     // A session on a work item starts on the node's kickoff; a given prompt is the operator's.
     ev(
       sid,
@@ -127,10 +138,13 @@ function opening(sid, o = {}) {
       o.prompt
         ? { text: o.prompt }
         : { text: 'Carry out work item **Per-channel rate limits in the gateway** (`wi-2…`). Follow its plan, document `plan-rate-limits`: your orientation carries it, and `doc_read` returns it whole. Commit the work in the worktree and call `submit_review` when it is ready.', origin: 'kickoff' },
-      -2640000,
+      t + 60000,
     ),
   ]
 }
+
+/** The record that ends a session, as the node writes it last: the log reads a session as ended from it. */
+const ending = (sid, at, state = 'closed') => ev(sid, 'state', { state }, at)
 
 // Claude Code reads without asking; since #383 each such call is recorded as
 // the node's decision anyway, decided_by: harness.
@@ -296,21 +310,24 @@ function workTurn(sid, at = -2620000) {
 
 // ---- panels a page fetches --------------------------------------------------
 
+/** A session as one attempt at its work. */
+const attempt = (s) => ({ id: s.id, phase: s.phase, model: s.model, harness: s.harness_id, state: s.state, end_reason: s.end_reason, last_error: s.last_error, tokens_used: s.tokens_used, created_ms: s.created_ms, continued_from: s.continued_from ?? null, parent_session: null, archived: false })
+
 /** The work a session belongs to, as the states describe it; `linksOf` makes
- *  the links route's answer of it. */
+ *  the links route's answer of it. A session started on no task has no task
+ *  or plan to link. */
 function continuation(s, o = {}) {
+  const item = s.work_item_id != null
   return {
-    kind: 'item',
+    kind: item ? 'item' : 'session',
     id: s.work_item_id ?? s.id,
     channel: s.channel,
-    intent: { title: 'Per-channel rate limits in the gateway', body: '', source: 'item' },
-    attempts: [
-      { id: s.id, phase: s.phase, model: s.model, harness: s.harness_id, state: s.state, end_reason: s.end_reason, last_error: s.last_error, tokens_used: s.tokens_used, created_ms: s.created_ms, continued_from: s.continued_from ?? null, parent_session: null, archived: false },
-    ],
+    intent: { title: item ? 'Per-channel rate limits in the gateway' : '', body: '', source: item ? 'item' : 'session' },
+    attempts: [attempt(s)],
     blockers: [],
     next: { kind: 'continue', text: 'Carry on from the last attempt’s workspace.', session_id: s.id },
-    workspace: { id: `ws-${s.id}`, branch: s.branch, session_id: s.id },
-    decisions: { plan: 'plan-rate-limits', answered: [] },
+    workspace: { id: `ws-${s.id}`, branch: s.branch || null, session_id: s.id },
+    decisions: { plan: item ? 'plan-rate-limits' : null, answered: [] },
     evidence: { reviews: [], shown: [] },
     actions: { continue_from: s.id, abandon: true },
     ...o,
@@ -379,7 +396,7 @@ const ROWS = [
 const ARCHIVED = [
   session('b1c8b0d9-8658-492a-a769-d8d06e4d858a', { state: 'closed', end_reason: 'item_close', branch: 'docs/readme-refresh', archived_ms: -200000000, created_ms: -260000000, updated_ms: -250000000 }),
   session('c2d9c1ea-9769-4a3b-b87a-e9e17f5e969b', { state: 'closed', end_reason: 'killed_user', branch: 'spike/gitlab-ci', archived_ms: -300000000, created_ms: -360000000, updated_ms: -350000000 }),
-  session('d3eadafb-a87a-4b4c-c98b-faf2806fa7ac', { state: 'closed', end_reason: 'phase_done', harness_id: 'claude-acp', harness_version: '0.9.2', branch: 'feat/early-gateway', archived_ms: -900000000, legacy_ms: -900000000, created_ms: -1200000000, updated_ms: -1190000000 }),
+  session('d3eadafb-a87a-4b4c-c98b-faf2806fa7ac', { state: 'closed', end_reason: 'item_close', harness_id: 'claude-acp', harness_version: '0.9.2', branch: 'feat/early-gateway', archived_ms: -900000000, legacy_ms: -900000000, created_ms: -1200000000, updated_ms: -1190000000 }),
 ]
 
 const LONG_BRANCH = 'feat/a-really-quite-long-branch-name-describing-per-channel-rate-limits-with-retry-queue-caps-and-ceiling-window-reuse'
@@ -389,6 +406,8 @@ const many = Array.from({ length: 28 }, (_, i) =>
   session(`e${String(i).padStart(2, '0')}0e1f2-3a4b-4c5d-8e6f-${String(i).padStart(12, '0')}`, {
     state: i % 7 === 0 ? 'failed' : 'closed',
     end_reason: i % 7 === 0 ? 'error' : ['item_close', 'phase_done', 'killed_user', 'node_restart', 'provider_exhausted', 'continued'][i % 6],
+    // phase_done is how a review session ends; an execute session never does.
+    phase: i % 7 !== 0 && i % 6 === 1 ? 'review' : 'execute',
     last_error: i % 7 === 0 ? LONG_ERROR : null,
     branch: i % 3 === 0 ? `${LONG_BRANCH}-${i}` : `fix/issue-${400 + i}`,
     repo_path: i % 4 === 0 ? '/home/op/src/clients/acme-industries/monorepo-with-a-long-name/services/billing-reconciliation' : '/home/op/src/orbit',
@@ -419,10 +438,10 @@ const S = {
   budget: session('8ef5e7a6-5325-46f7-9436-a5ad3b1a5257', { state: 'killed_budget', tokens_used: 2004112, branch: 'refactor/store-split', created_ms: -130000000, updated_ms: -125000000 }),
   failed: session('9fa6f8b7-6436-4708-a547-b6be4c2b6368', { state: 'failed', end_reason: 'error', last_error: 'harness exited with code 137 (out of memory)', branch: 'feat/build-cache', created_ms: -140000000, updated_ms: -139000000 }),
   external: session('a0b7a9c8-7547-4819-b658-c7cf5d3c7479', { harness_id: 'external', harness_version: '', harness_agent: 'claude-code', harness_found: null, harness_protocol: null, harness_session_id: 'mcp-7f3a9c', model: 'external', state: 'running', branch: '', repo_path: '', worktree_path: null, tokens_used: 0, budget_tokens: 0, cost_usd: null, context_used: null, context_size: null, policy_version: 12, manifest_digest: null, work_item_id: null, created_ms: -600000, updated_ms: -20000 }),
-  legacy: session('d3eadafb-a87a-4b4c-c98b-faf2806fa7ac', { state: 'closed', end_reason: 'phase_done', harness_id: 'claude-acp', harness_version: '0.9.2', harness_found: '0.9.2', harness_agent: 'claude-code-acp', branch: 'feat/early-gateway', archived_ms: -900000000, legacy_ms: -900000000, created_ms: -1200000000, updated_ms: -1190000000 }),
+  legacy: session('d3eadafb-a87a-4b4c-c98b-faf2806fa7ac', { state: 'closed', end_reason: 'item_close', harness_id: 'claude-acp', harness_version: '0.9.2', harness_found: '0.9.2', harness_agent: 'claude-code-acp', branch: 'feat/early-gateway', archived_ms: -900000000, legacy_ms: -900000000, created_ms: -1200000000, updated_ms: -1190000000 }),
   remote: session('a7d6c9e8-dbad-4e7f-9cbe-8d2b6f4e7ad9', { node_id: PEER, channel: 'work', state: 'running', branch: 'feat/queue-metrics', repo_path: '/srv/repos/platform/orbit', created_ms: -3600000, updated_ms: -1900000 }),
   native: session('c4d5e6f7-0a1b-4c2d-9e3f-4a5b6c7d8e9f', { harness_id: 'native', harness_agent: 'tracon-agent', harness_version: '0.9.0', harness_found: '0.9.0', model: 'local/qwen3-8b', state: 'running', turn_active: 1, created_ms: -800000, updated_ms: -3000 }),
-  transcript: session('b8c7d0e9-1f2a-4b3c-8d4e-5f6a7b8c9d0e', { state: 'running', turn_active: 1, branch: 'feat/rate-limits', created_ms: -900000, updated_ms: -3000 }),
+  transcript: session('b8c7d0e9-1f2a-4b3c-8d4e-5f6a7b8c9d0e', { state: 'running', turn_active: 1, branch: 'feat/rate-limits', created_ms: -1000000, updated_ms: -3000 }),
   long: session('fa0e1d2c-3b4a-4596-8778-695a4b3c2d1e', {
     state: 'running',
     branch: LONG_BRANCH,
@@ -463,6 +482,8 @@ const publishedEvents = (sid) => [
   ev(sid, 'session_suspended', { idle_ms: 1800000 }, -7200000),
   ev(sid, 'state', { state: 'suspended' }, -7200000),
 ]
+
+const SUSPENDED_REVIEW = { id: 'rev-9a8b7c6d', session_id: S.suspended.id, title: 'Two tabs saving the review draft: the second sees a 409', state: 'published', publish_result: 'https://github.com/cosmic-example/orbit/pull/418', forge_state: 'open', created_ms: -9100000 }
 
 const COORD = session('c00d0a1e-5e55-4e00-8000-00000000c001', {
   phase: 'coordinator',
@@ -518,7 +539,7 @@ export default [
     area: 'sessions',
     route: '/sessions',
     title: 'Many rows, long branches, paths, models and errors',
-    note: 'Ellipsis on branch and the small line; row height should stay even. Failed rows carry a long error.',
+    note: 'The branch ellipsises on one line; the small line under it wraps when the repository, model and channel are long, so those rows, and failed rows with their long error wrapped, stand taller than the rest.',
     api: { 'GET /api/sessions': [S.long, ...many], 'GET /api/queue': NO_QUEUE },
   },
   {
@@ -644,7 +665,7 @@ export default [
     route: `/sessions/${S.working.id}`,
     title: 'Running, a turn in progress (tracon-agent)',
     since: '#389',
-    note: 'Open tool group with a call still running; service sidecar events (#389) and policy_allowed lines; keeping-awake note in the rail foot (#379).',
+    note: 'Open tool group with a call still running; service sidecar events (#389) and policy_allowed lines. The node keeps the machine awake (#379), which the rail foot\'s status light says only in its tooltip.',
     api: page(S.working, {
       events: [
         ...opening(S.working.id, { model: 'openai-codex/gpt-6-luna', branch: 'feat/service-sidecars', prompt: 'Start postgres beside the session by name from the catalogue and run the migration tests against it.' }),
@@ -719,6 +740,7 @@ export default [
         ...opening(S.working.id, { model: 'openai-codex/gpt-6-luna', branch: 'feat/service-sidecars', prompt: 'Run the whole test suite and fix what fails.' }),
         ev(S.working.id, 'workspace_sync', { outcome: 'ok', why: 'during a turn', files: 1843, bytes: 48200000, ms: 9200, error: null, failures: 0, recovered: 2, last_ok_ms: -400000, sandbox: 'tracon-h-b2e1d4' }, -400000),
         ev(S.working.id, 'workspace_sync', { outcome: 'failed', why: 'exit', files: 0, bytes: 0, ms: 3, error: 'the sandbox is gone', failures: 1, recovered: 0, last_ok_ms: -400000, sandbox: 'tracon-h-b2e1d4' }, -120000),
+        ending(S.working.id, -119000),
       ],
       detail: {
         files_sync: { last_ok_ms: -400000, failures: 1, last_error: 'the sandbox is gone', in_flight: false, live: false, outcome: 'failed', why: 'exit' },
@@ -1006,7 +1028,7 @@ export default [
     area: 'sessions',
     route: `/sessions/${S.check.id}`,
     title: 'Running the required checks',
-    note: 'Banner names the running command and elapsed; first check failed and is expanded; composer disabled.',
+    note: 'Banner names the running command and elapsed ("input disabled until it finishes"); first check failed and is expanded; the composer still takes a message to queue for the agent ("Running just test. Queue a message…").',
     api: page(S.check, {
       events: [
         ...opening(S.check.id, { branch: 'feat/outcome-record' }),
@@ -1052,7 +1074,7 @@ export default [
     area: 'sessions',
     route: `/sessions/${S.idle.id}`,
     title: 'Idle between turns, usage mismatched',
-    note: 'Composer live; usage note in amber (mismatched turn); usage_mismatch and host_suspended lines (#379) in the log; rail foot shows "slept N min".',
+    note: 'Composer live; usage note in amber (mismatched turn); usage_mismatch and host_suspended lines (#379) in the log. How long the machine slept is in the rail foot\'s status-light tooltip only.',
     api: page(S.idle, {
       events: exact([
         ...opening(S.idle.id),
@@ -1073,7 +1095,7 @@ export default [
     area: 'sessions',
     route: `/sessions/${S.idle.id}`,
     title: 'Live, its request merged',
-    note: 'The header still holds Stop and adds nothing; the links row names the task, plan, session and branch.',
+    note: 'The header still holds Stop and adds nothing; the links row names the task, plan, session, the published review with "PR #418 merged", and the branch.',
     since: 'fix/session-close-task',
     api: page(S.idle, {
       events: exact([
@@ -1083,6 +1105,10 @@ export default [
         ev(S.idle.id, 'forge_follow', { changes: ['merged', 'CI passed'], review_id: 'rev-7', url: 'https://github.com/cosmic-example/orbit/pull/418', snapshot: { state: 'merged', draft: false, checks: { ci: 'passed' }, comments: 0, decision: null } }, -60000),
       ]),
       continuation: continuation(S.idle, {
+        evidence: {
+          reviews: [{ id: 'rev-7', session_id: S.idle.id, title: 'Per-channel rate limits in the gateway', state: 'published', publish_result: 'https://github.com/cosmic-example/orbit/pull/418', forge_state: 'merged', created_ms: -1000000 }],
+          shown: [],
+        },
         next: { kind: 'close', text: 'PR #418 merged · close the task', session_id: S.idle.id },
         follow: { url: 'https://github.com/cosmic-example/orbit/pull/418', label: 'PR #418', state: 'merged', failed: [], new_comments: 0, changes_requested: false },
         actions: { continue_from: null, abandon: true, close: true },
@@ -1131,13 +1157,14 @@ export default [
     note: 'Every kind the log renders through eventLine: none may read as a bare identifier.',
     api: page(S.idle, {
       events: [
-        ...opening(S.idle.id, { model: 'opus', branch: 'feat/rate-limits' }),
+        ...opening(S.idle.id),
         ev(S.idle.id, 'service', { name: 'postgres', container: 'tracon-svc-d5b4a7-postgres', state: 'started', image: 'postgres:17' }, -2600000),
         ev(S.idle.id, 'service', { name: 'postgres', container: 'tracon-svc-d5b4a7-postgres', state: 'ready' }, -2590000),
         ev(S.idle.id, 'service', { name: 'redis', container: 'tracon-svc-d5b4a7-redis', state: 'failed', detail: 'did not answer on 6379 within 30s' }, -2580000),
         ev(S.idle.id, 'pty_opened', { gateway: 'opencode', phase: 'spawn', pty_id: 'pty_1', command: 'bash', args: ['-l'], cwd: '/workspace', env_kept: 4, env_dropped: 2 }, -2500000),
         ev(S.idle.id, 'pty_closed', { gateway: 'opencode', phase: 'removed', pty_id: 'pty_1', duration_ms: 95000, reason: 'the terminal was closed through the gateway' }, -2400000),
-        ev(S.idle.id, 'child_session', { child: 'ses_7f3a9c', parent: 'ses_1b2c3d', untracked: true }, -2300000),
+        // No `parent`: the log reads that as a sub-agent's and draws it last.
+        ev(S.idle.id, 'child_session', { child: 'ses_7f3a9c', untracked: true }, -2300000),
         ev(S.idle.id, 'uncertain', { reason: 'the prompt was dispatched and never reported', intent: 'int-4', refusing: 'prompt' }, -2200000),
         ev(S.idle.id, 'uncertain', { cleared: 'the turn it started ended' }, -2190000),
         ev(S.idle.id, 'session_paused', { source: 'watchdog', reason: '3 failed tool calls in a row: Bash: cargo test' }, -2100000),
@@ -1216,10 +1243,11 @@ export default [
     route: `/sessions/${S.suspended.id}`,
     title: 'Suspended after publishing',
     since: '#380',
-    note: 'Published banner (forge URL + review), suspended banner with Continue, no Pause or Stop, published / session_suspended events in the log, input plainly disabled.',
+    note: 'Published banner (forge URL + review), suspended banner, Continue and End in the header but no Pause or Stop, published / session_suspended events in the log, the review and PR #418 in the links row; the composer stays open ("Ask it…"), a prompt waking it.',
     api: page(S.suspended, {
       events: publishedEvents(S.suspended.id),
       detail: { publications: [{ review_id: 'rev-9a8b7c6d', url: 'https://github.com/cosmic-example/orbit/pull/418' }] },
+      continuation: continuation(S.suspended, { evidence: { reviews: [SUSPENDED_REVIEW], shown: [] } }),
     }),
   },
   {
@@ -1228,7 +1256,7 @@ export default [
     route: `/sessions/${S.suspended.id}`,
     title: 'Suspended, already continued',
     since: '#380',
-    note: 'The Continue button gives way to "continued as …"; two publications stack.',
+    note: 'The Continue button gives way to "continued as …", and the links row lists the successor session; two publications stack.',
     api: page(S.suspended, {
       list: [S.suspended, RESUMED_FROM_SUSPEND],
       events: publishedEvents(S.suspended.id),
@@ -1238,6 +1266,12 @@ export default [
           { review_id: 'rev-0f1e2d3c', url: 'https://github.com/cosmic-example/orbit-docs/pull/77' },
         ],
       },
+      continuation: continuation(S.suspended, {
+        attempts: [attempt(S.suspended), attempt(RESUMED_FROM_SUSPEND)],
+        evidence: { reviews: [SUSPENDED_REVIEW], shown: [] },
+        next: { kind: 'watch', text: 'The latest attempt is running.', session_id: RESUMED_FROM_SUSPEND.id },
+        actions: { continue_from: null, abandon: true },
+      }),
     }),
   },
 
@@ -1248,14 +1282,15 @@ export default [
     route: `/sessions/${S.restart.id}`,
     title: 'Ended by a node restart, with Continue',
     since: '#375',
-    note: 'Banner: "ended by a node restart · you did not stop it", no button of its own; Continue and End sit beside the state. The unsent prompt retained.',
+    note: 'Banner: "ended by a node restart · you did not stop it", no button of its own; Continue and End sit beside the state. The unsent prompt retained in the composer.',
     api: page(S.restart, {
+      draft: S.restart.draft,
       events: [
         ...opening(S.restart.id, { branch: 'feat/awake-inhibitor', prompt: 'Hold a logind inhibitor while any session works; release it when none does.' }),
         ...workTurn(S.restart.id, -19000000),
         ev(S.restart.id, 'tool_call', { title: 'Bash: cargo test -p tracon-node awake', kind: 'execute' }, -17100000, 'toolu_nr'),
+        ending(S.restart.id, -17000000),
         ev(S.restart.id, 'late_refused', { what: 'tool_result', state: 'closed' }, -16900000),
-        ev(S.restart.id, 'state', { state: 'closed' }, -17000000),
       ],
       continuation: continuation(S.restart),
     }),
@@ -1282,7 +1317,7 @@ export default [
     route: `/sessions/${CONTINUED.id}`,
     title: 'A session continuing a restarted one',
     since: '#375',
-    note: '"continues 17e8d0f9 · inherited that one\'s workspace, not its context".',
+    note: 'The banner under the links: "continues session-… · workspace inherited", the name linking to the restarted session.',
     api: page(CONTINUED, {
       list: [CONTINUED, { ...S.restart, end_reason: 'continued' }],
       events: [
@@ -1301,7 +1336,7 @@ export default [
     note: 'end_reason continued: banner links to the successor.',
     api: page({ ...S.restart, end_reason: 'continued', draft: null }, {
       list: [CONTINUED, { ...S.restart, end_reason: 'continued', draft: null }],
-      events: [...opening(S.restart.id, { branch: 'feat/awake-inhibitor' })],
+      events: [...opening(S.restart.id, { branch: 'feat/awake-inhibitor' }), ending(S.restart.id, -17000000)],
       continuation: continuation(S.restart, {
         attempts: [
           { id: S.restart.id, phase: 'execute', model: 'sonnet', harness: 'claude', state: 'closed', end_reason: 'node_restart', last_error: null, tokens_used: 412000, created_ms: -20000000, continued_from: null, parent_session: null, archived: false },
@@ -1324,6 +1359,7 @@ export default [
         ...opening(S.exhaustedEnd.id, { branch: 'feat/exhaustion-policy' }),
         ev(S.exhaustedEnd.id, 'provider_exhausted', { policy: 'fallback', outcome: 'falling_back', provider: 'anthropic', model: 'claude-sonnet-4-5', status: 429, reason: 'usage window spent', reset_ms: 14000000, next_wake_ms: null, fallback: 'openai/gpt-5', note: null }, -24100000),
         ev(S.exhaustedEnd.id, 'exhaustion_wake', { outcome: 'continued', note: null, continued_by: null }, -24000000),
+        ending(S.exhaustedEnd.id, -24000000),
       ],
       detail: { exhaustion: { ...exhaustionWaiting, policy: 'fallback', fallback: 'openai/gpt-5', model: 'claude-sonnet-4-5', outcome: 'continued', next_wake_ms: null } },
     }),
@@ -1334,11 +1370,10 @@ export default [
     route: `/sessions/${S.done.id}`,
     title: 'Ended normally at item close, outcome populated',
     since: '#386',
-    note: 'Links row under the header: Task, Plan doc, Sessions, Review published, "PR #418 merged", Branch; no actions, its work is done. The first prompt folds as the node\'s prompt for the execute phase; "on the forge · merged · PR #418".',
+    note: 'Links row under the header: Task, Plan doc, Sessions, Review published, "PR #418 merged", Branch; no actions, its work is done. The first prompt folds as the node\'s prompt for the execute phase; the log ends "merged · PR #418".',
     api: page(S.done, {
       events: [
-        // Opened just before the work it did, a day ago.
-        ...opening(S.done.id).map((e) => ({ ...e, at_ms: e.at_ms - 90400000 })),
+        ...opening(S.done.id),
         ...workTurn(S.done.id, -93000000),
         ev(S.done.id, 'check_started', { commands: ['just check', 'just test'] }, -91000000),
         ev(S.done.id, 'check_result', { command: 'just check', ok: true, exit: 0, tail: 'ok', ms: 94000 }, -90900000),
@@ -1367,6 +1402,7 @@ export default [
       events: [
         ...opening(S.plan.id, { phase: 'plan', branch: 'plan/repo-entry', prompt: 'Plan how a session drafts, tries and proposes a repository entry.' }),
         ev(S.plan.id, 'plan_artifact', { channel: 'personal', slug: 'plan-repo-entry-from-session' }, -99000000),
+        ending(S.plan.id, -99000000),
       ],
       api: {
         'GET /api/docs/personal/plan-repo-entry-from-session': {
@@ -1395,7 +1431,7 @@ export default [
     title: 'Execute after a plan is refused (409)',
     note: 'Click Execute beside the state; the node refuses and its reason shows under the header.',
     api: page(S.plan, {
-      events: [...opening(S.plan.id, { phase: 'plan', branch: 'plan/repo-entry' })],
+      events: [...opening(S.plan.id, { phase: 'plan', branch: 'plan/repo-entry' }), ending(S.plan.id, -99000000)],
       continuation: continuation(S.plan),
       api: { [`POST /api/sessions/${S.plan.id}/continue`]: fail(409, 'the channel is at its session limit; end a session or raise [agents] max_running') },
     }),
@@ -1449,9 +1485,9 @@ export default [
     area: 'sessions',
     route: `/sessions/${S.restart.id}`,
     title: 'The links fail to load (404)',
-    note: 'How the links row reports its own failure.',
+    note: '"links unavailable · no such work item" stands in place of the links row; the rest of the page is unchanged.',
     api: page(S.restart, {
-      events: [...opening(S.restart.id, { branch: 'feat/awake-inhibitor' })],
+      events: [...opening(S.restart.id, { branch: 'feat/awake-inhibitor' }), ending(S.restart.id, -17000000)],
       continuation: fail(404, 'no such work item'),
     }),
   },
@@ -1533,7 +1569,7 @@ export default [
     title: 'A legacy session: readable, never launchable',
     api: page(S.legacy, {
       list: [S.legacy],
-      events: [...opening(S.legacy.id, { branch: 'feat/early-gateway' })],
+      events: [...opening(S.legacy.id, { branch: 'feat/early-gateway' }), ending(S.legacy.id, -1190000000)],
     }),
   },
   {
