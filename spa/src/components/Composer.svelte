@@ -1265,9 +1265,7 @@
     min-width: 0;
   }
   .on-item .lbl {
-    font: 500 10.5px var(--mono);
-    letter-spacing: 0.09em;
-    text-transform: uppercase;
+    font: 500 12px var(--sans);
     color: var(--dim);
   }
   .on-item .ttl {
@@ -1471,9 +1469,7 @@
     outline: none;
   }
   .hd {
-    font: 10px var(--mono);
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
+    font: 500 12px var(--sans);
     color: var(--dim);
     padding: 8px 8px 4px;
   }
@@ -1629,9 +1625,7 @@
   }
   .fld label {
     display: block;
-    font: 10px var(--mono);
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
+    font: 500 12px var(--sans);
     color: var(--dim);
   }
   .fld .pin {

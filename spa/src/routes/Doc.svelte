@@ -322,13 +322,13 @@
           {#if doc.bundle_files?.length}<span class="acts"><button class="lnk" type="button" aria-expanded={showFiles} onclick={() => (showFiles = !showFiles)}>{showFiles ? 'hide files' : 'show files'}</button></span>{/if}
         </div>
         <dl class="kv">
-          <dt>source</dt><dd>{doc.source_name}</dd>
-          <dt>entry</dt><dd>{doc.entry_path}</dd>
-          <dt>generation</dt><dd><Name id={doc.hash} label={shortHash(doc.hash)} /></dd>
+          <dt>Source</dt><dd>{doc.source_name}</dd>
+          <dt>Entry</dt><dd>{doc.entry_path}</dd>
+          <dt>Generation</dt><dd><Name id={doc.hash} label={shortHash(doc.hash)} /></dd>
         </dl>
         {#if showFiles && doc.bundle_files?.length}
           <table class="dt">
-            <thead><tr><th>path</th><th class="mtype">type</th><th class="num">bytes</th></tr></thead>
+            <thead><tr><th>Path</th><th class="mtype">Type</th><th class="num">Bytes</th></tr></thead>
             <tbody>
               {#each doc.bundle_files as file (file.path)}
                 <tr><td>{file.path}</td><td class="mtype">{file.media_type}</td><td class="num">{file.size_bytes.toLocaleString()}</td></tr>

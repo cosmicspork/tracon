@@ -239,9 +239,7 @@
     max-width: 80ch;
   }
   .h5 {
-    font: 11.5px var(--mono);
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
+    font: 500 12px var(--sans);
     color: var(--dim);
   }
   .h5 b {

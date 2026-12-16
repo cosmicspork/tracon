@@ -321,9 +321,7 @@
     margin-top: 10px;
   }
   label > span {
-    font: 11px var(--mono);
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
+    font: 500 12px var(--sans);
     color: var(--ink2);
   }
   small { color: var(--dim); }

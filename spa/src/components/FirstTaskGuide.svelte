@@ -27,13 +27,12 @@
 {#if !dismissed}
   <section class="guide" aria-labelledby="first-task-title">
     <div class="top">
-      <span class="eyebrow">First task</span>
+      <h2 id="first-task-title">Say what should get done</h2>
       <span class="acts">
         <button type="button" class="lnk" aria-expanded={more} onclick={() => (more = !more)}>Budgets, approvals and recovery</button>
         <button type="button" class="dis" onclick={dismiss}>dismiss</button>
       </span>
     </div>
-    <h2 id="first-task-title">Say what should get done</h2>
     <ol class="hints">
       <li>
         <span class="sn">1</span>
@@ -73,12 +72,6 @@
     align-items: baseline;
     gap: 12px;
   }
-  .eyebrow {
-    font: 10.5px var(--mono);
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--dim);
-  }
   .acts {
     margin-left: auto;
     display: flex;
@@ -100,7 +93,7 @@
     color: var(--ink);
   }
   h2 {
-    margin: 4px 0 2px;
+    margin: 0 0 2px;
     font: 700 18px var(--sans);
   }
   .hints {
