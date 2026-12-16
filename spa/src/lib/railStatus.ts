@@ -56,10 +56,11 @@ export function nodeLight(o: {
   return light('idle', 'idle')
 }
 
-/** Null when no hub is configured: the rail shows no hub line at all. */
+/** Null when no hub is configured, or while it is connected: a normal,
+ *  lasting state shows no light. The rail shows a hub line only while the hub
+ *  is unreachable. */
 export function hubLight(mesh: MeshState | null, now: number): Light | null {
   const hub = mesh?.hub
-  if (!hub || hub.state === 'disabled') return null
-  if (hub.state === 'connected') return { tone: 'ok', state: 'connected', detail: [], word: 'hub' }
+  if (!hub || hub.state === 'disabled' || hub.state === 'connected') return null
   return { tone: 'crit', state: `unreachable for ${formatAge(hub.since_ms, now)}`, detail: [], word: 'hub · down' }
 }

@@ -1264,9 +1264,11 @@
     {/if}
   </Card>  <McpServers />  <Maintenance onchecked={checked}>
     {#snippet boundary()}
-      <div class="acts">
-        <span class="chip" class:bad={refused && !store.node?.reconciling}>{store.node?.reconciling ? 'setting up' : store.node?.state ?? '…'}</span>
-      </div>
+      {#if store.node?.reconciling || store.node?.state !== 'ready'}
+        <div class="acts">
+          <span class="chip" class:bad={refused && !store.node?.reconciling}>{store.node?.reconciling ? 'setting up' : store.node?.state ?? '…'}</span>
+        </div>
+      {/if}
       {#if store.node?.state === 'off'}
         <p class="why off"><b>Local sessions are off by configuration</b><i><code>[runtime] local_sessions = false</code>: this node sets up no runtime of its own and runs no boundary checks; sessions go to DigitalOcean or a peer.</i></p>
       {/if}
