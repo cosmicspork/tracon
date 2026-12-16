@@ -342,7 +342,7 @@
   }
 </script>
 
-<div class="config" data-testid="config-form">
+<div class="config" id="node-toml" data-index-title="node.toml" data-testid="config-form">
   <p class="lede">
     node.toml on {nodeId ? 'that peer' : (store.node?.name ?? 'the node')} · <b class="live">live</b> keys apply at once, others on restart
     <Help label="About configuration"

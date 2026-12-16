@@ -41,7 +41,7 @@
   })
 </script>
 
-<Card title="Administrator access">
+<Card id="admin-access" title="Administrator access">
   {#snippet actions()}
     {#if access?.authenticated}
       <small class="dim">Unlocked for this browser</small>

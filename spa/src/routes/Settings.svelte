@@ -88,7 +88,8 @@
   import { router } from '../lib/router.svelte'
   import { openApproval } from '../lib/approving.svelte'
   import { canScan, scanEnvironment } from '../lib/scan'
-  import { SETTINGS_SECTIONS, settingsSection } from '../lib/routes'
+  import { SETTINGS_SECTIONS, settingsCard, settingsSection } from '../lib/routes'
+  import SectionIndex from '../components/settings/SectionIndex.svelte'
   import { store } from '../lib/store.svelte'
   import type { UpdateStatus } from '../lib/desktop-update'
   import type { AuthorityGrant, BoundaryCheck, BoundaryResult, ChannelInfo, ProviderCapabilities, ConfigOp, EnrollStatus, ExhaustionChoice, ExhaustionPolicy, NodeConfig, PolicyRule, ReviewTrigger } from '../lib/types'
@@ -111,6 +112,9 @@
     device: 'This browser and the app it runs in, on no other device.',
   }
   const activeSection = $derived(settingsSection(router.hash))
+  /** The card the address names in the tab (`#nodes/mcp-servers`). */
+  const activeCard = $derived(settingsCard(router.hash))
+  let panelEl = $state<HTMLElement | null>(null)
   /** When a grant runs out, as an age: "expires in 3d", or "expired 2h ago". */
   function expiresIn(ms: number) {
     return ms > clock.now ? `expires in ${formatAge(clock.now - (ms - clock.now), clock.now)}` : `expired ${formatAge(ms, clock.now)} ago`
@@ -772,7 +776,9 @@
 {/if}
 
 {#key adminRevision}
-<div class="panel" id="settings-{activeSection}" tabindex="-1">
+<div class="layout" class:indexed={activeSection === 'nodes'}>
+{#if activeSection === 'nodes' && panelEl}<SectionIndex container={panelEl} section="nodes" card={activeCard} />{/if}
+<div class="panel" id="settings-{activeSection}" tabindex="-1" bind:this={panelEl}>
 {#if activeSection === 'everywhere' || activeSection === 'nodes'}
   <AdminAccess onunlock={() => adminRevision += 1} />
 {/if}
@@ -1048,6 +1054,7 @@
 {#if activeSection === 'nodes'}
 <Scope label={nodeScope}>
   <Card
+    id="providers"
     title="Providers"
     note={selectedNodeIsServing
       ? `Sign-ins and keys on ${selectedNodeName}.`
@@ -1113,7 +1120,7 @@
   {#if settingsNode.node}<PeerChannels />{/if}
   <!-- None, under a trusted policy: nothing to show; New local grant is below. -->
   {#if authorityError || !authority || authority.grants.length || !authority.policy.trusted}
-  <Card title="Local grants" note={`Exceptions on ${grantsNodeName} only. Consequential actions no grant matches still ask.`}>
+  <Card id="local-grants" title="Local grants" note={`Exceptions on ${grantsNodeName} only. Consequential actions no grant matches still ask.`}>
     {#if authorityError}
       <div class="empty bad">{authorityError}</div>
     {:else if !authority}
@@ -1157,7 +1164,7 @@
   {/if}
 
   {#if authority}
-    <Card title="New local grant" note={authority.policy.trusted ? `Signed policy v${authority.policy.version} is trusted. A local grant can't change signing keys, trust roots or a signed denial.` : undefined}>
+    <Card id="new-grant" title="New local grant" note={authority.policy.trusted ? `Signed policy v${authority.policy.version} is trusted. A local grant can't change signing keys, trust roots or a signed denial.` : undefined}>
       {#if grantConfirmation}
         <div class="srow tone-wait grant-confirmation">
           <div class="grow">
@@ -1200,11 +1207,11 @@
     <PeerConfig />
     <PeerConfig only="repo" />
     <NodeRestart />
-    <Card title="Kept on {selfName}" scope={selfName} note="These read or run files on the serving node's own machine, so they are changed there and never from another node.">
+    <Card id="kept-here" title="Kept on {selfName}" scope={selfName} note="These read or run files on the serving node's own machine, so they are changed there and never from another node.">
       <p class="dim">Operator access, your own harness, MCP servers, the runtime boundary, the service, data held and volumes. <button class="lnk" onclick={() => settingsNode.pick('')}>Switch to {selfName}</button></p>
     </Card>
   {:else}
-  <Card title="Operator access" note="For reaching this node from another device. Rotating it signs out every other client.">
+  <Card id="operator-access" title="Operator access" note="For reaching this node from another device. Rotating it signs out every other client.">
     <div class="fgrid">
       <label class="field s2">
         <span>Address other devices use</span>
@@ -1221,7 +1228,7 @@
     {/if}
   </Card>
 
-  <Card title="Your own harness" note="Connect a terminal harness to this node's tools. It runs outside the isolation boundary and gets no credentials.">
+  <Card id="own-harness" title="Your own harness" note="Connect a terminal harness to this node's tools. It runs outside the isolation boundary and gets no credentials.">
     {#if !cfg && configError}
       <small>Unknown: <code>node.toml</code> unreadable. See Nodes › Configuration.</small>
     {:else if !cfg}
@@ -1402,6 +1409,7 @@
 </Scope>
 {/if}
 </div>
+</div>
 {/key}
 
 <style>
@@ -1443,6 +1451,27 @@
   }
   .channel-fields :global(.mp) {
     min-width: 0;
+  }
+  /* Nodes has an index of its cards (SectionIndex): a "Jump to" line above
+     them, or a sticky column beside them on a wide screen. */
+  .layout.indexed {
+    display: grid;
+    gap: 10px;
+    align-items: start;
+  }
+  @media (min-width: 1100px) {
+    .layout.indexed {
+      grid-template-columns: minmax(0, 1fr) 200px;
+      gap: 24px;
+    }
+    .layout.indexed > :global(.index) {
+      grid-column: 2;
+      grid-row: 1;
+    }
+    .layout.indexed > .panel {
+      grid-column: 1;
+      grid-row: 1;
+    }
   }
   .panel {
     display: grid;

@@ -70,6 +70,7 @@
 </script>
 
 <Card
+  id="storage"
   title="Runtime storage"
   note="Volumes and directories of finished sessions, workspaces and checks. Removing one ends resuming, exporting and restoring it."
 >

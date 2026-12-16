@@ -47,6 +47,7 @@
 </script>
 
 <Card
+  id={only ? 'peer-repositories' : 'peer-config'}
   title={only ? 'A peer’s repositories' : 'A peer’s node.toml'}
   note="Edit another node's configuration. Each change carries the operator's word, signed by the operator key here or at the mesh's home."
 >

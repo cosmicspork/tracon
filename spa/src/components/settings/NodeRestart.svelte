@@ -44,7 +44,7 @@
   })
 </script>
 
-<Card title="Restart" note="Restart this node, or a peer, with the operator's word for it: running turns are waited for or ended as you choose, and this page reconnects when this node is back.">
+<Card id="restart" title="Restart" note="Restart this node, or a peer, with the operator's word for it: running turns are waited for or ended as you choose, and this page reconnects when this node is back.">
   {#if failure}
     <p class="blocked">{failure}</p>
   {:else if !status || !view}

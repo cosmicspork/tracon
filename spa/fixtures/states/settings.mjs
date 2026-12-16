@@ -1087,6 +1087,39 @@ export default [
     },
   }),
 
+  // --- The Nodes tab's index of its cards (#1580) -----------------------------
+  S('nodes-index', '/settings#nodes', 'Nodes: the index of its cards, Providers marked', {
+    note: 'A sticky column beside the cards lists each in page order; after a click on Providers it is marked and the address names it. The default fixtures carry a failed provider and an unhealthy plugin, so those entries carry crit bars.',
+    sizes: ['desktop'],
+    act: async (page) => {
+      await page.getByRole('navigation', { name: 'On this page' }).getByRole('link', { name: 'Providers' }).click()
+      await page.waitForFunction(() => location.hash === '#nodes/providers')
+    },
+  }),
+  S('nodes-index-phone', '/settings#nodes', 'Nodes on a phone: the "Jump to" select', {
+    note: 'No column on a narrow screen: one "Jump to" select under the scope note, listing the same cards.',
+    sizes: ['phone'],
+  }),
+  S('nodes-deep-link', '/settings#nodes/mcp-servers', 'Nodes opened at one card by its address', {
+    note: '/settings#nodes/mcp-servers opens the Nodes tab scrolled to MCP servers, its entry marked.',
+    sizes: ['desktop'],
+    act: async (page) => {
+      await page.waitForFunction(() => {
+        const card = document.getElementById('mcp-servers')
+        return card && Math.abs(card.getBoundingClientRect().top) < 200
+      })
+    },
+  }),
+  S('nodes-index-trouble', '/settings#nodes', 'Nodes: trouble lower on the page shown from the top', {
+    note: 'A failed provider and an unhealthy plugin instance give the Providers and Plugins entries crit bars, seen without scrolling.',
+    sizes: ['desktop'],
+    act: async (page) => {
+      const index = page.getByRole('navigation', { name: 'On this page' })
+      await index.locator('a.tone-crit', { hasText: 'Providers' }).waitFor()
+      await index.locator('a.tone-crit', { hasText: 'Plugins' }).waitFor()
+    },
+  }),
+
   // --- Plugins ---------------------------------------------------------------
   S('plugins', '/settings#nodes', 'Plugins: installed, with their instances', {
     note: 'One plugin with a ready, an unhealthy and a backing-off instance, and one running nowhere.',

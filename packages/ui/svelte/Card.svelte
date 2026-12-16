@@ -18,6 +18,7 @@
   import type { RowTone } from './index.js'
 
   let {
+    id,
     title,
     note,
     tone,
@@ -25,6 +26,8 @@
     actions,
     children,
   }: {
+    /** The section's id, for a link or an in-page index to name it by. */
+    id?: string
     title: string
     note?: string
     /** What the card applies to, when not the page's (`CARD_SCOPE`): shown only where it differs. */
@@ -37,7 +40,7 @@
   const applies = $derived(scope && scope !== pageScope?.() ? scope : null)
 </script>
 
-<section class="card tcard {tone ? `tone-${tone}` : ''}">
+<section {id} class="card tcard {tone ? `tone-${tone}` : ''}">
   <header>
     <h3>{title}{#if note}{' '}<Help label="About {title}">{note}</Help>{/if}{#if applies}<small class="applies">{applies}</small>{/if}</h3>
     {#if actions}<div class="actions">{@render actions()}</div>{/if}

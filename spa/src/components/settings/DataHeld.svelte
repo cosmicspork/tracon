@@ -26,6 +26,7 @@
 </script>
 
 <Card
+  id="data"
   title="Data on this node"
   note={`What ${store.node?.name ?? 'the serving node'} holds. Nothing is removed until you delete it.`}
 >

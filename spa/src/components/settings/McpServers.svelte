@@ -39,6 +39,7 @@
      is added in Configuration, which lists [[mcp_server]] with the rest. -->
 {#if error || !servers || servers.length}
 <Card
+  id="mcp-servers"
   title="MCP servers"
   note="Other MCP servers whose tools sessions reach through this node, as <server>__<tool>. Only the node speaks to them. Each tool runs, is asked or is refused by the allow, ask and deny lists of its entry, under a signed policy denial."
 >
