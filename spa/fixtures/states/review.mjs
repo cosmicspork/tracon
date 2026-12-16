@@ -308,6 +308,13 @@ const publication = (o = {}) => ({
   ...o,
 })
 
+/** A publication planned in six steps and running the third. */
+const STEPS = {
+  step: 'pushing',
+  step_started_ms: -3000,
+  steps: ['verifying', 'inspecting_forge', 'pushing', 'confirming_push', 'opening_change', 'published'],
+}
+
 /** The file as submitted, for the diff editor. */
 const file = (req) => ({ path: req.query.path, text: D.heads[req.query.path] ?? null })
 
@@ -940,6 +947,30 @@ export default [
         publication: { readiness: READY, latest: publication({ outcome: 'in_progress', remedy: '', recoverable: false }) },
       }),
     ),
+  }),
+
+  state('publish-steps', 'Publishing, with its steps in a pop-over on Approve', {
+    note: 'An attempt running at the third of six steps: the pop-over above Approve shows the steps, "2 of 6" and that it carries on if you leave.',
+    detail: raw(
+      details({
+        review: { state: 'publishing' },
+        publication: { readiness: READY, latest: publication({ outcome: 'in_progress', remedy: '', recoverable: false, ...STEPS }) },
+      }),
+    ),
+  }),
+
+  state('publish-steps-hidden', 'Publishing, its pop-over hidden', {
+    note: 'The pop-over hidden with ×: the Approve button reads "Publishing 2 of 6" and brings it back.',
+    detail: raw(
+      details({
+        review: { state: 'publishing' },
+        publication: { readiness: READY, latest: publication({ outcome: 'in_progress', remedy: '', recoverable: false, ...STEPS }) },
+      }),
+    ),
+    act: async (page) => {
+      await page.getByRole('button', { name: 'Hide' }).click()
+      await settle(page, 300)
+    },
   }),
 
   state('publish-failed', 'Publication failed, retry offered', {

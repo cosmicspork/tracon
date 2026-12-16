@@ -118,3 +118,9 @@ export function stepRows(p: PublicationProgress, now: number): StepRow[] {
     }
   })
 }
+
+/** `3 of 6`: the steps done of those planned, for the pop-over's head and the
+    button that brings it back. */
+export function stepCount(rows: readonly StepRow[]): string {
+  return `${rows.filter((r) => r.state === 'done').length} of ${rows.length}`
+}
