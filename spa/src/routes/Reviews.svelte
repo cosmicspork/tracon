@@ -6,7 +6,7 @@
   // "needs a look" holds the ones where something happened since the
   // operator last opened them. Rows are Home's rows. What waits on the
   // operator stays on Home; this page carries no count in the navigation.
-  import { Segmented } from '@tracon/ui/svelte'
+  import { Placeholder, Segmented } from '@tracon/ui/svelte'
   import LaneHeader from '../components/LaneHeader.svelte'
   import SignInBanner from '../components/SignInBanner.svelte'
   import { api } from '../lib/api'
@@ -158,7 +158,7 @@
 {/if}
 
 {#if rows.length === 0 && loading}
-  <div class="empty">Loading reviews…</div>
+  <Placeholder what="reviews" />
 {:else if rows.length === 0 && !error}
   <div class="empty">{emptyLine()}</div>
 {:else}

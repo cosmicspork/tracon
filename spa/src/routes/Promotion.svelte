@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Banner, SectionHeader, Segmented } from '@tracon/ui/svelte'
+  import { Banner, Placeholder, SectionHeader, Segmented } from '@tracon/ui/svelte'
   import { api } from '../lib/api'
   import Name from '../components/Name.svelte'
   import ScopeRef from '../components/ScopeRef.svelte'
@@ -102,7 +102,7 @@
 </script>
 
 {#if !loaded}
-  <div class="empty">Loading…</div>
+  <Placeholder shape="detail" what="the batch" />
 {:else if !promotion}
   <Banner tone="crit" icon={ICON.failed} role="alert">
     <strong>not found</strong> · {error ?? 'no such batch'}

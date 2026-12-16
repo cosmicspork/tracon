@@ -110,6 +110,15 @@ export default [
     api: { '/api/plugins': PLUGINS, ...ICONS },
   },
   {
+    id: 'plugins-loading',
+    area: 'plugins',
+    route: '/plugins',
+    title: 'Plugins: still loading',
+    note: 'Placeholder rows and "Loading plugins", not the empty-state copy.',
+    api: { '/api/plugins': () => new Promise(() => {}) },
+    sizes: ['desktop'],
+  },
+  {
     id: 'plugins-empty',
     area: 'plugins',
     route: '/plugins',

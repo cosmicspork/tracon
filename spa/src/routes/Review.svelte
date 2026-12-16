@@ -15,7 +15,7 @@
   import { ViewedFiles } from '../lib/viewedFiles.svelte'
   import CommitMessage from '../components/CommitMessage.svelte'
   import OutgoingPreview from '../components/OutgoingPreview.svelte'
-  import { Help, SectionHeader, Segmented, WordDiff } from '@tracon/ui/svelte'
+  import { Help, Placeholder, SectionHeader, Segmented, WordDiff } from '@tracon/ui/svelte'
   import { ICON } from '../lib/icons'
   import { agentForge, fieldList, forgeEdits } from '../lib/forgeEdits'
   import ReviewSummaryRow from '../components/ReviewSummary.svelte'
@@ -1154,7 +1154,7 @@
 </script>
 
 {#if !loaded}
-  <div class="empty">Loading review…</div>
+  <Placeholder shape="detail" what="the review" />
 {:else if !review && missing}
   <div class="banner crit">not found <b>· {error ?? 'no such review'}</b></div>
 {:else if !review}

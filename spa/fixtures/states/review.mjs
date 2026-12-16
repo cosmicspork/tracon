@@ -651,7 +651,7 @@ export default [
   }),
 
   state('loading', 'Loading', {
-    note: 'The review request never answers.',
+    note: 'The review request never answers: the detail placeholder (a head, three chips and a card) and "Loading the review".',
     detail: () => new Promise(() => {}),
   }),
 

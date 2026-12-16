@@ -5,7 +5,7 @@
   // one that window shows, and approve with a passkey or deny.
   import { api, ApiError } from '../lib/api'
   import { clock } from '../lib/clock.svelte'
-  import { Banner, Empty } from '@tracon/ui/svelte'
+  import { Banner, Placeholder } from '@tracon/ui/svelte'
   import { ICON } from '../lib/icons'
   import {
     approvalHead,
@@ -70,7 +70,7 @@
 <main class="gate">
   <div class="col" data-testid="device-approval">
     {#if !view && !error}
-      <Empty loading>Loading…</Empty>
+      <Placeholder shape="detail" what="the request" />
     {:else if !view}
       <Banner tone="dim" icon={ICON.ask}>
         <strong>Approve a request</strong> {error}

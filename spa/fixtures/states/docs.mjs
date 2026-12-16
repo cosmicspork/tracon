@@ -540,7 +540,7 @@ export default [
     area,
     route: '/docs',
     title: 'List still loading',
-    note: 'Says it is loading, with no count in the header and no empty-state copy.',
+    note: 'Placeholder rows and "Loading documents", with no count in the header and no empty-state copy.',
     api: { '/api/docs': pending },
   },
   {
@@ -771,6 +771,7 @@ export default [
     area,
     route: '/docs/personal/guide-release',
     title: 'Document loading',
+    note: 'The request held open: the detail placeholder (a head, three chips and a card) and "Loading the document".',
     api: { '/api/docs/personal/guide-release': pending },
     sizes: ['desktop'],
   },

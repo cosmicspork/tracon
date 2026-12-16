@@ -747,7 +747,7 @@ export default [
     area: 'home',
     route: '/',
     title: 'First paint, snapshots still loading',
-    note: 'What the home shows before the node answers: loading, not the setup checklist.',
+    note: 'What the home shows before the node answers: placeholder rows and "Loading this node", not the setup checklist.',
     api: {
       '/api/nodes': never,
       '/api/mesh': never,
@@ -1838,6 +1838,7 @@ export default [
     area: 'home',
     route: `/#approve=${APPROVAL}`,
     title: 'Device approval: loading',
+    note: 'The detail placeholder (a head, three chips and a card) and "Loading the request" in the sheet.',
     api: base({ [`/api/auth/device/approvals/${APPROVAL}`]: never }),
   },
   {

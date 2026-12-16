@@ -366,7 +366,7 @@ const states = [
     area: 'work',
     route: '/tasks',
     title: 'Ledger still loading',
-    note: 'The list request held open: says it is loading, with no count and no empty-state copy.',
+    note: 'The list request held open: placeholder rows and "Loading work", with no count and no empty-state copy.',
     api: { '/api/work': never },
   },
   {
@@ -807,6 +807,7 @@ const states = [
     area: 'work',
     route: `/tasks/${ID.limits}`,
     title: 'Item loading',
+    note: 'The detail placeholder (a head, three chips and a card) and "Loading the task".',
     api: { [`/api/work/${ID.limits}`]: never, [`/api/work/${ID.limits}/links`]: never },
   },
   {

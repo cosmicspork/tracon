@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { createRawSnippet } from 'svelte'
 import { render } from 'svelte/server'
 import { segmentedKey } from '../segmented'
-import { Banner, Bloom, Card, CARD_SCOPE, Empty, Help, LoadGate, Row, SectionHeader, SectionNav, Segmented, SideButton, Toggle, WordDiff } from './index.js'
+import { Banner, Bloom, Card, CARD_SCOPE, Empty, Help, LoadGate, Placeholder, Row, SectionHeader, SectionNav, Segmented, SideButton, Toggle, WordDiff } from './index.js'
 
 const html = (component: unknown, props: Record<string, unknown> = {}) =>
   render(component as never, { props } as never)
@@ -147,9 +147,32 @@ test('Toggle is a labelled checkbox with a title and a hint', () => {
   expect(html(Toggle, { checked: false, title: 'Quit', onchange: () => {} })).not.toContain('<small>')
 })
 
+describe('Placeholder', () => {
+  test("a list's rows, or a detail page's head, chips and card, with what is loading said once", () => {
+    const list = html(Placeholder, { what: 'sessions' })
+    expect(list.match(/class="ph-row"/g)?.length).toBe(3)
+    expect(list).not.toContain('ph-chip')
+    expect(list).toMatch(/<p class="ph-what" role="status">.*Loading sessions<\/p>/)
+    expect(html(Placeholder, { what: 'sessions', rows: 5 }).match(/class="ph-row"/g)?.length).toBe(5)
+    const detail = html(Placeholder, { shape: 'detail', what: 'the review' })
+    expect(detail.match(/class="ph-row"/g)?.length).toBe(1)
+    expect(detail.match(/ph-box ph-chip/g)?.length).toBe(3)
+    expect(detail).toContain('class="ph-card"')
+    expect(detail).toContain('Loading the review')
+  })
+  test('is busy and marked as a placeholder, with the shapes hidden from screen readers', () => {
+    const out = html(Placeholder, { what: 'work' })
+    expect(out).toMatch(/^<div class="ph" data-placeholder(="")? aria-busy="true">/)
+    expect(out.match(/<div class="ph-row" aria-hidden="true">/g)?.length).toBe(3)
+  })
+})
+
 describe('LoadGate', () => {
   test('says it is loading, then shows the answer', () => {
-    expect(html(LoadGate, { status: { loaded: false, error: null }, what: 'work', children: text('rows') })).toContain('Loading work…')
+    const loading = html(LoadGate, { status: { loaded: false, error: null }, what: 'work', children: text('rows') })
+    expect(loading).toContain('Loading work</p>')
+    expect(loading).toContain('data-placeholder')
+    expect(loading).not.toContain('rows')
     expect(html(LoadGate, { status: { loaded: true, error: null }, what: 'work', children: text('rows') })).toContain('rows')
   })
   test('a failure says why; one after an answer keeps it under the error', () => {
