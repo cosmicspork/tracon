@@ -1,7 +1,8 @@
 <script lang="ts">
   import { Help } from '@tracon/ui/svelte'
-  // What an agent showed of its work (`show_work`): a written account, its own
-  // page, or plain files. The account is the agent's; the commit, the stale
+  // What an agent showed of its work (`show_work`): its own page, or plain
+  // files such as screenshots, with an optional caption. Prose alone, from
+  // before a capture was required, folds to one row. The capture is the agent's; the commit, the stale
   // mark and the checks beside it are the node's. A page only ever renders on
   // the isolated preview origin, sandboxed and with no network. A proposal is
   // shown the same way under a heading of its own, labelled as layouts or
@@ -54,7 +55,18 @@
    * itself still lands open.
    */
   function folded(item: ShownWork): boolean {
-    return onReview && item.stale
+    return onReview && (item.stale || textOnly(item))
+  }
+
+  /** Prose with no capture, recorded before `show_work` needed one. */
+  function textOnly(item: ShownWork): boolean {
+    return item.format === 'markdown' && !item.document_slug
+  }
+
+  /** Who showed it, in a word: the reviewer, a harness's lane, or the agent. */
+  function who(item: ShownWork): string {
+    if (reviewer && item.session_id === reviewer) return 'the reviewer'
+    return item.lane ?? 'the agent'
   }
 
   function passed(check: ShownWork['checks'][number]): boolean {
@@ -127,14 +139,18 @@
     {#if folded(item)}
       <!-- One line until opened: the title, where it was shown and that it is
            stale. Why it is stale, and the rest, read once it is opened. -->
-      <article id="shown-{item.id}" class="stale">
+      <article id="shown-{item.id}" class:stale={item.stale} class="folded">
         <details class="fold" open={router.hash === `#shown-${item.id}`}>
           <summary>
             <b>{item.title}</b>
             <span class="sep">·</span>
-            <span class="mono" title={item.head_sha}>at {item.head_sha.slice(0, 8)}</span>
+            <span>{who(item)}</span>
             <span class="sep">·</span>
-            <span class="chip warn">stale</span>
+            <span class="mono" title={item.head_sha}>at {item.head_sha.slice(0, 8)}</span>
+            {#if item.stale}
+              <span class="sep">·</span>
+              <span class="chip warn">stale</span>
+            {/if}
           </summary>
           <div class="body">
             {@render body(item)}
@@ -163,7 +179,7 @@
     <div class="h4">
       Shown work
       <Help label="About shown work"
-        >The agent's account, to help you decide. It is not verification, and it does not go to the forge.</Help
+        >The agent's evidence that the change works: screenshots, captured output, rendered pages. The node does not check it, and it does not go to the forge.</Help
       >
     </div>
     {@render list(split.work)}
@@ -197,10 +213,10 @@
     flex-direction: column;
     gap: 6px;
   }
-  article.stale {
+  article.folded {
     padding: 6px 10px;
   }
-  article.proposal:not(.stale) {
+  article.proposal:not(.folded) {
     border-left: 3px dashed var(--ink2);
   }
   header {

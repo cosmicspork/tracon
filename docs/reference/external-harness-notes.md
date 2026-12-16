@@ -156,7 +156,8 @@ harness most often works on a branch that already has a pull or merge request
 (review feedback, a rebase), and publication's `gh pr create` failed there after
 the operator had approved. `submit_review` now takes `change` (the number, fixed
 at first submit) and `forge` (a description, a comment, or neither), separate
-from `title`/`body`, which are the operator's summary. Submit reads the change
+from `title`/`body`. (Later, `note` became the operator's summary and `body` a
+short description for the repository's reviewers, at most 1,500 characters.) Submit reads the change
 through the brokered CLI, refuses one that is closed, from a fork, or for another
 branch or base, and pins the branch head it held as the lease. A worktree that
 does not build on that head must say `rewrite: true`; the push is then forced

@@ -6791,7 +6791,7 @@ async fn publication_never_sends_the_operators_note() {
         .await,
     );
     let (_, body) = f.call("GET", &format!("/api/reviews/{id}"), None).await;
-    assert_eq!(body["shown_work"][0]["markdown"], NOTE, "{body}");
+    assert_eq!(body["summary"]["markdown"], NOTE, "{body}");
     f.forget_logs();
 
     let (status, body) = f.approve(&id).await;
@@ -8075,10 +8075,10 @@ async fn shown_work_is_on_the_review_until_the_candidate_moves() {
         .tool(
             "s1",
             "show_work",
-            json!({ "title": "Again", "markdown": "still works", "review_id": id }),
+            json!({ "title": "Again", "markdown": "Opened it again", "paths": ["show"], "review_id": id }),
         )
         .await;
-    assert_eq!(fresh["format"], "markdown", "{fresh}");
+    assert_eq!(fresh["format"], "files", "{fresh}");
     let (_, body) = f.call("GET", &format!("/api/reviews/{id}"), None).await;
     let stale: Vec<_> = body["shown_work"]
         .as_array()
@@ -8122,7 +8122,7 @@ async fn a_proposal_is_shown_on_the_review_labelled_as_one() {
         .tool(
             "s1",
             "show_work",
-            json!({ "title": "What I did", "markdown": "did it" }),
+            json!({ "title": "What I did", "markdown": "ran it", "paths": ["propose"] }),
         )
         .await;
     assert_eq!(plain["proposal"], false, "{plain}");
@@ -8130,7 +8130,7 @@ async fn a_proposal_is_shown_on_the_review_labelled_as_one() {
         .tool(
             "s1",
             "show_work",
-            json!({ "title": "x", "markdown": "y", "proposal": "yes" }),
+            json!({ "title": "x", "paths": ["propose"], "proposal": "yes" }),
         )
         .await;
     assert!(
@@ -8210,7 +8210,7 @@ async fn a_plan_session_shows_proposals_only() {
         .tool(
             "p1",
             "show_work",
-            json!({ "title": "x", "markdown": "done", "proposal": false }),
+            json!({ "title": "x", "paths": ["propose"], "proposal": false }),
         )
         .await;
     assert!(
@@ -8221,12 +8221,12 @@ async fn a_plan_session_shows_proposals_only() {
     );
 }
 
-/// `submit_review`'s note is the operator's account of the submission, kept
-/// as shown work on the review at the commit it was submitted with. It goes
-/// stale when the candidate moves, and a resubmission's note is a fresh entry
-/// beside the old one.
+/// `submit_review`'s note is the operator's summary of the submission: the
+/// review's `summary` at the commit it was submitted with, never shown work
+/// and never the forge's text. It goes stale when the candidate moves, and a
+/// resubmission's note replaces it.
 #[tokio::test]
-async fn a_submission_note_is_shown_work_on_its_review_at_the_submitted_commit() {
+async fn a_submission_note_is_the_reviews_summary_at_the_submitted_commit() {
     state::isolate();
     let f = fixture(test_name!(), WITH_GH).await;
     let worktree = std::path::Path::new(&f.worktree);
@@ -8237,27 +8237,29 @@ async fn a_submission_note_is_shown_work_on_its_review_at_the_submitted_commit()
 
     let (status, body) = f.call("GET", &format!("/api/reviews/{id}"), None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let items = body["shown_work"].as_array().unwrap();
-    assert_eq!(items.len(), 1, "{body}");
-    assert_eq!(items[0]["format"], "markdown", "{body}");
-    assert_eq!(items[0]["review_id"], id.as_str(), "{body}");
-    assert_eq!(items[0]["head_sha"], head.as_str(), "{body}");
-    assert_eq!(items[0]["stale"], false, "{body}");
-    assert!(items[0]["markdown"]
+    assert!(body["shown_work"].as_array().unwrap().is_empty(), "{body}");
+    let summary = &body["summary"];
+    assert_eq!(summary["head_sha"], head.as_str(), "{body}");
+    assert_eq!(summary["stale"], false, "{body}");
+    assert!(summary["markdown"]
         .as_str()
         .unwrap()
         .contains("did not try it by hand"));
-    assert!(f.event_kinds("s1").contains(&"work_shown".to_string()));
+    assert!(!f.event_kinds("s1").contains(&"work_shown".to_string()));
     // The note is not the review's prose: the body stays the reviewers'.
     let review = f.store.get_review(&id).unwrap().unwrap();
     assert_eq!(review.body, "why");
+    assert!(!review.body.contains("did not try"));
+    let (_, session) = f.call("GET", "/api/sessions/s1", None).await;
+    assert!(
+        session["shown_work"].as_array().unwrap().is_empty(),
+        "{session}"
+    );
 
     // The same submission made again is answered with the same review, and
     // the note it already holds is not added twice.
     let again = f.tool("s1", "submit_review", args).await;
     assert_eq!(again["already_submitted"], true, "{again}");
-    let (_, body) = f.call("GET", &format!("/api/reviews/{id}"), None).await;
-    assert_eq!(body["shown_work"].as_array().unwrap().len(), 1, "{body}");
 
     sh(
         worktree,
@@ -8265,32 +8267,26 @@ async fn a_submission_note_is_shown_work_on_its_review_at_the_submitted_commit()
     );
     let mut resubmit = f.submit_args();
     resubmit["review_id"] = json!(id);
+    let again = f.tool("s1", "submit_review", resubmit.clone()).await;
+    assert_eq!(again["state"], "new", "{again}");
+    // No new note: the old one stands, marked stale.
+    let (_, body) = f.call("GET", &format!("/api/reviews/{id}"), None).await;
+    assert_eq!(body["summary"]["stale"], true, "{body}");
+
+    sh(
+        worktree,
+        "echo again >> a.txt && git add a.txt && git commit -qm again",
+    );
     resubmit["note"] = json!("Now also handles the empty file.");
     let again = f.tool("s1", "submit_review", resubmit).await;
     assert_eq!(again["state"], "new", "{again}");
     let (_, body) = f.call("GET", &format!("/api/reviews/{id}"), None).await;
-    let items: Vec<_> = body["shown_work"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|item| {
-            (
-                item["markdown"].as_str().unwrap().to_string(),
-                item["stale"].as_bool().unwrap(),
-            )
-        })
-        .collect();
     assert_eq!(
-        items,
-        [
-            (
-                "Changed a.txt. Ran the tests; did not try it by hand.".to_string(),
-                true
-            ),
-            ("Now also handles the empty file.".to_string(), false),
-        ],
+        body["summary"]["markdown"], "Now also handles the empty file.",
         "{body}"
     );
+    assert_eq!(body["summary"]["stale"], false, "{body}");
+    assert!(body["shown_work"].as_array().unwrap().is_empty(), "{body}");
 
     let refused = f
         .tool("s1", "submit_review", {
@@ -8303,6 +8299,106 @@ async fn a_submission_note_is_shown_work_on_its_review_at_the_submitted_commit()
         refused["error"].to_string().contains("note is a string"),
         "{refused}"
     );
+    let refused = f
+        .tool("s1", "submit_review", {
+            let mut args = f.submit_args();
+            args["note"] = json!("n".repeat(4_001));
+            args
+        })
+        .await;
+    assert!(
+        refused["error"]
+            .to_string()
+            .contains("note is 4,001 characters"),
+        "{refused}"
+    );
+    let refused = f
+        .tool("s1", "submit_review", {
+            let mut args = f.submit_args();
+            args["body"] = json!("b".repeat(1_501));
+            args
+        })
+        .await;
+    let error = refused["error"].to_string();
+    assert!(
+        error.contains("body is 1,501 characters") && error.contains("note"),
+        "{refused}"
+    );
+}
+
+/// Shown work is a capture of the change working: prose alone is refused,
+/// and so is the change itself.
+#[tokio::test]
+async fn shown_work_needs_a_capture_not_prose_or_the_diff() {
+    state::isolate();
+    let f = fixture(test_name!(), WITH_GH).await;
+    let worktree = std::path::Path::new(&f.worktree);
+    let id = review_id(&f.tool("s1", "submit_review", f.submit_args()).await);
+
+    let refused = f
+        .tool(
+            "s1",
+            "show_work",
+            json!({ "title": "What I did", "markdown": "did it" }),
+        )
+        .await;
+    assert!(
+        refused["error"]
+            .to_string()
+            .contains("show_work needs paths"),
+        "{refused}"
+    );
+    // a.txt is what the review changes.
+    let refused = f
+        .tool(
+            "s1",
+            "show_work",
+            json!({ "title": "The change", "paths": ["a.txt"], "review_id": id }),
+        )
+        .await;
+    assert!(
+        refused["error"]
+            .to_string()
+            .contains("already shows the diff"),
+        "{refused}"
+    );
+    sh(worktree, "git diff HEAD~1 > change.patch");
+    let refused = f
+        .tool(
+            "s1",
+            "show_work",
+            json!({ "title": "The patch", "paths": ["change.patch"], "review_id": id }),
+        )
+        .await;
+    assert!(
+        refused["error"]
+            .to_string()
+            .contains("already shows the diff"),
+        "{refused}"
+    );
+    let refused = f
+        .tool(
+            "s1",
+            "show_work",
+            json!({ "title": "x", "markdown": "m".repeat(1_001), "paths": ["a.txt"] }),
+        )
+        .await;
+    assert!(
+        refused["error"]
+            .to_string()
+            .contains("a caption is at most 1,000"),
+        "{refused}"
+    );
+    // A screenshot beside a changed file is a capture.
+    sh(worktree, "printf png > shot.png");
+    let shown = f
+        .tool(
+            "s1",
+            "show_work",
+            json!({ "title": "After", "markdown": "Ran it and took a screenshot.", "paths": ["shot.png", "a.txt"], "review_id": id }),
+        )
+        .await;
+    assert_eq!(shown["format"], "files", "{shown}");
 }
 
 /// Plain files come back under a listing the node writes; nothing is read
@@ -8336,7 +8432,7 @@ async fn shown_files_are_listed_and_never_read_from_outside_the_workspace() {
     for (args, says) in [
         (json!({ "title": "x", "paths": ["../etc"] }), "relative"),
         (json!({ "title": "x", "paths": [".git/config"] }), "Git"),
-        (json!({ "title": "x" }), "nothing to show"),
+        (json!({ "title": "x" }), "show_work needs paths"),
         (
             json!({ "title": "x", "paths": ["out"], "entry": "out/report.txt.html" }),
             "not one of the files",
@@ -8371,7 +8467,7 @@ async fn work_cannot_be_shown_on_another_sessions_review() {
         .tool(
             "s2",
             "show_work",
-            json!({ "title": "x", "markdown": "y", "review_id": id }),
+            json!({ "title": "x", "paths": ["a.txt"], "review_id": id }),
         )
         .await;
     assert!(
@@ -8413,9 +8509,13 @@ async fn an_external_harness_shows_work_on_its_review_from_its_worktree() {
     };
     let ctx = tracon::mcp::CallContext::external(Some("laptop".into()), "work", "n1");
 
-    let refused = tracon::mcp::show::call(&access, &ctx, &json!({ "title": "x", "markdown": "y" }))
-        .await
-        .unwrap_err();
+    let refused = tracon::mcp::show::call(
+        &access,
+        &ctx,
+        &json!({ "title": "x", "paths": ["notes.txt"] }),
+    )
+    .await
+    .unwrap_err();
     assert!(refused.contains("review_id"), "{refused}");
 
     let shown = tracon::mcp::show::call(

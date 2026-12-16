@@ -1174,15 +1174,30 @@ it was submitted. A curated demonstration (a document with commands, output,
 and images) can be attached beside the authoritative record; it is linked and
 hashed, never executed, and flagged stale if the document changed since.
 
-A diff alone often does not say whether the work is done: a changed screen, a
-before and after, a short account of what was tried. An agent shows you that
-with **`show_work`**: a Markdown account, an HTML page with the images it loads,
-or plain files from its workspace, read from the node's own snapshot of it. The
-review shows it beside the diff, and the session keeps it; a page renders only on
-the isolated preview origin, sandboxed, with no network, and the account's images
-are named rather than fetched. It is the agent's account, not verification: the
-node vouches only for the commit it was shown at, marks it stale once the
+A review carries three texts from the agent, each with one reader. The **title
+and body** (or `forge.description`, and `forge.comment`) are for the repository's
+reviewers: two to five sentences on what the change is and why, shown once under
+**What the pull request gets**. `submit_review` refuses a body over 1,500
+characters; your own edits on the review are not limited. The **summary**, the
+`note` argument, is for you: what the agent verified and how, what it did not,
+and what to look at first. It is never sent to the forge, is capped at 4,000
+characters, and shows as one **Summary** row under the forge text, its first lines
+dimmed, opening to the rest, with the commit it was written at and a stale mark
+once the review moves past it. A review whose note was recorded before this shows
+it there too.
+
+A diff alone often does not say whether the work does what it should. The agent
+shows you that with **`show_work`**: a screenshot of the changed screen, a before
+and after, the captured output of a command it ran, a rendered page, read from
+the node's own snapshot of its workspace, with an optional caption of at most
+1,000 characters saying what it ran. It needs files: prose goes in the note, and
+files the review's diff changes, or a `.diff` or `.patch`, are refused on their
+own, since the review already shows the diff. The review shows it beside the
+diff, and the session keeps it; a page renders only on the isolated preview
+origin, sandboxed, with no network. It is the agent's evidence, not verification:
+the node vouches only for the commit it was shown at, marks it stale once the
 candidate moves past that commit, and lists the required checks it ran there.
+Text-only items recorded before captures were required fold to one row each.
 None of it goes to the forge; the pull request gets prose only. A harness you run
 yourself shows work on a review it submitted, from that review's worktree.
 

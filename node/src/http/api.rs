@@ -2531,7 +2531,12 @@ pub async fn get_session(
         "files_sync": crate::session::files_sync(s.store(), &s.node_id, &row),
         "ceiling": ceiling,
         "exhaustion": exhaustion,
-        "shown_work": s.store().shown_work_for_session(&id)?,
+        "shown_work": s
+            .store()
+            .shown_work_for_session(&id)?
+            .into_iter()
+            .filter(|shown| !crate::mcp::show::is_note(&shown.row))
+            .collect::<Vec<_>>(),
         // The repositories it reads beside its own, read-only.
         "also_read": s.store().also_read_of(&id)?,
     })))
@@ -3873,10 +3878,27 @@ async fn review_detail(s: &AppState, r: &crate::store::ReviewRow) -> ApiResult<s
     // What the agent showed of its work, each marked stale once the candidate
     // moved past the commit it was shown at. Node-local, like the checks: a
     // mirror never had the workspace it was read from.
-    let shown_work = match remote_owner {
+    let (notes, shown_work): (Vec<_>, Vec<_>) = match remote_owner {
         Some(_) => Vec::new(),
         None => s.store().shown_work_for_review(r)?,
-    };
+    }
+    .into_iter()
+    .partition(|shown| crate::mcp::show::is_note(&shown.row));
+    // The submitter's newest `note`: the review's summary for the operator,
+    // at the commit it was written at. Never shown work, and never sent to
+    // the forge.
+    let summary = notes
+        .into_iter()
+        .max_by_key(|note| note.row.created_ms)
+        .map(|note| {
+            json!({
+                "markdown": note.row.markdown,
+                "head_sha": note.row.head_sha,
+                "created_ms": note.row.created_ms,
+                "stale": note.stale,
+                "stale_reason": note.stale_reason,
+            })
+        });
     // The identity a verdict from this screen must name. The commit is not
     // it: a resubmission may carry the same one with different requirements
     // or prose, and a decision written against this screen must not settle
@@ -4021,6 +4043,7 @@ async fn review_detail(s: &AppState, r: &crate::store::ReviewRow) -> ApiResult<s
         "follow_up": crate::follow::follow_up_view(s.store(), &s.manager.bindings(&r.channel), r),
         "change_draft": change_draft,
         "shown_work": shown_work,
+        "summary": summary,
         "authorship": authorship,
         "protection": protection,
         // Whether an approval's description goes out behind an opener the
@@ -4053,6 +4076,7 @@ const OWNER_FIELDS: &[&str] = &[
     "stale",
     "evidence",
     "shown_work",
+    "summary",
     "intent",
     "requirements",
     "surrounding_code",

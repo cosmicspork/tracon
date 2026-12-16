@@ -44,7 +44,17 @@ pub const SHOW: &str = "show_work";
 pub const LISTING: &str = "tracon-shown.html";
 
 const MAX_TITLE_CHARS: usize = 200;
-const MAX_MARKDOWN_BYTES: usize = 256 * 1024;
+/// The longest caption `show_work` takes, in characters.
+pub const MAX_CAPTION_CHARS: usize = 1_000;
+
+/// What a call with no capture is told.
+const NEEDS_PATHS: &str = "show_work needs paths: a capture of the change working, such as a \
+     screenshot or the output of a run. An account of the change goes in submit_review's note.";
+
+/// What a call that shows only the change itself is told.
+const ONLY_THE_CHANGE: &str = "show_work was given only files this review changes; the review \
+     already shows the diff. Show the behaviour instead: a screenshot, the output of a run, a \
+     rendered page.";
 
 /// With `browser`, the node's catalogue holds a `browser` service, and the
 /// description says how to capture a screen with it.
@@ -56,13 +66,15 @@ pub fn definitions(browser: bool) -> Vec<Value> {
     };
     vec![json!({
         "name": SHOW,
-        "description": format!("Show the operator what you built, beside the diff they review: a changed \
-                        screen, a before and after, a short account of what you tried.{capture} It is \
-                        your account to help them decide, not verification, and it stays in \
-                        tracon — the pull request gets prose only, written for its reviewers, \
-                        so anything meant for the operator alone belongs here and not in the \
-                        review's title or body. Pass `markdown` for a written \
-                        account, `paths` for files in your workspace (relative to the repository \
+        "description": format!("Show the operator the change working, beside the diff they \
+                        review: a screenshot of the changed screen, a before and after, the \
+                        captured output of a command or request you ran, a rendered page.{capture} \
+                        It is your evidence that the change does what it should; the node does \
+                        not check it, and it stays in tracon. Not the change itself: the review \
+                        already has the diff, so do not attach changed source files or a patch. \
+                        Not prose: an account of what you did or verified goes in \
+                        `submit_review`'s `note`. Pass `paths` for the captures, files in your \
+                        workspace (relative to the repository \
                         root; a directory brings its files; files git ignores are not read), and `entry` to have one of those \
                         files rendered as an HTML page with whatever it loads beside it. Pages \
                         render on an isolated origin with no network, so inline or bundle every \
@@ -82,7 +94,7 @@ pub fn definitions(browser: bool) -> Vec<Value> {
             "type": "object",
             "properties": {
                 "title": { "type": "string", "description": "What this shows, as the operator will see it labelled." },
-                "markdown": { "type": "string", "description": "A written account, in Markdown." },
+                "markdown": { "type": "string", "description": "An optional caption: what you ran or did to produce what is shown. At most 1,000 characters." },
                 "paths": {
                     "type": "array",
                     "items": { "type": "string" },
@@ -92,7 +104,7 @@ pub fn definitions(browser: bool) -> Vec<Value> {
                 "review_id": { "type": "string", "description": "The review this belongs to. Defaults to every review of this session." },
                 "proposal": { "type": "boolean", "description": "True when this proposes layouts or flows for the operator to choose from, rather than accounting for work done. Defaults to true in a plan session, which cannot pass false." },
             },
-            "required": ["title"],
+            "required": ["title", "paths"],
         },
     })]
 }
@@ -119,11 +131,13 @@ pub async fn call(
         Some(Value::String(markdown)) => markdown.as_str(),
         Some(_) => return Err("markdown is a string".into()),
     };
-    if markdown.len() > MAX_MARKDOWN_BYTES {
+    let caption = markdown.trim().chars().count();
+    if caption > MAX_CAPTION_CHARS {
         return Err(format!(
-            "markdown is {} bytes; the limit is {MAX_MARKDOWN_BYTES}. Put a long account in a page \
-             and show it with `paths` and `entry`.",
-            markdown.len()
+            "markdown is {} characters; a caption is at most {}. Say what you ran or did to \
+             produce what is shown; an account of the change goes in submit_review's note.",
+            super::review::thousands(caption),
+            super::review::thousands(MAX_CAPTION_CHARS)
         ));
     }
     let paths: Vec<String> = match args.get("paths") {
@@ -148,8 +162,8 @@ pub async fn call(
     if entry.is_some() && paths.is_empty() {
         return Err("entry names one of `paths`; pass the files it is part of".into());
     }
-    if markdown.trim().is_empty() && paths.is_empty() {
-        return Err("nothing to show: pass `markdown`, `paths`, or both".into());
+    if paths.is_empty() {
+        return Err(NEEDS_PATHS.into());
     }
     let proposal = match args.get("proposal") {
         None | Some(Value::Null) => None,
@@ -287,6 +301,13 @@ pub async fn call(
                 .map_err(|e| e.to_string())??,
         )
     };
+    if let Some(collected) = &collected {
+        // Not the change itself: the review already shows the diff.
+        let changed = changed_paths(store, ctx, review.as_ref())?;
+        if only_the_change(collected.files.iter().map(|f| f.path.as_str()), &changed) {
+            return Err(ONLY_THE_CHANGE.into());
+        }
+    }
     let (format, document, files) = match collected {
         None => (MARKDOWN, None, Vec::new()),
         Some(Collected { files, skipped }) => {
@@ -404,34 +425,45 @@ pub async fn call(
     Ok(out)
 }
 
-/// What a `submit_review` note is shown under, among the review's shown work.
+/// The title a `submit_review` note is stored under. It is kept beside the
+/// review's shown work but is not shown work: the review reads the newest as
+/// its `summary` (see [`is_note`]), for reviews recorded before and after.
 pub const NOTE_TITLE: &str = "Note from the submitter";
 
-/// `submit_review`'s `note`: absent, or Markdown within the limit an account
-/// shown with `show_work` has. Read before anything is captured, so a note
-/// that cannot be kept refuses the submission rather than vanishing from it.
+/// Whether a stored item is a `submit_review` note rather than shown work.
+/// `show_work` needs files, so an item with none under this title is one.
+pub fn is_note(row: &ShownWorkRow) -> bool {
+    row.title == NOTE_TITLE && row.files.is_empty() && row.document_id.is_none()
+}
+
+/// `submit_review`'s `note`: absent, or Markdown of at most
+/// [`super::review::MAX_NOTE_CHARS`] characters. Read before anything is
+/// captured, so a note that cannot be kept refuses the submission rather than
+/// vanishing from it.
 pub fn note_arg(args: &Value) -> Result<Option<String>, String> {
     let note = match args.get("note") {
         None | Some(Value::Null) => return Ok(None),
         Some(Value::String(note)) => note.trim(),
         Some(_) => return Err("note is a string, in Markdown".into()),
     };
-    if note.len() > MAX_MARKDOWN_BYTES {
+    let max = super::review::MAX_NOTE_CHARS;
+    let len = note.chars().count();
+    if len > max {
         return Err(format!(
-            "note is {} bytes; the limit is {MAX_MARKDOWN_BYTES}. Put a long account in a page \
-             and show it with show_work.",
-            note.len()
+            "note is {} characters; the limit is {}. Say what you verified and how, what you \
+             did not, and what to look at first, not every step.",
+            super::review::thousands(len),
+            super::review::thousands(max)
         ));
     }
     Ok(Some(note.to_string()).filter(|note| !note.is_empty()))
 }
 
-/// Keep a submission's note as shown work on its review, at the commit it was
-/// submitted with: an account like any other, which goes stale once the
-/// candidate moves. Like everything shown, it stays in tracon.
+/// Keep a submission's note on its review, at the commit it was submitted
+/// with: the review's summary until a newer one, marked stale once the
+/// candidate moves. Like shown work, it stays in tracon.
 pub fn record_note(
     store: &crate::store::Store,
-    manager: &crate::session::Manager,
     ctx: &CallContext,
     review_id: &str,
     head_sha: &str,
@@ -456,22 +488,47 @@ pub fn record_note(
         proposal: false,
     };
     store.insert_shown_work(&row).map_err(|e| e.to_string())?;
-    manager.record_for(
-        ctx,
-        ek::WORK_SHOWN,
-        Some(&id),
-        json!({
-            "id": id,
-            "title": row.title,
-            "format": row.format,
-            "head_sha": head_sha,
-            "review_id": review_id,
-            "channel": row.channel,
-            "slug": null,
-            "files": 0,
-        }),
-    );
+    // Not shown work: the transcript already has the submit_review call it
+    // came with, and the review shows it as its Summary.
     Ok(id)
+}
+
+/// The paths the review's diff changes: the named review's, or else every
+/// review this session submitted.
+fn changed_paths(
+    store: &crate::store::Store,
+    ctx: &CallContext,
+    review: Option<&crate::store::ReviewRow>,
+) -> Result<std::collections::HashSet<String>, String> {
+    let reviews = match (review, ctx.session_id()) {
+        (Some(review), _) => vec![review.clone()],
+        (None, Some(session)) => store
+            .reviews_of_session(session)
+            .map_err(|e| e.to_string())?,
+        (None, None) => Vec::new(),
+    };
+    Ok(reviews
+        .iter()
+        .filter_map(|r| serde_json::from_str::<Vec<Value>>(&r.files).ok())
+        .flatten()
+        .filter_map(|f| f.get("path").and_then(Value::as_str).map(str::to_string))
+        .collect())
+}
+
+/// Whether what was collected is the change itself rather than a capture of
+/// it working: a patch or diff file, or nothing but files the review changes.
+/// A changed file among captures passes, since a rendered page may be both.
+fn only_the_change<'a>(
+    paths: impl Iterator<Item = &'a str>,
+    changed: &std::collections::HashSet<String>,
+) -> bool {
+    let paths: Vec<&str> = paths.collect();
+    let patch = |p: &str| {
+        let lower = p.to_ascii_lowercase();
+        lower.ends_with(".diff") || lower.ends_with(".patch")
+    };
+    paths.iter().any(|p| patch(p))
+        || (!paths.is_empty() && paths.iter().all(|p| changed.contains(*p)))
 }
 
 /// What a set of paths brought, and what was left out on the way: a symbolic

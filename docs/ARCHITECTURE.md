@@ -1630,12 +1630,17 @@ images — is the agent's or the operator's account, linked and hashed, never ex
 and flagged stale once it changes. It exists to help the operator judge a change, not to
 settle it, and it stays with the review rather than going to the forge.
 
-`show_work` is how an agent gives that account itself. Its files are read from the
+`show_work` is how an agent gives that account itself: evidence that the change works,
+captured running. It needs `paths` (a page, screenshot, recording or output file); the
+Markdown is an optional caption of at most 1,000 characters, and a diff or a copy of the
+changed files is refused. Prose for the operator goes in `submit_review`'s `note`, stored
+as the review's summary at the submitted commit, never as shown work and never sent to
+the forge. Its files are read from the
 workspace snapshot the node exports, never a host path the agent names: a path that
 leaves the root, names `.git` or passes through a symbolic link is refused. They are
 stored as an immutable HTML bundle (`shown-<id>`, a slug `doc_write` and `doc_delete`
 refuse), so a page is served only from the preview origin under its content security
-policy; plain files get a listing the node writes, and the Markdown account is rendered
+policy; plain files get a listing the node writes, and the caption is rendered
 with its images named rather than fetched. The `shown_work` row records the commit the
 workspace was at; a review reads it against its latest revision and marks it stale once
 they differ, beside the required checks the node ran on that commit. It is node-local

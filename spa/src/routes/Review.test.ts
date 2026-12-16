@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs'
 const review = readFileSync(new URL('./Review.svelte', import.meta.url), 'utf8')
 const markup = review.slice(review.indexOf('</script>'))
 
-test('shown work, the submitter note among it, comes before the files, and the evidence grid and provenance are gone', () => {
+test('shown work comes before the files, and the evidence grid and provenance are gone', () => {
   const shown = markup.indexOf('<ShownWork ')
   expect(shown).toBeGreaterThan(-1)
   expect(markup.indexOf('<ShownWork ', shown + 1)).toBe(-1)
@@ -142,12 +142,15 @@ test('the forge text is edited in one place: the Source tab of On the forge, bes
   expect(call).toContain("opener: verdict === 'approve' && opening ? opener : undefined")
 })
 
-test('no section shows the body twice: the summary sits above shown work only when it is not the forge text', () => {
-  const summary = markup.indexOf('{#if summaryOnly}')
-  expect(summary).toBeGreaterThan(-1)
-  expect(markup.split('{#if summaryOnly}').length - 1).toBe(1)
-  expect(markup.indexOf('<ShownWork ')).toBeGreaterThan(summary)
-  expect(markup.slice(summary, markup.indexOf('<ShownWork '))).toContain('renderMessage(review.body)')
+test('no section shows the body twice: title and body only under On the forge, the summary one row after it', () => {
+  // The standalone Summary block of title and body is gone.
+  expect(markup).not.toContain('{#if summaryOnly}')
+  expect(markup).not.toContain('renderMessage(review.body)')
+  // The submitter's note is one row after the forge text and before the commits.
+  const row = markup.indexOf('<ReviewSummaryRow ')
+  expect(row).toBeGreaterThan(markup.indexOf('</OutgoingPreview>'))
+  expect(row).toBeLessThan(markup.indexOf('<b>Commits</b>'))
+  expect(markup.split('<ReviewSummaryRow ').length - 1).toBe(1)
   // Decided, the title and body show once, as they went, and only when they were the forge text.
   expect(markup).toContain('{:else if !summaryOnly}\n    <!-- Decided: the title and body as they went. -->')
 })
@@ -295,6 +298,7 @@ test('unresolved threads let a request for changes go without a note', () => {
 const outgoing = readFileSync(new URL('../components/OutgoingPreview.svelte', import.meta.url), 'utf8')
 const diffFiles = readFileSync(new URL('../components/DiffFiles.svelte', import.meta.url), 'utf8')
 const shown = readFileSync(new URL('../components/ShownWork.svelte', import.meta.url), 'utf8')
+const summaryRow = readFileSync(new URL('../components/ReviewSummary.svelte', import.meta.url), 'utf8')
 
 test('explanations sit behind Help popovers, each labelled About <heading>, and none stay inline', () => {
   const sources = [markup, outgoing, diffFiles, shown].join('\n')
@@ -317,11 +321,11 @@ test('explanations sit behind Help popovers, each labelled About <heading>, and 
     'About Edit the diff',
     'About the reviewer',
     'About held by {nodeLabel(store.nodes, remoteOwner)}',
-    'About Summary',
     'About Opener',
   ]) {
     expect(markup).toContain(`<Help label="${label}">`)
   }
+  expect(summaryRow).toContain('<Help label="About Summary">')
   expect(outgoing).toContain('<Help label="About what the {noun} gets">As the node will send it.')
   expect(diffFiles).toContain('<Help label="About viewed">')
   expect(shown).toContain('<Help label="About proposals"')
