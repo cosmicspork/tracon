@@ -80,6 +80,7 @@ import type {
   ReviewDetails,
   RepoNeeds,
   ReviewHistoryPage,
+  ReviewSummary,
   ShownWork,
   ReviewOutputs,
   ReviewDraft,
@@ -480,6 +481,7 @@ export const api = {
       setup_rebuild?: SetupRebuild | null
       /** Absent from a node that predates `show_work`. */
       shown_work?: ShownWork[]
+      summary?: ReviewSummary | null
       /** What this session's reviews put on the forge. Absent from older nodes. */
       publications?: { review_id: string; url: string }[]
       /** The repositories it reads beside its own. Absent from older nodes. */

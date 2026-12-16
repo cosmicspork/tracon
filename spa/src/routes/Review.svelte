@@ -18,6 +18,7 @@
   import { Help, SectionHeader, Segmented, WordDiff } from '@tracon/ui/svelte'
   import { ICON } from '../lib/icons'
   import { agentForge, fieldList, forgeEdits } from '../lib/forgeEdits'
+  import ReviewSummaryRow from '../components/ReviewSummary.svelte'
   import ShownWork from '../components/ShownWork.svelte'
   import CheckDetail from '../components/CheckDetail.svelte'
   import PublicationSteps from '../components/PublicationSteps.svelte'
@@ -54,6 +55,7 @@
     type ReviewRevisionRef,
     type SinceReviewed,
     type ShownWork as ShownWorkItem,
+    type ReviewSummary as ReviewSummaryData,
     type AiFinding,
     type ReviewerView,
   } from '../lib/types'
@@ -98,6 +100,8 @@
   let ownerDetail = $state<OwnerDetail | null>(null)
   let evidence = $state<CandidateEvidence | null>(null)
   let shownWork = $state<ShownWorkItem[]>([])
+  /** The submitter's note, for you: one row under the forge text. */
+  let summary = $state<ReviewSummaryData | null>(null)
   let authorship = $state<ReviewAuthorship | null>(null)
   let publication = $state<ReviewPublication | null>(null)
   /** Where the published request stands on the forge, as last followed. */
@@ -240,6 +244,7 @@
         ownerDetail = d.owner_detail ?? null
         evidence = d.evidence
         shownWork = d.shown_work ?? []
+        summary = d.summary ?? null
         authorship = d.authorship ?? null
         publication = d.publication ?? null
         forgeState = d.forge_state ?? null
@@ -1396,17 +1401,8 @@
       {/if}
     </section>
   {/if}
-  <!-- The submitter's note and what it showed, before the evidence and files:
-       its account of what it verified and what it did not is read first. -->
-  {#if summaryOnly}
-    <!-- The agent's summary, when it is not the forge text: read first, with what it showed. -->
-    <div class="h4">Summary <Help label="About Summary">The agent's summary, for you. It does not go to the forge.</Help></div>
-    <div class="summary">
-      <b>{review.title}</b>
-      <!-- The agent's Markdown, rendered as its session messages are: nothing fetched, links open beside. -->
-      <div class="md">{@html renderMessage(review.body)}</div>
-    </div>
-  {/if}
+  <!-- What the agent showed of the change working, before the evidence and
+       files. Its title and body appear once, under On the forge. -->
   <ShownWork items={shownWork} onReview reviewer={review.review_session_id} />
   {#if !remoteOwner && !evidence}
     <div class="banner crit">
@@ -1518,7 +1514,7 @@
   <div class="toggles forge-opts">
     <label class="toggle">
       <input type="checkbox" bind:checked={describe} disabled={busy || publishing || closed || surface.phone} />
-      <span>{change ? `Replace the ${noun}'s title and description` : `Describe the ${noun} separately from the summary`}</span>
+      <span>{change ? `Replace the ${noun}'s title and description` : `Describe the ${noun} with its own title and description`}</span>
     </label>
     <label class="toggle">
       <input type="checkbox" bind:checked={commenting} disabled={busy || publishing || closed || surface.phone} />
@@ -1619,6 +1615,11 @@
       <b>{title || review.title}</b>
       <div class="md">{@html renderMessage(body)}</div>
     </div>
+  {/if}
+
+  {#if summary}
+    <!-- The submitter's account for you, under the forge text: never sent. -->
+    <ReviewSummaryRow reviewId={review.id} {summary} />
   {/if}
 
   {#if intent.commits?.length || squashing}

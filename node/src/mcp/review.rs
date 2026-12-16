@@ -38,6 +38,48 @@ pub const VERDICT: &str = "review_verdict";
 /// itself, evidence the node gave it, or the diff alone.
 pub const BASES: [&str; 3] = ["ran_checks", "cited_evidence", "diff_only"];
 
+/// The longest pull/merge request description an agent may send, in
+/// characters. The operator's own edits on the review are not limited.
+pub const MAX_BODY_CHARS: usize = 1_500;
+
+/// The longest `note`, in characters.
+pub const MAX_NOTE_CHARS: usize = 4_000;
+
+/// What a description is for, said where the agent fills it in.
+const BODY_GUIDE: &str = "Two to five sentences for someone scanning the list of requests: what \
+     this changes and why. Add a line only for something a reviewer would get wrong without it, \
+     such as a breaking change or a rollout step. No headings, no file list, no test output, no \
+     account of how you got there. At most 1,500 characters; what you did and verified goes in \
+     `note`.";
+
+/// A description an agent sends to the forge, refused past [`MAX_BODY_CHARS`]
+/// with where the rest belongs.
+fn body_within_limit(arg: &str, body: &str) -> Result<(), String> {
+    let len = body.trim().chars().count();
+    if len > MAX_BODY_CHARS {
+        return Err(format!(
+            "{arg} is {} characters; a pull request description is at most {}. Keep what the \
+             change is and why; put what you did and verified in note.",
+            thousands(len),
+            thousands(MAX_BODY_CHARS)
+        ));
+    }
+    Ok(())
+}
+
+/// `1500` as `1,500`.
+pub(crate) fn thousands(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
 pub fn definitions() -> Vec<Value> {
     let wait_secs_arg = json!({
         "type": "integer",
@@ -59,20 +101,19 @@ pub fn definitions() -> Vec<Value> {
                  is what gets pushed. Without `change`, approval opens a new pull/merge request \
                  described by `forge.description`, or else by `title` and `body`. With `change`, \
                  approval pushes to that change's branch and sends only what `forge` asks for. \
-                 Whatever reaches the forge is read by the repository's own reviewers, who have \
-                 never heard of this node: write it for them (what changed, why, trade-offs, \
-                 follow-ups, how it was verified), do not address the operator, and do not name \
-                 tracon, the node, its tools, or where evidence is attached. What is for the \
-                 operator alone goes in `note`, shown on the review beside the diff; a \
-                 screenshot, a page or files go to `show_work`. Neither reaches the forge."
+                 Three texts, three readers. `body` is for the repository's reviewers, who \
+                 have never heard of this node: do not address the operator, and do not name \
+                 tracon, the node, its tools, or where evidence is attached. `note` is for the \
+                 operator alone and never reaches the forge. Evidence that the change works (a \
+                 screenshot, the output of a run, a rendered page) goes to `show_work`."
             ),
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "worktree": { "type": "string", "description": "Only for a harness you run yourself: the absolute path of the worktree to review." },
                     "title": { "type": "string", "description": "The change's title, as it should appear." },
-                    "body": { "type": "string", "description": "What is not obvious from the diff: intent, trade-offs, follow-ups, verification. The pull/merge request's description unless `forge.description` gives one, so written for the repository's reviewers, not the operator." },
-                    "note": { "type": "string", "description": "What you changed, what you verified, what you did not, and anything you want checked. Markdown, for the operator on the review at this commit; pass a new one with each resubmission." },
+                    "body": { "type": "string", "description": format!("The pull/merge request's description unless `forge.description` gives one. {BODY_GUIDE}") },
+                    "note": { "type": "string", "description": "For the operator, who has not read your transcript; shown on the review, never sent to the forge. What you verified and how, what you did not, and what to look at first. Short paragraphs or a list, not a step-by-step log. Markdown, at most 4,000 characters. Pass a new one with each resubmission." },
                     "provider": { "type": "string", "enum": ["github", "gitlab"], "description": "In a session on a GitHub or GitLab repository, defaults to that repository's forge; required outside a session." },
                     "project": { "type": "string", "description": "owner/name on GitHub, the project path on GitLab. In a session on a GitHub or GitLab repository, defaults to that repository; required outside a session. Give both or neither when publishing somewhere else." },
                     "head_project": { "type": "string", "description": "GitHub only: owner/name of your fork, when the branch is pushed there and the pull request is opened on `project` (a repository you cannot push to). It must be a fork in `project`'s network. Omitted, the branch is pushed to `project`. Fixed by a review's first submit." },
@@ -97,7 +138,7 @@ pub fn definitions() -> Vec<Value> {
                                 "description": "Opens a new change with this, or replaces an existing change's title and description.",
                                 "properties": {
                                     "title": { "type": "string" },
-                                    "body": { "type": "string" },
+                                    "body": { "type": "string", "description": BODY_GUIDE },
                                 },
                                 "required": ["title", "body"],
                             },
@@ -347,6 +388,7 @@ async fn submit(
 
     let title = str_arg(args, "title")?;
     let body = str_arg(args, "body")?;
+    body_within_limit("body", &body)?;
     let note = super::show::note_arg(args)?;
     let provider = str_arg(args, "provider")?;
     let project = str_arg(args, "project")?;
@@ -505,14 +547,7 @@ async fn submit(
                                 && shown.row.markdown == note
                         });
                     if !held {
-                        super::show::record_note(
-                            store,
-                            manager,
-                            ctx,
-                            &existing.id,
-                            &head_sha,
-                            note,
-                        )?;
+                        super::show::record_note(store, ctx, &existing.id, &head_sha, note)?;
                     }
                 }
                 if let Some(after) = &after {
@@ -1404,7 +1439,7 @@ impl Submission {
                 // Before the reviewer starts, which reads shown work; a note that
                 // cannot be stored does not undo the review it came with.
                 if let Err(error) =
-                    super::show::record_note(store, manager, ctx, &id, &capture.head_sha, note)
+                    super::show::record_note(store, ctx, &id, &capture.head_sha, note)
                 {
                     tracing::warn!(%error, review = %id, "submitter's note not stored");
                 }
@@ -1513,9 +1548,7 @@ impl Submission {
         if let Some(note) = note.as_deref() {
             // Before the reviewer starts, which reads shown work; a note that
             // cannot be stored does not undo the review it came with.
-            if let Err(error) =
-                super::show::record_note(store, manager, ctx, &id, &row.head_sha, note)
-            {
+            if let Err(error) = super::show::record_note(store, ctx, &id, &row.head_sha, note) {
                 tracing::warn!(%error, review = %id, "submitter's note not stored");
             }
         }
@@ -2687,6 +2720,9 @@ fn forge_arg(args: &Value) -> Result<Outputs, String> {
         .is_some_and(|d| d.title.trim().is_empty())
     {
         return Err("forge.description needs a title".into());
+    }
+    if let Some(description) = &forge.description {
+        body_within_limit("forge.description.body", &description.body)?;
     }
     Ok(Outputs {
         comment: forge.comment.filter(|c| !c.trim().is_empty()),
@@ -6578,10 +6614,54 @@ mod tests {
             description.contains(crate::mcp::show::SHOW),
             "{description}"
         );
+        assert!(
+            description.contains("Three texts, three readers"),
+            "{description}"
+        );
         let body = def["inputSchema"]["properties"]["body"]["description"]
             .as_str()
             .unwrap();
-        assert!(body.contains("not the operator"), "{body}");
+        assert!(body.contains("Two to five sentences"), "{body}");
+        assert!(body.contains("1,500 characters"), "{body}");
+        let note = def["inputSchema"]["properties"]["note"]["description"]
+            .as_str()
+            .unwrap();
+        assert!(note.contains("never sent to the forge"), "{note}");
+        assert!(note.contains("4,000 characters"), "{note}");
+    }
+
+    /// No tool description or shipped instruction still asks for a narrative
+    /// in the description or prose as shown work.
+    #[test]
+    fn no_tool_asks_for_trade_offs_or_a_short_account() {
+        let mut text = json!(definitions()).to_string();
+        text.push_str(&json!(super::super::show::definitions(true)).to_string());
+        text.push_str(&json!(super::super::show::definitions(false)).to_string());
+        for stale in [
+            "trade-offs, follow-ups",
+            "a short account of what you tried",
+        ] {
+            assert!(!text.contains(stale), "{stale}");
+        }
+    }
+
+    #[test]
+    fn a_description_past_its_limit_is_refused_naming_note() {
+        let ok = "x".repeat(MAX_BODY_CHARS);
+        assert!(body_within_limit("body", &ok).is_ok());
+        let long = "x".repeat(MAX_BODY_CHARS + 1);
+        let err = body_within_limit("body", &long).unwrap_err();
+        assert!(err.starts_with("body is 1,501 characters"), "{err}");
+        assert!(
+            err.contains("at most 1,500") && err.contains("note"),
+            "{err}"
+        );
+        let err = forge_arg(&json!({ "forge": { "description": { "title": "t", "body": long } } }))
+            .unwrap_err();
+        assert!(err.starts_with("forge.description.body is 1,501"), "{err}");
+        assert_eq!(thousands(2140), "2,140");
+        assert_eq!(thousands(999), "999");
+        assert_eq!(thousands(1234567), "1,234,567");
     }
 
     #[test]

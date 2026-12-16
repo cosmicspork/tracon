@@ -731,13 +731,15 @@ fn push_work(out: &mut String, facts: &Facts, missing: &mut Vec<Missing>) {
                 "This is an **execute session**: do the work in your worktree, commit it, and \
                  call `submit_review`. You hold no forge token; the node snapshots the worktree \
                  and a human approves before anything is published. The title and body are \
-                 for the repository's reviewers (`submit_review` says how to write them). Pass \
-                 `note` on every `submit_review`: your account for the operator of what you \
-                 changed, what you verified, what you did not, and what you want checked. It \
-                 is shown on the review and never published, and the operator does not read \
-                 your final chat message, so the summary goes there. A screenshot, a page or \
-                 files for the operator go to `show_work`, and so do layouts or flows you \
-                 propose for them to choose from, with `proposal: true`.{} Work you find but \
+                 for the repository's reviewers: what the change is and why, in a few \
+                 sentences (`submit_review` says how). Pass `note` on every `submit_review`: \
+                 for the operator, who has not read your transcript, what you verified and \
+                 how, what you did not, and what to look at first. It is shown on the review \
+                 and never published, and the operator does not read your final chat \
+                 message, so the summary goes there. Evidence that the change works (a \
+                 screenshot, the output of a run, a rendered page) goes to `show_work`, and \
+                 so do layouts or flows you propose for them to choose from, with \
+                 `proposal: true`.{} Work you find but \
                  should not do now goes to `work_discover`, against this item. Submitting is \
                  not closing, and \
                  closing is not yours: the item stays open through CI and review until its \
@@ -2753,10 +2755,7 @@ mod tests {
         // How to write it is the tool's own description, which every harness
         // reads; the orientation points at it.
         assert!(text.contains("for the repository's reviewers"), "{text}");
-        assert!(
-            text.contains("`submit_review` says how to write them"),
-            "{text}"
-        );
+        assert!(text.contains("`submit_review` says how"), "{text}");
         // The operator's account goes in the call the agent already makes,
         // since a summary left as the last chat message is never read.
         assert!(
@@ -2767,7 +2766,7 @@ mod tests {
             text.contains("the operator does not read your final chat message"),
             "{text}"
         );
-        assert!(text.contains("go to `show_work`"), "{text}");
+        assert!(text.contains("goes to `show_work`"), "{text}");
     }
 
     /// The plan is the execute session's contract. One a little longer than

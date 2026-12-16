@@ -92,13 +92,13 @@ function item(id: string, stale: boolean, markdown: string): ShownWork {
     lane: null,
     review_id: 'r',
     head_sha: stale ? 'aaaaaaaaaaaaaaaa' : 'bbbbbbbbbbbbbbbb',
-    title: 'Note from the submitter',
-    format: 'markdown',
+    title: 'The new screen',
+    format: 'files',
     markdown,
-    document_id: null,
-    document_slug: null,
-    document_hash: null,
-    files: [],
+    document_id: `d-${id}`,
+    document_slug: `shown-${id}`,
+    document_hash: 'h',
+    files: [{ path: 'shot.png', size_bytes: 10 }],
     created_ms: Date.now(),
     stale,
     stale_reason: stale ? 'shown at an earlier candidate' : null,
@@ -131,12 +131,12 @@ async function open(hash = '', onReview = true, shown: ShownWork[] = items): Pro
 test.skipIf(!browser)('a stale item on a review shows only its header and the current one shows in full', async () => {
   const page = await open()
   const stale = page.locator('#shown-old')
-  expect(await stale.getByText('Note from the submitter').isVisible()).toBe(true)
+  expect(await stale.getByText('The new screen').isVisible()).toBe(true)
   expect(await stale.locator('.chip', { hasText: 'stale' }).isVisible()).toBe(true)
   expect(await stale.getByText('the earlier note').isVisible()).toBe(false)
   expect(await page.locator('#shown-new').getByText('the current note').isVisible()).toBe(true)
   // Its header opens it.
-  await stale.locator('summary').click()
+  await stale.locator('summary').first().click()
   expect(await stale.getByText('the earlier note').isVisible()).toBe(true)
   // Nothing in the fold runs past a phone's width.
   expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0)
@@ -148,8 +148,8 @@ test.skipIf(!browser)('a stale item folds to one line, after the current one, an
   // The current note leads, though it was handed in after the stale one.
   expect(await page.locator('article').evaluateAll((els) => els.map((e) => e.id))).toEqual(['shown-new', 'shown-old'])
   const stale = page.locator('#shown-old')
-  const summary = stale.locator('summary')
-  expect(await summary.innerText()).toMatch(/^Note from the submitter\s*·\s*at aaaaaaaa\s*·\s*stale$/)
+  const summary = stale.locator('summary').first()
+  expect(await summary.innerText()).toMatch(/^The new screen\s*·\s*the agent\s*·\s*at aaaaaaaa\s*·\s*stale$/)
   // Everything on the line sits on one row, at a phone's width too.
   const tops = await summary.evaluate((e) => [...e.children].map((c) => c.getBoundingClientRect().top))
   expect(Math.max(...tops) - Math.min(...tops)).toBeLessThan(10)
@@ -173,9 +173,9 @@ test.skipIf(!browser)('stale items are read newest first, under the current ones
 test.skipIf(!browser)('what shown work is sits behind the heading\'s help, not under it', async () => {
   const page = await open()
   const heading = page.locator('.h4', { hasText: 'Shown work' })
-  expect(await heading.getByText('not verification').isVisible()).toBe(false)
+  expect(await heading.getByText('does not check it').isVisible()).toBe(false)
   await heading.getByRole('button', { name: 'About shown work' }).click()
-  expect(await heading.getByText('It is not verification, and it does not go to the forge.', { exact: false }).isVisible()).toBe(true)
+  expect(await heading.getByText('The node does not check it, and it does not go to the forge.', { exact: false }).isVisible()).toBe(true)
   await page.close()
 })
 
@@ -218,5 +218,22 @@ test.skipIf(!browser)('with only proposals, no shown-work heading claims an acco
   const page = await open('', false, [proposal])
   expect(await page.getByText('Shown work').count()).toBe(0)
   expect(await page.locator('.h4', { hasText: 'Proposals' }).isVisible()).toBe(true)
+  await page.close()
+})
+
+test.skipIf(!browser)('prose recorded before a capture was required folds to one row: title, who, commit', async () => {
+  const prose: ShownWork = {
+    ...item('t', false, 'what I tried'),
+    title: 'What I tried',
+    format: 'markdown',
+    document_id: null,
+    document_slug: null,
+    document_hash: null,
+    files: [],
+  }
+  const page = await open('', true, [item('new', false, 'the current note'), prose])
+  const row = page.locator('#shown-t')
+  expect(await row.locator('summary').first().innerText()).toMatch(/^What I tried\s*·\s*the agent\s*·\s*at bbbbbbbb$/)
+  expect(await row.getByText('what I tried', { exact: true }).isVisible()).toBe(false)
   await page.close()
 })

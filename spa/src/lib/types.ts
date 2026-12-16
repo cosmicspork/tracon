@@ -928,6 +928,8 @@ export interface ReviewDetails {
   legacy_check_events: CandidateCheckRun[]
   /** What the agent showed of its work. Absent from a node that predates it. */
   shown_work?: ShownWork[]
+  /** The submitter's newest note; absent from nodes before #1583. */
+  summary?: ReviewSummary | null
   /** What changed since the operator last decided; null on a first revision. */
   since_reviewed?: SinceReviewed | null
   /**
@@ -1120,6 +1122,17 @@ export interface PublicationProgress {
  * Work an agent showed the operator with `show_work`: its own account, not
  * verification. The node vouches only for `head_sha`, `stale` and `checks`.
  */
+/** The submitter's `note` on a review: for the operator, never sent to the forge. */
+export interface ReviewSummary {
+  markdown: string
+  /** The commit the note was written at. */
+  head_sha: string
+  created_ms: number
+  /** The review moved past `head_sha` since. */
+  stale: boolean
+  stale_reason: string | null
+}
+
 export interface ShownWork {
   id: string
   channel: string

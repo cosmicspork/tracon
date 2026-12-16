@@ -250,6 +250,24 @@ const COMMITS = [
   { sha: HEAD, subject: 'fix(gateway): clamp the refill at capacity' },
 ]
 
+// The submitter's note: the review's summary for the operator, one row
+// under the forge text.
+const SUMMARY = {
+  markdown:
+    'Clamped the refill at capacity and added a test that idles the bucket for an hour.\n\nVerified: `just check` and the new `an_idle_bucket_refills_to_capacity_and_no_further` pass; drove 500 calls through a local gateway and the daily counter moved by 120 only.\n\nNot verified: a channel with `per_minute = 0`; it is refused at load, but I did not try it.\n\nLook first at `src/gateway/limit.rs`: the clamp is the one changed line.',
+  head_sha: HEAD,
+  created_ms: -1400000,
+  stale: false,
+  stale_reason: null,
+}
+
+const LONG_SUMMARY = {
+  ...SUMMARY,
+  markdown:
+    SUMMARY.markdown +
+    '\n\n## Also checked\n\n- The burst error names the channel and the limit.\n- The ceiling still refuses a day\'s overuse after a burst is refused.\n- `docs/config.md` documents `per_minute` with its default.\n\n## Left for later\n\nA per-credential limit would need the credential in `admit`; that is a larger change and is not in this one.',
+}
+
 function details(o = {}) {
   const { review: r, ...rest } = o
   return {
@@ -267,6 +285,7 @@ function details(o = {}) {
     publications: [],
     publication: { readiness: READY, latest: null },
     shown_work: [],
+    summary: SUMMARY,
     authorship: { identity: IDENTITY, misattributed: [], note: 'every commit is authored and committed as sam-op' },
     ...rest,
   }
@@ -321,8 +340,10 @@ function state(id, title, o = {}) {
       'POST /api/reviews/*/release': null,
       // What approval would publish, as the node composes it from what the
       // screen sends: the edited description, else the title and body.
+      // On an existing change no description goes unless one is asked.
       'POST /api/reviews/*/outgoing': (req) => ({
-        description: req.body?.outputs?.description ?? (req.body?.title ? { title: req.body.title, body: req.body.body ?? '' } : null),
+        description:
+          req.body?.outputs?.description ?? (!o.existing && req.body?.title ? { title: req.body.title, body: req.body.body ?? '' } : null),
         comment: req.body?.outputs?.comment ?? null,
         refusal: null,
       }),
@@ -474,13 +495,15 @@ const SHOWN = [
     review_id: ID,
     head_sha: HEAD,
     title: 'Driving 500 calls through a local gateway',
-    format: 'markdown',
-    markdown:
-      'Ran `orbit-load --calls 500 --channel personal` against a gateway with `per_minute = 120`.\n\n| | calls |\n|---|---|\n| admitted | 120 |\n| refused (burst) | 380 |\n| charged to the day | 120 |\n\nThe daily counter moved by 120 only.',
-    document_id: null,
-    document_slug: null,
-    document_hash: null,
-    files: [],
+    format: 'files',
+    markdown: 'Ran `orbit-load --calls 500 --channel personal` against a gateway with `per_minute = 120`; its output and the channel page after.',
+    document_id: 'doc-78',
+    document_slug: 'show-load-run',
+    document_hash: 'c0ffee11',
+    files: [
+      { path: 'channel-page-after.png', size_bytes: 148221 },
+      { path: 'orbit-load.txt', size_bytes: 1904 },
+    ],
     created_ms: -1420000,
     stale: false,
     stale_reason: null,
@@ -687,7 +710,8 @@ export default [
   }),
 
   state('update-pr', 'Updates an open pull request, rewriting its history', {
-    note: 'Existing change: summary is read-only, the rewrite chip, the agent asked to comment, and the review model requesting changes with a blocking finding.',
+    note: 'Existing change: no title or description is sent, the comment shows once, the Summary row sits under it, the rewrite chip, and the review model requesting changes with a blocking finding.',
+    existing: true,
     detail: raw(
       details({
         review: {
@@ -706,6 +730,7 @@ export default [
 
   state('update-pr-push-only', 'Updates an open pull request, nothing but the push', {
     note: 'With neither description nor comment: the "Approving only pushes" note.',
+    existing: true,
     detail: raw(
       details({
         review: { target: target({ change: { number: 412, url: 'https://github.com/example-org/orbit/pull/412' } }) },
@@ -1411,8 +1436,41 @@ export default [
   }),
 
   state('shown-work', 'What the agent showed of its work', {
-    note: 'An account with a table and checks, and a stale file listing with a failed check.',
+    note: 'A capture of a load run with its checks, the reviewer\'s text-only items from before captures were required folded to one row each, and a stale file listing with a failed check.',
     detail: raw(details({ shown_work: SHOWN })),
+  }),
+
+  state('summary-long', 'A long summary, closed', {
+    note: 'The Summary row under the forge text: its first three lines dimmed, the rest one click away (#1583).',
+    since: '#1583',
+    detail: raw(details({ summary: LONG_SUMMARY })),
+  }),
+
+  state('summary-long-open', 'A long summary, opened', {
+    note: 'Opened, the whole note renders as Markdown; the row remembers it is open for this review.',
+    since: '#1583',
+    detail: raw(details({ summary: LONG_SUMMARY })),
+    act: async (page) => {
+      await page.locator('[data-testid="review-summary"] > summary').click()
+    },
+  }),
+
+  state('summary-none', 'No summary', {
+    note: 'A submission with no note has no Summary row.',
+    since: '#1583',
+    detail: raw(details({ summary: null })),
+  }),
+
+  state('summary-stale', 'A summary written at an earlier commit', {
+    note: 'The review moved past the commit the note was written at: the row says so.',
+    since: '#1583',
+    detail: raw(details({ summary: { ...SUMMARY, head_sha: PREV, stale: true, stale_reason: 'written at c41e8b07; the candidate is now 7d3f9a1c' } })),
+  }),
+
+  state('shown-work-capture-beside-text', 'A screenshot beside a recorded text-only item', {
+    note: 'An image capture shows in full; a text-only item recorded before captures were required folds to one row.',
+    since: '#1583',
+    detail: raw(details({ shown_work: [SHOWN[2], SHOWN[0]] })),
   }),
 
   state('no-reviewer', 'No reviewer, and why none started', {

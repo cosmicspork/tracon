@@ -67,7 +67,11 @@ ran them where your toolchain is) unless `[external] check_submissions` asks it 
 behind the submission for the reviewer (the card says they are running until they
 land, a failed one shows there without refusing the submission, and a reviewer, whether the trigger starts it or you do, waits for them), and on approval pushes that branch and opens
 the change — or updates the one named by `change` — with the brokered
-credential, exactly as for a session it started.
+credential, exactly as for a session it started. The tool definitions carry the
+writing rules, since a harness sees nothing else: `body` is a short description for
+the repository's reviewers (at most 1,500 characters), `note` is the operator's
+summary and never reaches the forge, and `show_work` takes captures of the change
+working, not prose and not the changed files themselves.
 
 To contribute to a repository you cannot push to, push to your fork: pass
 `head_project` (your fork's `owner/name`) with `project` set to the upstream

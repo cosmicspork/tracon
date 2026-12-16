@@ -16,6 +16,7 @@
 // A request the state holds open on purpose lets "Loading…" stand.
 //
 // src/lib/ui-audit.test.ts fails when a screen or Settings section has no state.
+// On a review, a paragraph of rendered Markdown shown twice is an error.
 //
 // A state module default-exports an array of:
 //
@@ -273,6 +274,21 @@ async function shoot(browser, state, sizeName, scheme) {
     if (state.act) {
       await state.act(page, { size: sizeName, scheme })
       await settle('after its act')
+    }
+    // A review shows each paragraph of the agent's text once: the forge
+    // text under On the forge, the summary in its row (#1583).
+    if (state.area === 'review') {
+      const repeated = await page.evaluate(() => {
+        const seen = new Map()
+        for (const el of document.querySelectorAll('.md p, .md li')) {
+          if (!el.checkVisibility?.()) continue
+          const text = el.textContent.trim().replace(/\s+/g, ' ')
+          if (text.length < 30) continue
+          seen.set(text, (seen.get(text) ?? 0) + 1)
+        }
+        return [...seen].filter(([, n]) => n > 1).map(([t]) => t.slice(0, 60))
+      })
+      for (const text of repeated) errors.push(`shown twice: ${text}`)
     }
     // A whole page is taken by growing the window to fit it, not with
     // fullPage: that stitches past the viewport, leaving the sticky rail
