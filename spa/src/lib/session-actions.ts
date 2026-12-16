@@ -38,7 +38,7 @@ export function composerState(
     const said = reason.charAt(0).toUpperCase() + reason.slice(1)
     return {
       disabled: false,
-      placeholder: `${said}. Queue a message: the agent gets it in its next tracon tool result, or when the turn ends.`,
+      placeholder: `${said}. Queue a message for the agent.`,
       queues: true,
     }
   }

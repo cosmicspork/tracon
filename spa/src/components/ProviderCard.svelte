@@ -603,7 +603,7 @@
             {#if discovered}
               <small class="note">An entry with a listed model's id changes only what it sets; another id adds a model; Hide leaves one out of the picker.</small>
             {:else if defaulted && models.length}
-              <small class="note">Built-in defaults: node.toml names no models for {p.name}. Saving an edit writes the list to node.toml; removing every model writes <code>models = []</code>, which offers none.</small>
+              <small class="note">Built-in defaults. Editing saves your own list to node.toml.</small>
             {/if}
             {#if models.length}
               <div class="mrow mhead" aria-hidden="true">
@@ -625,7 +625,7 @@
                 </div>
               {/each}
             {:else if !discovered}
-              <div class="empty">No models declared: nothing is offered under {p.name}.</div>
+              <div class="empty">No models: this provider offers none.</div>
             {/if}
             {#if editable && save}
               <div class="model-acts">

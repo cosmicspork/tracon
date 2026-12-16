@@ -208,7 +208,7 @@ export function queuedStatus(delivery: QueuedDelivery | undefined, ended: boolea
   if (!delivery)
     return ended
       ? 'queued · never delivered: the session ended first'
-      : 'queued · the agent gets it in its next tracon tool result, or when this turn ends'
+      : 'queued · reaches the agent by the end of this turn'
   const where = delivery.via === 'tool' ? `in the ${delivery.tool || 'tool'} result` : 'as the next prompt'
   return ['delivered', where, at].filter(Boolean).join(' · ')
 }

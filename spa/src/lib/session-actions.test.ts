@@ -31,7 +31,7 @@ test('a running turn takes a message to queue rather than refusing it', () => {
   expect(typing.queues).toBe(true)
   expect(typing.placeholder).not.toContain('disabled')
   expect(typing.placeholder).toBe(
-    'A turn is running. Queue a message: the agent gets it in its next tracon tool result, or when the turn ends.',
+    'A turn is running. Queue a message for the agent.',
   )
 })
 

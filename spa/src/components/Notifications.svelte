@@ -84,7 +84,7 @@
 
 <Card title="This device" note="This browser only.">
   {#if desktop}
-    <p class="dim">The desktop app uses this device’s tray. Browser push subscriptions are managed by the serving node.</p>
+    <p class="dim">The desktop app notifies through the system tray.</p>
   {:else if !supported}
     <p class="dim">Push is not available in this browser.{#if needsInstall} On iOS, add tracon to the Home Screen first.{/if}</p>
   {:else}

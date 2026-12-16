@@ -8656,7 +8656,7 @@ async fn a_review_says_whether_a_forge_token_is_bound_before_approval() {
         readiness["note"]
             .as_str()
             .unwrap()
-            .contains("only known when GitHub answers"),
+            .contains("GitHub hasn't been asked whether this channel's token can push"),
         "a bound token is not reported as permission: {readiness}"
     );
 }

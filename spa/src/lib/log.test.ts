@@ -503,7 +503,7 @@ test('a queued message says where it went, or that it is still waiting', () => {
   expect(queuedStatus(delivered.get('m1'), false, '14:02')).toBe('delivered · in the review_status result · 14:02')
   expect(queuedStatus(delivered.get('m2'), false)).toBe('delivered · as the next prompt')
   expect(queuedStatus(undefined, false)).toBe(
-    'queued · the agent gets it in its next tracon tool result, or when this turn ends',
+    'queued · reaches the agent by the end of this turn',
   )
   expect(queuedStatus(undefined, true)).toBe('queued · never delivered: the session ended first')
   expect(eventLine(events[3])?.text).toBe('your queued message reached the agent · in the review_status result')

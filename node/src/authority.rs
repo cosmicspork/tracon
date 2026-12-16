@@ -433,8 +433,8 @@ pub fn publication_readiness(
         "project": target.project,
         "problem": problem,
         "note": format!(
-            "A {forge} token is bound to this channel. Whether it may push to {} is only \
-             known when {forge} answers.",
+            "{forge} hasn't been asked whether this channel's token can push to {}; \
+             publishing reports it if not.",
             target.project
         ),
         "settings": settings,
