@@ -882,7 +882,7 @@
   {#if !desktopUpdate && !desktopSetup && !desktopUpdatesAvailable()}
     <Card title="Version" note="This page, and the release each node runs.">
       <dl class="kv">
-        <dt>this page</dt><dd>{versionLabel(__TRACON_VERSION__, __TRACON_BUILD__) || 'unknown build'}</dd>
+        <dt>This page</dt><dd>{versionLabel(__TRACON_VERSION__, __TRACON_BUILD__) || 'unknown build'}</dd>
         {#each store.nodes as node (node.id)}
           <dt>{node.name}{node.is_self ? ' · serving' : ''}</dt>
           <dd>{versionLabel(node.application_version, node.application_build) || 'not reported'}{node.is_self || node.reachable ? '' : ' · last reported'}</dd>

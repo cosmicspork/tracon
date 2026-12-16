@@ -204,12 +204,12 @@
                 {:else}
                   {@render fact('runtime', c.runtime === 'mismatch', `${c.runtime}${c.pinned ? ` · expects ${c.pinned}` : ''}${c.found ? ` · reports ${c.found}` : ''}`)}
                 {/if}
-                <dt>models</dt><dd>{c.models.state === 'unknown' ? 'unknown — node has not reported models' : c.models.state === 'none_offered' ? 'none offered' : `${c.models.offered} offered`}</dd>
+                <dt>Models</dt><dd>{c.models.state === 'unknown' ? 'unknown — node has not reported models' : c.models.state === 'none_offered' ? 'none offered' : `${c.models.offered} offered`}</dd>
                 {@render fact('app', c.application.state === 'mismatch', comparison(c.application, 'its application version'))}
                 {@render fact('wire', c.wire.state === 'mismatch', comparison(c.wire, 'its wire contract'))}
                 {@render fact('policy signer', c.policy.identity.state === 'mismatch', comparison(c.policy.identity, 'a policy signing identity', 'trust identity differs'))}
                 {@render fact('policy bundle', c.policy.bundle.state === 'mismatch', comparison(c.policy.bundle, 'a policy bundle hash', 'policy rollout needed'))}
-                <dt>policy receipt</dt><dd>{receipt(c.policy.receipt, member.self)}</dd>
+                <dt>Policy receipt</dt><dd>{receipt(c.policy.receipt, member.self)}</dd>
               </dl>
               {#if member.listed === false}
                 <p class="note unlisted" role="status">

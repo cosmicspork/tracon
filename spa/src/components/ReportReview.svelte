@@ -36,8 +36,7 @@
 
 <header class="head">
   <div>
-    <span class="overline">Narrative report · <Name kind="report" id={report.id} renamable /></span>
-    <h1>{report.title}</h1>
+    <h1>{report.title} <small class="id">Narrative report · <Name kind="report" id={report.id} renamable /></small></h1>
     <p>Operator feedback, without code changes or publication.</p>
   </div>
   <span class="state">{report.state === 'acknowledged' ? 'Acknowledged' : report.state === 'revising' ? 'Changes requested' : waiting ? 'Awaiting operator' : 'Receipt unavailable'}</span>
@@ -75,13 +74,14 @@
 
 <style>
   .head { display: flex; justify-content: space-between; gap: 16px; align-items: start; margin-bottom: 20px; }
-  .overline, .state { font: 12px var(--mono); color: var(--ink2); text-transform: uppercase; letter-spacing: .08em; }
+  .state { font: 500 12px var(--sans); color: var(--ink2); }
   h1 { margin: 4px 0; font: 600 28px var(--sans); }
+  h1 .id { font: 400 13px var(--sans); color: var(--dim); white-space: nowrap; }
   p { margin: 0; color: var(--ink2); }
   .state { border: 1px solid var(--rule); padding: 5px 8px; white-space: nowrap; }
   .meta { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px 16px; margin: 0 0 20px; font: 12px var(--mono); }
   .meta div { min-width: 0; }
-  dt { color: var(--dim); } dd { margin: 2px 0 0; overflow-wrap: anywhere; }
+  dt { font: 500 12px var(--sans); color: var(--dim); } dd { margin: 2px 0 0; overflow-wrap: anywhere; }
   /* A long name in a narrow column wraps rather than running off the page. */
   dd :global(.name) { white-space: normal; }
   .body { overflow-wrap: anywhere; border-block: 1px solid var(--rule); padding: 18px 0; line-height: 1.55; max-width: 80ch; }

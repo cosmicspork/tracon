@@ -32,7 +32,6 @@
 </script>
 
 <section class="setupcard" aria-labelledby="setup-title">
-  <span class="eyebrow">Run here</span>
   <h2 id="setup-title">Set up {name} to run work</h2>
   <p class="lede">
     {words[left] ?? left} step{left === 1 ? '' : 's'} left. The composer appears once a model is offered to a channel this node belongs to.
@@ -65,12 +64,6 @@
     box-shadow: inset 0 0 0 1px var(--rule);
     padding: 16px 18px 14px;
     max-width: 760px;
-  }
-  .eyebrow {
-    font: 10.5px var(--mono);
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--dim);
   }
   h2 {
     margin: 4px 0 2px;

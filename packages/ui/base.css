@@ -552,11 +552,11 @@ textarea.input { line-height: 1.5; }
 }
 .input:disabled, .select:disabled { opacity: 0.5; cursor: not-allowed; }
 .on-s1 .input, .on-s1 .select, .input.on-s1, .select.on-s1, .card .input, .card .select { background-color: var(--s2); }
-/* A labelled control: the label (a first span) in the small mono caps
-   Settings uses, the control, then an optional hint (small). .lbl-caps is
-   the same label on its own. */
+/* A labelled control: the label (a first span) in small sans, sentence
+   case, the control, then an optional hint (small). .lbl-caps is the same
+   label on its own (the name is kept for plugin pages that use it). */
 .field { display: grid; gap: 4px; min-width: 0; }
-.field > span:first-child, .lbl-caps { font: 11px var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--dim); }
+.field > span:first-child, .lbl-caps { font: 500 12px var(--sans); color: var(--dim); }
 .field > small { font-size: 12px; color: var(--dim); }
 .field > .input, .field > .select { width: 100%; }
 /* Fields on a grid: two columns (or three, .three) on a wide page, one on a
@@ -621,7 +621,7 @@ details.card[open] > summary.chead { padding-bottom: 8px; }
 /* A data table: mono figures, a caps head, ruled rows; .num right-aligns a
    figure. */
 .dt { width: 100%; border-collapse: collapse; font: 12.5px var(--mono); }
-.dt th { text-align: left; font: 400 11px var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--dim); padding: 6px 10px; }
+.dt th { text-align: left; font: 500 12px var(--sans); color: var(--dim); padding: 6px 10px; }
 .dt td { padding: 8px 10px; border-top: 1px solid var(--rule); color: var(--ink2); }
 .dt td:first-child { font: 500 13.5px var(--sans); color: var(--ink); }
 .dt .num { text-align: right; }
@@ -713,7 +713,7 @@ details.card[open] > summary.chead { padding-bottom: 8px; }
 :where(.decision-page) .head.done .t em { color: var(--dim); }
 :where(.decision-page) .head .t small { display: block; font: 12px var(--mono); color: var(--dim); margin-top: 2px; }
 :where(.decision-page) .kv { grid-template-columns: max-content 1fr; gap: 5px 16px; font: 13.5px/1.5 var(--sans); }
-:where(.decision-page) .kv dt { font: 11px var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--dim); padding-top: 3px; }
+:where(.decision-page) .kv dt { font: 500 12px var(--sans); color: var(--dim); padding-top: 3px; }
 :where(.decision-page) .kv dd { margin: 0; min-width: 0; color: inherit; overflow-wrap: anywhere; }
 :where(.decision-page) .kv dd.m { font: 12.5px var(--mono); color: var(--ink2); }
 :where(.decision-page) .doc { background: var(--s1); border-radius: 4px; padding: 10px 14px 4px; min-width: 0; }
@@ -722,13 +722,11 @@ details.card[open] > summary.chead { padding-bottom: 8px; }
   justify-content: space-between;
   align-items: baseline;
   gap: 10px;
-  font: 11px var(--mono);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font: 500 12px var(--sans);
   color: var(--dim);
   margin-bottom: 6px;
 }
-:where(.decision-page) .dochead .lnk { text-transform: none; letter-spacing: 0; font-size: 12px; }
+:where(.decision-page) .dochead .lnk { font-size: 12px; }
 :where(.decision-page) summary.dochead { cursor: pointer; display: list-item; padding-bottom: 6px; }
 :where(.decision-page) .src, :where(.decision-page) .request pre {
   margin: 0 0 10px;

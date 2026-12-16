@@ -52,7 +52,7 @@
       <label class="name" for={id}>{field.label}</label>
     {/if}
     <span class="badge" class:live={field.spec.apply === 'live'} title={field.spec.apply === 'live' ? 'Applies to the running node' : 'Applies after the node restarts'}>
-      {field.spec.apply === 'live' ? 'live' : owed ? 'restart owed' : 'needs restart'}
+      {field.spec.apply === 'live' ? 'Live' : owed ? 'Restart owed' : 'Needs restart'}
     </span>
   </div>
   <code class="key">{field.key}</code>
@@ -198,9 +198,7 @@
     overflow-wrap: anywhere;
   }
   .badge {
-    font: 500 10.5px var(--mono);
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
+    font: 500 12px var(--sans);
     color: var(--wait);
     white-space: nowrap;
   }

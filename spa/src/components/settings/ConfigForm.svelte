@@ -417,7 +417,7 @@
             <div class="map" data-key={map.key}>
               <div class="head">
                 <span class="name">{map.label}</span>
-                <span class="badge" class:live={map.spec.apply === 'live'}>{map.spec.apply === 'live' ? 'live' : 'needs restart'}</span>
+                <span class="badge" class:live={map.spec.apply === 'live'}>{map.spec.apply === 'live' ? 'Live' : 'Needs restart'}</span>
               </div>
               <code class="key">{map.key}.&lt;name&gt;</code>
               {#if !map.editable && map.whyNot}<small class="why">{map.whyNot}</small>{/if}
@@ -552,9 +552,7 @@
     max-width: 420px;
   }
   .facts dt {
-    font: 500 11px var(--mono);
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
+    font: 500 12px var(--sans);
     color: var(--ink2);
   }
   .section {
@@ -677,9 +675,7 @@
     overflow-wrap: anywhere;
   }
   .badge {
-    font: 500 10.5px var(--mono);
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
+    font: 500 12px var(--sans);
     color: var(--wait);
   }
   .badge.live {

@@ -106,10 +106,8 @@
   }
   h3 {
     margin: 10px 0 0;
-    font: 11px var(--mono);
+    font: 500 12px var(--sans);
     color: var(--dim);
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
   }
   p {
     margin: 0;

@@ -105,10 +105,10 @@
 
   {#if selection}
     <dl class="kv picked">
-      <dt>entry</dt><dd>{selection.entryPath}</dd>
-      <dt>files</dt><dd>{selection.files.length}</dd>
-      <dt>size</dt><dd>{selection.totalBytes.toLocaleString()} bytes</dd>
-      <dt>channel</dt><dd>{channel}</dd>
+      <dt>Entry</dt><dd>{selection.entryPath}</dd>
+      <dt>Files</dt><dd>{selection.files.length}</dd>
+      <dt>Size</dt><dd>{selection.totalBytes.toLocaleString()} bytes</dd>
+      <dt>Channel</dt><dd>{channel}</dd>
     </dl>
     <form class="slugform" onsubmit={(event) => { event.preventDefault(); void upload() }}>
       <label class="field"><span>Slug</span><input class="input mono" bind:value={slug} disabled={replacing} placeholder="ref-document" /></label>

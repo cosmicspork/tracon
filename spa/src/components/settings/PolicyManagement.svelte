@@ -280,12 +280,12 @@
     <p class="dim">Reading installed files and the running policy…</p>
   {:else if status}
     <dl class="kv two" aria-label="Running policy">
-      <dt>running</dt>
+      <dt>Running</dt>
       <dd
         ><span class="v">v{status.running.version} · {status.running.rule_count} rules</span>
         {#if status.running.trusted}<span class="chip">trusted · running</span>{:else}<span class="chip warn">untrusted · unmatched actions ask</span>{/if}</dd
       >
-      <dt>installed</dt>
+      <dt>Installed</dt>
       <dd>
         {#if status.installation}
           from {#if status.installation.source_node}{nodeDisplayName(store.nodes, status.installation.source_node)}{:else}unknown{/if} · {when(status.installation.applied_ms)}
@@ -295,7 +295,7 @@
           nothing installed
         {/if}
       </dd>
-      {#if status.key_holders}<dt>key</dt><dd>{holderNames || 'no node known'}</dd>{/if}
+      {#if status.key_holders}<dt>Key</dt><dd>{holderNames || 'no node known'}</dd>{/if}
     </dl>
     {#if showDetails}
       <p class="details small">

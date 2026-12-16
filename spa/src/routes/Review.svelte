@@ -1981,9 +1981,7 @@
     margin: 0;
   }
   .facts dt {
-    font: 11px var(--mono);
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
+    font: 500 12px var(--sans);
     color: var(--dim);
     padding-top: 3px;
   }
