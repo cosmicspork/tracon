@@ -4,9 +4,17 @@
   // such order. Then the reviews from the other sessions the same
   // coordinator started, which go with this one (#1289).
   import Name from './Name.svelte'
+  import { asked } from '../lib/reviewDependencies'
   import type { ReviewDependencies } from '../lib/types'
 
-  let { dependencies }: { dependencies: ReviewDependencies | null | undefined } = $props()
+  let {
+    dependencies,
+    checking = false,
+  }: {
+    dependencies: ReviewDependencies | null | undefined
+    /** The forge is being asked whether the ones waiting on a merge have merged. */
+    checking?: boolean
+  } = $props()
 
   const after = $derived(dependencies?.after ?? [])
   const before = $derived(dependencies?.before ?? [])
@@ -18,7 +26,8 @@
   <div class="deps m">
     {#each after as d (d.review_id)}
       <span class:ok={d.satisfied} class:wait={!d.satisfied}
-        >after <Name kind="review" id={d.review_id} href="/reviews/{d.review_id}" hint={d.title ?? undefined} /> · {d.says}</span
+        >after <Name kind="review" id={d.review_id} href="/reviews/{d.review_id}" hint={d.title ?? undefined} />
+        {#if checking && asked(d)}<span class="spin ring" aria-hidden="true"></span> checking whether it has merged{:else}· {d.says}{/if}</span
       >
     {/each}
     {#each before as d (d.review_id)}
@@ -50,6 +59,23 @@
 {/if}
 
 <style>
+  .ring {
+    --spin-duration: 0.8s;
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    margin: 0 2px 0 4px;
+    border: 2px solid currentColor;
+    border-top-color: transparent;
+    border-radius: 50%;
+    vertical-align: -1px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .ring {
+      animation: none;
+      border-top-color: currentColor;
+    }
+  }
   .deps {
     display: flex;
     flex-wrap: wrap;

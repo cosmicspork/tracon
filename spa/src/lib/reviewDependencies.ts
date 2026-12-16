@@ -17,6 +17,29 @@ export function waitsOnLine(deps: ReviewDependencies | null | undefined): string
   return waiting.map((d) => `waits on ${nameOf('review', d.review_id)} · ${d.says}`).join(', ')
 }
 
+/** Waiting on a merge is what the forge, asked as the page opens, can settle. */
+const ASKED = 'waiting on merge'
+
+/**
+ * While the forge is being asked: `waits for GitHub to say whether <name>
+ * has merged` for each dependency it can settle, else the line as it stands.
+ */
+export function checkingLine(deps: ReviewDependencies | null | undefined, provider: string): string | null {
+  const asked = unmet(deps).filter((d) => d.says === ASKED)
+  if (asked.length === 0) return waitsOnLine(deps)
+  const names = asked.map((d) => nameOf('review', d.review_id)).join(', ')
+  return `waits for ${forgeName(provider)} to say whether ${names} ${asked.length > 1 ? 'have' : 'has'} merged`
+}
+
+/** Whether a dependency is one the forge is being asked about. */
+export function asked(d: ReviewDependency): boolean {
+  return !d.satisfied && d.says === ASKED
+}
+
+function forgeName(provider: string): string {
+  return provider === 'gitlab' ? 'GitLab' : provider === 'github' ? 'GitHub' : 'the forge'
+}
+
 /**
  * The reason an approval made anyway carries, kept as the verdict's reason
  * on the node; undefined when nothing waits, so an ordinary approval sends

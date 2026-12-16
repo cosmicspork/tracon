@@ -614,6 +614,42 @@ export default [
     ),
   }),
 
+  state('after-merged-late', 'Publishes after a change the forge says has merged', {
+    note: 'Opens on what following last saw ("waiting on merge"), then the forge answers that it merged and the dependency reads satisfied.',
+    detail: raw(
+      details({
+        forge_pending: true,
+        dependencies: {
+          after: [{ review_id: 'r-docs-0192', title: 'docs: the retry default is 5, and the queue is capped', state: 'approved', says: 'waiting on merge', satisfied: false }],
+          before: [],
+        },
+      }),
+    ),
+    api: {
+      [`/api/reviews/${ID}/forge`]: {
+        dependencies: {
+          after: [{ review_id: 'r-docs-0192', title: 'docs: the retry default is 5, and the queue is capped', state: 'approved', says: 'merged', satisfied: true }],
+          before: [],
+        },
+        protection: null,
+      },
+    },
+  }),
+
+  state('after-checking', 'Publishes after a change, while the forge is asked whether it merged', {
+    note: 'The forge never answers: the dependency reads "checking whether it has merged" with a spinner, and the verdict bar says Approve waits for GitHub, with no Approve anyway yet.',
+    detail: raw(
+      details({
+        forge_pending: true,
+        dependencies: {
+          after: [{ review_id: 'r-docs-0192', title: 'docs: the retry default is 5, and the queue is capped', state: 'approved', says: 'waiting on merge', satisfied: false }],
+          before: [],
+        },
+      }),
+    ),
+    api: { [`/api/reviews/${ID}/forge`]: () => new Promise(() => {}) },
+  }),
+
   state('loading', 'Loading', {
     note: 'The review request never answers.',
     detail: () => new Promise(() => {}),

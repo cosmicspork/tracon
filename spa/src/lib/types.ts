@@ -869,6 +869,12 @@ export interface SinceReviewed {
   responses: FeedbackResponse[]
 }
 
+/** What a review's detail leaves to the forge, asked of it when requested. */
+export interface ReviewForge {
+  dependencies?: ReviewDependencies | null
+  protection?: BaseProtection | null
+}
+
 export interface ReviewDetails {
   review: Review
   /**
@@ -970,10 +976,13 @@ export interface ReviewDetails {
   change_draft?: ChangeDraft | null
   /**
    * For a review that pushes straight to its base: what protects the base,
-   * read from the forge as the page opened. Null otherwise; absent from a
-   * node that predates it.
+   * as the forge says it. Null in the detail, which leaves the forge to
+   * `forge_pending`; absent from a node that predates it.
    */
   protection?: BaseProtection | null
+  /** The node holds more to ask of the forge than it answered with:
+      `GET /api/reviews/{id}/forge` asks it, so the page need not wait. */
+  forge_pending?: boolean
 }
 
 export interface ForgeIdentity {

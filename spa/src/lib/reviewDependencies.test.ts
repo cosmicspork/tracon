@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { afterLine, anywayReason, unmet, waitsOnLine } from './reviewDependencies'
+import { afterLine, anywayReason, checkingLine, unmet, waitsOnLine } from './reviewDependencies'
 import { nameOf } from './names'
 import { unavailable } from './verdicts'
 import type { ReviewDependencies } from './types'
@@ -34,4 +34,15 @@ test('a home row names what it publishes after', () => {
   expect(afterLine(['a1'])).toBe(`after ${nameOf('review', 'a1')}`)
   expect(afterLine([])).toBeNull()
   expect(afterLine(undefined)).toBeNull()
+})
+
+test('while the forge is asked, approve waits on its answer, not on the merge', () => {
+  const one = deps(['b2', 'waiting on merge', false])
+  expect(checkingLine(one, 'github')).toBe(`waits for GitHub to say whether ${nameOf('review', 'b2')} has merged`)
+  const two = deps(['b2', 'waiting on merge', false], ['b3', 'waiting on merge', false])
+  expect(checkingLine(two, 'gitlab')).toContain('have merged')
+  // Nothing the forge can settle: the line is the usual one.
+  const review = deps(['b2', 'waiting on review', false])
+  expect(checkingLine(review, 'github')).toBe(waitsOnLine(review))
+  expect(checkingLine(deps(['b2', 'merged', true]), 'github')).toBeNull()
 })
