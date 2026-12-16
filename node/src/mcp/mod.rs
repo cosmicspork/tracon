@@ -2461,46 +2461,6 @@ impl Tools {
         Some((server.clone(), remote))
     }
 
-    /// How a call to another server's tool is answered under `policy`, from
-    /// the policy's own standing for it; `None` for a tool that is not
-    /// another server's.
-    pub fn upstream_decision(
-        &self,
-        policy: &Policy,
-        name: &str,
-        standing: crate::policy::Standing,
-    ) -> Option<Decision> {
-        let policy_decision = Decision {
-            verdict: standing.verdict,
-            rule_id: standing.rule_id,
-            reason: standing.reason,
-        };
-        if let Some(pt) = self.plugin_tool(name) {
-            let entry = upstream::Entry::plugin(&pt.plugin, pt.entry.as_ref());
-            let decision = upstream::decide(&entry, &pt.tool, policy, policy_decision);
-            // As [`Self::decide`] has it: allowed by name is not allowed.
-            if pt.consequential() && decision.verdict == Verdict::Allow {
-                return Some(Decision {
-                    verdict: Verdict::Ask,
-                    rule_id: None,
-                    reason: Some(format!(
-                        "{name} is consequential: each call is asked unless a {} grant names \
-                         that one call",
-                        crate::authority::PLUGIN_CALL
-                    )),
-                });
-            }
-            return Some(decision);
-        }
-        let (server, remote) = self.upstream_tool(name)?;
-        Some(upstream::decide(
-            &upstream::Entry::server(&server),
-            &remote,
-            policy,
-            policy_decision,
-        ))
-    }
-
     /// The input schema another server gave one of its tools, as offered.
     pub fn upstream_schema(&self, name: &str) -> Option<Value> {
         let live = self.cfg.live();

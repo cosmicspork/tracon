@@ -980,17 +980,6 @@ impl Store {
         Ok(rows)
     }
 
-    /// Every permission request a session raised, resolved or not.
-    pub fn permissions_for_session(&self, session_id: &str) -> Result<Vec<PermissionRow>> {
-        let conn = self.conn.lock().unwrap();
-        let mut stmt = conn
-            .prepare("SELECT * FROM permission_request WHERE session_id=?1 ORDER BY created_ms")?;
-        let rows = stmt
-            .query_map([session_id], PermissionRow::from_row)?
-            .collect::<std::result::Result<_, _>>()?;
-        Ok(rows)
-    }
-
     /// The same bay, each request carrying the intent of the session that
     /// raised it. This is what the operator's queue is built from: answering
     /// "may I run this" without knowing what the session was started to do is
