@@ -46,11 +46,18 @@ pub const LISTING: &str = "tracon-shown.html";
 const MAX_TITLE_CHARS: usize = 200;
 const MAX_MARKDOWN_BYTES: usize = 256 * 1024;
 
-pub fn definitions() -> Vec<Value> {
+/// With `browser`, the node's catalogue holds a `browser` service, and the
+/// description says how to capture a screen with it.
+pub fn definitions(browser: bool) -> Vec<Value> {
+    let capture = if browser {
+        " For a screen, start the `browser` service and capture it with `rodney`."
+    } else {
+        ""
+    };
     vec![json!({
         "name": SHOW,
-        "description": "Show the operator what you built, beside the diff they review: a changed \
-                        screen, a before and after, a short account of what you tried. It is \
+        "description": format!("Show the operator what you built, beside the diff they review: a changed \
+                        screen, a before and after, a short account of what you tried.{capture} It is \
                         your account to help them decide, not verification, and it stays in \
                         tracon — the pull request gets prose only, written for its reviewers, \
                         so anything meant for the operator alone belongs here and not in the \
@@ -70,7 +77,7 @@ pub fn definitions() -> Vec<Value> {
                         propose rather than work you did: usually an HTML page bundled with \
                         `paths` and `entry`, showing the options for the operator to choose \
                         from. It is shown like any other shown work, labelled as a proposal. In \
-                        a plan session everything shown is a proposal.",
+                        a plan session everything shown is a proposal."),
         "inputSchema": {
             "type": "object",
             "properties": {

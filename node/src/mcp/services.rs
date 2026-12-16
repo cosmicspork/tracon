@@ -24,13 +24,33 @@ pub const BROWSER: &str = "browser";
 
 pub fn definitions(cfg: &Config) -> Vec<Value> {
     let names: Vec<&str> = cfg.service.iter().map(|s| s.name.as_str()).collect();
-    definitions_for(&names, &sidecars::describe(cfg))
+    definitions_for(&names, &sidecars::describe(cfg), browser_port(cfg))
+}
+
+/// The port of the catalogue's `browser`, when it holds one.
+pub fn browser_port(cfg: &Config) -> Option<u16> {
+    cfg.service
+        .iter()
+        .find(|s| s.name == BROWSER)
+        .map(|s| s.port)
+}
+
+/// How a session drives the catalogue's browser listening on `port`: with
+/// `rodney`, which the stock sandbox base carries (#1586).
+pub fn browser_howto(port: u16) -> String {
+    format!(
+        "A browser exposes the Chrome DevTools Protocol on 127.0.0.1 at its port. `rodney` is \
+         installed to drive it: `rodney connect 127.0.0.1:{port}`, then `rodney open <url>`, \
+         `rodney click <selector>`, `rodney screenshot <file.png>`; `rodney --help` lists the \
+         rest. Show the screenshots with show_work."
+    )
 }
 
 /// The tools for a catalogue of `names`. With none, `name` is any text: that
 /// is the schema an operator's edit of a held call is checked against, since
-/// the catalogue it was asked from may have changed since.
-pub fn definitions_for(names: &[&str], offered: &str) -> Vec<Value> {
+/// the catalogue it was asked from may have changed since. `browser` is the
+/// port of a `browser` among them.
+pub fn definitions_for(names: &[&str], offered: &str, browser: Option<u16>) -> Vec<Value> {
     let mut name = json!({
         "type": "string",
         "description": "The service's name in the node's catalogue.",
@@ -43,6 +63,9 @@ pub fn definitions_for(names: &[&str], offered: &str) -> Vec<Value> {
         "minimum": 0,
         "description": "Seconds to wait for it to become ready (capped). Default 30.",
     });
+    let browser = browser
+        .map(|port| format!(" {}", browser_howto(port)))
+        .unwrap_or_default();
     vec![
         json!({
             "name": START,
@@ -50,10 +73,8 @@ pub fn definitions_for(names: &[&str], offered: &str) -> Vec<Value> {
                 "Start a service from the node's catalogue in this session's sandbox, by name, and \
                  wait for it to answer. It shares this session's network: reach it on \
                  127.0.0.1 at its port, and it reaches what this session can and nothing \
-                 more. It runs until the session ends; starting it again is harmless. A \
-                 browser exposes the Chrome DevTools Protocol, which Playwright's \
-                 `connectOverCDP` or a browser MCP can drive; screenshots it takes can be \
-                 shown with show_work. A database (postgres, redis) starts empty unless \
+                 more. It runs until the session ends; starting it again is harmless.{browser} \
+                 A database (postgres, redis) starts empty unless \
                  this repository keeps its data between sessions, which the operator \
                  decides: the result's `data` says which. Offered here: {offered}."
             ),
@@ -115,5 +136,38 @@ pub async fn call(
     match name {
         START => sidecars::start(&cx, service, wait).await,
         _ => sidecars::status(&cx, service, wait).await,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn description(tools: &[Value], name: &str) -> String {
+        let tool = tools.iter().find(|t| t["name"] == name).unwrap();
+        tool["description"].as_str().unwrap().to_string()
+    }
+
+    /// The catalogue's browser is driven with the `rodney` the stock base
+    /// carries, at the catalogue entry's own port; a catalogue without one
+    /// says nothing of it (#1586).
+    #[test]
+    fn a_browser_in_the_catalogue_is_driven_with_rodney_at_its_own_port() {
+        let with = definitions_for(&["browser", "postgres"], "browser, postgres", Some(9333));
+        let start = description(&with, START);
+        assert!(start.contains("`rodney connect 127.0.0.1:9333`"), "{start}");
+        assert!(start.contains("rodney screenshot"), "{start}");
+        assert!(!start.contains("9222"), "{start}");
+
+        let without = definitions_for(&["postgres"], "postgres", None);
+        assert!(!description(&without, START).contains("rodney"));
+        let show = |browser| {
+            description(
+                &crate::mcp::show::definitions(browser),
+                crate::mcp::show::SHOW,
+            )
+        };
+        assert!(show(true).contains("capture it with `rodney`"));
+        assert!(!show(false).contains("rodney"));
     }
 }

@@ -132,12 +132,16 @@ mod tests {
         all.extend(operator::definitions());
         all.extend(egress::definitions());
         all.extend(crate::mcp::fetch::definitions());
-        all.extend(show::definitions());
+        all.extend(show::definitions(true));
         all.extend(stash::definitions());
         all.extend(setup::definitions());
         all.extend(work::definitions());
         all.extend(approvals::definitions());
-        all.extend(services::definitions_for(&["browser"], "browser"));
+        all.extend(services::definitions_for(
+            &["browser"],
+            "browser",
+            Some(9222),
+        ));
         all
     }
 

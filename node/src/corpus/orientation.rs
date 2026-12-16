@@ -859,7 +859,9 @@ fn exercising(tools: &[String], services: &[String]) -> String {
     }
     let browser = services.iter().any(|s| s == crate::mcp::services::BROWSER);
     let run = if browser && has(crate::mcp::services::START) {
-        "run it (`service_start` with `browser` gives you a headless browser beside you), "
+        "run it (`service_start` with `browser` gives you a headless browser beside you; drive \
+         it with `rodney`, `rodney connect 127.0.0.1:<its port>` then `rodney open`, \
+         `rodney click` and `rodney screenshot`), "
     } else {
         "run it in your worktree, "
     };
@@ -2169,13 +2171,17 @@ mod tests {
         all.extend(operator::definitions());
         all.extend(egress::definitions());
         all.extend(fetch::definitions());
-        all.extend(show::definitions());
+        all.extend(show::definitions(true));
         all.extend(branch::definitions());
         all.extend(stash::definitions());
         all.extend(setup::definitions());
         all.extend(work::definitions());
         all.extend(approvals::definitions());
-        all.extend(services::definitions_for(&["browser"], "browser"));
+        all.extend(services::definitions_for(
+            &["browser"],
+            "browser",
+            Some(9222),
+        ));
         let node: Vec<String> = all
             .iter()
             .map(|tool| tool["name"].as_str().unwrap().to_string())
