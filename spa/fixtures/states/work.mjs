@@ -986,7 +986,7 @@ const states = [
     route: `/?item=${ID.limits}&phase=execute`,
     title: 'Launch: nothing ready (node degraded)',
     since: '#387',
-    note: 'Start reads "Cannot run here" and is disabled; the readiness banner says why.',
+    note: 'Start stays "Start" and is disabled, described by the repository segment; the readiness banner says why.',
     api: launchApi(planned, {
       readiness: {
         channel: 'personal',
@@ -1019,7 +1019,7 @@ const states = [
     route: `/?item=${ID.limits}&phase=execute`,
     title: 'Launch: preparation would refuse the devcontainer',
     since: '#388',
-    note: 'preparation line, crit summary when blocking, each incompatibility with where its work belongs; Start reads "Cannot prepare" and is disabled',
+    note: 'preparation line, crit summary when blocking, each incompatibility with where its work belongs; Start stays "Start" and is disabled, described by the preparation banner',
     api: launchApi(planned, {
       preparation: PREP_BLOCKED,
     }),
