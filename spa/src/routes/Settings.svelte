@@ -867,7 +867,7 @@
           <div class="srow mesh-result">
             <div class="grow">
               <div class="nm">Serving node prepared</div>
-              <div class="qrow-meta"><span>hub URL: {meshInit.hub_url}</span></div>
+              <div class="qrow-meta"><span>hub URL <code>{meshInit.hub_url}</code></span></div>
               <label class="field"><span>Hub admission value</span><input class="input mono" value={meshInit.admit_with} readonly /></label>
               <div class="form-acts">
                 <button class="lnk" onclick={copyAdmit}>{admitCopied ? 'Copied' : 'Copy'}</button>
@@ -1136,7 +1136,7 @@
               <div class="grow">
                 <div class="nm">{item.verdict} {item.action}{#if item.revoked_ms !== null}{' '}<span class="chip off">revoked</span>{/if}</div>
                 <div class="qrow-meta">
-                  <span>{item.target}</span>
+                  <span><code>{item.target}</code></span>
                   <span>{item.channel}</span>
                   {#if item.session_id}<span><Name kind="session" id={item.session_id} href="/sessions/{item.session_id}" /></span>{/if}
                   {#if item.revision}<span>revision {item.revision}</span>{/if}
@@ -1544,7 +1544,7 @@
   }
   .why {
     margin: 0;
-    font: 12.5px var(--mono);
+    font: 13px var(--sans);
     color: var(--crit);
   }
   .why b {
@@ -1584,7 +1584,7 @@
   .issued p {
     margin: 0;
     color: var(--wait);
-    font: 12.5px var(--mono);
+    font: 13px var(--sans);
   }
   .qr :global(svg) {
     width: 180px;

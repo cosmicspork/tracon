@@ -129,7 +129,7 @@
           <div class="qrow-meta">
             {#if c.channels.length}<span>{c.channels.join(', ')}</span>{:else}<span class="chip off">no channel · unusable until bound</span>{/if}
             <span>{c.nodes.length === 0 ? 'serving node only' : `${c.nodes.length} peer cop${c.nodes.length === 1 ? 'y' : 'ies'}`}</span>
-            {#if c.env_keys.length}<span>{c.env_keys.join(', ')}</span>{/if}
+            {#if c.env_keys.length}<span>{#each c.env_keys as k, i (k)}{i ? ', ' : ''}<code>{k}</code>{/each}</span>{/if}
             {#if reach}<span title={reach}>{reach}</span>{/if}
           </div>
           {#if confirming?.name === c.name}

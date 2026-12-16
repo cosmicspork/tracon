@@ -67,7 +67,7 @@
   }
   .tr-pill {
     margin: 0;
-    font: 700 12px var(--mono);
+    font: 600 12.5px var(--sans);
     color: var(--ink);
     background: var(--s2);
     padding: 3px 8px;
@@ -87,7 +87,7 @@
     border-top-style: solid;
   }
   .tr-hint {
-    font: 11.5px var(--mono);
+    font: 12px var(--sans);
     color: var(--dim);
     text-align: right;
   }

@@ -300,10 +300,10 @@
 {/if}
 
 <style>
-  .source, .dim { font: 12px var(--mono); color: var(--dim); margin: 0; }
+  .source, .dim { font: 12.5px var(--sans); color: var(--dim); margin: 0; }
   .choices { display: flex; flex-wrap: wrap; gap: 8px 14px; }
   .choices label, .confirm { display: inline-flex; gap: 7px; align-items: center; color: var(--ink2); }
-  .choices small { color: var(--dim); font: 12px var(--mono); }
+  .choices small { color: var(--dim); font: 12.5px var(--sans); }
   .invite .grow { display: grid; gap: 7px; }
   .invite span { color: var(--ink2); }
   .qr { width: 132px; height: 132px; padding: 6px; background: #fff; border-radius: 3px; }

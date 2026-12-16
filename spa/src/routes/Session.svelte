@@ -534,7 +534,7 @@
           title={session.harness_found
             ? `${session.harness_agent ?? session.harness_id} ${session.harness_found} · ${session.harness_protocol}`
             : undefined}
-          ><span class="i" aria-hidden="true">{ICON.thought_or_model}</span>{session.harness_id === 'external' ? ['External agent', externalAgent(session.harness_session_id, session.harness_agent)].filter(Boolean).join(' · ') : session.model}</span
+          ><span class="i" aria-hidden="true">{ICON.thought_or_model}</span>{#if session.harness_id === 'external'}{['External agent', externalAgent(session.harness_session_id, session.harness_agent)].filter(Boolean).join(' · ')}{:else}<code>{session.model}</code>{/if}</span
         >
         <span class="chip">{session.phase}</span>
         <span class="chip" class:self={owner?.is_self} class:off={unreachable !== null}

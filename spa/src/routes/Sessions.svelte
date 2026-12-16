@@ -131,7 +131,7 @@
     gap: 4px;
   }
   .legacy-note {
-    font: 12px var(--mono);
+    font: 12.5px var(--sans);
     color: var(--dim);
     margin: 0 0 2px;
   }

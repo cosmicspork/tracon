@@ -62,7 +62,7 @@
     <span class="ti">{#if status}<em>{status}</em>{/if}{schedule.name}</span>
     <span class="qrow-meta">
       {#if schedule.here === false}<span class="chip">{schedule.node_name ?? 'peer'}</span>{/if}
-      {#each scheduleMeta(schedule) as m, i (i)}<span>{m}</span>{/each}
+      {#each scheduleMeta(schedule) as m, i (i)}<span>{#if m.code}<code>{m.text}</code>{:else}{m.text}{/if}</span>{/each}
       {#if schedule.paused?.reason}<span class="why">{schedule.paused.reason}</span>{/if}
       {#if going?.session_id}<span>the {going.manual ? 'run by hand' : 'last run'} is still going{schedule.overlap === 'skip' ? '; the next is skipped if it has not ended' : ''}</span>{/if}
       {#if off && schedule.reported_ms}<span>reported {formatAge(schedule.reported_ms, clock.now)} ago</span>{/if}

@@ -1399,7 +1399,7 @@
   }
   small.err {
     color: var(--crit);
-    font: 12px var(--mono);
+    font: 12.5px var(--sans);
   }
   .locked {
     font: 12.5px var(--mono);

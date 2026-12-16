@@ -119,7 +119,7 @@
   }
   .sd {
     display: block;
-    font: 11.5px var(--mono);
+    font: 12px var(--sans);
     color: var(--ink2);
     margin-top: 2px;
   }

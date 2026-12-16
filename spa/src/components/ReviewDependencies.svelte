@@ -54,12 +54,12 @@
     display: flex;
     flex-wrap: wrap;
     gap: 4px 14px;
-    font: 12px var(--mono);
+    font: 12.5px var(--sans);
     color: var(--dim);
     margin: 6px 0 0;
   }
   .with {
-    font: 12px var(--mono);
+    font: 12.5px var(--sans);
     color: var(--dim);
     margin: 6px 0 0;
   }

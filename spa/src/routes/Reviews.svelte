@@ -183,8 +183,8 @@
                   <span class="chip" class:off={stale} title={r.held_here ? 'held by this node' : stale ? 'shown as last mirrored' : 'mirrored from the node that holds it'}
                     >{chipLabel(store.nodes, r.node_id)}{#if stale && r.mirrored_ms} · last seen {formatAge(r.mirrored_ms, clock.now)}{/if}</span
                   >
-                  <span><span class="i">{ICON.repo}</span>{repoLabel(r)}</span>
-                  {#if r.branch}<span><span class="i">{ICON.branch}</span>{r.branch}</span>{/if}
+                  <span><span class="i">{ICON.repo}</span><code>{repoLabel(r)}</code></span>
+                  {#if r.branch}<span><span class="i">{ICON.branch}</span><code>{r.branch}</code></span>{/if}
                   {#if ci}<span class="chip solid {ci.tone === 'wait' ? '' : ci.tone}"
                       ><span aria-hidden="true">{ci.tone === 'crit' ? ICON.failed : ci.tone === 'ok' ? ICON.passed : ICON.ring_or_spinner}</span>{ci.label}</span
                     >{/if}

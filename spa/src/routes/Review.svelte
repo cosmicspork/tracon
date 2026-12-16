@@ -2454,7 +2454,7 @@
   .since .said,
   .since .answer {
     color: var(--dim);
-    font: 12px var(--mono);
+    font: 12.5px var(--sans);
   }
   .since q {
     quotes: none;

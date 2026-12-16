@@ -131,7 +131,7 @@
   .disabled { opacity: .45; cursor: not-allowed; }
   .picked { grid-template-columns: repeat(4, max-content minmax(0, max-content)); gap: 4px 10px; }
   .slugform { display: grid; grid-template-columns: minmax(0, 420px) auto; justify-content: start; gap: 8px; align-items: end; }
-  .status { grid-column: 1 / -1; font: 11.5px var(--mono); color: var(--dim); }
+  .status { grid-column: 1 / -1; font: 12px var(--sans); color: var(--dim); }
   @media (max-width: 700px) {
     .picked { grid-template-columns: max-content minmax(0, 1fr); }
     .slugform { grid-template-columns: minmax(0, 1fr); justify-content: stretch; }

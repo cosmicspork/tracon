@@ -383,13 +383,13 @@
     opacity: 0.62;
   }
   .thread .why {
-    font: 11.5px var(--mono);
+    font: 12px var(--sans);
     color: var(--ink2);
     text-align: right;
     padding: 3px 14px 0;
   }
   .empty-line {
-    font: 12px var(--mono);
+    font: 12.5px var(--sans);
     color: var(--dim);
     padding: 10px 14px;
     border-radius: 0 6px 6px 0;

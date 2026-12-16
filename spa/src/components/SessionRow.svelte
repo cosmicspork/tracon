@@ -69,8 +69,8 @@
           {#if externalAgent(session.harness_session_id, session.harness_agent)}<span><span class="i">{ICON.subagent}</span>{externalAgent(session.harness_session_id, session.harness_agent)}</span>{/if}
           <span><span class="i">{ICON.node_tool}</span>{session.channel}</span>
         {:else}
-          {#if session.repo_path}<span><span class="i">{ICON.repo}</span>{repo}</span>{/if}
-          <span><span class="i">{ICON.thought_or_model}</span>{session.model.split('/').at(-1)}</span>
+          {#if session.repo_path}<span><span class="i">{ICON.repo}</span><code>{repo}</code></span>{/if}
+          <span><span class="i">{ICON.thought_or_model}</span><code>{session.model.split('/').at(-1)}</code></span>
           <span><span class="i">{session.phase === 'plan' ? ICON.plan_update : ICON.execute}</span>{session.phase}</span>
           <span><span class="i">{ICON.node_tool}</span>{session.channel}</span>
         {/if}

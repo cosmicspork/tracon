@@ -196,7 +196,7 @@
     white-space: normal;
   }
   p.note {
-    font: 12px var(--mono);
+    font: 12.5px var(--sans);
     margin: 0;
   }
   @media (max-width: 700px) {

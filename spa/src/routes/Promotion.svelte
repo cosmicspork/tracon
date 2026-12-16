@@ -255,7 +255,7 @@
     margin-top: 3px;
   }
   .count {
-    font: 12px var(--mono);
+    font: 12.5px var(--sans);
     color: var(--dim);
   }
   .spacer {
@@ -263,7 +263,7 @@
   }
   .note {
     flex-basis: 100%;
-    font: 12.5px var(--mono);
+    font: 13px var(--sans);
   }
   @media (max-width: 700px) {
     .decide .btn.p {
