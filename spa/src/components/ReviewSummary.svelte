@@ -60,8 +60,16 @@
   .summary-row:not([open]) .md {
     display: none;
   }
+  .summary-row > summary {
+    min-width: 0;
+  }
+  .summary-row .acts {
+    flex-wrap: wrap;
+  }
   .lead {
     flex-basis: 100%;
+    /* A flex item is as wide as its longest unbroken line unless told otherwise. */
+    min-width: 0;
     display: flex;
     flex-direction: column;
     padding-left: 12px;
@@ -75,10 +83,13 @@
     white-space: nowrap;
   }
   .at {
+    white-space: nowrap;
     color: var(--dim);
     font-size: 12px;
   }
   .md {
+    min-width: 0;
+    overflow-wrap: anywhere;
     font-size: 13.5px;
     line-height: 1.5;
   }

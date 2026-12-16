@@ -35,7 +35,8 @@ connectChrome() // only once nothing sits in a bottom corner (see below)
 - `fonts.css`: the faces `--sans` and `--mono` name, as files in `fonts/`: Atkinson
   Hyperlegible Next (variable, weights 200 to 800, with italic) and Monaspice Ne
   (Monaspace Neon as Nerd Fonts patches it; regular, italic and bold, cut to Latin,
-  arrows, box drawing and the icons the interface draws). `index.css` imports it, and a bundler
+  arrows, box drawing and the icons the interface draws), plus Tracon Icons, the icons alone
+  from Monaspice's file, which `--sans` falls back to for an icon in a sentence. `index.css` imports it, and a bundler
   copies the files beside your page's other assets, so nothing is fetched from another
   origin. `scripts/subset-fonts.sh` rebuilds them.
 - `tokens.css`: the custom properties (`--bg`, `--s1`..`--s4`, `--ink`, `--ink2`,

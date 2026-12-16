@@ -131,9 +131,36 @@
     if (!entries.some((entry) => entry.id === want)) return
     untrack(() => {
       arrived = want
-      tick().then(() => jump(want, false))
+      tick().then(() => {
+        jump(want, false)
+        hold(want)
+      })
     })
   })
+
+  // Cards above the one the address named are still reading their data when
+  // it is scrolled to, and push it down as they grow. Keep it at the top until
+  // the page stops growing, or the operator scrolls for themselves.
+  let release: (() => void) | null = null
+  function hold(id: string) {
+    release?.()
+    if (typeof ResizeObserver === 'undefined') return
+    const el = container.querySelector<HTMLElement>(`#${CSS.escape(id)}`)
+    if (!el) return
+    const ro = new ResizeObserver(() => el.scrollIntoView({ block: 'start' }))
+    const stop = () => release?.()
+    const events = ['wheel', 'touchstart', 'keydown', 'pointerdown'] as const
+    const timer = setTimeout(stop, 4000)
+    release = () => {
+      ro.disconnect()
+      clearTimeout(timer)
+      for (const e of events) window.removeEventListener(e, stop)
+      release = null
+    }
+    for (const e of events) window.addEventListener(e, stop, { passive: true, once: true })
+    ro.observe(container)
+  }
+  onDestroy(() => release?.())
 </script>
 
 {#if entries.length > 1}
@@ -210,8 +237,10 @@
   a:hover {
     color: var(--ink);
   }
+  /* The card in view: its background, so a tone's bar can stay beside it. */
   a.now {
     color: var(--ink);
+    background: var(--s1);
     box-shadow: inset 3px 0 0 var(--acc);
   }
   a.tone-crit {

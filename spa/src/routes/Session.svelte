@@ -441,7 +441,10 @@
   // What the work is linked to, read by the links row; the actions are
   // chosen by state from the session and that read.
   let links = $state<WorkLinks | null>(null)
-  const acts = $derived(session ? sessionActions(session, links) : { execute: false, continue: false, end: false })
+  // A successor the session list knows of counts too: the links read can lag it.
+  const acts = $derived(
+    session && !continuedAs ? sessionActions(session, links) : { execute: false, continue: false, end: false },
+  )
   /** End the work: close its task, or put a plain session away. */
   async function endWork() {
     if (continuing) return

@@ -40,6 +40,8 @@ export interface WorkLink {
   title?: string
   /** The raw id of the record the text names: on hover and to copy. */
   id?: string
+  /** What the id names, so Copy takes its name rather than the chip's text. */
+  kind?: 'task' | 'session'
   /** The page this row is on. */
   here?: boolean
   external?: boolean
@@ -59,7 +61,7 @@ export interface WorkLinkGroup {
 export function workLinks(l: WorkLinks, here: { itemId?: string | null; sessionId?: string | null }): WorkLinkGroup[] {
   const groups: WorkLinkGroup[] = []
   if (l.task && here.itemId !== l.task.id) {
-    groups.push({ label: null, links: [{ text: 'Task', href: `/tasks/${l.task.id}`, title: l.task.title || undefined, id: l.task.id }] })
+    groups.push({ label: null, links: [{ text: 'Task', href: `/tasks/${l.task.id}`, title: l.task.title || undefined, id: l.task.id, kind: 'task' }] })
   }
   if (l.plan) {
     groups.push({ label: null, links: [{ text: 'Plan doc', href: `/docs/${l.channel}/${l.plan}`, title: l.plan }] })
@@ -71,6 +73,7 @@ export function workLinks(l: WorkLinks, here: { itemId?: string | null; sessionI
         text: `${s.phase} ${nameOf('session', s.id)}`,
         href: `/sessions/${s.id}`,
         id: s.id,
+        kind: 'session',
         title: attemptState(s),
         here: s.id === here.sessionId,
       })),

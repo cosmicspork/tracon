@@ -2,7 +2,8 @@
   // A record as the operator reads it: its generated name (or a label the
   // caller gives, such as a node's own name or a policy's `vN`), the raw id one
   // hover away. A click copies the name, the handle every tool and command
-  // takes; Alt-click (Option-click) copies the raw id.
+  // takes; Alt-click (Option-click) copies the raw id. A `label` with no `kind`
+  // is only for show (a short hash, a node's display name), so that copies the id.
   //
   // With `renamable`, it also renames the record in place: Enter saves, Esc
   // cancels, and an empty name puts the generated one back. The name shows
@@ -27,7 +28,7 @@
     kind?: NameKind
     /** The full raw id: the tooltip, and what Alt-click copies. */
     id: string
-    /** Shown in place of the generated name. */
+    /** Shown in place of the generated name; never what is copied. */
     label?: string
     href?: string
     /** Text inside the link before the name, such as "continued as ". */
@@ -44,6 +45,8 @@
 
   const own = $derived(kind ? operatorName(kind, id) : undefined)
   const shown = $derived(label ?? (kind ? nameOf(kind, id) : id))
+  /** What a click copies: the record's name where it has one, else its id. */
+  const handle = $derived(kind ? nameOf(kind, id) : id)
   const tip = $derived.by(() => {
     const parts = [hint, own && kind ? generatedName(kind, id) : undefined, id].filter(Boolean)
     return parts.join(' · ')
@@ -113,8 +116,8 @@
     event.stopPropagation()
     try {
       // The name the page shows is the handle; the raw id is one modifier away.
-      await navigator.clipboard.writeText(event.altKey ? id : shown)
-      copiedId = event.altKey
+      await navigator.clipboard.writeText(event.altKey ? id : handle)
+      copiedId = event.altKey || handle === id
       copied = true
       clearTimeout(timer)
       timer = setTimeout(() => (copied = false), 1200)
@@ -140,8 +143,8 @@
     >{#if href}<a class={linkClass || undefined} {href} title={tip}>{prefix}{shown}</a>{:else}{prefix}<span class="n" title={tip}>{shown}</span>{/if}<button
       type="button"
       class="copy"
-      title={copied ? 'Copied' : `Copy name · Alt-click copies the id ${id}`}
-      aria-label={copied ? (copiedId ? 'Id copied' : 'Name copied') : `Copy the name of ${shown}`}
+      title={copied ? 'Copied' : handle === id ? `Copy id ${id}` : `Copy name · Alt-click copies the id ${id}`}
+      aria-label={copied ? (copiedId ? 'Id copied' : 'Name copied') : handle === id ? `Copy the id of ${shown}` : `Copy the name of ${shown}`}
       onclick={copy}>{copied ? '✓' : '⧉'}</button
     >{#if renamable && kind}<button
         type="button"

@@ -47,6 +47,12 @@ test('the links row names everything linked to the work, in order', () => {
   ])
   const here = groups.flatMap((g) => g.links).find((l) => l.here)
   expect(here?.id).toBe('bbbbbbbb-2')
+  // A chip's text is not a handle ("Task", "execute <name>"); its kind lets Copy take the record's name.
+  expect(groups.flatMap((g) => g.links).filter((l) => l.kind).map((l) => [l.kind, l.id])).toEqual([
+    ['task', 'tttttttt-1'],
+    ['session', 'aaaaaaaa-1'],
+    ['session', 'bbbbbbbb-2'],
+  ])
   const pr = groups.flatMap((g) => g.links).find((l) => l.text === 'PR #149')
   expect(pr).toMatchObject({ href: 'https://github.test/o/r/pull/149', note: 'open', external: true })
 })
