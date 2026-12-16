@@ -108,6 +108,14 @@ const history = ({ query }) => {
 
 export default [
   {
+    id: 'reviews-loading',
+    area,
+    route: '/reviews',
+    title: 'The list still loading',
+    note: 'The list request never answers: placeholder rows and "Loading reviews", not the empty line.',
+    api: { 'GET /api/reviews': () => new Promise(() => {}) },
+  },
+  {
     id: 'reviews-history',
     area,
     route: '/reviews',

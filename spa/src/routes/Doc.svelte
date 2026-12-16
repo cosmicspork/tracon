@@ -1,6 +1,6 @@
 <script lang="ts">
   import HtmlImport from '../components/HtmlImport.svelte'
-  import { Banner } from '@tracon/ui/svelte'
+  import { Banner, Placeholder } from '@tracon/ui/svelte'
   import { shortHash } from '../lib/names'
   import Name from '../components/Name.svelte'
   import { api, ApiError, DocConflict } from '../lib/api'
@@ -233,7 +233,7 @@
 </script>
 
 {#if !loaded}
-  <div class="empty">Loading…</div>
+  <Placeholder shape="detail" what="the document" />
 {:else}
   <div class="page">
     <div class="crumb"><a class="lnk" href="/docs">‹ Documents</a><span>{kind} · {channel}</span></div>

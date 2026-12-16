@@ -61,7 +61,8 @@ that is not on Svelte keeps the CSS alone):
 | `Card` | A titled group of settings or facts (`.card`): `title`, a `note` shown as help, `scope` (what it applies to; a page can set it for every card inside through the `CARD_SCOPE` context), `actions`, and `tone` for a state's bar and wash. |
 | `Help` | A circled "?" beside a label that opens an explanation on click or tap. |
 | `Toggle` | A labelled switch with a title and a hint. Several go in a `<div class="toggles">`. |
-| `LoadGate` | Loading, failed, or the answer, for a list you fetch (`status: { loaded, error }`). A refresh that fails after an answer keeps it under the error. |
+| `LoadGate` | Loading, failed, or the answer, for a list you fetch (`status: { loaded, error }`). While loading it shows a `Placeholder` (`rows` of them). A refresh that fails after an answer keeps it under the error. |
+| `Placeholder` | The shape of what is loading, so the page does not jump when it arrives: `shape` `list` (`rows`, 3 by default) or `detail` (a head, chips and a card), in boxes that pulse slowly, above one line saying "Loading {what}". It stays hidden for its first 150ms, so a fast answer never shows it. |
 | `WordDiff` | A text before and after, diffed by word, as an approval card shows a change. |
 
 Some pieces are classes, with no component, so any page can use them:

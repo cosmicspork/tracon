@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte'
-  import { SectionHeader } from '@tracon/ui/svelte'
+  import { Placeholder, SectionHeader } from '@tracon/ui/svelte'
   import Log from '../components/Log.svelte'
   import DecisionCard from '../components/DecisionCard.svelte'
   import SubagentRoster from '../components/SubagentRoster.svelte'
@@ -542,7 +542,7 @@
 {:else if !session && readError}
   <div class="banner crit" role="alert">Could not load this session <b>· {readError.text} · trying again</b></div>
 {:else if !session}
-  <div class="empty">Loading session…</div>
+  <Placeholder shape="detail" what="the session" />
 {:else}
   <a class="lnk back" href="/">‹ Queue</a>
   <header class="qrow gutter tone-{headTone} shead sess">

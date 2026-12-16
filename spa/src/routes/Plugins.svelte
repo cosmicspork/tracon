@@ -9,7 +9,7 @@
   import { otherChannels, pluginDefaultChannel, pluginHref } from '../lib/plugin-page'
   import { store } from '../lib/store.svelte'
   import type { PluginSummary } from '../lib/types'
-  import { Banner, Empty, Row, SectionHeader, SideButton } from '@tracon/ui/svelte'
+  import { Banner, Empty, Placeholder, Row, SectionHeader, SideButton } from '@tracon/ui/svelte'
 
   let plugins = $state<PluginSummary[] | null>(null)
   let error = $state<string | null>(null)
@@ -30,7 +30,7 @@
 {#if error}
   <Banner tone="crit" detail={error}>plugins</Banner>
 {:else if plugins === null}
-  <Empty loading>Loading…</Empty>
+  <Placeholder what="plugins" />
 {:else if withUi.length === 0}
   <Empty>
     No installed plugin has a page. Plugins are installed and run from

@@ -4,7 +4,7 @@
   import Name from '../components/Name.svelte'
   import FieldRows from '../components/approval/FieldRows.svelte'
   import SqlStatement from '../components/approval/SqlStatement.svelte'
-  import { Banner, SectionHeader, Segmented } from '@tracon/ui/svelte'
+  import { Banner, Placeholder, SectionHeader, Segmented } from '@tracon/ui/svelte'
   import { ICON } from '@tracon/ui/icons'
   import {
     afterOf,
@@ -550,7 +550,7 @@
 <svelte:window onkeydown={onKey} />
 
 {#if !loaded}
-  <div class="empty">Loading approval…</div>
+  <Placeholder shape="detail" what="the approval" />
 {:else if !details && missing}
   <div class="banner crit">not found <b>· {error ?? 'no such approval'}</b></div>
 {:else if !details}

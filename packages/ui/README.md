@@ -57,6 +57,9 @@ connectChrome() // only once nothing sits in a bottom corner (see below)
   - `.popover`: a floating surface, `--popover-bg` with `--popover-shadow` (both
     in `tokens.css`, for either theme) and an 8px radius;
   - `.spin` and `@keyframes spin`: something still working (`--spin-duration`);
+  - `.ph` (`.ph-box`, `.ph-row`, `.ph-lines`, `.ph-chips`, `.ph-card`, `.ph-what`,
+    `.ph-ring`): a screen's shape while it loads, flat boxes that pulse slowly,
+    hidden for its first 150ms; `Placeholder` draws it;
   - `.banner.info`, and a banner with an icon: a status line (a `.gi` child, then
     `.txt` with an optional `<strong>` lead, `.act` and `.more`);
   - `kbd.outline`, a key named in passing, and `.segmented.compact`, the small
@@ -92,12 +95,14 @@ connectChrome() // only once nothing sits in a bottom corner (see below)
   `bloomRelease`).
 - `svelte` (needs `svelte` ^5): the interface's own `Row` (with an optional
   `tone`), `SideButton`, `Banner`, `Empty`, `SectionHeader`, `Segmented`,
-  `Toggle`, `LoadGate`, `WordDiff`, `Bloom`, `Card`, `Help` and `SectionNav`. The interface uses these same
+  `Toggle`, `LoadGate`, `Placeholder`, `WordDiff`, `Bloom`, `Card`, `Help` and `SectionNav`. The interface uses these same
   files, so a plugin page built with them matches it. `Banner` takes an `icon`
   (the status line), the `info` tone and a `more` snippet; `SectionHeader` a
   `variant="pill"` (Home's lanes and the transcript's turns, with `rule`, `hint`
   and `tag`); `Segmented` `compact`, and a `count` (amber with `wait`) on an
-  option. `Card` is a `.card` with its head (`title`, `note`, `scope`,
+  option. `Placeholder` is a screen's shape while it loads (`shape` `list`, with
+  `rows`, or `detail`) above one line, "Loading {what}"; `LoadGate` shows it for a
+  list. `Card` is a `.card` with its head (`title`, `note`, `scope`,
   `actions`, `tone`; a page sets every card's scope through the `CARD_SCOPE`
   context), `Help` the circled "?" that opens an explanation, and
   `SectionNav` a page's sections as one compact line that scrolls sideways.

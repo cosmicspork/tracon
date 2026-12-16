@@ -4,19 +4,23 @@
   // failed after an answer keeps it, under the error.
   import type { Snippet } from 'svelte'
   import { loadPhase, type LoadStatus } from '../load'
+  import Placeholder from './Placeholder.svelte'
 
   let {
     status,
     what,
     onretry,
     retrying = false,
+    rows,
     children,
   }: {
     status: LoadStatus
-    /** What failed to load, in a phrase: "work", "documents". */
+    /** What is loading, or failed to, in a phrase: "work", "documents". */
     what: string
     onretry?: () => void
     retrying?: boolean
+    /** How many placeholder rows stand in while it loads. */
+    rows?: number
     children?: Snippet
   } = $props()
 
@@ -30,7 +34,7 @@
   </div>
 {/if}
 {#if phase === 'loading'}
-  <div class="empty" role="status">Loading {what}…</div>
+  <Placeholder shape="list" {what} {rows} />
 {:else if phase === 'ready' || phase === 'stale'}
   {@render children?.()}
 {/if}

@@ -478,7 +478,7 @@ export default [
     area: 'insight',
     route: '/usage',
     title: 'Usage: request still in flight',
-    note: 'Says it is loading, not that no usage is recorded.',
+    note: 'Placeholder rows and a loading line under each section, not that no usage is recorded.',
     api: { '/api/metrics': hang, '/api/usage': hang, '/api/usage/infra': hang },
   },
   {
@@ -744,6 +744,7 @@ export default [
     area: 'insight',
     route: '/memories',
     title: 'Memories: loading',
+    note: 'Placeholder rows under the live header and "Loading memories", not the empty-state copy.',
     api: { '/api/memories': hang },
   },
   {

@@ -10,10 +10,11 @@
 // errors (a screen that looks wrong because its fixture is missing says so),
 // and DIR/index.html, a contact sheet of every state's shots side by side.
 //
-// Each shot waits for the page to settle: text on it, no "Loading…", its
-// images loaded, and half a second without a DOM change. One that never does
-// is still taken, and its state is flagged rather than passed off as done.
-// A request the state holds open on purpose lets "Loading…" stand.
+// Each shot waits for the page to settle: text on it, no "Loading…" and no
+// placeholder ([data-placeholder], whose pulse changes no DOM), its images
+// loaded, and half a second without a DOM change. One that never does is
+// still taken, and its state is flagged rather than passed off as done. A
+// request the state holds open on purpose lets either stand.
 //
 // src/lib/ui-audit.test.ts fails when a screen or Settings section has no state.
 // On a review, a paragraph of rendered Markdown shown twice is an error.
@@ -160,9 +161,10 @@ const settleTimeout = 10000
 
 /**
  * Runs in the page: resolves with the ms it took to go quiet, or null when it
- * did not within `timeout`. Quiet is text on the page, no "Loading…" (unless
- * `loading` allows it), every eager image complete, and `quiet` ms since the
- * last DOM mutation; then the fonts. Ported from hounddogreading's screenshots.
+ * did not within `timeout`. Quiet is text on the page, no "Loading…" and no
+ * placeholder (unless `loading` allows them), every eager image complete, and
+ * `quiet` ms since the last DOM mutation; then the fonts. Ported from
+ * hounddogreading's screenshots.
  */
 const settled = ({ timeout, quiet, loading }) =>
   new Promise((resolve) => {
@@ -176,7 +178,7 @@ const settled = ({ timeout, quiet, loading }) =>
       const text = document.body?.innerText ?? ''
       const ready =
         text.trim() !== '' &&
-        (loading || !busy.test(text)) &&
+        (loading || (!busy.test(text) && !document.querySelector('[data-placeholder]'))) &&
         [...document.images].every((img) => img.loading === 'lazy' || img.complete)
       if (ready && now - last >= quiet) {
         observer.disconnect()

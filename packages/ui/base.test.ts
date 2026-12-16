@@ -15,7 +15,7 @@ test('base.css carries every shared row, page and control part', () => {
     '.qrow', '.qrow-meta', 'a.qrow:hover', '.slots', '.phead', '.toolbar', '.crumb', 'a.btn',
     '.input', '.select', '.field', '.fgrid', '.pick', '.ck', '.card', '.chead', 'details.card',
     '.sub', '.kv', '.kv.two', '.dt', '.steps', '.step', '.codebox', '.on-s1 .segmented.compact',
-    '.secnav', '.lbl-caps', '.decision-page', '.dochead', '.decide',
+    '.secnav', '.lbl-caps', '.decision-page', '.dochead', '.decide', '.ph', '.ph-box', '.ph-row', '.ph-what',
   ]
   const missing = parts.filter((p) => !css.includes(p))
   expect(missing).toEqual([])

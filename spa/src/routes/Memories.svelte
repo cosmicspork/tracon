@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Banner, Empty, SectionHeader } from '@tracon/ui/svelte'
+  import { Banner, Empty, Placeholder, SectionHeader } from '@tracon/ui/svelte'
   import { api } from '../lib/api'
   import ScopeRef from '../components/ScopeRef.svelte'
   import { autogrow } from '../lib/autogrow'
@@ -125,7 +125,7 @@
   <section class="lane">
     <SectionHeader variant="pill" detail={loaded ? memories.length : undefined} hint={`active and promoted · recalled by sessions on ${channel || '…'}`}>live</SectionHeader>
     {#if !loaded}
-      <Empty>Loading…</Empty>
+      <Placeholder what="memories" />
     {:else if memories.length === 0}
       <Empty>No active memories on {channel || 'this channel'}. Agents propose them in memory batches; promoted ones show here.</Empty>
     {:else}

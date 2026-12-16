@@ -111,7 +111,7 @@
 
   <section class="sec">
     <SectionHeader variant="pill" detail={rows.length} hint={`outcomes ${usageSpan(view)}`}>channels</SectionHeader>
-    <LoadGate status={usage} what="usage" onretry={() => usage.retry()} retrying={usage.pending}>
+    <LoadGate status={usage} what="usage" rows={2} onretry={() => usage.retry()} retrying={usage.pending}>
       {#if rows.length === 0}
         <Empty>No usage in this window.</Empty>
       {:else}
@@ -171,7 +171,7 @@
       </label>
       <a class="lnk csv" href={usageCsvHref(view)} download>Download CSV</a>
     </div>
-    <LoadGate status={breakdown} what="usage by provider" onretry={() => breakdown.retry()} retrying={breakdown.pending}>
+    <LoadGate status={breakdown} what="usage by provider" rows={2} onretry={() => breakdown.retry()} retrying={breakdown.pending}>
       {#if totals.length === 0}
         <Empty>No model calls{view.provider ? ` to ${view.provider}` : ''} in this window.</Empty>
       {:else}
@@ -212,7 +212,7 @@
 
   <section class="sec">
     <SectionHeader variant="pill" detail={infraRows.length} hint="sandboxes on DigitalOcean">infrastructure</SectionHeader>
-    <LoadGate status={infra} what="infrastructure cost" onretry={() => infra.retry()} retrying={infra.pending}>
+    <LoadGate status={infra} what="infrastructure cost" rows={2} onretry={() => infra.retry()} retrying={infra.pending}>
       {#if spend}
         {#if spend.state === 'at'}
           <Banner tone="crit" icon={ICON.failed}>

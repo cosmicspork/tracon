@@ -13,6 +13,7 @@
   import { attachments, draftMarker, ISSUE_REPO, outgoingBody } from '../lib/issue-draft'
   import { leaveAfterVerdict } from '../lib/verdict-nav'
   import Name from '../components/Name.svelte'
+  import { Placeholder } from '@tracon/ui/svelte'
   import type { OperatorIssue } from '../lib/types'
 
   let { id }: { id: string } = $props()
@@ -87,7 +88,7 @@
 </script>
 
 {#if !loaded}
-  <div class="empty">Loading issue draft…</div>
+  <Placeholder shape="detail" what="the issue draft" />
 {:else if !issue && missing}
   <div class="banner crit">not found <b>· {error ?? 'no such issue draft'}</b></div>
 {:else if !issue}

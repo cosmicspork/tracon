@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Banner, Empty, SectionHeader } from '@tracon/ui/svelte'
+  import { Banner, Placeholder, SectionHeader } from '@tracon/ui/svelte'
   import Name from '../components/Name.svelte'
   import WorkLinksRow from '../components/WorkLinksRow.svelte'
   import { api } from '../lib/api'
@@ -165,7 +165,7 @@
 </script>
 
 {#if !loaded}
-  <Empty loading>Loading…</Empty>
+  <Placeholder shape="detail" what="the task" />
 {:else if !item && failed}
   <Banner tone="crit" icon={ICON.failed} role="alert">
     <strong>Could not load this task</strong> {error}
