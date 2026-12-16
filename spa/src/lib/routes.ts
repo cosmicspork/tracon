@@ -64,9 +64,21 @@ export const SETTINGS_SECTIONS = [
 
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number][0]
 
-/** The section `hash` opens: Everywhere for none, or for one Settings does not have. */
+/**
+ * The section `hash` opens: Everywhere for none, or for one Settings does not
+ * have. `#nodes/providers` is the Nodes section, at its Providers card.
+ */
 export function settingsSection(hash: string): SettingsSection {
-  return SETTINGS_SECTIONS.find(([id]) => id === hash.slice(1))?.[0] ?? 'everywhere'
+  const section = hash.slice(1).split('/')[0]
+  return SETTINGS_SECTIONS.find(([id]) => id === section)?.[0] ?? 'everywhere'
+}
+
+/** The card `hash` names in its section (`#nodes/mcp-servers`), or null. */
+export function settingsCard(hash: string): string | null {
+  const slash = hash.indexOf('/')
+  if (slash < 0) return null
+  const card = hash.slice(slash + 1)
+  return /^[a-z0-9-]+$/.test(card) ? card : null
 }
 
 /**

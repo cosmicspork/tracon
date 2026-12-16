@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { localDate, nameLookup, redirect, screenFor, settingsSection, tasksSearch, tasksView, usageSearch, usageView, usageWindow } from './routes'
+import { localDate, nameLookup, redirect, screenFor, settingsCard, settingsSection, tasksSearch, tasksView, usageSearch, usageView, usageWindow } from './routes'
 
 test('old top-level addresses lead to where the screen moved', () => {
   expect(redirect('/metrics')).toBe('/usage')
@@ -119,6 +119,16 @@ test('a Settings anchor opens its section, and anything else Everywhere', () => 
   expect(settingsSection('#device')).toBe('device')
   expect(settingsSection('')).toBe('everywhere')
   expect(settingsSection('#nonsense')).toBe('everywhere')
+  // A card in a section opens that section (#1580).
+  expect(settingsSection('#nodes/providers')).toBe('nodes')
+  expect(settingsSection('#nonsense/providers')).toBe('everywhere')
+  expect(settingsCard('#nodes/mcp-servers')).toBe('mcp-servers')
+  expect(settingsCard('#nodes')).toBeNull()
+  expect(settingsCard('#nodes/')).toBeNull()
+  expect(settingsCard('#nodes/Not A Card')).toBeNull()
+  // Old anchors still move as before; a card after one is not an alias.
+  expect(redirect('/settings', '', '#maintenance')).toBe('/settings#nodes')
+  expect(redirect('/settings', '?node=abc', '#nodes/providers')).toBeNull()
 })
 
 test('the Tasks address carries the project tab and the search, and nothing that is the default', () => {

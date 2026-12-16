@@ -48,6 +48,7 @@
      keeps under Repositories › Service data kept. -->
 {#if error || note || !volumes || volumes.length}
 <Card
+  id="service-data"
   title="Service data"
   note="Each repository's kept data for a catalogue service, such as a Postgres cluster. It survives sessions; only you reset it."
 >

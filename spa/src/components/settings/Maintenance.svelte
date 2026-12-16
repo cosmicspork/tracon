@@ -100,7 +100,7 @@
   })
 </script>
 
-<Card title="Runtime boundary" note="Network, gateway and images sessions run in.">
+<Card id="runtime-boundary" title="Runtime boundary" note="Network, gateway and images sessions run in.">
   {@render boundary?.()}
   {#if data}
     <div class="recheck">
@@ -123,7 +123,7 @@
 
 <NodeRestart />
 
-<Card title="Service &amp; recovery" note="The user service that keeps this node running.">
+<Card id="service" title="Service &amp; recovery" note="The user service that keeps this node running.">
   {#snippet actions()}
     <button class="lnk" onclick={() => void load()} disabled={busy !== ''}>Refresh diagnostics</button>
   {/snippet}
