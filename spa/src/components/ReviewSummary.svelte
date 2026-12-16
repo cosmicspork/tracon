@@ -5,7 +5,7 @@
   // it is remembered on this device, per review.
   import { Help } from '@tracon/ui/svelte'
 
-  import { renderWithoutFetching } from '../lib/markdown'
+  import { previewLine, renderWithoutFetching } from '../lib/markdown'
   import type { ReviewSummary } from '../lib/types'
 
   let { reviewId, summary }: { reviewId: string; summary: ReviewSummary } = $props()
@@ -30,13 +30,15 @@
     }
   }
 
-  /** The first three lines, as written, for the closed row. */
+  /** The first three lines for the closed row, their Markdown folded to one line each. */
   const preview = $derived(
     summary.markdown
       .split('\n')
       .map((line) => line.trim())
-      .filter(Boolean)
-      .slice(0, 3),
+      // A code fence's own line says nothing; the code inside it still shows.
+      .filter((line) => line && !line.startsWith('```') && !line.startsWith('~~~'))
+      .slice(0, 3)
+      .map(previewLine),
   )
 </script>
 
@@ -50,7 +52,7 @@
     </span>
     {#if !open}
       <!-- Inside the summary element so it shows while closed and opens the row when clicked. -->
-      <span class="lead">{#each preview as line, i (i)}<span class="line">{line}</span>{/each}</span>
+      <span class="lead">{#each preview as line, i (i)}<span class="line">{@html line}</span>{/each}</span>
     {/if}
   </summary>
   <div class="md">{@html renderWithoutFetching(summary.markdown)}</div>

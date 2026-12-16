@@ -111,6 +111,30 @@ export function codeSpans(text: string): string {
   return escapeHtml(text).replace(/`([^`\n]+)`/g, '<code>$1</code>')
 }
 
+/**
+ * One line of Markdown as a preview shows it, folded: its block marks (a
+ * heading's `#`, a list's `-` or `1.`, a quote's `>`) dropped and its inline
+ * Markdown kept. Code spans stay code; emphasis and links become their text,
+ * since a link inside a row that opens on a click would only get in the way.
+ */
+export function previewLine(line: string): string {
+  const bare = line.trim().replace(/^(?:#{1,6}\s+|>\s?|[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+)/, '')
+  // Odd pieces are code spans, kept as they are; the rest loses its marks.
+  return bare
+    .split(/`([^`\n]+)`/)
+    .map((piece, i) =>
+      i % 2
+        ? `<code>${escapeHtml(piece)}</code>`
+        : escapeHtml(
+            piece
+              .replace(/!?\[([^\]\n]*)\]\([^)\n]*\)/g, '$1')
+              .replace(/(\*\*|__)(?=\S)(.*?\S)\1/g, '$2')
+              .replace(/(^|[^\w*])([*_])(?=\S)([^*_]*?\S)\2(?![\w*])/g, '$1$3'),
+          ),
+    )
+    .join('')
+}
+
 // What a forge shows of a pull or merge request's description, previewed
 // before it is sent: Markdown with a single newline kept as a break, as
 // GitHub and GitLab render one there, and nothing fetched. The forges allow

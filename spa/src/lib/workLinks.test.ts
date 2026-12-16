@@ -57,12 +57,18 @@ test('the links row names everything linked to the work, in order', () => {
   expect(pr).toMatchObject({ href: 'https://github.test/o/r/pull/149', note: 'open', external: true })
 })
 
-test('the links row leaves out what the work does not have, and the task on its own page', () => {
-  const groups = workLinks(links({ plan: null, reviews: [], branch: null }), { itemId: 'tttttttt-1' })
+test('the links row leaves out what the work does not have', () => {
+  const groups = workLinks(links({ plan: null, reviews: [], branch: null }), { sessionId: 'bbbbbbbb-2' })
   expect(groups.flatMap((g) => g.links.map((l) => l.text))).toEqual([
+    'Task',
     `plan ${generatedName('session', 'aaaaaaaa-1')}`,
     `execute ${generatedName('session', 'bbbbbbbb-2')}`,
   ])
+})
+
+test("on a task's page the row is its plan and branch: the page lists sessions and reviews itself", () => {
+  const groups = workLinks(links(), { itemId: 'tttttttt-1' })
+  expect(groups.flatMap((g) => g.links.map((l) => l.text))).toEqual(['Plan doc', 'fix/invoices'])
 })
 
 test('a session page offers its actions by state alone', () => {

@@ -400,6 +400,27 @@
   .chip.deny {
     color: var(--crit);
   }
+  /* The dot says what the word does. */
+  .chip.unhealthy::before,
+  .chip.deny::before {
+    background: var(--crit);
+  }
+  .chip.backing_off,
+  .chip.starting,
+  .chip.ask {
+    color: var(--wait);
+  }
+  .chip.backing_off::before,
+  .chip.starting::before,
+  .chip.ask::before {
+    background: var(--wait);
+  }
+  .chip.stopped {
+    color: var(--dim);
+  }
+  .chip.stopped::before {
+    background: var(--dim);
+  }
   .tools {
     display: grid;
     gap: 4px;
