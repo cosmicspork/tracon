@@ -29,11 +29,11 @@ test('running counts working sessions on this node only', () => {
   expect(runningHere(sessions, undefined)).toBe(0)
 })
 
-test('a hub line shows only when a hub is configured', () => {
+test('a hub line shows only while a configured hub is unreachable', () => {
   const mesh = (hub: MeshState['hub']) => ({ hub }) as MeshState
   expect(hubLight(null, now)).toBeNull()
   expect(hubLight(mesh({ state: 'disabled' }), now)).toBeNull()
-  expect(hubLight(mesh({ state: 'connected' }), now)).toMatchObject({ tone: 'ok', state: 'connected' })
+  expect(hubLight(mesh({ state: 'connected' }), now)).toBeNull()
   expect(hubLight(mesh({ state: 'unreachable', since_ms: now - 300_000 }), now)).toMatchObject({ tone: 'crit', state: 'unreachable for 5m' })
 })
 
@@ -41,6 +41,5 @@ test('the rail says what is wrong in a word, else node and hub', () => {
   expect(nodeLight({ ...base }).word).toBe('node')
   expect(nodeLight({ ...base, connected: false }).word).toBe('offline')
   expect(nodeLight({ ...base, cannotRun: true }).word).toBe('setup')
-  expect(hubLight({ hub: { state: 'connected' } } as never, 0)?.word).toBe('hub')
   expect(hubLight({ hub: { state: 'unreachable', since_ms: 0 } } as never, 60_000)?.word).toBe('hub · down')
 })

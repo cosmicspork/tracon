@@ -249,11 +249,12 @@ describe('Card', () => {
     expect(html(Card, { title: 'Access', tone: 'run' })).toMatch(/^<section class="card tcard tone-run">/)
   })
 
-  test("reads its scope from the page's CARD_SCOPE context unless it has its own", () => {
+  test("shows its own scope only where it differs from the page's CARD_SCOPE", () => {
     const context = new Map([[CARD_SCOPE, () => 'this device']])
     const read = (props: Record<string, unknown>) =>
       render(Card as never, { props, context } as never).body.replace(/<!--[^>]*-->/g, '').replace(/ svelte-[a-z0-9]+/g, '')
-    expect(read({ title: 'A' })).toContain('<small class="applies">this device</small>')
+    expect(read({ title: 'A' })).not.toContain('class="applies"')
+    expect(read({ title: 'A', scope: 'this device' })).not.toContain('class="applies"')
     expect(read({ title: 'A', scope: 'every node' })).toContain('<small class="applies">every node</small>')
   })
 
