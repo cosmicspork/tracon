@@ -74,10 +74,10 @@ export function needsLook(r: ReviewHistoryRow): boolean {
 /** The section an "all" row sits under, in the order they are shown. */
 export type HistorySection = 'after' | 'open' | 'published' | 'unpublished'
 
-export const SECTION_INFO: Record<HistorySection, { heading: string; hint: string }> = {
+export const SECTION_INFO: Record<HistorySection, { heading: string; hint?: string }> = {
   after: { heading: 'after publication', hint: 'published, and something happened since you last opened it' },
-  open: { heading: 'open', hint: 'waiting on a verdict or on publishing; Home has them first' },
-  published: { heading: 'published', hint: 'newest first' },
+  open: { heading: 'open' },
+  published: { heading: 'published' },
   unpublished: { heading: 'not published', hint: 'rejected' },
 }
 

@@ -20,7 +20,7 @@
   function hint(g: (typeof groups)[number]): string {
     if (g.unreachable)
       return `unreachable${g.reported_ms ? ` · reported ${formatAge(g.reported_ms, clock.now)} ago` : ''} · shown as last reported`
-    return g.here ? `kept here · runs while this node is up` : `kept on ${g.name} · runs while it is up`
+    return ''
   }
 </script>
 

@@ -373,7 +373,7 @@
 
     {#if cont?.attempts.length}
       <section class="lane">
-        <SectionHeader variant="pill" detail={cont.attempts.length} hint="oldest first">sessions</SectionHeader>
+        <SectionHeader variant="pill" detail={cont.attempts.length}>sessions</SectionHeader>
         {#each cont.attempts as s (s.id)}
           {@const look = s as unknown as Pick<Session, 'state' | 'end_reason' | 'phase'>}
           <a class="qrow gutter tone-{sessionTone(look)}" href="/sessions/{s.id}">

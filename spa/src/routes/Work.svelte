@@ -250,7 +250,7 @@
       {/if}
 
       <section>
-        <SectionHeader variant="pill" detail={ready.length} hint="priority, then oldest">ready</SectionHeader>
+        <SectionHeader variant="pill" detail={ready.length}>ready</SectionHeader>
         {#if ready.length === 0}
           {#if filtering && visible.length === 0}
             <Empty>Nothing here matches.{#snippet action()}<button class="lnk" type="button" onclick={() => show({ project: 'all', q: '' })}>Show every task</button>{/snippet}</Empty>

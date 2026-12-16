@@ -928,7 +928,7 @@
   <!-- Open by default once the session has ended: that is when what it came
        to is the question. -->
   <section class="panels" aria-label="About this session">
-    <SectionHeader variant="pill" hint="folded until opened · open when it has ended">about this session</SectionHeader>
+    <SectionHeader variant="pill">about this session</SectionHeader>
     <OutcomePanel {id} open={isTerminal(session.state) || router.hash === '#outcome'} />
     <SessionAuditPanel {id} open={router.hash === '#audit'} />
     <ShownWork items={shownWork} />

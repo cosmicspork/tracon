@@ -126,7 +126,7 @@
     {/if}
 
     <section class="lane">
-      <SectionHeader variant="pill" detail={items.length} hint={open ? 'pick each, edit a promoted body if you like, then send' : ''}>
+      <SectionHeader variant="pill" detail={items.length}>
         proposed
         {#snippet aside()}
           {#if open && pending.length > 1}
