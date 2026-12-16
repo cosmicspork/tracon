@@ -4,6 +4,7 @@
 // screen reads its row from there), the detail, the events and whatever the
 // panels on the page fetch.
 
+import { linksOf } from '../links.mjs'
 import { flaky, streamEvent } from '../flaky.mjs'
 
 const SELF = '9f31c6a870d24b5e8c1f0a6d3e7b2905a4c8d1e6f0b3a7c2d5e8f1a4b7c0d3e6'
@@ -295,6 +296,8 @@ function workTurn(sid, at = -2620000) {
 
 // ---- panels a page fetches --------------------------------------------------
 
+/** The work a session belongs to, as the states describe it; `linksOf` makes
+ *  the links route's answer of it. */
 function continuation(s, o = {}) {
   return {
     kind: 'item',
@@ -325,7 +328,8 @@ function page(s, o = {}) {
     [`GET /api/sessions/${s.id}/events`]: o.events ?? [],
     [`GET /api/sessions/${s.id}/draft`]: { text: o.draft ?? '', updated_ms: o.draft ? -60000 : null },
     [`PUT /api/sessions/${s.id}/draft`]: { status: 204, body: null },
-    [`GET /api/sessions/${s.id}/continuation`]: o.continuation ?? continuation(s),
+    // The links row reads what the work is linked to.
+    [`GET /api/sessions/${s.id}/links`]: linksOf(o.continuation ?? continuation(s)),
     'GET /api/queue': o.queue ?? NO_QUEUE,
     ...o.api,
   }
@@ -1069,7 +1073,7 @@ export default [
     area: 'sessions',
     route: `/sessions/${S.idle.id}`,
     title: 'Live, its request merged',
-    note: 'The header still holds Stop; the work panel offers only Close task, which ends the session as "task closed" rather than killed.',
+    note: 'The header still holds Stop and adds nothing; the links row names the task, plan, session and branch.',
     since: 'fix/session-close-task',
     api: page(S.idle, {
       events: exact([
@@ -1244,7 +1248,7 @@ export default [
     route: `/sessions/${S.restart.id}`,
     title: 'Ended by a node restart, with Continue',
     since: '#375',
-    note: 'Banner: "ended by a node restart · you did not stop it", no button of its own; the continuation panel holds the one Continue. The unsent prompt retained.',
+    note: 'Banner: "ended by a node restart · you did not stop it", no button of its own; Continue and End sit beside the state. The unsent prompt retained.',
     api: page(S.restart, {
       events: [
         ...opening(S.restart.id, { branch: 'feat/awake-inhibitor', prompt: 'Hold a logind inhibitor while any session works; release it when none does.' }),
@@ -1253,7 +1257,7 @@ export default [
         ev(S.restart.id, 'late_refused', { what: 'tool_result', state: 'closed' }, -16900000),
         ev(S.restart.id, 'state', { state: 'closed' }, -17000000),
       ],
-      continuation: continuation(S.restart, { next: { kind: 'continue', text: 'The node restarted mid-turn. Carry on from its workspace.', session_id: S.restart.id } }),
+      continuation: continuation(S.restart),
     }),
   },
   {
@@ -1262,13 +1266,14 @@ export default [
     route: `/sessions/${S.restart.id}`,
     title: 'Continue after a restart is refused (409)',
     since: '#375',
-    note: 'Click Continue in the continuation panel, the one Continue an ended session has; the node refuses and the panel says why.',
+    note: 'Click Continue beside the state; the node refuses and the page says why under the header.',
     api: page(S.restart, {
       events: [...opening(S.restart.id, { branch: 'feat/awake-inhibitor' }), ev(S.restart.id, 'state', { state: 'closed' }, -17000000)],
-      api: { 'POST /api/continuation/continue': fail(409, 'session 1c2d3e4f-5061-4728-9930-4b5c6d7e8f90 already continues this one') },
+      api: { [`POST /api/sessions/${S.restart.id}/continue`]: fail(409, 'session 1c2d3e4f-5061-4728-9930-4b5c6d7e8f90 already continues this one') },
     }),
     act: async (page) => {
-      await page.locator('.cont button', { hasText: /^Continue$/ }).click()
+      await page.locator('header button', { hasText: /^Continue$/ }).click()
+      await page.getByRole('alert').waitFor()
     },
   },
   {
@@ -1329,7 +1334,7 @@ export default [
     route: `/sessions/${S.done.id}`,
     title: 'Ended normally at item close, outcome populated',
     since: '#386',
-    note: 'Links bar under the header: Task, Plan doc, Sessions, Review published, "PR #418 merged", Branch; Next says done. The first prompt folds as the node\'s prompt for the execute phase; "on the forge · merged · PR #418".',
+    note: 'Links row under the header: Task, Plan doc, Sessions, Review published, "PR #418 merged", Branch; no actions, its work is done. The first prompt folds as the node\'s prompt for the execute phase; "on the forge · merged · PR #418".',
     api: page(S.done, {
       events: [
         // Opened just before the work it did, a day ago.
@@ -1380,15 +1385,31 @@ export default [
           updated_ms: -99000000,
         },
       },
-      continuation: continuation(S.plan, { next: { kind: 'execute', text: 'The plan is written. Start an execute session on it.', session_id: null }, actions: { continue_from: null, abandon: true } }),
+      continuation: continuation(S.plan),
     }),
+  },
+  {
+    id: 'sessions-ended-plan-execute-refused',
+    area: 'sessions',
+    route: `/sessions/${S.plan.id}`,
+    title: 'Execute after a plan is refused (409)',
+    note: 'Click Execute beside the state; the node refuses and its reason shows under the header.',
+    api: page(S.plan, {
+      events: [...opening(S.plan.id, { phase: 'plan', branch: 'plan/repo-entry' })],
+      continuation: continuation(S.plan),
+      api: { [`POST /api/sessions/${S.plan.id}/continue`]: fail(409, 'the channel is at its session limit; end a session or raise [agents] max_running') },
+    }),
+    act: async (page) => {
+      await page.locator('header button', { hasText: /^Execute$/ }).click()
+      await page.getByRole('alert').waitFor()
+    },
   },
   {
     id: 'sessions-failed',
     area: 'sessions',
     route: `/sessions/${S.failed.id}`,
     title: 'Failed: harness out of memory',
-    note: 'Crit banner with the humanised error; failed tool group; continuation offers change approach.',
+    note: 'The failure said once outside the transcript: the header state and the crit banner with the humanised error. Continue and End beside the state.',
     api: page(S.failed, {
       events: [
         ...opening(S.failed.id, { branch: 'feat/build-cache', prompt: 'Keep target/ in a per-repository cache volume so a second session does not rebuild from scratch.' }),
@@ -1397,7 +1418,7 @@ export default [
         ev(S.failed.id, 'error', { harness_exit_code: 137, error: 'harness exited with code 137 (out of memory)' }, -139000000),
         ev(S.failed.id, 'state', { state: 'failed' }, -139000000),
       ],
-      continuation: continuation(S.failed, { next: { kind: 'change_approach', text: 'The last attempt failed. Change the approach before trying again.', session_id: S.failed.id } }),
+      continuation: continuation(S.failed),
     }),
   },
   {
@@ -1415,14 +1436,11 @@ export default [
     area: 'sessions',
     route: `/sessions/${S.killed.id}`,
     title: 'Stopped by the operator (cancelled)',
-    note: 'No end banner for killed_user; continuation with Continue / Change approach / Abandon open on abandon.',
+    note: 'No end banner for killed_user; Continue and End beside the state.',
     api: page(S.killed, {
       events: [...opening(S.killed.id, { branch: 'spike/pty-capture' }), ev(S.killed.id, 'state', { state: 'closed' }, -118000000)],
-      continuation: continuation(S.killed, { next: { kind: 'continue', text: 'You stopped this attempt. Continue it, or put it away.', session_id: S.killed.id } }),
+      continuation: continuation(S.killed),
     }),
-    act: async (page) => {
-      await page.getByRole('button', { name: 'Abandon' }).click()
-    },
   },
 
   // ---------------- panels and edges ----------------
@@ -1430,8 +1448,8 @@ export default [
     id: 'sessions-panels-error',
     area: 'sessions',
     route: `/sessions/${S.restart.id}`,
-    title: 'The continuation fails to load (404)',
-    note: 'How the continuation panel reports its own failure.',
+    title: 'The links fail to load (404)',
+    note: 'How the links row reports its own failure.',
     api: page(S.restart, {
       events: [...opening(S.restart.id, { branch: 'feat/awake-inhibitor' })],
       continuation: fail(404, 'no such work item'),

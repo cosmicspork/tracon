@@ -127,7 +127,7 @@ test('pickers offer repositories and projects with work, and tell same-named one
   expect(projectLabel(projects[3], projects)).toBe('imported workspace #3')
 })
 
-test('published work reads as waiting on its merge, and on acceptance of the candidate that merged', () => {
+test('published work reads as waiting on its merge, and a merge ends it', () => {
   const plain = view({ session_id: 's1' })
   expect(workState(plain)).toBe('insession')
   expect(landing(plain)).toBe(null)
@@ -137,17 +137,9 @@ test('published work reads as waiting on its merge, and on acceptance of the can
   expect(workLabel(published)).toBe('Published')
   expect(landingLine(published)).toBe('published · awaiting merge')
 
-  const gated = { ...published, acceptance: 'operator' as const }
-  expect(landingLine(gated)).toBe('published · awaiting merge, then your acceptance')
-  expect(landingLine({ ...gated, accepted_candidate: 'c1' })).toBe('published · accepted, awaiting merge')
-
-  const merged = { ...gated, change_state: 'merged' as const }
-  expect(landing(merged)).toBe('acceptance')
-  expect(workLabel(merged)).toBe('Merged')
-  expect(landingLine(merged)).toBe('merged · awaiting your acceptance')
-  // Accepted for that candidate, it is done; a new candidate inherits no verdict.
-  expect(landing({ ...merged, accepted_candidate: 'c1' })).toBe(null)
-  expect(landing({ ...merged, accepted_candidate: 'c0' })).toBe('acceptance')
+  const merged = { ...published, change_state: 'merged' as const }
+  expect(landing(merged)).toBe(null)
+  expect(landingLine(merged)).toBe(null)
 
   // Closed on the forge without merging, it is back to its session.
   const dropped = { ...published, change_state: 'closed' as const }
@@ -162,9 +154,8 @@ test('a task row is amber only when the operator is waited on', () => {
   expect(workTone(view({ session_id: 's1' }), true)).toEqual({ tone: 'wait', icon: ICON.waiting })
   expect(workTone(view({}), false).tone).toBe('none')
   expect(workTone(view({ readiness: { state: 'blocked', by: [] } }), false).tone).toBe('dim')
-  const published = { change_url: 'https://x/pull/1', change_state: 'published' as const, acceptance: 'merge' as const }
+  const published = { change_url: 'https://x/pull/1', change_state: 'published' as const }
   expect(workTone(view(published), false).tone).toBe('run')
-  expect(workTone(view({ ...published, change_state: 'merged', acceptance: 'operator' }), false).tone).toBe('wait')
   expect(workTone(view({ state: 'closed', readiness: { state: 'closed' }, closed_by_session: 's1' }), false).tone).toBe('ok')
   expect(workTone(view({ state: 'closed', readiness: { state: 'closed' } }), false).tone).toBe('dim')
 })

@@ -1399,17 +1399,12 @@ export interface WorkItem {
   origin_ref?: string | null
   phase_plan_slug: string | null
   closed_by_session: string | null
-  /** `merge`: the item closes when its change merges. `operator`: it waits
-   *  after the merge for the operator to accept it. Absent from older nodes. */
-  acceptance?: 'merge' | 'operator'
   /** The change the item's work was last published as. */
   change_url?: string | null
-  /** The candidate that change carries: what a merge and an acceptance are of. */
+  /** The candidate that change carries: what a merge is of. */
   change_candidate?: string | null
   /** Where the change stands on its forge. */
   change_state?: 'published' | 'merged' | 'closed' | null
-  /** The candidate the operator accepted; it counts only while it is `change_candidate`. */
-  accepted_candidate?: string | null
   created_ms: number
   updated_ms: number
 }
@@ -2816,81 +2811,28 @@ export interface RepoReadiness {
   publish: PathReadiness
 }
 
-/** One attempt at a piece of work: a session that held the item, or one in a plain session's lineage. */
-export interface ContinuationAttempt {
-  id: string
-  phase: string
-  model: string
-  harness: string
-  state: string
-  end_reason: string | null
-  last_error: string | null
-  tokens_used: number
-  created_ms: number
-  continued_from: string | null
-  parent_session: string | null
-  archived: boolean
-}
-
-export type NextActionKind =
-  | 'done'
-  | 'start'
-  | 'watch'
-  | 'answer'
-  | 'resume'
-  | 'unblock'
-  | 'execute'
-  | 'continue'
-  | 'change_approach'
-  | 'merge'
-  | 'accept'
-  | 'close'
-
-/** The request the work's change was published as, as the node last saw it. */
-export interface ContinuationFollow {
-  url: string
-  /** `PR #149`, or `MR !12` on GitLab. */
-  label: string
-  state: 'open' | 'merged' | 'closed'
-  failed: string[]
-  new_comments: number
-  changes_requested: boolean
-}
-
-/** The work-level continuation view, as the node derives it from recorded state. */
-export interface Continuation {
-  kind: 'item' | 'session'
-  id: string
+/** Everything a session or a task is linked to, as recorded (`/api/sessions/{id}/links`,
+ *  `/api/work/{id}/links`). A session of a task links as that task's work; a plain
+ *  session as its lineage. Nothing derived: no next step. */
+export interface WorkLinks {
   channel: string
-  intent: { title: string; body: string; source: 'item' | 'prompt' | 'none' }
-  attempts: ContinuationAttempt[]
-  blockers: string[]
-  next: { kind: NextActionKind; text: string; session_id: string | null }
-  workspace: { id: string; branch: string; session_id: string } | null
-  decisions: {
-    plan: string | null
-    answered: { session_id: string; kind: 'permission' | 'question'; asked: string; answer: string; at_ms: number }[]
-  }
-  evidence: {
-    reviews: {
-      id: string
-      session_id: string | null
-      title: string
-      state: string
-      verdict_reason: string | null
-      publish_result: string | null
-      /** The published request as the forge last showed it: open, merged or closed. Absent from older nodes. */
-      forge_state?: string | null
-      head_sha: string
-      created_ms: number
-    }[]
-    shown: { id: string; session_id: string | null; title: string; head_sha: string; stale: boolean; created_ms: number; proposal?: boolean }[]
-  }
-  follow: ContinuationFollow | null
-  /** `close`: the task is open and the operator may close it. `accept`: the
-   *  candidate an acceptance would judge, for a task set to need one; absent
-   *  from older nodes. */
-  actions: { continue_from: string | null; abandon: boolean; close: boolean; accept?: string | null }
+  task: { id: string; title: string; state: string } | null
+  /** The task's plan document's slug, once it is written. */
+  plan: string | null
+  sessions: { id: string; phase: string; state: string; end_reason: string | null; continued_from: string | null; created_ms: number }[]
+  reviews: {
+    id: string
+    title: string
+    state: string
+    session_id: string | null
+    created_ms: number
+    /** The pull or merge request it was published as. */
+    url: string | null
+    /** That request as the forge last showed it: open, merged or closed. */
+    forge_state: string | null
+  }[]
+  /** The latest session's branch. */
+  branch: string | null
 }
 
 /** When a schedule fires: once, or every unit at a time of day in a zone. */

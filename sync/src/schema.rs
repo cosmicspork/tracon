@@ -261,6 +261,10 @@ const STEPS: &[&str] = &[
     // acceptance names the candidate it judged, so a new candidate carries
     // none. A peer that predates the columns leaves the fields out of its
     // rows, so a row from one keeps whatever this replica already holds.
+    // Since #1585 an item closes when its change merges, always: nothing
+    // reads `acceptance` or `accepted_candidate` any more. The columns stay so
+    // rows still replicate with older peers, and this replica writes
+    // `acceptance` as `merge`.
     r#"
     ALTER TABLE work_item ADD COLUMN acceptance TEXT NOT NULL DEFAULT 'merge';
     ALTER TABLE work_item ADD COLUMN change_url TEXT;

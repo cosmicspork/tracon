@@ -455,15 +455,9 @@ pub fn router(state: AppState) -> Router {
         .route("/api/sessions/{id}/reopen", post(api::reopen_session))
         .route("/api/sessions/{id}/continue", post(api::continue_session))
         .route("/api/sessions/{id}/fork", post(fork::fork_session))
-        .route(
-            "/api/sessions/{id}/continuation",
-            get(api::session_continuation),
-        )
-        .route("/api/work/{id}/continuation", get(api::work_continuation))
+        .route("/api/sessions/{id}/links", get(api::session_links))
+        .route("/api/work/{id}/links", get(api::work_links))
         .route("/api/work/{id}/close", post(api::close_task))
-        .route("/api/work/{id}/accept", post(api::accept_task))
-        .route("/api/continuation/continue", post(api::carry_on))
-        .route("/api/continuation/abandon", post(api::abandon_work))
         .route("/api/sessions/{id}/archive", post(api::archive_session))
         .route("/api/sessions/{id}/unarchive", post(api::unarchive_session))
         .route("/api/sessions/{id}", get(api::get_session))
@@ -1369,6 +1363,12 @@ pub async fn serve(listen: SocketAddr) -> Result<()> {
         // Before their sandboxes give up redialling.
         let manager = state.manager.clone();
         tokio::spawn(async move { manager.carry_on_after_restart().await });
+    }
+    {
+        // A task an older release left open after its change merged, waiting
+        // on an acceptance that is gone, closes now (#1585).
+        let manager = state.manager.clone();
+        tokio::spawn(async move { crate::lifecycle::close_merged(&manager).await });
     }
     // The restart status follows the work running here as it starts and
     // stops, so the banner and the Settings card name it live.

@@ -35,7 +35,7 @@ const runSession = { ...baseline['/api/sessions'].find((s) => s.id === 's-run'),
 const RUN_API = {
   'GET /api/sessions': [runSession, ...baseline['/api/sessions'].filter((s) => s.id !== 's-run')],
   [`GET /api/sessions/${RUN_ID}`]: { ...baseline['/api/sessions/*'], session: { ...baseline['/api/sessions/*'].session, id: RUN_ID } },
-  [`GET /api/sessions/${RUN_ID}/continuation`]: baseline['/api/sessions/s-run/continuation'],
+  [`GET /api/sessions/${RUN_ID}/links`]: baseline['/api/sessions/s-run/links'],
 }
 const runbook = { kind: 'runbook', label: 'Runbook', description: 'how to run something here', working_note: false, reserved: false }
 const runbookKinds = [...defaultKinds.filter((k) => !k.reserved), runbook, ...defaultKinds.filter((k) => k.reserved)]

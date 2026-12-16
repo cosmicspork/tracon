@@ -103,7 +103,7 @@
   const ready = $derived(visible.filter((i) => workState(i) === 'ready'))
   const blocked = $derived(visible.filter((i) => workState(i) === 'blocked'))
   const inSession = $derived(visible.filter((i) => workState(i) === 'insession'))
-  // Published and not yet merged, or merged and waiting on the operator's acceptance.
+  // Published and not yet merged.
   const published = $derived(visible.filter((i) => workState(i) === 'published'))
   const closed = $derived(visible.filter((i) => workState(i) === 'closed'))
   const openCount = $derived(items.filter((i) => workState(i) !== 'closed').length)
@@ -285,7 +285,7 @@
 
       {#if published.length}
         <section>
-          <SectionHeader variant="pill" detail={published.length} hint="its change waits on a merge or your acceptance">published</SectionHeader>
+          <SectionHeader variant="pill" detail={published.length} hint="its change waits on a merge">published</SectionHeader>
           <div class="rows">
             {#each published as v (v.id)}<WorkRow item={v} {titles} {levels} project={label(v)} />{/each}
           </div>

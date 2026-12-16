@@ -743,8 +743,7 @@ fn push_work(out: &mut String, facts: &Facts, missing: &mut Vec<Missing>) {
                  should not do now goes to `work_discover`, against this item. Submitting is \
                  not closing, and \
                  closing is not yours: the item stays open through CI and review until its \
-                 change merges, which closes it (an item set to need acceptance waits for the \
-                 operator to accept it), or until the operator closes it. Once the change is published and this session sits idle, \
+                 change merges, which closes it, or until the operator closes it. Once the change is published and this session sits idle, \
                  the node suspends it, and it is carried on when a CI failure or a review \
                  comment needs an answer.\n\n",
                 stash_hint(facts.tools)

@@ -4191,13 +4191,7 @@ async fn a_continuation_hears_the_findings_of_a_verdict_given_before_it_took_ove
             [],
         )
         .unwrap();
-    let (st, row) = f
-        .call(
-            "POST",
-            "/api/continuation/continue",
-            Some(json!({ "session_id": "s1" })),
-        )
-        .await;
+    let (st, row) = f.call("POST", "/api/sessions/s1/continue", None).await;
     assert_eq!(st, StatusCode::CREATED, "{row}");
     let next = row["id"].as_str().unwrap_or_else(|| panic!("{row}"));
     assert_eq!(

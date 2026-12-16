@@ -1,13 +1,14 @@
-// The work ledger (/work), one work item (/work/:id) with its links bar and
-// continuation, and the composer a work item sends a phase to
+// The work ledger (/work), one work item (/work/:id) with its links row and
+// actions, and the composer a work item sends a phase to
 // (/?item=…&phase=…) with its readiness banner and preparation preview.
 //
 // Every item state overrides /api/work (the item page reads it for dependency
-// titles), /api/work/:id, and its continuation, so no state leans on the baseline's single item.
+// titles), /api/work/:id, and its links, so no state leans on the baseline's single item.
 
 import { readFileSync } from 'node:fs'
 
 import { flaky, streamEvent } from '../flaky.mjs'
+import { linksOf } from '../links.mjs'
 
 const baseline = JSON.parse(readFileSync(new URL('../api.json', import.meta.url), 'utf8'))
 
@@ -148,7 +149,8 @@ function itemApi(it, o = {}) {
       sessions: o.sessions ?? [],
       discovered: o.discovered ?? [],
     },
-    [`${path}/continuation`]: o.continuation ?? (it === planned ? plannedContinuation : continuation(it)),
+    // What the task is linked to, from the work the state describes.
+    [`${path}/links`]: linksOf(o.continuation ?? (it === planned ? plannedContinuation : continuation(it)), it.state),
     '/api/sessions': sessionsWithRun,
     // The plan document an item links, by its slug.
     'GET /api/docs/personal/*': (req) => planDoc(req.path.split('/').pop()),
@@ -501,7 +503,7 @@ const states = [
     route: `/tasks/${ID.export}`,
     title: 'New item: no plan, nothing run',
     since: '#385',
-    note: 'continuation says plan it, and nothing else, since Execute is disabled with "needs a plan"; discovered-from line',
+    note: 'Plan primary, Execute disabled with "needs a plan", Close and Delete at the right; discovered-from line',
     api: itemApi(ledger.find((i) => i.id === ID.export), {
       continuation: continuation(ledger.find((i) => i.id === ID.export), { decisions: { plan: null, answered: [] } }),
     }),
@@ -562,7 +564,7 @@ const states = [
     route: `/tasks/${ID.limits}`,
     title: 'Planned item',
     since: '#385',
-    note: 'continuation "The plan is written: execute it." — the node offers continue_from the plan session, so the primary button is Continue, which the node carries on as an execute session in the plan\'s workspace. Links bar: Plan doc and the plan session',
+    note: 'exactly Plan again, Execute (primary, from the plan session\'s workspace), Close and Delete; no Ends row. Links row: Plan doc, the plan session, branch',
     api: itemApi(planned, {
       sessions: [planSession],
       continuation: continuation(planned, {
@@ -579,7 +581,7 @@ const states = [
     route: `/tasks/${ID.retry}`,
     title: 'In session: a session is working on it',
     since: '#385',
-    note: 'continuation "watch" with an Open link; Open session primary action',
+    note: 'Open session primary action; the links row names both sessions',
     api: (() => {
       const it = ledger.find((i) => i.id === ID.retry)
       return itemApi(it, {
@@ -598,7 +600,7 @@ const states = [
     route: `/tasks/${ID.retry}`,
     title: 'In session, waiting on the operator',
     since: '#385',
-    note: 'next kind "answer" (wait-coloured edge), blockers line, decisions already answered',
+    note: 'Open session primary; the session page holds what it waits on',
     api: (() => {
       const it = ledger.find((i) => i.id === ID.retry)
       const s = session({ ...runningSession, state: 'waiting_on_you' })
@@ -626,7 +628,7 @@ const states = [
     route: `/tasks/${ID.retry}`,
     title: 'In session, paused by the node',
     since: '#384',
-    note: 'next "resume" with the reason the node paused it',
+    note: 'Open session primary; the session page says why the node paused it',
     api: (() => {
       const it = ledger.find((i) => i.id === ID.retry)
       const s = session({ ...runningSession, state: 'paused', last_error: 'anthropic: usage limit reached until 14:00.' })
@@ -647,7 +649,7 @@ const states = [
     route: `/tasks/${ID.alert}`,
     title: 'Blocked: waits on an open item, an unknown one, and a cycle',
     since: '#385',
-    note: 'Waits on list with × removers; continuation "unblock"; Plan/Execute not offered',
+    note: 'Waits on list with × removers; Plan primary, Execute needs a plan',
     api: (() => {
       const it = item({
         id: ID.alert,
@@ -668,7 +670,7 @@ const states = [
     route: `/tasks/${ID.limits}`,
     title: 'Cut off by a node restart: continue offered',
     since: '#375',
-    note: 'Continue primary, Change approach secondary, Abandon; hovering the session in the links bar reads "node restarted"',
+    note: 'Plan again, Execute (from the cut-off session\'s workspace), Close, Delete; hovering the session in the links row reads "node restarted"',
     api: itemApi(planned, {
       sessions: [planSession, session({ id: SID.exec1, phase: 'execute', model: 'opus', state: 'closed', end_reason: 'node_restart', tokens_used: 512_000, budget_tokens: 2_000_000, created_ms: -6 * H })],
       continuation: continuation(planned, {
@@ -683,9 +685,9 @@ const states = [
     id: 'work-item-failed',
     area: 'work',
     route: `/tasks/${ID.limits}`,
-    title: 'Attempt failed: change approach comes first',
+    title: 'Attempt failed',
     since: '#385',
-    note: 'next "change_approach" edge, Change approach primary, no plain Continue; links bar lists three Sessions and Review changes requested',
+    note: 'exactly Plan again, Execute, Close and Delete; links row lists three Sessions and Review changes requested',
     api: itemApi(planned, {
       sessions: [
         planSession,
@@ -711,49 +713,10 @@ const states = [
     }),
   },
   {
-    id: 'work-item-change-approach-form',
-    area: 'work',
-    route: `/tasks/${ID.limits}`,
-    title: 'Change approach: direction typed',
-    since: '#385',
-    api: itemApi(planned, {
-      sessions: [planSession, session({ id: SID.exec2, phase: 'execute', model: 'opus', state: 'killed_budget', end_reason: 'budget', tokens_used: 2_000_000, budget_tokens: 2_000_000, created_ms: -3 * H })],
-      continuation: continuation(planned, {
-        attempts: [planAttempt, attempt({ id: SID.exec2, phase: 'execute', model: 'opus', state: 'killed_budget', end_reason: 'budget', tokens_used: 2_000_000, created_ms: -3 * H })],
-        next: { kind: 'change_approach', text: `Session ${SID.exec2.slice(0, 8)} spent its budget. Continue with a different approach, or abandon it.`, session_id: SID.exec2 },
-        workspace: { id: SID.exec2.slice(0, 12), branch: 'feat/rate-limits', session_id: SID.exec2 },
-        actions: { continue_from: SID.exec2, abandon: true },
-      }),
-    }),
-    act: async (page) => {
-      await page.getByRole('button', { name: 'Change approach' }).click()
-      await page.fill('textarea[aria-label="New approach"]', 'Stop rewriting the broker. Put the bucket in the gateway in front of it and leave the broker untouched; run only the gateway tests until they pass.')
-    },
-  },
-  {
-    id: 'work-item-abandon-confirm',
-    area: 'work',
-    route: `/tasks/${ID.limits}`,
-    title: 'Abandon: the confirm step',
-    since: '#385',
-    api: itemApi(planned, {
-      sessions: [planSession, session({ id: SID.exec2, phase: 'execute', model: 'opus', end_reason: 'harness_exit', tokens_used: 88_000, budget_tokens: 2_000_000, created_ms: -3 * H })],
-      continuation: continuation(planned, {
-        attempts: [planAttempt, attempt({ id: SID.exec2, phase: 'execute', model: 'opus', end_reason: 'harness_exit', tokens_used: 88_000, created_ms: -3 * H })],
-        next: { kind: 'change_approach', text: `Session ${SID.exec2.slice(0, 8)} lost its harness. Continue with a different approach, or abandon it.`, session_id: SID.exec2 },
-        actions: { continue_from: SID.exec2, abandon: true },
-      }),
-    }),
-    act: async (page) => {
-      await page.getByRole('button', { name: 'Abandon' }).click()
-      await page.fill('input[aria-label="Why it is abandoned"]', 'superseded by the gateway rewrite')
-    },
-  },
-  {
     id: 'work-item-continue-refused',
     area: 'work',
     route: `/tasks/${ID.limits}`,
-    title: 'Continue refused by the node',
+    title: 'Execute refused by the node',
     since: '#385',
     api: itemApi(planned, {
       sessions: [planSession, session({ id: SID.exec1, phase: 'execute', model: 'opus', end_reason: 'node_restart', tokens_used: 512_000, budget_tokens: 2_000_000, created_ms: -6 * H })],
@@ -762,9 +725,9 @@ const states = [
         next: { kind: 'continue', text: `Session ${SID.exec1.slice(0, 8)} was cut off by a node restart; continue from its workspace.`, session_id: SID.exec1 },
         actions: { continue_from: SID.exec1, abandon: true },
       }),
-      api: { 'POST /api/continuation/continue': err(409, 'the workspace of 8b4e0d2a was removed by garbage collection; start a fresh execute session') },
+      api: { [`POST /api/sessions/${SID.exec1}/continue`]: err(409, 'the workspace of 8b4e0d2a was removed by garbage collection; start a fresh execute session') },
     }),
-    act: async (page) => page.getByRole('button', { name: 'Continue', exact: true }).click(),
+    act: async (page) => page.getByRole('button', { name: 'Execute', exact: true }).click(),
   },
   {
     id: 'work-item-provider-exhausted',
@@ -772,7 +735,7 @@ const states = [
     route: `/tasks/${ID.limits}`,
     title: 'Attempt ended because the provider was exhausted',
     since: '#384',
-    note: 'hovering the session in the links bar reads "provider exhausted"; next asks for a change of approach',
+    note: 'hovering the session in the links row reads "provider exhausted"; Execute carries on from its workspace',
     api: itemApi(planned, {
       sessions: [planSession, session({ id: SID.exec1, phase: 'execute', model: 'opus', end_reason: 'provider_exhausted', last_error: 'anthropic: weekly limit reached', tokens_used: 940_000, budget_tokens: 2_000_000, created_ms: -5 * H })],
       continuation: continuation(planned, {
@@ -789,7 +752,7 @@ const states = [
     route: `/tasks/${ID.cookies}`,
     title: 'Closed by its session, published',
     since: '#385',
-    note: 'green head, Closed by session line, next "done"; links bar with Plan doc (no Task link on its own page), three Sessions, Review published, "PR #212 merged" and the branch; Reopen only',
+    note: 'green head, Closed by session line; links row with Plan doc (no Task link on its own page), three Sessions, Review published, "PR #212 merged" and the branch; Reopen only',
     api: (() => {
       const it = ledger.find((i) => i.id === ID.cookies)
       return itemApi(it, {
@@ -820,31 +783,13 @@ const states = [
     })(),
   },
   {
-    id: 'work-item-abandoned',
-    area: 'work',
-    route: `/tasks/${ID.docsync}`,
-    title: 'Closed without a session (abandoned)',
-    since: '#385',
-    api: (() => {
-      const it = ledger.find((i) => i.id === ID.docsync)
-      return itemApi(it, {
-        sessions: [session({ id: SID.exec1, work_item_id: it.id, phase: 'execute', state: 'failed', end_reason: 'error', last_error: 'harness exited with status 137', tokens_used: 40_000, budget_tokens: 400_000, created_ms: -9 * D })],
-        continuation: continuation(it, {
-          attempts: [attempt({ id: SID.exec1, phase: 'execute', state: 'failed', end_reason: 'error', last_error: 'harness exited with status 137', tokens_used: 40_000, created_ms: -9 * D })],
-          next: { kind: 'done', text: 'The item is closed; nothing is left to do.', session_id: null },
-          actions: { continue_from: null, abandon: false },
-        }),
-      })
-    })(),
-  },
-  {
     id: 'work-item-continuation-error',
     area: 'work',
     route: `/tasks/${ID.export}`,
-    title: 'Continuation view unavailable',
+    title: 'Links unavailable',
     since: '#385',
     api: itemApi(ledger.find((i) => i.id === ID.export), {
-      api: { [`/api/work/${ID.export}/continuation`]: err(500, 'reading sessions of the item: database is locked') },
+      api: { [`/api/work/${ID.export}/links`]: err(500, 'reading sessions of the item: database is locked') },
     }),
   },
   {
@@ -854,7 +799,7 @@ const states = [
     title: 'No such item',
     api: {
       [`/api/work/${'0000deadbeef0000'.repeat(4)}`]: err(404, `no work item ${'0000deadbeef0000'.repeat(4)}`),
-      [`/api/work/${'0000deadbeef0000'.repeat(4)}/continuation`]: err(404, `no work item ${'0000deadbeef0000'.repeat(4)}`),
+      [`/api/work/${'0000deadbeef0000'.repeat(4)}/links`]: err(404, `no work item ${'0000deadbeef0000'.repeat(4)}`),
     },
   },
   {
@@ -862,7 +807,7 @@ const states = [
     area: 'work',
     route: `/tasks/${ID.limits}`,
     title: 'Item loading',
-    api: { [`/api/work/${ID.limits}`]: never, [`/api/work/${ID.limits}/continuation`]: never },
+    api: { [`/api/work/${ID.limits}`]: never, [`/api/work/${ID.limits}/links`]: never },
   },
   {
     id: 'work-item-close-refused',
@@ -874,7 +819,7 @@ const states = [
     api: itemApi(ledger.find((i) => i.id === ID.export), {
       api: { [`POST /api/work/${ID.export}/close`]: err(409, `session ${SID.run.slice(0, 8)} holds this item; stop it before closing`) },
     }),
-    act: async (page) => page.getByRole('button', { name: 'Close task', exact: true }).last().click(),
+    act: async (page) => page.getByRole('button', { name: 'Close', exact: true }).last().click(),
   },
   {
     id: 'work-item-long',
@@ -882,7 +827,7 @@ const states = [
     route: `/tasks/${ID.long}`,
     title: 'Long title, body, deps, branch and many attempts',
     since: '#385',
-    note: 'wrapping of the head, Waits on list, the links bar wrapping its sessions and long branch, and the discovered chain',
+    note: 'wrapping of the head, Waits on list, the links row wrapping its sessions and long branch, and the discovered chain',
     api: (() => {
       const deps = ledger.filter((l) => l.state === 'open' && l.id !== ID.long).map((l) => l.id)
       const it = item({

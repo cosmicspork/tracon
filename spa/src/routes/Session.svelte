@@ -5,7 +5,9 @@
   import DecisionCard from '../components/DecisionCard.svelte'
   import SubagentRoster from '../components/SubagentRoster.svelte'
   import ShownWork from '../components/ShownWork.svelte'
-  import ContinuationPanel from '../components/ContinuationPanel.svelte'
+  import WorkLinksRow from '../components/WorkLinksRow.svelte'
+  import { sessionActions } from '../lib/workLinks'
+  import type { WorkLinks } from '../lib/types'
   import CoordinatorLane from '../components/CoordinatorLane.svelte'
   import Name from '../components/Name.svelte'
   import TransferExport from '../components/TransferExport.svelte'
@@ -302,7 +304,7 @@
     continuing = true
     error = null
     try {
-      const next = await api.carryOn({ session_id: id, execute_on: executeOn })
+      const next = await api.continueSession(id, { execute_on: executeOn })
       await store.refetch()
       router.go(`/sessions/${next.id}`)
     } catch (err) {
@@ -406,10 +408,9 @@
     }
   }
 
-  // A suspended session's work can be carried on once, as a new session on
-  // the same workspace; the node then closes this one. Once it has been, link
-  // to that one. An ended session is carried on from the continuation panel,
-  // which is the one place its Continue lives.
+  // A session's work is carried on once, from its workspace: Continue after
+  // it failed, was stopped or cut off, Execute after a plan it wrote. Once it
+  // has been, link to the session that carries it on.
   const continuedAs = $derived(
     [...store.sessions.values()].find((s) => s.continued_from === id),
   )
@@ -419,16 +420,40 @@
     [...store.sessions.values()].filter((s) => s.forked_from === id).sort((a, b) => a.created_ms - b.created_ms),
   )
   let continuing = $state(false)
+  /** Why Continue, Execute or End was refused, said beside them. */
+  let actError = $state<string | null>(null)
+  /** Continue, or Execute after a written plan: the node carries the work on
+   *  from this session's workspace, and executes the plan when there is one. */
   async function carryOn() {
     if (continuing) return
     continuing = true
-    error = null
+    actError = null
     try {
       const next = await api.continueSession(id)
       await store.refetch()
       router.go(`/sessions/${next.id}`)
     } catch (err) {
-      error = err instanceof Error ? err.message : String(err)
+      actError = err instanceof Error ? err.message : String(err)
+    } finally {
+      continuing = false
+    }
+  }
+  // What the work is linked to, read by the links row; the actions are
+  // chosen by state from the session and that read.
+  let links = $state<WorkLinks | null>(null)
+  const acts = $derived(session ? sessionActions(session, links) : { execute: false, continue: false, end: false })
+  /** End the work: close its task, or put a plain session away. */
+  async function endWork() {
+    if (continuing) return
+    continuing = true
+    actError = null
+    try {
+      if (links?.task && links.task.state !== 'closed') await api.closeTask(links.task.id)
+      else await api.archiveSession(id)
+      await store.refetch()
+      links = await api.sessionLinks(id).catch(() => links)
+    } catch (err) {
+      actError = err instanceof Error ? err.message : String(err)
     } finally {
       continuing = false
     }
@@ -557,6 +582,21 @@
       </div>
     </div>
     <span class="side">
+      {#if acts.execute}
+        <button class="btn p" onclick={() => void carryOn()} disabled={continuing || unreachable !== null}
+          title="start an execute session on the plan this one wrote, in its workspace">Execute</button
+        >
+      {/if}
+      {#if acts.continue}
+        <button class="btn p" onclick={() => void carryOn()} disabled={continuing || unreachable !== null}
+          title="carry the work on from this session's workspace; type a new direction once it runs">Continue</button
+        >
+      {/if}
+      {#if acts.end}
+        <button class="lnk" onclick={() => void endWork()} disabled={continuing || unreachable !== null}
+          title={links?.task ? 'close the task' : 'put this work away'}>End</button
+        >
+      {/if}
       {#if canCompact || compactRunning}
         <button
           class="lnk"
@@ -636,20 +676,17 @@
     </div>
   </header>
 
-  <!-- Everything linked to the work under the title: its task, plan,
-       sessions, review, request and branch. Next and its verbs once this
-       attempt has ended; until then the header holds the controls, and the
-       panel offers only closing the task once its request is merged. Each
-       look at the request is read again, since a merge moves no state here. -->
   {#if session.phase === 'coordinator'}
     <CoordinatorLane {id} stamp={`${session.state}:${session.turn_active}`} bind:shared={sessionsShared} />
   {/if}
+  {#if actError}
+    <div class="banner crit" role="alert">refused <b>· {actError}</b></div>
+  {/if}
 
-  <ContinuationPanel
-    sessionId={id}
-    actions={isTerminal(session.state)}
-    stamp={`${session.state}:${publications.length}:${followLooks}`}
-  />
+  <!-- Everything linked to the work under the title: its task, plan,
+       sessions, review, request and branch. Read again with each look at the
+       request, since a merge moves no state here. -->
+  <WorkLinksRow sessionId={id} stamp={`${session.state}:${publications.length}:${followLooks}`} bind:links />
 
   {#if session.legacy_ms}
     <div class="banner dim">
@@ -775,10 +812,6 @@
       >
       {#if continuedAs}
         <Name kind="session" id={continuedAs.id} href="/sessions/{continuedAs.id}" class="lnk" prefix="continued as " />
-      {:else}
-        <button class="lnk" onclick={() => void carryOn()} disabled={continuing || unreachable !== null}
-          >Continue</button
-        >
       {/if}
     </div>
   {:else if session.end_reason === 'continued' && continuedAs}
@@ -841,11 +874,6 @@
   {#if ask.kind === 'unrestorable' && !continuedAs}
     <div class="banner dim">
       its conversation can't be restored <b>· {ask.reason}</b>
-      {#if isTerminal(session.state)}
-        <button class="lnk" onclick={() => void continueInstead()} disabled={continuing || unreachable !== null}
-          >Continue in a new session</button
-        >
-      {/if}
     </div>
   {/if}
   {#if budgetOpen && !atBudget}

@@ -59,6 +59,29 @@ It prints the session id and name, node, phase, branch, model and its link; `--j
 prints the session as the node returned it. Refusals are printed as the node gave
 them, with a non-zero exit, as for `work start`.
 
+### Coming back to work
+
+A session page and a task page each show one row of links to what the work is linked
+to: Task, Plan doc, Sessions, Review, the pull or merge request, Branch. It is recorded
+state only, read from `GET /api/sessions/{id}/links` and `GET /api/work/{id}/links`.
+
+A session page adds a few actions beside its state, by state:
+
+| State | Actions |
+|---|---|
+| running or waiting | Stop and the message box, as always |
+| a plan session ended with its plan written | **Execute**, **End** |
+| failed, stopped, out of budget, cut off by a restart or an exhausted provider, suspended | **Continue**, **End** |
+| ended with its work done | none |
+
+Continue and Execute carry the work on from that session's workspace
+(`POST /api/sessions/{id}/continue`); after a written plan the new session executes it.
+A new direction is typed in the message box once it runs. End closes the task, or puts
+a plain session away. A task page offers **Plan** (**Plan again** once a plan exists),
+**Execute**, which starts from the last session's workspace when there is one, and
+**Close** and **Delete**. A task ends when its change merges or when you close it,
+nothing else.
+
 ### Schedules
 
 A start can be kept to run later or on a repeat: dependency advisories, link checks or
@@ -561,7 +584,7 @@ suspended (`suspend`) and when it is continued (`handoff`).
 
 ### What a continuation is handed
 
-A session that continues another on this node (**Continue**, **Change approach**, the
+A session that continues another on this node (**Continue** or **Execute**, the
 node carrying on a session that spent its context, budget or turns, or one a restart or
 a dead harness interrupted) starts in the old session's workspace on its branch, and
 is handed what that session left, read-only, under `~/handoff/<old-id>/`:

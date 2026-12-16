@@ -1066,11 +1066,11 @@ async fn bring_back(
         Ok(row) => return Ok(("reopened", row.id)),
         Err(why) => why,
     };
-    let carried = crate::continuation::carry_on(
+    let carried = crate::lifecycle::carry_on(
         manager,
-        crate::continuation::CarryOn {
+        crate::lifecycle::CarryOn {
             session_id: session_id.to_string(),
-            approach: Some(text),
+            node_note: Some(text),
             started_by: crate::session::StartedBy::FollowUp,
             ..Default::default()
         },
@@ -1151,7 +1151,7 @@ async fn settle_item(
             return;
         }
     };
-    if let Err(error) = crate::continuation::land(manager, item, "its change merged").await {
+    if let Err(error) = crate::lifecycle::land(manager, item, "its change merged").await {
         tracing::warn!(item = %item_id, %error, "the merged item was not closed");
     }
 }

@@ -241,19 +241,16 @@ const URL: &str = "https://github.test/owner/name/pull/7";
 
 /// A forge serving PR 7 open, a session `s1` holding a new item, and its
 /// review published as `p1`, carrying candidate `c1`, as approval leaves it.
-async fn published_item(
-    acceptance: &str,
-) -> (
+async fn published_item() -> (
     support::harness::Harness,
     Shared,
     tracon_sync::work::WorkItem,
 ) {
-    published_item_as(acceptance, |_| {}).await
+    published_item_as(|_| {}).await
 }
 
 /// [`published_item`], with the review as `edit` leaves it.
 async fn published_item_as(
-    acceptance: &str,
     edit: impl FnOnce(&mut ReviewRow),
 ) -> (
     support::harness::Harness,
@@ -296,18 +293,6 @@ async fn published_item_as(
             origin_plugin: None,
             origin_ref: None,
         },
-    )
-    .unwrap();
-    let item = tracon::corpus::work::update(
-        &h.store,
-        &h.bus,
-        &node,
-        &item.id,
-        tracon::corpus::work::Patch {
-            acceptance: Some(acceptance.into()),
-            ..Default::default()
-        },
-        None,
     )
     .unwrap();
     let mut session = session_row("s1", &node, "personal");
@@ -361,7 +346,7 @@ fn open_publication_at(h: &support::harness::Harness, id: &str, candidate: &str,
 /// session holding it is told, with no step left for the operator.
 #[tokio::test]
 async fn a_merge_closes_the_task_it_published() {
-    let (h, forge, item) = published_item("merge").await;
+    let (h, forge, item) = published_item().await;
     let token = h
         .manager
         .register_tool_token_for_test("s1", "personal")
@@ -376,7 +361,8 @@ async fn a_merge_closes_the_task_it_published() {
 
     // The agent reads the published-but-unmerged state.
     let shown = mcp(&h.harness, "s1", &token, "work_show", json!({})).await;
-    assert_eq!(shown["acceptance"], "merge", "{shown}");
+    assert!(shown.get("acceptance").is_none(), "{shown}");
+    assert!(shown["change"].get("accepted").is_none(), "{shown}");
     assert_eq!(shown["change"]["url"], URL, "{shown}");
     assert_eq!(shown["change"]["state"], "published", "{shown}");
     assert_eq!(shown["change"]["awaiting"], "merge", "{shown}");
@@ -413,67 +399,93 @@ async fn a_merge_closes_the_task_it_published() {
     assert!(said.iter().any(|k| k == "work_closed"), "{said:?}");
 }
 
-/// An item set to need acceptance stays open after its merge until the
-/// operator accepts it, and the acceptance is bound to the candidate it
-/// judged: a new candidate inherits no earlier verdict.
+/// `work_update` no longer takes `acceptance`: a call that still passes it
+/// is refused naming the argument, and changes nothing.
 #[tokio::test]
-async fn a_task_that_needs_acceptance_waits_for_it_on_the_candidate_that_merged() {
-    let (h, forge, item) = published_item("operator").await;
-    let operator = |method: &'static str, uri: String, body: Option<Value>| {
-        let app = h.operator.clone();
-        async move { support::http::call(&app, method, &uri, body).await }
-    };
-    assert!(tracon::follow::tick(&h.tools).await.is_empty());
-
-    // Accepted before it merged: the verdict is on `c1`.
-    let (status, v) = operator(
-        "POST",
-        format!("/api/work/{}/accept", item.id),
-        Some(json!({ "candidate": "c1" })),
+async fn work_update_with_acceptance_is_refused() {
+    let (h, _forge, item) = published_item().await;
+    let token = h
+        .manager
+        .register_tool_token_for_test("s1", "personal")
+        .await;
+    let v = mcp(
+        &h.harness,
+        "s1",
+        &token,
+        "work_update",
+        json!({ "id": item.id, "acceptance": "operator", "title": "Renamed" }),
     )
     .await;
-    assert_eq!(status, axum::http::StatusCode::OK, "{v}");
-    assert_eq!(v["state"], "open", "accepted, but not merged yet");
-    assert_eq!(v["accepted_candidate"], "c1");
-
-    // A new revision is published as `c2`: the verdict on `c1` is none on it.
-    open_publication(&h, "p2", "c2");
+    let said = v.to_string();
+    assert!(said.contains("`acceptance`"), "{v}");
+    assert!(said.contains("closes when its change merges"), "{v}");
     let now = h.store.work_get(&item.id).unwrap().unwrap();
-    assert!(!now.accepted(), "a new candidate inherits no verdict");
-    let (status, v) = operator(
-        "POST",
-        format!("/api/work/{}/accept", item.id),
-        Some(json!({ "candidate": "c1" })),
-    )
-    .await;
-    assert_eq!(status, axum::http::StatusCode::CONFLICT, "{v}");
+    assert_eq!(now.title, "Ship the thing", "nothing changed");
+}
 
-    // It merges: the look at the earlier publication says nothing of `c2`,
-    // and the one at `c2` leaves the item open, waiting on the operator.
-    set(&forge, false, "closed", true, 0, "success");
-    tracon::follow::tick(&h.tools).await;
-    let merged = h.store.work_get(&item.id).unwrap().unwrap();
-    assert_eq!(merged.state, "open", "it waits for acceptance");
-    assert_eq!(merged.change_state.as_deref(), Some("merged"));
+/// A task an older release left open after its merge, waiting on the
+/// operator's acceptance, is closed as the node starts, and the session
+/// holding it ends with the reason; one whose change is still open stays
+/// open and closes when it merges.
+#[tokio::test]
+async fn a_task_left_waiting_on_acceptance_after_its_merge_closes_at_start() {
+    let (h, _forge, item) = published_item().await;
+    let node = h.manager.node_id().to_string();
+    let still_open = tracon::corpus::work::create(
+        &h.store,
+        &h.bus,
+        &node,
+        tracon::corpus::work::NewWork {
+            channel: "personal".into(),
+            project_id: None,
+            title: "Not merged yet".into(),
+            body: String::new(),
+            deps: vec![],
+            priority: 0,
+            discovered_from: None,
+            discovered_by_session: None,
+            discovered_by_lane: None,
+            origin_plugin: None,
+            origin_ref: None,
+        },
+    )
+    .unwrap();
+    // As an older release left them: set to need acceptance, one merged.
+    h.store
+        .conn()
+        .execute(
+            "UPDATE work_item SET acceptance = 'operator', change_state = 'merged' WHERE id = ?1",
+            [&item.id],
+        )
+        .unwrap();
+    h.store
+        .conn()
+        .execute(
+            "UPDATE work_item SET acceptance = 'operator', change_url = ?2,
+                 change_state = 'published' WHERE id = ?1",
+            [&still_open.id, URL],
+        )
+        .unwrap();
+
+    tracon::lifecycle::close_merged(&h.manager).await;
+    let closed = h.store.work_get(&item.id).unwrap().unwrap();
+    assert_eq!(closed.state, "closed");
+    let said: Vec<String> = h
+        .store
+        .events_after("s1", 0, 500)
+        .unwrap()
+        .into_iter()
+        .map(|e| e.kind)
+        .collect();
+    assert!(said.iter().any(|k| k == "work_closed"), "{said:?}");
     assert_eq!(
-        merged.landing(),
-        Some(tracon_sync::work::Landing::Acceptance)
+        h.store.work_get(&still_open.id).unwrap().unwrap().state,
+        "open",
+        "its change has not merged"
     );
-    let (_, view) = operator("GET", format!("/api/work/{}/continuation", item.id), None).await;
-    assert_eq!(view["actions"]["accept"], "c2", "{view}");
-    assert_eq!(view["next"]["kind"], "accept", "{view}");
-
-    let (status, v) = operator(
-        "POST",
-        format!("/api/work/{}/accept", item.id),
-        Some(json!({ "candidate": "c2" })),
-    )
-    .await;
-    assert_eq!(status, axum::http::StatusCode::OK, "{v}");
-    assert_eq!(v["state"], "closed", "{v}");
-    let (_, view) = operator("GET", format!("/api/work/{}/continuation", item.id), None).await;
-    assert_eq!(view["actions"]["accept"], Value::Null, "{view}");
-    assert_eq!(view["next"]["kind"], "done", "{view}");
+    // Run again, nothing changes.
+    tracon::lifecycle::close_merged(&h.manager).await;
+    assert_eq!(h.store.work_get(&item.id).unwrap().unwrap().state, "closed");
 }
 
 /// PR 7 open at `head`, with the check runs given (each `(name, conclusion,
@@ -493,7 +505,7 @@ fn set_head(forge: &Shared, head: &str, mergeable: Option<bool>, runs: &[(&str, 
 
 #[tokio::test]
 async fn the_head_and_conflict_state_are_recorded_and_ci_is_tied_to_the_head() {
-    let (h, forge, _) = published_item("merge").await;
+    let (h, forge, _) = published_item().await;
     set_head(&forge, "abc", Some(true), &[("test", "failure", "abc")]);
     assert!(
         tracon::follow::tick(&h.tools).await.is_empty(),
@@ -540,7 +552,7 @@ async fn the_head_and_conflict_state_are_recorded_and_ci_is_tied_to_the_head() {
 
 #[tokio::test]
 async fn a_resubmitted_review_is_followed_once() {
-    let (h, forge, _) = published_item("merge").await;
+    let (h, forge, _) = published_item().await;
     assert!(tracon::follow::tick(&h.tools).await.is_empty());
     // Resubmitted and published again: the same pull request.
     open_publication(&h, "p2", "c2");
@@ -566,7 +578,7 @@ async fn a_resubmitted_review_is_followed_once() {
 
 #[tokio::test]
 async fn a_rate_limited_read_pauses_following_on_that_host_until_the_reset() {
-    let (h, forge, _) = published_item("merge").await;
+    let (h, forge, _) = published_item().await;
     assert!(tracon::follow::tick(&h.tools).await.is_empty());
     let reset_secs = tracon::store::now_ms() / 1000 + 2;
     forge.lock().unwrap().limited_until = Some(reset_secs);
@@ -626,7 +638,7 @@ fn follow_ups(h: &support::harness::Harness) -> Vec<Value> {
 /// recorded, and the change waits on the operator.
 #[tokio::test]
 async fn a_failed_check_on_the_published_revision_is_followed_up_up_to_the_cap() {
-    let (h, forge, _) = published_item("merge").await;
+    let (h, forge, _) = published_item().await;
     set_head(&forge, "abc", Some(true), &[("test", "success", "abc")]);
     assert!(
         tracon::follow::tick(&h.tools).await.is_empty(),
@@ -730,7 +742,7 @@ async fn a_failed_check_on_the_published_revision_is_followed_up_up_to_the_cap()
 
 #[tokio::test]
 async fn a_published_change_needs_a_look_until_opened_and_its_base_ci_is_read_after_the_merge() {
-    let (h, forge, _) = published_item_as("merge", |review| {
+    let (h, forge, _) = published_item_as(|review| {
         review.state = "approved".into();
         review.target =
             r#"{"provider":"github","project":"owner/name","base":"main","branch":"feat"}"#.into();

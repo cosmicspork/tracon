@@ -1,26 +1,11 @@
-//! The reads a work-level continuation view is assembled from: a session's
-//! whole lineage, and what was decided and shown across a set of attempts.
-//! Everything here is recorded state; nothing is summarized. The one write is
-//! a continuation taking over the reviews its attempt left open.
+//! The reads a piece of work's links and its continuation use: a session's
+//! whole lineage, and the reviews and forge follows across a set of
+//! attempts. The one write is a continuation taking over the reviews its
+//! attempt left open.
 
 use rusqlite::params_from_iter;
-use serde::Serialize;
 
 use super::{Result, ReviewRow, SessionRow, Store, SESSION_SELECT};
-
-/// One thing the operator decided for an attempt: a permission they answered
-/// or a question they replied to.
-#[derive(Debug, Clone, Serialize)]
-pub struct Decided {
-    pub session_id: String,
-    /// `permission` or `question`.
-    pub kind: &'static str,
-    /// What was asked, as the operator saw it.
-    pub asked: String,
-    /// The option they picked, or their answer.
-    pub answer: String,
-    pub at_ms: i64,
-}
 
 /// The review states a continuation takes over: `new`, `claimed` and
 /// `revising`. Undecided, so still open to a verdict and to evidence.
@@ -138,55 +123,6 @@ impl Store {
         Ok(rows)
     }
 
-    /// What the operator decided across these sessions, oldest first: the
-    /// permissions they answered (not the ones that expired or the policy
-    /// settled) and the questions they replied to.
-    pub fn decisions_of_sessions(&self, ids: &[String]) -> Result<Vec<Decided>> {
-        if ids.is_empty() {
-            return Ok(Vec::new());
-        }
-        let conn = self.conn.lock().unwrap();
-        let mut out = Vec::new();
-        let mut stmt = conn.prepare(&format!(
-            "SELECT session_id, title, answer_option_id, created_ms FROM permission_request
-              WHERE session_id IN ({}) AND state='answered' AND answer_option_id IS NOT NULL",
-            placeholders(ids.len())
-        ))?;
-        let permissions = stmt.query_map(params_from_iter(ids), |r| {
-            Ok(Decided {
-                session_id: r.get(0)?,
-                kind: "permission",
-                asked: r.get(1)?,
-                answer: r.get(2)?,
-                at_ms: r.get(3)?,
-            })
-        })?;
-        for row in permissions {
-            out.push(row?);
-        }
-        let mut stmt = conn.prepare(&format!(
-            "SELECT session_id, prompt, answer_json, COALESCE(answered_ms, created_ms)
-               FROM operator_question
-              WHERE session_id IN ({}) AND state='answered'",
-            placeholders(ids.len())
-        ))?;
-        let questions = stmt.query_map(params_from_iter(ids), |r| {
-            let answer: Option<String> = r.get(2)?;
-            Ok(Decided {
-                session_id: r.get(0)?,
-                kind: "question",
-                asked: r.get(1)?,
-                answer: answer.map(|a| answer_text(&a)).unwrap_or_default(),
-                at_ms: r.get(3)?,
-            })
-        })?;
-        for row in questions {
-            out.push(row?);
-        }
-        out.sort_by_key(|d| d.at_ms);
-        Ok(out)
-    }
-
     /// How many permission requests each of these sessions has open.
     pub fn open_permissions_of_sessions(&self, ids: &[String]) -> Result<i64> {
         if ids.is_empty() {
@@ -202,54 +138,5 @@ impl Store {
             |r| r.get(0),
         )
         .map_err(Into::into)
-    }
-
-    /// How many questions to the operator these sessions have unanswered.
-    pub fn open_questions_of_sessions(&self, ids: &[String]) -> Result<i64> {
-        if ids.is_empty() {
-            return Ok(0);
-        }
-        let conn = self.conn.lock().unwrap();
-        conn.query_row(
-            &format!(
-                "SELECT COUNT(*) FROM operator_question WHERE session_id IN ({}) AND state='unanswered'",
-                placeholders(ids.len())
-            ),
-            params_from_iter(ids),
-            |r| r.get(0),
-        )
-        .map_err(Into::into)
-    }
-}
-
-/// An operator's answer as stored (`{"choice": …}`, `{"text": …}`, a bare
-/// string, or anything else), as one readable line.
-fn answer_text(json: &str) -> String {
-    match serde_json::from_str::<serde_json::Value>(json) {
-        Ok(serde_json::Value::String(s)) => s,
-        // A choice with a note says both.
-        Ok(v) => match (v["choice"].as_str(), v["text"].as_str()) {
-            (Some(choice), Some(text)) => format!("{choice}: {text}"),
-            _ => ["choice", "text", "answer", "value"]
-                .iter()
-                .find_map(|k| v[*k].as_str().map(str::to_string))
-                .unwrap_or_else(|| v.to_string()),
-        },
-        Err(_) => json.to_string(),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::answer_text;
-
-    #[test]
-    fn a_question_answer_reads_as_its_choice_text_or_both() {
-        assert_eq!(answer_text(r#"{"choice":"skip"}"#), "skip");
-        assert_eq!(answer_text(r#"{"text":"ask Sam"}"#), "ask Sam");
-        assert_eq!(
-            answer_text(r#"{"choice":"skip","text":"the key lands Monday"}"#),
-            "skip: the key lands Monday"
-        );
     }
 }
