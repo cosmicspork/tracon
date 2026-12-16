@@ -1764,7 +1764,7 @@ closed, the review decision, and comments. It records what moved as a `forge_fol
 event on the submitting session, so the event lands on that session's work item too, and
 pushes it named ("CI failed on `node`", "marked ready", "2 new comments"). It also
 records where the change stands on the submitting session's work item, and the merge
-closes that item unless it waits for the operator's acceptance. The first
+closes that item. The first
 look is a baseline, not news. A change that has merged or closed is not read again.
 Following never merges, approves, retries or comments. It polls rather than taking
 webhooks, which would need the node reachable from the forge. A review with no
@@ -2287,17 +2287,17 @@ publishing its change does not close it either: publishing marks the item publis
 (its change's address, the candidate it carries, and `published`), and the item stays
 open through CI and review until that change merges. Following the change carries its
 state onto the item (`published`, `merged`, or `closed` without merging), and the merge
-closes the item and ends the session holding it, a suspended one at once, so a plain
-coding task ends at merge with no extra step. An item can instead be set to need the
-operator's acceptance (`acceptance = "operator"`, from the task page or `work_update`;
-`merge` is the default): it then stays open after the merge until the operator accepts
-it (`POST /api/work/{id}/accept`). An acceptance names the candidate it judged and
-counts only while the item's change still carries that candidate, so a new
-publication inherits no earlier verdict; an acceptance of a candidate the item no
-longer carries is refused. These columns replicate with the item (sync schema step 11),
-so every node and `work_list`/`work_show` read the published-but-unmerged state the same
-way (`change.awaiting`: `merge` or `acceptance`). The operator can still close the task
-at any time (`POST /api/work/{id}/close`).
+closes the item and ends the session holding it, a suspended one at once, so a task
+ends at merge with no extra step. A task ends when its change merges or when the
+operator closes it (`POST /api/work/{id}/close`, whatever its state), nothing else.
+These columns replicate with the item (sync schema step 11), so every node and
+`work_list`/`work_show` read the published-but-unmerged state the same way
+(`change.awaiting`: `merge`). The `acceptance` and `accepted_candidate` columns an
+older release wrote stay in the sync schema so rows still replicate with older peers,
+but nothing reads them, and this release writes `acceptance` as `merge`; as it starts,
+a node closes any open task whose change had merged while it waited on an acceptance
+(`lifecycle::close_merged`). `work_update` refuses an `acceptance` argument, naming
+it.
 
 **Work items are an opt-in structure, not a requirement.** A plain prompt starts
 an execute session claiming no item, plan, or review lifecycle at all. Naming an
@@ -2307,27 +2307,20 @@ binding can waive that), and closing the item ends the session that held it.
 Context rot is mitigated by mechanism where the workflow opts in, not by a line
 in a markdown file a plain session never claimed to follow.
 
-**Coming back to work is one view, item or not.** An item's attempts are the
-sessions that held it. A plain session's attempts are its lineage, meaning what it
-continued and what continued it, so it gets the same view without being made into
-an item. The view (`/api/work/{id}/continuation`, `/api/sessions/{id}/continuation`)
-gathers what the work was for (the item, or the first prompt), each attempt and how
-it ended, what the operator decided (answered permissions and questions, and the plan),
-what is in the way, the workspace the latest attempt left, and the
-reviews and shown work. It also gives the one next action. Every part of that is
-read from recorded state, and the next action follows fixed rules over those records,
-so it cannot claim more than they say. Once the work is published, the next action
-follows the request through the `forge_follow` snapshots recorded on its sessions
-("PR #149 is open · merge it", "CI failed on `node` · continue", "2 new comments ·
-continue", "PR #149 merged · accept it to close the task" for an item that waits
-for acceptance); following only reads the forge, so none of
-that starts a session on its own. It offers three verbs. Continue carries the
-work on from the last ended or suspended attempt's workspace, in that attempt's phase, except
-that a plan session which wrote its plan is carried on by executing it. Change
-approach does the same and hands the operator's new direction, in their own words,
-to the next attempt.
-Abandon closes the item, or stops a plain lineage and puts it away, and records the
-reason. Abandon deletes nothing.
+**What a piece of work is linked to is recorded state, and its actions are few.**
+An item's sessions are the ones that held it. A plain session's are its lineage, meaning
+what it continued and what continued it. The links routes (`/api/work/{id}/links`,
+`/api/sessions/{id}/links`) give the task, its plan document, those sessions (phase,
+state, end reason), their reviews with the request each was published as and its forge
+state, and the latest branch: nothing derived and no next step. A session page offers,
+by state alone, Execute and End after a plan session wrote its plan; Continue and End
+after a session failed, was stopped, spent its budget, was cut off by a restart or an
+exhausted provider, or was suspended; and nothing once its work is done. A task page
+offers Plan (again), Execute, Close and Delete. Continue and Execute both carry the work
+on from the last session's workspace (`POST /api/sessions/{id}/continue`,
+`lifecycle::carry_on`), in that session's phase, except that a plan session which wrote
+its plan is carried on by executing it. A new direction is typed in the message box once
+it runs. End closes the task, or puts a plain lineage away.
 
 When nothing about the work changes (same harness, model, node and runtime) and its
 harness can reopen its own conversation, the node carries it on in place

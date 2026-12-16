@@ -196,11 +196,9 @@ pub fn work_from_row(r: &Row) -> rusqlite::Result<WorkItem> {
         origin_ref: r.get("origin_ref")?,
         phase_plan_slug: r.get("phase_plan_slug")?,
         closed_by_session: r.get("closed_by_session")?,
-        acceptance: r.get("acceptance")?,
         change_url: r.get("change_url")?,
         change_candidate: r.get("change_candidate")?,
         change_state: r.get("change_state")?,
-        accepted_candidate: r.get("accepted_candidate")?,
         created_ms: r.get("created_ms")?,
         updated_ms: r.get("updated_ms")?,
     })
@@ -216,9 +214,11 @@ pub fn work_change_row(w: &WorkItem) -> Value {
         "origin_plugin": w.origin_plugin, "origin_ref": w.origin_ref,
         "phase_plan_slug": w.phase_plan_slug,
         "closed_by_session": w.closed_by_session,
-        "acceptance": w.acceptance,
+        // Not read since #1585; written as `merge` so an older peer closes
+        // the item at merge too.
+        "acceptance": "merge",
         "change_url": w.change_url, "change_candidate": w.change_candidate,
-        "change_state": w.change_state, "accepted_candidate": w.accepted_candidate,
+        "change_state": w.change_state,
         "created_ms": w.created_ms, "updated_ms": w.updated_ms,
     })
 }
@@ -479,6 +479,20 @@ impl Store {
         )
         .optional()
         .map_err(Into::into)
+    }
+
+    /// Every open item, on any channel, whose change has merged: what an
+    /// older release left waiting on the operator's acceptance.
+    pub fn work_open_merged(&self) -> Result<Vec<WorkItem>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT * FROM work_item WHERE deleted = 0 AND state = 'open'
+               AND change_state = 'merged'",
+        )?;
+        let rows = stmt
+            .query_map([], work_from_row)?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(rows)
     }
 
     /// Every live item on a channel (optionally one project), unordered.

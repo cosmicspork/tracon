@@ -3033,114 +3033,78 @@ pub async fn reopen_session(
     Ok((StatusCode::CREATED, Json(json!(row))))
 }
 
-/// Carry on what a node restart interrupted: a new session on the same
-/// workspace and harness, recording the one it continues.
+/// What a task is linked to: its plan, its sessions, their reviews and the
+/// requests those were published as, and the branch. Recorded state only.
+pub async fn work_links(
+    State(s): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<serde_json::Value>> {
+    links(&s, crate::lifecycle::Subject::Item(id))
+}
+
+/// The same, reached from a session: its task's links, or else its
+/// lineage's.
+pub async fn session_links(
+    State(s): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<serde_json::Value>> {
+    links(&s, crate::lifecycle::Subject::Session(id))
+}
+
+fn links(s: &AppState, subject: crate::lifecycle::Subject) -> ApiResult<Json<serde_json::Value>> {
+    let links = crate::lifecycle::links(s.store(), &subject)?
+        .ok_or(ApiError(StatusCode::NOT_FOUND, "no such work".into()))?;
+    Ok(Json(json!(links)))
+}
+
+/// What a session is continued with: everything but what to continue from,
+/// which the path names.
+#[derive(Deserialize, Default)]
+pub struct ContinueBody {
+    #[serde(default)]
+    model: Option<String>,
+    #[serde(default)]
+    harness: Option<String>,
+    #[serde(default, deserialize_with = "crate::provider::de_execute_on")]
+    execute_on: Option<crate::provider::ProviderKind>,
+    #[serde(default)]
+    budget_tokens: Option<i64>,
+}
+
+/// Continue the work from an ended or suspended session, from its
+/// workspace: carried on in place where a node restart, an exhausted
+/// provider or its harness's death cut it off, otherwise a new session on its
+/// workspace, branch and task (`lifecycle::carry_on`).
 pub async fn continue_session(
     State(s): State<AppState>,
     Path(id): Path<String>,
+    body: Option<Json<ContinueBody>>,
 ) -> ApiResult<(StatusCode, Json<serde_json::Value>)> {
-    let row = s.manager.continue_interrupted(&id).await?;
+    let body = body.map(|Json(b)| b).unwrap_or_default();
+    let row = crate::lifecycle::carry_on(
+        &s.manager,
+        crate::lifecycle::CarryOn {
+            session_id: id,
+            model: body.model,
+            harness: body.harness,
+            execute_on: body.execute_on,
+            budget_tokens: body.budget_tokens,
+            ..Default::default()
+        },
+    )
+    .await?;
     Ok((StatusCode::CREATED, Json(json!(row))))
 }
 
-/// One piece of work in one view: an item's attempts, or a plain session's
-/// lineage, with what it was for, what was decided, what is in the way, what
-/// to do next, where it lives and what it showed.
-pub async fn work_continuation(
-    State(s): State<AppState>,
-    Path(id): Path<String>,
-) -> ApiResult<Json<serde_json::Value>> {
-    continuation(&s, crate::continuation::Subject::Item(id))
-}
-
-/// The same, reached from any session: the item it worked on, or else the
-/// lineage it belongs to.
-pub async fn session_continuation(
-    State(s): State<AppState>,
-    Path(id): Path<String>,
-) -> ApiResult<Json<serde_json::Value>> {
-    continuation(&s, crate::continuation::Subject::Session(id))
-}
-
-fn continuation(
-    s: &AppState,
-    subject: crate::continuation::Subject,
-) -> ApiResult<Json<serde_json::Value>> {
-    let view = crate::continuation::view(s.store(), &subject)?
-        .ok_or(ApiError(StatusCode::NOT_FOUND, "no such work".into()))?;
-    Ok(Json(json!(view)))
-}
-
-/// Carry the work on from an ended attempt, as it was or with a changed
-/// approach, model or harness.
-pub async fn carry_on(
-    State(s): State<AppState>,
-    Json(body): Json<crate::continuation::CarryOn>,
-) -> ApiResult<(StatusCode, Json<serde_json::Value>)> {
-    let row = crate::continuation::carry_on(&s.manager, body).await?;
-    Ok((StatusCode::CREATED, Json(json!(row))))
-}
-
-/// Close the task: the item closes and any session holding it ends, a
-/// suspended one at once. The operator's call alone; no session closes the
-/// item it holds.
+/// Close the task, whatever state it is in: the item closes and any session
+/// holding it ends, a suspended one at once. The operator's call alone; no
+/// session closes the item it holds.
 pub async fn close_task(
     State(s): State<AppState>,
     Path(id): Path<String>,
 ) -> ApiResult<Json<serde_json::Value>> {
-    let item = crate::continuation::close_task(&s.manager, &id).await?;
+    let item = crate::lifecycle::close_task(&s.manager, &id).await?;
     Ok(Json(json!(item)))
-}
-
-#[derive(Deserialize, Default)]
-pub struct AcceptBody {
-    /// The candidate the operator judged. One the task no longer carries is
-    /// refused: a verdict on it is none on what is published now.
-    #[serde(default)]
-    candidate: Option<String>,
-}
-
-/// Accept the task's published change, as the candidate the operator
-/// judged. A task set to need acceptance closes once that candidate has
-/// merged; accepted before the merge, it closes when the merge lands.
-pub async fn accept_task(
-    State(s): State<AppState>,
-    Path(id): Path<String>,
-    body: Option<Json<AcceptBody>>,
-) -> ApiResult<Json<serde_json::Value>> {
-    let body = body.map(|Json(b)| b).unwrap_or_default();
-    let item = crate::continuation::accept_task(&s.manager, &id, body.candidate.as_deref()).await?;
-    Ok(Json(json!(item)))
-}
-
-#[derive(Deserialize)]
-pub struct AbandonBody {
-    #[serde(default)]
-    item_id: Option<String>,
-    #[serde(default)]
-    session_id: Option<String>,
-    #[serde(default)]
-    reason: String,
-}
-
-/// Abandon the work: the item closes, or a plain lineage is stopped and put
-/// away. Reversible: the item can be reopened, the sessions restored.
-pub async fn abandon_work(
-    State(s): State<AppState>,
-    Json(body): Json<AbandonBody>,
-) -> ApiResult<Json<serde_json::Value>> {
-    let subject = match (body.item_id, body.session_id) {
-        (Some(id), None) => crate::continuation::Subject::Item(id),
-        (None, Some(id)) => crate::continuation::Subject::Session(id),
-        _ => {
-            return Err(ApiError(
-                StatusCode::BAD_REQUEST,
-                "name exactly one of item_id or session_id".into(),
-            ))
-        }
-    };
-    crate::continuation::abandon(&s.manager, &subject, &body.reason).await?;
-    Ok(Json(json!({ "abandoned": true })))
 }
 
 /// Whether this node is holding its machine awake, why, and the last
@@ -7396,7 +7360,7 @@ pub struct WorkQuery {
     /// A project's id, or `none` for items that belong to no project.
     pub project_id: Option<String>,
     /// `ready`, `blocked`, `in_session`, `published` (open, its change
-    /// waiting on a merge or an acceptance), `open` (all but closed), or
+    /// published and not merged), `open` (all but closed), or
     /// `closed`; default all.
     pub state: Option<String>,
     /// Words every item must contain (`corpus::work::matches`).
@@ -7583,7 +7547,7 @@ pub async fn delete_work(
 pub(super) fn work_err(e: crate::corpus::work::WorkError) -> ApiError {
     use crate::corpus::work::WorkError::*;
     match e {
-        Title | Acceptance(_) => ApiError(StatusCode::BAD_REQUEST, e.to_string()),
+        Title => ApiError(StatusCode::BAD_REQUEST, e.to_string()),
         Refused(_) => ApiError(StatusCode::CONFLICT, e.to_string()),
         Missing(_) => ApiError(StatusCode::NOT_FOUND, e.to_string()),
         Store(e) => ApiError::from(e),

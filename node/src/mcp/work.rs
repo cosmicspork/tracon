@@ -89,9 +89,8 @@ pub fn definitions() -> Vec<Value> {
                             item's id, title, state, what blocks it, priority (with its level's \
                             name), project, the session holding it, and its published change: \
                             `change.awaiting` is `merge` while the change is published but not \
-                            merged, `acceptance` once it merged on an item that waits for the \
-                            operator to accept it. No bodies; work_show reads \
-                            one. A session sees its own project unless it names another. A harness \
+                            merged. An item closes when its change merges. No bodies; work_show \
+                            reads one. A session sees its own project unless it names another. A harness \
                             you run yourself sees the whole channel, or one project by `project` or \
                             by a `worktree` of its repository.",
             "inputSchema": {
@@ -103,7 +102,7 @@ pub fn definitions() -> Vec<Value> {
                         "type": "string",
                         "enum": ["ready", "blocked", "in_session", "published", "open", "closed", "all"],
                         "description": "`published`: open items whose change is published and \
-                                        waits on its merge or on the operator's acceptance.",
+                                        not merged.",
                         "default": "open",
                     },
                     "query": { "type": "string", "description": "Words every item must contain in its title or body." },
@@ -115,9 +114,7 @@ pub fn definitions() -> Vec<Value> {
             "name": WORK_SHOW,
             "description": "One work item in full: its body, priority, project, readiness, the \
                             items it waits on, what was discovered from it, its sessions, and its \
-                            published change and how the item ends: on merge (`acceptance`: \
-                            `merge`), or only once the operator accepts the merged candidate \
-                            (`operator`). \
+                            published change. An item closes when its change merges. \
                             Without an `id`, the item this session holds. An id may be \
                             shortened to its first 6 or more characters.",
             "inputSchema": {
@@ -130,8 +127,7 @@ pub fn definitions() -> Vec<Value> {
         json!({
             "name": WORK_UPDATE,
             "description": "Change a work item on this channel: its title, body, priority, the \
-                            items it waits on, its project, whether it needs the operator's \
-                            acceptance after its change merges, or reopen or close it. Only the fields \
+                            items it waits on, its project, or reopen or close it. Only the fields \
                             given change. Closing this session's own item, or one another session \
                             is working on, is refused: the operator closes those. The operator is \
                             asked first. An asked call \
@@ -148,13 +144,6 @@ pub fn definitions() -> Vec<Value> {
                     "project": { "type": "string", "description": "A project's name or id, or `none`." },
                     "worktree": { "type": "string", "description": "Only for a harness you run yourself: set the project to this worktree's repository." },
                     "state": { "type": "string", "enum": ["open", "closed"] },
-                    "acceptance": {
-                        "type": "string",
-                        "enum": ["merge", "operator"],
-                        "description": "`merge`: the item closes when its change merges. \
-                                        `operator`: it stays open after the merge until the \
-                                        operator accepts the candidate that merged.",
-                    },
                     "summary": { "type": "string", "description": "Why, when closing." },
                 },
                 "required": ["id"],
@@ -243,7 +232,6 @@ fn item_json(
         })),
         "deps": item.deps,
         "holder": view.session_id,
-        "acceptance": item.acceptance,
     });
     if item.origin_plugin.is_some() {
         v["origin"] = json!({ "plugin": item.origin_plugin, "ref": item.origin_ref });
@@ -266,7 +254,7 @@ fn item_json(
 
 /// The item's published change, as the ledger tools show it: where it is,
 /// where it stands (`published`, `merged`, `closed`), and what the item
-/// still waits on before it closes (`merge`, `acceptance`, or `abandoned`
+/// still waits on before it closes (`merge`, or `abandoned`
 /// for a change closed without merging). `None` when nothing is published.
 fn change_json(item: &tracon_sync::work::WorkItem) -> Option<Value> {
     let url = item.change_url.as_ref()?;
@@ -274,10 +262,15 @@ fn change_json(item: &tracon_sync::work::WorkItem) -> Option<Value> {
         "url": url,
         "state": item.change_state,
         "candidate": item.change_candidate,
-        "accepted": item.accepted(),
         "awaiting": item.landing(),
     }))
 }
+
+/// `work_update`'s `acceptance` argument was removed in #1585: an item closes
+/// when its change merges, always. A call that still passes it is refused
+/// rather than having it ignored.
+pub const ACCEPTANCE_RETIRED: &str = "work_update no longer takes `acceptance`: a task now \
+     closes when its change merges, with no acceptance step. Call it again without `acceptance`.";
 
 /// The project an argument names: `none` clears it, anything else is a
 /// project's name or id on the channel.
@@ -432,6 +425,9 @@ pub fn refusal_before_asking(
     ctx: &CallContext,
     args: &Value,
 ) -> Option<String> {
+    if !args["acceptance"].is_null() {
+        return Some(ACCEPTANCE_RETIRED.into());
+    }
     if args["state"].as_str() != Some(tracon_sync::work::CLOSED) {
         return None;
     }
@@ -701,12 +697,14 @@ pub async fn call(
             if id.is_empty() {
                 return Err("work_update needs the item's id".into());
             }
+            if !args["acceptance"].is_null() {
+                return Err(ACCEPTANCE_RETIRED.into());
+            }
             let item = corpus::work::find(&access.store, &ctx.channel, id)?;
             let mut patch = corpus::work::Patch {
                 title: args["title"].as_str().map(str::to_string),
                 body: args["body"].as_str().map(str::to_string),
                 priority: priority_arg(cfg, &args["priority"])?,
-                acceptance: args["acceptance"].as_str().map(str::to_string),
                 ..Default::default()
             };
             if let Some(deps) = args["deps"].as_array() {

@@ -4,8 +4,8 @@
 
 use serde_json::Value;
 use tracon_sync::work::{
-    item_id, Landing, Readiness, WorkItem, ACCEPT_BY_OPERATOR, ACCEPT_ON_MERGE, CHANGE_CLOSED,
-    CHANGE_MERGED, CHANGE_PUBLISHED, CLOSED, OPEN,
+    item_id, Landing, Readiness, WorkItem, CHANGE_CLOSED, CHANGE_MERGED, CHANGE_PUBLISHED, CLOSED,
+    OPEN,
 };
 use tracon_sync::ChangeOp;
 
@@ -33,8 +33,6 @@ pub struct NewWork {
 pub enum WorkError {
     #[error("title is required")]
     Title,
-    #[error("acceptance {0:?} is not merge or operator")]
-    Acceptance(String),
     #[error("{0}")]
     Refused(String),
     #[error("no work item {0}")]
@@ -98,9 +96,6 @@ pub struct Patch {
     /// The id stays what it was minted as; it is a name, not an address.
     #[serde(default, deserialize_with = "present")]
     pub project_id: Option<Option<String>>,
-    /// `merge` or `operator`: whether the item closes when its change
-    /// merges, or waits for the operator to accept it.
-    pub acceptance: Option<String>,
 }
 
 /// A field that was sent, `null` included, as `Some`; one left out stays
@@ -146,13 +141,6 @@ pub fn update(
     if let Some(project) = patch.project_id {
         item.project_id = project.filter(|p| !p.trim().is_empty());
     }
-    if let Some(acceptance) = patch.acceptance {
-        let acceptance = acceptance.trim();
-        if acceptance != ACCEPT_ON_MERGE && acceptance != ACCEPT_BY_OPERATOR {
-            return Err(WorkError::Acceptance(acceptance.to_string()));
-        }
-        item.acceptance = acceptance.to_string();
-    }
     match patch.state.as_deref() {
         Some(CLOSED) if item.state != CLOSED => {
             item.state = CLOSED.into();
@@ -197,7 +185,7 @@ fn name_matches(name: &str, word: &str) -> bool {
 
 /// The ledger in ready order, narrowed: `project` is a project id or `none`
 /// for items with no project; `state` is `ready`, `blocked`, `in_session`,
-/// `published` (open, its change waiting on a merge or an acceptance),
+/// `published` (open, its change published and not merged),
 /// `open` (everything not closed), `closed`, or anything else for all;
 /// `query` keeps the items that `matches` it.
 pub fn select(
@@ -216,9 +204,7 @@ pub fn select(
             Some("ready") => v.readiness == Readiness::Ready && v.session_id.is_none(),
             Some("blocked") => matches!(v.readiness, Readiness::Blocked { .. }),
             Some("in_session") => v.readiness != Readiness::Closed && v.session_id.is_some(),
-            Some("published") => {
-                matches!(v.item.landing(), Some(Landing::Merge | Landing::Acceptance))
-            }
+            Some("published") => v.item.landing() == Some(Landing::Merge),
             Some("open") => v.readiness != Readiness::Closed,
             Some("closed") => v.readiness == Readiness::Closed,
             _ => true,
@@ -321,10 +307,8 @@ pub fn close(
 }
 
 /// Record that the item's work was published as `url`, carrying `candidate`.
-/// Publishing is not finishing: the item stays open until the change merges
-/// (and, when it asks for that, the operator accepts it). A different
-/// candidate replaces the one an earlier verdict judged, so that verdict no
-/// longer counts; the same candidate published again keeps it.
+/// Publishing is not finishing: the item stays open until the change merges.
+/// A different candidate replaces the earlier one.
 pub fn record_published(
     store: &Store,
     bus: &Bus,
@@ -378,42 +362,6 @@ pub fn record_change_state(
     item.updated_ms = now_ms();
     put(store, bus, site, &item)?;
     Ok(Some(item))
-}
-
-/// The operator's acceptance of the item's change, bound to the candidate
-/// they judged. `candidate` is the one they were shown; one the item no
-/// longer carries is refused, since a verdict on it is none on what is
-/// published now. With no `candidate`, the current one is accepted.
-pub fn accept(
-    store: &Store,
-    bus: &Bus,
-    site: &str,
-    id: &str,
-    candidate: Option<&str>,
-) -> Result<WorkItem, WorkError> {
-    let mut item = store
-        .work_get(id)?
-        .ok_or_else(|| WorkError::Missing(id.into()))?;
-    if item.state == CLOSED {
-        return Err(WorkError::Refused("the task is already closed".into()));
-    }
-    let Some(current) = item.change_candidate.clone() else {
-        return Err(WorkError::Refused(
-            "nothing of this task is published yet, so there is no change to accept".into(),
-        ));
-    };
-    if let Some(judged) = candidate.filter(|c| *c != current) {
-        return Err(WorkError::Refused(format!(
-            "the change was resubmitted since {judged} was judged; it now carries {current}, \
-             which has no verdict yet"
-        )));
-    }
-    if item.accepted_candidate.as_deref() != Some(current.as_str()) {
-        item.accepted_candidate = Some(current);
-        item.updated_ms = now_ms();
-        put(store, bus, site, &item)?;
-    }
-    Ok(item)
 }
 
 /// The document a plan session writes for an item: `plan-<id prefix>`.

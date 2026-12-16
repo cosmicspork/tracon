@@ -4,30 +4,27 @@ import type { Blocker, PriorityLevel, Project, WorkItem, WorkView } from './type
 
 /**
  * What an open item with a published change waits on before it closes:
- * `merge` (published, not merged), `acceptance` (merged, and the item waits
- * for the operator to accept the candidate that merged), `abandoned` (closed
- * on the forge without merging), or null. Mirrors the node's `landing`.
+ * `merge` (published, not merged), `abandoned` (closed on the forge without
+ * merging), or null. A merge closes the item. Mirrors the node's `landing`.
  */
-export function landing(item: WorkItem): 'merge' | 'acceptance' | 'abandoned' | null {
+export function landing(item: WorkItem): 'merge' | 'abandoned' | null {
   if (item.state === 'closed' || !item.change_url) return null
-  const accepted = !!item.accepted_candidate && item.accepted_candidate === item.change_candidate
-  if (item.change_state === 'merged') return item.acceptance === 'operator' && !accepted ? 'acceptance' : null
+  if (item.change_state === 'merged') return null
   if (item.change_state === 'closed') return 'abandoned'
   return 'merge'
 }
 
 /** The row's state word, as the ledger shows it. Published work waiting on
- *  its merge or its acceptance reads as such, whoever holds it. */
+ *  its merge reads as such, whoever holds it. */
 export function workState(v: WorkView): 'ready' | 'blocked' | 'insession' | 'published' | 'closed' {
   if (v.readiness.state === 'closed') return 'closed'
   const l = landing(v)
-  if (l === 'merge' || l === 'acceptance') return 'published'
+  if (l === 'merge') return 'published'
   if (v.readiness.state === 'blocked') return 'blocked'
   return v.session_id ? 'insession' : 'ready'
 }
 
 export function workLabel(v: WorkView): string {
-  if (workState(v) === 'published') return landing(v) === 'acceptance' ? 'Merged' : 'Published'
   return { ready: 'Ready', blocked: 'Blocked', insession: 'In session', published: 'Published', closed: 'Closed' }[workState(v)]
 }
 
@@ -35,12 +32,7 @@ export function workLabel(v: WorkView): string {
 export function landingLine(item: WorkItem): string | null {
   switch (landing(item)) {
     case 'merge':
-      if (item.acceptance !== 'operator') return 'published · awaiting merge'
-      return item.accepted_candidate && item.accepted_candidate === item.change_candidate
-        ? 'published · accepted, awaiting merge'
-        : 'published · awaiting merge, then your acceptance'
-    case 'acceptance':
-      return 'merged · awaiting your acceptance'
+      return 'published · awaiting merge'
     case 'abandoned':
       return 'change closed without merging'
     default:
@@ -208,8 +200,7 @@ export type WorkTone = 'wait' | 'run' | 'ok' | 'dim' | 'none'
  * How a task's row is toned, and its icon: in a session it is running
  * (`run`), or waiting on the operator (`wait`, the hourglass) when its
  * session is; ready carries no state (`none`); blocked is held (`dim`);
- * published waits on its merge (`run`), or on the operator's acceptance
- * (`wait`); closed landed or a session closed it (`ok`), or the operator closed it (`dim`). Amber only where
+ * published waits on its merge (`run`); closed landed or a session closed it (`ok`), or the operator closed it (`dim`). Amber only where
  * the operator is waited on. `holderWaits`: the holding session waits on
  * the operator.
  */
@@ -222,9 +213,7 @@ export function workTone(item: WorkView, holderWaits: boolean): { tone: WorkTone
     case 'blocked':
       return { tone: 'dim', icon: ICON.closed }
     case 'published':
-      return landing(item) === 'acceptance'
-        ? { tone: 'wait', icon: ICON.waiting }
-        : { tone: 'run', icon: ICON.merged }
+      return { tone: 'run', icon: ICON.merged }
     case 'closed':
       return item.change_state === 'merged' || !!item.closed_by_session
         ? { tone: 'ok', icon: ICON.merged }

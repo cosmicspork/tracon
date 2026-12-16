@@ -2872,35 +2872,26 @@ async fn a_node_shutdown_ends_a_session_as_node_restart_not_killed_user() {
 
 /// What a restart interrupted is offered back once: a new session on the
 /// same workspace and branch that says what it continues and what it lost.
-/// Anything else (an operator's stop, a second continuation) is refused.
+/// A live session, or a second continuation, is refused.
 #[tokio::test]
 async fn a_session_a_restart_ended_can_be_continued_once() {
     state::isolate();
     let h = Harness::new(10_000).await;
     let id = insert_running_session(&h.store, 10_000);
-    h.store
-        .update_session(
-            &id,
-            tracon::store::SessionPatch {
-                state: Some("closed".into()),
-                end_reason: Some("killed_user".into()),
-                ..Default::default()
-            },
-        )
-        .unwrap();
     let (status, _) = h
         .call("POST", &format!("/api/sessions/{id}/continue"), None)
         .await;
     assert_eq!(
         status,
         StatusCode::CONFLICT,
-        "an operator's stop is not offered back"
+        "a live session is not continued"
     );
 
     h.store
         .update_session(
             &id,
             tracon::store::SessionPatch {
+                state: Some("closed".into()),
                 end_reason: Some("node_restart".into()),
                 ..Default::default()
             },
@@ -7303,7 +7294,7 @@ async fn closing_the_task_while_its_session_suspends_ends_the_session() {
     }
     assert_eq!(session().state, "suspended", "{:?}", session());
 
-    tracon::continuation::close_task(&o.manager, &o.item.id)
+    tracon::lifecycle::close_task(&o.manager, &o.item.id)
         .await
         .unwrap();
     for _ in 0..500 {
@@ -7732,7 +7723,7 @@ async fn a_session_whose_task_closed_is_not_asked_again() {
     state::isolate();
     let (o, _adapter, _operator) = reopening("ask-closed-task").await;
     let id = o.row.id.clone();
-    tracon::continuation::close_task(&o.manager, &o.item.id)
+    tracon::lifecycle::close_task(&o.manager, &o.item.id)
         .await
         .unwrap();
     let s = until_row(&o.store, &id, "closed", |s| {

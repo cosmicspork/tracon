@@ -12,7 +12,6 @@ import type {
   ChangeDraft,
   FollowUp,
   Askable,
-  Continuation,
   SessionExhaustion,
   SignInWait,
   SetupRebuild,
@@ -88,6 +87,7 @@ import type {
   TransferInboxItem,
   TransferStage,
   WorkItem,
+  WorkLinks,
   WorkView,
   Project,
   UsageTotal,
@@ -542,20 +542,16 @@ export const api = {
         first made rather than starting a second. */
     request_id?: string
   }) => call<Session>('POST', '/api/sessions', spec),
-  /** Carry on a session a node restart cut off, as a new session on its workspace. */
-  continueSession: (id: string) => call<Session>('POST', `/api/sessions/${id}/continue`),
-  /** One piece of work in one view: an item's attempts, or a plain session's lineage. */
-  workContinuation: (id: string) => call<Continuation>('GET', `/api/work/${id}/continuation`),
-  sessionContinuation: (id: string) => call<Continuation>('GET', `/api/sessions/${id}/continuation`),
-  /** Carry the work on from an ended attempt; an `approach` changes how. */
-  carryOn: (body: { session_id: string; approach?: string; model?: string; harness?: string; execute_on?: string }) =>
-    call<Session>('POST', '/api/continuation/continue', body),
-  abandonWork: (body: { item_id?: string; session_id?: string; reason: string }) =>
-    call<{ abandoned: boolean }>('POST', '/api/continuation/abandon', body),
-  /** Close the task: the item closes and any session holding it ends. The operator's call alone. */
+  /** Continue an ended or suspended session from its workspace: in place where a restart, an
+   *  exhausted provider or a dead harness cut it off, else a new session on its workspace, branch
+   *  and task. After a written plan, that new session executes it. `execute_on` picks a runtime. */
+  continueSession: (id: string, body?: { model?: string; harness?: string; execute_on?: string }) =>
+    call<Session>('POST', `/api/sessions/${id}/continue`, body),
+  /** What a task, or a session's task or lineage, is linked to. */
+  workLinks: (id: string) => call<WorkLinks>('GET', `/api/work/${id}/links`),
+  sessionLinks: (id: string) => call<WorkLinks>('GET', `/api/sessions/${id}/links`),
+  /** Close the task, whatever its state: the item closes and any session holding it ends. */
   closeTask: (id: string) => call<WorkItem>('POST', `/api/work/${id}/close`),
-  /** Accept the task's published change as the candidate judged; refused once a newer one replaced it. */
-  acceptTask: (id: string, candidate: string) => call<WorkItem>('POST', `/api/work/${id}/accept`, { candidate }),
   /** One prompt: the work item and the session that starts on it. */
   compose: (c: {
     channel: string
@@ -1257,7 +1253,6 @@ export const api = {
       priority?: number
       state?: 'open' | 'closed'
       project_id?: string | null
-      acceptance?: 'merge' | 'operator'
     },
   ) =>
     call<WorkItem>('PUT', `/api/work/${id}`, patch),

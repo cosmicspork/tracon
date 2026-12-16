@@ -888,36 +888,8 @@
       }
     ]
   },
-  "/api/sessions/s-run/continuation": {
-    "kind": "item",
-    "id": "wi-2",
-    "channel": "personal",
-    "intent": { "title": "Add per-channel rate limits", "body": "", "source": "item" },
-    "attempts": [
-      { "id": "s-run", "phase": "execute", "model": "sonnet", "harness": "claude", "state": "waiting_on_you", "end_reason": null, "last_error": null, "tokens_used": 412000, "created_ms": -2700000, "continued_from": null, "parent_session": null, "archived": false }
-    ],
-    "blockers": [],
-    "next": { "kind": "answer", "text": "The session is waiting on you.", "session_id": "s-run" },
-    "workspace": { "id": "ws-s-run", "branch": "feat/rate-limits", "session_id": "s-run" },
-    "decisions": { "plan": "plan-rate-limits", "answered": [] },
-    "evidence": { "reviews": [], "shown": [] },
-    "actions": { "continue_from": null, "abandon": true }
-  },
-  "/api/work/wi-2/continuation": {
-    "kind": "item",
-    "id": "wi-2",
-    "channel": "personal",
-    "intent": { "title": "Add per-channel rate limits", "body": "", "source": "item" },
-    "attempts": [
-      { "id": "s-run", "phase": "execute", "model": "sonnet", "harness": "claude", "state": "waiting_on_you", "end_reason": null, "last_error": null, "tokens_used": 412000, "created_ms": -2700000, "continued_from": null, "parent_session": null, "archived": false }
-    ],
-    "blockers": [],
-    "next": { "kind": "answer", "text": "The session is waiting on you.", "session_id": "s-run" },
-    "workspace": { "id": "ws-s-run", "branch": "feat/rate-limits", "session_id": "s-run" },
-    "decisions": { "plan": "plan-rate-limits", "answered": [] },
-    "evidence": { "reviews": [], "shown": [] },
-    "actions": { "continue_from": null, "abandon": true }
-  },
+  "/api/sessions/s-run/links": {"channel": "personal", "task": {"id": "wi-2", "title": "Add per-channel rate limits", "state": "open"}, "plan": "plan-rate-limits", "sessions": [{"id": "s-run", "phase": "execute", "state": "waiting_on_you", "end_reason": null, "continued_from": null, "created_ms": -2700000}], "reviews": [], "branch": "feat/rate-limits"},
+  "/api/work/wi-2/links": {"channel": "personal", "task": {"id": "wi-2", "title": "Add per-channel rate limits", "state": "open"}, "plan": "plan-rate-limits", "sessions": [{"id": "s-run", "phase": "execute", "state": "waiting_on_you", "end_reason": null, "continued_from": null, "created_ms": -2700000}], "reviews": [], "branch": "feat/rate-limits"},
   "/api/usage": {
     "since_ms": -2592000000,
     "until_ms": null,
