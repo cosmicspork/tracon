@@ -58,6 +58,7 @@ class Store {
   private peerQuestions = new Map<string, OperatorQuestion[]>()
   private peerIssues = new Map<string, OperatorIssue[]>()
   private interventionPolls = 0
+  private readingPeers = false
   /** The hub's reachability; null until the first fetch. */
   mesh = $state<MeshState | null>(null)
   /** Whether this node is holding its machine awake for a session. */
@@ -323,10 +324,23 @@ class Store {
     ])
     if (questions.status === 'fulfilled') this.ownQuestions = questions.value.questions
     if (issues.status === 'fulfilled') this.ownIssues = issues.value.issues
-    if (this.interventionPolls++ % PEER_POLL_EVERY === 0) await this.refreshPeerInterventions()
+    this.mergeInterventions()
+    // Peers answer on their own time: one that is slow or asleep, behind a
+    // mesh timeout, must not hold back this node's own lists, nor overlap
+    // a read of itself still waiting.
+    if (this.interventionPolls++ % PEER_POLL_EVERY === 0 && !this.readingPeers) {
+      this.readingPeers = true
+      void this.refreshPeerInterventions().finally(() => {
+        this.readingPeers = false
+        this.mergeInterventions()
+      })
+    }
+    await this.refreshSchedules()
+  }
+
+  private mergeInterventions() {
     this.questions = withPeers(this.ownQuestions, this.peerQuestions)
     this.issues = withPeers(this.ownIssues, this.peerIssues)
-    await this.refreshSchedules()
   }
 
   /** Each reachable peer's own questions and issue drafts (#1299). A peer
