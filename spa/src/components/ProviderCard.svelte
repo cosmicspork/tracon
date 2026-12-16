@@ -902,7 +902,10 @@
   }
   .mrow {
     display: grid;
-    grid-template-columns: minmax(9rem, 2fr) minmax(7rem, 2fr) 5.5rem 4.5rem 6rem 3.5rem auto;
+    /* Narrow enough to fit beside the Nodes section index at 1280px. Every
+       column is sized alike in the header and the rows, each its own grid,
+       so they line up. */
+    grid-template-columns: minmax(6rem, 2fr) minmax(6rem, 2fr) 5.5rem 4.5rem 6rem 3.5rem 4rem;
     gap: 0.4rem;
     align-items: center;
   }

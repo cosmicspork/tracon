@@ -4,7 +4,14 @@
   // merge closes it. The operator may close it sooner, whatever its state.
   import { api } from '../lib/api'
 
-  let { itemId }: { itemId: string } = $props()
+  let {
+    itemId,
+    merging = true,
+  }: {
+    itemId: string
+    /** False when this review's change will not merge (rejected, gone): then nothing will close the task for the operator. */
+    merging?: boolean
+  } = $props()
 
   let open = $state(false)
   let busy = $state(false)
@@ -39,7 +46,7 @@
 
 {#if open}
   <div class="close">
-    <span class="t">The task closes when its change merges</span><span class="sep">·</span>
+    <span class="t">{merging ? 'The task closes when its change merges' : 'The task is still open'}</span><span class="sep">·</span>
     <button class="lnk" disabled={busy} onclick={close}>Close task</button>
     {#if error}<span class="err">refused · {error}</span>{/if}
   </div>

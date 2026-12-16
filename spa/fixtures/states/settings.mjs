@@ -876,7 +876,8 @@ const CONNECTIONS_EMPTY = {
 }
 
 const click = (page, name, opts = {}) => page.getByRole('button', { name, exact: opts.exact ?? false }).first().click()
-const scrollTo = (page, text) => page.getByText(text, { exact: false }).first().scrollIntoViewIfNeeded()
+// In the tab's panel, not the section index beside it, which names the same cards.
+const scrollTo = (page, text) => page.locator('.panel').getByText(text, { exact: false }).first().scrollIntoViewIfNeeded()
 // A full-page shot taken while scrolled pins the sticky section nav and the
 // rail mid-page; scroll back once the interaction is done.
 const S = (id, route, title, rest = {}) => {

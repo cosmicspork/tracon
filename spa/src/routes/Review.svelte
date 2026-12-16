@@ -1799,7 +1799,7 @@
       {/if}
     </div>
     {#if session?.work_item_id}
-      <CloseTask itemId={session.work_item_id} />
+      <CloseTask itemId={session.work_item_id} merging={review.state === 'approved'} />
     {/if}
   {:else}
   <!-- Everything that answers a verdict sits in the bar, so it is in view

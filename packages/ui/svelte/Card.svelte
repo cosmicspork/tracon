@@ -54,13 +54,16 @@
     align-content: start;
     padding: 16px 18px;
   }
+  /* The actions wrap under the title rather than squeeze it to a few letters. */
   header {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
+    display: flex;
+    flex-wrap: wrap;
     align-items: baseline;
     gap: 4px 12px;
   }
   h3 {
+    flex: 1 1 auto;
+    min-width: min(100%, 10rem);
     margin: 0;
     font: 600 14.5px/1.3 var(--sans);
     color: var(--ink);
@@ -71,7 +74,7 @@
     color: var(--dim);
   }
   .actions {
-    justify-self: end;
+    margin-left: auto;
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;

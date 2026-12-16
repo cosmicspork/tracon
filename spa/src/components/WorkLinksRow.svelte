@@ -60,7 +60,7 @@
           <span class="i" aria-hidden="true">{linkIcon(g.label, l)}</span>
           {#if !l.href}<span class="m" title={l.title}>{l.text}</span>
           {:else if l.here}<b title={l.id ? `${l.title ?? ''} · ${l.id}` : l.title}>{l.text}</b>
-          {:else if l.id}<Name id={l.id} label={l.text} href={l.href} hint={l.title} />
+          {:else if l.id}<Name id={l.id} kind={l.kind} label={l.text} href={l.href} hint={l.title} />
           {:else if l.external}<a href={l.href} title={l.title} target="_blank" rel="noopener">{l.text}</a>
           {:else}<a href={l.href} title={l.title}>{l.text}</a>{/if}
           {#if l.note}<span class="st">{l.note}</span>{/if}
@@ -91,11 +91,12 @@
     /* A solid chip keeps to one line; a branch longer than the screen wraps. */
     white-space: normal;
   }
-  .links .chip a {
+  /* :global so a Name's own link (a task, a session) reads as its siblings do. */
+  .links .chip :global(a) {
     color: var(--ink);
     text-decoration: none;
   }
-  .links .chip a:hover {
+  .links .chip :global(a:hover) {
     text-decoration: underline;
     text-underline-offset: 2px;
   }

@@ -62,6 +62,7 @@
 </script>
 
 <Card
+  id="peer-channels"
   title="A peer’s channels"
   note="Stop or reopen a peer's broker to external harnesses, and turn its pushes on or off, channel by channel. Each change carries the operator's word, signed by the operator key here or at the mesh's home."
 >

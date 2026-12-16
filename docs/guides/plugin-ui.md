@@ -154,7 +154,8 @@ anything that reads the node's API stays in the interface.
 ## Type
 
 - `--sans` for prose: titles, labels, sentences. It is Atkinson Hyperlegible Next, in
-  any weight from 200 to 800.
+  any weight from 200 to 800, and draws an `ICON` in a sentence from the mono face's
+  icons.
 - `--mono` is Monaspice Ne (Monaspace Neon with the powerline glyphs), in regular,
   italic and bold. Both faces ship in the package and `index.css` loads them, so your
   page fetches them from its own origin and needs no font of its own.

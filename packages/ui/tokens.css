@@ -37,7 +37,8 @@
   /* A floating surface (.popover): a menu, a picker, a tooltip's panel. */
   --popover-bg: var(--s2);
   --popover-shadow: 0 0 0 1px var(--rule), 0 12px 32px rgba(0, 0, 0, 0.35);
-  --sans: 'Atkinson Hyperlegible Next', 'Helvetica Neue', Arial, sans-serif;
+  /* Tracon Icons (fonts.css) draws the icons in a sentence: Atkinson has none. */
+  --sans: 'Atkinson Hyperlegible Next', 'Tracon Icons', 'Helvetica Neue', Arial, sans-serif;
   --mono: 'MonaspiceNe Nerd Font Mono', Menlo, Consolas, monospace;
   color-scheme: dark;
 }

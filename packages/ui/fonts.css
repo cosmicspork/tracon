@@ -43,3 +43,16 @@
   font-display: swap;
   src: url('./fonts/MonaspiceNeNerdFontMono-Bold.woff2') format('woff2');
 }
+
+/* The icons alone (the private use area, as icons.ts names them), from the mono
+   face's file, for text set in --sans. Its own name and unicode-range keep
+   every other character in the sans stack, and keep a locally installed
+   Monaspice from standing in for Atkinson while it loads. */
+@font-face {
+  font-family: 'Tracon Icons';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('./fonts/MonaspiceNeNerdFontMono-Regular.woff2') format('woff2');
+  unicode-range: U+E000-F8FF;
+}
