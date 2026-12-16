@@ -270,7 +270,7 @@
   }
   .slugform .kinds {
     grid-column: 1 / -1;
-    font: 11.5px var(--mono);
+    font: 12px var(--sans);
     color: var(--dim);
   }
   .hits .snip {

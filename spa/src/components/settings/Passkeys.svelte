@@ -153,7 +153,7 @@
 <style>
   .kind {
     margin-left: 8px;
-    font: 11px var(--mono);
+    font: 11.5px var(--sans);
     color: var(--dim);
   }
   .dim,

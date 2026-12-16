@@ -59,7 +59,7 @@
           <div class="qrow-meta">
             <span>{server.channels.length ? `channels: ${server.channels.join(', ')}` : 'serves no channel'}</span>
             {#if server.command}<span>{server.running?.length ? `running for ${server.running.join(', ')}` : 'not running'}</span>{/if}
-            {#if server.credential}<span>credential {server.credential}</span>{/if}
+            {#if server.credential}<span>credential <code>{server.credential}</code></span>{/if}
             {#if server.listed}<span>{server.tools.length} tool{server.tools.length === 1 ? '' : 's'}, listed {age(server.listed_secs_ago)}</span>{/if}
           </div>
           {#if server.error}

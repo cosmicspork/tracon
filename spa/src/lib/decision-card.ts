@@ -53,6 +53,8 @@ export interface MetaPart {
   text: string
   href?: string
   icon?: string
+  /** An identifier (a command, a path): set in <code>, in mono. */
+  code?: boolean
 }
 
 /** A line under the facts: possibly decided elsewhere, a failure, or a policy note. */
@@ -164,7 +166,7 @@ export function permissionCard(p: Permission, ctx: CardContext): DecisionModel {
             : null
     if (why) meta.push({ text: why })
   }
-  if (command && command !== p.title) meta.push({ text: command })
+  if (command && command !== p.title) meta.push({ text: command, code: true })
 
   const notes: CardNote[] = []
   if (stale) notes.push({ kind: 'stale', text: stale, title: STALE_TITLE })

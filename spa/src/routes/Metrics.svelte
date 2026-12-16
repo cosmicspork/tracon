@@ -483,7 +483,7 @@
   }
   .methodology > summary {
     cursor: pointer;
-    font: 600 12px var(--mono);
+    font: 600 12.5px var(--sans);
     letter-spacing: 0.04em;
     color: var(--ink);
   }

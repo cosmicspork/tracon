@@ -211,7 +211,7 @@
     flex-wrap: wrap;
   }
   .edit-acts .note {
-    font: 11.5px var(--mono);
+    font: 12px var(--sans);
   }
   .side.confirm {
     white-space: normal;

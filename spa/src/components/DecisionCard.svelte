@@ -109,7 +109,7 @@
           {:else if part.href}
             <a href={part.href}>{part.text}</a>
           {:else}
-            <span>{#if part.icon}<span class="i">{part.icon}</span>{/if}{part.text}</span>
+            <span>{#if part.icon}<span class="i">{part.icon}</span>{/if}{#if part.code}<code>{part.text}</code>{:else}{part.text}{/if}</span>
           {/if}
         {/each}
       </div>
@@ -206,7 +206,7 @@
   }
   .cnote {
     margin: 3px 0 0;
-    font: 11.5px var(--mono);
+    font: 12px var(--sans);
     color: var(--dim);
     overflow-wrap: anywhere;
   }
@@ -224,7 +224,7 @@
     color: var(--ink2);
   }
   .why {
-    font: 11.5px var(--mono);
+    font: 12px var(--sans);
     color: var(--dim);
     white-space: normal;
   }
@@ -240,7 +240,7 @@
   }
   .request summary {
     cursor: pointer;
-    font: 11px var(--mono);
+    font: 11.5px var(--sans);
   }
   .request pre {
     max-height: 280px;

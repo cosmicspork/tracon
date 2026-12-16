@@ -142,7 +142,7 @@
             <div class="grow">
               <div class="nm"><span class="tag">{item.kind}</span>{item.name}</div>
               <div class="qrow-meta">
-                <span>{item.source}</span>
+                <span><code>{item.source}</code></span>
                 {#if item.digest}<span><Name id={item.digest} label={shortHash(item.digest)} /></span>{/if}
               </div>
               {#each item.warnings as w (w)}<div class="body note"><span class="gl" aria-hidden="true">{ICON.warning}</span>{w}</div>{/each}
@@ -253,7 +253,7 @@
   }
   .why {
     margin: 0;
-    font: 12.5px var(--mono);
+    font: 13px var(--sans);
     color: var(--crit);
     display: grid;
     gap: 4px;

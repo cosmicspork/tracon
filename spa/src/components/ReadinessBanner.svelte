@@ -78,7 +78,7 @@
     gap: 8px;
     align-items: baseline;
     padding: 9px 14px;
-    font: 12px/1.5 var(--mono);
+    font: 12.5px/1.5 var(--sans);
     color: var(--ink2);
     border-radius: 10px 10px 0 0;
     background: var(--wash-dim);

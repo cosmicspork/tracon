@@ -68,7 +68,8 @@
 
 <style>
   .tablewrap { overflow-x: auto; }
-  .wrap { white-space: normal; min-width: 18ch; }
+  /* What a row means is a sentence, not a figure. */
+  .wrap { white-space: normal; min-width: 18ch; font-family: var(--sans); }
   .how {
     margin: 2px 0 0;
     color: var(--ink2);

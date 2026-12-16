@@ -80,7 +80,7 @@
   }
   .enroll p.note {
     color: var(--dim);
-    font: 12px var(--mono);
+    font: 12.5px var(--sans);
   }
   .enroll code {
     color: var(--ink);

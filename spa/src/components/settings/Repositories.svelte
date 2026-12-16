@@ -589,7 +589,7 @@
             {#each built as item (item.id)}
               <div class="srow tone-{item.status === 'failed' ? 'crit' : item.status === 'building' ? 'run' : 'ok'}">
                 <div class="grow">
-                <div class="qrow-meta"><span>{item.repo_path}</span><span>{buildLine(item)}</span></div>
+                <div class="qrow-meta"><span><code>{item.repo_path}</code></span><span>{buildLine(item)}</span></div>
                 {#each item.warnings as command (command)}
                   <small class="note">The image has no tool for <code>{command}</code>.</small>
                 {/each}

@@ -310,7 +310,7 @@
 <style>
   .consequence, label, .transfer > p {
     color: var(--ink2);
-    font: 12px var(--mono);
+    font: 12.5px var(--sans);
   }
   .consequence { margin: 4px 0 10px; }
   .modes { display: grid; gap: 2px; margin: 6px 0 4px; }

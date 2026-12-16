@@ -78,7 +78,7 @@
   dd { margin: 0; color: var(--ink2); font-size: 13px; overflow-wrap: anywhere; }
   dd.crit { color: var(--crit); }
   .act { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
-  .source, .dim { margin: 0; font: 12px var(--mono); color: var(--dim); }
+  .source, .dim { margin: 0; font: 12.5px var(--sans); color: var(--dim); }
   .blocked { margin: 0; color: var(--crit); background: var(--wash-crit); box-shadow: inset 3px 0 0 var(--crit); padding: 8px 10px; overflow-wrap: anywhere; }
   @media (max-width: 700px) { dl div { grid-template-columns: 1fr; gap: 2px; } }
 </style>

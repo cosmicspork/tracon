@@ -316,7 +316,7 @@
     overflow-wrap: anywhere;
   }
   .checks {
-    font: 11.5px var(--mono);
+    font: 12px var(--sans);
     color: var(--dim);
     display: flex;
     flex-wrap: wrap;

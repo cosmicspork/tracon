@@ -41,14 +41,14 @@ export function runChip(run: ScheduleRun, now: number): { tone: Tone; text: stri
 }
 
 /** A schedule's line under its name: the rule, and where it starts. */
-export function scheduleMeta(s: Schedule): string[] {
-  const out = [ruleWords(s)]
+export function scheduleMeta(s: Schedule): { text: string; code?: boolean }[] {
+  const out: { text: string; code?: boolean }[] = [{ text: ruleWords(s) }]
   const repo = s.start.repo_path.split('/').slice(-1)[0]
-  if (repo) out.push(repo)
-  if (s.start.model) out.push(s.start.model)
-  if (s.start.budget_tokens) out.push(`${formatTokens(s.start.budget_tokens)} each run`)
-  out.push(s.channel)
-  if (s.rule.kind === 'once') out.push('removed after it runs')
+  if (repo) out.push({ text: repo, code: true })
+  if (s.start.model) out.push({ text: s.start.model, code: true })
+  if (s.start.budget_tokens) out.push({ text: `${formatTokens(s.start.budget_tokens)} each run` })
+  out.push({ text: s.channel })
+  if (s.rule.kind === 'once') out.push({ text: 'removed after it runs' })
   return out
 }
 

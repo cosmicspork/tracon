@@ -1224,7 +1224,7 @@
     grid-template-columns: 18px minmax(0, 1fr);
     gap: 8px;
     padding: 9px 14px;
-    font: 12px/1.5 var(--mono);
+    font: 12.5px/1.5 var(--sans);
     border-radius: 10px 10px 0 0;
     background: var(--wash-crit);
   }

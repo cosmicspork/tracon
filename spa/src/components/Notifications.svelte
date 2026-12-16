@@ -129,7 +129,7 @@
     padding: 0;
   }
   .devs .ua {
-    font: 12.5px var(--mono);
+    font: 13px var(--sans);
     color: var(--ink2);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -140,13 +140,13 @@
   }
   .devs .err {
     flex-basis: 100%;
-    font: 12.5px var(--mono);
+    font: 13px var(--sans);
     color: var(--crit);
     overflow-wrap: anywhere;
   }
   .dim {
     margin: 0;
-    font: 12.5px var(--mono);
+    font: 13px var(--sans);
     color: var(--dim);
   }
 </style>

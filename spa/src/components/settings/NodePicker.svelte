@@ -44,7 +44,7 @@
 
 <style>
   .held {
-    font: 12px var(--mono);
+    font: 12.5px var(--sans);
     color: var(--ink2);
     min-width: 0;
     overflow-wrap: anywhere;

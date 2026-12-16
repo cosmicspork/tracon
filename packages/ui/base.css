@@ -35,7 +35,7 @@ code { font-family: var(--mono); font-size: 0.92em; }
   align-items: baseline;
   flex-wrap: wrap;
 }
-.h4 b { font: 400 12.5px/1.4 var(--mono); letter-spacing: 0; color: var(--ink2); }
+.h4 b { font: 400 12.5px/1.4 var(--sans); letter-spacing: 0; color: var(--ink2); }
 
 .mono {
   font: 12.5px var(--mono);
@@ -124,7 +124,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, summary:focus
   border-left: 3px solid var(--wait);
   border-radius: 4px;
   padding: 8px 12px;
-  font: 12.5px var(--mono);
+  font: 13px var(--sans);
   color: var(--wait);
 }
 .banner b { font-weight: 400; color: var(--ink); }
@@ -166,7 +166,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, summary:focus
   align-items: baseline;
   padding: 8px 14px;
   border-left: 0;
-  font: 12px/1.45 var(--mono);
+  font: 12.5px/1.45 var(--sans);
   color: var(--ink);
   background: linear-gradient(90deg, var(--wash-wait), transparent 50%), var(--s1);
   box-shadow: inset 3px 0 0 var(--wait);
@@ -260,7 +260,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, summary:focus
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font: 12px var(--mono);
+  font: 12.5px var(--sans);
   color: var(--ink2);
 }
 .chip::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
@@ -451,7 +451,8 @@ kbd.outline {
    (.gutter): age | icon | content | actions. State is a 3px bar plus a wash:
    class="qrow gutter tone-<state>". .ti is the title (an <em> before it
    names the kind), .side the actions, and .qrow-meta the facts under the
-   title: icon-prefixed mono items, a middot apart. A row that is one link
+   title: icon-prefixed items in the text face, a middot apart, with identifiers
+   in <code>. A row that is one link
    is an <a class="qrow">. */
 .qrow {
   --gutter-lead: 52px;
@@ -480,7 +481,7 @@ a.qrow:hover { --tone-ground: var(--s2); background-color: var(--s2); }
 .qrow .ti .br { font: 13px var(--mono); }
 .qrow .ti .sid { font: 11.5px var(--mono); color: var(--dim); margin-left: 8px; }
 .qrow > .side { display: flex; align-items: center; gap: 10px; align-self: center; font: 12px var(--mono); color: var(--ink2); white-space: nowrap; }
-.qrow-meta { font: 11.5px var(--mono); color: var(--ink2); margin-top: 3px; display: flex; gap: 3px 6px; flex-wrap: wrap; align-items: center; min-width: 0; }
+.qrow-meta { font: 12px var(--sans); font-variant-numeric: tabular-nums; color: var(--ink2); margin-top: 3px; display: flex; gap: 3px 6px; flex-wrap: wrap; align-items: center; min-width: 0; }
 /* A fact with no break in it (a digest, a path, a long error) breaks
    anywhere rather than widening the row, and with it the page. */
 .qrow-meta > * { min-width: 0; overflow-wrap: anywhere; }
@@ -566,8 +567,9 @@ textarea.input { line-height: 1.5; }
 .fgrid > .wide { grid-column: 1 / -1; }
 /* A select that reads as a segment of a toolbar: a label or an icon, then
    the value. */
-.pick { display: inline-flex; align-items: center; gap: 6px; background: var(--s1); border-radius: 4px; padding: 0 4px 0 10px; font: 12.5px var(--mono); color: var(--ink2); }
-.pick .select { background-color: transparent; font: 12.5px var(--mono); padding-left: 0; }
+.pick { display: inline-flex; align-items: center; gap: 6px; background: var(--s1); border-radius: 4px; padding: 0 4px 0 10px; font: 13px var(--sans); color: var(--ink2); }
+.pick .select { background-color: transparent; font: 13px var(--sans); padding-left: 0; }
+.pick .select.mono { font: 12.5px var(--mono); }
 .on-s1 .pick, .card .pick { background: var(--s2); }
 /* A themed checkbox. */
 .ck {
@@ -598,7 +600,7 @@ textarea.input { line-height: 1.5; }
 .card { background: var(--s1); border-radius: 6px; padding: 14px 16px; display: grid; gap: 10px; min-width: 0; }
 .card > .chead { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
 .card > .chead b { font: 600 14px var(--sans); }
-.card > .chead .scope { font: 11.5px var(--mono); color: var(--dim); }
+.card > .chead .scope { font: 12px var(--sans); color: var(--dim); }
 .card > .chead .acts { margin-left: auto; display: flex; gap: 14px; align-items: baseline; }
 .card .qrow { --tone-ground: var(--s2); }
 details.card { padding: 0; gap: 0; }
@@ -635,7 +637,7 @@ details.card[open] > summary.chead { padding-bottom: 8px; }
 .step .sn { display: inline-flex; width: 22px; height: 22px; border-radius: 50%; align-items: center; justify-content: center; font: 11.5px var(--mono); box-shadow: inset 0 0 0 1px var(--rule); color: var(--dim); }
 .step > .tx { display: grid; gap: 6px; justify-items: start; min-width: 0; }
 .step .st { font-size: 14px; color: var(--ink); }
-.step .sd { font: 11.5px var(--mono); color: var(--ink2); }
+.step .sd { font: 12px var(--sans); color: var(--ink2); }
 .step.done > .si { color: var(--ok); }
 .step.done .st { color: var(--ink2); }
 .step.now { background: linear-gradient(90deg, var(--wash-run), transparent 60%); box-shadow: inset 3px 0 0 var(--acc); }

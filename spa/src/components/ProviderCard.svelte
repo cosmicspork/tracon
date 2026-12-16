@@ -584,7 +584,7 @@
           {#if p.kind === 'oauth'}
             Renews automatically
           {:else}
-            {config.shape}-compatible · {config.upstream}
+            {config.shape}-compatible · <code>{config.upstream}</code>
           {/if}
         </span>
         {#if listed?.discover}
@@ -796,7 +796,7 @@
   }
   .pnm small {
     display: block;
-    font: 11.5px var(--mono);
+    font: 12px var(--sans);
     color: var(--dim);
     font-weight: 400;
     white-space: nowrap;
@@ -805,14 +805,14 @@
   }
   .scope {
     color: var(--dim);
-    font: 11.5px var(--mono);
+    font: 12px var(--sans);
     white-space: normal;
   }
   .pst {
     display: flex;
     flex-direction: column;
     gap: 5px;
-    font: 12.5px var(--mono);
+    font: 13px var(--sans);
     color: var(--ink2);
     min-width: 0;
   }
