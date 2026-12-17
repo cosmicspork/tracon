@@ -732,7 +732,22 @@ pub async fn publish(
     if crate::plugin_owner::owner_of(store, channel, plugin).as_deref() != Some(&*self_id) {
         return Ok(false);
     }
+    if !exports(store, plugin) {
+        return Ok(false);
+    }
     send(manager, plugin, channel).await.map(|(_, sent)| sent)
+}
+
+/// Whether `plugin`'s active build copies its data for the other nodes. One
+/// whose every call is sent to the owner keeps none a copy would serve, and
+/// declares no `export` (#1605): its owner sends no snapshots.
+pub fn exports(store: &Store, plugin: &str) -> bool {
+    store
+        .plugin_get(plugin)
+        .ok()
+        .flatten()
+        .and_then(|row| row.active)
+        .is_some_and(|build| build.manifest.replica.is_some() && build.manifest.export.is_some())
 }
 
 /// Take a snapshot of `plugin` on `channel` and send it to the channel
@@ -825,6 +840,39 @@ mod tests {
             .plugin_activate_pending("hours", &pending.approval_id)
             .unwrap()
             .unwrap();
+    }
+
+    /// An owner exports its data only when the build says how; a plugin
+    /// whose every call goes to the owner keeps none a copy serves, so its
+    /// owner sends no snapshot (#1605).
+    #[test]
+    fn only_a_build_with_an_export_sends_snapshots() {
+        use crate::store::plugins::{Build, Pending};
+        let store = Store::open_in_memory().unwrap();
+        assert!(!exports(&store, "hours"), "not installed");
+        install(&store, 1);
+        assert!(exports(&store, "hours"));
+
+        let text = "name = \"mail\"\nversion = \"0.1.0\"\ncontract = 1\nexec = [\"bin/mail\"]\nreplica = \"snapshot\"\n\n[[credential]]\nname = \"token\"\npattern = \"mail-*\"\n\n[[tool]]\nname = \"send\"\nhint = \"write\"\nreplica = \"queue\"\n";
+        let pending = Pending {
+            build: Build {
+                version: "0.1.0".into(),
+                digest: "m".repeat(64),
+                tree_digest: "t".repeat(64),
+                manifest: crate::plugin::manifest::Manifest::parse(text).unwrap(),
+            },
+            approval_id: "card-mail".into(),
+            tag: None,
+            changelog: None,
+        };
+        store
+            .plugin_stage_pending("mail", "o/mail", &pending)
+            .unwrap();
+        store
+            .plugin_activate_pending("mail", &pending.approval_id)
+            .unwrap()
+            .unwrap();
+        assert!(!exports(&store, "mail"));
     }
 
     /// Off the owner, the copy this build reads is served; a newer schema

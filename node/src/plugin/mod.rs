@@ -30,13 +30,32 @@ use install::{InstallError, Staged};
 /// offered the plugin: its `[[plugin]]` entry's `channels`, when set, lists
 /// the channel, and the channel binds a credential the manifest declares,
 /// by name or pattern, or the plugin declares none.
+///
+/// A plugin whose every call goes to its owner ([`owned_elsewhere`]) needs
+/// no binding on a node that is not the owner: it never runs there, and is
+/// lent its credentials only on the owner (#1605).
 pub fn offered(
     manifest: &manifest::Manifest,
     entry: Option<&crate::config::PluginEntry>,
     channel: &str,
     available: &[&str],
+    elsewhere: bool,
 ) -> bool {
-    unoffered(manifest, entry, channel, available).is_none()
+    unoffered(manifest, entry, channel, available, elsewhere).is_none()
+}
+
+/// Whether `plugin` on `channel` runs on another node than `self_id`: its
+/// build sends every call to the owner (`forwards_every_call`) and the
+/// channel names an owner that is not this node.
+pub fn owned_elsewhere(
+    store: &crate::store::Store,
+    self_id: &str,
+    plugin: &str,
+    channel: &str,
+    manifest: &manifest::Manifest,
+) -> bool {
+    manifest.forwards_every_call()
+        && crate::plugin_owner::owner_of(store, channel, plugin).is_some_and(|o| o != self_id)
 }
 
 /// Why the plugin is not offered on `channel` ([`offered`]), as a caller
@@ -46,6 +65,7 @@ pub fn unoffered(
     entry: Option<&crate::config::PluginEntry>,
     channel: &str,
     available: &[&str],
+    elsewhere: bool,
 ) -> Option<String> {
     let plugin = &manifest.name;
     if let Some(listed) = entry.and_then(|e| e.channels.as_ref()) {
@@ -60,6 +80,7 @@ pub fn unoffered(
         }
     }
     let bound = manifest.credentials.is_empty()
+        || elsewhere
         || available
             .iter()
             .any(|binding| manifest.credentials.iter().any(|c| c.matches(binding)));
@@ -945,13 +966,13 @@ mod tests {
     #[test]
     fn a_plugin_is_offered_to_a_channel_binding_a_credential_it_declares() {
         let m = manifest::Manifest::parse(manifest::tests::EXAMPLE).unwrap();
-        assert!(offered(&m, None, "work", &["github", "sql-read"]));
-        assert!(offered(&m, None, "work", &["sql-write-prod"]));
-        assert!(!offered(&m, None, "work", &["github", "sql-readx"]));
-        assert!(!offered(&m, None, "work", &[]));
+        assert!(offered(&m, None, "work", &["github", "sql-read"], false));
+        assert!(offered(&m, None, "work", &["sql-write-prod"], false));
+        assert!(!offered(&m, None, "work", &["github", "sql-readx"], false));
+        assert!(!offered(&m, None, "work", &[], false));
         let mut open = m.clone();
         open.credentials.clear();
-        assert!(offered(&open, None, "work", &[]));
+        assert!(offered(&open, None, "work", &[], false));
     }
 
     #[test]
@@ -966,22 +987,75 @@ mod tests {
         };
         // Unset: the credential rule alone, as before.
         let unset = entry(None);
-        assert!(offered(&open, Some(&unset), "personal", &[]));
+        assert!(offered(&open, Some(&unset), "personal", &[], false));
         // Listed: only there, and still only where a declared credential is bound.
         let work = entry(Some(&["work"]));
-        assert!(offered(&open, Some(&work), "work", &[]));
-        let why = unoffered(&open, Some(&work), "personal", &[]).unwrap();
+        assert!(offered(&open, Some(&work), "work", &[], false));
+        let why = unoffered(&open, Some(&work), "personal", &[], false).unwrap();
         assert!(
             why.contains("[[plugin]] channels in node.toml lists only work"),
             "{why}"
         );
-        assert!(offered(&m, Some(&work), "work", &["sql-read"]));
-        let why = unoffered(&m, Some(&work), "work", &[]).unwrap();
+        assert!(offered(&m, Some(&work), "work", &["sql-read"], false));
+        let why = unoffered(&m, Some(&work), "work", &[], false).unwrap();
         assert!(why.contains("needs a credential matching"), "{why}");
         // Empty: nowhere.
         let none = entry(Some(&[]));
-        let why = unoffered(&open, Some(&none), "work", &[]).unwrap();
+        let why = unoffered(&open, Some(&none), "work", &[], false).unwrap();
         assert!(why.contains("lists no channel"), "{why}");
+    }
+
+    /// A plugin whose every call goes to its owner is offered on a node
+    /// that is not the owner without a binding there, as long as its
+    /// `[[plugin]] channels` lists the channel; with no owner named, or on
+    /// the owner, a binding is still required (#1605).
+    #[test]
+    fn a_plugin_run_on_its_owner_is_offered_elsewhere_without_a_binding() {
+        let store = crate::store::Store::open_in_memory().unwrap();
+        let mut m = manifest::Manifest::parse(manifest::tests::EXAMPLE).unwrap();
+        m.replica = Some(manifest::Replica::Snapshot);
+        for tool in &mut m.tools {
+            tool.replica = Some(manifest::ToolReplica::Owner);
+        }
+        let (here, owner) = ("a".repeat(64), "b".repeat(64));
+        let name = m.name.clone();
+        assert!(
+            !owned_elsewhere(&store, &here, &name, "work", &m),
+            "no owner named"
+        );
+        let why = unoffered(&m, None, "work", &[], false).unwrap();
+        assert!(why.contains("needs a credential matching"), "{why}");
+
+        store
+            .setting_record_put(
+                &proto::setting_record::SettingRecord {
+                    channel: "work".into(),
+                    key: crate::plugin_owner::key(&name),
+                    issued_ms: 1,
+                    value: Some(format!(r#"{{"node":"{owner}"}}"#)),
+                    sig_hex: String::new(),
+                },
+                "",
+                1,
+            )
+            .unwrap();
+        assert!(owned_elsewhere(&store, &here, &name, "work", &m));
+        assert!(
+            !owned_elsewhere(&store, &owner, &name, "work", &m),
+            "the owner"
+        );
+        assert!(offered(&m, None, "work", &[], true));
+        // `[[plugin]] channels` still narrows it.
+        let personal = crate::config::PluginEntry {
+            name: name.clone(),
+            channels: Some(vec!["personal".into()]),
+            ..Default::default()
+        };
+        assert!(!offered(&m, Some(&personal), "work", &[], true));
+
+        // A read tool is answered here from a copy, so it needs the binding.
+        m.tools[0].replica = Some(manifest::ToolReplica::Read);
+        assert!(!owned_elsewhere(&store, &here, &name, "work", &m));
     }
 
     #[test]

@@ -462,7 +462,11 @@ impl Manifest {
             );
         }
         command_ok("exec", &self.exec, NODE_ARGS)?;
+        // A plugin whose every call off the owner is sent to it keeps
+        // nothing a read copy would serve: it needs no export (#1605).
+        let forwards = self.forwards_every_call();
         match (&self.replica, &self.export) {
+            (Some(_), None) if forwards => {}
             (Some(_), None) => return bad(
                 "export",
                 "a plugin with replica names the command that copies its data for the other nodes"
@@ -478,6 +482,7 @@ impl Manifest {
             (None, None) => {}
         }
         match (&self.replica, self.data_schema) {
+            (Some(_), None) if forwards => {}
             (Some(_), None) => {
                 return bad(
                     "data_schema",
@@ -617,11 +622,15 @@ impl Manifest {
             }
         }
         // A plugin lent credentials reaches an outside service from the node
-        // that holds them: its data is not the plugin's to copy (#1303).
-        if self.replica.is_some() && !self.credentials.is_empty() {
+        // that holds them: its data is not the plugin's to copy (#1303). One
+        // whose every call is sent to the owner runs, and is lent them, only
+        // there (#1605); a read copy would answer without them.
+        if self.replica.is_some() && !self.credentials.is_empty() && !forwards {
             return bad(
                 "replica",
-                "a plugin lent credentials calls an outside service from its node and is never replicated"
+                "a plugin lent credentials calls an outside service from its node, so every tool \
+                 of a replicated one says replica = \"queue\" or \"owner\": a read copy would \
+                 answer without its credentials"
                     .into(),
             );
         }
@@ -768,6 +777,18 @@ impl Manifest {
     }
 
     /// What the install card says about it, in Markdown.
+    /// Replicated, and every tool is sent to the owner off it (`replica =
+    /// "queue"` or `"owner"`): no call is answered from a read copy, so the
+    /// plugin runs, and is lent credentials, only on the owner (#1605).
+    pub fn forwards_every_call(&self) -> bool {
+        self.replica.is_some()
+            && !self.tools.is_empty()
+            && self
+                .tools
+                .iter()
+                .all(|t| matches!(t.replica, Some(ToolReplica::Queue | ToolReplica::Owner)))
+    }
+
     pub fn summary(&self) -> String {
         let mut out = String::new();
         out.push_str("**Tools**\n\n");
@@ -792,6 +813,9 @@ impl Manifest {
         }
         out.push_str("\n**Data**\n\n");
         match self.replica {
+            Some(Replica::Snapshot) if self.forwards_every_call() => out.push_str(
+                "- runs on one node of each channel, its owner; the others send it every call\n",
+            ),
             Some(Replica::Snapshot) => out.push_str(
                 "- one node of each channel owns it; the others hold a read copy and send writes to the owner\n",
             ),
@@ -1132,7 +1156,7 @@ replica = "queue"
             "[[credential]]\nname = \"db\"\npattern = \"db-*\"\n\n[[tool]]\nname = \"list\"",
         );
         let error = Manifest::parse(&lent).unwrap_err();
-        assert!(error.contains("never replicated"), "{error}");
+        assert!(error.contains("a read copy would"), "{error}");
 
         let mut local = m.clone();
         local.replica = None;
@@ -1667,5 +1691,80 @@ replica = "queue"
         let json = serde_json::to_string(&selecting).unwrap();
         assert_eq!(serde_json::from_str::<Manifest>(&json).unwrap(), selecting);
         assert!(!serde_json::to_string(&old).unwrap().contains("select"));
+    }
+
+    /// A plugin lent credentials may be replicated when no tool is answered
+    /// from a read copy: every call goes to the owner, which alone runs it
+    /// and lends it credentials, so it needs no export or data schema
+    /// (#1605).
+    #[test]
+    fn a_credentialed_plugin_whose_calls_all_go_to_the_owner_is_replicated() {
+        const MAIL: &str = r#"
+name = "mail"
+version = "0.1.0"
+contract = 1
+exec = ["bin/mail"]
+replica = "snapshot"
+
+[[credential]]
+name = "mail-token"
+pattern = "mail-*"
+
+[[tool]]
+name = "search"
+hint = "read"
+replica = "owner"
+
+[[tool]]
+name = "draft_save"
+hint = "write"
+consequential = true
+replica = "queue"
+"#;
+        let m = Manifest::parse(MAIL).unwrap();
+        assert!(m.forwards_every_call());
+        assert!(m.export.is_none() && m.data_schema.is_none());
+        assert!(
+            m.summary()
+                .contains("runs on one node of each channel, its owner"),
+            "{}",
+            m.summary()
+        );
+
+        // A read tool would be answered without the credential, export or
+        // not.
+        let read = MAIL.replacen("replica = \"owner\"", "replica = \"read\"", 1);
+        assert!(Manifest::parse(&read).is_err());
+        let exported = read.replace(
+            "replica = \"snapshot\"\n",
+            "replica = \"snapshot\"\nexport = [\"bin/mail\", \"export\"]\ndata_schema = 1\n",
+        );
+        let error = Manifest::parse(&exported).unwrap_err();
+        assert!(error.contains("a read copy would"), "{error}");
+        // And without the credential it would need an export to copy.
+        let read = read.replace(
+            "[[credential]]\nname = \"mail-token\"\npattern = \"mail-*\"\n",
+            "",
+        );
+        let error = Manifest::parse(&read).unwrap_err();
+        assert!(error.contains("copies its data"), "{error}");
+        // A write is still never answered from a read copy.
+        let write = MAIL
+            .replace("replica = \"queue\"", "replica = \"read\"")
+            .replace(
+                "replica = \"snapshot\"\n",
+                "replica = \"snapshot\"\nexport = [\"bin/mail\", \"export\"]\ndata_schema = 1\n",
+            );
+        let error = Manifest::parse(&write).unwrap_err();
+        assert!(
+            error.contains("cannot be answered from a read copy"),
+            "{error}"
+        );
+        // An export it does declare is still checked.
+        let exported = MAIL.replace(
+            "replica = \"snapshot\"\n",
+            "replica = \"snapshot\"\nexport = [\"bin/mail\", \"export\"]\ndata_schema = 1\n",
+        );
+        assert!(Manifest::parse(&exported).is_ok());
     }
 }

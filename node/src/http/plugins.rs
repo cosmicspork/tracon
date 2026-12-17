@@ -140,12 +140,14 @@ fn card_channel(s: &AppState, named: Option<&str>) -> ApiResult<String> {
 fn unoffered(s: &AppState, name: &str, build: &Build, channel: &str) -> Option<String> {
     let live = s.cfg.live();
     let entry = live.plugin.iter().find(|p| p.name == name);
+    let elsewhere = plugins::owned_elsewhere(s.store(), &s.node_id, name, channel, &build.manifest);
     let broker = s.tools.broker.read().unwrap();
     plugins::unoffered(
         &build.manifest,
         entry,
         channel,
         &broker.available_to(channel, &s.node_id),
+        elsewhere,
     )
 }
 
