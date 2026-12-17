@@ -3993,12 +3993,19 @@ impl Tools {
             .into_iter()
             .find(|t| t["name"] == name)?;
         let schema = tool.get("inputSchema")?;
+        let properties = schema.get("properties");
         let missing: Vec<&str> = schema
             .get("required")
             .and_then(Value::as_array)?
             .iter()
             .filter_map(Value::as_str)
-            .filter(|key| args.get(*key).is_none_or(Value::is_null))
+            .filter(|key| match args.get(*key) {
+                None => true,
+                Some(Value::Null) => !properties
+                    .and_then(|p| p.get(*key))
+                    .is_some_and(takes_null),
+                Some(_) => false,
+            })
             .collect();
         if missing.is_empty() {
             return None;
@@ -6348,6 +6355,30 @@ pub(super) fn tail(log: &str, max: usize) -> (&str, bool) {
     (&log[start..], true)
 }
 
+/// Whether a JSON Schema for one argument accepts null: its `type` is or
+/// lists `"null"`, it is marked `nullable` (OpenAPI's spelling), its `const`
+/// or `enum` holds null, or one of its `anyOf`/`oneOf` branches takes null.
+fn takes_null(schema: &Value) -> bool {
+    let typed = match schema.get("type") {
+        Some(Value::String(t)) => t == "null",
+        Some(Value::Array(types)) => types.iter().any(|t| t == "null"),
+        _ => false,
+    };
+    typed
+        || schema.get("nullable") == Some(&Value::Bool(true))
+        || schema.get("const") == Some(&Value::Null)
+        || schema
+            .get("enum")
+            .and_then(Value::as_array)
+            .is_some_and(|values| values.contains(&Value::Null))
+        || ["anyOf", "oneOf"].iter().any(|key| {
+            schema
+                .get(*key)
+                .and_then(Value::as_array)
+                .is_some_and(|branches| branches.iter().any(takes_null))
+        })
+}
+
 #[cfg(test)]
 mod tests {
     /// The preview shapes in the contract fixtures: which `changes` and
@@ -6395,6 +6426,33 @@ mod tests {
     }
 
     use super::*;
+
+    /// A required argument whose schema takes null is given by an explicit
+    /// null (#1606, #1610); one that does not take null is still missing.
+    #[test]
+    fn an_argument_takes_null_only_when_its_schema_says_so() {
+        for schema in [
+            json!({ "type": ["string", "null"] }),
+            json!({ "type": "null" }),
+            json!({ "type": "string", "nullable": true }),
+            json!({ "enum": ["a", null] }),
+            json!({ "const": null }),
+            json!({ "anyOf": [{ "type": "string" }, { "type": "null" }] }),
+            json!({ "oneOf": [{ "type": "string" }, { "type": ["integer", "null"] }] }),
+        ] {
+            assert!(takes_null(&schema), "{schema}");
+        }
+        for schema in [
+            json!({ "type": "string" }),
+            json!({ "type": ["string", "integer"] }),
+            json!({ "nullable": false }),
+            json!({ "enum": ["a"] }),
+            json!({ "anyOf": [{ "type": "string" }] }),
+            json!({}),
+        ] {
+            assert!(!takes_null(&schema), "{schema}");
+        }
+    }
 
     #[test]
     fn a_prose_call_is_titled_by_its_target_and_first_line() {
