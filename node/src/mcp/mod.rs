@@ -1133,7 +1133,14 @@ impl Tools {
             .filter(|row| row.state != crate::store::plugins::REMOVED)
             .filter_map(|row| Some((row.name, row.active?)))
             .filter(|(name, build)| {
-                crate::plugin::offered(&build.manifest, entry(name), channel, available)
+                let elsewhere = crate::plugin::owned_elsewhere(
+                    &access.store,
+                    access.manager.node_id(),
+                    name,
+                    channel,
+                    &build.manifest,
+                );
+                crate::plugin::offered(&build.manifest, entry(name), channel, available, elsewhere)
             })
             .collect()
     }
@@ -1232,7 +1239,39 @@ impl Tools {
             return Err(format!("plugin {prefix} declares no tool {rest}"));
         }
         self.plugin_offered(ctx, prefix, &build.manifest)?;
+        // A call sent to the owner starts nothing here: the owner's instance
+        // answers it (#1605).
+        if self.forwarded_to(ctx, name).is_some() {
+            return crate::plugin::context::canonical(args)
+                .map(|_| ())
+                .map_err(|e| e.to_string());
+        }
         self.plugin_reachable(ctx, name, args).await
+    }
+
+    /// The node a call to plugin tool `name` is sent to and decided on: the
+    /// owner of the plugin's data on the caller's channel, when that is
+    /// another node and the tool is not answered from a read copy (#1303,
+    /// #1605). `None` for a call made here.
+    fn forwarded_to(&self, ctx: &CallContext, name: &str) -> Option<String> {
+        use crate::plugin::manifest::ToolReplica;
+        use crate::plugin_snapshot::Role;
+        let access = self.session.get()?;
+        let pt = self.plugin_tool(name)?;
+        let tool = pt.manifest.tools.iter().find(|t| t.name == pt.tool)?;
+        if pt.manifest.replica.is_none() || tool.replica == Some(ToolReplica::Read) {
+            return None;
+        }
+        match crate::plugin_snapshot::role(
+            &crate::config::Config::state_dir(),
+            &access.store,
+            &ctx.node_id,
+            &pt.plugin,
+            &ctx.channel,
+        ) {
+            Role::Copy { owner, .. } | Role::NoCopy { owner } => Some(owner),
+            _ => None,
+        }
     }
 
     /// Whether `plugin`, as `manifest` describes it, is offered on the
@@ -1245,9 +1284,18 @@ impl Tools {
     ) -> Result<(), String> {
         let live = self.cfg.live();
         let entry = live.plugin.iter().find(|p| p.name == plugin);
+        let elsewhere = self.session.get().is_some_and(|access| {
+            crate::plugin::owned_elsewhere(
+                &access.store,
+                &ctx.node_id,
+                plugin,
+                &ctx.channel,
+                manifest,
+            )
+        });
         let broker = self.broker.read().unwrap();
         let available = broker.available_to(&ctx.channel, &ctx.node_id);
-        match crate::plugin::unoffered(manifest, entry, &ctx.channel, &available) {
+        match crate::plugin::unoffered(manifest, entry, &ctx.channel, &available, elsewhere) {
             Some(why) => Err(why),
             None => Ok(()),
         }
@@ -2789,6 +2837,37 @@ impl Tools {
         }
         self.upstream_ready(ctx, name).await?;
         self.plugin_ready(ctx, name, args).await?;
+        // A call sent to the owner is decided there, under its policy,
+        // `[[plugin]]` allow list and cards, with the preview its own
+        // instance makes. Here only a deny holds it back, so a consequential
+        // call is carded once, on the owner (#1605).
+        if let Some(owner) = self.forwarded_to(ctx, name) {
+            let decision = self.decide(ctx, name, args);
+            if decision.verdict == Verdict::Deny {
+                *gate = audit::Gate {
+                    decision: audit::DENIED,
+                    decided_by: self.decided_by(&decision),
+                    rule: decision.rule_id.clone(),
+                    reason: decision.reason.clone(),
+                    approval_id: None,
+                };
+                return Err(refusal(decision));
+            }
+            if let Some(access) = self.session.get() {
+                if let Err(error) = access.manager.caller_active(ctx) {
+                    *gate = audit::Gate::default();
+                    return Err(error.to_string());
+                }
+            }
+            *gate = audit::Gate {
+                reason: Some(format!("sent to node {owner}, which decides it")),
+                ..audit::Gate::node(FORWARDED_TO_OWNER)
+            };
+            let pt = self
+                .plugin_tool(name)
+                .ok_or_else(|| format!("no tool named {name}"))?;
+            return self.call_plugin(ctx, &pt, args, None).await;
+        }
         // A workflow the node does not start is refused before the operator
         // is asked about it, not after.
         if let Some(refusal) = self.refusal_before_asking(ctx, name, args) {
@@ -5990,6 +6069,10 @@ fn no_tool(name: &str, channel: &str) -> String {
 /// harness's own words. A profile is spelled out as `profile=<name>` ahead of
 /// the JSON, so a deny rule can name one. A call that carries prose reads as
 /// its target and first line instead.
+/// The audit rule of a plugin call this node sent to the owner of the
+/// plugin's data, which decides and runs it (#1605).
+pub const FORWARDED_TO_OWNER: &str = "forwarded-to-owner";
+
 pub fn summarize(name: &str, args: &Value) -> String {
     let mut s = match (
         prose_title(name, args),

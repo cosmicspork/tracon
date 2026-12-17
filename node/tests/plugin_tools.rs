@@ -489,6 +489,138 @@ async fn a_replicated_plugin_off_its_owner_answers_reads_from_the_copy() {
     rig.manager.plugins().shutdown().await;
 }
 
+/// `FAKE`, lent credentials, made to run only on its owner: replicated with
+/// every tool sent there, and no export (#1605).
+fn run_on_owner() -> String {
+    declared(FAKE)
+        .replace(
+            "exec = [\"bin/fake\"]\n",
+            "exec = [\"bin/fake\"]\nreplica = \"snapshot\"\n",
+        )
+        .replace(
+            "hint = \"read\"\n",
+            "hint = \"read\"\nreplica = \"owner\"\n",
+        )
+        .replace(
+            "hint = \"write\"\n",
+            "hint = \"write\"\nreplica = \"queue\"\n",
+        )
+}
+
+/// Name `owner` the owner of `plugin`'s data on `channel`.
+fn owned_by(rig: &Rig, channel: &str, plugin: &str, owner: &str) {
+    rig.store
+        .setting_record_put(
+            &proto::setting_record::SettingRecord {
+                channel: channel.into(),
+                key: tracon::plugin_owner::key(plugin),
+                issued_ms: tracon::store::now_ms(),
+                value: Some(format!(r#"{{"node":"{owner}"}}"#)),
+                sig_hex: String::new(),
+            },
+            "",
+            1,
+        )
+        .unwrap();
+}
+
+/// A credentialed plugin that runs only on its owner is offered on a node
+/// of the channel that binds none of its credentials, and every call made
+/// there is sent to the owner: nothing starts here, nothing is lent, and no
+/// card is raised here, even for a consequential tool, since the owner
+/// decides it (#1605).
+#[tokio::test]
+async fn a_credentialed_plugin_off_its_owner_is_offered_and_sends_every_call_there() {
+    let rig = rig(
+        "lent-owner",
+        vec![allow("fake", &["query", "fail"])],
+        Policy::shipped(),
+    );
+    let manifest = run_on_owner();
+    support::plugin::install_build(&rig.store, &rig.state, &manifest, &"d5".repeat(32));
+    rig.manager.plugins().stop_plugin("fake").await;
+    let bare = rig.bare.channel.clone();
+    let cards = || rig.store.open_approval_cards("").unwrap().len();
+
+    // With no owner named, the channel binding nothing is offered nothing.
+    let names = rig.listed(&rig.bare).await;
+    assert!(!names.iter().any(|n| n.starts_with("fake__")), "{names:?}");
+
+    owned_by(&rig, &bare, "fake", &"b".repeat(64));
+    let names = rig.listed(&rig.bare).await;
+    assert!(names.iter().any(|n| n == "fake__query"), "{names:?}");
+    assert!(names.iter().any(|n| n == "fake__fail"), "{names:?}");
+
+    for (tool, args) in [
+        ("fake__query", json!({ "sql": "x" })),
+        (
+            "fake__fail",
+            json!({ "sql": "x", "operation_id": "op-forward-1" }),
+        ),
+    ] {
+        let sent = rig.call_as(&rig.bare, tool, args).await;
+        assert!(
+            text(&sent).contains("not connected to it"),
+            "{tool}: {sent}"
+        );
+    }
+    assert_eq!(cards(), 0, "no card here: the owner decides");
+    assert!(
+        !rig.manager
+            .plugins()
+            .status()
+            .iter()
+            .any(|i| i.plugin == "fake"),
+        "fake started nowhere"
+    );
+    assert_eq!(rig.lines("fake", &bare, "started"), 0);
+
+    // On the owner, the binding is still what offers it.
+    tokio::time::sleep(Duration::from_millis(2)).await;
+    owned_by(&rig, &bare, "fake", &rig.node);
+    let names = rig.listed(&rig.bare).await;
+    assert!(!names.iter().any(|n| n.starts_with("fake__")), "{names:?}");
+    rig.manager.plugins().shutdown().await;
+}
+
+/// Off the owner, a local deny still refuses a call that would be sent
+/// there, naming the rule, and nothing is sent (#1605).
+#[tokio::test]
+async fn a_local_deny_holds_a_call_that_would_go_to_the_owner() {
+    let mut policy: Policy = toml::from_str(
+        r#"
+        version = 9
+        [[rule]]
+        id = "no-fake-fail"
+        verdict = "deny"
+        reason = "Not from this laptop."
+        kinds = ["tool"]
+        matches = ["fake__fail"]
+        "#,
+    )
+    .unwrap();
+    policy.trusted = true;
+    let rig = rig("lent-deny", vec![allow("fake", &["query", "fail"])], policy);
+    support::plugin::install_build(&rig.store, &rig.state, &run_on_owner(), &"d6".repeat(32));
+    rig.manager.plugins().stop_plugin("fake").await;
+    owned_by(&rig, &rig.bare.channel.clone(), "fake", &"b".repeat(64));
+
+    let denied = rig
+        .call_as(
+            &rig.bare,
+            "fake__fail",
+            json!({ "sql": "x", "operation_id": "op-forward-2" }),
+        )
+        .await;
+    let said = text(&denied);
+    assert!(said.contains("Not from this laptop"), "{denied}");
+    assert!(
+        !said.contains("not connected"),
+        "nothing was sent: {denied}"
+    );
+    rig.manager.plugins().shutdown().await;
+}
+
 /// The owner applies a write another node of the channel sent it, as an
 /// external harness's call under its own policy, carrying who called it
 /// there and when; a write sent again is answered as it was, and a read
@@ -818,7 +950,16 @@ async fn tools_declared_in_manifests_are_listed_without_starting_any_plugin() {
         fail["inputSchema"]["properties"]["operation_id"].is_object(),
         "{fail}"
     );
-    assert!(rig.manager.plugins().status().is_empty(), "nothing started");
+    assert!(
+        rig.manager.plugins().status().is_empty(),
+        "nothing started: {:?}",
+        rig.manager
+            .plugins()
+            .status()
+            .iter()
+            .map(|i| (i.plugin.clone(), i.channel.clone(), i.last_error.clone()))
+            .collect::<Vec<_>>()
+    );
     assert_eq!(rig.lines("fake", "declared", "started"), 0);
 
     echo(&rig.call("fake__query", json!({})).await);

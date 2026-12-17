@@ -188,7 +188,14 @@ processes as it waits for turns.
 A plugin's tools are offered to execute sessions and external harnesses as
 `<plugin>__<tool>`, beside the node's own, on a channel that binds a credential the
 manifest declares (by its `name`, or a binding its `pattern` matches), or on every
-channel when it declares none. To keep a plugin to the channels you use it on, list them
+channel when it declares none. A plugin lent credentials whose every tool is sent to its
+owner (`replica` with each tool `"queue"` or `"owner"`) is offered on the channel's other
+nodes too, with the credential bound on the owner only: name the owner in Settings ›
+Channels › Plugins, bind the credential there, and list the channel in each node's
+`[[plugin]] channels`. Its calls are sent to the owner and decided there, so a
+consequential one is carded once, on the owner (see
+[A plugin lent credentials on one node](../reference/plugins.md#a-plugin-lent-credentials-on-one-node)).
+To keep a plugin to the channels you use it on, list them
 in its entry's `channels`: it is then offered only there, still only where its
 credentials are bound, and `channels = []` offers it nowhere. On any other channel its
 tools are not listed, a call is refused naming the setting, its page and card previews

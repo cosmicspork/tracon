@@ -235,6 +235,16 @@ pub fn start(
             pending.to
         ));
     }
+    // A plugin that keeps no data a copy serves has none to hand over: the
+    // move is the record naming the new owner, signed now (#1605).
+    if !crate::plugin_snapshot::exports(store, plugin) {
+        let record = crate::plugin_owner::sign(store, channel, plugin, to, None)?;
+        cfg.recorded.send_settings(vec![record]);
+        if let Some(mesh) = mesh {
+            mesh.send_settings();
+        }
+        return Ok(from);
+    }
     let mesh = mesh.ok_or("this node is not connected to the mesh the data moves in")?;
     let self_id = mesh.node_id().to_string();
     if from != self_id && !mesh.peer_reachable(&from) {
