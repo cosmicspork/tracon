@@ -1078,3 +1078,281 @@ async fn move_home_through_another_node_is_refused_up_front() {
     assert!(err.contains("homelab"), "{err}");
     assert!(!err.contains("node.toml"), "{err}");
 }
+
+/// A node that relays `--node` requests, faked: it answers `/api/node` as
+/// `self_id`, lists itself and `bazzite` (PEER_B) at `/api/nodes`, and
+/// answers the relayed credential routes as bazzite would, keeping every
+/// request it is sent.
+async fn relaying_node(
+    self_id: &str,
+) -> (
+    String,
+    Arc<std::sync::Mutex<Vec<String>>>,
+    tokio::task::JoinHandle<()>,
+) {
+    use axum::{routing::get, Json};
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let keep = seen.clone();
+    let me = self_id.to_string();
+    let nodes = serde_json::json!([
+        { "id": me, "name": "scratch", "is_self": true },
+        { "id": PEER_B, "name": "bazzite", "is_self": false },
+    ]);
+    let app = axum::Router::new()
+        .route("/api/awake", get(|| async { "ok" }))
+        .route(
+            "/api/node",
+            get(move || {
+                let me = me.clone();
+                async move { Json(serde_json::json!({ "id": me, "name": "scratch" })) }
+            }),
+        )
+        .route(
+            "/api/nodes",
+            get(move || {
+                let nodes = nodes.clone();
+                async move { Json(nodes) }
+            }),
+        )
+        .route(
+            &format!("/api/nodes/{PEER_B}/admin/credentials"),
+            get(|| async {
+                Json(serde_json::json!([{
+                    "name": "bazzite-mail", "kind": "env", "provider": null,
+                    "channels": ["personal"], "nodes": [], "repos": [],
+                    "identity": null, "expires_ms": null, "env_keys": ["TOKEN"],
+                }]))
+            }),
+        )
+        .route(
+            &format!("/api/nodes/{PEER_B}/admin/credentials/import"),
+            axum::routing::post(|| async {
+                Json(serde_json::json!({ "imported": ["fresh"], "shared": {} }))
+            }),
+        )
+        .route(
+            &format!("/api/nodes/{PEER_B}/admin/credentials/revokes"),
+            get(|| async { Json(serde_json::json!([])) }),
+        )
+        .layer(axum::middleware::from_fn(
+            move |req: axum::extract::Request, next: axum::middleware::Next| {
+                let keep = keep.clone();
+                async move {
+                    keep.lock()
+                        .unwrap()
+                        .push(format!("{} {}", req.method(), req.uri().path()));
+                    next.run(req).await
+                }
+            },
+        ));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let task = tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    (url, seen, task)
+}
+
+/// A credentials file for `import`, in `dir`.
+fn credentials_file(dir: &Path) -> PathBuf {
+    let file = dir.join("incoming.toml");
+    std::fs::write(
+        &file,
+        "[credentials.fresh]\nchannels = [\"personal\"]\n[credentials.fresh.env]\nTOKEN = \"t\"\n",
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    file
+}
+
+/// `credential ls --node` lists the peer's credentials, not this node's, and
+/// `import --node` says it imported into the peer, by its name (#1603).
+#[tokio::test]
+async fn credential_commands_with_node_act_on_and_name_the_peer() {
+    let (dir, id) = scratch_state("credential-peer");
+    let (url, seen, _task) = relaying_node(&id).await;
+    // A credential in the local store, which `--node` must not print.
+    let local = dir.join("local.toml");
+    std::fs::write(
+        &local,
+        "[credentials.local-only]\nchannels = [\"personal\"]\n[credentials.local-only.env]\nX = \"y\"\n",
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&local, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let out = tracon(&dir, &["credential", "import", local.to_str().unwrap()])
+        .env("TRACON_URL", "http://127.0.0.1:9")
+        .output()
+        .await
+        .unwrap();
+    assert!(out.status.success(), "{:?}", text(&out));
+
+    let out = tracon(&dir, &["--node", "bazzite", "credential", "ls"])
+        .env("TRACON_URL", &url)
+        .output()
+        .await
+        .unwrap();
+    let (stdout, stderr) = text(&out);
+    assert!(out.status.success(), "{stderr}");
+    assert!(stdout.contains("bazzite-mail"), "{stdout}");
+    assert!(!stdout.contains("local-only"), "{stdout}");
+    assert!(!stdout.contains("TOKEN"), "no env keys or values: {stdout}");
+
+    let file = credentials_file(&dir);
+    let out = tracon(
+        &dir,
+        &[
+            "--node",
+            "bazzite",
+            "credential",
+            "import",
+            file.to_str().unwrap(),
+        ],
+    )
+    .env("TRACON_URL", &url)
+    .output()
+    .await
+    .unwrap();
+    let (stdout, stderr) = text(&out);
+    assert!(out.status.success(), "{stderr}");
+    assert!(
+        stdout.contains(&format!(
+            "1 credential imported into node bazzite (through the node at {url})"
+        )),
+        "{stdout}"
+    );
+
+    let out = tracon(&dir, &["--node", "bazzite", "credential", "revokes"])
+        .env("TRACON_URL", &url)
+        .output()
+        .await
+        .unwrap();
+    let (stdout, stderr) = text(&out);
+    assert!(out.status.success(), "{stderr}");
+    assert!(
+        stdout.contains("no credential revokes on node bazzite"),
+        "{stdout}"
+    );
+
+    let out = tracon(
+        &dir,
+        &[
+            "--node",
+            "bazzite",
+            "credential",
+            "revokes",
+            "--cancel",
+            "abcd1234",
+        ],
+    )
+    .env("TRACON_URL", &url)
+    .output()
+    .await
+    .unwrap();
+    assert!(!out.status.success());
+    assert!(
+        text(&out).1.contains("is not sent to another node"),
+        "{:?}",
+        text(&out)
+    );
+
+    let seen = seen.lock().unwrap().clone();
+    assert!(
+        seen.contains(&format!("GET /api/nodes/{PEER_B}/admin/credentials")),
+        "{seen:?}"
+    );
+    assert!(
+        seen.contains(&format!(
+            "POST /api/nodes/{PEER_B}/admin/credentials/import"
+        )),
+        "{seen:?}"
+    );
+    // The local store still holds only what was imported into it.
+    let local_ls = tracon(&dir, &["credential", "ls"])
+        .env("TRACON_URL", "http://127.0.0.1:9")
+        .output()
+        .await
+        .unwrap();
+    let (stdout, _) = text(&local_ls);
+    assert!(
+        stdout.contains("local-only") && !stdout.contains("fresh"),
+        "{stdout}"
+    );
+}
+
+/// An unknown `--node` fails `ls` and `import` without printing the local
+/// list, and with no node running to relay through, `import` and `rm` fail
+/// without touching the local store (#1603).
+#[tokio::test]
+async fn credential_commands_with_a_bad_or_unreachable_node_change_nothing() {
+    let (dir, id) = scratch_state("credential-bad-peer");
+    let (url, seen, _task) = relaying_node(&id).await;
+    let file = credentials_file(&dir);
+    let file = file.to_str().unwrap();
+    let listing = || {
+        let mut names: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    };
+    let before = listing();
+
+    for args in [
+        vec!["--node", "no-such-node-xyz", "credential", "ls"],
+        vec!["--node", "no-such-node-xyz", "credential", "import", file],
+        vec!["--node", "scratch", "credential", "ls"],
+    ] {
+        let out = tracon(&dir, &args)
+            .env("TRACON_URL", &url)
+            .output()
+            .await
+            .unwrap();
+        let (stdout, stderr) = text(&out);
+        assert!(!out.status.success(), "{args:?}: {stdout}");
+        assert!(stdout.is_empty(), "{args:?}: {stdout}");
+        assert!(
+            stderr.contains("no node of the mesh is named no-such-node-xyz")
+                || stderr.contains("leave --node out"),
+            "{args:?}: {stderr}"
+        );
+    }
+    assert!(
+        seen.lock()
+            .unwrap()
+            .iter()
+            .all(|r| r.starts_with("GET /api/node")),
+        "nothing but the node lookups was sent: {:?}",
+        seen.lock().unwrap()
+    );
+
+    for args in [
+        vec!["--node", "bazzite", "credential", "import", file],
+        vec!["--node", "bazzite", "credential", "rm", "fresh"],
+    ] {
+        let out = tracon(&dir, &args)
+            .env("TRACON_URL", "http://127.0.0.1:9")
+            .output()
+            .await
+            .unwrap();
+        let (stdout, stderr) = text(&out);
+        assert!(!out.status.success(), "{args:?}: {stdout}");
+        assert!(
+            stderr.contains("which must be running"),
+            "{args:?}: {stderr}"
+        );
+    }
+    assert_eq!(
+        listing(),
+        before,
+        "nothing was written to the state directory"
+    );
+}
