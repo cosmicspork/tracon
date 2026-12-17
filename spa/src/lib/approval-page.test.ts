@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import {
+  approvalOwner,
   allowSentence,
   bodyParts,
   cardNote,
@@ -414,4 +415,22 @@ test('with no preview, the rows are the call as it will be sent', () => {
     ['prose', 'description', 'description'],
     ['set', 'labels', null],
   ])
+})
+
+describe('whose card it is', () => {
+  const peerCard = { id: 'a1', node_id: 'homelab' }
+
+  test("a mirrored peer's card is read from that peer, and this node's own from here", () => {
+    expect(approvalOwner('', [peerCard], 'a1', 'bazzite')).toBe('homelab')
+    expect(approvalOwner('', [{ id: 'a1', node_id: 'bazzite' }], 'a1', 'bazzite')).toBe('')
+    expect(approvalOwner('', [], 'a1', 'bazzite')).toBe('')
+  })
+
+  // #1612: Allow, then the refetch drops the answered card from the queue;
+  // the page's next read still goes to the owner, not to this node.
+  test('the owner found for an approval is kept once its card leaves the queue', () => {
+    let owner = approvalOwner('', [peerCard], 'a1', 'bazzite')
+    owner = approvalOwner(owner, [], 'a1', 'bazzite')
+    expect(owner).toBe('homelab')
+  })
 })

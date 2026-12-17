@@ -771,3 +771,23 @@ export function changeRows(i: RowInputs): { rows: FieldRow[]; against: string | 
 
   return { rows: [], against: null }
 }
+
+// ---- whose card it is -----------------------------------------------------
+
+/**
+ * The peer that holds approval `id`, read from the page's own: the owner
+ * it already found (`kept`), else the node a card in the queue this node
+ * mirrors names when that is not this node (`self`). '' for this node's
+ * own card. An answered card leaves the queue while the page still follows
+ * its run on the owner, so a peer once found is kept (#1612).
+ */
+export function approvalOwner(
+  kept: string,
+  waiting: readonly { id: string; node_id: string }[],
+  id: string,
+  self: string | undefined,
+): string {
+  if (kept) return kept
+  const card = waiting.find((p) => p.id === id)
+  return card && card.node_id !== self ? card.node_id : ''
+}
