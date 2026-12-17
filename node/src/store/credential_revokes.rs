@@ -9,7 +9,7 @@
 //! [`REVOKE_MAX_ATTEMPTS`] sends have gone unanswered, or until the operator
 //! cancels the revoke.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::{now_ms, Result, Store};
 
@@ -23,8 +23,9 @@ use super::{now_ms, Result, Store};
 /// revokes afresh.
 pub const REVOKE_MAX_ATTEMPTS: i64 = 48;
 
-/// One peer's revoke, with what it revokes.
-#[derive(Debug, Clone, Serialize)]
+/// One peer's revoke, with what it revokes. Read back by `tracon credential
+/// revokes --node`, from the peer's `GET /api/credentials/revokes`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CredentialRevokeTargetRow {
     pub revoke_id: String,
     pub name: String,

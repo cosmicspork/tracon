@@ -3120,17 +3120,71 @@ async fn node_call(
 /// names (#1299): its `node.toml` at `/api/nodes/{id}/config`, any other
 /// route at `/api/nodes/{id}/admin/...`. Unchanged with no `--node`.
 async fn on_peer(path: &str) -> Result<String> {
+    match peer_node().await? {
+        Some(peer) => peer_path(&peer.id, path),
+        None => Ok(path.to_string()),
+    }
+}
+
+/// The peer `--node` names, as the node this CLI talks to lists it.
+struct PeerNode {
+    id: String,
+    /// Its name, or its id's first 8 when it has none.
+    label: String,
+    /// Every node `GET /api/nodes` listed, for naming the others a reply
+    /// mentions.
+    nodes: serde_json::Value,
+}
+
+impl PeerNode {
+    /// How a node `id` the listing knows reads: its name, else its id's
+    /// first 8.
+    fn name_of(&self, id: &str) -> String {
+        listed_label(&self.nodes, id)
+    }
+}
+
+/// A node of `nodes` (`GET /api/nodes`) by its name, or its id's first 8
+/// when it has none or is not listed.
+fn listed_label(nodes: &serde_json::Value, id: &str) -> String {
+    nodes
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|n| n["id"] == id)
+        .and_then(|n| n["name"].as_str())
+        .filter(|name| !name.is_empty())
+        .map_or_else(|| id[..8.min(id.len())].to_string(), str::to_string)
+}
+
+/// The peer `--node` names, resolved once against the node this CLI talks
+/// to; `None` without `--node`. An unknown, ambiguous or self-naming
+/// `--node` is an error (`peer_id`), and so is a node that does not answer
+/// to relay through.
+async fn peer_node() -> Result<Option<&'static PeerNode>> {
     let Some(named) = PEER.get() else {
-        return Ok(path.to_string());
+        return Ok(None);
     };
-    static ID: tokio::sync::OnceCell<String> = tokio::sync::OnceCell::const_new();
-    let id = ID
+    static PEER_NODE: tokio::sync::OnceCell<PeerNode> = tokio::sync::OnceCell::const_new();
+    PEER_NODE
         .get_or_try_init(|| async {
-            let nodes = node_request(reqwest::Method::GET, "/api/nodes", None, None).await?;
-            peer_id(&nodes, named)
+            let nodes = node_request(reqwest::Method::GET, "/api/nodes", None, None)
+                .await
+                .map_err(|e| {
+                    let url = node_url().unwrap_or_default();
+                    anyhow::anyhow!(
+                        "--node {named} is reached through the node at {url}, which must be running: {e:#}"
+                    )
+                })?;
+            let id = peer_id(&nodes, named)?;
+            Ok(PeerNode {
+                label: listed_label(&nodes, &id),
+                id,
+                nodes,
+            })
         })
-        .await?;
-    peer_path(id, path)
+        .await
+        .map(Some)
 }
 
 /// The id of the peer `named` (an id, a unique id prefix of 8 or more, or
@@ -5979,6 +6033,11 @@ fn urlencoding(s: &str) -> String {
 
 async fn credential_command(cmd: CredentialCommand) -> Result<()> {
     use tracon::broker::Broker;
+    // With `--node`, every subcommand acts on that peer through the node
+    // this CLI talks to, and never on the local store (#1603).
+    if PEER.get().is_some() {
+        return credential_on_peer(cmd).await;
+    }
     let (id, _) = tracon::mesh::identity::load_or_generate()?;
     let key = id.credential_store_key();
     let mut broker = Broker::load(&key)?;
@@ -5987,31 +6046,7 @@ async fn credential_command(cmd: CredentialCommand) -> Result<()> {
             if broker.is_empty() {
                 println!("no credentials ({})", Broker::path().display());
             }
-            for (name, c) in broker.iter() {
-                let mut line = format!("{name:<20} {:<8}", c.kind);
-                if let Some(p) = &c.provider {
-                    line.push_str(&format!(" provider={p}"));
-                }
-                line.push_str(&format!(" channels={}", c.channels.join(",")));
-                if !c.repos.is_empty() {
-                    line.push_str(&format!(" repos={}", c.repos.join(",")));
-                }
-                if !c.nodes.is_empty() {
-                    line.push_str(&format!(
-                        " nodes={}",
-                        c.nodes
-                            .iter()
-                            .map(|n| &n[..8.min(n.len())])
-                            .collect::<Vec<_>>()
-                            .join(",")
-                    ));
-                }
-                if let Some(i) = &c.identity {
-                    line.push_str(&format!(" identity={i}"));
-                }
-                if let Some(e) = c.expires_ms {
-                    line.push_str(&format!(" expires_ms={e}"));
-                }
+            for line in credential_lines(&serde_json::Value::from(broker.summaries())) {
                 println!("{line}");
             }
             Ok(())
@@ -6148,30 +6183,7 @@ async fn credential_command(cmd: CredentialCommand) -> Result<()> {
             if rows.is_empty() {
                 println!("no credential revokes");
             }
-            let mut last = None;
-            for t in rows {
-                if last.as_deref() != Some(t.revoke_id.as_str()) {
-                    println!(
-                        "{} (revoke {})",
-                        t.name,
-                        &t.revoke_id[..8.min(t.revoke_id.len())]
-                    );
-                    last = Some(t.revoke_id.clone());
-                }
-                let state = match t.outcome.as_deref() {
-                    _ if t.abandoned() => "abandoned",
-                    _ if !t.confirmed() => "pending",
-                    Some("dropped") => "dropped",
-                    Some("kept") => "kept",
-                    Some("not_held") => "not held",
-                    _ => "confirmed",
-                };
-                let mut line = format!("  {:<24} {state}", store.node_display_name(&t.node_id));
-                if !t.confirmed() || t.kept() {
-                    if let Some(detail) = &t.detail {
-                        line.push_str(&format!(" ({detail})"));
-                    }
-                }
+            for line in revoke_lines(&rows, |node| store.node_display_name(node)) {
                 println!("{line}");
             }
             Ok(())
@@ -6217,6 +6229,205 @@ async fn credential_command(cmd: CredentialCommand) -> Result<()> {
             Ok(())
         }
     }
+}
+
+/// `tracon credential ... --node <peer>`: each subcommand on that peer,
+/// through the node this CLI talks to, which relays it as it relays any
+/// admin request (`node_call`). Nothing is read from or written to the
+/// local store, and no identity is generated here; a peer that cannot be
+/// resolved or reached is an error (#1603).
+async fn credential_on_peer(cmd: CredentialCommand) -> Result<()> {
+    if let CredentialCommand::Revokes {
+        cancel: Some(_), ..
+    } = &cmd
+    {
+        anyhow::bail!(
+            "revokes --cancel forgets a revoke in this node's own store and is not sent to another node: run it on that node"
+        );
+    }
+    let peer = peer_node()
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("--node names no node"))?;
+    let through = node_url()?;
+    let on = format!("node {} (through the node at {through})", peer.label);
+    match cmd {
+        CredentialCommand::Ls => {
+            let v = node_call(reqwest::Method::GET, "/api/credentials", None, None).await?;
+            let lines = credential_lines(&v);
+            if lines.is_empty() {
+                println!("no credentials on {on}");
+            }
+            for line in lines {
+                println!("{line}");
+            }
+            Ok(())
+        }
+        CredentialCommand::Import { file } => {
+            let text = std::fs::read_to_string(&file)?;
+            // Read here only to refuse a file that is not credentials
+            // before anything is sent.
+            tracon::broker::Broker::parse_plain(&file, &text)?;
+            let v = node_call(
+                reqwest::Method::POST,
+                "/api/credentials/import",
+                Some(serde_json::json!({ "toml": text })),
+                None,
+            )
+            .await?;
+            let n = v["imported"].as_array().map_or(0, Vec::len);
+            println!(
+                "{n} credential{} imported into {on}",
+                if n == 1 { "" } else { "s" }
+            );
+            for (name, nodes) in v["shared"].as_object().into_iter().flatten() {
+                let nodes: Vec<String> = nodes
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|n| n.as_str().map(str::to_string))
+                    .collect();
+                eprintln!("{}", import_replaced_shared(name, &nodes));
+            }
+            Ok(())
+        }
+        CredentialCommand::Rm { name } => {
+            let v = node_call(
+                reqwest::Method::DELETE,
+                &format!("/api/credentials/{}", urlencoding(&name)),
+                None,
+                None,
+            )
+            .await?;
+            let others: Vec<String> = v["revoke"]["pending"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|node| node.as_str().map(str::to_string))
+                .collect();
+            println!(
+                "removed {name} from {on}{}",
+                revoke_pending(&others, v["origin"].as_str(), "queued at the hub")
+            );
+            Ok(())
+        }
+        CredentialCommand::Revokes { .. } => {
+            let v = node_call(reqwest::Method::GET, "/api/credentials/revokes", None, None).await?;
+            let rows: Vec<tracon::store::CredentialRevokeTargetRow> = v
+                .as_array()
+                .into_iter()
+                .flatten()
+                .flat_map(|revoke| revoke["targets"].as_array().cloned().unwrap_or_default())
+                .map(serde_json::from_value)
+                .collect::<Result<_, _>>()?;
+            if rows.is_empty() {
+                println!("no credential revokes on {on}");
+            }
+            for line in revoke_lines(&rows, |node| peer.name_of(node)) {
+                println!("{line}");
+            }
+            Ok(())
+        }
+        // The peer's own route checks `nodes` and who may share against its
+        // copy, as this command does against the local one without `--node`.
+        CredentialCommand::Share { name, to } => {
+            node_call(
+                reqwest::Method::POST,
+                &format!("/api/credentials/{}/share", urlencoding(&name)),
+                Some(serde_json::json!({ "to": to })),
+                None,
+            )
+            .await?;
+            println!(
+                "{on} sent {name} to {} on its channels",
+                &to[..16.min(to.len())]
+            );
+            Ok(())
+        }
+    }
+}
+
+/// One line per credential summary (`Broker::summaries`, which
+/// `GET /api/credentials` serves): name, kind and bindings. Never a value.
+fn credential_lines(summaries: &serde_json::Value) -> Vec<String> {
+    let strings = |v: &serde_json::Value| -> Vec<String> {
+        v.as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|s| s.as_str().map(str::to_string))
+            .collect()
+    };
+    summaries
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|c| {
+            let name = c["name"].as_str().unwrap_or_default();
+            let kind = c["kind"].as_str().unwrap_or_default();
+            let mut line = format!("{name:<20} {kind:<8}");
+            if let Some(p) = c["provider"].as_str() {
+                line.push_str(&format!(" provider={p}"));
+            }
+            line.push_str(&format!(" channels={}", strings(&c["channels"]).join(",")));
+            let repos = strings(&c["repos"]);
+            if !repos.is_empty() {
+                line.push_str(&format!(" repos={}", repos.join(",")));
+            }
+            let nodes = strings(&c["nodes"]);
+            if !nodes.is_empty() {
+                line.push_str(&format!(
+                    " nodes={}",
+                    nodes
+                        .iter()
+                        .map(|n| &n[..8.min(n.len())])
+                        .collect::<Vec<_>>()
+                        .join(",")
+                ));
+            }
+            if let Some(i) = c["identity"].as_str() {
+                line.push_str(&format!(" identity={i}"));
+            }
+            if let Some(e) = c["expires_ms"].as_i64() {
+                line.push_str(&format!(" expires_ms={e}"));
+            }
+            line
+        })
+        .collect()
+}
+
+/// `tracon credential revokes`: each revoke, then one line per peer owed
+/// it, named by `name_of`.
+fn revoke_lines(
+    rows: &[tracon::store::CredentialRevokeTargetRow],
+    name_of: impl Fn(&str) -> String,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut last = None;
+    for t in rows {
+        if last != Some(t.revoke_id.as_str()) {
+            out.push(format!(
+                "{} (revoke {})",
+                t.name,
+                &t.revoke_id[..8.min(t.revoke_id.len())]
+            ));
+            last = Some(t.revoke_id.as_str());
+        }
+        let state = match t.outcome.as_deref() {
+            _ if t.abandoned() => "abandoned",
+            _ if !t.confirmed() => "pending",
+            Some("dropped") => "dropped",
+            Some("kept") => "kept",
+            Some("not_held") => "not held",
+            _ => "confirmed",
+        };
+        let mut line = format!("  {:<24} {state}", name_of(&t.node_id));
+        if !t.confirmed() || t.kept() {
+            if let Some(detail) = &t.detail {
+                line.push_str(&format!(" ({detail})"));
+            }
+        }
+        out.push(line);
+    }
+    out
 }
 
 /// One shell word, single-quoted, for a line meant to be pasted.

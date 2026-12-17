@@ -73,6 +73,10 @@ sql-review`, or `tracon --node homelab plugin ls`. A read runs as any member of 
 mesh may; a change carries the operator's word, which the serving node gives at its own
 machine when it holds the operator key (otherwise the refusal names the mesh's home,
 where it is confirmed). A command that sends a query or uploads a file is refused with
-`--node`, and so are the ones that act on this machine itself. `session start`, `work
+`--node`, and so are the ones that act on this machine itself. `credential
+ls|import|rm|share|revokes` with `--node` act on, and name in what they print, that peer,
+never the local store; they need the node this CLI talks to running to relay through,
+and `revokes --cancel` is refused, since it only forgets a revoke in a node's own store.
+`session start`, `work
 start` and `schedule add` read `--node` as the node the session runs on, placed from the
 node this CLI talks to, as they always have.
