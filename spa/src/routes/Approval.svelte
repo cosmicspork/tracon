@@ -6,9 +6,11 @@
   import SqlStatement from '../components/approval/SqlStatement.svelte'
   import { Banner, Placeholder, SectionHeader, Segmented } from '@tracon/ui/svelte'
   import { ICON } from '@tracon/ui/icons'
+  import { untrack } from 'svelte'
   import {
     afterOf,
     allowSentence,
+    approvalOwner,
     cardNote,
     cardStale,
     cellText,
@@ -107,14 +109,16 @@
   /** Allow, then next: the approval to open once this one's run has ended. */
   let thenNext: string | null = null
 
-  /** The peer whose card this is, by the queue this node mirrors. */
-  function peerOwner(): string {
-    const card = store.queue.waiting.find((p) => p.id === id)
-    return card && card.node_id !== store.node?.id ? card.node_id : ''
+  /** The peer whose card this is: the one found once for this approval, or
+      by the queue this node mirrors. Kept once found, since an answered card
+      leaves the queue while the page still follows its run there (#1612).
+      Untracked, so a queue that changes does not reopen the page. */
+  function owner(): string {
+    return untrack(() => approvalOwner(ownerNode, store.queue.waiting, id, store.node?.id))
   }
 
   function load() {
-    ownerNode = peerOwner()
+    ownerNode = owner()
     return api
       .approval(id, ownerNode)
       .then((d) => {
@@ -161,6 +165,7 @@
     readMs = null
     thenNext = null
     openedFrom = router.previous
+    ownerNode = ''
     void load()
     // Release on navigating away. The node's sweeper covers a client that
     // vanishes without getting here.
