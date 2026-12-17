@@ -1163,7 +1163,9 @@ forge: a run's jobs and the step that failed (`run_status` with `run_id` /
 `pipeline_list_by_sha`), and the end of a job's log (`run_logs` / `job_trace`, 16 KiB
 unless asked, at most 64) are unattended, and so is waiting for one to move (`run_wait` /
 `pipeline_wait`). Every CI write is asked, and the node follows the run or pipeline it
-started: retrying the failed jobs (`run_rerun` / `pipeline_retry`), starting a run on a
+started: retrying the failed jobs (`run_rerun` / `pipeline_retry`; `run_rerun` with
+`jobs: "all"` re-runs every job of a completed run, including one that succeeded, and
+its failed jobs of a run that has none are refused before you are asked), starting a run on a
 branch (`run_dispatch` / `pipeline_run`), and on GitLab playing a manual job (`job_play`)
 or, under a scoped grant, a deployment job at an exact commit (`deploy`). Starting a run
 never takes a tag or a value naming production. `pipeline_run` also takes the

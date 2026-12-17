@@ -2856,6 +2856,15 @@ impl Tools {
                             return Err(refusal);
                         }
                     }
+                    // Re-running the failed jobs of a run that has none
+                    // could only fail once allowed (#1604).
+                    if name == github::RUN_RERUN {
+                        if let Some(refusal) =
+                            github::rerun_refusal(&self.broker, &self.http, ctx, args).await
+                        {
+                            return Err(refusal);
+                        }
+                    }
                     // An issue write on a project the credential cannot
                     // reach, or an edit written against an issue that has
                     // since moved, could only fail once allowed.
@@ -3977,15 +3986,19 @@ impl Tools {
             // The card names the direction, so a `ready` it cannot read is
             // refused before it is shown.
             github::PR_READY | gitlab::MR_READY => github::ready_arg(args).err(),
+            github::RUN_RERUN => github::rerun_all(args).err(),
             provider_cli::RUN => provider_cli::refusal(&self.cfg.live(), ctx, args),
             _ => None,
         }
     }
 
     /// Why a call cannot be asked as it stands: an argument its tool's own
-    /// definition requires is missing or null once the defaults are written
-    /// in. The operator is not asked to decide a call that could never run
-    /// (#874). Arguments the definition does not name are said alongside, as
+    /// definition requires is missing once the defaults are written in, or
+    /// null where the definition does not take null. The operator is not
+    /// asked to decide a call that could never run (#874). A required
+    /// argument the definition types as nullable (`type = ["string",
+    /// "null"]`) is given by an explicit null, which means "clear it"
+    /// (#1606, #1610). Arguments the definition does not name are said alongside, as
     /// the likely mistake, but do not refuse a call on their own.
     fn missing_required(&self, ctx: &CallContext, name: &str, args: &Value) -> Option<String> {
         let tool = self
@@ -6273,7 +6286,16 @@ fn prose_title(name: &str, args: &Value) -> Option<String> {
             id("pipeline_id"),
             short("source_sha")
         ),
-        github::RUN_RERUN => format!("{name} {}: failed jobs of run {}", id("repo"), id("run_id")),
+        github::RUN_RERUN => format!(
+            "{name} {}: {} of run {}",
+            id("repo"),
+            if github::rerun_all(args) == Ok(true) {
+                "all jobs"
+            } else {
+                "failed jobs"
+            },
+            id("run_id")
+        ),
         gitlab::PIPELINE_RETRY => format!(
             "{name} {}: failed jobs of pipeline {}",
             id("project"),
@@ -6594,6 +6616,11 @@ mod tests {
         assert_eq!(
             summarize(github::RUN_RERUN, &rerun),
             "run_rerun o/n: failed jobs of run 11893472205"
+        );
+        let all = json!({ "repo": "o/n", "run_id": 11893472205_u64, "jobs": "all" });
+        assert_eq!(
+            summarize(github::RUN_RERUN, &all),
+            "run_rerun o/n: all jobs of run 11893472205"
         );
         let retry = json!({ "project": "g/p", "pipeline_id": 12 });
         assert_eq!(

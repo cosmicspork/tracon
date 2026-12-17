@@ -187,14 +187,22 @@ pub fn definitions() -> Vec<Value> {
         }),
         json!({
             "name": RUN_RERUN,
-            "description": "Rerun a GitHub Actions run's failed jobs, as the web UI's \"Re-run \
-                            failed jobs\" does. The operator is asked before this runs. An asked call returns `awaiting_operator` with an `approval_id` at once, and approval_status reports the outcome. Once it ran, the node follows \
+            "description": "Rerun a completed GitHub Actions run: its failed jobs (`jobs: \
+                            \"failed\"`, the default), as the web UI's \"Re-run failed jobs\" \
+                            does, or every job (`jobs: \"all\"`), as \"Re-run all jobs\" does, \
+                            which also re-runs a run that succeeded. A run with no failed jobs \
+                            is refused for `\"failed\"` before anyone is asked. The operator is asked before this runs. An asked call returns `awaiting_operator` with an `approval_id` at once, and approval_status reports the outcome. Once it ran, the node follows \
                             the new attempt and run_wait waits for it.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "repo": { "type": "string", "description": REPO },
                     "run_id": { "type": "integer" },
+                    "jobs": {
+                        "type": "string",
+                        "enum": ["failed", "all"],
+                        "description": "\"failed\" (the default) re-runs the failed jobs, \"all\" every job.",
+                    },
                 },
                 "required": ["repo", "run_id"],
             },
@@ -663,11 +671,17 @@ pub async fn call(
             if let Some(recheck) = before_mutation {
                 recheck()?;
             }
-            gh.post_empty(&format!("{base}/actions/runs/{run}/rerun-failed-jobs"))
+            let all = rerun_all(args)?;
+            let (path, rerun) = if all {
+                ("rerun", "all jobs")
+            } else {
+                ("rerun-failed-jobs", "failed jobs")
+            };
+            gh.post_empty(&format!("{base}/actions/runs/{run}/{path}"))
                 .await
                 .map_err(mutation_outcome_error)?;
             let attempt = before["run_attempt"].as_i64().map(|a| a + 1);
-            Ok(json!({ "run_id": run, "rerun": "failed jobs", "attempt": attempt }))
+            Ok(json!({ "run_id": run, "rerun": rerun, "attempt": attempt }))
         }
         RUN_DISPATCH => {
             let Dispatch {
@@ -824,6 +838,72 @@ pub async fn merge_head_refusal(
              {e}. Nothing was asked or run"
         )),
     }
+}
+
+/// Whether `run_rerun` re-runs every job (`jobs: "all"`) rather than the
+/// failed ones (`"failed"`, or left out).
+pub fn rerun_all(args: &Value) -> Result<bool, String> {
+    match args.get("jobs") {
+        None | Some(Value::Null) => Ok(false),
+        Some(Value::String(jobs)) if jobs == "failed" => Ok(false),
+        Some(Value::String(jobs)) if jobs == "all" => Ok(true),
+        Some(_) => Err("jobs is \"failed\" or \"all\"".into()),
+    }
+}
+
+/// The conclusions of a job `rerun-failed-jobs` re-runs.
+const RERUN_FAILED: &[&str] = &["failure", "cancelled", "timed_out", "startup_failure"];
+
+/// Why `run_rerun` of a run's failed jobs could only fail once allowed: the
+/// run is complete and none of its latest jobs failed, which GitHub answers
+/// with 403 "This workflow run cannot be retried" (#1604). A run that
+/// cannot be read, has more jobs than one page shows, or is still running
+/// is left to GitHub.
+pub async fn rerun_refusal(
+    broker: &SharedBroker,
+    http: &reqwest::Client,
+    ctx: &CallContext,
+    args: &Value,
+) -> Option<String> {
+    if rerun_all(args).unwrap_or(true) {
+        return None;
+    }
+    let read = async {
+        let (token, api) = endpoint(broker, ctx)?;
+        let (repo, run) = (repo(args)?, positive(args, "run_id")?);
+        let gh = Client {
+            http,
+            token: &token,
+        };
+        let base = format!("{api}/repos/{repo}/actions/runs/{run}");
+        let status = gh.get(&base).await?;
+        let jobs = gh
+            .get(&format!("{base}/jobs?filter=latest&per_page=100"))
+            .await?;
+        Ok::<_, String>((run, status, jobs))
+    };
+    let (run, status, jobs) = read.await.ok()?;
+    no_failed_jobs(&status, &jobs).then(|| {
+        format!(
+            "run {run} has no failed jobs, so there is nothing for jobs \"failed\" to re-run; \
+             jobs \"all\" re-runs the whole run. Nothing was asked or run"
+        )
+    })
+}
+
+/// Whether a completed run, as GitHub reads it with its latest jobs, has
+/// every job listed and none in a conclusion `rerun-failed-jobs` re-runs.
+fn no_failed_jobs(run: &Value, jobs: &Value) -> bool {
+    let Some(listed) = jobs["jobs"].as_array() else {
+        return false;
+    };
+    run["status"] == "completed"
+        && jobs["total_count"].as_u64() == Some(listed.len() as u64)
+        && !listed.iter().any(|job| {
+            job["conclusion"]
+                .as_str()
+                .is_some_and(|c| RERUN_FAILED.contains(&c))
+        })
 }
 
 /// `ready` as `pr_ready` and `mr_ready` take it: true unless the call says

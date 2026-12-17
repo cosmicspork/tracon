@@ -173,6 +173,22 @@ async fn stub(
         ("POST", "/repos/owner/name/actions/runs/900/rerun-failed-jobs") => {
             (axum::http::StatusCode::CREATED, Json(json!({})))
         }
+        // A run whose every job succeeded (#1604).
+        ("GET", "/repos/owner/name/actions/runs/901") => ok(json!({
+            "id": 901, "name": "release", "status": "completed", "conclusion": "success",
+            "event": "push", "head_branch": "main", "head_sha": "abc123", "run_attempt": 1,
+            "html_url": "https://github.test/owner/name/actions/runs/901",
+            "created_at": "2026-09-10T00:00:00Z"
+        })),
+        ("GET", "/repos/owner/name/actions/runs/901/jobs") => {
+            ok(json!({ "total_count": 1, "jobs": [
+            { "id": 41, "name": "release-please", "status": "completed", "conclusion": "success",
+              "html_url": "https://github.test/j41", "steps": [] }
+        ] }))
+        }
+        ("POST", "/repos/owner/name/actions/runs/901/rerun") => {
+            (axum::http::StatusCode::CREATED, Json(json!({})))
+        }
         ("GET", "/repos/owner/name/git/ref/tags/v1") => ok(json!({ "ref": "refs/tags/v1" })),
         ("GET", "/repos/owner/name/branches/main") => ok(json!({ "name": "main" })),
         ("GET", "/repos/owner/name/actions/workflows/renovate.yaml/runs") => {
@@ -1023,12 +1039,22 @@ async fn rerunning_failed_jobs_waits_on_the_operator() {
     let (err, v) = call(&t, &c, "run_rerun", args.clone()).await;
     assert!(err);
     assert!(v.as_str().unwrap_or_default().contains("approval"), "{v}");
-    assert!(seen.lock().unwrap().is_empty(), "nothing reached GitHub");
+    // Asking read the run's jobs, to see it has failed ones, and changed
+    // nothing.
+    assert!(
+        seen.lock()
+            .unwrap()
+            .iter()
+            .all(|(method, ..)| method == "GET"),
+        "nothing was posted to GitHub"
+    );
+    seen.lock().unwrap().clear();
 
     t.policy = allowing(r#""run_rerun""#);
     let (err, v) = call(&t, &c, "run_rerun", args).await;
     assert!(!err, "{v}");
     assert_eq!(v["run_id"], 900);
+    assert_eq!(v["rerun"], "failed jobs");
     // The attempt it starts is the one after the run's latest.
     assert_eq!(v["attempt"], 2);
     let seen = seen.lock().unwrap().clone();
@@ -1045,6 +1071,81 @@ async fn rerunning_failed_jobs_waits_on_the_operator() {
                 "/repos/owner/name/actions/runs/900/rerun-failed-jobs"
             )
         ]
+    );
+}
+
+/// A run whose jobs all succeeded is re-run whole with `jobs: "all"`; its
+/// failed jobs, which it has none of, are refused before anyone is asked
+/// (#1604).
+#[tokio::test]
+async fn a_successful_run_is_rerun_whole_and_its_failed_jobs_refused_before_asking() {
+    state::isolate();
+    let (t, seen) = session_rig(r#""run_status""#).await;
+    let access = t.session.get().unwrap();
+    let cards = || access.store.open_approval_cards("").unwrap().len();
+    let c = CallContext::external(None, "work", "n1");
+    let posted = || {
+        seen.lock()
+            .unwrap()
+            .iter()
+            .filter(|(method, ..)| method != "GET")
+            .count()
+    };
+
+    for args in [
+        json!({ "repo": "owner/name", "run_id": 901 }),
+        json!({ "repo": "owner/name", "run_id": 901, "jobs": "failed" }),
+    ] {
+        let (err, v) = call(&t, &c, "run_rerun", args).await;
+        assert!(err, "{v}");
+        let said = v.as_str().unwrap_or_default();
+        assert!(said.contains("run 901 has no failed jobs"), "{v}");
+        assert!(said.contains("jobs \"all\""), "{v}");
+        assert_eq!(cards(), 0, "no card was raised");
+    }
+    let (err, v) = call(
+        &t,
+        &c,
+        "run_rerun",
+        json!({ "repo": "owner/name", "run_id": 901, "jobs": "some" }),
+    )
+    .await;
+    assert!(err, "{v}");
+    assert!(
+        v.as_str()
+            .unwrap_or_default()
+            .contains("\"failed\" or \"all\""),
+        "{v}"
+    );
+    assert_eq!(cards(), 0);
+
+    let all = json!({ "repo": "owner/name", "run_id": 901, "jobs": "all" });
+    let (err, v) = call(&t, &c, "run_rerun", all.clone()).await;
+    assert!(!err, "{v}");
+    assert_eq!(v["state"], "awaiting_operator", "{v}");
+    assert_eq!(v["summary"], "run_rerun owner/name: all jobs of run 901");
+    assert_eq!(cards(), 1, "a whole rerun is asked");
+    assert_eq!(posted(), 0);
+
+    let (mut t, seen) = rig().await;
+    t.policy = allowing(r#""run_rerun""#);
+    let (err, v) = call(&t, &ctx("work"), "run_rerun", all).await;
+    assert!(!err, "{v}");
+    assert_eq!(v["rerun"], "all jobs");
+    assert_eq!(v["attempt"], 2);
+    let calls: Vec<(String, String)> = seen
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(method, ..)| method != "GET")
+        .map(|(method, path, ..)| (method.clone(), path.clone()))
+        .collect();
+    assert_eq!(
+        calls,
+        [(
+            "POST".to_string(),
+            "/repos/owner/name/actions/runs/901/rerun".to_string()
+        )]
     );
 }
 
