@@ -1,5 +1,35 @@
 # Changelog
 
+## [0.80.0](https://github.com/cosmicspork/tracon/compare/v0.79.0...v0.80.0) (2026-12-17)
+
+
+### ⚠ BREAKING CHANGES
+
+* **plugin:** a call sent to a replicated plugin's owner is no longer carded on the calling node; a credentialed plugin can run on one node ([#1623](https://github.com/cosmicspork/tracon/issues/1623))
+
+### Features
+
+* **github:** run_rerun re-runs every job of a run with jobs: "all" ([#1620](https://github.com/cosmicspork/tracon/issues/1620)) ([aba8fe5](https://github.com/cosmicspork/tracon/commit/aba8fe560557a4a1201177b045676e8dee7e2432))
+* **plugin:** a call sent to a replicated plugin's owner is no longer carded on the calling node; a credentialed plugin can run on one node ([#1623](https://github.com/cosmicspork/tracon/issues/1623)) ([6b5614b](https://github.com/cosmicspork/tracon/commit/6b5614bc56ece51b2cf6aed9b8be34f47029a66f))
+* **spa:** show a publication's steps in a pop-over on the Approve button ([#1616](https://github.com/cosmicspork/tracon/issues/1616)) ([2dad5b3](https://github.com/cosmicspork/tracon/commit/2dad5b31b73f1f15cb8d6e87e1c1265ca924c226))
+* **ui:** show the shape of a screen while it loads, not a line of text ([#1618](https://github.com/cosmicspork/tracon/issues/1618)) ([1beac06](https://github.com/cosmicspork/tracon/commit/1beac06dcf7a3e71bdb302fc416c6a79072de6c7))
+
+
+### Bug Fixes
+
+* **cli:** credential commands act on and name the node --node names ([#1622](https://github.com/cosmicspork/tracon/issues/1622)) ([2901339](https://github.com/cosmicspork/tracon/commit/2901339a484d17b70311790d08259a40cc425825))
+* **mcp:** a null given for a required nullable argument is a value, not a missing one ([#1621](https://github.com/cosmicspork/tracon/issues/1621)) ([1c3cec3](https://github.com/cosmicspork/tracon/commit/1c3cec3bc6f5bef0c7356e17ff1ea2c79764dd6e))
+* **spa:** allowing a peer's card follows its run on the owner instead of ending on "no such approval" ([#1619](https://github.com/cosmicspork/tracon/issues/1619)) ([03ee0a0](https://github.com/cosmicspork/tracon/commit/03ee0a0072a39af682e6985c88455d856af96c11))
+* **ui:** repair what the 0.79 screen audit found broken ([#1607](https://github.com/cosmicspork/tracon/issues/1607)) ([17c5507](https://github.com/cosmicspork/tracon/commit/17c5507c9aa4e2cd7191810644ca962f7879a236))
+* **ui:** set identifiers in mono and the sentences around them in sans ([#1611](https://github.com/cosmicspork/tracon/issues/1611)) ([0cf2e08](https://github.com/cosmicspork/tracon/commit/0cf2e086f344c0c834154911bd2e03cca3b806c8))
+* **ui:** settle five audit follow-ups on the task page, summary, outline and settings ([#1608](https://github.com/cosmicspork/tracon/issues/1608)) ([fd6ccd7](https://github.com/cosmicspork/tracon/commit/fd6ccd730bdf3a0d8b7374337cf45e96e8399a34))
+
+
+### Performance Improvements
+
+* **review:** open the review page without waiting on the forge ([#1615](https://github.com/cosmicspork/tracon/issues/1615)) ([41ffe81](https://github.com/cosmicspork/tracon/commit/41ffe8149df947973251bbe2ece1a008fec914fa))
+* **spa:** show this node's own questions and issue drafts without waiting on peers ([#1614](https://github.com/cosmicspork/tracon/issues/1614)) ([538545f](https://github.com/cosmicspork/tracon/commit/538545f702a93fb4542f90dc3cb741ad4fe22966))
+
 ## [0.79.0](https://github.com/cosmicspork/tracon/compare/v0.78.0...v0.79.0) (2026-12-16)
 
 
