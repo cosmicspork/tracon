@@ -35,6 +35,7 @@
 //!   context carries a `preview_token` other than it is refused as stale
 //!   (`data.stale`), and recorded in `calls.jsonl` with `"refused": "stale"`.
 //! - `marked`: `sql` carries `"x-tracon-format": "fake_wiki"` in the listing.
+//! - `nullable`: `ms` is required and typed `["integer", "null"]`.
 //!
 //! Each `tools/call`, `tracon/preview` and `tracon/format/convert` is also
 //! appended whole (`{method, params}`) to `requests.jsonl`.
@@ -354,16 +355,21 @@ async fn mcp(
                     if knob(&fake, "marked").is_some() {
                         sql["x-tracon-format"] = json!("fake_wiki");
                     }
+                    let mut schema = json!({
+                        "type": "object",
+                        "properties": {
+                            "sql": sql,
+                            "ms": { "type": "integer" },
+                        },
+                    });
+                    if knob(&fake, "nullable").is_some() {
+                        schema["properties"]["ms"]["type"] = json!(["integer", "null"]);
+                        schema["required"] = json!(["ms"]);
+                    }
                     json!({
                         "name": name,
                         "description": format!("The fake's {name}."),
-                        "inputSchema": {
-                            "type": "object",
-                            "properties": {
-                                "sql": sql,
-                                "ms": { "type": "integer" },
-                            },
-                        },
+                        "inputSchema": schema,
                     })
                 })
                 .collect();

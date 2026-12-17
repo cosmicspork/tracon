@@ -4001,9 +4001,7 @@ impl Tools {
             .filter_map(Value::as_str)
             .filter(|key| match args.get(*key) {
                 None => true,
-                Some(Value::Null) => !properties
-                    .and_then(|p| p.get(*key))
-                    .is_some_and(takes_null),
+                Some(Value::Null) => !properties.and_then(|p| p.get(*key)).is_some_and(takes_null),
                 Some(_) => false,
             })
             .collect();

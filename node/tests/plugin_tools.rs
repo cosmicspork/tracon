@@ -837,6 +837,46 @@ async fn tools_declared_in_manifests_are_listed_without_starting_any_plugin() {
     rig.manager.plugins().shutdown().await;
 }
 
+/// A required argument the manifest types as nullable is given by an
+/// explicit null, which clears it, and the call is decided; left out, it is
+/// still refused before anyone is asked (#1606, #1610).
+#[tokio::test]
+async fn a_required_nullable_argument_is_given_by_null() {
+    let rig = rig(
+        "nullable",
+        vec![allow("fake", &["query", "fail"])],
+        Policy::shipped(),
+    );
+    let manifest = declared(FAKE).replace(
+        "input_schema = { type = \"object\", properties = { sql = { type = \"string\" }, ms = { type = \"integer\" } } }",
+        "input_schema = { type = \"object\", required = [\"ms\"], properties = { sql = { type = \"string\" }, ms = { type = [\"integer\", \"null\"] } } }",
+    );
+    assert!(manifest.contains("required = [\"ms\"]"), "{manifest}");
+    support::plugin::install_build(&rig.store, &rig.state, &manifest, &"d4".repeat(32));
+    rig.manager.plugins().stop_plugin("fake").await;
+    std::fs::write(rig.data("fake", "nullable").join("nullable"), "1").unwrap();
+
+    // `fail` is consequential, so it is asked: the check runs before the card.
+    let refused = text(
+        &rig.call(
+            "fake__fail",
+            json!({ "sql": "x", "operation_id": "op-null-1" }),
+        )
+        .await,
+    );
+    assert!(refused.contains("fake__fail requires ms"), "{refused}");
+
+    let given = rig
+        .call(
+            "fake__fail",
+            json!({ "sql": "x", "ms": null, "operation_id": "op-null-2" }),
+        )
+        .await;
+    assert!(!text(&given).contains("requires ms"), "{given}");
+    asked(&given);
+    rig.manager.plugins().shutdown().await;
+}
+
 /// A build whose running tools describe themselves otherwise than its
 /// manifest declared is refused at its start, and its Plugins card says why.
 #[tokio::test]
