@@ -180,10 +180,12 @@ async fn stub(
             "html_url": "https://github.test/owner/name/actions/runs/901",
             "created_at": "2026-09-10T00:00:00Z"
         })),
-        ("GET", "/repos/owner/name/actions/runs/901/jobs") => ok(json!({ "total_count": 1, "jobs": [
+        ("GET", "/repos/owner/name/actions/runs/901/jobs") => {
+            ok(json!({ "total_count": 1, "jobs": [
             { "id": 41, "name": "release-please", "status": "completed", "conclusion": "success",
               "html_url": "https://github.test/j41", "steps": [] }
-        ] })),
+        ] }))
+        }
         ("POST", "/repos/owner/name/actions/runs/901/rerun") => {
             (axum::http::StatusCode::CREATED, Json(json!({})))
         }
@@ -1040,7 +1042,10 @@ async fn rerunning_failed_jobs_waits_on_the_operator() {
     // Asking read the run's jobs, to see it has failed ones, and changed
     // nothing.
     assert!(
-        seen.lock().unwrap().iter().all(|(method, ..)| method == "GET"),
+        seen.lock()
+            .unwrap()
+            .iter()
+            .all(|(method, ..)| method == "GET"),
         "nothing was posted to GitHub"
     );
     seen.lock().unwrap().clear();
@@ -1106,13 +1111,19 @@ async fn a_successful_run_is_rerun_whole_and_its_failed_jobs_refused_before_aski
     )
     .await;
     assert!(err, "{v}");
-    assert!(v.as_str().unwrap_or_default().contains("\"failed\" or \"all\""), "{v}");
+    assert!(
+        v.as_str()
+            .unwrap_or_default()
+            .contains("\"failed\" or \"all\""),
+        "{v}"
+    );
     assert_eq!(cards(), 0);
 
     let all = json!({ "repo": "owner/name", "run_id": 901, "jobs": "all" });
     let (err, v) = call(&t, &c, "run_rerun", all.clone()).await;
-    assert!(err, "{v}");
-    assert!(v.as_str().unwrap_or_default().contains("approval"), "{v}");
+    assert!(!err, "{v}");
+    assert_eq!(v["state"], "awaiting_operator", "{v}");
+    assert_eq!(v["summary"], "run_rerun owner/name: all jobs of run 901");
     assert_eq!(cards(), 1, "a whole rerun is asked");
     assert_eq!(posted(), 0);
 
