@@ -342,9 +342,6 @@ impl Backend for Building {
     fn harness_host(&self) -> String {
         LocalBackend.harness_host()
     }
-    fn harness_home(&self) -> String {
-        LocalBackend.harness_home()
-    }
     async fn reconcile(&self, names: &[String]) {
         LocalBackend.reconcile(names).await
     }
@@ -738,9 +735,6 @@ impl Backend for Granting {
     }
     fn harness_host(&self) -> String {
         LocalBackend.harness_host()
-    }
-    fn harness_home(&self) -> String {
-        LocalBackend.harness_home()
     }
     async fn reconcile(&self, names: &[String]) {
         LocalBackend.reconcile(names).await

@@ -5471,9 +5471,6 @@ impl tracon::boundary::Backend for RecordingBackend {
     fn harness_host(&self) -> String {
         self.inner.harness_host()
     }
-    fn harness_home(&self) -> String {
-        self.inner.harness_home()
-    }
     async fn reconcile(&self, names: &[String]) {
         self.killed.lock().unwrap().extend(names.iter().cloned());
         self.inner.reconcile(names).await
@@ -7964,7 +7961,7 @@ async fn a_compaction_is_saved_first_and_read_back_from_the_session() {
         .unwrap()
         .to_string();
     assert!(
-        told.contains("Your scratchpad is `/root/scratchpad`"),
+        told.contains("Your scratchpad is `/home/harness/scratchpad`"),
         "{told}"
     );
     tracon::session::materialize::remove(&id);
@@ -9198,9 +9195,6 @@ impl tracon::boundary::Backend for Keeping {
     }
     fn harness_host(&self) -> String {
         self.0.harness_host()
-    }
-    fn harness_home(&self) -> String {
-        self.0.harness_home()
     }
     async fn reconcile(&self, names: &[String]) {
         self.0.reconcile(names).await

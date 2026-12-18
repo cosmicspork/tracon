@@ -177,7 +177,6 @@ fn a_reference_loses_its_tag_but_not_its_port() {
 fn every_route_to_the_node_is_the_sandboxs_loopback() {
     let (b, _) = backend(Fake::default());
     assert_eq!(b.harness_host(), "127.0.0.1");
-    assert_eq!(b.harness_home(), "/home/harness");
     let env = b.sandbox_env(crate::adapter::claude::ClaudeAdapter::ID);
     let get = |name: &str| {
         env.iter()

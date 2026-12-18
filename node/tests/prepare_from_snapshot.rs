@@ -221,7 +221,6 @@ async fn a_session_at_its_snapshots_commit_skips_prepare_and_another_prepares_on
     let pinned = tracon::sandbox_images::base_image(&cfg);
     let backend =
         tracon::boundary::podman::PodmanBackend::detect(&std::sync::Arc::new(cfg.clone())).await;
-    assert!(tracon::boundary::Backend::workspace_over_image(&backend));
 
     let repo_dir = tempfile::tempdir().unwrap();
     let repo = repo_dir.path().join("app");

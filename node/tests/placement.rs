@@ -81,9 +81,6 @@ impl Backend for PodmanLike {
     fn harness_host(&self) -> String {
         self.0.harness_host()
     }
-    fn harness_home(&self) -> String {
-        self.0.harness_home()
-    }
     async fn reconcile(&self, names: &[String]) {
         self.0.reconcile(names).await
     }

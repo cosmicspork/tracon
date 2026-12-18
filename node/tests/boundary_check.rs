@@ -59,9 +59,6 @@ impl Backend for Depth {
     fn harness_host(&self) -> String {
         LocalBackend.harness_host()
     }
-    fn harness_home(&self) -> String {
-        LocalBackend.harness_home()
-    }
     async fn reconcile(&self, names: &[String]) {
         LocalBackend.reconcile(names).await
     }
@@ -89,7 +86,11 @@ async fn check(app: &axum::Router, body: Option<Value>) -> Value {
 #[tokio::test]
 async fn a_boundary_check_runs_deep_only_when_asked() {
     let depth = Arc::new(Depth::default());
-    let h = harness_on(Config::default(), depth.clone()).await;
+    // A node that sets its boundary up itself holds a passing runtime check
+    // until it has pinned the base, which this one never does.
+    let mut cfg = Config::default();
+    cfg.boundary.auto_reconcile = false;
+    let h = harness_on(cfg, depth.clone()).await;
     let detail = |v: &Value| v["checks"]["checks"][0]["detail"].clone();
 
     assert_eq!(detail(&check(&h.operator, None).await), "shallow");

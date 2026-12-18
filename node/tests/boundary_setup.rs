@@ -40,9 +40,6 @@ impl Backend for Pinning {
     async fn converge(&self, cfg: &Config) -> Result<bool, BoundaryError> {
         self.setup(cfg, false).await.map(|_| true)
     }
-    fn converges(&self) -> bool {
-        true
-    }
     async fn check_all(&self, _cfg: &Config, _deep: bool) -> BoundaryReport {
         BoundaryReport {
             checks: vec![CheckResult::ok(CheckId::Runtime, "images present")],
@@ -65,9 +62,6 @@ impl Backend for Pinning {
     }
     fn harness_host(&self) -> String {
         LocalBackend.harness_host()
-    }
-    fn harness_home(&self) -> String {
-        LocalBackend.harness_home()
     }
     async fn reconcile(&self, names: &[String]) {
         LocalBackend.reconcile(names).await

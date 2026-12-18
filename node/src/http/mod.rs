@@ -924,7 +924,7 @@ pub async fn serve(listen: SocketAddr) -> Result<()> {
             Err(error) => tracing::warn!(%error, "could not sweep leftover staging copies"),
         }
     }
-    let self_reconciles = self_reconciles(&cfg, backend.as_ref());
+    let self_reconciles = self_reconciles(&cfg);
     // The node serves first and converges after (`boundary_upkeep`, once the
     // listeners are bound): marked pending, the startup check below waits on
     // what that converge fetches (a release's bundles are minutes on a slow
@@ -1701,8 +1701,8 @@ async fn harness_states(
 
 /// Whether this node sets its boundary up itself, and so pins the sandbox
 /// base in its own process.
-pub(crate) fn self_reconciles(cfg: &Config, backend: &dyn boundary::Backend) -> bool {
-    cfg.runtime.local_sessions && cfg.boundary.auto_reconcile && backend.converges()
+pub(crate) fn self_reconciles(cfg: &Config) -> bool {
+    cfg.runtime.local_sessions && cfg.boundary.auto_reconcile
 }
 
 /// What a node whose `[runtime] local_sessions` is off records instead of a
@@ -1737,9 +1737,8 @@ pub(crate) async fn verify_node(
     let local = cfg.runtime.local_sessions;
     let mut failed = None;
     if local {
-        backend.recover(cfg).await;
         let mut report = backend.check_all(cfg, false).await;
-        boundary::reconcile::hold_unpinned(&mut report, self_reconciles(cfg, backend), cfg);
+        boundary::reconcile::hold_unpinned(&mut report, self_reconciles(cfg), cfg);
         failed = report.first_failure().cloned();
         if let (Some(f), Some(note)) = (failed.as_mut(), boundary::reconcile::note()) {
             f.detail = format!("{}; {note}", f.detail);
@@ -2200,9 +2199,6 @@ mod tests {
             fn harness_host(&self) -> String {
                 "10.244.0.9".into()
             }
-            fn harness_home(&self) -> String {
-                "/home/harness".into()
-            }
             async fn reconcile(&self, _names: &[String]) {}
         }
 
@@ -2239,6 +2235,9 @@ mod tests {
             // Given, so the test does not depend on the node's state directory.
             cfg.sandbox.bundle =
                 Some(bundle.unwrap_or_else(|| std::path::PathBuf::from("/nonexistent/bundle")));
+            // Nothing here pins the base, which a node that sets its boundary
+            // up itself waits for before its runtime check passes.
+            cfg.boundary.auto_reconcile = false;
             Arc::new(cfg)
         }
 
@@ -2333,10 +2332,7 @@ mod tests {
                 .is_some_and(|d| d.contains("local_sessions = false")));
             assert!(crate::session::placing::node_health(Some(&row)).is_err());
             assert!(row.runtimes().iter().all(|r| r.ready != Some(true)));
-            let backend = EmptyPool {
-                pods: Arc::default(),
-            };
-            assert!(!super::super::self_reconciles(&cfg, &backend));
+            assert!(!super::super::self_reconciles(&cfg));
             // On, as every node is by default, it checks as before.
             assert!(Config::default().runtime.local_sessions);
             let (row, _, pods) = verify(&kubernetes(None)).await;

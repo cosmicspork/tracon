@@ -25,14 +25,14 @@ use async_trait::async_trait;
 use serde::Deserialize;
 
 use super::{
-    Backend, BoundaryError, BoundaryReport, BuildFailure, BuiltImage, EgressGrant, ImageBuild,
-    ImageBuilder, Presence,
+    Backend, BoundaryError, BoundaryReport, BuildFailure, BuiltImage, ImageBuild, ImageBuilder,
+    Presence,
 };
 use crate::config::Config;
-use crate::gateway::proxy::{GrantSpec, Grants};
+use crate::gateway::proxy::Grants;
 use crate::provider::apple::{AppleOptions, AppleProvider, CliError, ContainerCli, SystemCli};
 use crate::runner::sandbox_files::{self as files, FilesStore};
-use crate::runner::{Mount, Runner, RunnerCommand, RunnerError, Spawned};
+use crate::runner::{Mount, Runner, RunnerCommand};
 
 /// Where a harness reaches the node's gateways: the sandbox's own loopback,
 /// where the tunnels listen.
@@ -180,7 +180,7 @@ impl AppleBackend {
                 .with_bundled_harness(true)
                 .with_sandbox_services(true)
                 .with_host_room(self.host_room())
-                .with_delegate(Arc::new(Images {
+                .with_identity(Arc::new(Images {
                     cli: self.cli.clone(),
                 })),
         )
@@ -469,21 +469,9 @@ struct Images {
 }
 
 #[async_trait]
-impl Runner for Images {
-    async fn spawn(&self, _cmd: RunnerCommand) -> Result<Spawned, RunnerError> {
-        Err(RunnerError::Other("the image store runs nothing".into()))
-    }
-
-    async fn run_capture(&self, _cmd: RunnerCommand) -> Result<std::process::Output, RunnerError> {
-        Err(RunnerError::Other("the image store runs nothing".into()))
-    }
-
-    async fn kill(&self, _name: &str) -> Result<(), RunnerError> {
-        Ok(())
-    }
-
-    async fn resolved_image(&self, image: Option<&str>) -> Option<String> {
-        identity(self.cli.as_ref(), image?).await
+impl crate::runner::protocol::ImageIdentity for Images {
+    async fn identity(&self, image: &str) -> Option<String> {
+        identity(self.cli.as_ref(), image).await
     }
 }
 
@@ -681,19 +669,10 @@ impl Backend for AppleBackend {
         self.converge_images().await.map_err(BoundaryError::Other)
     }
 
-    fn converges(&self) -> bool {
-        true
-    }
-
     /// The release and the base it pins: a change to either is a bundle to
     /// fetch or an image to pull.
     fn definitions(&self, cfg: &Config) -> Option<String> {
-        Some(format!(
-            "{}\u{1f}{}\u{1f}{:?}",
-            env!("CARGO_PKG_VERSION"),
-            cfg.sandbox.base_image_ref(),
-            cfg.sandbox.bundle
-        ))
+        Some(crate::boundary::release_definitions(cfg))
     }
 
     async fn check_all(&self, cfg: &Config, deep: bool) -> BoundaryReport {
@@ -779,34 +758,21 @@ impl Backend for AppleBackend {
         GATEWAY_HOST.into()
     }
 
-    fn harness_home(&self) -> String {
-        crate::sandbox_images::HOME.into()
-    }
-
     fn egress_grants(&self) -> Option<&Grants> {
         Some(&self.grants)
     }
 
     /// As Podman's over tunnels: the grant's proxy is the sandbox's egress
     /// tunnel, which leads to the node's own egress listener.
-    fn egress_grant(&self, spec: GrantSpec) -> Result<EgressGrant, BoundaryError> {
+    fn egress_server(&self) -> Result<String, BoundaryError> {
         if self.cfg.gateway.qa_proxy_port == 0 {
             return Err(BoundaryError::Other(
                 "per-client egress is not configured (gateway.qa_proxy_port)".into(),
             ));
         }
-        let username = spec.client.clone();
-        let token = self
-            .grants
-            .issue(spec)
-            .map_err(|error| BoundaryError::Other(format!("egress grant: {error}")))?;
-        let grants = self.grants.clone();
-        let revoked = token.clone();
-        Ok(EgressGrant::new(
-            format!("http://{GATEWAY_HOST}:{}", self.cfg.gateway.qa_proxy_port),
-            username,
-            token,
-            move || grants.revoke(&revoked),
+        Ok(format!(
+            "http://{GATEWAY_HOST}:{}",
+            self.cfg.gateway.qa_proxy_port
         ))
     }
 
@@ -839,11 +805,6 @@ impl Backend for AppleBackend {
     /// and all.
     async fn seeds_cache(&self, base: &str, from_snapshot: bool) -> bool {
         !from_snapshot && self.files_store().holds(base)
-    }
-
-    /// Every tree is sent onto the VM's own disk, over the image's.
-    fn workspace_over_image(&self) -> bool {
-        true
     }
 
     async fn clone_volume(&self, source: &str, destination: &str) -> Result<(), BoundaryError> {
