@@ -294,6 +294,11 @@ enum RepoCommand {
         /// A checkout's path, or the end of a managed clone's (`owner/name`).
         /// The current directory when left out.
         repo: Option<String>,
+        /// Build the node's tools image (`[sandbox] build`) instead, which
+        /// every repository's image and every session without one starts
+        /// from.
+        #[arg(long, conflicts_with = "repo")]
+        tools: bool,
     },
     /// One entry as `node.toml` would hold it, and what it was built into.
     Show {
@@ -2410,6 +2415,19 @@ async fn repo_command(command: RepoCommand) -> Result<()> {
     match command {
         RepoCommand::Ls => {
             let v = list().await?;
+            let tools = &v["tools"];
+            if tools.is_object() {
+                let steps = tools["steps"].as_array().map_or(0, Vec::len);
+                println!(
+                    "[sandbox] build  — the node's tools image, {steps} step(s) on the stock base"
+                );
+                if tools["build"].is_object() {
+                    println!("  {}", build_line(&tools["build"]));
+                }
+                if let Some(refused) = tools["refused"].as_str() {
+                    println!("  {refused}");
+                }
+            }
             let entries = v["entries"].as_array().cloned().unwrap_or_default();
             if entries.is_empty() {
                 println!("no [[repo]] entries in node.toml");
@@ -2418,9 +2436,13 @@ async fn repo_command(command: RepoCommand) -> Result<()> {
                 let entry = &item["entry"];
                 let steps = entry["build"].as_array().map_or(0, Vec::len);
                 let image = match (entry["dockerfile"].as_str(), entry["image"].as_str()) {
+                    _ if steps > 0 && tools.is_object() => {
+                        format!("builds {steps} step(s) on the node's tools image")
+                    }
                     _ if steps > 0 => format!("builds {steps} step(s) on the stock base"),
                     (Some(dockerfile), _) => format!("builds {dockerfile}"),
                     (None, Some(image)) => image.to_string(),
+                    (None, None) if tools.is_object() => "the node's tools image".into(),
                     (None, None) => "harness image".into(),
                 };
                 let owner = match item["channel"]["name"].as_str() {
@@ -2665,7 +2687,52 @@ async fn repo_command(command: RepoCommand) -> Result<()> {
             );
             Ok(())
         }
-        RepoCommand::Build { repo } => {
+        RepoCommand::Build { tools: true, .. } => {
+            let started = node_call(
+                Method::POST,
+                "/api/repos/environments/build",
+                Some(serde_json::json!({ "tools": true })),
+                None,
+            )
+            .await?;
+            let since = started["since_ms"].as_i64().unwrap_or(0);
+            println!("building the node's tools image ([sandbox] build); a first build can take several minutes");
+            let mut idle = std::time::Duration::ZERO;
+            loop {
+                tokio::time::sleep(BUILD_POLL).await;
+                let v = list().await?;
+                let tools = &v["tools"];
+                let build = &tools["build"];
+                if build["started_ms"].as_i64().unwrap_or(0) < since {
+                    if tools["busy"].as_bool() == Some(true) {
+                        idle = std::time::Duration::ZERO;
+                        continue;
+                    }
+                    idle += BUILD_POLL;
+                    if idle >= BUILD_START_WITHIN {
+                        anyhow::bail!(
+                            "nothing was built: {}",
+                            tools["refused"]
+                                .as_str()
+                                .unwrap_or("the node recorded no build; see its log")
+                        );
+                    }
+                    continue;
+                }
+                match build["status"].as_str() {
+                    Some("building") => continue,
+                    Some("ready") => {
+                        println!("{}", build["image"].as_str().unwrap_or(""));
+                        return Ok(());
+                    }
+                    _ => {
+                        eprintln!("{}", build["log_tail"].as_str().unwrap_or(""));
+                        anyhow::bail!("{}", build["error"].as_str().unwrap_or("the build failed"));
+                    }
+                }
+            }
+        }
+        RepoCommand::Build { repo, .. } => {
             // A directory that exists is named by where it is; anything else
             // is left for the node to match against the clones it manages.
             let repo = match repo {
@@ -2750,6 +2817,12 @@ const BUILD_START_WITHIN: std::time::Duration = std::time::Duration::from_secs(6
 /// commit. A repository with nothing committed yet (an empty repository) has
 /// no commit to name, and says so.
 fn build_started(started: &serde_json::Value, repo: &str) -> String {
+    if started["tools_first"].as_bool() == Some(true) {
+        return format!(
+            "building the node's tools image ([sandbox] build) first, then {repo}; a first \
+             build can take several minutes"
+        );
+    }
     let what = match started["joined"].as_bool() {
         Some(true) => "joining the build already running for",
         _ => "building",

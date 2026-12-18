@@ -76,6 +76,7 @@ pub mod stream;
 pub mod telemetry;
 #[cfg(test)]
 mod test_git_env;
+pub mod tools_image;
 pub mod transfers;
 pub mod update;
 pub mod workspace;

@@ -4891,6 +4891,25 @@ impl Manager {
         let kept = crate::runner::reattach::kept_image(&crate::config::resource_name(&format!(
             "h-{slug}"
         )));
+        // The node's tools image (`[sandbox] build`) first, whatever the
+        // session runs on: a session refused for want of it says why,
+        // rather than running on the bare base.
+        if kept.is_none() {
+            if crate::tools_image::will_build(&self.cfg) {
+                self.record(NewEvent {
+                    session_id: id.to_string(),
+                    work_item_id: None,
+                    kind: ek::REPO_IMAGE.into(),
+                    ref_id: None,
+                    payload: json!({ "status": "building", "tools": true }),
+                    at_ms: now_ms(),
+                    mono_ms: started.elapsed().as_millis() as i64,
+                });
+            }
+            crate::tools_image::ensure(self.backend.as_ref(), &self.cfg, &self.store, false)
+                .await
+                .map_err(anyhow::Error::msg)?;
+        }
         let image = match origin.clone() {
             _ if kept.is_some() => kept.unwrap_or_default(),
             Some(origin) => {

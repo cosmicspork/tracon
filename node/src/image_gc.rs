@@ -23,6 +23,9 @@
 //!   and a node with a prefix of its own only when it adopts unlabelled images.
 //! - **repository**: a repository image no current build, snapshot or open
 //!   session uses.
+//! - **tools**: a tools image (`[sandbox] build`, `crate::tools_image`) that
+//!   is not the node's current one, and that no current build or open
+//!   session stands on.
 //! - **snapshot**: a prepared snapshot that is no repository's current one.
 //! - **dangling**: an image of this node's whose tag a later build took.
 //! - **legacy**: the harness images and the layered (`-claude`, `-native`)
@@ -113,6 +116,7 @@ pub struct Image {
 #[serde(rename_all = "lowercase")]
 pub enum Class {
     Base,
+    Tools,
     Repository,
     Snapshot,
     Dangling,
@@ -124,6 +128,7 @@ impl Class {
     pub fn as_str(self) -> &'static str {
         match self {
             Class::Base => "base",
+            Class::Tools => "tools",
             Class::Repository => "repository",
             Class::Snapshot => "snapshot",
             Class::Dangling => "dangling",
@@ -179,6 +184,13 @@ impl Knowledge {
 
     fn snapshot_stem(&self) -> String {
         format!("localhost/{}-snapshot", self.prefix)
+    }
+
+    /// Whether `repository` is where this node keeps its tools images, in a
+    /// local store or under a registry.
+    fn is_tools(&self, repository: &str) -> bool {
+        let name = format!("{}-tools", self.prefix);
+        repository == format!("localhost/{name}") || repository.ends_with(&format!("/{name}"))
     }
 
     /// Whether `repository` is where an older node built a DigitalOcean
@@ -242,6 +254,8 @@ fn owner(image: &Image, k: &Knowledge) -> Owner {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Shape {
     Base,
+    /// The node's tools image (`[sandbox] build`).
+    Tools,
     Harness,
     Snapshot,
     /// A DigitalOcean template's local source, which an older node built
@@ -272,6 +286,11 @@ fn shape(image: &Image, k: &Knowledge, owner: Owner, leaf: bool) -> Option<Shape
     {
         return Some(Shape::Harness);
     }
+    // Before snapshots and repository images, which may be built on one and
+    // carry its labels.
+    if repositories.iter().any(|r| k.is_tools(r)) {
+        return Some(Shape::Tools);
+    }
     // Before snapshots: a template's source is built on a snapshot, and
     // carries its labels.
     if repositories.iter().any(|r| k.is_template_source(r)) {
@@ -297,6 +316,7 @@ fn claims(name: &str, shape: Shape, k: &Knowledge) -> bool {
     let repository = repository_of(name);
     match shape {
         Shape::Base => Some(repository) == k.base_repository.as_deref(),
+        Shape::Tools => k.is_tools(repository),
         Shape::Harness => k.legacy_repositories.iter().any(|l| l == repository),
         Shape::Snapshot => repository.starts_with(&k.snapshot_stem()),
         Shape::TemplateSource => k.is_template_source(repository),
@@ -567,6 +587,7 @@ fn judge(
 ) -> (Class, bool, String) {
     let class = match shape {
         Shape::Base => Class::Base,
+        Shape::Tools => Class::Tools,
         Shape::Harness => Class::Legacy,
         Shape::Snapshot => Class::Snapshot,
         Shape::TemplateSource => Class::Legacy,
@@ -577,7 +598,11 @@ fn judge(
     let keep = |class: Class, why: &str| (class, false, why.to_string());
     let labelled = matches!(
         shape,
-        Shape::Snapshot | Shape::TemplateSource | Shape::Repository(_) | Shape::Dangling
+        Shape::Tools
+            | Shape::Snapshot
+            | Shape::TemplateSource
+            | Shape::Repository(_)
+            | Shape::Dangling
     );
     if labelled && owner == Owner::Unlabelled && !k.adopt_unlabelled {
         return keep(
@@ -618,6 +643,9 @@ fn judge(
              a prefix of its own; --adopt-unlabelled takes it as this node's",
         ),
         Class::Base => remove("a superseded stock base"),
+        Class::Tools => {
+            remove("a superseded tools image; no current build or open session stands on it")
+        }
         Class::Snapshot => remove("a superseded prepared snapshot; no repository starts from it"),
         Class::Repository => remove("no current build, snapshot or open session uses it"),
         Class::Dangling => remove("a later build of this node's took its tag"),
@@ -949,6 +977,58 @@ pub(crate) mod tests {
                 why: "app's current snapshot".into(),
             },
         ]
+    }
+
+    /// A tools image is its own class: the current one stays, one a kept
+    /// repository image or an open session's snapshot stands on stays, and
+    /// a superseded one nothing stands on goes. Another node's never.
+    #[test]
+    fn a_tools_image_goes_once_nothing_current_stands_on_it() {
+        const TOOLS: &str = "localhost/tracon-tools";
+        let mut images = store();
+        images.extend([
+            image("t-cur", Some("b2"), &[&format!("{TOOLS}:cur")], ours()),
+            image("t-under", Some("b2"), &[&format!("{TOOLS}:under")], ours()),
+            image("t-old", Some("b2"), &[&format!("{TOOLS}:old")], ours()),
+            image("t-theirs", Some("b2"), &["localhost/scr-tools:x"], {
+                let mut l = ours();
+                l.insert(PREFIX_LABEL.into(), "scr".into());
+                l
+            }),
+            image(
+                "r-tools",
+                Some("t-under"),
+                &[&format!("{REPO}:on-tools")],
+                ours(),
+            ),
+        ]);
+        let mut k = knowledge();
+        k.kept = current();
+        k.kept.extend([
+            Kept {
+                reference: format!("{TOOLS}@sha256:t-cur"),
+                why: "the node's current tools image ([sandbox] build)".into(),
+            },
+            Kept {
+                reference: format!("{REPO}@sha256:r-tools"),
+                why: "the current build of app".into(),
+            },
+        ]);
+        let v = classify(&images, &k);
+        let it = |id| verdict(&v, &images, id);
+        for id in ["t-cur", "t-under", "t-old"] {
+            assert_eq!(it(id).class, Class::Tools, "{id}");
+        }
+        assert!(!it("t-cur").remove);
+        assert!(it("t-cur").reason.contains("current tools image"));
+        assert!(
+            !it("t-under").remove,
+            "a kept repository image stands on it"
+        );
+        assert!(it("t-under").reason.contains("built on it"));
+        assert!(it("t-old").remove, "{:?}", it("t-old"));
+        assert!(it("t-old").reason.contains("superseded tools image"));
+        assert!(unlisted(&v, &images, "t-theirs"));
     }
 
     #[test]

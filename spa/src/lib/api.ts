@@ -1014,6 +1014,7 @@ export const api = {
     call<{ repo: string; from: string; declined: boolean }>('POST', '/api/repos/waiting/decline', body),
   buildRepoEnvironment: (repo: string) =>
     call<{ repo: string; since_ms: number }>('POST', '/api/repos/environments/build', { repo }),
+  buildToolsImage: () => call<{ tools: true; since_ms: number }>('POST', '/api/repos/environments/build', { tools: true }),
   schedules: () => call<{ node_id: string; schedules: Schedule[] }>('GET', '/api/schedules'),
   createSchedule: (body: NewSchedule) => call<Schedule>('POST', '/api/schedules', body),
   updateSchedule: (id: string, change: Record<string, unknown>) =>

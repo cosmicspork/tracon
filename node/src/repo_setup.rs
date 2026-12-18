@@ -859,7 +859,7 @@ pub async fn build_needed(
         return None;
     }
     let images = backend.image_store()?;
-    let recipe = crate::repo_image::recipe(repo, entry, &crate::repo_image::RunAs::sandbox())
+    let recipe = crate::repo_image::recipe(cfg, repo, entry, &crate::repo_image::RunAs::sandbox())
         .await
         .ok()?;
     if held_recipe(cfg, repo).await.as_deref() == Some(&recipe.hash) {
@@ -891,7 +891,7 @@ fn built_from(recipe: &crate::repo_image::Recipe) -> String {
 /// asking.
 async fn held_recipe(cfg: &Config, repo: &Path) -> Option<String> {
     let held = crate::repo_image::building_entry(cfg, repo)?;
-    crate::repo_image::recipe(repo, &held, &crate::repo_image::RunAs::sandbox())
+    crate::repo_image::recipe(cfg, repo, &held, &crate::repo_image::RunAs::sandbox())
         .await
         .ok()
         .map(|recipe| recipe.hash)
@@ -1308,8 +1308,11 @@ async fn dockerfile_image(
             }
         )
     })?;
+    // A trial's image stands where the entry's would: on the node's tools
+    // image, built first if it is not yet.
+    crate::tools_image::ensure(backend, cfg, store, false).await?;
     let recipe =
-        crate::repo_image::recipe(repo, entry, &crate::repo_image::RunAs::sandbox()).await?;
+        crate::repo_image::recipe(cfg, repo, entry, &crate::repo_image::RunAs::sandbox()).await?;
     if let Some(image) =
         crate::repo_image::already_built(makers.store, store, repo, &recipe.hash).await
     {

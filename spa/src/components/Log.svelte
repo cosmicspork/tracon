@@ -687,6 +687,8 @@
             </div>
           {:else if e.kind === 'cloning'}
             <div class="r gutter"><span class="t">{at(e.at_ms)}</span><span class="i">{ICON.branch}</span><span class="c dim">cloning {e.payload.repo} from its forge · once on this node, before the workspace is made</span><span class="m"></span></div>
+          {:else if e.kind === 'repo_image' && e.payload.tools === true}
+            <div class="r gutter"><span class="t">{at(e.at_ms)}</span><span class="i">{ICON.cost_or_image}</span><span class="c dim">building the node's tools image ([sandbox] build) · every repository's image and session starts from it; minutes the first time</span><span class="m"></span></div>
           {:else if e.kind === 'repo_image'}
             <div class="r gutter"><span class="t">{at(e.at_ms)}</span><span class="i">{ICON.cost_or_image}</span><span class="c dim">building the repository's image · the harness starts in it when it is ready, which takes minutes the first time</span><span class="m"></span></div>
           {:else if e.kind === 'check_prepared' && e.payload.ok !== true && (e.payload.message || e.payload.tail)}

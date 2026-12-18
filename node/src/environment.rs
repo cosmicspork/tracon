@@ -368,10 +368,15 @@ pub fn session_environment(cfg: &Config, store: &Store, session_id: &str) -> Rep
     environment_for(cfg, store, repo.as_deref())
 }
 
-/// The image the node's own sessions run in: the stock base, on every
-/// runtime.
+/// The image the node's own sessions run in, on every runtime: its tools
+/// image where `[sandbox] build` makes one and it is built
+/// (`crate::tools_image`), else the stock base. A run waits for the tools
+/// image (`tools_image::ensure`) before it reads this.
 pub fn harness_image(cfg: &Config) -> String {
-    crate::sandbox_images::base_image(cfg)
+    match crate::tools_image::current(cfg) {
+        Ok(Some(image)) => image,
+        _ => crate::sandbox_images::base_image(cfg),
+    }
 }
 
 /// A repository's session build cache, one per channel, mounted writable

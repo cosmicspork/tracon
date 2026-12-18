@@ -216,7 +216,13 @@ impl Owners {
         owners.running_checks = store.running_check_run_ids()?;
         owners.unsettled_publications = store.publications_unsettled()?;
         owners.version = env!("CARGO_PKG_VERSION").to_string();
-        let rows = store.repo_images()?;
+        // The node's tools image is no repository's: what keeps it is
+        // `tools_image::kept`.
+        let rows: Vec<_> = store
+            .repo_images()?
+            .into_iter()
+            .filter(|row| row.kind != crate::tools_image::KIND)
+            .collect();
         owners.retired_repositories = rows
             .iter()
             .map(|row| row.repo_path.clone())
@@ -298,6 +304,7 @@ fn kept_images(
             // A session layer (`session:<harness>`) is from before sessions
             // ran from the bundle: nothing runs in it, so it keeps nothing.
             if row.kind == crate::sandbox_images::SNAPSHOT
+                || row.kind == crate::tools_image::KIND
                 || row.kind.starts_with("session:")
                 || (retired && row.kind != crate::repo_image::TRIAL)
                 || !kinds.insert(row.kind.clone())
@@ -948,13 +955,16 @@ pub async fn note_reclaimable_images(
     let Some(images) = backend.images() else {
         return;
     };
-    let owners = match Owners::read(store, node_id, false, &cfg.repos()) {
+    let mut owners = match Owners::read(store, node_id, false, &cfg.repos()) {
         Ok(owners) => owners,
         Err(error) => {
             tracing::debug!(%error, "could not read what this node's images serve");
             return;
         }
     };
+    owners
+        .kept_images
+        .extend(crate::tools_image::kept(cfg, store));
     let mut knowledge = image_knowledge(cfg, &owners, node_id, &Sweep::default());
     let (_, departing) = sweep_transfers(backend, &owners, false).await;
     knowledge.departing = departing;
@@ -1037,6 +1047,9 @@ pub async fn sweep(
     let Sweep { caches, apply, .. } = sweep;
     let mut owners =
         Owners::read(store, node_id, caches, &cfg.repos()).map_err(|e| e.to_string())?;
+    owners
+        .kept_images
+        .extend(crate::tools_image::kept(cfg, store));
     owners.served_tars = served_tars(cfg);
     owners.legacy = sweep.legacy;
     // Transfers first: one left behind holds its volume and its image.

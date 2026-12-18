@@ -33,7 +33,8 @@ the secrets directory, until you move it. The rules in full are in
 Some keys apply to the running node at once: `[[repo]]`, the `[session]` defaults (budget,
 timeouts, default channel, claim grace, suspend-after), `[publish]`, `[github] dispatch`,
 `[supervision]`, `[review]`, `[notify] contact`, `[memory] promote_at`, provider prices,
-`[sandbox] approved_images` and the `[docs]` export keys, from the next session, turn,
+`[sandbox] approved_images`, `[sandbox] build` and `egress` and the `[docs]` export keys,
+from the next session, turn,
 check or push. The rest wait for a restart, and every screen of the interface says which
 until then ("node.toml changed: restart to apply ..."), with one **Restart**. The same
 control is in Settings › Nodes › Restart on every node, whether or not a change is
@@ -287,6 +288,23 @@ driver = "podman"                   # after its driver (podman, apple or kuberne
 # harness_memory = "1G"             # (under [sandbox]) what a session's harness takes beside its
                                     # repository's figure: a session on a repository with
                                     # [[repo]] memory gets this plus the figure. Empty: 1G
+# build = ["apt-get update && apt-get install -y --no-install-recommends just"]
+                                    # (under [sandbox]) the node's tools image: root steps, one
+                                    # `RUN` of `sh -ec` each, on the pinned stock base (or the
+                                    # base_image you set), built as a repository's `build` steps
+                                    # are, once for the node. Every repository's image (its
+                                    # `build` steps or Dockerfile, FROM ${TRACON_SANDBOX_BASE})
+                                    # and every session or check with no image of its own then
+                                    # starts from it. Keyed on the base's digest, the steps and
+                                    # `egress`: a change rebuilds it, and every repository image
+                                    # and snapshot on it after. Built on first need or with
+                                    # `tracon repo build --tools`; a failed step refuses sessions
+                                    # and builds, naming the step and its exit status, until you
+                                    # build it again. Empty: nothing between the base and a
+                                    # repository, as before. Never from a repository, never sent
+                                    # to other nodes
+# egress = ["apt", "github"]        # (under [sandbox]) what those steps may reach, as a
+                                    # [[repo]] egress: presets or literal hosts, HTTPS only
 
 # [[repo]]                          # one repository's environment (also Settings → Channels → Repositories and
                                     # `tracon repo set`, which apply without a restart); everything but
@@ -312,6 +330,7 @@ driver = "podman"                   # after its driver (podman, apple or kuberne
 # build = ["apt-get update", "apt-get install -y --no-install-recommends php8.5-cli"]
                                     # in place of `image` and `dockerfile`: steps run as root, one
                                     # `RUN` each, on the pinned stock base ([sandbox] base_image),
+                                    # or on the node's tools image when [sandbox] build is set,
                                     # into one image that ends as the base's user 65532 in /work.
                                     # They reach only `egress`, over HTTPS. Rebuilt when the base,
                                     # a step or the egress changes (see "Repository recipes on the

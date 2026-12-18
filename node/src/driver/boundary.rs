@@ -217,7 +217,7 @@ impl Backend for Boundary {
     fn runner_for(&self, harness_id: &str, extra_mounts: Vec<Mount>) -> Arc<dyn Runner> {
         self.runner_with(
             harness_id,
-            crate::sandbox_images::base_image(&self.cfg),
+            crate::environment::harness_image(&self.cfg),
             extra_mounts,
         )
     }

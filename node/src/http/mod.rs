@@ -833,6 +833,7 @@ pub async fn serve(listen: SocketAddr) -> Result<()> {
     store
         .reconcile_repo_images()
         .context("reconcile interrupted image builds")?;
+    crate::tools_image::load(&store);
     // Serving does not need them archived — nothing relaunches a session on
     // startup — but until they are, the ones that never ended read as running
     // and hold up anything that waits for the node to be idle.

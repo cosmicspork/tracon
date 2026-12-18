@@ -24,10 +24,16 @@ pub struct RepoImageRow {
     pub warnings: Vec<String>,
     pub started_ms: i64,
     pub finished_ms: Option<i64>,
+    /// The node's tools image (`[sandbox] build`) it stood on, by digest;
+    /// empty for a build on the stock base.
+    pub tools_image: String,
 }
 
+/// The error a build the node's restart cut short is recorded with.
+pub const RESTARTED: &str = "the node restarted during the build";
+
 const COLUMNS: &str = "id, repo_path, kind, recipe_hash, source_ref, source_commit, image, \
-     parent_image, status, log_tail, error, warnings_json, started_ms, finished_ms";
+     parent_image, status, log_tail, error, warnings_json, started_ms, finished_ms, tools_image";
 
 fn row(r: &Row) -> rusqlite::Result<RepoImageRow> {
     let warnings: String = r.get(11)?;
@@ -46,6 +52,7 @@ fn row(r: &Row) -> rusqlite::Result<RepoImageRow> {
         warnings: serde_json::from_str(&warnings).unwrap_or_default(),
         started_ms: r.get(12)?,
         finished_ms: r.get(13)?,
+        tools_image: r.get(14)?,
     })
 }
 
@@ -133,6 +140,73 @@ impl Store {
             params![id, parent_image],
         )?;
         Ok(())
+    }
+
+    /// Record the node's tools image a build stands on, once it is known.
+    pub fn set_repo_image_tools(&self, id: &str, tools_image: &str) -> Result<()> {
+        self.repo_image_conn()?.execute(
+            "UPDATE repo_image SET tools_image = ?2 WHERE id = ?1",
+            params![id, tools_image],
+        )?;
+        Ok(())
+    }
+
+    /// The newest finished build of `kind` for `repo_path` made from
+    /// `recipe_hash`, which a later build of another recipe has not removed
+    /// from the table.
+    pub fn ready_repo_image_of(
+        &self,
+        repo_path: &str,
+        kind: &str,
+        recipe_hash: &str,
+    ) -> Result<Option<RepoImageRow>> {
+        Ok(self
+            .repo_image_conn()?
+            .query_row(
+                &format!(
+                    "SELECT {COLUMNS} FROM repo_image WHERE repo_path = ?1 AND kind = ?2 \
+                     AND recipe_hash = ?3 AND status = 'ready' \
+                     ORDER BY started_ms DESC, id DESC LIMIT 1"
+                ),
+                params![repo_path, kind, recipe_hash],
+                row,
+            )
+            .optional()?)
+    }
+
+    /// The newest build of `kind` for `repo_path` made from `recipe_hash`,
+    /// whatever became of it.
+    pub fn latest_repo_image_of(
+        &self,
+        repo_path: &str,
+        kind: &str,
+        recipe_hash: &str,
+    ) -> Result<Option<RepoImageRow>> {
+        Ok(self
+            .repo_image_conn()?
+            .query_row(
+                &format!(
+                    "SELECT {COLUMNS} FROM repo_image WHERE repo_path = ?1 AND kind = ?2 \
+                     AND recipe_hash = ?3 ORDER BY started_ms DESC, id DESC LIMIT 1"
+                ),
+                params![repo_path, kind, recipe_hash],
+                row,
+            )
+            .optional()?)
+    }
+
+    /// Every build of `kind` for `repo_path`, whatever became of it, newest
+    /// first.
+    pub fn repo_image_builds(&self, repo_path: &str, kind: &str) -> Result<Vec<RepoImageRow>> {
+        let conn = self.repo_image_conn()?;
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {COLUMNS} FROM repo_image WHERE repo_path = ?1 AND kind = ?2 \
+             ORDER BY started_ms DESC, id DESC"
+        ))?;
+        let rows = stmt
+            .query_map(params![repo_path, kind], row)?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(rows)
     }
 
     /// Every finished build of a repository's images, of every kind, newest
@@ -226,9 +300,9 @@ impl Store {
     /// builder running behind a `building` row.
     pub fn reconcile_repo_images(&self) -> Result<()> {
         self.repo_image_conn()?.execute(
-            "UPDATE repo_image SET status = 'failed', error = 'the node restarted during the build', \
+            "UPDATE repo_image SET status = 'failed', error = ?2, \
              finished_ms = ?1 WHERE status = 'building'",
-            params![now_ms()],
+            params![now_ms(), RESTARTED],
         )?;
         Ok(())
     }
