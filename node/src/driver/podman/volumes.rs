@@ -1,24 +1,40 @@
-//! Podman's own named volumes: a dependency cache, or a tree a node kept
-//! there before its trees were its own. Copies in and out go through a
-//! short-lived transfer container (`<prefix>-transfer-…`) of the stock base,
-//! and a copy between two volumes runs inside Podman, so the node reads
-//! neither.
+//! Podman's own named volumes: a dependency cache, which a sandbox mounts so
+//! that what its builds leave there outlives it, or a tree a node kept there
+//! before it kept its trees itself, read from here until the node holds its
+//! own copy. A tree goes in and out as a tar, through `podman volume import`
+//! and `podman volume export`, which read and write the volume in Podman's
+//! own user namespace and start no container. A copy from one cache into
+//! another runs in a short-lived container of the stock base, inside Podman,
+//! so it can share extents and the node reads neither.
 
 use std::path::Path;
+use std::process::Stdio;
 
 use async_trait::async_trait;
+use tokio::io::AsyncReadExt as _;
+use tracon_sandbox::files::{self as tree, Limits};
+use tracon_sandbox::protocol::Exclusions;
 
 use super::cli::{guarded_podman, podman, podman_at, resolve_podman_env};
 use super::PodmanDriver;
 use crate::boundary::{BoundaryError, TransferInfo, VolumeInfo};
 use crate::config::Config;
 
-async fn volume_copy_in(
-    podman_bin: &str,
-    (image, user): (&str, Option<&str>),
-    volume: &str,
-    source: &Path,
-) -> Result<(), BoundaryError> {
+/// Copies one volume's tree into another, in a container of the harness
+/// image, which may be any image an operator names, so the flags are ones GNU
+/// coreutils and busybox both take. `-dRp` is `-a` without its `context` and
+/// `xattr`: GNU `cp -a` copies `security.selinux` as an extended attribute
+/// even under `--no-preserve=context`, and setting the source's label on the
+/// copy is a `relabelto` a confined container is denied, logged once per file.
+/// The destination volume already carries the label it should have.
+const CLONE_TREE: &str = "cp -dRp --reflink=auto /from/. /to/";
+
+/// `podman volume import`: `source` written as a tar into the volume, made
+/// first where it is not there yet, over what it holds. What crosses is
+/// what the node's archives carry of a file (its bytes, whether it is
+/// executable, a link as a link), owned in the volume by the node's user,
+/// which is the user every sandbox runs as.
+async fn volume_import(podman_bin: &str, volume: &str, source: &Path) -> Result<(), BoundaryError> {
     let podman_bin = &guarded_podman(podman_bin)?;
     crate::workspace::validate_tree(source).map_err(|e| BoundaryError::Other(e.to_string()))?;
     let created = podman_at(podman_bin)
@@ -32,193 +48,96 @@ async fn volume_copy_in(
             String::from_utf8_lossy(&created.stderr).trim()
         )));
     }
-    let name = crate::config::resource_name(&format!("transfer-{}", uuid::Uuid::now_v7().simple()));
-    let created = podman_at(podman_bin)
-        .args(["create", "--name", &name])
-        .args(user_args(user))
-        .args([
-            "--mount",
-            &format!("type=volume,src={volume},dst=/data"),
-            image,
-            "true",
-        ])
-        .output()
-        .await
+    let mut child = podman_at(podman_bin)
+        .args(["volume", "import", volume, "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
         .map_err(BoundaryError::Io)?;
-    if !created.status.success() {
-        return Err(BoundaryError::Other(format!(
-            "create runtime transfer: {}",
-            String::from_utf8_lossy(&created.stderr).trim()
-        )));
-    }
-    let copied = podman_at(podman_bin)
-        .args([
-            "cp",
-            &format!("{}/.", source.display()),
-            &format!("{name}:/data"),
-        ])
-        .output()
-        .await
-        .map_err(BoundaryError::Io);
-    let _ = podman_at(podman_bin)
-        .args(["rm", "-f", &name])
-        .output()
-        .await;
-    let copied = copied?;
-    if copied.status.success() {
+    let stdin = child.stdin.take().expect("piped");
+    let stderr = drain(child.stderr.take().expect("piped"));
+    let (packed, stdin) = tree::pack_async(source.to_path_buf(), Exclusions::None, stdin).await;
+    // The end of the archive: `podman volume import` reads to it.
+    drop(stdin);
+    let status = child.wait().await.map_err(BoundaryError::Io)?;
+    let stderr = stderr.await.unwrap_or_default();
+    packed.map_err(|e| BoundaryError::Other(format!("copy into runtime volume {volume}: {e}")))?;
+    if status.success() {
         Ok(())
     } else {
         Err(BoundaryError::Other(format!(
-            "copy into runtime volume: {}",
-            String::from_utf8_lossy(&copied.stderr).trim()
+            "copy into runtime volume {volume}: {}",
+            stderr.trim()
         )))
     }
 }
 
-/// Stages a workspace as Git sees it under `/tmp/tracon-export`, in the
-/// transfer container's own filesystem: the harness image may be any image,
-/// its `/` may be read-only even to root once capabilities are dropped
-/// (Fedora ships it 0555), and `/tmp` is writable in all of them. The index
-/// names the tracked files and the ignore rules decide the untracked ones, so
-/// a deleted file stays deleted and build output stays behind. The list and the archive are files rather than a
-/// pipe: a failure on either side of a pipe would stage a partial tree as if
-/// it were the whole one. A volume with no repository is copied as it is.
-const STAGE_WORKSPACE: &str = r#"set -eu
-mkdir -p /tmp/tracon-export
-cd /data
-if [ -d .git ]; then
-  export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
-  git -c safe.directory=/data -c core.fsmonitor=false -c core.hooksPath=/dev/null \
-    ls-files -z -co --exclude-standard > /tmp/tracon-export.list
-  tar --null --ignore-failed-read -T /tmp/tracon-export.list -cf /tmp/tracon-export.tar
-  tar -xf /tmp/tracon-export.tar -C /tmp/tracon-export
-  rm -f /tmp/tracon-export.tar /tmp/tracon-export.list
-  cp -a .git /tmp/tracon-export/.git
-else
-  cp -a /data/. /tmp/tracon-export/
-fi
-"#;
-
-/// Copies one volume's tree into another, in a container of the harness
-/// image, which may be any image an operator names, so the flags are ones GNU
-/// coreutils and busybox both take. `-dRp` is `-a` without its `context` and
-/// `xattr`: GNU `cp -a` copies `security.selinux` as an extended attribute
-/// even under `--no-preserve=context`, and setting the source's label on the
-/// copy is a `relabelto` a confined container is denied, logged once per file.
-/// The destination volume already carries the label it should have.
-const CLONE_TREE: &str = "cp -dRp --reflink=auto /from/. /to/";
-
-/// Export a workspace volume without what its repository ignores. The
-/// repository's own configuration is the agent's to write, so Git reads it
-/// only here: in a container with no network, no capabilities and the volume
-/// read-only, whose output is validated like any other export.
-async fn workspace_copy_out(
+/// `podman volume export`, unpacked into `destination` (made afresh) and
+/// held to the rules any tree a runtime hands the node is: `limits`, links
+/// that stay inside, nothing but files, directories and links. A volume
+/// that does not exist is an empty tree, as a mount of it would have been.
+async fn volume_export(
     podman_bin: &str,
-    (image, user): (&str, Option<&str>),
     volume: &str,
     destination: &Path,
+    limits: Limits,
 ) -> Result<(), BoundaryError> {
     let podman_bin = &guarded_podman(podman_bin)?;
-    let name = crate::config::resource_name(&format!("transfer-{}", uuid::Uuid::now_v7().simple()));
-    let staged = podman_at(podman_bin)
-        .args(["run", "--name", &name])
-        .args(user_args(user))
-        .args([
-            "--network",
-            "none",
-            "--cap-drop=ALL",
-            "--security-opt=no-new-privileges",
-            "--entrypoint",
-            "sh",
-            "--mount",
-            &format!("type=volume,src={volume},dst=/data,ro"),
-            image,
-            "-c",
-            STAGE_WORKSPACE,
-        ])
-        .output()
-        .await
-        .map_err(BoundaryError::Io);
-    let result = match staged {
-        Ok(staged) if staged.status.success() => {
-            copy_out(
-                podman_bin,
-                &format!("{name}:/tmp/tracon-export/."),
-                destination,
-            )
-            .await
-        }
-        Ok(staged) => Err(BoundaryError::Other(format!(
-            "stage workspace export: {}",
-            String::from_utf8_lossy(&staged.stderr).trim()
-        ))),
-        Err(error) => Err(error),
-    };
-    let _ = podman_at(podman_bin)
-        .args(["rm", "-f", &name])
-        .output()
-        .await;
-    result?;
-    crate::workspace::validate_tree(destination).map_err(|e| BoundaryError::Other(e.to_string()))
-}
-
-async fn copy_out(podman_bin: &str, source: &str, destination: &Path) -> Result<(), BoundaryError> {
-    let podman_bin = &guarded_podman(podman_bin)?;
-    if destination.exists() {
+    if std::fs::symlink_metadata(destination).is_ok() {
         std::fs::remove_dir_all(destination)?;
     }
-    // `podman cp <container>:<dir>/. <dest>` copies into `<dest>`'s parent when
-    // `<dest>` does not exist yet; it must exist first to receive the tree.
     std::fs::create_dir_all(destination)?;
-    let copied = podman_at(podman_bin)
-        .args(["cp", source, &destination.to_string_lossy()])
+    let exists = podman_at(podman_bin)
+        .args(["volume", "exists", volume])
         .output()
         .await
         .map_err(BoundaryError::Io)?;
-    if copied.status.success() {
-        Ok(())
-    } else {
-        Err(BoundaryError::Other(format!(
-            "copy out of runtime volume: {}",
-            String::from_utf8_lossy(&copied.stderr).trim()
-        )))
+    if !exists.status.success() {
+        return Ok(());
     }
-}
-
-async fn volume_copy_out(
-    podman_bin: &str,
-    (image, user): (&str, Option<&str>),
-    volume: &str,
-    destination: &Path,
-) -> Result<(), BoundaryError> {
-    let podman_bin = &guarded_podman(podman_bin)?;
-    let name = crate::config::resource_name(&format!("transfer-{}", uuid::Uuid::now_v7().simple()));
-    let created = podman_at(podman_bin)
-        .args(["create", "--name", &name])
-        .args(user_args(user))
-        .args([
-            "--mount",
-            &format!("type=volume,src={volume},dst=/data"),
-            image,
-            "true",
-        ])
-        .output()
-        .await
+    let mut child = podman_at(podman_bin)
+        .args(["volume", "export", volume])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
         .map_err(BoundaryError::Io)?;
-    if !created.status.success() {
+    let stdout = child.stdout.take().expect("piped");
+    let stderr = drain(child.stderr.take().expect("piped"));
+    let unpacked = tree::unpack_async(stdout, destination.to_path_buf(), None, limits).await;
+    let status = child.wait().await.map_err(BoundaryError::Io)?;
+    let stderr = stderr.await.unwrap_or_default();
+    // An archive refused part way stops the export early: the refusal is
+    // what to say, not the broken pipe it left Podman with.
+    unpacked
+        .map_err(|e| BoundaryError::Other(format!("copy out of runtime volume {volume}: {e}")))?;
+    if !status.success() {
         return Err(BoundaryError::Other(format!(
-            "create runtime transfer: {}",
-            String::from_utf8_lossy(&created.stderr).trim()
+            "copy out of runtime volume {volume}: {}",
+            stderr.trim()
         )));
     }
-    let copied = copy_out(podman_bin, &format!("{name}:/data/."), destination).await;
-    let _ = podman_at(podman_bin)
-        .args(["rm", "-f", &name])
-        .output()
-        .await;
-    copied?;
-    crate::workspace::validate_tree(destination).map_err(|e| BoundaryError::Other(e.to_string()))
+    Ok(())
 }
+
+/// Read a child's stderr to its end beside whatever else reads or writes
+/// it, so a chatty child never blocks on a full pipe.
+fn drain(mut stderr: tokio::process::ChildStderr) -> tokio::task::JoinHandle<String> {
+    tokio::spawn(async move {
+        let mut text = String::new();
+        let _ = stderr.read_to_string(&mut text).await;
+        text
+    })
+}
+
+/// Bounds for a workspace an older node kept in a volume, copied out whole
+/// before its checkout is taken: what its ignore rules leave out (a
+/// `target/`, a `node_modules/`) may be far past a checkout's bounds, and
+/// its links may leave it, kept as links and never followed.
+const WHOLE_WORKSPACE: Limits = crate::runner::sandbox_files::PREPARED_LIMITS;
 
 /// `podman volume ls --format '{{.Name}} {{.CreatedAt.Unix}}'`, one volume a line.
 fn parse_volume_list(out: &str) -> Vec<VolumeInfo> {
@@ -233,7 +152,11 @@ fn parse_volume_list(out: &str) -> Vec<VolumeInfo> {
                 .next()
                 .and_then(|secs| secs.parse::<i64>().ok())
                 .map(|secs| secs * 1000);
-            Some(VolumeInfo { name, created_ms })
+            Some(VolumeInfo {
+                name,
+                created_ms,
+                superseded: false,
+            })
         })
         .collect()
 }
@@ -266,22 +189,14 @@ fn parse_transfer_list(out: &str) -> Result<Vec<TransferInfo>, BoundaryError> {
         .collect())
 }
 
-/// The image the node's own short-lived containers (volume transfers and
-/// copies) run, and the user they run as: the stock base, as root (the
-/// base's own user would be a subordinate one here), which is the node's own
-/// user.
+/// The image the node's own short-lived copies between caches run, and the
+/// user they run as: the stock base, as root (the base's own user would be
+/// a subordinate one here), which is the node's own user.
 fn utility_image(cfg: &Config) -> (String, Option<&'static str>) {
     (
         crate::sandbox_images::base_image(cfg),
         Some(crate::sandbox_images::UTILITY_USER),
     )
-}
-
-/// `--user` for a utility container, where its image's own user is not the
-/// one.
-fn user_args(user: Option<&str>) -> Vec<String> {
-    user.map(|user| vec!["--user".to_string(), user.to_string()])
-        .unwrap_or_default()
 }
 
 #[async_trait]
@@ -305,78 +220,61 @@ impl crate::driver::Volumes for PodmanDriver {
     }
 
     async fn import(&self, volume: &str, source: &Path) -> Result<(), BoundaryError> {
-        let _images = crate::boundary::reconcile::images_in_use().await;
-        let (image, user) = utility_image(&self.cfg);
-        volume_copy_in(
-            &resolve_podman_env(&self.cfg),
-            (&image, user),
-            volume,
-            source,
-        )
-        .await
+        volume_import(&resolve_podman_env(&self.cfg), volume, source).await
     }
 
+    /// The archive carries no write bits to take away: what it makes is
+    /// writable to its owner already.
     async fn import_writable(&self, volume: &str, source: &Path) -> Result<(), BoundaryError> {
-        let _images = crate::boundary::reconcile::images_in_use().await;
-        let (image, user) = utility_image(&self.cfg);
-        volume_copy_in(
-            &resolve_podman_env(&self.cfg),
-            (&image, user),
-            volume,
-            source,
-        )
-        .await?;
-        // The owner may always change its own modes, so this needs no
-        // capability, and nothing leaves the volume.
-        let mount = format!("type=volume,src={volume},dst=/data");
-        let mut args = vec!["run", "--rm", "--network", "none", "--cap-drop=ALL"];
-        args.extend(["--security-opt=no-new-privileges"]);
-        if let Some(user) = user {
-            args.extend(["--user", user]);
-        }
-        args.extend([
-            "--entrypoint",
-            "chmod",
-            "--mount",
-            &mount,
-            &image,
-            "-R",
-            "u+w",
-            "/data",
-        ]);
-        podman(&args).await.map(|_| ())
+        self.import(volume, source).await
     }
 
     async fn export(&self, volume: &str, destination: &Path) -> Result<(), BoundaryError> {
-        let _images = crate::boundary::reconcile::images_in_use().await;
-        let (image, user) = utility_image(&self.cfg);
-        volume_copy_out(
+        volume_export(
             &resolve_podman_env(&self.cfg),
-            (&image, user),
             volume,
             destination,
+            crate::runner::sandbox_files::checkout_limits(),
         )
-        .await
+        .await?;
+        crate::workspace::validate_tree(destination)
+            .map_err(|e| BoundaryError::Other(e.to_string()))
     }
 
+    /// The whole volume first, beside `destination`, and then its checkout
+    /// as the node takes one of a tree it keeps (`workspace::copy_checkout`):
+    /// the repository's ignore rules and index read as files, no Git run in
+    /// a tree its agent wrote.
     async fn export_workspace(
         &self,
         volume: &str,
         destination: &Path,
     ) -> Result<(), BoundaryError> {
-        let _images = crate::boundary::reconcile::images_in_use().await;
-        let (image, user) = utility_image(&self.cfg);
-        workspace_copy_out(
+        let parent = destination.parent().ok_or_else(|| {
+            BoundaryError::Other(format!("{} has no parent", destination.display()))
+        })?;
+        std::fs::create_dir_all(parent)?;
+        let whole = tempfile::Builder::new()
+            .prefix(".tracon-export-")
+            .tempdir_in(parent)?;
+        let tree = whole.path().join("volume");
+        volume_export(
             &resolve_podman_env(&self.cfg),
-            (&image, user),
             volume,
-            destination,
+            &tree,
+            WHOLE_WORKSPACE,
         )
-        .await
+        .await?;
+        let (tree, destination) = (tree.clone(), destination.to_path_buf());
+        tokio::task::spawn_blocking(move || crate::workspace::copy_checkout(&tree, &destination))
+            .await
+            .map_err(|e| BoundaryError::Other(e.to_string()))?
+            .map_err(|e| BoundaryError::Other(e.to_string()))
     }
 
-    /// A reflink where the storage has them, so a prepared tree or a warmed
-    /// cache costs a clone almost nothing; an ordinary copy where it does not.
+    /// Only between dependency caches: every other tree is the node's own.
+    /// A reflink where the storage has them, so a warmed cache costs a clone
+    /// almost nothing; an ordinary copy where it does not.
     /// The copying container has no network and no capabilities, and reads
     /// its source read-only. A source that does not exist is created empty by
     /// the mount, which is what an empty destination is a copy of.
@@ -441,6 +339,8 @@ impl crate::driver::Volumes for PodmanDriver {
         }
     }
 
+    /// What an older node's copies in and out of volumes left: this one
+    /// makes none.
     async fn transfers(&self) -> Result<Vec<TransferInfo>, BoundaryError> {
         let filter = format!("name=^{}", crate::config::resource_name("transfer-"));
         let out = podman(&["ps", "-a", "--filter", &filter, "--format", "json"]).await?;
@@ -530,10 +430,12 @@ mod tests {
                 VolumeInfo {
                     name: "tracon-probe-scratch".into(),
                     created_ms: Some(1_789_178_113_000),
+                    superseded: false,
                 },
                 VolumeInfo {
                     name: "tracon-workspace-abc".into(),
                     created_ms: None,
+                    superseded: false,
                 },
             ]
         );
@@ -566,17 +468,14 @@ mod tests {
         assert!(super::parse_transfer_list("").unwrap().is_empty());
     }
 
-    /// Against a real Podman and the image named by
-    /// `TRACON_E2E_HARNESS_IMAGE`, which should be one whose `/` root may not
-    /// write once capabilities are dropped (a Fedora base): a workspace goes
-    /// into a volume and comes back out as Git sees it.
+    /// Against a real Podman: a workspace goes into a volume and comes back
+    /// out as Git sees it, through `podman volume import` and `export` alone.
+    /// With `TRACON_E2E_HARNESS_IMAGE` named, a sandbox of that image, as
+    /// sessions run, finds what went in its own user's and writable.
     #[tokio::test]
-    #[ignore = "needs Podman and a harness image"]
-    async fn a_workspace_exports_from_an_image_with_a_read_only_root() {
-        let Ok(image) = std::env::var("TRACON_E2E_HARNESS_IMAGE") else {
-            eprintln!("skipped: no image named");
-            return;
-        };
+    #[ignore = "needs Podman"]
+    async fn a_workspace_goes_through_a_volume_with_no_container() {
+        use crate::driver::Volumes as _;
         let source = tempfile::tempdir().unwrap();
         let git = |args: &[&str]| {
             let out = std::process::Command::new("git")
@@ -597,26 +496,52 @@ mod tests {
         std::fs::write(source.path().join("target/built"), "left behind").unwrap();
         git(&["add", ".gitignore", "tracked"]);
 
-        let podman = "podman";
-        let volume = format!("tracon-e2e-export-{}", uuid::Uuid::now_v7().simple());
+        let cfg = crate::config::Config::default();
+        let driver =
+            crate::driver::podman::driver(&cfg, crate::driver::podman::RunSpec::from_config(&cfg));
+        let volume = format!("e2e-export-{}", uuid::Uuid::now_v7().simple());
         let exported = tempfile::tempdir().unwrap();
         let destination = exported.path().join("workspace");
         let result = async {
-            super::volume_copy_in(podman, (&image, None), &volume, source.path()).await?;
-            super::workspace_copy_out(podman, (&image, None), &volume, &destination).await
+            driver.import(&volume, source.path()).await?;
+            if let Ok(image) = std::env::var("TRACON_E2E_HARNESS_IMAGE") {
+                let mount = format!("type=volume,src={volume},dst=/work");
+                let userns = format!("--userns={}", crate::sandbox_images::USERNS);
+                let seen = super::podman(&[
+                    "run",
+                    "--rm",
+                    "--network",
+                    "none",
+                    &userns,
+                    "--user",
+                    crate::sandbox_images::USER,
+                    "--entrypoint",
+                    "sh",
+                    "--mount",
+                    &mount,
+                    &image,
+                    "-c",
+                    "stat -c %u:%g /work/tracked && echo more >> /work/tracked && mkdir /work/new",
+                ])
+                .await?;
+                assert_eq!(seen.trim(), crate::sandbox_images::USER);
+            }
+            driver.export_workspace(&volume, &destination).await
         }
         .await;
-        let _ = super::podman_at(&super::guarded_podman(podman).unwrap())
-            .args(["volume", "rm", "-f", &volume])
-            .output()
-            .await;
+        let _ = super::podman(&["volume", "rm", "-f", &volume]).await;
         result.unwrap();
 
-        assert_eq!(
-            std::fs::read_to_string(destination.join("tracked")).unwrap(),
-            "kept"
-        );
+        assert!(std::fs::read_to_string(destination.join("tracked"))
+            .unwrap()
+            .starts_with("kept"));
         assert!(destination.join(".git").is_dir());
         assert!(!destination.join("target").exists());
+        // Nothing beside it is left of the whole copy it was taken from.
+        let left: Vec<_> = std::fs::read_dir(exported.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(left, ["workspace"]);
     }
 }

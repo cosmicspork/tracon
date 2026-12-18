@@ -109,8 +109,8 @@ pub const USERNS: &str = "keep-id:uid=65532,gid=65532";
 /// The harness's home in a sandbox: the stock base's user's.
 pub const HOME: &str = "/home/harness";
 
-/// Who the node's own short-lived containers (volume transfers and copies)
-/// run as: root of a plain rootless namespace, the node's own user on the
+/// Who the node's own short-lived containers (copies between caches) run
+/// as: root of a plain rootless namespace, the node's own user on the
 /// host, as they always have.
 pub const UTILITY_USER: &str = "0:0";
 

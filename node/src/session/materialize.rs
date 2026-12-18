@@ -150,7 +150,10 @@ pub struct Scratch {
 }
 
 pub const PODMAN_HARNESS_HOME: &str = "/root";
-/// The harness state every session on this node shares.
+/// The harness state every session on this node once shared. Every runtime's
+/// files store keeps it and never sends it into a sandbox; it is read only to
+/// carry a reopened session's conversation from before its state was its own
+/// (`carry_from_runtime_volumes`).
 pub fn harness_state_volume() -> String {
     crate::config::resource_name("harness-state")
 }
@@ -164,9 +167,12 @@ pub fn state_target(home: &str, layout: Layout) -> String {
     format!("{home}/{}", layout.dir)
 }
 
-/// Persistent harness state is a runtime-owned volume. It intentionally starts
-/// empty: historical host state could contain provider credentials or arbitrary
-/// configuration and is never imported into a harness.
+/// The harness's state directory, named as the volume every session once
+/// shared: a session's becomes its own (`own_state`), and anywhere else the
+/// node's files store never sends that volume, so the run starts on empty
+/// storage of its own. Historical host state could contain provider
+/// credentials or arbitrary configuration and is never imported into a
+/// harness.
 pub fn state_mounts(home: &str, layout: Layout) -> std::io::Result<Vec<Mount>> {
     Ok(vec![Mount::volume(
         harness_state_volume(),
@@ -200,8 +206,9 @@ pub fn own_state(mounts: &mut [Mount], scratch_volume: &str) {
 /// finds no conversation. Before the scratch is first sent into the node's
 /// store, this carries the old scratch volume under the new staging (the
 /// staging wins where both have a file) and copies only this conversation's
-/// transcript out of the shared volume into `state/`, never another
-/// session's. Nothing to carry, or a failure, leaves the launch as it was:
+/// transcript out of the shared state into `state/`, never another
+/// session's: from the node's files store, where `carry_shared_state` puts
+/// it. Nothing to carry, or a failure, leaves the launch as it was:
 /// the reopening is then refused as a conversation the harness no longer has.
 pub async fn carry_from_runtime_volumes(
     backend: &dyn crate::boundary::Backend,
@@ -251,12 +258,27 @@ async fn carry(
         && harness_session_id
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-    if plain && backend.volume_exists(&shared).await {
-        let all = tmp.path().join("shared");
-        backend
-            .export_volume(&shared, &all)
-            .await
-            .map_err(|e| e.to_string())?;
+    if !plain {
+        return Ok(carried);
+    }
+    carry_shared_state(backend).await;
+    // Read where the node keeps it, else copied out of the runtime.
+    let kept = backend
+        .files_for(&shared)
+        .and_then(|store| store.tree(&shared));
+    let all = match kept {
+        Some(tree) => Some(tree),
+        None if backend.volume_exists(&shared).await => {
+            let all = tmp.path().join("shared");
+            backend
+                .export_volume(&shared, &all)
+                .await
+                .map_err(|e| e.to_string())?;
+            Some(all)
+        }
+        None => None,
+    };
+    if let Some(all) = all {
         let projects = all.join("projects");
         for project in std::fs::read_dir(&projects).into_iter().flatten().flatten() {
             let dest = scratch
@@ -284,6 +306,57 @@ async fn carry(
         }
     }
     Ok(carried)
+}
+
+/// Carry the harness state every session once shared out of the runtime's
+/// own volume, where a node before this one kept it (Podman's
+/// `<prefix>-harness-state`), into the node's files store, once: at the
+/// node's start, or on the first reopening that looks for a conversation in
+/// it if the runtime could not be read then. From then on the node reads it
+/// there, never sends it into a sandbox, and leaves the runtime's volume as
+/// it was, for `tracon gc --legacy` to take. `true` when it carried it now;
+/// nothing to carry, or a failure, changes nothing, and a failure is tried
+/// again next time.
+pub async fn carry_shared_state(backend: &dyn crate::boundary::Backend) -> bool {
+    static CARRYING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _one = CARRYING.lock().await;
+    let shared = harness_state_volume();
+    let Some(store) = backend.files_for(&shared) else {
+        return false;
+    };
+    if store.holds(&shared) || !backend.volume_exists(&shared).await {
+        return false;
+    }
+    let lock = crate::workspace::volume_lock(&shared);
+    let _volume = lock.lock().await;
+    let carried = async {
+        let tmp = tempfile::tempdir_in(Config::state_dir()).map_err(|e| e.to_string())?;
+        let out = tmp.path().join("state");
+        backend
+            .export_volume(&shared, &out)
+            .await
+            .map_err(|e| e.to_string())?;
+        store.import(&shared, &out).map_err(|e| e.to_string())
+    }
+    .await;
+    match carried {
+        Ok(()) => {
+            tracing::info!(
+                volume = %shared,
+                store = %store.root().display(),
+                "carried the harness state every session once shared from the runtime's volume into the node's files store; the volume is left for `tracon gc --legacy`"
+            );
+            true
+        }
+        Err(error) => {
+            tracing::warn!(
+                volume = %shared,
+                %error,
+                "could not carry the harness state every session once shared into the node's files store; it is tried again at the next start"
+            );
+            false
+        }
+    }
 }
 
 /// A pre-volume credential database is retired rather than copied forward.

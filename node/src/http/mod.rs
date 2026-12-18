@@ -924,6 +924,14 @@ pub async fn serve(listen: SocketAddr) -> Result<()> {
             Err(error) => tracing::warn!(%error, "could not sweep leftover staging copies"),
         }
     }
+    // Once, from a node that kept it in a runtime volume; beside serving,
+    // since a reopening that needs it first carries it itself.
+    tokio::spawn({
+        let backend = backend.clone();
+        async move {
+            crate::session::materialize::carry_shared_state(backend.as_ref()).await;
+        }
+    });
     let self_reconciles = self_reconciles(&cfg);
     // The node serves first and converges after (`boundary_upkeep`, once the
     // listeners are bound): marked pending, the startup check below waits on

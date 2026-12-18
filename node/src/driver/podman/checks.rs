@@ -28,15 +28,16 @@ pub async fn check_all(cfg: &Config, deep: bool) -> BoundaryReport {
 
     let mut spec = RunSpec::from_config(cfg);
     // Verify the same mount set a session runs, not a bare spec: the socket
-    // check is only meaningful against what is actually mounted. The persistent
-    // mounts (the harness state dir and credential db) are what every session
-    // carries and are added here; the per-session worktree and git-dir mounts
-    // are node-constructed from fixed paths and carry no daemon socket.
-    spec.extra_mounts = crate::session::materialize::state_mounts(
-        &spec.home,
-        crate::adapter::layout(&cfg.harness.id),
-    )
-    .unwrap_or_default();
+    // check is only meaningful against what is actually mounted. Every
+    // session's harness state directory is storage of its sandbox's own,
+    // which its trees are sent into; the rest of what it is sent lands the
+    // same way, from the node's own files, and carries no daemon socket.
+    spec.extra_mounts = vec![crate::runner::Mount::local(
+        crate::session::materialize::state_target(
+            &spec.home,
+            crate::adapter::layout(&cfg.harness.id),
+        ),
+    )];
     let probe = crate::config::resource_name("boundary-probe");
     checks.extend(probe_checks(cfg, &spec, &probe).await);
 
@@ -125,7 +126,7 @@ pub async fn probe_checks(cfg: &Config, spec: &RunSpec, probe: &str) -> Vec<Chec
             checks.push(check_unprivileged(&inspect));
             checks.push(check_no_runtime_socket(&inspect));
             checks.push(check_node_only(cfg, &inspect));
-            let _ = podman(&["rm", "-f", "-i", probe]).await;
+            let _ = podman(&["rm", "-f", "-v", "-i", probe]).await;
         }
         Err(e) => {
             for id in [
@@ -152,7 +153,7 @@ async fn create_sandbox_probe(
 ) -> Result<serde_json::Value, BoundaryError> {
     use crate::driver::CreateSpec;
     use crate::provider::{Bootstrap, Resources};
-    let _ = podman(&["rm", "-f", "-i", probe]).await;
+    let _ = podman(&["rm", "-f", "-v", "-i", probe]).await;
     let mut boundary = spec.clone();
     let mounts = std::mem::take(&mut boundary.extra_mounts);
     let provider = super::PodmanDriver::with_cli(

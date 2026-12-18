@@ -61,8 +61,9 @@ impl Boundary {
 
     /// The node's files store when it keeps `volume`, or is to keep a new
     /// one of this name. Where the driver holds volumes of its own beside
-    /// it, one the store does not keep (a dependency cache, or a workspace a
-    /// node made before its trees were its own) is the driver's.
+    /// it, a dependency cache is the driver's (`sandbox_files::backs`), and a
+    /// tree an older node kept there is read from there until the store holds
+    /// a copy of it.
     fn store_for(&self, volume: &str) -> Option<FilesStore> {
         let store = self.driver.files();
         match self.driver.volumes() {
@@ -366,19 +367,29 @@ impl Backend for Boundary {
         if let Some(claim) = self.claim() {
             return claim.list().await;
         }
+        let store = self.driver.files();
         let mut volumes = match self.driver.volumes() {
             Some(held) => held.list().await?,
             None => Vec::new(),
         };
-        let kept = self
-            .driver
-            .files()
+        // Everything reads the node's copy of a tree it keeps, so the
+        // runtime's volume of the same name is an older node's, and listed
+        // as such beside it.
+        for volume in &mut volumes {
+            volume.superseded = !crate::runner::sandbox_files::is_runtime_cache(&volume.name)
+                && store.holds(&volume.name);
+        }
+        let kept = store
             .list()
             .map_err(|e| BoundaryError::Other(e.to_string()))?;
         volumes.extend(kept);
-        volumes.sort_by(|a, b| a.name.cmp(&b.name));
-        volumes.dedup_by(|a, b| a.name == b.name);
+        volumes.sort_by(|a, b| a.name.cmp(&b.name).then(a.superseded.cmp(&b.superseded)));
+        volumes.dedup_by(|a, b| a.name == b.name && a.superseded == b.superseded);
         Ok(volumes)
+    }
+
+    async fn remove_superseded_volume(&self, volume: &str) -> Result<(), BoundaryError> {
+        self.volumes(volume)?.remove(volume).await
     }
 
     async fn volume_exists(&self, volume: &str) -> bool {

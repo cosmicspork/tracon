@@ -464,7 +464,15 @@ fn what_comes_back_from_which_run() {
     assert!(backs("tracon-prep-a"));
     assert!(!backs("tracon-prep-cache-a"));
     assert!(!backs("tracon-cache-r-a"));
-    assert!(!backs(&crate::session::materialize::harness_state_volume()));
+    assert!(!backs("tracon-cache-base-a"));
+    assert!(!backs("tracon-try-cache-a"));
+    assert!(!backs("another-workspace-a"));
+    // What only a runtime volume held before: kept by the node now.
+    assert!(backs(&crate::session::materialize::harness_state_volume()));
+    assert!(backs(&crate::session::materialize::probe_scratch_volume()));
+    assert!(backs("tracon-try-a"));
+    assert!(backs("tracon-try-a-c0"));
+    assert!(backs("tracon-fetch-a"));
 }
 
 /// A check's copy of something the store keeps is the tree itself, and a
@@ -596,10 +604,11 @@ fn a_files_parent_is_the_sandboxs_own() {
 }
 
 /// A withheld volume is never sent, even though the store keeps it: the run
-/// is handed it as a mount, for the provider to give empty storage of its own.
+/// is given empty storage of its own in its place, never the volume, and a
+/// tree sent inside that place lands in that same storage.
 #[test]
 fn a_withheld_volume_is_provided_not_sent() {
-    let (_dir, store) = store_with("tracon-harness-state");
+    let (dir, store) = store_with("tracon-harness-state");
     let store = store.withholding("tracon-harness-state");
     let mounts = vec![Mount::volume(
         "tracon-harness-state",
@@ -607,8 +616,35 @@ fn a_withheld_volume_is_provided_not_sent() {
         false,
     )];
     let (provided, plan) = store.plan(&mounts).unwrap();
-    assert_eq!(provided, mounts);
+    assert_eq!(provided, vec![Mount::local("/home/h/.claude")]);
     assert!(plan.is_none());
+
+    let seed = dir.path().join("probe");
+    std::fs::create_dir_all(seed.join("harness/plugin")).unwrap();
+    std::fs::write(seed.join("harness/settings.json"), "{}").unwrap();
+    store.import("tracon-probe-scratch", &seed).unwrap();
+    let (provided, plan) = store
+        .plan(&[
+            mounts[0].clone(),
+            Mount::at(
+                "tracon-probe-scratch",
+                "harness/settings.json",
+                "/home/h/.claude/settings.json",
+                true,
+            ),
+            Mount::at(
+                "tracon-probe-scratch",
+                "harness/plugin",
+                "/home/h/.claude/plugin",
+                false,
+            ),
+        ])
+        .unwrap();
+    assert_eq!(provided, vec![Mount::local("/home/h/.claude")]);
+    assert_eq!(
+        plan.unwrap().targets(),
+        ["/home/h/.claude/settings.json", "/home/h/.claude/plugin"]
+    );
 }
 
 /// A store that keeps every volume makes the one a run names before it is
