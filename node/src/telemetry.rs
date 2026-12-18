@@ -22,7 +22,7 @@ use prometheus_client::metrics::histogram::Histogram;
 use prometheus_client::metrics::MetricType;
 use prometheus_client::registry::{Registry, Unit};
 
-use crate::provider::kubernetes::pod::label_value;
+use crate::driver::kubernetes::pod::label_value;
 use crate::runner::RunKind;
 
 /// What a scrape is answered with.
@@ -43,7 +43,7 @@ const IMAGE_BUILD_BUCKETS: &[f64] = &[
 ];
 
 /// A repository's or a channel's name as a label value: what the pod labels
-/// carry for it (`provider::kubernetes::pod::label_value`), empty (absent) when none.
+/// carry for it (`driver::kubernetes::pod::label_value`), empty (absent) when none.
 pub fn name_label(name: Option<&str>) -> String {
     name.and_then(label_value).unwrap_or_default()
 }

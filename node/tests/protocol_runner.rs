@@ -20,13 +20,9 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
-use tracon::provider::capabilities::{
-    Capabilities, Dns, ImageIdentityKind, Privilege, Route, RuntimeSocket, Tier,
-};
-use tracon::provider::{
-    Capacity, CreateSpec, Handle, ImageIdentity, Network, ProviderError, ProviderKind, Resources,
-    SandboxProvider, Status,
-};
+use tracon::driver::testing::Sandboxes;
+use tracon::driver::CreateSpec;
+use tracon::provider::{Handle, ProviderError, Resources, Status};
 use tracon::runner::protocol::ProtocolRunner;
 use tracon::runner::{Mount, Runner, RunnerCommand};
 use tracon_sandbox::carrier::Dial;
@@ -110,11 +106,7 @@ impl Loopback {
 }
 
 #[async_trait]
-impl SandboxProvider for Loopback {
-    fn kind(&self) -> ProviderKind {
-        ProviderKind::Podman
-    }
-
+impl Sandboxes for Loopback {
     async fn create(&self, spec: &CreateSpec<'_>) -> Result<Handle, ProviderError> {
         let name = spec.name.unwrap().to_string();
         self.gone.lock().unwrap().remove(&name);
@@ -217,40 +209,10 @@ impl SandboxProvider for Loopback {
             false => Status::Running,
         })
     }
-
-    async fn image_identity(&self, _: &Handle) -> Result<ImageIdentity, ProviderError> {
-        Err(self.unsupported("image identity"))
-    }
-
-    async fn network(&self, _: &Handle) -> Result<Network, ProviderError> {
-        Err(self.unsupported("network"))
-    }
-
-    async fn verify_isolation(&self, _: &Handle) -> Result<Capabilities, ProviderError> {
-        Ok(self.capabilities())
-    }
-
-    fn capabilities(&self) -> Capabilities {
-        Capabilities {
-            tier: Tier::Container,
-            route: Route::NodeOnly,
-            dns: Dns::None,
-            privilege: Privilege::Unprivileged,
-            runtime_socket: RuntimeSocket::Absent,
-            image_identity: ImageIdentityKind::Exact,
-        }
-    }
-
-    async fn capacity(&self) -> Result<Capacity, ProviderError> {
-        Ok(Capacity {
-            running: 0,
-            limit: None,
-        })
-    }
 }
 
 fn runner(provider: Arc<Loopback>) -> ProtocolRunner {
-    ProtocolRunner::new(provider, "img@sha256:aa")
+    ProtocolRunner::new(provider, "claude", "img@sha256:aa")
         .with_server(support::sandbox_server())
         .with_mounts(vec![Mount::volume("state", "/state", false)])
         .with_connect_within(Duration::from_secs(10))
@@ -392,7 +354,7 @@ async fn fetch_branch_runs_in_the_live_sandbox_and_in_the_nodes_copy_without_one
     store.import(&volume, &ws).unwrap();
 
     let provider = Loopback::new(false);
-    let runner = ProtocolRunner::new(provider.clone(), "img@sha256:aa")
+    let runner = ProtocolRunner::new(provider.clone(), "claude", "img@sha256:aa")
         .with_server(support::sandbox_server())
         .with_connect_within(Duration::from_secs(10))
         .with_files(store.clone());
@@ -590,7 +552,7 @@ async fn a_sandbox_left_running_is_taken_back_by_the_next_node_process() {
             resume_within: Duration::from_secs(10),
             ..Default::default()
         };
-        ProtocolRunner::new(provider.clone(), "img@sha256:aa")
+        ProtocolRunner::new(provider.clone(), "claude", "img@sha256:aa")
             .with_server(Arc::new(SandboxServer::new(&identity, options).unwrap()))
             .with_connect_within(Duration::from_secs(10))
             .with_files(store.clone())

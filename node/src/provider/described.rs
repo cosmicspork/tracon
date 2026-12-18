@@ -2,8 +2,7 @@
 //! keys that size its sandboxes and the figures `node.toml` gives them, and
 //! the words the node uses for it. Shared code asks this rather than
 //! deciding by the runtime's kind; each runtime's own module holds its
-//! answer (a driver's, as `driver::registry` lists it;
-//! `kubernetes::DESCRIBED`).
+//! answer, as `driver::registry` lists it.
 
 use super::capabilities::Capabilities;
 use super::ProviderKind;
@@ -108,21 +107,19 @@ impl Described {
     }
 }
 
-/// The runtime `kind` is.
+/// The runtime `kind` is, as its driver describes it.
 pub fn of(kind: ProviderKind) -> &'static Described {
-    if let Some(def) = crate::driver::registry::of(kind) {
-        return def.described;
-    }
-    &super::kubernetes::DESCRIBED
+    crate::driver::registry::of(kind)
+        .expect("every runtime is a driver")
+        .described
 }
 
 /// The runtime `cfg` runs its sessions on (`[runtime] kind`), for code that
 /// has a configuration and no backend.
 pub fn for_config(cfg: &Config) -> &'static Described {
-    if let Some(def) = crate::driver::registry::find(cfg.runtime.kind.as_str()) {
-        return def.described;
-    }
-    &super::kubernetes::DESCRIBED
+    crate::driver::registry::find(cfg.runtime.kind.as_str())
+        .expect("every runtime is a driver")
+        .described
 }
 
 /// What `cfg` gives the sandboxes of the runtime it names.

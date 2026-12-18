@@ -12,6 +12,7 @@
 //! port, and its boundary check covers the same ground.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context as _, Result};
@@ -20,18 +21,16 @@ use tracon_sandbox::protocol::SpawnSpec;
 use tracon_sandbox::tls::NodeIdentity;
 
 use super::capabilities::{Dns, Route};
-use super::kubernetes::{KubeSandboxOptions, KubeSandboxProvider};
-use super::{
-    Bootstrap, Capabilities, CreateSpec, Handle, ProviderKind, Resources, SandboxProvider,
-};
-use crate::driver::BUNDLE_TARGET;
+use super::{Bootstrap, Capabilities, Handle, ProviderKind, Resources};
+use crate::driver::{CreateSpec, Driver, BUNDLE_TARGET};
 
 /// How long the sandbox has to start and take the node's connection.
 const CONNECT_WITHIN: Duration = Duration::from_secs(60);
 
 pub struct ProbeOptions {
     pub provider: ProviderKind,
-    /// The image to run; `None` is the provider's default ([`default_image`]).
+    /// The image to run; `None` is the runtime's own default
+    /// (`Driver::probe_image`).
     pub image: Option<String>,
     /// The harness bundle for the provider's architecture, holding
     /// `bin/tracon-sandbox`. `None` is this release's for this host, fetched
@@ -41,17 +40,6 @@ pub struct ProbeOptions {
     pub keep: bool,
     /// What to call the sandbox, where the provider names it as asked.
     pub name: Option<String>,
-}
-
-/// The image a probe runs when it is given none: any small image does where
-/// the bundle is mounted from the host; on Kubernetes the sandbox's own image
-/// fetches the bundle (a shell, `curl` or `wget`, `sha256sum` and `tar`), so
-/// it is the stock base the node's sandboxes run.
-pub fn default_image(provider: ProviderKind, cfg: &crate::config::Config) -> String {
-    match provider {
-        ProviderKind::Kubernetes => cfg.sandbox.base_image_ref(),
-        _ => "ubuntu:24.04".into(),
-    }
 }
 
 /// What one probe saw. Each line is printed as it happens.
@@ -71,42 +59,22 @@ pub async fn run(options: ProbeOptions) -> Result<()> {
     let bundle = bundle
         .canonicalize()
         .with_context(|| format!("bundle {}", bundle.display()))?;
+    // The boundary this node's configuration describes: its network,
+    // gateway and proxy, as a session's sandbox gets them.
+    let mut probed = cfg.clone();
+    probed.sandbox.bundle = Some(bundle.clone());
+    let probed = Arc::new(probed);
+    let def = crate::driver::registry::of(options.provider)
+        .ok_or_else(|| anyhow::anyhow!("no {} driver", options.provider.as_str()))?;
+    let driver = (def.build)(&probed, &Default::default());
     let image = options
         .image
         .clone()
-        .unwrap_or_else(|| default_image(options.provider, &cfg));
-    // A pod is made under its name after any pod of that name is removed, so
-    // a name given here could be the node's own pod or another node's
-    // sandbox: on Kubernetes the probe always names its pod itself, uniquely.
-    let name = match options.provider {
-        ProviderKind::Kubernetes => {
-            if let Some(given) = &options.name {
-                bail!(
-                    "--name {given:?} is refused on Kubernetes: a pod of that name would be \
-                     replaced; the probe names its own pod"
-                );
-            }
-            Some(crate::config::resource_name(&format!(
-                "probe-{}",
-                &uuid::Uuid::new_v4().simple().to_string()[..12]
-            )))
-        }
-        _ => options.name.clone(),
-    };
-    let provider: Box<dyn SandboxProvider> = match options.provider {
-        ProviderKind::Kubernetes => Box::new(kubernetes(&cfg, &bundle).await?),
-        // The boundary this node's configuration describes: its network,
-        // gateway and proxy, as a session's sandbox gets them.
-        kind => {
-            let mut cfg = cfg.clone();
-            cfg.sandbox.bundle = Some(bundle.clone());
-            let cfg = std::sync::Arc::new(cfg);
-            let def = crate::driver::registry::of(kind)
-                .ok_or_else(|| anyhow::anyhow!("no {} driver", kind.as_str()))?;
-            let driver = (def.build)(&cfg, &Default::default());
-            Box::new(crate::driver::AsProvider::new(driver, &cfg.harness.id))
-        }
-    };
+        .unwrap_or_else(|| driver.probe_image(&cfg));
+    let name = driver
+        .probe_name(options.name.as_deref())
+        .map_err(anyhow::Error::msg)?;
+    driver.probe_ready().await.map_err(anyhow::Error::msg)?;
     let supervisor = bundle.join("bin/tracon-sandbox");
     if !supervisor.is_file() {
         bail!(
@@ -125,8 +93,9 @@ pub async fn run(options: ProbeOptions) -> Result<()> {
     };
 
     let started = Instant::now();
-    let handle = provider
+    let handle = driver
         .create(&CreateSpec {
+            harness: &probed.harness.id,
             name: name.as_deref(),
             image: &image,
             resources: &Resources::default(),
@@ -141,13 +110,13 @@ pub async fn run(options: ProbeOptions) -> Result<()> {
 
     // Interrupted, the sandbox is still removed (unless it is to be kept).
     let outcome = tokio::select! {
-        outcome = exercise(provider.as_ref(), &server, &handle) => outcome,
+        outcome = exercise(driver.as_ref(), &server, &handle) => outcome,
         _ = tokio::signal::ctrl_c() => Err(anyhow::anyhow!("interrupted")),
     };
     match options.keep {
         true => line("kept", handle.0.clone()),
         false => {
-            provider.destroy(&handle).await.context("destroy")?;
+            driver.destroy(&handle).await.context("destroy")?;
             line("destroyed", handle.0.clone());
         }
     }
@@ -163,41 +132,13 @@ pub async fn run(options: ProbeOptions) -> Result<()> {
     Ok(())
 }
 
-/// The provider this pod's node would make its sandboxes with, from inside
-/// its pod, on `bundle`; its listener bound now, so a port the running node
-/// holds is said before any pod is made.
-async fn kubernetes(
-    cfg: &crate::config::Config,
-    bundle: &std::path::Path,
-) -> Result<KubeSandboxProvider> {
-    let mut cfg = cfg.clone();
-    cfg.sandbox.bundle = Some(bundle.to_path_buf());
-    let backend = crate::boundary::kubernetes::KubeBackend::new(&cfg);
-    let spec = backend
-        .spec()
-        .map_err(|why| anyhow::anyhow!("run the probe inside the node's pod: {why}"))?;
-    let client = backend.client().await.map_err(anyhow::Error::msg)?;
-    let provider = KubeSandboxProvider::new(client, KubeSandboxOptions::from_config(&cfg, spec));
-    let listen = provider.options().listen;
-    match crate::provider::kubernetes::Dispatcher::bind(listen).await {
-        Ok(_) => Ok(provider),
-        Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => bail!(
-            "port {} is already taken, most likely by the node itself serving its sandboxes: \
-             the probe is for a pod whose node is not serving yet; once it is, the node's \
-             boundary check (`tracon check-boundary --deep`) covers the same ground",
-            listen.port()
-        ),
-        Err(error) => bail!("listen for the sandbox on {listen}: {error}"),
-    }
-}
-
 async fn exercise(
-    provider: &dyn SandboxProvider,
+    driver: &dyn Driver,
     server: &SandboxServer,
     handle: &Handle,
 ) -> Result<Capabilities> {
     let started = Instant::now();
-    let conn = provider
+    let conn = driver
         .connect(handle, server, CONNECT_WITHIN)
         .await
         .context("connect to the sandbox")?;
@@ -238,10 +179,8 @@ async fn exercise(
         bail!("the sandbox could write to the bundle");
     }
 
-    let caps = provider
-        .verify_isolation(handle)
-        .await
-        .context("verify isolation")?;
+    let observed = driver.observe(handle).await.context("verify isolation")?;
+    let caps = observed.isolation.context("verify isolation")?;
     line(
         "isolation",
         format!(
@@ -254,9 +193,9 @@ async fn exercise(
             caps.image_identity.as_str()
         ),
     );
-    let network = provider.network(handle).await?;
+    let network = observed.network?;
     line("routes", network.destinations.join(", "));
-    let image = provider.image_identity(handle).await?;
+    let image = observed.image?;
     line("image", format!("{image:?}"));
     conn.shutdown().await.context("shut the sandbox down")?;
     Ok(caps)

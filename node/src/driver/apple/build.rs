@@ -11,7 +11,7 @@ use async_trait::async_trait;
 use super::cli::{CliError, ContainerCli};
 use super::AppleDriver;
 use crate::boundary::{log_tail, BuildFailure, BuiltImage, ImageBuild, ImageBuilder, Presence};
-use crate::driver::{AsProvider, Driver};
+use crate::driver::Driver;
 use crate::runner::{Runner as _, RunnerCommand};
 
 /// Where a build's steps reach their grant, on the build sandbox's loopback.
@@ -389,10 +389,8 @@ impl ImageBuilder for AppleDriver {
         let name = crate::config::resource_name(&format!("b-{}", &id[id.len() - 12..]));
         let built = async {
             let held = crate::sandbox_images::Held::start(
-                Arc::new(AsProvider::new(
-                    Arc::new(self.build_driver()),
-                    &self.cfg.harness.id,
-                )),
+                Arc::new(self.build_driver()),
+                &self.cfg.harness.id,
                 None,
                 server,
                 &name,

@@ -1,5 +1,5 @@
 //! How much room there is for one more sandbox on a cluster
-//! (`provider::kubernetes::room`), and how a sandbox on this node's own
+//! (`driver::kubernetes::room`), and how a sandbox on this node's own
 //! machine is sized, for Apple's VMs and Podman's containers.
 //!
 //! This node's own machine is not measured. A Mac compresses and swaps

@@ -819,7 +819,10 @@ A runtime is a driver (`driver::Driver`, listed in `driver::registry`): it makes
 reaches, reads back and removes sandboxes and proves its own boundary, while what the
 node does the same way on every runtime (runners over the sandbox protocol, egress
 grants, the trees it keeps in its files store) is written once over any driver
-(`driver::Boundary`). Podman and Apple are drivers today; Kubernetes follows. The
+(`driver::Boundary`). Each runtime is one module under `driver/` and one line in the
+registry; what only some runtimes have (committing a sandbox, a builder, volumes of
+their own, a cluster's room and evictions) is an optional part of the trait with a
+default, never a branch on the runtime's name. The
 harness reaches exactly two things: allowlisted provider hosts through the proxy, and
 the node through the forward. A third tunnel carries the node's per-client egress proxy,
 which opens nothing to a caller that presents no grant. The proxy never dials this machine or its link for a grant. In a cluster it sits
@@ -900,7 +903,7 @@ repository's short name), `tracon.dev/channel`, `tracon.dev/harness` (the adapte
 on session pods and harness probes) and `tracon.dev/phase` (on session pods). A
 cluster's metrics stack joins its per-pod CPU and memory to these through
 `kube_pod_labels` rather than parsing pod-name prefixes, which are not a contract.
-Values are sanitized to what a label allows (`provider::kubernetes::pod::label_value`:
+Values are sanitized to what a label allows (`driver::kubernetes::pod::label_value`:
 lowercased, other characters made `-`, at most 63) and left out when nothing is left.
 Labels are readable by anyone with `get pods`, so none is ever a credential, a branch,
 a prompt or a path; the owner of a repository is left out too. A session's labels live
@@ -944,7 +947,7 @@ architecture than the pinned base, by its selector or its nodes' labels.
 session's pod and one check's pod (`resources.session` plus `resources.command`) do not
 fit on the node pod's machine, or on the roomiest node of the pool (a pool with no node
 has room to wait for, `Fit::awaits_node`): allocatable less the requests of the pods bound there
-that have not ended (`provider::kubernetes::room`), read with cluster-wide read-only
+that have not ended (`driver::kubernetes::room`), read with cluster-wide read-only
 `get`/`list` on `nodes` and `pods` and kept for 3 s. `[runtime.kubernetes] max_sessions` still
 caps the count. A node that cannot read them places by count and records why
 (`capacity.unread` in the placement event).

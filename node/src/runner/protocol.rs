@@ -1,8 +1,8 @@
-//! A runner that makes a sandbox with a [`SandboxProvider`] and runs each
-//! command in it over the sandbox protocol: the provider starts
-//! `tracon-sandbox`, the sandbox proves a token issued for this one run, and
-//! the command's argv, environment, working directory, stdio and exit status
-//! all travel over that connection. Nothing here knows which provider it is.
+//! A runner that makes a sandbox with a [`Driver`] and runs each command in
+//! it over the sandbox protocol: the driver starts `tracon-sandbox`, the
+//! sandbox proves a token issued for this one run, and the command's argv,
+//! environment, working directory, stdio and exit status all travel over
+//! that connection. Nothing here knows which runtime it is.
 //!
 //! One sandbox per command, as one container per command before it, under
 //! the name the command was given, so `kill` and the session's services find
@@ -20,9 +20,8 @@ use tracon_sandbox::tls::NodeIdentity;
 
 use super::tunnels::TunnelSpec;
 use super::{Exit, Mount, OutputWatch, Runner, RunnerCommand, RunnerError, Sidecar, Spawned};
-use crate::provider::{
-    Bootstrap, CreateSpec, Handle, ProviderError, Resources, SandboxProvider, Shape, Status,
-};
+use crate::driver::{CreateSpec, Driver};
+use crate::provider::{Bootstrap, Handle, ProviderError, Resources, Shape, Status};
 use crate::telemetry::{run_kind, telemetry};
 
 /// How long a sandbox has to start and connect.
@@ -97,11 +96,11 @@ fn running() -> &'static Mutex<HashMap<String, (Handle, String)>> {
     RUNNING.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// While a run's connection is down, ask the provider after its sandbox:
+/// While a run's connection is down, ask the driver after its sandbox:
 /// one that has stopped or gone will never redial, so its run ends now
 /// rather than at the end of the resume window.
 fn end_if_gone(
-    provider: Arc<dyn SandboxProvider>,
+    driver: Arc<dyn Driver>,
     server: Arc<SandboxServer>,
     handle: Handle,
     conn: &SandboxConn,
@@ -129,7 +128,7 @@ fn end_if_gone(
                     Some(conn) if conn.is_connected() => break,
                     Some(_) => {}
                 }
-                let status = provider.status(&handle).await;
+                let status = driver.status(&handle).await;
                 match status {
                     Ok(Status::Exited { .. } | Status::Lost) | Err(ProviderError::NotFound(_)) => {
                         tracing::warn!(sandbox = %handle.0, %run, "a sandbox stopped while its connection was down; its run is over");
@@ -331,7 +330,10 @@ pub trait ImageIdentity: Send + Sync {
 }
 
 pub struct ProtocolRunner {
-    provider: Arc<dyn SandboxProvider>,
+    driver: Arc<dyn Driver>,
+    /// The harness each sandbox is made for, whose state layout its
+    /// environment names.
+    harness: String,
     /// `None` for this process's own, `node_server`.
     server: Option<Arc<SandboxServer>>,
     /// The image a command that names none runs in.
@@ -359,20 +361,16 @@ pub struct ProtocolRunner {
     /// under what each sets itself: for a provider that does not set it on
     /// the sandbox, whose supervisor's own environment is the provider's.
     env: Vec<(String, String)>,
-    /// This node's machine, where its sandboxes share it (Apple, Podman):
-    /// how each sandbox is sized. Nothing is refused for memory here; the
-    /// machine is bounded by counts (`provider::room`).
+    /// How each sandbox is sized for a repository's own figure (`[[repo]]
+    /// memory`), on the runtime's terms (`provider::room`).
     host_room: Option<crate::provider::room::HostRoom>,
-    /// Where sandboxes are not on this node's machine (Kubernetes): the
-    /// configuration and runtime a repository's own figure (`[[repo]]
-    /// memory`) sizes each sandbox by.
-    figures: Option<(crate::config::Config, crate::provider::ProviderKind)>,
 }
 
 impl ProtocolRunner {
-    pub fn new(provider: Arc<dyn SandboxProvider>, image: impl Into<String>) -> Self {
+    pub fn new(driver: Arc<dyn Driver>, harness: &str, image: impl Into<String>) -> Self {
         ProtocolRunner {
-            provider,
+            driver,
+            harness: harness.to_string(),
             server: None,
             image: image.into(),
             extra_mounts: Vec::new(),
@@ -385,20 +383,7 @@ impl ProtocolRunner {
             sandbox_services: false,
             env: Vec::new(),
             host_room: None,
-            figures: None,
         }
-    }
-
-    /// Size each sandbox by its repository's own figure on `runtime`
-    /// (`provider::memory::limit`), where the run's labels name a repository
-    /// that states one; any other keeps this runner's `resources`.
-    pub fn with_figures(
-        mut self,
-        cfg: crate::config::Config,
-        runtime: crate::provider::ProviderKind,
-    ) -> Self {
-        self.figures = Some((cfg, runtime));
-        self
     }
 
     /// Size the sandboxes this runner makes on `room` (`provider::room`).
@@ -629,9 +614,9 @@ impl ProtocolRunner {
         provided: &[Mount],
         image: &str,
     ) -> Result<(Handle, SandboxConn, Teardown), RunnerError> {
-        // On a machine, a repository that states its own figure
-        // (`[[repo]] memory`) sizes the sandbox: the figure for a check, it
-        // and the harness's for a session (`provider::memory::limit`).
+        // A repository that states its own figure (`[[repo]] memory`) sizes
+        // the sandbox: the figure for a check, it and the harness's for a
+        // session (`provider::memory::limit`).
         let mut sized = None;
         if let Some(room) = &self.host_room {
             let figure = cmd
@@ -647,27 +632,6 @@ impl ProtocolRunner {
                     });
             }
         }
-        if let (None, Some((cfg, runtime))) = (&self.host_room, &self.figures) {
-            let figure = cmd.labels.memory.or_else(|| {
-                cmd.labels
-                    .repo
-                    .as_deref()
-                    .and_then(|repo| crate::provider::memory::repo_figure_named(cfg, repo))
-            });
-            if figure.is_some() && shape != Shape::Probe {
-                let limit = crate::provider::memory::limit(
-                    cfg,
-                    *runtime,
-                    figure,
-                    None,
-                    shape == Shape::Command,
-                );
-                sized = Some(Resources {
-                    memory_bytes: limit.bytes,
-                    ..Resources::default()
-                });
-            }
-        }
         let resources = sized.unwrap_or_default();
         let resources = &resources;
         let run = format!("{name}:{}", uuid::Uuid::now_v7().simple());
@@ -680,8 +644,9 @@ impl ProtocolRunner {
         let created = {
             // While the sandbox is made, not while it runs.
             let _images = crate::boundary::reconcile::images_in_use().await;
-            self.provider
+            self.driver
                 .create(&CreateSpec {
+                    harness: &self.harness,
                     name: Some(name),
                     image,
                     resources,
@@ -700,7 +665,7 @@ impl ProtocolRunner {
             }
         };
         let teardown = Teardown {
-            provider: self.provider.clone(),
+            driver: self.driver.clone(),
             server: server.clone(),
             name: name.to_string(),
             handle: handle.clone(),
@@ -715,7 +680,7 @@ impl ProtocolRunner {
             .unwrap()
             .insert(name.to_string(), (handle.clone(), teardown.run.clone()));
         let conn = match self
-            .provider
+            .driver
             .connect(&handle, server, self.connect_within)
             .await
         {
@@ -725,7 +690,7 @@ impl ProtocolRunner {
                 return Err(failed(error, || format!("connect to sandbox {name}")));
             }
         };
-        end_if_gone(self.provider.clone(), server.clone(), handle.clone(), &conn);
+        end_if_gone(self.driver.clone(), server.clone(), handle.clone(), &conn);
         let mut teardown = teardown;
         teardown.conn = Some(conn.clone());
         Ok((handle, conn, teardown))
@@ -746,14 +711,14 @@ impl ProtocolRunner {
         // What this process knew of it as the one that left it, if it is.
         sessions().lock().unwrap().remove(name);
         let Some(digest) = record.digest() else {
-            let _ = self.provider.destroy(&handle).await;
+            let _ = self.driver.destroy(&handle).await;
             return Err(RunnerError::Other(format!(
                 "sandbox {name}: its record is unreadable"
             )));
         };
         let conn = server.restore(&record.run, digest);
         let teardown = Teardown {
-            provider: self.provider.clone(),
+            driver: self.driver.clone(),
             server: server.clone(),
             name: name.to_string(),
             handle: handle.clone(),
@@ -767,7 +732,7 @@ impl ProtocolRunner {
             .lock()
             .unwrap()
             .insert(name.to_string(), (handle.clone(), record.run.clone()));
-        if let Err(error) = self.provider.reattach(&handle, server, &conn).await {
+        if let Err(error) = self.driver.reattach(&handle, server, &conn).await {
             teardown.finish().await;
             return Err(failed(error, || format!("take sandbox {name} back")));
         }
@@ -783,7 +748,7 @@ impl ProtocolRunner {
             )));
         }
         tracing::info!(sandbox = %name, run = %record.run, "took back a sandbox the previous node process left running");
-        end_if_gone(self.provider.clone(), server.clone(), handle.clone(), &conn);
+        end_if_gone(self.driver.clone(), server.clone(), handle.clone(), &conn);
         if let Some(id) = record.harness {
             // Usually gone already: the node closed its stdin as it stopped.
             let harness = conn.process(id);
@@ -794,7 +759,7 @@ impl ProtocolRunner {
     }
 }
 
-/// A provider's error as the runner's: a refusal for capacity keeps its
+/// A driver's error as the runner's: a refusal for capacity keeps its
 /// classification, anything else is said as `what` failed.
 fn failed(error: ProviderError, what: impl FnOnce() -> String) -> RunnerError {
     match error {
@@ -822,13 +787,13 @@ impl ProtocolRunner {
             .as_ref()
             .map_or(true, |output| exit_code(output.status) > 128);
         let evicted = match killed {
-            true => teardown.provider.evicted(&teardown.handle).await,
+            true => teardown.driver.evicted(&teardown.handle).await,
             false => None,
         };
         let taken_back = teardown.conclude().await;
         if let Some(why) = evicted {
             return Err(RunnerError::Refused {
-                reason: crate::provider::kubernetes::pod::EVICTED,
+                reason: super::EVICTED,
                 message: format!("{name}: {why}"),
             });
         }
@@ -871,7 +836,7 @@ struct Started {
 /// or from a task of its own when the run is dropped half way (a timeout, a
 /// cancelled caller).
 struct Teardown {
-    provider: Arc<dyn SandboxProvider>,
+    driver: Arc<dyn Driver>,
     server: Arc<SandboxServer>,
     name: String,
     handle: Handle,
@@ -895,7 +860,7 @@ impl Teardown {
         self.armed = false;
         let _tunnels = std::mem::take(&mut self.tunnels);
         teardown(
-            self.provider.clone(),
+            self.driver.clone(),
             self.server.clone(),
             self.name.clone(),
             self.handle.clone(),
@@ -917,7 +882,7 @@ impl Drop for Teardown {
         };
         drop(std::mem::take(&mut self.tunnels));
         runtime.spawn(teardown(
-            self.provider.clone(),
+            self.driver.clone(),
             self.server.clone(),
             self.name.clone(),
             self.handle.clone(),
@@ -929,7 +894,7 @@ impl Drop for Teardown {
 }
 
 async fn teardown(
-    provider: Arc<dyn SandboxProvider>,
+    driver: Arc<dyn Driver>,
     server: Arc<SandboxServer>,
     name: String,
     handle: Handle,
@@ -965,7 +930,7 @@ async fn teardown(
             map.remove(&name);
         }
     }
-    if let Err(error) = provider.destroy(&handle).await {
+    if let Err(error) = driver.destroy(&handle).await {
         tracing::warn!(sandbox = %handle.0, %error, "could not remove a sandbox");
     }
     taken_back
@@ -1126,7 +1091,7 @@ impl Runner for ProtocolRunner {
         let handle = running
             .map(|(handle, _)| handle)
             .unwrap_or_else(|| Handle(name.to_string()));
-        self.provider
+        self.driver
             .destroy(&handle)
             .await
             .map_err(|e| RunnerError::Other(format!("remove sandbox {name}: {e}")))

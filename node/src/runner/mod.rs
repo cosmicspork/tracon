@@ -188,7 +188,7 @@ impl RunKind {
 
 /// What a run means to someone reading the cluster: its kind, and the
 /// repository, channel, harness and phase it was run for. Rendered as pod
-/// labels on Kubernetes (`provider::kubernetes::pod`), where a metrics stack joins them to
+/// labels on Kubernetes (`driver::kubernetes::pod`), where a metrics stack joins them to
 /// a pod's CPU and memory. Values are the raw names; the runtime sanitizes
 /// them. Nothing here may be a secret, a branch, a path or a prompt: labels
 /// are readable by anyone with `get pods`.
@@ -283,15 +283,25 @@ impl RunnerCommand {
     }
 }
 
+/// What a refusal for a sandbox its runtime's scheduler found no room for
+/// is classified as (`RunnerError::Refused::reason`): a session's start is
+/// placed again on it, and a check reports it as its result.
+pub const UNSCHEDULABLE: &str = "unschedulable";
+
+/// What a run whose sandbox its machine put out is classified as
+/// (`RunnerError::Refused::reason`): the machine ran short (of memory,
+/// usually), which says nothing about its command.
+pub const EVICTED: &str = "evicted";
+
 #[derive(Debug, thiserror::Error)]
 pub enum RunnerError {
     #[error("spawn: {0}")]
     Spawn(#[from] std::io::Error),
     #[error("{0}")]
     Other(String),
-    /// The provider refused to run the command before anything of it
+    /// The runtime refused to run the command before anything of it
     /// started: the cluster for lack of capacity. `reason` classifies it
-    /// (`provider::kubernetes::pod::Refusal::as_str`); `message` says why, and
+    /// (`driver::kubernetes::pod::Refusal::as_str`); `message` says why, and
     /// for capacity names the resource and the setting that sizes it.
     #[error("{message}")]
     Refused {

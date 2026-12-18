@@ -32,13 +32,13 @@ use crate::{
 };
 
 /// The scheduler's refusal of a session's pod, in its words, when that is
-/// why its harness did not launch (`provider::kubernetes::pod::UNSCHEDULABLE`).
+/// why its harness did not launch (`runner::UNSCHEDULABLE`).
 fn unschedulable(error: &crate::adapter::AdapterError) -> Option<String> {
     match error {
         crate::adapter::AdapterError::Runner(crate::runner::RunnerError::Refused {
             reason,
             message,
-        }) if *reason == crate::provider::kubernetes::pod::UNSCHEDULABLE => Some(message.clone()),
+        }) if *reason == crate::runner::UNSCHEDULABLE => Some(message.clone()),
         _ => None,
     }
 }

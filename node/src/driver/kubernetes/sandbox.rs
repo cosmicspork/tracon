@@ -55,15 +55,12 @@
 //! left in `/cache` and `/work` is then read back over the files channel and
 //! layered onto the image the pod ran, by the node's builder
 //! (`[runtime.kubernetes.builder]`), which pushes it where the sandboxes'
-//! pods pull from ([`KubeSandboxProvider::with_snapshots`]). The pod's other
+//! pods pull from ([`Pods::with_snapshots`]). The pod's other
 //! storage (its home, `/tmp`) is its own and goes with it, as it does for a
 //! session.
 //!
 //! Isolation is read back from the API (the admitted pod, the policies),
 //! never from inside.
-
-pub mod pod;
-pub mod room;
 
 use std::collections::{BTreeMap, HashMap};
 use std::net::{IpAddr, SocketAddr};
@@ -71,7 +68,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use async_trait::async_trait;
 use k8s_openapi::api::core::v1::{
     Affinity, Capabilities as PodCapabilities, Container, EmptyDirVolumeSource, EnvVar, Event,
     HostAlias, Pod, PodAffinity, PodAffinityTerm, PodDNSConfig, PodSchedulingGate,
@@ -86,82 +82,18 @@ use kube::Api;
 use tokio::net::TcpStream;
 use tracon_sandbox::node::{SandboxConn, SandboxError, SandboxServer};
 
-use self::pod::{
-    harness_status, normalize_image_id, pending_reason, pod_labels, quota_refused, refusal,
+use super::pod::{
+    self, harness_status, normalize_image_id, pending_reason, pod_labels, quota_refused, refusal,
     refusal_error, sandbox_status, KubeSpec, Refusal, ScaleUp, Sizing, HARNESS_CONTAINER,
     NODE_LABEL, PROBE_GATE, ROLE_LABEL, SCRATCH_MOUNT, SESSION_LABEL, SHM_VOLUME,
 };
-use super::capabilities::{
-    Capabilities, Dns, ImageIdentityKind, Privilege, Route, RuntimeSocket, Tier,
+use crate::driver::{CreateSpec, BUNDLE_TARGET};
+use crate::provider::capabilities::{Capabilities, Dns, Route};
+use crate::provider::{
+    Capacity, Handle, ImageIdentity, Network, ProviderError, Shape, SnapshotId, Status,
 };
-use super::described::{size, Described, Figures, Fitting, Keys};
-use super::{
-    Capacity, CreateSpec, Handle, ImageIdentity, Network, ProviderError, ProviderKind,
-    SandboxProvider, Shape, SnapshotId, Status,
-};
-use crate::driver::BUNDLE_TARGET;
 use crate::runner::RunnerError;
 use crate::telemetry::{run_kind, telemetry};
-
-/// Kubernetes as it describes itself (`provider::described`). What the
-/// checks establish: a pod with no privileges, no resolver and one route,
-/// to the node pod's sandbox port.
-pub static DESCRIBED: Described = Described::new(
-    ProviderKind::Kubernetes,
-    Capabilities {
-        tier: Tier::Container,
-        route: Route::NodeOnly,
-        dns: Dns::None,
-        privilege: Privilege::Unprivileged,
-        runtime_socket: RuntimeSocket::Absent,
-        image_identity: ImageIdentityKind::Exact,
-    },
-    "Kubernetes runtime",
-    Keys {
-        memory: "runtime.kubernetes.memory",
-        check_memory: "runtime.kubernetes.resources.command.memory_limit",
-        cpu: "runtime.kubernetes.cpu",
-    },
-    Some(
-        "run `tracon check-boundary --deep` at the node for detail: the cluster, the node's \
-         service account and its sandbox pool are what this check reads; then Set up again \
-         under Settings › Nodes",
-    ),
-    figures,
-);
-
-/// `[runtime.kubernetes]`: the session pod's and the check pod's specs
-/// (`limits::apply` writes `memory`, `cpu` and `disk` into the session
-/// pod's). The cluster says when it has no room, so checks are not counted.
-fn figures(cfg: &crate::config::Config) -> Figures {
-    let resources = &cfg.runtime.kubernetes.resources;
-    let session = resources.session();
-    let command = resources.command();
-    let millis = room::millis(&session.cpu_request);
-    Figures {
-        max_sessions: cfg
-            .runtime
-            .kubernetes
-            .max_sessions
-            .or(cfg.placement.local_limit),
-        max_checks: None,
-        memory: size(&session.memory_limit),
-        check_memory: size(&command.memory_limit),
-        fitting: Fitting::Capped,
-        cpu: (millis > 0).then_some(millis as f64 / 1000.0),
-        disk_bytes: session
-            .disk_limit
-            .as_deref()
-            .map(room::bytes)
-            .filter(|bytes| *bytes > 0),
-        check_sizing: Some(format!(
-            " A check pod requests {} of memory and may use up to {} \
-             ([runtime.kubernetes.resources.command]), so its machine needs about that much \
-             free beside everything else it runs.",
-            command.memory_request, command.memory_limit
-        )),
-    }
-}
 
 /// The role a sandbox pod carries (`tracon.dev/role`), which its own
 /// NetworkPolicy selects. Not `harness`, the role of the pods an older node
@@ -851,7 +783,7 @@ struct Pending {
     begun: Instant,
 }
 
-pub struct KubeSandboxProvider {
+pub struct Pods {
     client: kube::Client,
     options: KubeSandboxOptions,
     /// The provider's own listener, where `listen` asks for any port: its
@@ -884,7 +816,7 @@ fn figure_sized(
         return pod;
     };
     pod.memory_limit = bytes.to_string();
-    let request = self::room::bytes(&pod.memory_request);
+    let request = super::room::bytes(&pod.memory_request);
     if request > bytes {
         pod.memory_request = bytes.to_string();
     }
@@ -943,9 +875,9 @@ fn unschedulable_grace(k: &KubeSpec, scale_up: &ScaleUp) -> Duration {
     }
 }
 
-impl KubeSandboxProvider {
+impl Pods {
     pub fn new(client: kube::Client, options: KubeSandboxOptions) -> Self {
-        KubeSandboxProvider {
+        Pods {
             client,
             options,
             any_port: tokio::sync::OnceCell::new(),
@@ -963,6 +895,11 @@ impl KubeSandboxProvider {
 
     pub fn options(&self) -> &KubeSandboxOptions {
         &self.options
+    }
+
+    /// How its sandboxes are snapshotted, where the node can build images.
+    pub fn snapshots(&self) -> Option<&Snapshots> {
+        self.snapshots.as_ref()
     }
 
     pub fn client(&self) -> kube::Client {
@@ -1046,7 +983,19 @@ impl KubeSandboxProvider {
         bundles: &BundleDigests,
         gated: bool,
     ) -> Result<Pod, ProviderError> {
-        let k = &self.options.spec;
+        self.render_as(&self.options.spec, name, spec, dial, bundles, gated)
+    }
+
+    /// [`Self::render`], with `k` in place of the options' spec.
+    fn render_as(
+        &self,
+        k: &KubeSpec,
+        name: &str,
+        spec: &CreateSpec<'_>,
+        dial: &str,
+        bundles: &BundleDigests,
+        gated: bool,
+    ) -> Result<Pod, ProviderError> {
         let sizing = sizing(spec.shape);
         let mut labels = pod_labels(name, spec.labels, sizing);
         labels.extend(sandbox_pod_labels());
@@ -1616,13 +1565,10 @@ fn loopback(ip: &str) -> bool {
     ip.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
-#[async_trait]
-impl SandboxProvider for KubeSandboxProvider {
-    fn kind(&self) -> ProviderKind {
-        ProviderKind::Kubernetes
-    }
-
-    async fn create(&self, spec: &CreateSpec<'_>) -> Result<Handle, ProviderError> {
+/// What the driver does with one sandbox pod.
+impl Pods {
+    /// A pod for `spec`, laid out for its harness.
+    pub async fn create(&self, spec: &CreateSpec<'_>) -> Result<Handle, ProviderError> {
         let name = match spec.name {
             Some(name) if !name.is_empty() => name.to_string(),
             _ => crate::config::resource_name(&format!(
@@ -1634,7 +1580,15 @@ impl SandboxProvider for KubeSandboxProvider {
         let kind = run_kind(spec.labels.kind, sizing.as_str());
         let dispatcher = self.dispatcher().await?;
         let bundles = self.bundles(&dispatcher, spec.shape).await?;
-        let pod = self.render(&name, spec, &self.advertise(&dispatcher), &bundles, false)?;
+        let k = self.options.spec.with_harness(spec.harness);
+        let pod = self.render_as(
+            &k,
+            &name,
+            spec,
+            &self.advertise(&dispatcher),
+            &bundles,
+            false,
+        )?;
         let pods = self.pods();
         // Left by an earlier run of the same name.
         let _ = pods
@@ -1678,7 +1632,7 @@ impl SandboxProvider for KubeSandboxProvider {
     /// address from the moment the pod has one; then for its connection
     /// (bounded by `within`). A connection that fails its handshake is not
     /// the supervisor's, and the next is waited for.
-    async fn connect(
+    pub async fn connect(
         &self,
         handle: &Handle,
         server: &SandboxServer,
@@ -1838,7 +1792,7 @@ impl SandboxProvider for KubeSandboxProvider {
 
     /// Expect the pod at its addresses again, as `connect` did once it had
     /// connected: its resume secret is taken from there alone.
-    async fn reattach(
+    pub async fn reattach(
         &self,
         handle: &Handle,
         server: &SandboxServer,
@@ -1862,7 +1816,7 @@ impl SandboxProvider for KubeSandboxProvider {
     /// What the preparation left in the pod ([`SNAPSHOT_TREES`]), read back
     /// over `conn` into the builder's scratch and built onto `image` as
     /// `reference`, labelled with `labels`, and pushed: the pinned image.
-    async fn snapshot_from(
+    pub async fn snapshot_from(
         &self,
         handle: &Handle,
         conn: &SandboxConn,
@@ -1871,7 +1825,10 @@ impl SandboxProvider for KubeSandboxProvider {
         labels: &[(String, String)],
     ) -> Result<SnapshotId, ProviderError> {
         let Some(snapshots) = &self.snapshots else {
-            return Err(self.unsupported("snapshot"));
+            return Err(ProviderError::Unsupported {
+                provider: "kubernetes",
+                operation: "snapshot",
+            });
         };
         let scratch = snapshots
             .builder
@@ -1943,7 +1900,7 @@ impl SandboxProvider for KubeSandboxProvider {
         Ok(SnapshotId(built.image))
     }
 
-    async fn destroy(&self, handle: &Handle) -> Result<(), ProviderError> {
+    pub async fn destroy(&self, handle: &Handle) -> Result<(), ProviderError> {
         self.pending.lock().unwrap().remove(&handle.0);
         match self
             .pods()
@@ -1956,7 +1913,7 @@ impl SandboxProvider for KubeSandboxProvider {
         }
     }
 
-    async fn status(&self, handle: &Handle) -> Result<Status, ProviderError> {
+    pub async fn status(&self, handle: &Handle) -> Result<Status, ProviderError> {
         let pod = match self.pods().get_opt(&handle.0).await {
             Ok(Some(pod)) => pod,
             Ok(None) => return Ok(Status::Lost),
@@ -1965,13 +1922,13 @@ impl SandboxProvider for KubeSandboxProvider {
         Ok(sandbox_status(&pod.status.unwrap_or_default()))
     }
 
-    async fn evicted(&self, handle: &Handle) -> Option<String> {
+    pub async fn evicted(&self, handle: &Handle) -> Option<String> {
         let pod = self.pods().get_opt(&handle.0).await.ok()??;
         let machine = pod.spec.as_ref().and_then(|spec| spec.node_name.as_deref());
         pod::evicted(pod.status.as_ref()?, machine)
     }
 
-    async fn image_identity(&self, handle: &Handle) -> Result<ImageIdentity, ProviderError> {
+    pub async fn image_identity(&self, handle: &Handle) -> Result<ImageIdentity, ProviderError> {
         // The kubelet posts the running container's `imageID` a moment after
         // the container starts, so a sandbox can say hello before its pod's
         // status names the digest: re-read the pod for a bounded while.
@@ -2007,7 +1964,7 @@ impl SandboxProvider for KubeSandboxProvider {
         Ok(ImageIdentity::Exact { digest })
     }
 
-    async fn network(&self, handle: &Handle) -> Result<Network, ProviderError> {
+    pub async fn network(&self, handle: &Handle) -> Result<Network, ProviderError> {
         let pod = self
             .pods()
             .get_opt(&handle.0)
@@ -2025,7 +1982,7 @@ impl SandboxProvider for KubeSandboxProvider {
         })
     }
 
-    async fn verify_isolation(&self, handle: &Handle) -> Result<Capabilities, ProviderError> {
+    pub async fn verify_isolation(&self, handle: &Handle) -> Result<Capabilities, ProviderError> {
         let pod = self
             .pods()
             .get_opt(&handle.0)
@@ -2049,7 +2006,7 @@ impl SandboxProvider for KubeSandboxProvider {
         let port = i32::from(self.dispatcher().await?.local_addr().port());
         let route = match self.policies().get_opt(&sandbox_policy()).await {
             Ok(Some(policy)) => {
-                match crate::boundary::kubernetes::checks::sandbox_policy_shape(&policy, port) {
+                match crate::driver::kubernetes::checks::sandbox_policy_shape(&policy, port) {
                     Ok(()) => match self.policies().list(&ListParams::default()).await {
                         Ok(listed) => {
                             let wider =
@@ -2081,15 +2038,11 @@ impl SandboxProvider for KubeSandboxProvider {
         };
         Ok(Capabilities {
             route,
-            ..self.capabilities()
+            ..super::DESCRIBED.capabilities
         })
     }
 
-    fn capabilities(&self) -> Capabilities {
-        DESCRIBED.capabilities
-    }
-
-    async fn capacity(&self) -> Result<Capacity, ProviderError> {
+    pub async fn capacity(&self) -> Result<Capacity, ProviderError> {
         let selector = sandbox_pod_labels()
             .iter()
             .map(|(key, value)| format!("{key}={value}"))

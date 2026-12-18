@@ -13,18 +13,19 @@
 //!
 //! Each driver is one module here and one line in [`registry::DRIVERS`].
 
-mod adapter;
 pub mod apple;
 mod boundary;
+pub mod kubernetes;
 pub mod podman;
 pub mod registry;
+#[cfg(any(test, feature = "test-support"))]
+pub mod testing;
 
 use std::time::Duration;
 
 use async_trait::async_trait;
 use tracon_sandbox::node::{SandboxConn, SandboxServer};
 
-pub use adapter::AsProvider;
 pub use boundary::{protocol_runner, Boundary};
 pub use registry::{Ctx, Def};
 
@@ -91,14 +92,15 @@ pub struct CreateSpec<'a> {
 }
 
 /// What a driver reads back about one sandbox from outside it, never from
-/// inside: the harness may have changed anything in there.
+/// inside: the harness may have changed anything in there. Each part is
+/// read on its own, and may fail on its own.
 #[derive(Debug)]
 pub struct Observed {
     /// The capabilities it actually has, or why it has none of the ones
     /// promised (a boundary broken, a sandbox this driver did not make).
     pub isolation: Result<Capabilities, ProviderError>,
-    pub network: Network,
-    pub image: ImageIdentity,
+    pub network: Result<Network, ProviderError>,
+    pub image: Result<ImageIdentity, ProviderError>,
 }
 
 /// One way of running sandboxes. See the module's documentation.
@@ -145,6 +147,15 @@ pub trait Driver: Send + Sync {
 
     async fn status(&self, handle: &Handle) -> Result<Status, ProviderError>;
 
+    /// Why its machine put the sandbox out for lack of room (a kubelet's
+    /// eviction under memory pressure), in the runtime's words, when it
+    /// did. `None` when it was not, or the runtime cannot say: only a
+    /// runtime whose machines evict has anything to answer.
+    async fn evicted(&self, handle: &Handle) -> Option<String> {
+        let _ = handle;
+        None
+    }
+
     /// Stop it and remove everything the driver made for it. Idempotent.
     async fn destroy(&self, handle: &Handle) -> Result<(), ProviderError>;
 
@@ -188,6 +199,13 @@ pub trait Driver: Send + Sync {
     /// asks for what the node builds itself to be built again. `Ok(true)`
     /// when anything changed.
     async fn converge(&self, cfg: &Config, rebuild: bool) -> Result<bool, BoundaryError>;
+
+    /// `tracon setup`: [`Self::converge`], and whatever the operator is to
+    /// be told of what the runtime needs around it that the node does not
+    /// make itself.
+    async fn setup(&self, cfg: &Config, rebuild: bool) -> Result<(), BoundaryError> {
+        self.converge(cfg, rebuild).await.map(|_| ())
+    }
 
     /// `configured`, a base image, pulled as this runtime's sandboxes run it,
     /// without pinning it in this process: what `tracon update` fetches for
@@ -259,6 +277,38 @@ pub trait Driver: Send + Sync {
     /// Named volumes of the runtime's own, beside the node's files store.
     fn volumes(&self) -> Option<&dyn Volumes> {
         None
+    }
+
+    /// Where the node's files store is the runtime's own storage (a
+    /// cluster's state claim): its directories are every volume, and the
+    /// driver copies them in and out itself.
+    fn store_volumes(&self) -> Option<&dyn Volumes> {
+        None
+    }
+
+    /// Why no sandbox can be made for `harness` now, which a runner made
+    /// meanwhile says on its first command rather than when it is made.
+    fn unavailable(&self, harness: &str) -> Option<String> {
+        let _ = harness;
+        None
+    }
+
+    /// The image `tracon sandbox probe` runs when it is given none: any
+    /// small image does where the bundle is mounted from the host.
+    fn probe_image(&self, cfg: &Config) -> String {
+        let _ = cfg;
+        "ubuntu:24.04".into()
+    }
+
+    /// What the probe calls its sandbox, given what it was asked to call
+    /// it; `Err` saying why a name given is refused here.
+    fn probe_name(&self, given: Option<&str>) -> Result<Option<String>, String> {
+        Ok(given.map(str::to_string))
+    }
+
+    /// Whether the probe can run here now, said before anything is made.
+    async fn probe_ready(&self) -> Result<(), String> {
+        Ok(())
     }
 }
 

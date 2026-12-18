@@ -173,12 +173,9 @@ pub fn protocol_runner(cfg: &Arc<Config>, spec: RunSpec) -> Arc<dyn crate::runne
     )
 }
 
-/// A driver made as `spec` says, as the provider the protocol runner drives,
-/// for `spec`'s harness.
-pub fn provider(cfg: &Config, spec: RunSpec) -> super::AsProvider {
-    let harness = spec.harness.clone();
-    let driver = PodmanDriver::for_spec(&Arc::new(cfg.clone()), spec, &Ctx::default());
-    super::AsProvider::new(Arc::new(driver), &harness)
+/// A driver made as `spec` says.
+pub fn driver(cfg: &Config, spec: RunSpec) -> PodmanDriver {
+    PodmanDriver::for_spec(&Arc::new(cfg.clone()), spec, &Ctx::default())
 }
 
 #[async_trait]

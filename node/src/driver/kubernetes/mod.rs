@@ -1,12 +1,11 @@
-//! The pod-hosted boundary: the node is an unprivileged pod that runs every
-//! harness, check and preparation in a sandbox pod of its own over the
-//! sandbox protocol (`provider::kubernetes`). One NetworkPolicy makes the
-//! node pod's sandbox port a sandbox's only route, and everything else it
-//! reaches (the MCP and model gateway, the allowlist proxy, the per-client
-//! egress proxy) is a tunnel over that one connection. Everything the node
-//! needs to exist (the claim, the policies, its own labels and RBAC) is the
-//! deployment's, in `deploy/kubernetes/base`, and is verified rather than
-//! created here.
+//! Kubernetes: the node is an unprivileged pod that runs every harness,
+//! check and preparation in a sandbox pod of its own over the sandbox
+//! protocol (`sandbox`). One NetworkPolicy makes the node pod's sandbox port
+//! a sandbox's only route, and everything else it reaches (the MCP and model
+//! gateway, the allowlist proxy, the per-client egress proxy) is a tunnel
+//! over that one connection. Everything the node needs to exist (the claim,
+//! the policies, its own labels and RBAC) is the deployment's, in
+//! `deploy/kubernetes/base`, and is verified rather than created here.
 //!
 //! There are no harness images: every sandbox runs the stock base, or a
 //! repository's image built on it from its `build` steps, with the harness
@@ -15,21 +14,116 @@
 //! pulled here: a pod's kubelet pulls the digest), and with
 //! `[runtime.kubernetes.builder]` it builds the steps and each repository's
 //! prepared snapshot on the cluster's BuildKit.
+//!
+//! - `sandbox`: making, reaching, reading back and removing one sandbox pod,
+//!   and snapshotting it with the builder.
+//! - `pod`: what every sandbox pod is made of besides its own rendering.
+//! - `room`: how much room the cluster has for one more session.
+//! - `checks`: the startup checks.
+//! - `build`: a repository's image on the cluster's BuildKit.
 
 pub mod build;
 pub mod checks;
+pub mod pod;
+pub mod room;
+pub mod sandbox;
 
-use std::sync::Arc;
+pub use sandbox::*;
+
+use std::ops::Deref;
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use rust_embed::Embed;
+use tracon_sandbox::node::{SandboxConn, SandboxServer};
 
-use super::{Backend, BoundaryError, BoundaryReport};
+use super::{
+    BoundaryError, BoundaryReport, CreateSpec, Ctx, Def, Described, Driver, ImageBuilder, ImageRef,
+    Observed, VolumeInfo, Volumes,
+};
 use crate::config::Config;
 use crate::gateway::proxy::{Grants, Refusal};
-use crate::provider::kubernetes::pod::{DigestIdentity, KubeSpec, PodEnv};
-use crate::provider::kubernetes::room::{self, Fit};
-use crate::runner::{Mount, Runner};
+use crate::provider::capabilities::{
+    Capabilities, Dns, ImageIdentityKind, Privilege, Route, RuntimeSocket, Tier,
+};
+use crate::provider::described::{size, Figures, Fitting, Keys};
+use crate::provider::{Capacity, Handle, ProviderError, ProviderKind, SnapshotId, Status};
+use crate::runner::protocol::ImageIdentity as _;
+use crate::runner::sandbox_files::FilesStore;
+use pod::{DigestIdentity, KubeSpec, PodEnv};
+use room::Fit;
+
+/// Kubernetes, as the registry knows it.
+pub const DEF: Def = Def {
+    name: "kubernetes",
+    described: &DESCRIBED,
+    build,
+};
+
+fn build(cfg: &Arc<Config>, ctx: &Ctx) -> Arc<dyn Driver> {
+    Arc::new(KubernetesDriver::from_config(cfg, ctx))
+}
+
+/// Kubernetes as it describes itself (`provider::described`). What the
+/// checks establish: a pod with no privileges, no resolver and one route,
+/// to the node pod's sandbox port.
+pub static DESCRIBED: Described = Described::new(
+    ProviderKind::Kubernetes,
+    Capabilities {
+        tier: Tier::Container,
+        route: Route::NodeOnly,
+        dns: Dns::None,
+        privilege: Privilege::Unprivileged,
+        runtime_socket: RuntimeSocket::Absent,
+        image_identity: ImageIdentityKind::Exact,
+    },
+    "Kubernetes runtime",
+    Keys {
+        memory: "runtime.kubernetes.memory",
+        check_memory: "runtime.kubernetes.resources.command.memory_limit",
+        cpu: "runtime.kubernetes.cpu",
+    },
+    Some(
+        "run `tracon check-boundary --deep` at the node for detail: the cluster, the node's \
+         service account and its sandbox pool are what this check reads; then Set up again \
+         under Settings › Nodes",
+    ),
+    figures,
+);
+
+/// `[runtime.kubernetes]`: the session pod's and the check pod's specs
+/// (`limits::apply` writes `memory`, `cpu` and `disk` into the session
+/// pod's). The cluster says when it has no room, so checks are not counted.
+fn figures(cfg: &crate::config::Config) -> Figures {
+    let resources = &cfg.runtime.kubernetes.resources;
+    let session = resources.session();
+    let command = resources.command();
+    let millis = room::millis(&session.cpu_request);
+    Figures {
+        max_sessions: cfg
+            .runtime
+            .kubernetes
+            .max_sessions
+            .or(cfg.placement.local_limit),
+        max_checks: None,
+        memory: size(&session.memory_limit),
+        check_memory: size(&command.memory_limit),
+        fitting: Fitting::Capped,
+        cpu: (millis > 0).then_some(millis as f64 / 1000.0),
+        disk_bytes: session
+            .disk_limit
+            .as_deref()
+            .map(room::bytes)
+            .filter(|bytes| *bytes > 0),
+        check_sizing: Some(format!(
+            " A check pod requests {} of memory and may use up to {} \
+             ([runtime.kubernetes.resources.command]), so its machine needs about that much \
+             free beside everything else it runs.",
+            command.memory_request, command.memory_limit
+        )),
+    }
+}
 
 /// The manifests a node of this kind expects around it, printed by
 /// `tracon setup` for the operator (or the Coder template) to apply.
@@ -37,16 +131,22 @@ use crate::runner::{Mount, Runner};
 #[folder = "$TRACON_ASSETS/deploy/kubernetes/base"]
 pub struct Manifests;
 
-pub struct KubeBackend {
-    cfg: Config,
+/// The pod-hosted runtime. Cheap to clone: every clone shares the client,
+/// the pods it makes and the room it last read.
+#[derive(Clone)]
+pub struct KubernetesDriver(Arc<State>);
+
+pub struct State {
+    cfg: Arc<Config>,
     /// Resolved once; a node that cannot learn its own pod facts is not a pod.
     env: Result<PodEnv, String>,
     client: tokio::sync::OnceCell<Result<kube::Client, String>>,
+    /// The node's sandbox pods, once its client is: every harness's, since a
+    /// pod is laid out for the harness it is made for.
+    pods: OnceLock<Pods>,
     /// `[runtime.kubernetes.builder]`, or why it is not a builder. `None`
     /// where none is configured.
     builder: Option<Result<Arc<build::BuildKitBuilder>, build::Unusable>>,
-    /// Every live per-client grant, served on the egress port.
-    grants: Grants,
     /// What the egress proxy never dials here; an error for an
     /// `internal_cidrs` entry that is not an address block, which turns
     /// per-client egress off and fails the runtime check.
@@ -54,6 +154,14 @@ pub struct KubeBackend {
     /// The last read of the cluster's room for a session, and when: a burst
     /// of starts reads it once (`ROOM_FRESH`).
     room: tokio::sync::Mutex<Option<(std::time::Instant, Result<Fit, String>)>>,
+}
+
+impl Deref for KubernetesDriver {
+    type Target = State;
+
+    fn deref(&self) -> &State {
+        &self.0
+    }
 }
 
 /// How long a read of the cluster's room stands for the starts after it.
@@ -101,34 +209,50 @@ fn egress_address(pod_ip: &str, cfg: &Config) -> String {
     }
 }
 
-impl KubeBackend {
-    pub fn new(cfg: &Config) -> Self {
-        Self::built(cfg, PodEnv::detect(cfg), tokio::sync::OnceCell::new())
+impl KubernetesDriver {
+    /// The driver a node configured for it runs with, inside its pod.
+    pub fn from_config(cfg: &Arc<Config>, ctx: &Ctx) -> Self {
+        Self::built(
+            cfg,
+            ctx,
+            PodEnv::detect(cfg),
+            tokio::sync::OnceCell::new(),
+            OnceLock::new(),
+        )
+    }
+
+    /// A driver whose sandboxes are `pods`', for a node outside a cluster
+    /// (a test against a fake API).
+    pub fn with_pods(cfg: &Arc<Config>, pods: Pods) -> Self {
+        let env = Ok(pods.options().spec.env.clone());
+        let client = tokio::sync::OnceCell::new_with(Some(Ok(pods.client())));
+        Self::built(cfg, &Ctx::default(), env, client, OnceLock::from(pods))
     }
 
     fn built(
-        cfg: &Config,
+        cfg: &Arc<Config>,
+        ctx: &Ctx,
         env: Result<PodEnv, String>,
         client: tokio::sync::OnceCell<Result<kube::Client, String>>,
+        pods: OnceLock<Pods>,
     ) -> Self {
         let refusal = Refusal::cluster(&cfg.runtime.kubernetes.internal_cidrs)
             .map_err(|error| format!("[runtime.kubernetes] internal_cidrs: {error}"));
-        let grants = Grants::default();
         let builder = builder_for(
             cfg,
             env.as_ref().ok(),
-            &grants,
+            &ctx.grants,
             refusal.as_ref().err().map(String::as_str),
         );
-        Self {
+        Self(Arc::new(State {
             cfg: cfg.clone(),
             env,
             client,
-            grants,
+            pods,
             refusal,
             builder,
             room: tokio::sync::Mutex::new(None),
-        }
+        }))
     }
 
     /// What the builder check found, in the words the `runtime` check
@@ -245,84 +369,51 @@ impl KubeBackend {
         ))
     }
 
-    /// A runner for `harness_id` whose spec `adjust` has had its say over.
-    fn runner_with(
-        &self,
-        harness_id: &str,
-        extra_mounts: Vec<Mount>,
-        adjust: impl FnOnce(&mut KubeSpec),
-    ) -> Arc<dyn Runner> {
-        let client = match self.client.get() {
-            Some(Ok(c)) => c.clone(),
-            Some(Err(e)) => return Arc::new(Unavailable(e.clone())),
-            None => {
-                return Arc::new(Unavailable(
-                    "kubernetes client not initialised (checks did not run)".into(),
-                ))
-            }
-        };
-        match self.spec_for(harness_id) {
-            Ok(mut spec) => {
-                spec.extra_mounts = extra_mounts;
-                adjust(&mut spec);
-                self.protocol_runner(client, spec)
-            }
-            Err(e) => Arc::new(Unavailable(e)),
+    /// The node's sandbox pods, once its client has been made (the checks
+    /// make it): until then nothing can be made here, and a runner says why
+    /// on first use.
+    pub fn pods(&self) -> Result<&Pods, String> {
+        if let Some(pods) = self.pods.get() {
+            return Ok(pods);
         }
+        let client = match self.client.get() {
+            Some(Ok(client)) => client.clone(),
+            Some(Err(error)) => return Err(error.clone()),
+            None => return Err("kubernetes client not initialised (checks did not run)".into()),
+        };
+        let spec = self.spec()?;
+        Ok(self.pods.get_or_init(|| {
+            let pods = Pods::new(client, KubeSandboxOptions::from_config(&self.cfg, spec));
+            match &self.builder {
+                Some(Ok(builder)) => pods.with_snapshots(sandbox::Snapshots::new(
+                    builder.clone(),
+                    crate::repo_image::BUILD_TIMEOUT,
+                )),
+                _ => pods,
+            }
+        }))
+    }
+
+    /// The node's sandbox pods, its client made first if need be, for the
+    /// checks.
+    pub async fn sandbox_pods(&self) -> Result<&Pods, String> {
+        self.spec()?;
+        self.client().await?;
+        self.pods()
+    }
+
+    fn pods_now(&self) -> Result<&Pods, ProviderError> {
+        self.pods().map_err(ProviderError::Failed)
     }
 
     /// Where a node running sandboxes keeps the trees it sends them: the
     /// state claim's own directories, every volume a run names among them,
     /// except the harness state every session once shared, which no sandbox
     /// is handed (a session gets its own, `materialize::own_state`).
-    pub fn files_store(&self) -> crate::runner::sandbox_files::FilesStore {
-        crate::runner::sandbox_files::FilesStore::new(&self.cfg.runtime.kubernetes.state_mount)
+    pub fn files_store(&self) -> FilesStore {
+        FilesStore::new(&self.cfg.runtime.kubernetes.state_mount)
             .withholding(crate::session::materialize::harness_state_volume())
             .keeping_every_volume()
-    }
-
-    /// The sandbox provider around `spec`, which names the pod a harness would
-    /// have run in.
-    fn provider_for(
-        &self,
-        client: kube::Client,
-        spec: KubeSpec,
-    ) -> crate::provider::kubernetes::KubeSandboxProvider {
-        crate::provider::kubernetes::KubeSandboxProvider::new(
-            client,
-            crate::provider::kubernetes::KubeSandboxOptions::from_config(&self.cfg, spec),
-        )
-    }
-
-    /// The provider for this node's own harness, for the checks.
-    pub async fn sandbox_provider(
-        &self,
-    ) -> Result<crate::provider::kubernetes::KubeSandboxProvider, String> {
-        let spec = self.spec()?;
-        Ok(self.provider_for(self.client().await?, spec))
-    }
-
-    /// A sandbox per command over the protocol, with its trees sent over the
-    /// files channel, its routes to the node as tunnels, and bundled services
-    /// under its supervisor. A digest-pinned image is its own identity,
-    /// answered without running anything.
-    fn protocol_runner(&self, client: kube::Client, mut spec: KubeSpec) -> Arc<dyn Runner> {
-        let mounts = std::mem::take(&mut spec.extra_mounts);
-        let image = spec.image.clone();
-        let workdir = spec.workdir.clone();
-        let provider = self.provider_for(client, spec);
-        Arc::new(
-            crate::runner::protocol::ProtocolRunner::new(Arc::new(provider), image)
-                .with_mounts(mounts)
-                .with_workdir(workdir)
-                .with_identity(Arc::new(DigestIdentity))
-                .with_files(self.files_store())
-                .with_tunnels(crate::runner::tunnels::kube_tunnels(&self.cfg))
-                .with_bundled_harness(true)
-                .with_sandbox_services(true)
-                // A repository's own figure sizes its check and session pods.
-                .with_figures(self.cfg.clone(), crate::provider::ProviderKind::Kubernetes),
-        )
     }
 
     /// Copy a volume on the claim to a node-owned path through a staging
@@ -377,63 +468,66 @@ impl KubeBackend {
     }
 }
 
-/// A runner that cannot be built reports the reason on first use rather than
-/// at construction: `Backend::runner` is infallible because a refused node
-/// never reaches it (the checks failed first), and the sync signature keeps
-/// the session path free of a second async hop.
-struct Unavailable(String);
-
 #[async_trait]
-impl Runner for Unavailable {
-    async fn spawn(
+impl Driver for KubernetesDriver {
+    fn describe(&self) -> &'static Described {
+        &DESCRIBED
+    }
+
+    /// A digest-pinned image is its own identity, answered without running
+    /// anything.
+    async fn identify(&self, image: &ImageRef) -> Option<String> {
+        DigestIdentity.identity(image.reference()).await
+    }
+
+    async fn create(&self, spec: &CreateSpec<'_>) -> Result<Handle, ProviderError> {
+        self.pods_now()?.create(spec).await
+    }
+
+    async fn connect(
         &self,
-        _cmd: crate::runner::RunnerCommand,
-    ) -> Result<crate::runner::Spawned, crate::runner::RunnerError> {
-        Err(crate::runner::RunnerError::Other(self.0.clone()))
+        handle: &Handle,
+        server: &SandboxServer,
+        within: Duration,
+    ) -> Result<SandboxConn, ProviderError> {
+        self.pods_now()?.connect(handle, server, within).await
     }
-    async fn run_capture(
+
+    async fn reattach(
         &self,
-        _cmd: crate::runner::RunnerCommand,
-    ) -> Result<std::process::Output, crate::runner::RunnerError> {
-        Err(crate::runner::RunnerError::Other(self.0.clone()))
-    }
-    async fn kill(&self, _name: &str) -> Result<(), crate::runner::RunnerError> {
-        Ok(())
-    }
-}
-
-#[async_trait]
-impl Backend for KubeBackend {
-    fn kind(&self) -> &'static str {
-        "kubernetes"
-    }
-    fn describe(&self) -> Option<&'static crate::provider::described::Described> {
-        Some(&crate::provider::kubernetes::DESCRIBED)
+        handle: &Handle,
+        server: &SandboxServer,
+        conn: &SandboxConn,
+    ) -> Result<(), ProviderError> {
+        self.pods_now()?.reattach(handle, server, conn).await
     }
 
-    async fn setup(&self, _cfg: &Config, _rebuild: bool) -> Result<(), BoundaryError> {
-        // Nothing to build: images come from the release, and what the pod
-        // needs around it is applied by the operator. Say what that is.
-        self.converge_images().await.map_err(BoundaryError::Other)?;
-        println!("{}", Self::manifests());
-        eprintln!(
-            "apply the manifests above (kubectl apply -k deploy/kubernetes/base, or an overlay of it); \
-             then `tracon check-boundary --deep` inside the node pod"
-        );
-        Ok(())
+    async fn status(&self, handle: &Handle) -> Result<Status, ProviderError> {
+        self.pods_now()?.status(handle).await
     }
 
-    async fn check_all(&self, cfg: &Config, deep: bool) -> BoundaryReport {
-        let mut report = checks::check_all(self, cfg, deep).await;
-        let builder = self.builder_status().await;
-        if let Some(runtime) = report
-            .checks
-            .iter_mut()
-            .find(|check| check.id == super::CheckId::Runtime)
-        {
-            runtime.detail = format!("{}; {builder}", runtime.detail);
-        }
-        report
+    async fn evicted(&self, handle: &Handle) -> Option<String> {
+        self.pods().ok()?.evicted(handle).await
+    }
+
+    async fn destroy(&self, handle: &Handle) -> Result<(), ProviderError> {
+        self.pods_now()?.destroy(handle).await
+    }
+
+    async fn observe(&self, handle: &Handle) -> Result<Observed, ProviderError> {
+        let pods = self.pods_now()?;
+        let isolation = pods.verify_isolation(handle).await;
+        let network = pods.network(handle).await;
+        let image = pods.image_identity(handle).await;
+        Ok(Observed {
+            isolation,
+            network,
+            image,
+        })
+    }
+
+    async fn capacity(&self) -> Result<Capacity, ProviderError> {
+        self.pods_now()?.capacity().await
     }
 
     /// The room on the node pod's machine, or in `[runtime.kubernetes.pool]`
@@ -466,27 +560,110 @@ impl Backend for KubeBackend {
         Some(read)
     }
 
-    async fn converge(&self, _cfg: &Config) -> Result<bool, BoundaryError> {
-        self.converge_images().await.map_err(BoundaryError::Other)
-    }
-
     /// A pool may have to grow a node for a session's pod first.
-    fn start_allowance(&self) -> std::time::Duration {
+    fn start_allowance(&self) -> Duration {
         let pool = &self.cfg.runtime.kubernetes.pool;
         match pool.is_set() {
-            true => std::time::Duration::from_secs(pool.scale_up_grace_secs),
-            false => std::time::Duration::ZERO,
+            true => Duration::from_secs(pool.scale_up_grace_secs),
+            false => Duration::ZERO,
         }
     }
 
-    /// The release, the base and the bundle. A base that could not be
-    /// pinned (its registry did not answer) fails the converge, which the
-    /// node's upkeep tries again with backoff.
-    fn definitions(&self, cfg: &Config) -> Option<String> {
-        Some(crate::boundary::release_definitions(cfg))
+    /// Remove the named sandboxes a previous node process left.
+    async fn reclaim(&self, names: &[String]) {
+        let pods = match self.sandbox_pods().await {
+            Ok(pods) => pods,
+            Err(error) => {
+                tracing::warn!(%error, "could not remove leftover sandboxes");
+                return;
+            }
+        };
+        for name in names {
+            if let Err(error) = pods.destroy(&Handle(name.clone())).await {
+                tracing::warn!(%name, %error, "could not remove a leftover sandbox");
+            }
+        }
     }
 
-    fn image_builder(&self) -> Option<&dyn super::ImageBuilder> {
+    /// Nothing to build: images come from the release, and what the pod
+    /// needs around it is applied by the operator. Say what that is.
+    async fn setup(&self, _cfg: &Config, _rebuild: bool) -> Result<(), BoundaryError> {
+        self.converge_images().await.map_err(BoundaryError::Other)?;
+        println!("{}", Self::manifests());
+        eprintln!(
+            "apply the manifests above (kubectl apply -k deploy/kubernetes/base, or an overlay of it); \
+             then `tracon check-boundary --deep` inside the node pod"
+        );
+        Ok(())
+    }
+
+    /// A base that could not be pinned (its registry did not answer) fails
+    /// the converge, which the node's upkeep tries again with backoff.
+    async fn converge(&self, _cfg: &Config, _rebuild: bool) -> Result<bool, BoundaryError> {
+        self.converge_images().await.map_err(BoundaryError::Other)
+    }
+
+    async fn check(&self, cfg: &Config, deep: bool) -> BoundaryReport {
+        let mut report = checks::check_all(self, cfg, deep).await;
+        let builder = self.builder_status().await;
+        if let Some(runtime) = report
+            .checks
+            .iter_mut()
+            .find(|check| check.id == crate::boundary::CheckId::Runtime)
+        {
+            runtime.detail = format!("{}; {builder}", runtime.detail);
+        }
+        report
+    }
+
+    fn harness_host(&self) -> String {
+        self.cfg.runtime.kubernetes.gateway_host.clone()
+    }
+
+    fn proxy_port(&self) -> Option<u16> {
+        Some(self.cfg.gateway.proxy_port)
+    }
+
+    /// As Podman's: a sandbox reaches the proxy under `gateway_host`, its
+    /// own loopback, through its tunnel. The grant's URL carries its
+    /// password, so it goes in the run's `secret_env`, which travels with
+    /// the spawn over the protocol.
+    fn egress_server(&self) -> Result<String, BoundaryError> {
+        if let Some(why) = self.egress_unavailable() {
+            return Err(BoundaryError::Other(why));
+        }
+        Ok(format!(
+            "http://{}:{}",
+            self.cfg.runtime.kubernetes.gateway_host, self.cfg.gateway.egress_port
+        ))
+    }
+
+    fn egress_refusal(&self) -> Refusal {
+        // An unusable `internal_cidrs` issues no grants at all; the listener
+        // still refuses at least what it always would.
+        self.refusal
+            .clone()
+            .unwrap_or_else(|_| Refusal::cluster(&[]).expect("the private blocks parse"))
+    }
+
+    fn tunnels(&self) -> Vec<crate::runner::tunnels::TunnelSpec> {
+        crate::runner::tunnels::kube_tunnels(&self.cfg)
+    }
+
+    /// Every volume a run mounts is kept on the state claim here.
+    fn files(&self) -> FilesStore {
+        self.files_store()
+    }
+
+    /// With a builder to push each snapshot, once the pods can be made: the
+    /// node's own sandboxes, whose snapshots are built from what their
+    /// preparation left.
+    fn snapshots(&self) -> Option<&dyn super::Snapshots> {
+        self.pods().ok()?.snapshots()?;
+        Some(self)
+    }
+
+    fn builder(&self) -> Option<&dyn ImageBuilder> {
         match &self.builder {
             Some(Ok(builder)) => Some(builder.as_ref()),
             Some(Err(unusable)) => Some(unusable),
@@ -494,64 +671,107 @@ impl Backend for KubeBackend {
         }
     }
 
-    /// With a builder to push each snapshot: the node's own sandboxes, whose
-    /// snapshots are built from what their preparation left.
-    fn preparer(&self) -> Option<crate::sandbox_images::Preparer> {
-        let Some(Ok(builder)) = &self.builder else {
-            return None;
-        };
-        let Some(Ok(client)) = self.client.get() else {
-            return None;
-        };
-        let spec = self.spec().ok()?;
-        let provider = self.provider_for(client.clone(), spec).with_snapshots(
-            crate::provider::kubernetes::Snapshots::new(
-                builder.clone(),
-                crate::repo_image::BUILD_TIMEOUT,
-            ),
-        );
-        Some(crate::sandbox_images::Preparer {
-            provider: Arc::new(provider),
-            files: Some(self.files_store()),
-            tunnels: crate::runner::tunnels::kube_tunnels(&self.cfg),
+    /// The state claim's directories are the files store's own, and are
+    /// copied on and off it here.
+    fn store_volumes(&self) -> Option<&dyn Volumes> {
+        Some(self)
+    }
+
+    /// A runner that cannot be made says why on its first command: a node
+    /// whose checks failed never reaches one.
+    fn unavailable(&self, _harness: &str) -> Option<String> {
+        self.pods().err()
+    }
+
+    /// The sandbox's own image fetches the bundle (a shell, `curl` or
+    /// `wget`, `sha256sum` and `tar`), so it is the stock base the node's
+    /// sandboxes run.
+    fn probe_image(&self, cfg: &Config) -> String {
+        cfg.sandbox.base_image_ref()
+    }
+
+    /// A pod is made under its name after any pod of that name is removed,
+    /// so a name given here could be the node's own pod or another node's
+    /// sandbox: the probe always names its pod itself, uniquely.
+    fn probe_name(&self, given: Option<&str>) -> Result<Option<String>, String> {
+        if let Some(given) = given {
+            return Err(format!(
+                "--name {given:?} is refused on Kubernetes: a pod of that name would be \
+                 replaced; the probe names its own pod"
+            ));
+        }
+        Ok(Some(crate::config::resource_name(&format!(
+            "probe-{}",
+            &uuid::Uuid::new_v4().simple().to_string()[..12]
+        ))))
+    }
+
+    /// From inside the node's pod, with its listener bound now, so a port
+    /// the running node holds is said before any pod is made.
+    async fn probe_ready(&self) -> Result<(), String> {
+        self.spec()
+            .map_err(|why| format!("run the probe inside the node's pod: {why}"))?;
+        self.client().await?;
+        let listen = self.pods()?.options().listen;
+        match Dispatcher::bind(listen).await {
+            Ok(_) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => Err(format!(
+                "port {} is already taken, most likely by the node itself serving its sandboxes: \
+                 the probe is for a pod whose node is not serving yet; once it is, the node's \
+                 boundary check (`tracon check-boundary --deep`) covers the same ground",
+                listen.port()
+            )),
+            Err(error) => Err(format!("listen for the sandbox on {listen}: {error}")),
+        }
+    }
+}
+
+#[async_trait]
+impl super::Snapshots for KubernetesDriver {
+    async fn snapshot_as(
+        &self,
+        _handle: &Handle,
+        _reference: &str,
+        _labels: &[(String, String)],
+    ) -> Result<SnapshotId, ProviderError> {
+        Err(ProviderError::Unsupported {
+            provider: "kubernetes",
+            operation: "snapshot_as",
         })
     }
 
-    fn sandbox_files_store(&self) -> Option<crate::runner::sandbox_files::FilesStore> {
-        Some(self.files_store())
-    }
-
-    /// Every volume a run mounts is kept on the state claim here.
-    fn files_for(&self, _volume: &str) -> Option<crate::runner::sandbox_files::FilesStore> {
-        Some(self.files_store())
-    }
-
-    fn runner(&self, extra_mounts: Vec<Mount>) -> Arc<dyn Runner> {
-        Backend::runner_for(self, &self.cfg.harness.id, extra_mounts)
-    }
-
-    fn runner_for(&self, harness_id: &str, extra_mounts: Vec<Mount>) -> Arc<dyn Runner> {
-        self.runner_with(harness_id, extra_mounts, |_| {})
-    }
-
-    /// The harness's spec with the session's image (its repository's, or
-    /// its prepared snapshot) in place of the base.
-    fn runner_in(
+    /// What the preparation left in the pod, read back over `conn` and
+    /// built onto `image` by the node's builder.
+    async fn snapshot_from(
         &self,
-        harness_id: &str,
+        handle: &Handle,
+        conn: &SandboxConn,
         image: &str,
-        extra_mounts: Vec<Mount>,
-    ) -> Arc<dyn Runner> {
-        self.runner_with(harness_id, extra_mounts, |spec| {
-            spec.image = image.to_string();
-        })
+        reference: &str,
+        labels: &[(String, String)],
+    ) -> Result<SnapshotId, ProviderError> {
+        self.pods_now()?
+            .snapshot_from(handle, conn, image, reference, labels)
+            .await
+    }
+}
+
+// A volume here is a directory on the shared state claim. Nothing stops
+// removing one a pod still mounts, so the caller only removes volumes whose
+// owner is over.
+#[async_trait]
+impl Volumes for KubernetesDriver {
+    async fn list(&self) -> Result<Vec<VolumeInfo>, BoundaryError> {
+        crate::boundary::directory_volumes(&self.cfg.runtime.kubernetes.state_mount)
     }
 
-    async fn import_volume(
-        &self,
-        volume: &str,
-        source: &std::path::Path,
-    ) -> Result<(), BoundaryError> {
+    async fn exists(&self, volume: &str) -> bool {
+        self.list()
+            .await
+            .is_ok_and(|volumes| volumes.iter().any(|held| held.name == volume))
+    }
+
+    async fn import(&self, volume: &str, source: &std::path::Path) -> Result<(), BoundaryError> {
         crate::workspace::validate_tree(source).map_err(|e| BoundaryError::Other(e.to_string()))?;
         crate::boundary::refuse_live(volume)?;
         let root = self.cfg.runtime.kubernetes.state_mount.join(volume);
@@ -568,7 +788,17 @@ impl Backend for KubeBackend {
         Ok(())
     }
 
-    async fn export_volume(
+    /// The copy carries only whether a file is executable, so a tree it
+    /// imports is writable already.
+    async fn import_writable(
+        &self,
+        volume: &str,
+        source: &std::path::Path,
+    ) -> Result<(), BoundaryError> {
+        self.import(volume, source).await
+    }
+
+    async fn export(
         &self,
         volume: &str,
         destination: &std::path::Path,
@@ -597,7 +827,7 @@ impl Backend for KubeBackend {
     }
 
     async fn clone_volume(&self, source: &str, destination: &str) -> Result<(), BoundaryError> {
-        super::clone_directory_volume_with(
+        crate::boundary::clone_directory_volume_with(
             "cp",
             &self.cfg.runtime.kubernetes.state_mount,
             source,
@@ -606,77 +836,19 @@ impl Backend for KubeBackend {
         .await
     }
 
-    fn harness_host(&self) -> String {
-        self.cfg.runtime.kubernetes.gateway_host.clone()
-    }
-
-    fn proxy_port(&self) -> Option<u16> {
-        Some(self.cfg.gateway.proxy_port)
-    }
-
-    /// A sandbox reaches it through its tunnel; a grant is what opens
-    /// anything.
-    fn egress_grants(&self) -> Option<&Grants> {
-        Some(&self.grants)
-    }
-
-    /// As Podman's: a sandbox reaches the proxy under `gateway_host`, its
-    /// own loopback, through its tunnel. The grant's URL carries its
-    /// password, so it goes in the run's `secret_env`, which travels with
-    /// the spawn over the protocol.
-    fn egress_server(&self) -> Result<String, BoundaryError> {
-        if let Some(why) = self.egress_unavailable() {
-            return Err(BoundaryError::Other(why));
-        }
-        Ok(format!(
-            "http://{}:{}",
-            self.cfg.runtime.kubernetes.gateway_host, self.cfg.gateway.egress_port
-        ))
-    }
-
-    fn egress_refusal(&self) -> Refusal {
-        // An unusable `internal_cidrs` issues no grants at all; the listener
-        // still refuses at least what it always would.
-        self.refusal
-            .clone()
-            .unwrap_or_else(|_| Refusal::cluster(&[]).expect("the private blocks parse"))
-    }
-
-    /// Remove the named sandboxes a previous node process left.
-    async fn reconcile(&self, names: &[String]) {
-        use crate::provider::SandboxProvider as _;
-        let provider = match self.sandbox_provider().await {
-            Ok(provider) => provider,
-            Err(error) => {
-                tracing::warn!(%error, "could not remove leftover sandboxes");
-                return;
-            }
-        };
-        for name in names {
-            if let Err(error) = provider
-                .destroy(&crate::provider::Handle(name.clone()))
-                .await
-            {
-                tracing::warn!(%name, %error, "could not remove a leftover sandbox");
-            }
-        }
-    }
-
-    // A volume here is a directory on the shared state claim. Nothing stops
-    // removing one a pod still mounts, so the caller only removes volumes
-    // whose owner is over.
-    async fn list_volumes(&self) -> Result<Vec<crate::boundary::VolumeInfo>, BoundaryError> {
-        crate::boundary::directory_volumes(&self.cfg.runtime.kubernetes.state_mount)
-    }
-
-    async fn remove_volume(&self, volume: &str) -> Result<(), BoundaryError> {
+    async fn remove(&self, volume: &str) -> Result<(), BoundaryError> {
         crate::boundary::refuse_live(volume)?;
         crate::boundary::remove_directory_volume(&self.cfg.runtime.kubernetes.state_mount, volume)
     }
 
-    /// A snapshot carries the cache its preparation filled in its image.
-    async fn seeds_cache(&self, base: &str, from_snapshot: bool) -> bool {
-        !from_snapshot && self.files_store().holds(base)
+    async fn transfers(&self) -> Result<Vec<crate::boundary::TransferInfo>, BoundaryError> {
+        Ok(Vec::new())
+    }
+
+    async fn remove_transfer(&self, name: &str) -> Result<(), BoundaryError> {
+        Err(BoundaryError::Other(format!(
+            "the kubernetes backend cannot remove container {name}"
+        )))
     }
 }
 
@@ -702,6 +874,8 @@ async fn export_live(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::boundary::Backend as _;
+    use crate::driver::Boundary;
 
     fn sh(dir: &std::path::Path, script: &str) {
         let out = std::process::Command::new("sh")
@@ -717,11 +891,19 @@ mod tests {
         );
     }
 
-    fn backend(state: &std::path::Path) -> KubeBackend {
+    fn driver(cfg: &Config) -> KubernetesDriver {
+        KubernetesDriver::from_config(&Arc::new(cfg.clone()), &Ctx::default())
+    }
+
+    fn boundary(driver: &KubernetesDriver) -> Boundary {
+        Boundary::new(&driver.cfg, Arc::new(driver.clone()), &Ctx::default())
+    }
+
+    fn backend(state: &std::path::Path) -> Boundary {
         let mut cfg = Config::default();
         cfg.runtime.kind = crate::config::RuntimeKind::Kubernetes;
         cfg.runtime.kubernetes.state_mount = state.to_path_buf();
-        KubeBackend::new(&cfg)
+        boundary(&driver(&cfg))
     }
 
     /// The node has a bundle to fetch and a base to pin; every harness runs
@@ -732,7 +914,7 @@ mod tests {
         let mut cfg = Config::default();
         cfg.runtime.kind = crate::config::RuntimeKind::Kubernetes;
         cfg.runtime.kubernetes.state_mount = tmp.path().to_path_buf();
-        let protocol = KubeBackend::new(&cfg);
+        let protocol = boundary(&driver(&cfg));
         assert!(protocol
             .definitions(&cfg)
             .is_some_and(|d| d.contains(&cfg.sandbox.base_image_ref())));
@@ -788,8 +970,9 @@ mod tests {
         let browser = service_bundle::managed_dir(&Config::state_dir(), CHROME_VERSION, arch);
         let _ = std::fs::remove_dir_all(&browser);
 
-        let backend = KubeBackend::new(&cfg);
-        let pinned = backend.converge_images().await.unwrap_err();
+        let kubernetes = driver(&cfg);
+        let backend = boundary(&kubernetes);
+        let pinned = kubernetes.converge_images().await.unwrap_err();
         assert!(pinned.contains("only in a local image store"), "{pinned}");
         assert!(browser.join("run").is_file(), "{}", browser.display());
         let _ = std::fs::remove_dir_all(&browser);
@@ -812,8 +995,11 @@ mod tests {
     #[tokio::test]
     async fn the_builder_is_handed_out_only_when_configured() {
         let tmp = tempfile::tempdir().unwrap();
-        let unconfigured = backend(tmp.path());
-        assert!(unconfigured.image_builder().is_none());
+        let mut cfg = Config::default();
+        cfg.runtime.kind = crate::config::RuntimeKind::Kubernetes;
+        cfg.runtime.kubernetes.state_mount = tmp.path().to_path_buf();
+        let unconfigured = driver(&cfg);
+        assert!(boundary(&unconfigured).image_builder().is_none());
         assert!(unconfigured
             .builder_status()
             .await
@@ -825,13 +1011,13 @@ mod tests {
             registry: "cosmicspork".into(),
             ..Default::default()
         });
-        let invalid = KubeBackend::new(&cfg);
+        let invalid = driver(&cfg);
         let said = invalid.builder_status().await;
         assert!(said.contains("is not usable (registry must be"), "{said}");
         std::fs::write(tmp.path().join("Containerfile"), "FROM scratch\n").unwrap();
-        async fn attempt(backend: &KubeBackend, dir: &std::path::Path) -> String {
+        async fn attempt(driver: &KubernetesDriver, dir: &std::path::Path) -> String {
             let containerfile = dir.join("Containerfile");
-            backend
+            boundary(driver)
                 .image_builder()
                 .expect("a builder is handed out")
                 .build(crate::boundary::ImageBuild {
@@ -867,9 +1053,9 @@ mod tests {
             ..Default::default()
         });
         cfg.runtime.kubernetes.state_mount = tmp.path().join("state");
-        let configured = KubeBackend::new(&cfg);
+        let configured = driver(&cfg);
         assert_eq!(
-            configured.image_builder().unwrap().scratch_dir(),
+            boundary(&configured).image_builder().unwrap().scratch_dir(),
             Some(tmp.path().join("state/tmp"))
         );
         let said = configured.builder_status().await;
