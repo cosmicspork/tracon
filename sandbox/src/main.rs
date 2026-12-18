@@ -27,9 +27,11 @@
 //! same way.
 //!
 //! `tracon-sandbox relay <socket>` is a separate mode: it copies its stdin and
-//! stdout to the unix socket at `<socket>` and exits when either side closes,
-//! so a command a parent can start becomes a connection to a listener inside
-//! the sandbox. It reads no `TRACON_SANDBOX_*` variable.
+//! stdout to the unix socket at `<socket>`, so a command a parent can start
+//! becomes a connection to a listener inside the sandbox. It exits once the
+//! socket closes; when stdin ends first it shuts down its side of the socket
+//! and waits for the listener to close. It reads no `TRACON_SANDBOX_*`
+//! variable.
 
 use std::process::ExitCode;
 use std::time::Duration;

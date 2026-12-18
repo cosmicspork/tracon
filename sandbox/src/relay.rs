@@ -13,7 +13,9 @@ use tokio::net::UnixStream;
 /// Connect to the unix socket at `path` and copy `input` to it and it to
 /// `output`. Returns once the socket closes, or once `input` ends and the
 /// socket has then closed its side too; whichever end finishes first has the
-/// other's write half shut down.
+/// other's write half shut down. A listener that closes while input is still
+/// on its way is an ordinary end: what it sent before closing is still
+/// delivered, and `output` is flushed before this returns.
 pub async fn relay(
     path: &Path,
     mut input: impl AsyncRead + Unpin,
@@ -22,26 +24,45 @@ pub async fn relay(
     let stream = UnixStream::connect(path).await?;
     let (mut from_socket, mut to_socket) = stream.into_split();
     let mut inbound = Box::pin(async {
-        copy(&mut input, &mut to_socket).await?;
-        // A listener that has already closed is the normal end, and macOS
-        // reports shutting down its socket as `NotConnected`.
-        match to_socket.shutdown().await {
-            Err(error) if error.kind() == io::ErrorKind::NotConnected => Ok(()),
-            done => done,
-        }
+        let copied = match copy(&mut input, &mut to_socket).await {
+            Err(error) if peer_closed(&error) => return Ok(()),
+            copied => copied.map(drop),
+        };
+        // Shut down even after copying failed, so the listener sees the end
+        // and the reply can still be drained.
+        let shut = match to_socket.shutdown().await {
+            // macOS reports shutting down a socket whose listener has
+            // already closed as `NotConnected`.
+            Err(error) if error.kind() == io::ErrorKind::NotConnected || peer_closed(&error) => {
+                Ok(())
+            }
+            shut => shut,
+        };
+        copied.and(shut)
     });
     let mut outbound = Box::pin(async {
         copy(&mut from_socket, &mut output).await?;
         output.shutdown().await
     });
-    tokio::select! {
+    let result = tokio::select! {
         done = &mut outbound => done,
         done = &mut inbound => {
-            done?;
             // Input ended: the listener may still have a reply to send.
-            outbound.await
+            let drained = (&mut outbound).await;
+            done.and(drained)
         }
-    }
+    };
+    drop((inbound, outbound));
+    let flushed = output.flush().await;
+    result.and(flushed)
+}
+
+/// The listener closed while input was still being written to it.
+fn peer_closed(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset
+    )
 }
 
 #[cfg(test)]
@@ -86,6 +107,68 @@ mod tests {
         echo.await.unwrap();
         relayed.await.unwrap().unwrap();
         drop(writer.await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn input_ending_half_closes_and_the_reply_still_arrives() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("relay.sock");
+        let listener = UnixListener::bind(&path).unwrap();
+        let reply: Vec<u8> = (0..256 * 1024usize).map(|i| (i % 241) as u8).collect();
+        let answer = tokio::spawn({
+            let reply = reply.clone();
+            async move {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut asked = Vec::new();
+                stream.read_to_end(&mut asked).await.unwrap();
+                stream.write_all(&reply).await.unwrap();
+                asked
+            }
+        });
+
+        let (mut client, relay_in) = duplex(64 * 1024);
+        let (relay_out, mut client_read) = duplex(64 * 1024);
+        let relayed = tokio::spawn(async move { relay(&path, relay_in, relay_out).await });
+        client.write_all(b"question").await.unwrap();
+        drop(client);
+
+        let mut received = Vec::new();
+        client_read.read_to_end(&mut received).await.unwrap();
+        assert_eq!(answer.await.unwrap(), b"question");
+        assert_eq!(received, reply);
+        relayed.await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_listener_closing_on_pending_input_still_delivers_its_reply() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("relay.sock");
+        let listener = UnixListener::bind(&path).unwrap();
+        let (closed, was_closed) = tokio::sync::oneshot::channel();
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            stream.write_all(b"bye\n").await.unwrap();
+            // Closed with the relay's input unread.
+            drop(stream);
+            closed.send(()).unwrap();
+        });
+
+        let (mut client, relay_in) = duplex(64 * 1024);
+        // One byte at a time out: the reply is still on its way when the
+        // relay's writes to the closed listener fail.
+        let (relay_out, mut client_read) = duplex(1);
+        let relayed = tokio::spawn(async move { relay(&path, relay_in, relay_out).await });
+        tokio::spawn(async move {
+            let chunk = vec![7u8; 16 * 1024];
+            while client.write_all(&chunk).await.is_ok() {}
+        });
+
+        was_closed.await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        let mut received = Vec::new();
+        client_read.read_to_end(&mut received).await.unwrap();
+        assert_eq!(received, b"bye\n");
+        relayed.await.unwrap().unwrap();
     }
 
     #[tokio::test]

@@ -325,6 +325,17 @@ pub trait Opener: Send + Sync + 'static {
     fn pacing(&self) -> (Duration, Duration) {
         (Duration::from_millis(20), Duration::from_millis(500))
     }
+
+    /// What it opens, for a log line: never a secret.
+    fn label(&self) -> String;
+
+    /// How long the handshake on what it opened may take, when that is more
+    /// than [`ServerOptions::handshake_timeout`]: an opener that returns
+    /// before its transport is up spends part of it getting there. `None`
+    /// keeps the server's.
+    fn handshake_within(&self) -> Option<Duration> {
+        None
+    }
 }
 
 /// Connects to a unix socket.
@@ -334,6 +345,10 @@ pub struct UnixOpener(pub PathBuf);
 impl Opener for UnixOpener {
     async fn open(&self) -> io::Result<BoxedIo> {
         Ok(Box::new(tokio::net::UnixStream::connect(&self.0).await?))
+    }
+
+    fn label(&self) -> String {
+        self.0.display().to_string()
     }
 }
 
@@ -432,10 +447,13 @@ impl SandboxServer {
     ) -> Result<Accepted, SandboxError> {
         let deadline = tokio::time::Instant::now() + within;
         let (first, longest) = opener.pacing();
+        let handshake = opener
+            .handshake_within()
+            .unwrap_or(self.options.handshake_timeout);
         let mut delay = first;
         loop {
             let attempt = match opener.open().await {
-                Ok(io) => self.accept_bound(io, bound).await,
+                Ok(io) => self.accept_bound_within(io, bound, handshake).await,
                 Err(error) => Err(SandboxError::Io(error)),
             };
             match attempt {
@@ -443,7 +461,7 @@ impl SandboxServer {
                 Err(
                     error @ (SandboxError::Io(_) | SandboxError::Tls(_) | SandboxError::Timeout),
                 ) if tokio::time::Instant::now() + delay < deadline => {
-                    tracing::debug!(%error, "sandbox not listening yet");
+                    tracing::debug!(%error, via = %opener.label(), "sandbox not listening yet");
                     tokio::time::sleep(delay).await;
                     delay = (delay * 2).min(longest);
                 }
@@ -476,10 +494,19 @@ impl SandboxServer {
         io: BoxedIo,
         bound: Option<&str>,
     ) -> Result<Accepted, SandboxError> {
-        let handshaken =
-            tokio::time::timeout(self.options.handshake_timeout, self.handshake(io, bound))
-                .await
-                .map_err(|_| SandboxError::Timeout)??;
+        self.accept_bound_within(io, bound, self.options.handshake_timeout)
+            .await
+    }
+
+    async fn accept_bound_within(
+        &self,
+        io: BoxedIo,
+        bound: Option<&str>,
+        handshake: Duration,
+    ) -> Result<Accepted, SandboxError> {
+        let handshaken = tokio::time::timeout(handshake, self.handshake(io, bound))
+            .await
+            .map_err(|_| SandboxError::Timeout)??;
         let Handshaken {
             run,
             info,
@@ -683,9 +710,11 @@ impl SandboxServer {
     }
 
     /// For a sandbox that listens: connect in again through `opener`
-    /// whenever `conn`'s connection drops, until its run ends, waiting at
-    /// least the opener's first pause between failed attempts. `None` for a
-    /// run that cannot resume.
+    /// whenever `conn`'s connection drops, until its run ends. Attempts are
+    /// paced by [`Opener::pacing`] for up to [`ServerOptions::resume_within`];
+    /// a round of them that fails rests the longer of the opener's longest
+    /// wait and a second before the next. `None` for a run that cannot
+    /// resume.
     pub fn keep_connecting_with(
         &self,
         opener: Arc<dyn Opener>,
@@ -2262,6 +2291,53 @@ mod tests {
 
         fn pacing(&self) -> (Duration, Duration) {
             (Duration::from_millis(100), Duration::from_millis(100))
+        }
+
+        fn label(&self) -> String {
+            "refusing".into()
+        }
+    }
+
+    /// Opens streams nothing ever answers on.
+    struct Silent {
+        within: Option<Duration>,
+        held: Mutex<Vec<tokio::io::DuplexStream>>,
+    }
+
+    #[async_trait::async_trait]
+    impl Opener for Silent {
+        async fn open(&self) -> io::Result<BoxedIo> {
+            let (ours, theirs) = tokio::io::duplex(1024);
+            self.held.lock().unwrap().push(theirs);
+            Ok(Box::new(ours))
+        }
+
+        fn label(&self) -> String {
+            "silent".into()
+        }
+
+        fn handshake_within(&self) -> Option<Duration> {
+            self.within
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_openers_handshake_allowance_replaces_the_servers() {
+        let identity = NodeIdentity::generate().unwrap();
+        let server = SandboxServer::new(&identity, ServerOptions::default()).unwrap();
+        assert_eq!(server.options().handshake_timeout, Duration::from_secs(10));
+        for (within, waited) in [
+            (None, Duration::from_secs(10)),
+            (Some(Duration::from_secs(30)), Duration::from_secs(30)),
+        ] {
+            let opener = Arc::new(Silent {
+                within,
+                held: Mutex::default(),
+            });
+            let started = tokio::time::Instant::now();
+            let refused = server.connect_with(opener, Duration::ZERO).await;
+            assert!(matches!(refused, Err(SandboxError::Timeout)), "{within:?}");
+            assert_eq!(started.elapsed(), waited, "{within:?}");
         }
     }
 
