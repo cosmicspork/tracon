@@ -29,6 +29,9 @@ impl Backend for Depth {
     fn kind(&self) -> &'static str {
         "local"
     }
+    fn describe(&self) -> Option<&'static tracon::provider::described::Described> {
+        None
+    }
     async fn setup(&self, cfg: &Config, rebuild: bool) -> Result<(), BoundaryError> {
         LocalBackend.setup(cfg, rebuild).await
     }

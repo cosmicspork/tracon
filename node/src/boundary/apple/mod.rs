@@ -188,7 +188,7 @@ impl AppleBackend {
 
     /// The Mac, as its sandboxes are sized on it (`provider::room`).
     fn host_room(&self) -> crate::provider::room::HostRoom {
-        crate::provider::room::HostRoom::new(crate::provider::ProviderKind::Apple, &self.cfg)
+        crate::provider::room::HostRoom::new(&crate::provider::apple::DESCRIBED, &self.cfg)
     }
 
     /// `image` as `name@sha256:…`, if `container` holds it.
@@ -656,6 +656,9 @@ impl ImageBuilder for AppleBackend {
 impl Backend for AppleBackend {
     fn kind(&self) -> &'static str {
         "apple"
+    }
+    fn describe(&self) -> Option<&'static crate::provider::described::Described> {
+        Some(&crate::provider::apple::DESCRIBED)
     }
 
     async fn setup(&self, _cfg: &Config, _rebuild: bool) -> Result<(), BoundaryError> {

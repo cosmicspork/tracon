@@ -58,6 +58,9 @@ impl Backend for Granting {
     fn kind(&self) -> &'static str {
         self.inner.kind()
     }
+    fn describe(&self) -> Option<&'static tracon::provider::described::Described> {
+        self.inner.describe()
+    }
     async fn setup(&self, cfg: &Config, rebuild: bool) -> Result<(), BoundaryError> {
         self.inner.setup(cfg, rebuild).await
     }

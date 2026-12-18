@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::boundary::{BoundaryReport, CheckId};
 
+use super::described::Described;
 use super::ProviderKind;
 
 /// How the sandbox is separated from the host.
@@ -187,15 +188,18 @@ impl ImageIdentityKind {
     }
 }
 
-/// Read a Podman or Kubernetes boundary report as capabilities.
+/// Read a runtime's boundary report as capabilities: what the runtime
+/// promises (`Described::capabilities`), each line held only where the
+/// check behind it passed.
 ///
-/// Both run harnesses as containers, from images pinned by digest, so tier
-/// and image identity follow from the kind once the runtime answers. The
+/// Tier and image identity are the runtime's own once it answers. The
 /// rest each rest on one check: `harness_unprivileged` for privilege,
 /// `no_runtime_socket` for the socket, `network_isolated` (and `egress`,
 /// when a deep check ran it) for route and DNS. A check that did not pass
 /// claims nothing, except route, whose own word for that is `unverified`.
-pub fn from_checks(provider: ProviderKind, report: &BoundaryReport) -> CapabilityReport {
+pub fn from_checks(runtime: &Described, report: &BoundaryReport) -> CapabilityReport {
+    let provider = runtime.kind;
+    let promised = runtime.capabilities;
     let find = |id: CheckId| report.checks.iter().find(|c| c.id == id);
     let passed = |id: CheckId| find(id).is_some_and(|c| c.ok);
     // The check's own words: a line with no value already says nothing is
@@ -229,13 +233,13 @@ pub fn from_checks(provider: ProviderKind, report: &BoundaryReport) -> Capabilit
         _ => CheckId::NetworkIsolated,
     };
     let route_ok = passed(CheckId::NetworkIsolated) && egress.is_none_or(|c| c.ok);
+    let route_value = match route_ok {
+        true => promised.route,
+        false => Route::Unverified,
+    };
     let route = CapabilityLine {
         capability: "route",
-        value: Some(if route_ok {
-            Route::NodeOnly.as_str()
-        } else {
-            Route::Unverified.as_str()
-        }),
+        value: Some(route_value.as_str()),
         check: Some(route_check),
         detail: match egress {
             Some(c) if c.ok && route_ok => {
@@ -245,36 +249,27 @@ pub fn from_checks(provider: ProviderKind, report: &BoundaryReport) -> Capabilit
         },
     };
 
-    // A Mac's sandboxes are each a VM, whose root is the VM's own.
-    let (tier, tier_what, privilege) = match provider {
-        ProviderKind::Apple => (
-            Tier::Microvm,
-            "runs each harness in a VM of its own",
-            Privilege::RootInVm,
-        ),
-        _ => (
-            Tier::Container,
-            "runs each harness as a container",
-            Privilege::Unprivileged,
-        ),
+    let tier_what = match promised.tier {
+        Tier::Microvm => "runs each harness in a VM of its own",
+        Tier::Container => "runs each harness as a container",
     };
     let lines = vec![
-        kind_line("tier", tier.as_str(), tier_what),
+        kind_line("tier", promised.tier.as_str(), tier_what),
         route,
-        held("dns", CheckId::NetworkIsolated, Dns::None.as_str()),
+        held("dns", CheckId::NetworkIsolated, promised.dns.as_str()),
         held(
             "privilege",
             CheckId::HarnessUnprivileged,
-            privilege.as_str(),
+            promised.privilege.as_str(),
         ),
         held(
             "runtime_socket",
             CheckId::NoRuntimeSocket,
-            RuntimeSocket::Absent.as_str(),
+            promised.runtime_socket.as_str(),
         ),
         kind_line(
             "image_identity",
-            ImageIdentityKind::Exact.as_str(),
+            promised.image_identity.as_str(),
             "runs the image the node pinned by digest",
         ),
     ];
@@ -282,16 +277,8 @@ pub fn from_checks(provider: ProviderKind, report: &BoundaryReport) -> Capabilit
         .iter()
         .all(|line| line.value.is_some())
         .then_some(Capabilities {
-            tier,
-            route: if route_ok {
-                Route::NodeOnly
-            } else {
-                Route::Unverified
-            },
-            dns: Dns::None,
-            privilege,
-            runtime_socket: RuntimeSocket::Absent,
-            image_identity: ImageIdentityKind::Exact,
+            route: route_value,
+            ..promised
         });
     CapabilityReport {
         provider,
@@ -307,6 +294,7 @@ pub fn from_checks(provider: ProviderKind, report: &BoundaryReport) -> Capabilit
 mod tests {
     use super::*;
     use crate::boundary::CheckResult;
+    use crate::provider::described::of;
 
     fn all_ok() -> BoundaryReport {
         BoundaryReport {
@@ -339,7 +327,7 @@ mod tests {
 
     #[test]
     fn a_macs_checks_read_as_a_vm() {
-        let r = from_checks(ProviderKind::Apple, &all_ok());
+        let r = from_checks(of(ProviderKind::Apple), &all_ok());
         let caps = r.capabilities.unwrap();
         assert_eq!(caps.tier, Tier::Microvm);
         assert_eq!(caps.privilege, Privilege::RootInVm);
@@ -349,7 +337,7 @@ mod tests {
     #[test]
     fn passing_checks_read_as_the_full_set() {
         for kind in [ProviderKind::Podman, ProviderKind::Kubernetes] {
-            let r = from_checks(kind, &all_ok());
+            let r = from_checks(of(kind), &all_ok());
             assert!(r.verified);
             assert_eq!(
                 r.capabilities,
@@ -385,7 +373,7 @@ mod tests {
             (CheckId::NetworkIsolated, "dns"),
         ];
         for (check, capability) in cases {
-            let r = from_checks(ProviderKind::Podman, &with(all_ok(), check));
+            let r = from_checks(of(ProviderKind::Podman), &with(all_ok(), check));
             assert!(!r.verified);
             assert_eq!(r.capabilities, None, "{check:?}");
             assert_eq!(value(&r, capability), None, "{check:?}");
@@ -402,7 +390,7 @@ mod tests {
     #[test]
     fn a_failed_network_check_leaves_the_route_unverified() {
         let r = from_checks(
-            ProviderKind::Kubernetes,
+            of(ProviderKind::Kubernetes),
             &with(all_ok(), CheckId::NetworkIsolated),
         );
         assert_eq!(value(&r, "route"), Some("unverified"));
@@ -413,7 +401,7 @@ mod tests {
 
     #[test]
     fn a_failed_runtime_claims_nothing_the_kind_would_have() {
-        let r = from_checks(ProviderKind::Podman, &with(all_ok(), CheckId::Runtime));
+        let r = from_checks(of(ProviderKind::Podman), &with(all_ok(), CheckId::Runtime));
         assert_eq!(value(&r, "tier"), None);
         assert_eq!(value(&r, "image_identity"), None);
         assert!(!r.verified);
@@ -424,13 +412,13 @@ mod tests {
         let mut deep = all_ok();
         deep.checks
             .push(CheckResult::ok(CheckId::Egress, "no direct egress"));
-        let r = from_checks(ProviderKind::Podman, &deep);
+        let r = from_checks(of(ProviderKind::Podman), &deep);
         assert_eq!(value(&r, "route"), Some("node-only"));
         let route = r.lines.iter().find(|l| l.capability == "route").unwrap();
         assert!(route.detail.contains("no direct egress"));
 
         let failed = with(deep, CheckId::Egress);
-        let r = from_checks(ProviderKind::Podman, &failed);
+        let r = from_checks(of(ProviderKind::Podman), &failed);
         assert_eq!(value(&r, "route"), Some("unverified"));
         let route = r.lines.iter().find(|l| l.capability == "route").unwrap();
         assert_eq!(route.check, Some(CheckId::Egress));
@@ -442,7 +430,7 @@ mod tests {
     #[test]
     fn a_check_that_never_ran_is_not_a_pass() {
         let r = from_checks(
-            ProviderKind::Podman,
+            of(ProviderKind::Podman),
             &BoundaryReport {
                 checks: vec![CheckResult::ok(CheckId::Runtime, "fine")],
             },

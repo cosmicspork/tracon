@@ -679,6 +679,9 @@ pub mod local {
         fn kind(&self) -> &'static str {
             "local"
         }
+        fn describe(&self) -> Option<&'static crate::provider::described::Described> {
+            None
+        }
         async fn setup(&self, _cfg: &Config, _rebuild: bool) -> Result<(), BoundaryError> {
             Ok(())
         }

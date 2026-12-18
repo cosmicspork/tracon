@@ -1664,15 +1664,10 @@ pub const QUEUED: &str = "queued";
 /// want of room: nothing is wrong with the change, the operator is the one
 /// who can make room, and a resubmission of the commit queues them again.
 fn held_message(manager: &Manager, short: u32, why: &str) -> String {
-    let sizing = (manager.backend().kind() == "kubernetes").then(|| {
-        let sized = manager.cfg().runtime.kubernetes.resources.command();
-        format!(
-            " A check pod requests {} of memory and may use up to {} \
-             ([runtime.kubernetes.resources.command]), so its machine needs about that much \
-             free beside everything else it runs.",
-            sized.memory_request, sized.memory_limit
-        )
-    });
+    let sizing = manager
+        .backend()
+        .describe()
+        .and_then(|runtime| runtime.figures(manager.cfg()).check_sizing);
     format!(
         "The node has stopped trying the required checks: its machine had no room for them \
          {short} times, the last: {why}.{} Nothing about your change was established, and \

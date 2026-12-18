@@ -32,6 +32,7 @@
 
 pub mod apple;
 pub mod capabilities;
+pub mod described;
 pub mod kubernetes;
 pub mod memory;
 pub mod oci_layout;
@@ -78,25 +79,6 @@ impl ProviderKind {
             "podman" => Some(Self::Podman),
             "apple" => Some(Self::Apple),
             "kubernetes" => Some(Self::Kubernetes),
-            _ => None,
-        }
-    }
-
-    /// How its sandboxes are separated from the host: a VM of their own on a
-    /// Mac, a container elsewhere.
-    pub fn tier(self) -> capabilities::Tier {
-        match self {
-            Self::Apple => capabilities::Tier::Microvm,
-            Self::Podman | Self::Kubernetes => capabilities::Tier::Container,
-        }
-    }
-
-    /// The provider a boundary backend is, by `Backend::kind`.
-    pub fn of_backend(kind: &str) -> Option<Self> {
-        match kind {
-            "podman" => Some(Self::Podman),
-            "kubernetes" => Some(Self::Kubernetes),
-            "apple" => Some(Self::Apple),
             _ => None,
         }
     }
@@ -396,9 +378,12 @@ pub trait SandboxProvider: Send + Sync {
 }
 
 /// The capabilities a boundary backend's report shows, for a backend that
-/// is a provider.
-pub fn backend_report(backend_kind: &str, report: &BoundaryReport) -> Option<CapabilityReport> {
-    ProviderKind::of_backend(backend_kind).map(|kind| capabilities::from_checks(kind, report))
+/// is a runtime (`Backend::describe`).
+pub fn backend_report(
+    runtime: Option<&described::Described>,
+    report: &BoundaryReport,
+) -> Option<CapabilityReport> {
+    runtime.map(|runtime| capabilities::from_checks(runtime, report))
 }
 
 #[cfg(test)]
@@ -553,15 +538,20 @@ mod tests {
     #[test]
     fn only_the_boundary_backends_report_today() {
         let report = BoundaryReport { checks: vec![] };
+        let of = |kind| Some(described::of(kind));
         assert_eq!(
-            backend_report("podman", &report).unwrap().provider,
+            backend_report(of(ProviderKind::Podman), &report)
+                .unwrap()
+                .provider,
             ProviderKind::Podman
         );
         assert_eq!(
-            backend_report("kubernetes", &report).unwrap().provider,
+            backend_report(of(ProviderKind::Kubernetes), &report)
+                .unwrap()
+                .provider,
             ProviderKind::Kubernetes
         );
-        assert!(backend_report("test", &report).is_none());
+        assert!(backend_report(None, &report).is_none());
     }
 }
 

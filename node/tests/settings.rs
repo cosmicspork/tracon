@@ -1816,6 +1816,9 @@ impl tracon::boundary::Backend for Aged {
     fn kind(&self) -> &'static str {
         self.0.kind()
     }
+    fn describe(&self) -> Option<&'static tracon::provider::described::Described> {
+        self.0.describe()
+    }
     async fn setup(
         &self,
         cfg: &Config,

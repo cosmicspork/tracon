@@ -669,10 +669,8 @@ async fn the_checks_verify_the_single_route() {
         )],
     };
     report.checks.extend(checks);
-    let caps = tracon::provider::capabilities::from_checks(
-        tracon::provider::ProviderKind::Podman,
-        &report,
-    );
+    let caps =
+        tracon::provider::capabilities::from_checks(&tracon::provider::podman::DESCRIBED, &report);
     let value = |name: &str| {
         caps.lines
             .iter()

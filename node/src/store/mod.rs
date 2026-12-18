@@ -3305,14 +3305,15 @@ mod records {
         /// `None` when no check failed.
         pub fn remedy(&self) -> Option<String> {
             let check = self.failed_check.as_deref()?;
-            let runtimes = self.runtimes();
-            let local = runtimes
+            let local = self
+                .runtimes()
                 .iter()
-                .find(|r| matches!(r.runtime.as_str(), "podman" | "kubernetes" | "apple"));
+                .find_map(|r| crate::provider::ProviderKind::parse(&r.runtime))
+                .map(crate::provider::described::of);
             Some(crate::boundary::checks::remedy(
                 check,
                 self.failed_detail.as_deref().unwrap_or_default(),
-                local.map(|r| r.runtime.as_str()),
+                local,
             ))
         }
 

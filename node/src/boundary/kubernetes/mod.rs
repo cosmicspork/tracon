@@ -407,6 +407,9 @@ impl Backend for KubeBackend {
     fn kind(&self) -> &'static str {
         "kubernetes"
     }
+    fn describe(&self) -> Option<&'static crate::provider::described::Described> {
+        Some(&crate::provider::kubernetes::DESCRIBED)
+    }
 
     async fn setup(&self, _cfg: &Config, _rebuild: bool) -> Result<(), BoundaryError> {
         // Nothing to build: images come from the release, and what the pod

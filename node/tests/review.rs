@@ -6094,6 +6094,9 @@ impl tracon::boundary::Backend for ShortOfRoom {
     fn kind(&self) -> &'static str {
         self.inner.kind()
     }
+    fn describe(&self) -> Option<&'static tracon::provider::described::Described> {
+        self.inner.describe()
+    }
     async fn setup(
         &self,
         cfg: &Config,

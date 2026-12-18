@@ -54,6 +54,9 @@ impl Backend for PodmanLike {
     fn kind(&self) -> &'static str {
         "podman"
     }
+    fn describe(&self) -> Option<&'static tracon::provider::described::Described> {
+        Some(&tracon::provider::podman::DESCRIBED)
+    }
     async fn setup(&self, cfg: &Config, rebuild: bool) -> Result<(), BoundaryError> {
         self.0.setup(cfg, rebuild).await
     }

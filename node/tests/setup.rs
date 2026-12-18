@@ -304,6 +304,9 @@ impl Backend for Building {
     fn kind(&self) -> &'static str {
         "building"
     }
+    fn describe(&self) -> Option<&'static tracon::provider::described::Described> {
+        None
+    }
     async fn setup(&self, cfg: &Config, rebuild: bool) -> Result<(), BoundaryError> {
         LocalBackend.setup(cfg, rebuild).await
     }
@@ -700,6 +703,9 @@ impl Granting {
 impl Backend for Granting {
     fn kind(&self) -> &'static str {
         "granting"
+    }
+    fn describe(&self) -> Option<&'static tracon::provider::described::Described> {
+        None
     }
     async fn setup(&self, cfg: &Config, rebuild: bool) -> Result<(), BoundaryError> {
         LocalBackend.setup(cfg, rebuild).await

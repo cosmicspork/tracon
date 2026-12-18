@@ -18,6 +18,7 @@ use std::sync::Arc;
 
 use serde_json::{json, Value};
 
+use crate::provider::described::{self, Described};
 use crate::provider::requirements::Resolved;
 use crate::provider::{Candidate, Capacity, Placement, ProviderKind};
 use crate::store::NodeRow;
@@ -31,33 +32,18 @@ pub fn in_play(local_limit: Option<u32>, resolved: &Resolved) -> bool {
     local_limit.is_some() || resolved.requirements.constrains_capabilities()
 }
 
-/// The node's own runtime as placement sees it: what its verified boundary
-/// gives (a VM of its own per sandbox on a Mac, a container elsewhere),
-/// healthy while the node's checks pass, full at the runtime's `max_sessions` (`Config::local_max_sessions`).
+/// The node's own runtime as placement sees it: what it promises of every
+/// sandbox (`Described::capabilities`), healthy while the node's checks
+/// pass, full at the runtime's `max_sessions` (`Config::local_max_sessions`).
 pub fn local_candidate(
-    kind: ProviderKind,
+    runtime: &Described,
     health: Result<(), String>,
     running: u32,
     limit: Option<u32>,
 ) -> Candidate {
-    use crate::provider::capabilities::{
-        Capabilities, Dns, ImageIdentityKind, Privilege, Route, RuntimeSocket, Tier,
-    };
-    let tier = kind.tier();
-    let privilege = match tier {
-        Tier::Microvm => Privilege::RootInVm,
-        Tier::Container => Privilege::Unprivileged,
-    };
     Candidate {
-        kind,
-        capabilities: Capabilities {
-            tier,
-            route: Route::NodeOnly,
-            dns: Dns::None,
-            privilege,
-            runtime_socket: RuntimeSocket::Absent,
-            image_identity: ImageIdentityKind::Exact,
-        },
+        kind: runtime.kind,
+        capabilities: runtime.capabilities,
         capacity: Capacity { running, limit },
         health,
         room: None,
@@ -65,66 +51,29 @@ pub fn local_candidate(
 }
 
 /// The runtimes this node offers a session, as its hello advertises them
-/// and a start's `execute_on` may name: its own (`backend_kind`, when that
-/// is a sandbox provider), marked `default` as what placement picks for a
-/// session that names none.
+/// and a start's `execute_on` may name: its own (`runtime`, when its
+/// backend is one), marked `default` as what placement picks for a session
+/// that names none.
 pub fn offered(
     cfg: &crate::config::Config,
-    backend_kind: &str,
+    runtime: Option<&Described>,
 ) -> Vec<crate::store::OfferedRuntime> {
-    let Some(kind) = ProviderKind::of_backend(backend_kind) else {
+    let Some(runtime) = runtime else {
         return Vec::new();
     };
-    let sizing = sizing(cfg, kind);
+    let figures = runtime.figures(&cfg.live());
     vec![crate::store::OfferedRuntime {
-        runtime: kind.as_str().to_string(),
-        tier: tier_name(kind).to_string(),
+        runtime: runtime.kind.as_str().to_string(),
+        tier: runtime.capabilities.tier.as_str().to_string(),
         default: true,
-        memory_bytes: crate::provider::memory::limit(cfg, kind, None, None, false).bytes,
-        cpu: sizing.cpu,
-        disk_bytes: sizing.disk_bytes,
-        max_sessions: sizing.max_sessions,
+        memory_bytes: crate::provider::memory::limit(cfg, runtime.kind, None, None, false).bytes,
+        cpu: figures.cpu,
+        disk_bytes: figures.disk_bytes,
+        max_sessions: figures.max_sessions,
         ready: None,
         not_ready: None,
         limits: true,
     }]
-}
-
-/// What a session gets on `kind` besides its memory: its CPUs, disk and
-/// how many run at once, as the node holds them.
-pub struct Sizing {
-    pub cpu: Option<f64>,
-    pub disk_bytes: Option<u64>,
-    pub max_sessions: Option<u32>,
-}
-
-pub fn sizing(cfg: &crate::config::Config, kind: ProviderKind) -> Sizing {
-    let live = cfg.live();
-    match kind {
-        ProviderKind::Podman => Sizing {
-            cpu: live.runtime.podman.cpu,
-            disk_bytes: None,
-            max_sessions: live.local_max_sessions(),
-        },
-        ProviderKind::Apple => Sizing {
-            cpu: live.runtime.apple.cpu,
-            disk_bytes: None,
-            max_sessions: live.local_max_sessions(),
-        },
-        ProviderKind::Kubernetes => {
-            let session = live.runtime.kubernetes.resources.session();
-            let millis = crate::provider::kubernetes::room::millis(&session.cpu_request);
-            Sizing {
-                cpu: (millis > 0).then_some(millis as f64 / 1000.0),
-                disk_bytes: session
-                    .disk_limit
-                    .as_deref()
-                    .map(crate::provider::kubernetes::room::bytes)
-                    .filter(|bytes| *bytes > 0),
-                max_sessions: live.local_max_sessions(),
-            }
-        }
-    }
 }
 
 /// What a repository's `[[repo]]` entry says its sessions need: memory in
@@ -171,6 +120,7 @@ pub fn short_of(
         return None;
     }
     let kind = ProviderKind::parse(&offered.runtime)?;
+    let keys = described::of(kind).keys;
     let place = crate::provider::memory::place(kind, node);
     let size = crate::provider::memory::size;
     if let (Some(need), Some(has)) = (needs.memory_bytes, offered.memory_bytes) {
@@ -180,7 +130,7 @@ pub fn short_of(
                  (`{}`)",
                 size(need),
                 size(has),
-                crate::provider::memory::key(kind)
+                keys.memory
             ));
         }
     }
@@ -189,20 +139,11 @@ pub fn short_of(
             return Some(format!(
                 "the repository's entry needs {need} CPU (`needs_cpu`); a session on {place} gets \
                  {has} (`{}`)",
-                cpu_key(kind)
+                keys.cpu
             ));
         }
     }
     None
-}
-
-/// The key that sets a session's CPUs on `kind`.
-pub fn cpu_key(kind: ProviderKind) -> &'static str {
-    match kind {
-        ProviderKind::Podman => "runtime.podman.cpu",
-        ProviderKind::Apple => "runtime.apple.cpu",
-        ProviderKind::Kubernetes => "runtime.kubernetes.cpu",
-    }
 }
 
 /// Where a start with `needs` goes among `offered`: the runtime it chose,
@@ -241,10 +182,7 @@ pub fn fit(
 
 /// A runtime's tier as the session row and the hello spell it.
 pub fn tier_name(kind: ProviderKind) -> &'static str {
-    match kind.tier() {
-        crate::provider::capabilities::Tier::Container => "container",
-        crate::provider::capabilities::Tier::Microvm => "microvm",
-    }
+    described::of(kind).capabilities.tier.as_str()
 }
 
 /// Why `chosen` cannot be asked of a node offering `offered`, if it cannot.
@@ -483,7 +421,7 @@ mod tests {
     }
 
     fn offered_of(cfg: &crate::config::Config, kind: &str) -> Vec<crate::store::OfferedRuntime> {
-        super::offered(cfg, kind)
+        super::offered(cfg, ProviderKind::parse(kind).map(described::of))
     }
 
     fn placement(text: &str) -> crate::provider::requirements::Placement {
@@ -512,7 +450,12 @@ mod tests {
     /// the node has; with nothing required they run there as ever.
     #[test]
     fn checks_do_not_run_on_a_runtime_their_channel_rules_out() {
-        let here = local_candidate(ProviderKind::Kubernetes, node("ready"), 0, None);
+        let here = local_candidate(
+            described::of(ProviderKind::Kubernetes),
+            node("ready"),
+            0,
+            None,
+        );
         let microvm = placement("[channel.personal.require]\ntier = [\"microvm\"]\n")
             .resolve("personal", Some(Path::new("/src/blog")));
         let why = checks_unsuitable(&here, &microvm).expect("ruled out");
@@ -533,10 +476,20 @@ mod tests {
     #[test]
     fn a_full_node_refuses_and_a_free_one_takes_it() {
         let any = Requirements::any();
-        let full = local_candidate(ProviderKind::Podman, node("ready"), 2, Some(2));
+        let full = local_candidate(
+            described::of(ProviderKind::Podman),
+            node("ready"),
+            2,
+            Some(2),
+        );
         let p = crate::provider::place(&[full], &any);
         assert!(matches!(p, Placement::Refuse { .. }), "{p:?}");
-        let free = local_candidate(ProviderKind::Podman, node("ready"), 1, Some(2));
+        let free = local_candidate(
+            described::of(ProviderKind::Podman),
+            node("ready"),
+            1,
+            Some(2),
+        );
         let p = crate::provider::place(&[free], &any);
         assert_eq!(
             p,
@@ -548,7 +501,12 @@ mod tests {
 
     #[test]
     fn an_unverified_node_is_refused_with_why() {
-        let sick = local_candidate(ProviderKind::Podman, node("refused"), 0, None);
+        let sick = local_candidate(
+            described::of(ProviderKind::Podman),
+            node("refused"),
+            0,
+            None,
+        );
         let p = crate::provider::place(&[sick], &Requirements::any());
         let Placement::Refuse { reason } = p else {
             panic!("{p:?}")
@@ -562,7 +520,7 @@ mod tests {
     fn a_mac_takes_work_that_requires_a_vm() {
         let mut vm = Requirements::any();
         vm.tier = Some(vec![crate::provider::capabilities::Tier::Microvm]);
-        let mac = local_candidate(ProviderKind::Apple, node("ready"), 0, None);
+        let mac = local_candidate(described::of(ProviderKind::Apple), node("ready"), 0, None);
         assert_eq!(
             mac.capabilities.tier,
             crate::provider::capabilities::Tier::Microvm
@@ -574,7 +532,7 @@ mod tests {
                 provider: ProviderKind::Apple
             }
         );
-        let linux = local_candidate(ProviderKind::Podman, node("ready"), 0, None);
+        let linux = local_candidate(described::of(ProviderKind::Podman), node("ready"), 0, None);
         let p = crate::provider::place(&[linux], &vm);
         assert!(matches!(p, Placement::Refuse { .. }), "{p:?}");
     }
@@ -583,7 +541,7 @@ mod tests {
     fn the_event_says_what_was_decided_and_why() {
         let resolved = placement("").resolve("personal", None);
         let providers = [local_candidate(
-            ProviderKind::Podman,
+            described::of(ProviderKind::Podman),
             node("ready"),
             1,
             Some(4),
@@ -605,7 +563,12 @@ mod tests {
         use crate::provider::kubernetes::room::Fit;
         use crate::provider::Room;
         let resolved = placement("").resolve("personal", None);
-        let mut kube = local_candidate(ProviderKind::Kubernetes, node("ready"), 4, None);
+        let mut kube = local_candidate(
+            described::of(ProviderKind::Kubernetes),
+            node("ready"),
+            4,
+            None,
+        );
         kube.room = Some(Room::Read(Fit {
             free_cpu: 763,
             free_memory: 660_602_880,

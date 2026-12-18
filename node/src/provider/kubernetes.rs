@@ -94,6 +94,7 @@ use self::pod::{
 use super::capabilities::{
     Capabilities, Dns, ImageIdentityKind, Privilege, Route, RuntimeSocket, Tier,
 };
+use super::described::{size, Described, Figures, Fitting, Keys};
 use super::{
     Capacity, CreateSpec, Handle, ImageIdentity, Network, ProviderError, ProviderKind,
     SandboxProvider, Shape, SnapshotId, Status,
@@ -101,6 +102,66 @@ use super::{
 use crate::runner::podman::BUNDLE_TARGET;
 use crate::runner::RunnerError;
 use crate::telemetry::{run_kind, telemetry};
+
+/// Kubernetes as it describes itself (`provider::described`). What the
+/// checks establish: a pod with no privileges, no resolver and one route,
+/// to the node pod's sandbox port.
+pub static DESCRIBED: Described = Described::new(
+    ProviderKind::Kubernetes,
+    Capabilities {
+        tier: Tier::Container,
+        route: Route::NodeOnly,
+        dns: Dns::None,
+        privilege: Privilege::Unprivileged,
+        runtime_socket: RuntimeSocket::Absent,
+        image_identity: ImageIdentityKind::Exact,
+    },
+    "Kubernetes runtime",
+    Keys {
+        memory: "runtime.kubernetes.memory",
+        check_memory: "runtime.kubernetes.resources.command.memory_limit",
+        cpu: "runtime.kubernetes.cpu",
+    },
+    Some(
+        "run `tracon check-boundary --deep` at the node for detail: the cluster, the node's \
+         service account and its sandbox pool are what this check reads; then Set up again \
+         under Settings › Nodes",
+    ),
+    figures,
+);
+
+/// `[runtime.kubernetes]`: the session pod's and the check pod's specs
+/// (`limits::apply` writes `memory`, `cpu` and `disk` into the session
+/// pod's). The cluster says when it has no room, so checks are not counted.
+fn figures(cfg: &crate::config::Config) -> Figures {
+    let resources = &cfg.runtime.kubernetes.resources;
+    let session = resources.session();
+    let command = resources.command();
+    let millis = room::millis(&session.cpu_request);
+    Figures {
+        max_sessions: cfg
+            .runtime
+            .kubernetes
+            .max_sessions
+            .or(cfg.placement.local_limit),
+        max_checks: None,
+        memory: size(&session.memory_limit),
+        check_memory: size(&command.memory_limit),
+        fitting: Fitting::Capped,
+        cpu: (millis > 0).then_some(millis as f64 / 1000.0),
+        disk_bytes: session
+            .disk_limit
+            .as_deref()
+            .map(room::bytes)
+            .filter(|bytes| *bytes > 0),
+        check_sizing: Some(format!(
+            " A check pod requests {} of memory and may use up to {} \
+             ([runtime.kubernetes.resources.command]), so its machine needs about that much \
+             free beside everything else it runs.",
+            command.memory_request, command.memory_limit
+        )),
+    }
+}
 
 /// The role a sandbox pod carries (`tracon.dev/role`), which its own
 /// NetworkPolicy selects. Not `harness`, the role of the pods an older node
@@ -2024,17 +2085,8 @@ impl SandboxProvider for KubeSandboxProvider {
         })
     }
 
-    /// What the checks establish: a pod with no privileges, no resolver and
-    /// one route, to the node pod's sandbox port.
     fn capabilities(&self) -> Capabilities {
-        Capabilities {
-            tier: Tier::Container,
-            route: Route::NodeOnly,
-            dns: Dns::None,
-            privilege: Privilege::Unprivileged,
-            runtime_socket: RuntimeSocket::Absent,
-            image_identity: ImageIdentityKind::Exact,
-        }
+        DESCRIBED.capabilities
     }
 
     async fn capacity(&self) -> Result<Capacity, ProviderError> {
