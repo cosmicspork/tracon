@@ -3,17 +3,18 @@
 //! protocol and read back from `container inspect`, and with `deep` the
 //! egress script run inside one.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use tracon_sandbox::protocol::SpawnSpec;
 
-use super::AppleBackend;
+use super::AppleDriver;
 use crate::boundary::checks::{egress_script, egress_verdict, Denial};
 use crate::boundary::{BoundaryReport, CheckId, CheckResult};
 use crate::config::Config;
-use crate::provider::apple::{AppleProvider, BUNDLE_TARGET};
+use crate::driver::{CreateSpec, Driver as _, BUNDLE_TARGET};
 use crate::provider::capabilities::{Capabilities, Dns, Route, RuntimeSocket, Tier};
-use crate::provider::{Bootstrap, CreateSpec, Handle, Resources, SandboxProvider as _, Shape};
+use crate::provider::{Bootstrap, Handle, Resources, Shape};
 use crate::runner::{RunKind, RunLabels, RunnerCommand};
 
 /// How long the probe sandbox has to start and take the node's connection.
@@ -25,7 +26,7 @@ const UNCHECKED: [CheckId; 3] = [
     CheckId::NetworkIsolated,
 ];
 
-pub async fn check_all(b: &AppleBackend, cfg: &Config, deep: bool) -> BoundaryReport {
+pub async fn check_all(b: &AppleDriver, cfg: &Config, deep: bool) -> BoundaryReport {
     check_all_while(b, cfg, deep, crate::boundary::reconcile::running()).await
 }
 
@@ -33,7 +34,7 @@ pub async fn check_all(b: &AppleBackend, cfg: &Config, deep: bool) -> BoundaryRe
 /// about to, as it is while the node starts): then what the converge
 /// fetches and pulls is waited for, not fetched again here.
 pub(super) async fn check_all_while(
-    b: &AppleBackend,
+    b: &AppleDriver,
     cfg: &Config,
     deep: bool,
     building: bool,
@@ -80,7 +81,7 @@ fn awaiting_base(base: &str, stage: Option<&crate::sandbox_images::BaseStage>) -
 }
 
 /// `container` running, the bundle with its supervisor, and the base pinned.
-async fn check_runtime(b: &AppleBackend, cfg: &Config, building: bool) -> CheckResult {
+async fn check_runtime(b: &AppleDriver, cfg: &Config, building: bool) -> CheckResult {
     if building {
         // The node's converge is fetching the bundles and pulling the base
         // while the node serves: a check waits for it, and says what it is
@@ -147,8 +148,7 @@ struct Seen {
 }
 
 /// One sandbox as a session's is made, its isolation read back, and gone.
-async fn probe(b: &AppleBackend, cfg: &Config) -> Result<Seen, String> {
-    let provider = b.provider(&cfg.harness.id);
+async fn probe(b: &AppleDriver, cfg: &Config) -> Result<Seen, String> {
     let server = crate::runner::protocol::node_server().map_err(|e| e.to_string())?;
     let run = format!("probe:{}", uuid::Uuid::now_v7().simple());
     let bootstrap = Bootstrap {
@@ -157,8 +157,9 @@ async fn probe(b: &AppleBackend, cfg: &Config) -> Result<Seen, String> {
         token: server.tokens().issue(run.clone()),
     };
     let name = crate::config::resource_name("probe");
-    let created = provider
+    let created = b
         .create(&CreateSpec {
+            harness: &cfg.harness.id,
             name: Some(&name),
             image: &crate::sandbox_images::base_image(cfg),
             resources: &Resources::default(),
@@ -175,20 +176,20 @@ async fn probe(b: &AppleBackend, cfg: &Config) -> Result<Seen, String> {
             return Err(error.to_string());
         }
     };
-    let seen = look(&provider, &server, &handle).await;
+    let seen = look(b, &server, &handle).await;
     server.tokens().revoke(&run);
-    if let Err(error) = provider.destroy(&handle).await {
+    if let Err(error) = b.destroy(&handle).await {
         tracing::warn!(sandbox = %handle.0, %error, "could not remove the probe sandbox");
     }
     seen
 }
 
 async fn look(
-    provider: &AppleProvider,
+    b: &AppleDriver,
     server: &tracon_sandbox::node::SandboxServer,
     handle: &Handle,
 ) -> Result<Seen, String> {
-    let conn = provider
+    let conn = b
         .connect(handle, server, PROBE_WITHIN)
         .await
         .map_err(|e| e.to_string())?;
@@ -203,15 +204,9 @@ async fn look(
         .await
         .map_err(|e| format!("run in the sandbox: {e}"))?;
     let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-    let caps = provider
-        .verify_isolation(handle)
-        .await
-        .map_err(|e| e.to_string())?;
-    let destinations = provider
-        .network(handle)
-        .await
-        .map_err(|e| e.to_string())?
-        .destinations;
+    let observed = b.observe(handle).await.map_err(|e| e.to_string())?;
+    let caps = observed.isolation.map_err(|e| e.to_string())?;
+    let destinations = observed.network.destinations;
     let _ = conn.shutdown().await;
     Ok(Seen {
         uid: stdout.lines().next().unwrap_or_default().trim().to_string(),
@@ -275,7 +270,7 @@ fn verdicts(seen: &Seen) -> Vec<CheckResult> {
 
 /// The shared egress script in a sandbox made as a session's: no direct way
 /// out, the allowlist through its tunnel, the node through the forward.
-async fn check_egress(b: &AppleBackend, cfg: &Config) -> CheckResult {
+async fn check_egress(b: &AppleDriver, cfg: &Config) -> CheckResult {
     let cmd = RunnerCommand {
         argv: vec![
             "sh".into(),
@@ -286,7 +281,14 @@ async fn check_egress(b: &AppleBackend, cfg: &Config) -> CheckResult {
         labels: RunLabels::of(RunKind::Probe),
         ..Default::default()
     };
-    let runner = crate::boundary::Backend::runner(b, Vec::new());
+    let runner = crate::driver::protocol_runner(
+        &b.cfg,
+        Arc::new(b.clone()),
+        &b.cfg.harness.id,
+        crate::sandbox_images::base_image(&b.cfg),
+        Vec::new(),
+        "/work".into(),
+    );
     match runner.run_probe(cmd).await {
         Ok(out) => egress_verdict(&String::from_utf8_lossy(&out.stdout), Denial::Rejects),
         Err(e) => CheckResult::fail(CheckId::Egress, format!("probe failed: {e}")),

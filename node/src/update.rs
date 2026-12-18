@@ -32,7 +32,7 @@ use std::time::Duration;
 use anyhow::{bail, Context, Result};
 use tracon_attest::{Outcome, Policy, Verifier};
 
-use crate::config::{Config, RuntimeKind};
+use crate::config::Config;
 
 /// The repository releases are published from.
 pub const REPO: &str = "cosmicspork/tracon";
@@ -448,18 +448,13 @@ pub async fn prepare_boundary(cfg: &Config, version: &str) -> Vec<Prepared> {
         return done;
     }
     let image = crate::config::release_base_image(version);
-    let pulled = match cfg.runtime.kind {
-        RuntimeKind::Podman => {
-            crate::driver::podman::cli::detect(cfg);
-            Some(crate::sandbox_images::pin_base_podman(&image).await)
+    let pulled = match crate::driver::registry::find(cfg.runtime.kind.as_str()) {
+        Some(def) => {
+            let driver = (def.build)(&Arc::new(cfg.clone()), &Default::default());
+            driver.pull_base(&image).await
         }
-        RuntimeKind::Apple => Some(
-            crate::boundary::apple::AppleBackend::new(&Arc::new(cfg.clone()))
-                .pull_base(&image)
-                .await,
-        ),
         // Each sandbox pod pulls its own image.
-        RuntimeKind::Kubernetes => None,
+        None => None,
     };
     if let Some(pulled) = pulled {
         done.push(match pulled {

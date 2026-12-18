@@ -14,6 +14,7 @@
 //! Each driver is one module here and one line in [`registry::DRIVERS`].
 
 mod adapter;
+pub mod apple;
 mod boundary;
 pub mod podman;
 pub mod registry;
@@ -187,6 +188,16 @@ pub trait Driver: Send + Sync {
     /// asks for what the node builds itself to be built again. `Ok(true)`
     /// when anything changed.
     async fn converge(&self, cfg: &Config, rebuild: bool) -> Result<bool, BoundaryError>;
+
+    /// `configured`, a base image, pulled as this runtime's sandboxes run it,
+    /// without pinning it in this process: what `tracon update` fetches for
+    /// the next release's node before it restarts into it. The reference
+    /// to pin it by, and `true` when it pulled; `None` where each sandbox
+    /// pulls its own.
+    async fn pull_base(&self, configured: &str) -> Option<Result<(String, bool), String>> {
+        let _ = configured;
+        None
+    }
 
     /// A digest of what [`Self::converge`] works from: when it changes under
     /// a running node, the node converges again.

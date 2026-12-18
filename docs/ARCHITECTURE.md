@@ -819,7 +819,7 @@ A runtime is a driver (`driver::Driver`, listed in `driver::registry`): it makes
 reaches, reads back and removes sandboxes and proves its own boundary, while what the
 node does the same way on every runtime (runners over the sandbox protocol, egress
 grants, the trees it keeps in its files store) is written once over any driver
-(`driver::Boundary`). Podman is a driver today; Apple and Kubernetes follow. The
+(`driver::Boundary`). Podman and Apple are drivers today; Kubernetes follows. The
 harness reaches exactly two things: allowlisted provider hosts through the proxy, and
 the node through the forward. A third tunnel carries the node's per-client egress proxy,
 which opens nothing to a caller that presents no grant. The proxy never dials this machine or its link for a grant. In a cluster it sits

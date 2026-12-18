@@ -246,6 +246,10 @@ impl Driver for PodmanDriver {
         setup::converge(cfg).await
     }
 
+    async fn pull_base(&self, configured: &str) -> Option<Result<(String, bool), String>> {
+        Some(crate::sandbox_images::pin_base_podman(configured).await)
+    }
+
     fn definitions(&self, cfg: &Config) -> Option<String> {
         Some(setup::definitions(cfg))
     }
