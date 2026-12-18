@@ -3596,6 +3596,7 @@ dependencies = [
  "tracing-subscriber",
  "tracon",
  "tracon-acp",
+ "tracon-attest",
  "tracon-hub",
  "tracon-proto",
  "tracon-sandbox",

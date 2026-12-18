@@ -20,6 +20,7 @@ tracon-sync = { path = "sync", version = "0.80.0" }
 tracon-acp = { path = "acp", version = "0.80.0" }
 tracon-hub = { path = "hub", version = "0.80.0" }
 tracon-sandbox = { path = "sandbox", version = "0.80.0" }
+tracon-attest = { path = "attest", version = "0.80.0" }
 base64 = "0.22"
 hex = "0.4"
 sha1 = "0.10"

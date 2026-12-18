@@ -85,6 +85,7 @@ async fn move_to_carried_node(
     url: String,
 ) {
     use tauri_plugin_notification::NotificationExt;
+    node::mark_managed();
     let Some(carried) = node::sidecar_path().and_then(|p| node::version_of(&p)) else {
         return;
     };

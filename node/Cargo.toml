@@ -45,6 +45,8 @@ tracon-acp.workspace = true
 # The node's side of the sandbox protocol: what the probe and the providers
 # connect with.
 tracon-sandbox.workspace = true
+# Verifies a release binary's build provenance for `tracon update`.
+tracon-attest.workspace = true
 async-trait.workspace = true
 axum.workspace = true
 clap.workspace = true

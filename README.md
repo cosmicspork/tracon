@@ -125,6 +125,18 @@ tracon check-boundary --deep   # prove the boundary, including an egress probe f
 tracon service install         # run this binary as the node under systemd or launchd
 ```
 
+To move a node installed this way onto a newer release later, run `tracon update` on
+it. It fetches the latest release's binary for this host and holds it to the same
+checksum and build provenance checks `install.sh` makes, leaving the install as it is if
+either fails. It then fetches that release's harness bundle and sandbox base, replaces
+the binary, and restarts the service once no turn is running. It says which version is
+installed and whether the restart is still waiting. The restart is the node's own
+(**Restart** in Settings), which takes the operator token (`TRACON_TOKEN`); without
+one, `tracon update` restarts the service itself only while nothing is running, and
+otherwise leaves the restart to you. A node the desktop app runs is updated from the app,
+and one in a container by its deployment's image; `tracon update` says so and changes
+nothing.
+
 If `tracon setup` cannot find podman — a node started from a desktop launcher
 inherits a minimal PATH — set `podman` under `[boundary]` in `node.toml` to its
 full path. The interface says so too, in the refusal it shows. A Mac runs Apple

@@ -40,6 +40,11 @@
         },
         {
           "type": "toml",
+          "path": "Cargo.toml",
+          "jsonpath": "$.workspace.dependencies['tracon-attest'].version"
+        },
+        {
+          "type": "toml",
           "path": "wrapper/Cargo.toml",
           "jsonpath": "$.package.version"
         },

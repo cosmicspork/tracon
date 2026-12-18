@@ -224,7 +224,34 @@ pub fn install_cli() -> Result<PathBuf, String> {
     let from = sidecar_path().ok_or("this build of the app carries no node binary")?;
     let to = installed_path().ok_or("HOME is not set")?;
     copy_executable(&from, &to)?;
+    mark_managed();
     Ok(to)
+}
+
+/// Where this app says it manages the node on this machine: beside
+/// `node.toml`, where `tracon update` looks before it replaces the CLI the
+/// app would put back (`node/src/update.rs`, `DESKTOP_MARKER`).
+pub fn managed_marker() -> Option<PathBuf> {
+    dirs::config_dir().map(|dir| dir.join("tracon/desktop-managed"))
+}
+
+/// Leave [`managed_marker`]. Best effort: without it `tracon update` still
+/// finds the app by its preferences or its bundle, or replaces a CLI this
+/// app moves back onto the node it carries at its next start.
+pub fn mark_managed() {
+    let Some(marker) = managed_marker() else {
+        return;
+    };
+    if marker.exists() {
+        return;
+    }
+    if let Some(dir) = marker.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(
+        &marker,
+        "The tracon desktop app keeps the node on this machine current.\n",
+    );
 }
 
 fn copy_executable(from: &Path, to: &Path) -> Result<(), String> {
