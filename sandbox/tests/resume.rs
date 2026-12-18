@@ -396,3 +396,33 @@ async fn a_tree_cut_off_mid_send_is_sent_again_when_the_sandbox_is_back() {
     assert_eq!(sandbox.conn.connections(), 2);
     assert!(sandbox.finish().await.success());
 }
+
+#[tokio::test]
+async fn a_held_run_waits_past_its_window_for_a_sandbox_frozen_on_purpose() {
+    let window = Duration::from_millis(300);
+    let sandbox = start_with(
+        Carrier::Tcp,
+        ServerOptions {
+            resume_within: window,
+            ..ServerOptions::default()
+        },
+        |_| {},
+    )
+    .await;
+    let process = sandbox
+        .conn
+        .spawn(sh("sleep 2; echo still here"))
+        .await
+        .unwrap();
+    sandbox.conn.hold(true);
+    sandbox.conn.sever();
+    // Past the node's window, inside the sandbox's own (twice as long).
+    tokio::time::sleep(window + Duration::from_millis(150)).await;
+    assert!(!sandbox.conn.is_closed(), "a held run is not lost");
+    let back = taken_back(&sandbox.node.server, &sandbox.node.listener).await;
+    assert_eq!(back.run(), "run");
+    sandbox.conn.hold(false);
+    let output = process.output().await.unwrap();
+    assert_eq!(output.stdout, b"still here\n");
+    assert!(sandbox.finish().await.success());
+}

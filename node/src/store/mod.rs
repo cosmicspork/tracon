@@ -2077,9 +2077,10 @@ impl Store {
                 ended_mono_ms, updated_ms, project_id, phase, policy_version, review_id,
                 harness_agent, harness_found, harness_protocol, legacy_ms, parent_session,
                 continued_from, forked_from, request_id, runs_on, runs_on_tier, started_by,
-                held_on)
+                held_on, sandbox_paused_ms)
              VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,NULL,
-                NULL,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31,?32,?33,?34,?35,?36,?37,?38,?39,?40,?41)
+                NULL,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31,?32,?33,?34,?35,?36,?37,?38,?39,?40,?41,
+                ?42)
              ON CONFLICT(id) DO UPDATE SET node_id=?2, channel=?3, work_item_id=?4, repo_path=?5,
                 worktree_path=?6, branch=?7, harness_id=?8, harness_version=?9,
                 harness_session_id=?10, container_name=?11, model=?12, budget_tokens=?13,
@@ -2090,7 +2091,7 @@ impl Store {
                 harness_found=?31, harness_protocol=?32, legacy_ms=?33, parent_session=?34,
                 continued_from=?35, forked_from=?36, request_id=COALESCE(?37, request_id),
                 runs_on=COALESCE(?38, runs_on), runs_on_tier=COALESCE(?39, runs_on_tier),
-                started_by=COALESCE(?40, started_by), held_on=?41",
+                started_by=COALESCE(?40, started_by), held_on=?41, sandbox_paused_ms=?42",
             rusqlite::params![
                 s.id,
                 s.node_id,
@@ -2132,7 +2133,8 @@ impl Store {
                 s.runs_on,
                 s.runs_on_tier,
                 s.started_by,
-                s.held_on.as_ref().map(|v| v.to_string())
+                s.held_on.as_ref().map(|v| v.to_string()),
+                s.sandbox_paused_ms
             ],
         )?;
         Ok(())
@@ -3594,6 +3596,11 @@ mod records {
         /// by nothing; the row is read with its state.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub held_on: Option<serde_json::Value>,
+        /// When its sandbox was put away while it waited (paused, everything
+        /// in it kept) rather than released. NULL while it runs, and once it
+        /// is brought back or released; omitted from the wire when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub sandbox_paused_ms: Option<i64>,
     }
 
     fn default_phase() -> String {
@@ -3653,6 +3660,7 @@ mod records {
                     .get::<_, Option<String>>("held_on")
                     .unwrap_or(None)
                     .and_then(|text| serde_json::from_str(&text).ok()),
+                sandbox_paused_ms: r.get("sandbox_paused_ms").unwrap_or(None),
             })
         }
     }
@@ -4015,6 +4023,8 @@ mod records {
         pub manifest_digest: Option<String>,
         /// What a session put away waiting on the operator waits on, as JSON.
         pub held_on: Option<String>,
+        /// When its sandbox was put away; `Some(None)` clears it.
+        pub sandbox_paused_ms: Option<Option<i64>>,
     }
 
     impl SessionPatch {
@@ -4055,6 +4065,7 @@ mod records {
             push!("ended_mono_ms", self.ended_mono_ms);
             push!("manifest_digest", self.manifest_digest);
             push!("held_on", self.held_on);
+            push!("sandbox_paused_ms", self.sandbox_paused_ms);
             (sets, vals)
         }
 
@@ -5172,6 +5183,7 @@ mod tests {
                 runs_on_tier: None,
                 started_by: None,
                 held_on: None,
+                sandbox_paused_ms: None,
                 request_id: None,
             })
             .unwrap();

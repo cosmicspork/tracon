@@ -1591,6 +1591,34 @@ held. A session you started keeps today's behaviour, as does one from a schedule
 saved with *keep its sandbox* (`--keep-sandbox`, `keep_sandbox`) or on a channel
 bound with `keep_sandbox: true` (`PUT /api/channels/{name}/bindings`).
 
+Where the session's runtime can pause a sandbox (Podman, with `podman pause`), a
+waiting session's sandbox is paused rather than released, whether it waits on you or
+sits idle after publishing (`[session] suspend_published_after_secs`). Its trees are
+taken back to the node first, as a release would take them, but its harness is not
+stopped and nothing in the sandbox is lost: processes, files outside the workspace,
+`/tmp`, tools installed while it ran. Paused, it uses no CPU and does not count
+against the runtime's `max_sessions`, so waiting work can start; its memory stays
+where it was. The session stays where it was too: its row says *Running · sandbox
+paused* or *Waiting on you · sandbox paused*. A prompt, your decision on what it
+waits on, or anything else sent to its harness brings the sandbox back as it was and
+the same harness process takes it. While it is paused the session's egress grant is
+held: nothing can use it, and it is honoured again once the sandbox is back. The log
+says *sandbox paused*, *sandbox brought back*, and *sandbox released* with why.
+
+A paused sandbox is released, and the session suspended as above, once it has been
+paused for `[sandbox] paused_secs` (3600 by default; 0 never pauses, and releases
+at once as before). A node short of memory for a session it is placing releases the
+paused sandbox paused longest, of those paused at least `[sandbox] paused_min_secs`
+(900 by default), but only when releasing it frees enough memory for that session to
+start; only Kubernetes measures room today, and it cannot pause, so this applies to a
+runtime that measures room and pauses. Apple and Kubernetes release as before, and
+the log says the runtime cannot pause. When pausing or bringing back fails, the
+sandbox is released and the session carried on in a new one, the log saying so. A
+node that stops while a sandbox is paused leaves it paused, with the time it was
+paused, and the session suspended; asking the session again brings the sandbox back
+and starts its harness again in it on the same conversation, and the cap still runs
+from the original pause.
+
 A suspended session with no task ends on its own once nothing is left for it: it
 waits on nothing, and every review it submitted had its change merged or closed on
 the forge (any other was rejected). It ends as *Ended · change landed*

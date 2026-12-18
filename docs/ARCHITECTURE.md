@@ -1731,6 +1731,31 @@ A node that stops (or a restart that finds one) puts a held, idle session away a
 `node_restart`; its questions stay answerable. Once everything it waited on is
 decided, the node carries it on as a new session on its workspace whose handoff
 note carries each decision.
+
+**A waiting session's sandbox is paused before it is released**
+(`session::put_away`). Where the runtime offers `Driver::put_away` (`PutAway`, which
+says what it keeps: everything, freeing CPU, or CPU and memory for a runtime that can
+hibernate), the idle and unattended suspensions pause the sandbox instead of
+releasing it, unless `[sandbox] paused_secs` is 0. The supervisor saves the
+session's context first, taking its trees back as a release would; then the runner
+writes the sandbox's reattach record with the pause time, holds the sandbox
+protocol connection (`SandboxConn::hold`: a frozen supervisor cannot answer the
+node's pings, and a held run does not expire while its connection is down), and the
+driver pauses it. The supervisor keeps running, the row keeps its state with
+`sandbox_paused_ms`, the session's egress grant is held (refused, not revoked, since
+the harness holds its token in its environment and is the same process when it comes
+back), and `placing::Slots` stops counting it against `max_sessions`. Anything sent
+to the harness brings it back first: unpause, wait for the sandbox to redial with its
+resume secret, release the hold and the grant. A failure at either end releases the
+sandbox as before and the session is carried on in a new one. A sweep releases a
+sandbox paused for `paused_secs` (bringing it back first, so its processes stop in
+order and its last take-back runs); placement releases one paused at least
+`[sandbox] paused_min_secs` when its memory is what keeps a session from fitting
+(`placing::to_release`). A stopping node leaves a paused sandbox paused and the
+session `suspended`; the record keeps the pause time, so the next process neither
+reclaims it nor carries it on at start, releases it when the cap runs out, and
+brings it back when the session is asked again, starting its harness in it as for
+any sandbox the node left running.
 `question_status` follows `issue_report_status`'s ownership rule and is dispatched
 before the policy is consulted for the same reason.
 

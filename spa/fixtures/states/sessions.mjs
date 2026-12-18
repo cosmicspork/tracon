@@ -14,7 +14,7 @@ const PEER = '4b8e2d90c1f6a35720e9d4b8a1c5f3e7d0b6a2c8e4f1d7b3a9c5e0f2d8b4a6c1'
 // turned into timestamps, which the runner's stamp would do. Bodies holding
 // them are stamped here, at request time, and sent as JSON text (api.ts parses
 // any body as JSON whatever its content type).
-const DURATIONS = new Set(['asleep_ms', 'idle_ms', 'duration_ms', 'cookie_ttl_ms'])
+const DURATIONS = new Set(['asleep_ms', 'idle_ms', 'duration_ms', 'cookie_ttl_ms', 'paused_ms'])
 const stampExact = (v) => {
   if (Array.isArray(v)) return v.map(stampExact)
   if (v !== null && typeof v === 'object') {
@@ -483,6 +483,8 @@ const publishedEvents = (sid) => [
   ev(sid, 'state', { state: 'suspended' }, -7200000),
 ]
 
+const SANDBOX_PAUSED = session('d6e7f8a9-1b2c-4d3e-8f4a-5b6c7d8e9f01', { state: 'running', branch: 'fix/review-draft-race', sandbox_paused_ms: -7200000, created_ms: -14400000, updated_ms: -7200000 })
+
 const SUSPENDED_REVIEW = { id: 'rev-9a8b7c6d', session_id: S.suspended.id, title: 'Two tabs saving the review draft: the second sees a 409', state: 'published', publish_result: 'https://github.com/cosmic-example/orbit/pull/418', forge_state: 'open', created_ms: -9100000 }
 
 const COORD = session('c00d0a1e-5e55-4e00-8000-00000000c001', {
@@ -575,6 +577,21 @@ export default [
           updated_ms: -3000000,
         }),
         S.waiting,
+      ],
+      'GET /api/queue': NO_QUEUE,
+    },
+  },
+  {
+    id: 'sessions-list-sandbox-paused',
+    area: 'sessions',
+    route: '/sessions',
+    title: 'Sessions whose sandboxes are paused while they wait',
+    note: 'An idle published session and one waiting on you, each with its sandbox put away: "Running · sandbox paused" and "Waiting on you · sandbox paused", still among the running.',
+    api: {
+      'GET /api/sessions': [
+        session('d6e7f8a9-1b2c-4d3e-8f4a-5b6c7d8e9f02', { state: 'running', branch: 'fix/review-draft-race', sandbox_paused_ms: -1200000, updated_ms: -1200000 }),
+        session('e7f8a9b0-2c3d-4e4f-9a5b-6c7d8e9f0a12', { state: 'waiting_on_you', started_by: 'schedule', branch: 'chore/nightly-deps', sandbox_paused_ms: -600000, updated_ms: -600000 }),
+        S.working,
       ],
       'GET /api/queue': NO_QUEUE,
     },
@@ -1246,6 +1263,40 @@ export default [
     note: 'Published banner (forge URL + review), suspended banner, Continue and End in the header but no Pause or Stop, published / session_suspended events in the log, the review and PR #418 in the links row; the composer stays open ("Ask it…"), a prompt waking it.',
     api: page(S.suspended, {
       events: publishedEvents(S.suspended.id),
+      detail: { publications: [{ review_id: 'rev-9a8b7c6d', url: 'https://github.com/cosmic-example/orbit/pull/418' }] },
+      continuation: continuation(S.suspended, { evidence: { reviews: [SUSPENDED_REVIEW], shown: [] } }),
+    }),
+  },
+  {
+    id: 'sessions-sandbox-paused',
+    area: 'sessions',
+    route: `/sessions/${SANDBOX_PAUSED.id}`,
+    title: 'Published and idle, its sandbox paused',
+    note: 'Still running, "Running · sandbox paused" in the header; the log says the sandbox was paused with everything in it kept. The composer is open: a prompt brings it back as it was.',
+    api: page(SANDBOX_PAUSED, {
+      events: exact([
+        ...publishedEvents(SANDBOX_PAUSED.id).slice(0, -2),
+        ev(SANDBOX_PAUSED.id, 'sandbox_paused', { idle_ms: 1800000, frees: 'cpu', reason: 'its work is published and it went idle' }, -7200000),
+      ]),
+      detail: { publications: [{ review_id: 'rev-9a8b7c6d', url: 'https://github.com/cosmic-example/orbit/pull/418' }] },
+    }),
+  },
+  {
+    id: 'sessions-sandbox-released',
+    area: 'sessions',
+    route: `/sessions/${S.suspended.id}`,
+    title: 'Paused for an hour, then released',
+    note: 'Its sandbox was paused, brought back for a prompt, paused again and released when [sandbox] paused_secs ran out: the log says each, and why it was released, before "suspended".',
+    api: page(S.suspended, {
+      events: exact([
+        ...publishedEvents(S.suspended.id).slice(0, -2),
+        ev(S.suspended.id, 'sandbox_paused', { idle_ms: 1800000, frees: 'cpu', reason: 'its work is published and it went idle' }, -12000000),
+        ev(S.suspended.id, 'sandbox_brought_back', { why: 'a prompt', paused_ms: 600000 }, -11400000),
+        ev(S.suspended.id, 'sandbox_paused', { idle_ms: 1800000, frees: 'cpu', reason: 'its work is published and it went idle' }, -10800000),
+        ev(S.suspended.id, 'sandbox_released', { reason: 'cap', why: 'it was put away for 1h ([sandbox] paused_secs)', paused_ms: 3600000 }, -7200000),
+        ev(S.suspended.id, 'session_suspended', { idle_ms: 1800000 }, -7200000),
+        ev(S.suspended.id, 'state', { state: 'suspended' }, -7200000),
+      ]),
       detail: { publications: [{ review_id: 'rev-9a8b7c6d', url: 'https://github.com/cosmic-example/orbit/pull/418' }] },
       continuation: continuation(S.suspended, { evidence: { reviews: [SUSPENDED_REVIEW], shown: [] } }),
     }),

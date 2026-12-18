@@ -1055,6 +1055,7 @@ impl Plan {
             store: self.store.clone(),
             syncs,
             turn: AtomicBool::new(false),
+            away: AtomicBool::new(false),
             finished: AtomicBool::new(false),
             syncing: Arc::new(tokio::sync::Mutex::new(())),
             periodic: Mutex::new(None),
@@ -1171,6 +1172,9 @@ struct Inner {
     tracker: Mutex<Tracker>,
     /// A turn is running: the periodic sync runs only then.
     turn: AtomicBool,
+    /// The sandbox is put away (`session::put_away`): its trees were taken
+    /// back as it went, nothing has run in it since, and it cannot answer.
+    away: AtomicBool,
     finished: AtomicBool,
     /// One sync at a time per sandbox, held until the blocking work of one
     /// abandoned midway has ended.
@@ -1387,6 +1391,12 @@ impl Inner {
         }
         if let Some(periodic) = self.periodic.lock().unwrap().take() {
             periodic.abort();
+        }
+        // Left put away as the node stops: what it holds was taken back
+        // as it went, and is still there for the next node process.
+        if self.away.load(Ordering::SeqCst) {
+            unregister(self);
+            return Ok(());
         }
         if self.syncs.iter().any(|s| s.at_exit) {
             self.stop_services().await;
@@ -1807,10 +1817,19 @@ pub async fn turn_ended(name: &str) {
 /// node's copy is already all there is.
 pub async fn sync_named(name: &str) -> Option<Result<(), FilesError>> {
     let inner = named(name)?;
-    if inner.conn.is_closed() {
+    if inner.conn.is_closed() || inner.away.load(Ordering::SeqCst) {
         return None;
     }
     Some(inner.sync_logged("save").await)
+}
+
+/// The sandbox of this name is put away, or back: while it is away its
+/// trees are not taken back, since it cannot answer and they were taken
+/// back as it went.
+pub fn set_away(name: &str, away: bool) {
+    if let Some(inner) = named(name) {
+        inner.away.store(away, Ordering::SeqCst);
+    }
 }
 
 /// The sandbox of this name is about to be removed: take its trees back

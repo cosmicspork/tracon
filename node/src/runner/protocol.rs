@@ -306,6 +306,7 @@ pub fn detach_all() -> usize {
             harness: Some(kept.harness),
             in_turn: super::sandbox_files::in_turn(name),
             image: super::reattach::noted_image(name),
+            paused_ms: super::reattach::paused_ms(name),
         };
         match super::reattach::keep(&record) {
             Ok(()) => {
@@ -318,6 +319,40 @@ pub fn detach_all() -> usize {
         }
     }
     left
+}
+
+/// A running session's sandbox by name, as a record of it would read, and
+/// its connection.
+fn kept_session(name: &str) -> Result<(super::reattach::Record, SandboxConn), RunnerError> {
+    let sessions = sessions().lock().unwrap();
+    let missing = || RunnerError::Other(format!("no session's sandbox {name} runs here"));
+    let kept = sessions.get(name).ok_or_else(missing)?;
+    let conn = kept
+        .conn
+        .upgrade()
+        .filter(|c| !c.is_closed())
+        .ok_or_else(missing)?;
+    let digest = kept
+        .server
+        .tokens()
+        .resume_digest(&kept.run)
+        .filter(|_| conn.is_resumable())
+        .ok_or_else(|| {
+            RunnerError::Other(format!(
+                "sandbox {name} cannot resume its connection, so it cannot be put away"
+            ))
+        })?;
+    let record = super::reattach::Record {
+        name: name.to_string(),
+        run: kept.run.clone(),
+        handle: kept.handle.0.clone(),
+        digest: hex::encode(digest),
+        harness: Some(kept.harness),
+        in_turn: false,
+        image: super::reattach::noted_image(name),
+        paused_ms: None,
+    };
+    Ok((record, conn))
 }
 
 /// The identity of the image a command runs in, which a protocol runner
@@ -732,6 +767,21 @@ impl ProtocolRunner {
             .lock()
             .unwrap()
             .insert(name.to_string(), (handle.clone(), record.run.clone()));
+        // Put away when the node stopped: nothing in it can redial until it
+        // is back.
+        if record.paused_ms.is_some() {
+            let back = match self.driver.put_away() {
+                Some(put) => put.bring_back(&handle).await,
+                None => Err(ProviderError::Unsupported {
+                    provider: self.driver.describe().kind.as_str(),
+                    operation: "bring_back",
+                }),
+            };
+            if let Err(error) = back {
+                teardown.finish().await;
+                return Err(failed(error, || format!("bring sandbox {name} back")));
+            }
+        }
         if let Err(error) = self.driver.reattach(&handle, server, &conn).await {
             teardown.finish().await;
             return Err(failed(error, || format!("take sandbox {name} back")));
@@ -912,6 +962,8 @@ async fn teardown(
     if detached(&name) {
         return taken_back;
     }
+    // A record kept while it was put away is no longer true of anything.
+    super::reattach::forget(&name);
     {
         let mut kept = sessions().lock().unwrap();
         if kept.get(&name).is_some_and(|k| k.run == run) {
@@ -1050,6 +1102,73 @@ impl Runner for ProtocolRunner {
 
     async fn run_capture(&self, cmd: RunnerCommand) -> Result<std::process::Output, RunnerError> {
         self.capture(cmd, Shape::Command, None).await
+    }
+
+    fn keeps_put_away(&self) -> Option<crate::driver::Kept> {
+        self.driver.put_away().map(|put| put.keeps())
+    }
+
+    /// The record a stopping node leaves (`runner::reattach`) is written
+    /// first, with when: a node process that starts while it is away, after
+    /// a crash too, finds the sandbox and brings it back before taking it.
+    async fn put_away(&self, name: &str, paused_ms: i64) -> Result<(), RunnerError> {
+        let Some(put) = self.driver.put_away() else {
+            return Err(RunnerError::Other(format!(
+                "{} sandboxes cannot be put away",
+                self.driver.describe().kind.as_str()
+            )));
+        };
+        let (record, conn) = kept_session(name)?;
+        let record = super::reattach::Record {
+            paused_ms: Some(paused_ms),
+            ..record
+        };
+        super::reattach::keep(&record)
+            .map_err(|e| RunnerError::Other(format!("keep a record of sandbox {name}: {e}")))?;
+        conn.hold(true);
+        super::sandbox_files::set_away(name, true);
+        let handle = Handle(record.handle.clone());
+        if let Err(error) = put.put_away(&handle).await {
+            // Half way is not away: whatever was frozen carries on.
+            let _ = put.bring_back(&handle).await;
+            super::sandbox_files::set_away(name, false);
+            conn.hold(false);
+            super::reattach::forget(name);
+            return Err(failed(error, || format!("put sandbox {name} away")));
+        }
+        Ok(())
+    }
+
+    async fn bring_back(&self, name: &str) -> Result<(), RunnerError> {
+        let Some(put) = self.driver.put_away() else {
+            return Err(RunnerError::Other(format!(
+                "{} sandboxes cannot be put away",
+                self.driver.describe().kind.as_str()
+            )));
+        };
+        let (record, conn) = kept_session(name)?;
+        let handle = Handle(record.handle.clone());
+        // On failure its trees stay as they were taken back when it went:
+        // nothing has run in it since, and the release that follows does
+        // not wait on a sandbox that cannot answer.
+        if let Err(error) = put.bring_back(&handle).await {
+            conn.hold(false);
+            return Err(failed(error, || format!("bring sandbox {name} back")));
+        }
+        // Its connection dropped while nothing in it answered; it redials
+        // now, with its resume secret.
+        let within = self.server()?.options().resume_within;
+        let back = tokio::time::timeout(within, conn.connected()).await;
+        conn.hold(false);
+        if !matches!(back, Ok(true)) {
+            return Err(RunnerError::Other(format!(
+                "sandbox {name} was brought back but did not reconnect within {} s",
+                within.as_secs()
+            )));
+        }
+        super::sandbox_files::set_away(name, false);
+        super::reattach::forget(name);
+        Ok(())
     }
 
     async fn run_capture_watched(

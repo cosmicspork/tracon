@@ -786,9 +786,14 @@ impl PodmanDriver {
     pub(super) async fn destroy_sandbox(&self, handle: &Handle) -> Result<(), ProviderError> {
         self.listeners.lock().unwrap().remove(&handle.0);
         let timeout = self.options.spec.stop_timeout_secs.to_string();
-        let _ = self
-            .cli(&["stop", "--time", &timeout, "--ignore", &handle.0])
-            .await;
+        let stop = ["stop", "--time", &timeout, "--ignore", &handle.0];
+        // Podman will not stop a paused container; one put away is brought
+        // back first, so its supervisor still gets the stop signal and grace.
+        if let Err(CliError::Failed(said)) = self.cli(&stop).await {
+            if said.contains("paused") && self.cli(&["unpause", &handle.0]).await.is_ok() {
+                let _ = self.cli(&stop).await;
+            }
+        }
         // `--volumes`: the sandbox's own storage goes with it.
         let removed = self
             .cli(&["rm", "--force", "--volumes", "--ignore", &handle.0])
@@ -805,6 +810,39 @@ impl PodmanDriver {
             _ => {}
         }
         removed.map(|_| ()).map_err(Into::into)
+    }
+
+    /// `podman pause`: the cgroup freezer stops every process in it where
+    /// it is, memory and connections kept.
+    pub(super) async fn pause_sandbox(&self, handle: &Handle) -> Result<(), ProviderError> {
+        match self.sandbox_status(handle).await? {
+            Status::Paused => Ok(()),
+            Status::Running => self
+                .cli(&["pause", &handle.0])
+                .await
+                .map(|_| ())
+                .map_err(Into::into),
+            status => Err(ProviderError::Failed(format!(
+                "{} is not running ({status:?})",
+                handle.0
+            ))),
+        }
+    }
+
+    /// `podman unpause`: everything in it carries on where it stopped.
+    pub(super) async fn unpause_sandbox(&self, handle: &Handle) -> Result<(), ProviderError> {
+        match self.sandbox_status(handle).await? {
+            Status::Running => Ok(()),
+            Status::Paused => self
+                .cli(&["unpause", &handle.0])
+                .await
+                .map(|_| ())
+                .map_err(Into::into),
+            status => Err(ProviderError::Failed(format!(
+                "{} cannot be brought back ({status:?})",
+                handle.0
+            ))),
+        }
     }
 
     pub(super) async fn sandbox_status(&self, handle: &Handle) -> Result<Status, ProviderError> {

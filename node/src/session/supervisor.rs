@@ -19,6 +19,7 @@ use crate::{
     runner::Runner,
     session::{
         chunks::ChunkBuffer,
+        put_away::{Away, Released, Waiting},
         state::{event_kind as ek, EndReason, SessionState},
     },
     store::{now_ms, NewEvent, PermissionRow, SessionPatch, Store},
@@ -130,20 +131,40 @@ pub enum Command {
     /// End the session now for a reason that is not the operator's: the node
     /// is shutting down underneath it.
     End(EndReason),
-    /// Put an idle, published session away: harness stopped, container
-    /// removed, its egress grant revoked with the supervisor, workspace kept.
+    /// Put an idle, published session away: its sandbox put away for up to
+    /// `paused` where the runtime can (`session::put_away`), otherwise
+    /// released: harness stopped, container removed, its egress grant
+    /// revoked with the supervisor, workspace kept.
     Suspend {
         idle_ms: i64,
+        paused: Duration,
     },
     /// Put the session away now, a turn and all: its repository's setup was
     /// rebuilt at the operator's word, and it is carried on in the new one.
     /// Harness stopped, sandbox released, workspace kept.
     SuspendForSetup,
     /// Put away a session nobody started by hand that has sat waiting on the
-    /// operator: harness stopped, sandbox released, workspace and waits
-    /// kept, carried on once what it waits on is decided.
+    /// operator: its sandbox put away for up to `paused` where the runtime
+    /// can, brought back when what it waits on is decided; otherwise harness
+    /// stopped, sandbox released, workspace and waits kept, carried on once
+    /// what it waits on is decided.
     SuspendWaiting {
         idle_ms: i64,
+        paused: Duration,
+    },
+    /// Release a sandbox put away, for `why` (its cap, or the node's need of
+    /// its room), as one that could not be put away is released. `ack` hears
+    /// whether there was one to release.
+    Release {
+        why: Released,
+        ack: Option<oneshot::Sender<bool>>,
+    },
+    /// Bring a sandbox put away back now, ahead of something the node sends
+    /// its harness (`why`). `ack` hears `false` when it could not be, and was
+    /// released instead.
+    BringBack {
+        why: &'static str,
+        ack: oneshot::Sender<bool>,
     },
     /// End the session once the running turn finishes (now, if none is):
     /// the work item closed, or the phase's artifact landed. A phase that is
@@ -174,6 +195,74 @@ pub enum Command {
         seen: crate::store::exhaustion::Exhausted,
         decision: crate::session::exhaustion::Decision,
     },
+}
+
+impl Command {
+    /// What reaches the session's harness, and so needs its sandbox back
+    /// first when it is put away.
+    fn needs_harness(&self) -> bool {
+        matches!(
+            self,
+            Self::Prompt { .. }
+                | Self::NodePrompt { .. }
+                | Self::Compact { .. }
+                | Self::Subagent { .. }
+                | Self::Answer { .. }
+                | Self::Pause { .. }
+                | Self::Resume { .. }
+                | Self::Exhausted { .. }
+        )
+    }
+
+    /// What its sandbox is brought back for, as its event says.
+    fn why_back(&self) -> &'static str {
+        match self {
+            Self::Prompt { .. } => "a prompt",
+            Self::NodePrompt { .. } => "the node's prompt",
+            Self::Compact { .. } => "a compaction",
+            Self::Subagent { .. } => "a word to a sub-agent",
+            Self::Answer { .. } => "an answer",
+            Self::Pause { .. } => "a pause",
+            Self::Resume { .. } => "a resume",
+            Self::Exhausted { .. } => "its provider",
+            _ => "the node",
+        }
+    }
+
+    /// Answer what this asked with `why`, where it waits for an answer.
+    fn refuse(self, why: String) {
+        match self {
+            Self::Prompt { ack, .. } | Self::NodePrompt { ack, .. } => {
+                let _ = ack.send(Err(why));
+            }
+            Self::Compact { ack }
+            | Self::Subagent { ack, .. }
+            | Self::Answer { ack, .. }
+            | Self::Pause { ack, .. }
+            | Self::Resume { ack, .. } => {
+                let _ = ack.send(Err(why));
+            }
+            _ => {}
+        }
+    }
+}
+
+/// A sandbox put away: since when, and what its session was put away
+/// waiting on, which a release says in its stead.
+#[derive(Debug, Clone)]
+struct PutAwayNow {
+    since_ms: i64,
+    detail: serde_json::Value,
+}
+
+/// How a suspension ends the sandbox.
+#[derive(Debug, Clone, Copy)]
+enum Suspending {
+    /// Released: its trees taken back, the harness closed, the sandbox
+    /// removed. `saved` when its context was saved already.
+    Release { saved: bool },
+    /// Left put away, harness and all, for the next node process.
+    Leave,
 }
 
 /// Why a pause occurred. The state transition is authoritative; this is
@@ -300,6 +389,11 @@ pub struct Supervisor {
     /// Each sub-agent's last recorded status and when, so a busy one is
     /// recorded every few seconds rather than on every message.
     subagents: HashMap<String, (String, Instant)>,
+    /// Its sandbox is put away (`session::put_away`).
+    put_away: Option<PutAwayNow>,
+    /// What putting its sandbox away needs from the node; see
+    /// `with_put_away`.
+    away: Option<Away>,
 }
 
 /// Persist an event and publish it on the stream, as a supervisor records
@@ -475,6 +569,8 @@ impl Supervisor {
             saver: None,
             compaction_saved: false,
             subagents: HashMap::new(),
+            put_away: None,
+            away: None,
             self_tx,
             runner,
             container,
@@ -549,6 +645,16 @@ impl Supervisor {
     /// what the store holds.
     pub fn with_waits(mut self, waits: crate::session::waits::Waits) -> Self {
         self.waits = waits;
+        self
+    }
+
+    /// Where the session's sandbox counts against the runtime's sessions,
+    /// and the egress grants it holds, so that putting it away while it
+    /// waits frees its slot and holds its grants (`session::put_away`).
+    /// Without it a waiting session's sandbox is released, as on a runtime
+    /// that cannot put one away.
+    pub fn with_put_away(mut self, away: Away) -> Self {
+        self.away = Some(away);
         self
     }
 
@@ -773,81 +879,118 @@ impl Supervisor {
                             )),
                         ));
                     }
-                    cmd = commands.recv() => match cmd {
-                        Some(Command::Prompt { text, ack }) => {
-                            let _ = ack.send(self.on_operator_prompt(text).await);
-                        }
-                        Some(Command::NodePrompt { text, origin, ack }) => {
-                            // Sent now, `dispatch` takes the origin; queued, it
-                            // must not label whatever prompt comes next.
-                            self.next_prompt_origin = Some(origin);
-                            let prompted = self.on_operator_prompt(text).await;
-                            self.next_prompt_origin = None;
-                            let _ = ack.send(prompted);
-                        }
-                        Some(Command::Compact { ack }) => {
-                            self.turn_relaunches = 0;
-                            let _ = ack.send(self.dispatch(Work::Compact, Vec::new()).await);
-                        }
-                        Some(Command::Subagent { id, message, ack }) => {
-                            let done = match &message {
-                                Some(text) => self.handle.message_subagent(&id, text).await,
-                                None => self.handle.stop_subagent(&id).await,
-                            };
-                            if done.is_ok() && message.is_none() {
-                                self.record(
-                                    ek::SUBAGENT_STOPPED,
-                                    None,
-                                    json!({ "id": id, "by": "operator" }),
-                                );
-                            }
-                            let _ = ack.send(done.map_err(|e| e.to_string()));
-                        }
-                        Some(Command::Answer { permission_id, option_id, arguments, ack }) => {
-                            let _ = ack.send(self.on_answer(&permission_id, &option_id, arguments).await);
-                        }
-                        Some(Command::Pause { source, reason, ack }) => {
-                            let _ = ack.send(self.pause(source, &reason).await);
-                        }
-                        Some(Command::Resume { source, reason, ack }) => {
-                            let _ = ack.send(self.resume(source, &reason).await);
-                        }
-                        Some(Command::Exhausted { seen, decision }) => {
-                            if self.on_exhausted(seen, decision).await {
+                    cmd = commands.recv() => {
+                        let Some(cmd) = cmd else { break };
+                        // A sandbox put away comes back before anything
+                        // that needs its harness. What ends the session
+                        // brings it back itself (`shutdown`, `suspend`).
+                        if self.put_away.is_some() && cmd.needs_harness() {
+                            if let Err((error, away)) = self.come_back(cmd.why_back()).await {
+                                // Nothing it was sent can reach it: what was
+                                // asked is refused saying so, and the session
+                                // is released as it would have been, to be
+                                // carried on from there.
+                                cmd.refuse(format!(
+                                    "its sandbox could not be brought back, so it was released; ask it again to carry it on: {error}"
+                                ));
                                 killed_by_us = true;
+                                self.release_away(away, Released::BringBackFailed(error)).await;
                                 break;
                             }
                         }
-                        Some(Command::PauseQuiesceTimeout { turn_id }) => {
-                            if self.paused_turn == Some(turn_id) && self.is_paused() {
-                                killed_by_us = true;
-                                self.shutdown(EndReason::Error).await;
-                                break;
+                        match cmd {
+                            Command::Prompt { text, ack } => {
+                                let _ = ack.send(self.on_operator_prompt(text).await);
                             }
-                        }
-                        Some(Command::TurnDone { turn_id, kind, payload, tokens }) => {
-                            if self.active_turn != Some(turn_id) {
-                                self.refused(
-                                    "turn_done",
-                                    json!({ "late_completion_ignored": true, "turn_id": turn_id }),
-                                );
-                                continue;
+                            Command::NodePrompt { text, origin, ack } => {
+                                // Sent now, `dispatch` takes the origin; queued, it
+                                // must not label whatever prompt comes next.
+                                self.next_prompt_origin = Some(origin);
+                                let prompted = self.on_operator_prompt(text).await;
+                                self.next_prompt_origin = None;
+                                let _ = ack.send(prompted);
                             }
-                            // The harness is dead: its handle takes no other
-                            // turn, and nothing is dispatched until its exit is
-                            // in, which relaunches it or ends the session.
-                            let died = payload["harness_died"] == true;
-                            if died {
-                                self.exit_due = Some(tokio::time::Instant::now() + EXIT_WAIT);
+                            Command::Compact { ack } => {
+                                self.turn_relaunches = 0;
+                                let _ = ack.send(self.dispatch(Work::Compact, Vec::new()).await);
                             }
-                            // It died under this turn. Settled as interrupted;
-                            // the exit says what happens to its work.
-                            if died && kind == ek::ERROR {
-                                self.active_turn = None;
-                                self.died_in_turn = true;
-                                if self.paused_turn == Some(turn_id) {
-                                    self.paused_turn = None;
+                            Command::Subagent { id, message, ack } => {
+                                let done = match &message {
+                                    Some(text) => self.handle.message_subagent(&id, text).await,
+                                    None => self.handle.stop_subagent(&id).await,
+                                };
+                                if done.is_ok() && message.is_none() {
+                                    self.record(
+                                        ek::SUBAGENT_STOPPED,
+                                        None,
+                                        json!({ "id": id, "by": "operator" }),
+                                    );
                                 }
+                                let _ = ack.send(done.map_err(|e| e.to_string()));
+                            }
+                            Command::Answer { permission_id, option_id, arguments, ack } => {
+                                let _ = ack.send(self.on_answer(&permission_id, &option_id, arguments).await);
+                            }
+                            Command::Pause { source, reason, ack } => {
+                                let _ = ack.send(self.pause(source, &reason).await);
+                            }
+                            Command::Resume { source, reason, ack } => {
+                                let _ = ack.send(self.resume(source, &reason).await);
+                            }
+                            Command::Exhausted { seen, decision } => {
+                                if self.on_exhausted(seen, decision).await {
+                                    killed_by_us = true;
+                                    break;
+                                }
+                            }
+                            Command::PauseQuiesceTimeout { turn_id } => {
+                                if self.paused_turn == Some(turn_id) && self.is_paused() {
+                                    killed_by_us = true;
+                                    self.shutdown(EndReason::Error).await;
+                                    break;
+                                }
+                            }
+                            Command::TurnDone { turn_id, kind, payload, tokens } => {
+                                if self.active_turn != Some(turn_id) {
+                                    self.refused(
+                                        "turn_done",
+                                        json!({ "late_completion_ignored": true, "turn_id": turn_id }),
+                                    );
+                                    continue;
+                                }
+                                // The harness is dead: its handle takes no other
+                                // turn, and nothing is dispatched until its exit is
+                                // in, which relaunches it or ends the session.
+                                let died = payload["harness_died"] == true;
+                                if died {
+                                    self.exit_due = Some(tokio::time::Instant::now() + EXIT_WAIT);
+                                }
+                                // It died under this turn. Settled as interrupted;
+                                // the exit says what happens to its work.
+                                if died && kind == ek::ERROR {
+                                    self.active_turn = None;
+                                    self.died_in_turn = true;
+                                    if self.paused_turn == Some(turn_id) {
+                                        self.paused_turn = None;
+                                    }
+                                    while let Ok(ev) = events.try_recv() {
+                                        if let HarnessEvent::Exited { code, cause } = ev {
+                                            exit_behind_turn = Some((code, cause));
+                                            break;
+                                        }
+                                        let _ = self.on_harness_event(ev).await;
+                                    }
+                                    self.flush_chunks();
+                                    self.settle_interrupted_turn(true);
+                                    continue;
+                                }
+                                let turn_timeout = payload["turn_timeout"] == true;
+                                let paused_completion = self.paused_turn == Some(turn_id);
+                                self.active_turn = None;
+                                // The adapter's barrier put everything the turn
+                                // said ahead of its result on the event queue; take
+                                // it before settling, or a request's own usage
+                                // arrives after the turn it belongs to is closed.
                                 while let Ok(ev) = events.try_recv() {
                                     if let HarnessEvent::Exited { code, cause } = ev {
                                         exit_behind_turn = Some((code, cause));
@@ -855,188 +998,205 @@ impl Supervisor {
                                     }
                                     let _ = self.on_harness_event(ev).await;
                                 }
-                                self.flush_chunks();
-                                self.settle_interrupted_turn(true);
-                                continue;
-                            }
-                            let turn_timeout = payload["turn_timeout"] == true;
-                            let paused_completion = self.paused_turn == Some(turn_id);
-                            self.active_turn = None;
-                            // The adapter's barrier put everything the turn
-                            // said ahead of its result on the event queue; take
-                            // it before settling, or a request's own usage
-                            // arrives after the turn it belongs to is closed.
-                            while let Ok(ev) = events.try_recv() {
-                                if let HarnessEvent::Exited { code, cause } = ev {
-                                    exit_behind_turn = Some((code, cause));
-                                    break;
+                                self.on_turn_done(kind, payload, tokens).await;
+                                if paused_completion {
+                                    // The adapter's barrier drained its inbound reader
+                                    // before it let TurnDone through. Drain the
+                                    // supervisor queue too, while still fenced, so a
+                                    // stale permission/output cannot cross Resume.
+                                    while let Ok(event) = events.try_recv() {
+                                        let _ = self.on_harness_event(event).await;
+                                    }
+                                    self.paused_turn = None;
+                                    if self.reach_boundary().await {
+                                        killed_by_us = true;
+                                        break;
+                                    }
+                                    continue;
                                 }
-                                let _ = self.on_harness_event(ev).await;
-                            }
-                            self.on_turn_done(kind, payload, tokens).await;
-                            if paused_completion {
-                                // The adapter's barrier drained its inbound reader
-                                // before it let TurnDone through. Drain the
-                                // supervisor queue too, while still fenced, so a
-                                // stale permission/output cannot cross Resume.
-                                while let Ok(event) = events.try_recv() {
-                                    let _ = self.on_harness_event(event).await;
-                                }
-                                self.paused_turn = None;
-                                if self.reach_boundary().await {
+                                if turn_timeout {
+                                    let reason = "watchdog stopped a session after its harness turn timed out";
+                                    self.set_state(SessionState::Paused, None);
+                                    self.record(
+                                        ek::SESSION_PAUSED,
+                                        None,
+                                        json!({ "source": PauseSource::Watchdog.as_str(), "reason": reason }),
+                                    );
                                     killed_by_us = true;
+                                    self.shutdown(EndReason::Error).await;
                                     break;
                                 }
-                                continue;
-                            }
-                            if turn_timeout {
-                                let reason = "watchdog stopped a session after its harness turn timed out";
-                                self.set_state(SessionState::Paused, None);
-                                self.record(
-                                    ek::SESSION_PAUSED,
-                                    None,
-                                    json!({ "source": PauseSource::Watchdog.as_str(), "reason": reason }),
-                                );
-                                killed_by_us = true;
-                                self.shutdown(EndReason::Error).await;
-                                break;
-                            }
-                            if self.watchdog_pause_if_needed().await {
-                                continue;
-                            }
-                            // A closed item ends the session whatever it
-                            // waits on; a finished phase waits with it.
-                            if let Some(reason) = self
-                                .end_after_turn
-                                .take_if(|reason| *reason != EndReason::PhaseDone)
-                            {
-                                killed_by_us = true;
-                                self.shutdown(reason).await;
-                                break;
-                            }
-                            if self.budget_pause_if_needed().await {
-                                continue;
-                            }
-                            if self.settle_waits().await {
-                                killed_by_us = true;
-                                break;
-                            }
-                        }
-                        Some(Command::EndAfterTurn(reason)) => {
-                            let turning = self
-                                .store
-                                .get_session(&self.session_id)
-                                .ok()
-                                .flatten()
-                                .is_some_and(|s| s.turn_active != 0);
-                            if turning {
-                                self.end_after_turn = Some(reason);
-                            } else if reason == EndReason::PhaseDone {
-                                self.end_after_turn = Some(reason);
+                                if self.watchdog_pause_if_needed().await {
+                                    continue;
+                                }
+                                // A closed item ends the session whatever it
+                                // waits on; a finished phase waits with it.
+                                if let Some(reason) = self
+                                    .end_after_turn
+                                    .take_if(|reason| *reason != EndReason::PhaseDone)
+                                {
+                                    killed_by_us = true;
+                                    self.shutdown(reason).await;
+                                    break;
+                                }
+                                if self.budget_pause_if_needed().await {
+                                    continue;
+                                }
                                 if self.settle_waits().await {
                                     killed_by_us = true;
                                     break;
                                 }
-                            } else {
-                                killed_by_us = true;
-                                self.shutdown(reason).await;
-                                break;
                             }
-                        }
-                        Some(Command::WaitMoved) => {
-                            if self.settle_waits().await {
-                                killed_by_us = true;
-                                break;
-                            }
-                        }
-                        Some(Command::Permission { request, reply }) => {
-                            self.on_permission(request, reply).await;
-                        }
-                        Some(Command::Kill) => {
-                            killed_by_us = true;
-                            self.shutdown(EndReason::KilledUser).await;
-                            break;
-                        }
-                        Some(Command::End(reason)) => {
-                            killed_by_us = true;
-                            // The node is stopping under a session that is
-                            // only waiting on the operator: nothing of it is
-                            // running to be lost, so it is put away with its
-                            // waits, and carried on once they are decided.
-                            if reason == EndReason::NodeRestart && self.active_turn.is_none() {
-                                let mut open = self.waits.open(&self.session_id);
-                                open.retain(crate::session::waits::Wait::survives_restart);
-                                if !open.is_empty() {
-                                    self.suspend(json!({
-                                        "reason": "the node stopped while this session waited on the operator",
-                                        "waiting_on": open.iter().map(|w| w.handle()).collect::<Vec<_>>(),
-                                    }))
-                                    .await;
+                            Command::EndAfterTurn(reason) => {
+                                let turning = self
+                                    .store
+                                    .get_session(&self.session_id)
+                                    .ok()
+                                    .flatten()
+                                    .is_some_and(|s| s.turn_active != 0);
+                                if turning {
+                                    self.end_after_turn = Some(reason);
+                                } else if reason == EndReason::PhaseDone {
+                                    self.end_after_turn = Some(reason);
+                                    if self.settle_waits().await {
+                                        killed_by_us = true;
+                                        break;
+                                    }
+                                } else {
+                                    killed_by_us = true;
+                                    self.shutdown(reason).await;
                                     break;
                                 }
                             }
-                            self.shutdown(reason).await;
-                            break;
-                        }
-                        Some(Command::Suspend { idle_ms }) => {
-                            // Only an idle session is put away: a turn that
-                            // started since the manager looked keeps it.
-                            let idle = self.active_turn.is_none()
-                                && self.exit_due.is_none()
-                                && self.open.lock().await.is_empty()
-                                && self.store.get_session(&self.session_id).ok().flatten()
-                                    .is_some_and(|s| s.state == SessionState::Running.as_str() && s.turn_active == 0);
-                            if idle {
+                            Command::WaitMoved => {
+                                if self.settle_waits().await {
+                                    killed_by_us = true;
+                                    break;
+                                }
+                            }
+                            Command::Permission { request, reply } => {
+                                self.on_permission(request, reply).await;
+                            }
+                            Command::Kill => {
                                 killed_by_us = true;
-                                self.suspend(json!({ "idle_ms": idle_ms })).await;
+                                self.shutdown(EndReason::KilledUser).await;
                                 break;
                             }
-                        }
-                        Some(Command::SuspendForSetup) => {
-                            // The operator's call, so a running turn does
-                            // not keep it: the turn is cut and settled as
-                            // interrupted, and the new session is told.
-                            let in_flight = self.active_turn.take().is_some();
-                            if in_flight {
-                                let _ = tokio::time::timeout(CANCEL_TIMEOUT, self.handle.cancel()).await;
+                            Command::End(reason) => {
+                                killed_by_us = true;
+                                // Put away when the node stops: it stays put
+                                // away for the next node process, which
+                                // brings it back when the session is needed.
+                                if reason == EndReason::NodeRestart && self.put_away.is_some() {
+                                    self.leave_put_away().await;
+                                    break;
+                                }
+                                // The node is stopping under a session that is
+                                // only waiting on the operator: nothing of it is
+                                // running to be lost, so it is put away with its
+                                // waits, and carried on once they are decided.
+                                if reason == EndReason::NodeRestart && self.active_turn.is_none() {
+                                    let mut open = self.waits.open(&self.session_id);
+                                    open.retain(crate::session::waits::Wait::survives_restart);
+                                    if !open.is_empty() {
+                                        self.suspend(json!({
+                                            "reason": "the node stopped while this session waited on the operator",
+                                            "waiting_on": open.iter().map(|w| w.handle()).collect::<Vec<_>>(),
+                                        }))
+                                        .await;
+                                        break;
+                                    }
+                                }
+                                self.shutdown(reason).await;
+                                break;
                             }
-                            killed_by_us = true;
-                            self.suspend(json!({
-                                "reason": "its repository's setup was rebuilt, and it is carried on in the new one",
-                            }))
-                            .await;
-                            self.settle_interrupted_turn(in_flight);
-                            break;
-                        }
-                        Some(Command::SuspendWaiting { idle_ms }) => {
-                            // Only a session still held on the operator, with
-                            // nothing running, is put away; and only when
-                            // every wait it holds is one the store keeps, so
-                            // that its decision can carry it on (`checks:`
-                            // and egress asks live in this process).
-                            let held = self.active_turn.is_none()
-                                && self.paused_turn.is_none()
-                                && self.exit_due.is_none()
-                                && self.open.lock().await.is_empty()
-                                && self.store.get_session(&self.session_id).ok().flatten()
-                                    .is_some_and(|s| s.state == SessionState::WaitingOnYou.as_str() && s.turn_active == 0);
-                            let open = self.waits.open(&self.session_id);
-                            if held
-                                && !open.is_empty()
-                                && open.iter().all(crate::session::waits::Wait::survives_restart)
-                            {
+                            Command::Suspend { idle_ms, paused } => {
+                                // Only an idle session is put away: a turn that
+                                // started since the manager looked keeps it.
+                                let idle = self.put_away.is_none()
+                                    && self.active_turn.is_none()
+                                    && self.exit_due.is_none()
+                                    && self.open.lock().await.is_empty()
+                                    && self.store.get_session(&self.session_id).ok().flatten()
+                                        .is_some_and(|s| s.state == SessionState::Running.as_str() && s.turn_active == 0);
+                                if idle && self.set_aside(json!({ "idle_ms": idle_ms }), paused).await {
+                                    killed_by_us = true;
+                                    break;
+                                }
+                            }
+                            Command::SuspendForSetup => {
+                                // The operator's call, so a running turn does
+                                // not keep it: the turn is cut and settled as
+                                // interrupted, and the new session is told.
+                                let in_flight = self.active_turn.take().is_some();
+                                if in_flight {
+                                    let _ = tokio::time::timeout(CANCEL_TIMEOUT, self.handle.cancel()).await;
+                                }
                                 killed_by_us = true;
                                 self.suspend(json!({
-                                    "reason": "nobody started it by hand, and it sat waiting on the operator",
-                                    "idle_ms": idle_ms,
-                                    "waiting_on": open.iter().map(|w| w.handle()).collect::<Vec<_>>(),
+                                    "reason": "its repository's setup was rebuilt, and it is carried on in the new one",
                                 }))
                                 .await;
+                                self.settle_interrupted_turn(in_flight);
                                 break;
                             }
+                            Command::SuspendWaiting { idle_ms, paused } => {
+                                // Only a session still held on the operator, with
+                                // nothing running, is put away; and only when
+                                // every wait it holds is one the store keeps, so
+                                // that its decision can carry it on (`checks:`
+                                // and egress asks live in this process).
+                                let held = self.put_away.is_none()
+                                    && self.active_turn.is_none()
+                                    && self.paused_turn.is_none()
+                                    && self.exit_due.is_none()
+                                    && self.open.lock().await.is_empty()
+                                    && self.store.get_session(&self.session_id).ok().flatten()
+                                        .is_some_and(|s| s.state == SessionState::WaitingOnYou.as_str() && s.turn_active == 0);
+                                let open = self.waits.open(&self.session_id);
+                                if held
+                                    && !open.is_empty()
+                                    && open.iter().all(crate::session::waits::Wait::survives_restart)
+                                {
+                                    let detail = json!({
+                                        "reason": "nobody started it by hand, and it sat waiting on the operator",
+                                        "idle_ms": idle_ms,
+                                        "waiting_on": open.iter().map(|w| w.handle()).collect::<Vec<_>>(),
+                                    });
+                                    if self.set_aside(detail, paused).await {
+                                        killed_by_us = true;
+                                        break;
+                                    }
+                                }
+                            }
+                            Command::Release { why, ack } => {
+                                let away = self.put_away.is_some();
+                                if away {
+                                    killed_by_us = true;
+                                    self.release_put_away(why).await;
+                                }
+                                if let Some(ack) = ack {
+                                    let _ = ack.send(away);
+                                }
+                                if away {
+                                    break;
+                                }
+                            }
+                            Command::BringBack { why, ack } => {
+                                match self.come_back(why).await {
+                                    Ok(()) => {
+                                        let _ = ack.send(true);
+                                    }
+                                    Err((error, away)) => {
+                                        killed_by_us = true;
+                                        self.release_away(away, Released::BringBackFailed(error)).await;
+                                        let _ = ack.send(false);
+                                        break;
+                                    }
+                                }
+                            }
                         }
-                        None => break,
-                    },
+                    }
                     _ = ticker.tick() => {
                         self.expire_permissions().await;
                         // The backstop for a decision nothing announced.
@@ -1341,6 +1501,21 @@ impl Supervisor {
             self.waits.tell(&self.session_id, &wait.key);
             if let Some(line) = crate::session::waits::notice(wait) {
                 self.notices.push(line);
+            }
+        }
+        // What is sent next reaches its harness: a sandbox put away comes
+        // back first, or is released and carried on from there.
+        let sends = !wake.is_empty()
+            || self
+                .store
+                .queued_prompt_count(&self.session_id)
+                .unwrap_or(0)
+                > 0;
+        if sends {
+            if let Err((error, away)) = self.come_back("the operator's decision").await {
+                self.release_away(away, Released::BringBackFailed(error))
+                    .await;
+                return true;
             }
         }
         if !wake.is_empty() {
@@ -2233,6 +2408,11 @@ impl Supervisor {
                     .into(),
             );
         }
+        // Brought back before anything is sent (the loop and the waits do
+        // so); a turn on a frozen harness would only time out.
+        if self.put_away.is_some() {
+            return Err("its sandbox is put away".into());
+        }
         let s = self
             .store
             .get_session(&self.session_id)
@@ -2550,6 +2730,11 @@ impl Supervisor {
     }
 
     async fn shutdown(&mut self, reason: EndReason) {
+        // Back first, so what runs in it gets its stop signal and its trees
+        // come back; a sandbox that will not come back is removed regardless.
+        if self.put_away.is_some() {
+            let _ = self.unpause().await;
+        }
         let state = match reason {
             EndReason::Budget => SessionState::KilledBudget,
             EndReason::Error => SessionState::Failed,
@@ -2576,6 +2761,17 @@ impl Supervisor {
     /// or what a session the node stopped under was waiting on
     /// (`waiting_on`), which is what carries it on once that is decided.
     async fn suspend(&mut self, detail: serde_json::Value) {
+        self.suspend_with(detail, Suspending::Release { saved: false })
+            .await
+    }
+
+    /// [`Self::suspend`], releasing the sandbox (its context saved already
+    /// when `saved`), or leaving it put away for the next node process.
+    async fn suspend_with(&mut self, detail: serde_json::Value, how: Suspending) {
+        let leave = matches!(how, Suspending::Leave);
+        if !leave && self.put_away.is_some() {
+            let _ = self.unpause().await;
+        }
         let suspended = self.store.update_session_unless(
             &self.session_id,
             SessionState::TERMINAL,
@@ -2583,6 +2779,7 @@ impl Supervisor {
                 state: Some(SessionState::Suspended.as_str().into()),
                 turn_active: Some(false),
                 held_on: detail.get("waiting_on").map(|w| w.to_string()),
+                sandbox_paused_ms: (!leave).then_some(None),
                 ..Default::default()
             },
         );
@@ -2603,14 +2800,192 @@ impl Supervisor {
         self.record(ek::SESSION_SUSPENDED, None, detail);
         self.record(ek::STATE, None, state);
         self.publish_session();
-        // What it had is kept for whatever carries it on: its conversation,
-        // transcript and scratchpad, from the sandbox's trees taken back now.
+        match how {
+            Suspending::Release { saved } => {
+                // What it had is kept for whatever carries it on: its
+                // conversation, transcript and scratchpad, from the
+                // sandbox's trees taken back now.
+                if !saved {
+                    self.save_context(crate::session::saved::BEFORE_SUSPEND, None)
+                        .await;
+                }
+                let _ = tokio::time::timeout(CANCEL_TIMEOUT, self.handle.close()).await;
+                self.record_resume_point();
+                self.remove_container().await;
+            }
+            // Its harness is frozen with the rest: the next node process
+            // starts another in the sandbox, on the conversation's record,
+            // as it does for a sandbox left running.
+            Suspending::Leave => self.record_resume_point(),
+        }
+        self.reject_open_permissions().await;
+    }
+
+    /// A waiting session's sandbox: put away where the runtime can and
+    /// `paused` allows (`session::put_away`), released otherwise, saying why.
+    /// `true` when it was released, and this supervisor is done.
+    async fn set_aside(&mut self, detail: serde_json::Value, paused: Duration) -> bool {
+        let keeps = self
+            .away
+            .as_ref()
+            .and_then(|_| self.runner.keeps_put_away());
+        let kept = match crate::session::put_away::choose(paused, keeps) {
+            Waiting::Release(why) => {
+                self.record_released(&why, None);
+                self.suspend(detail).await;
+                return true;
+            }
+            Waiting::PutAway(kept) => kept,
+        };
+        // Saved now, as a release would save it: one later, a node that
+        // restarts while it is away, or one that crashes, then loses nothing
+        // a release now would have kept. Its trees come back with it.
         self.save_context(crate::session::saved::BEFORE_SUSPEND, None)
             .await;
-        let _ = tokio::time::timeout(CANCEL_TIMEOUT, self.handle.close()).await;
-        self.record_resume_point();
-        self.remove_container().await;
-        self.reject_open_permissions().await;
+        let since = now_ms();
+        if let Err(error) = self.runner.put_away(&self.container, since).await {
+            self.record_released(&Released::PauseFailed(error.to_string()), None);
+            self.suspend_with(detail, Suspending::Release { saved: true })
+                .await;
+            return true;
+        }
+        self.note_put_away(since, detail, kept);
+        false
+    }
+
+    /// Its sandbox is put away since `since`: its slot freed, its egress
+    /// held, the row and the log saying so. The harness, its services and
+    /// its connection stay as they are.
+    fn note_put_away(&mut self, since: i64, detail: serde_json::Value, kept: crate::driver::Kept) {
+        if let Some(away) = &self.away {
+            if let Some(grants) = &away.grants {
+                grants.hold_session(&self.session_id, true);
+            }
+            let memory = match kept.frees() {
+                crate::driver::Frees::Cpu => {
+                    self.memory.as_ref().and_then(|(limit, _)| limit.bytes)
+                }
+                crate::driver::Frees::CpuAndMemory => None,
+            };
+            away.slots.put_away(&self.session_id, since, memory);
+        }
+        let _ = self.store.update_session(
+            &self.session_id,
+            SessionPatch {
+                sandbox_paused_ms: Some(Some(since)),
+                ..Default::default()
+            },
+        );
+        let mut payload = json!({
+            "frees": kept.frees(),
+            "reason": detail
+                .get("reason")
+                .cloned()
+                .unwrap_or_else(|| json!("its work is published and it went idle")),
+        });
+        for key in ["idle_ms", "waiting_on"] {
+            if let Some(value) = detail.get(key) {
+                payload[key] = value.clone();
+            }
+        }
+        self.record(ek::SANDBOX_PAUSED, None, payload);
+        self.publish_session();
+        self.put_away = Some(PutAwayNow {
+            since_ms: since,
+            detail,
+        });
+    }
+
+    /// Bring a sandbox put away back, and let go of what held it away. What
+    /// it was put away as, or why it could not be brought back.
+    async fn unpause(&mut self) -> Result<PutAwayNow, (String, PutAwayNow)> {
+        let away = self
+            .put_away
+            .take()
+            .expect("unpause is asked only of a sandbox put away");
+        let back = self.runner.bring_back(&self.container).await;
+        if let Some(held) = &self.away {
+            if let Some(grants) = &held.grants {
+                grants.hold_session(&self.session_id, false);
+            }
+            held.slots.brought_back(&self.session_id);
+        }
+        let _ = self.store.update_session(
+            &self.session_id,
+            SessionPatch {
+                sandbox_paused_ms: Some(None),
+                ..Default::default()
+            },
+        );
+        match back {
+            Ok(()) => Ok(away),
+            Err(error) => {
+                tracing::warn!(session = %self.session_id, %error, "could not bring a sandbox back");
+                Err((error.to_string(), away))
+            }
+        }
+    }
+
+    /// Bring a sandbox put away back for `why`, saying so. Nothing to do for
+    /// one that is not.
+    async fn come_back(&mut self, why: &str) -> Result<(), (String, PutAwayNow)> {
+        if self.put_away.is_none() {
+            return Ok(());
+        }
+        let away = self.unpause().await?;
+        self.record(
+            ek::SANDBOX_BROUGHT_BACK,
+            None,
+            json!({ "why": why, "paused_ms": now_ms() - away.since_ms }),
+        );
+        self.publish_session();
+        Ok(())
+    }
+
+    /// Release a sandbox put away, for `why`: back first, for an orderly
+    /// stop and its last take-back, then as one that could not be put away.
+    async fn release_put_away(&mut self, why: Released) {
+        if self.put_away.is_none() {
+            return;
+        }
+        let away = match self.unpause().await {
+            Ok(away) | Err((_, away)) => away,
+        };
+        self.release_away(away, why).await;
+    }
+
+    /// Release the sandbox `away` was, saying why: its context was saved
+    /// when it was put away, and nothing has run in it since.
+    async fn release_away(&mut self, away: PutAwayNow, why: Released) {
+        self.record_released(&why, Some(away.since_ms));
+        self.suspend_with(away.detail, Suspending::Release { saved: true })
+            .await;
+    }
+
+    /// The node is stopping with the sandbox put away: it stays so, and the
+    /// session is suspended with what it waits on, its pause time kept, for
+    /// the next node process to bring it back (`runner::reattach`).
+    async fn leave_put_away(&mut self) {
+        let Some(away) = self.put_away.take() else {
+            return;
+        };
+        if let Some(held) = &self.away {
+            held.slots.brought_back(&self.session_id);
+        }
+        let mut detail = away.detail;
+        detail["reason"] = json!(
+            "the node stopped while its sandbox was put away; it stays put away for the next node process"
+        );
+        detail["sandbox_paused_ms"] = json!(away.since_ms);
+        self.suspend_with(detail, Suspending::Leave).await;
+    }
+
+    fn record_released(&self, why: &Released, since_ms: Option<i64>) {
+        let mut payload = json!({ "reason": why.code(), "why": why.words() });
+        if let Some(since) = since_ms {
+            payload["paused_ms"] = json!(now_ms() - since);
+        }
+        self.record(ek::SANDBOX_RELEASED, None, payload);
     }
 
     /// Record where the harness's conversation stands, for a reopening to
@@ -2752,6 +3127,11 @@ impl Supervisor {
         mut cause: ExitCause,
     ) -> Option<mpsc::Receiver<HarnessEvent>> {
         self.exit_due = None;
+        // Gone while it was put away (removed from outside): nothing of it
+        // is away any more.
+        if self.put_away.is_some() {
+            let _ = self.unpause().await;
+        }
         if cause.memory.is_none() {
             cause.memory = self.memory.clone();
         }

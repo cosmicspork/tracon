@@ -504,7 +504,27 @@ pub trait Runner: Send + Sync {
         let _ = sidecar;
         Err(RunnerError::Other(NO_SERVICES.into()))
     }
+    /// What the sandbox of a session's harness under `name` would keep if it
+    /// were put away (`driver::PutAway`); `None` where it cannot be.
+    fn keeps_put_away(&self) -> Option<crate::driver::Kept> {
+        None
+    }
+    /// Set the sandbox of a session's harness under `name` aside, everything
+    /// in it kept, its run held while it is away. `paused_ms` is when, kept
+    /// with the sandbox for a node process that starts while it is away.
+    async fn put_away(&self, name: &str, paused_ms: i64) -> Result<(), RunnerError> {
+        let _ = (name, paused_ms);
+        Err(RunnerError::Other(CANNOT_PUT_AWAY.into()))
+    }
+    /// Bring it back as it was and wait for its connection to carry its run
+    /// again.
+    async fn bring_back(&self, name: &str) -> Result<(), RunnerError> {
+        let _ = name;
+        Err(RunnerError::Other(CANNOT_PUT_AWAY.into()))
+    }
 }
+
+const CANNOT_PUT_AWAY: &str = "this runner cannot put a sandbox away";
 
 const NO_SERVICES: &str = "this runner runs no catalogue services";
 

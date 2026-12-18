@@ -532,6 +532,8 @@ export interface Session {
   started_by?: string | null
   /** Put away while it waited on you: what it waits on. */
   held_on?: { tool: string; id: string; about?: string }[] | null
+  /** When its sandbox was put away (paused, everything in it kept) while it waits; absent while it is not. */
+  sandbox_paused_ms?: number | null
   channel: string
   work_item_id: string | null
   repo_path: string

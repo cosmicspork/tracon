@@ -258,6 +258,10 @@ impl Backend for Boundary {
         self.driver.build_cache()
     }
 
+    fn put_away(&self) -> Option<&dyn super::PutAway> {
+        self.driver.put_away()
+    }
+
     /// Where the driver can commit a sandbox, a repository's `prepare` runs
     /// in one and is committed: its tree goes over the files channel into
     /// the sandbox's own filesystem, so the commit carries it.

@@ -445,6 +445,11 @@ pub trait Backend: Send + Sync {
     fn build_cache(&self) -> Option<&dyn crate::driver::BuildCache> {
         None
     }
+    /// Setting a waiting session's sandbox aside with everything in it, where
+    /// the runtime can (`driver::PutAway`).
+    fn put_away(&self) -> Option<&dyn crate::driver::PutAway> {
+        None
+    }
     /// What a repository's `prepare` runs in and is snapshotted from, on a
     /// runtime whose repositories start from prepared snapshots.
     fn preparer(&self) -> Option<crate::sandbox_images::Preparer> {
