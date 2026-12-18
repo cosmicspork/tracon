@@ -58,8 +58,18 @@ function load() {
   const posted: unknown[] = []
   const windows: { url: string; focused: boolean; postMessage: (m: unknown) => void; focus: () => void }[] = []
   const subscribed: unknown[] = []
+  /** What the app icon's badge was set to, in order; 0 is a clear. */
+  const badges: number[] = []
 
   const self = {
+    navigator: {
+      setAppBadge: async (n: number) => {
+        badges.push(n)
+      },
+      clearAppBadge: async () => {
+        badges.push(0)
+      },
+    },
     addEventListener: (name: string, fn: Handler) => {
       handlers[name] = fn
     },
@@ -96,6 +106,7 @@ function load() {
     posted,
     windows,
     subscribed,
+    badges,
     openWindow: (url: string) => {
       const w = {
         url,
@@ -341,6 +352,24 @@ describe('a push always shows something', () => {
       expect(s.options.tag).toBe('tracon-generic')
       expect(s.options.data).toEqual({ path: '/' })
     }
+  })
+})
+
+describe('a push carries the icon badge', () => {
+  test('the count the node sent is set, and zero clears it', async () => {
+    const sw = load()
+    await push(sw, { title: 'Approval — feat/x', tag: 'tracon-perm-1', badge: 3 })
+    await push(sw, { title: 'Review — y', tag: 'tracon-review-2', badge: 0 })
+    expect(sw.badges).toEqual([3, 0])
+    expect(sw.shown).toHaveLength(2)
+  })
+
+  test('a push without a count leaves the badge alone', async () => {
+    const sw = load()
+    await push(sw, { title: 'tracon', tag: 'tracon-test' })
+    await push(sw, null)
+    expect(sw.badges).toEqual([])
+    expect(sw.shown).toHaveLength(2)
   })
 })
 

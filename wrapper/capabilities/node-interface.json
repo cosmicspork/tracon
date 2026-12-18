@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "node-interface",
-  "description": "Allows the loopback node interface to install desktop updates and manage the node's CLI and service.",
+  "description": "Allows the loopback node interface to install desktop updates, manage the node's CLI and service, and put the waiting count on the app's icons.",
   "windows": ["main"],
   "platforms": ["linux", "macOS"],
   "local": false,
@@ -17,6 +17,7 @@
     "allow-desktop-install-cli",
     "allow-desktop-restart-node",
     "allow-desktop-preferences",
-    "allow-desktop-set-preferences"
+    "allow-desktop-set-preferences",
+    "allow-desktop-set-waiting"
   ]
 }

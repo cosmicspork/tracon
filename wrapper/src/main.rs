@@ -14,6 +14,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod badge;
 mod launcher;
 mod links;
 mod node;
@@ -61,6 +62,10 @@ pub struct State {
     pub restart_now: Mutex<Option<Vec<String>>>,
     /// The operator chose to restart the node now.
     pub restart_now_asked: tokio::sync::Notify,
+    /// The waiting count the window's page last gave, the nav badge's. None
+    /// until the node's interface has loaded and said, and again whenever the
+    /// window loads another page. See [`badge`].
+    pub page_waiting: Mutex<Option<usize>>,
 }
 
 /// How long a restart after an update waits for this node's work before it
@@ -272,6 +277,13 @@ fn desktop_set_preferences(
     p
 }
 
+/// The interface's waiting count, for the Dock, the tray and the taskbar.
+#[tauri::command]
+fn desktop_set_waiting(app: tauri::AppHandle, state: tauri::State<'_, Arc<State>>, count: usize) {
+    *state.page_waiting.lock().unwrap() = Some(count);
+    badge::show(&app, &state);
+}
+
 #[tauri::command]
 fn desktop_open_node(app: tauri::AppHandle) {
     open_at(&app, "/");
@@ -319,6 +331,7 @@ fn main() {
             desktop_restart_node,
             desktop_preferences,
             desktop_set_preferences,
+            desktop_set_waiting,
             desktop_open_node,
         ])
         .setup(move |app| {
@@ -581,6 +594,18 @@ fn build_main_window(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::E
         .cloned()
         .ok_or("no `main` window is declared in tauri.conf.json")?;
     tauri::WebviewWindowBuilder::from_config(app, &config)?
+        // A page that is going away no longer speaks for the count, and the
+        // next may not be the interface (the setup page, an error); until it
+        // says otherwise the tray's own reading stands in.
+        .on_page_load(|window, payload| {
+            if payload.event() == tauri::webview::PageLoadEvent::Started {
+                let app = window.app_handle();
+                if let Some(state) = app.try_state::<Arc<State>>() {
+                    *state.page_waiting.lock().unwrap() = None;
+                    badge::show(app, &state);
+                }
+            }
+        })
         .on_new_window(|target, _features| {
             if browser_link(&target) {
                 if let Err(e) = launcher::open(&target) {
@@ -629,6 +654,10 @@ pub fn set_dock_policy(app: &tauri::AppHandle, window_visible: bool, hide_when_c
         };
         if let Err(e) = app.set_activation_policy(policy) {
             eprintln!("tracon: could not set the activation policy: {e}");
+        }
+        // Back in the Dock, the tile is new and has no badge yet.
+        if matches!(policy, ActivationPolicy::Regular) {
+            badge::reapply(app);
         }
     }
 }

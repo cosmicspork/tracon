@@ -96,7 +96,9 @@ start once with `container system start --enable-kernel-install` — and then, w
 button, installs the `tracon`
 command in `~/.local/bin` and a user service (launchd, or systemd --user) that runs
 the node whether or not the app is open. From then on the window is the node's own
-interface.
+interface, and the number of decisions waiting on you is on the Dock icon (while the
+app is in the Dock), beside the menu bar or tray icon, and on the taskbar entry in
+KDE Plasma and other desktops that read the Unity launcher badge.
 
 The app keeps itself and the node current. It checks GitHub Releases at launch and
 replaces itself from Settings or the tray only after a verifier it carries has

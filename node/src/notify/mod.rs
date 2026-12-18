@@ -137,19 +137,29 @@ pub struct Notification {
     /// collapse into one banner; the same on every node, so a phone reached
     /// by two of them sees one.
     pub tag: String,
+    /// How many decisions wait on the operator as this is sent, for the app
+    /// icon's badge (`setAppBadge` in the service worker): with the app
+    /// closed, a push is the only thing that can change it. None leaves the
+    /// badge as it was; a push about something other than the queue has no
+    /// count to give.
+    pub badge: Option<u32>,
 }
 
 impl Notification {
     /// What the service worker is handed once it decrypts the push.
     pub fn payload(&self, now: i64) -> serde_json::Value {
-        json!({
+        let mut payload = json!({
             "title": self.title,
             "body": self.body,
             "path": self.path,
             "tag": self.tag,
             "kind": self.kind.tag(),
             "ts": now,
-        })
+        });
+        if let Some(badge) = self.badge {
+            payload["badge"] = json!(badge);
+        }
+        payload
     }
 
     /// An approval is worth nothing after it expires; reports and reviews keep.
@@ -171,6 +181,7 @@ impl Notification {
             body,
             path: format!("/reviews/{review_id}"),
             tag: format!("tracon-forge-{review_id}"),
+            badge: None,
         }
     }
 
@@ -185,6 +196,7 @@ impl Notification {
             path: session_id
                 .map_or_else(|| "/sessions".to_string(), |id| format!("/sessions/{id}")),
             tag: format!("tracon-pipeline-{tag}"),
+            badge: None,
         }
     }
 
@@ -215,6 +227,7 @@ impl Notification {
             ),
             path: format!("/sessions/{session_id}"),
             tag: format!("tracon-sync-{session_id}"),
+            badge: None,
         })
     }
 
@@ -226,6 +239,7 @@ impl Notification {
             body: "Notifications are on for this device.".into(),
             path: "/".into(),
             tag: "tracon-test".into(),
+            badge: None,
         }
     }
 }
@@ -259,6 +273,27 @@ struct Seen {
     reviews: HashMap<String, String>,
     promotions: HashSet<String>,
     questions: HashSet<String>,
+    /// Permissions listed here that only their owning node can allow: not a
+    /// decision on this node, so not counted on the badge.
+    owner_only: HashSet<String>,
+}
+
+impl Seen {
+    /// What the app icon's badge says: the decisions waiting on the operator,
+    /// as near as the node can tell what the interface counts
+    /// (`attention()` in the SPA). A review the agent is revising or one
+    /// being published is not a decision; nor is a card only its owner can
+    /// allow. Opening the app replaces it with the interface's own count.
+    fn decisions(&self) -> u32 {
+        let permissions = self.permissions.difference(&self.owner_only).count();
+        let reviews = self
+            .reviews
+            .values()
+            .filter(|state| !matches!(state.as_str(), "revising" | "publishing"))
+            .count();
+        let total = permissions + reviews + self.promotions.len() + self.questions.len();
+        u32::try_from(total).unwrap_or(u32::MAX)
+    }
 }
 
 /// Which channels push at all. Resolved per item from the channel's bindings.
@@ -459,9 +494,13 @@ impl Notifier {
 
     fn diff_permissions(&mut self, waiting: &[crate::store::PermissionView]) {
         let mut present = HashSet::with_capacity(waiting.len());
+        let mut owner_only = HashSet::new();
         for p in waiting {
             present.insert(p.id.clone());
             if self.seen.permissions.contains(&p.id) {
+                if self.seen.owner_only.contains(&p.id) {
+                    owner_only.insert(p.id.clone());
+                }
                 continue;
             }
             // The channel lives on the session, and a peer's session is
@@ -493,6 +532,7 @@ impl Notifier {
             // A peer's card that only its owner can allow is left off the
             // count here, so it is not worth a buzz here either.
             if matches!(held_here, Ok(None)) && allowed_only_on_owner(p.raw_input.as_deref()) {
+                owner_only.insert(p.id.clone());
                 continue;
             }
             // A plugin call that needs a preview before it is allowed is
@@ -524,10 +564,12 @@ impl Notifier {
                     body,
                     path,
                     tag: format!("tracon-perm-{}", p.id),
+                    badge: None,
                 });
             }
         }
         self.seen.permissions = present;
+        self.seen.owner_only = owner_only;
     }
 
     fn diff_reviews(&mut self, waiting: &[crate::store::ReviewRow]) {
@@ -564,6 +606,7 @@ impl Notifier {
                     body,
                     path: format!("/reviews/{}", r.id),
                     tag,
+                    badge: None,
                 });
             }
         }
@@ -584,6 +627,7 @@ impl Notifier {
                     body: format!("on {}", p.channel),
                     path: format!("/promotions/{}", p.id),
                     tag: format!("tracon-promo-{}", p.id),
+                    badge: None,
                 });
             }
         }
@@ -624,6 +668,7 @@ impl Notifier {
                 body: q.prompt.chars().take(200).collect(),
                 path,
                 tag: format!("tracon-question-{}", q.id),
+                badge: None,
             });
         }
         self.seen.questions = present;
@@ -661,6 +706,7 @@ impl Notifier {
                         path: "/".into(),
                         // One summary replaces the last, unlike the items.
                         tag: format!("tracon-queue-{}", kind.tag()),
+                        badge: None,
                     },
                     covers,
                 ));
@@ -709,6 +755,7 @@ impl Notifier {
         if pending.is_empty() {
             return;
         }
+        let badge = self.seen.decisions();
         let now = now_ms();
         let devices = match self.store.push_subscriptions_live(now) {
             Ok(d) => d,
@@ -720,7 +767,9 @@ impl Notifier {
         if devices.is_empty() {
             return;
         }
-        for (n, covers) in Self::collapse_covering(pending) {
+        for (mut n, covers) in Self::collapse_covering(pending) {
+            // Whatever it is about, the queue it was sent beside is known.
+            n.badge = Some(badge);
             let covers = Arc::new(covers);
             for device in &devices {
                 let store = self.store.clone();
@@ -861,6 +910,7 @@ pub async fn send_operator(
         body,
         path,
         tag: format!("tracon-operator-{notification_id}"),
+        badge: None,
     };
     fan_out(store, cfg, notification_id, &notification, device_ids).await
 }
@@ -973,6 +1023,7 @@ mod tests {
             body: "b".into(),
             path: "/".into(),
             tag: tag.into(),
+            badge: None,
         }
     }
 
@@ -1088,6 +1139,7 @@ mod tests {
             body: "b".into(),
             path: "/reviews/abc".into(),
             tag: "tracon-review-abc".into(),
+            badge: None,
         };
         let v = n.payload(5);
         assert_eq!(v["path"], "/reviews/abc");
@@ -1095,6 +1147,35 @@ mod tests {
         assert_eq!(v["kind"], "review");
         assert_eq!(v["ts"], 5);
         assert!(v.get("url").is_none(), "no origin is baked in: {v}");
+        assert!(v.get("badge").is_none(), "no count, no badge field: {v}");
+        let counted = Notification {
+            badge: Some(3),
+            ..n
+        };
+        assert_eq!(counted.payload(5)["badge"], 3);
+    }
+
+    #[test]
+    fn the_badge_counts_only_what_the_operator_can_decide() {
+        let ids = |xs: &[&str]| xs.iter().map(|x| x.to_string()).collect::<HashSet<_>>();
+        let seen = Seen {
+            permissions: ids(&["p1", "p2", "p3"]),
+            owner_only: ids(&["p3"]),
+            reviews: [
+                ("r1", "new"),
+                ("r2", "revising"),
+                ("r3", "publishing"),
+                ("r4", "claimed"),
+            ]
+            .into_iter()
+            .map(|(id, state)| (id.to_string(), state.to_string()))
+            .collect(),
+            promotions: ids(&["m1"]),
+            questions: ids(&["q1"]),
+        };
+        // p1, p2; r1, r4; m1; q1.
+        assert_eq!(seen.decisions(), 6);
+        assert_eq!(Seen::default().decisions(), 0);
     }
 
     #[test]

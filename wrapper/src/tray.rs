@@ -99,13 +99,53 @@ fn prefers_dark(scheme: &zbus::zvariant::OwnedValue) -> bool {
     matches!(u32::try_from(scheme), Ok(1))
 }
 
+/// Whether the desktop prefers dark, as the portal last said.
+#[cfg(target_os = "linux")]
+static DARK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The waiting count drawn on the glyph.
+#[cfg(target_os = "linux")]
+static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 #[cfg(target_os = "linux")]
 fn set_glyph(app: &AppHandle, dark: bool) {
-    let bytes = if dark { TRAY_ICON_WHITE } else { TRAY_ICON };
+    DARK.store(dark, std::sync::atomic::Ordering::Relaxed);
+    paint(app);
+}
+
+/// The glyph for the colour scheme, with the waiting count drawn on it.
+#[cfg(target_os = "linux")]
+fn paint(app: &AppHandle) {
+    use std::sync::atomic::Ordering;
+    let bytes = if DARK.load(Ordering::Relaxed) {
+        TRAY_ICON_WHITE
+    } else {
+        TRAY_ICON
+    };
     let (Some(tray), Ok(image)) = (tray_icon(app), tauri::image::Image::from_bytes(bytes)) else {
         return;
     };
-    let _ = tray.set_icon(Some(image));
+    let (width, height) = (image.width(), image.height());
+    let mut rgba = image.rgba().to_vec();
+    if width == height {
+        crate::badge::draw(&mut rgba, width, COUNT.load(Ordering::Relaxed));
+    }
+    let _ = tray.set_icon(Some(tauri::image::Image::new_owned(rgba, width, height)));
+}
+
+/// Show the waiting count beside the tray icon: as text in the macOS menu
+/// bar, which keeps the icon a template that follows the bar's colour; drawn
+/// onto the icon on Linux, where Plasma shows no tray label.
+pub fn show_count(app: &AppHandle, count: usize) {
+    #[cfg(target_os = "macos")]
+    if let Some(tray) = tray_icon(app) {
+        let title = (count > 0).then(|| crate::badge::label(count));
+        let _ = tray.set_title(title);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        COUNT.store(count, std::sync::atomic::Ordering::Relaxed);
+        paint(app);
+    }
 }
 
 fn tray_icon(app: &AppHandle) -> Option<TrayIcon> {
@@ -143,6 +183,7 @@ pub fn refresh(app: &AppHandle, state: &Arc<State>) {
         return;
     };
     let _ = tray.set_menu(Some(menu));
+    crate::badge::show(app, state);
 }
 
 fn build_menu(
