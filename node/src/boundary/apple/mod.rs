@@ -279,6 +279,18 @@ impl AppleBackend {
         Ok(fetched || pulled || browser)
     }
 
+    /// `configured` pulled for the sandbox's platform, without pinning it in
+    /// this process: what `tracon update` fetches for the next release's
+    /// node before it restarts into it.
+    pub async fn pull_base(&self, configured: &str) -> Result<(String, bool), String> {
+        if let Some(why) = self.unavailable().await {
+            return Err(why);
+        }
+        let pulled = self.converge_base(configured).await;
+        crate::sandbox_images::set_base_stage(None);
+        pulled
+    }
+
     /// The base resolved for the sandbox's platform, pulled if it is not held,
     /// and the reference to pin it by; `true` when it pulled. Each stage is
     /// told to the runtime check as it starts (`sandbox_images::BaseStage`).

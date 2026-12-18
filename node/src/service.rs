@@ -100,7 +100,7 @@ fn unit_path() -> Result<PathBuf> {
     }
 }
 
-fn container_kind() -> Option<&'static str> {
+pub fn container_kind() -> Option<&'static str> {
     if std::path::Path::new("/run/.containerenv").exists() {
         Some("podman container")
     } else if std::path::Path::new("/.dockerenv").exists() {
@@ -652,6 +652,38 @@ fn lingering() -> bool {
         .output()
         .map(|o| String::from_utf8_lossy(&o.stdout).contains("Linger=yes"))
         .unwrap_or(false)
+}
+
+/// The binary the installed unit runs, a systemd drop-in's `ExecStart`
+/// included (`just node-dev` runs another build that way); `None` when no
+/// unit is installed.
+pub fn unit_runs() -> Result<Option<PathBuf>> {
+    let path = unit_path()?;
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
+    };
+    let mut runs = crate::update::unit_binary(&text);
+    let dropins = path.with_file_name(format!("{LINUX_UNIT}.d"));
+    if let Ok(entries) = std::fs::read_dir(&dropins) {
+        let mut confs: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|x| x == "conf"))
+            .collect();
+        confs.sort();
+        for conf in confs {
+            if let Some(bin) = std::fs::read_to_string(&conf)
+                .ok()
+                .and_then(|text| crate::update::unit_binary(&text))
+            {
+                runs = Some(bin);
+            }
+        }
+    }
+    runs.map(Some)
+        .with_context(|| format!("{} names no binary to run", path.display()))
 }
 
 /// Restart the node under its supervisor, onto whatever binary the unit names.

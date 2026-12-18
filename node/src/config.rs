@@ -144,15 +144,18 @@ pub struct Sandbox {
 /// Where releases are downloaded from, unless `[sandbox] release_url` says.
 pub const RELEASE_URL: &str = "https://github.com/cosmicspork/tracon/releases/download";
 
+/// The stock sandbox base `version` publishes: what `[sandbox] base_image`
+/// is when it is not set.
+pub fn release_base_image(version: &str) -> String {
+    format!("ghcr.io/cosmicspork/tracon-sandbox-base:{version}")
+}
+
 impl Sandbox {
     /// `base_image`, or the release's own base at this node's version.
     pub fn base_image_ref(&self) -> String {
         match self.base_image.as_deref().map(str::trim) {
             Some(image) if !image.is_empty() => image.to_string(),
-            _ => format!(
-                "ghcr.io/cosmicspork/tracon-sandbox-base:{}",
-                env!("CARGO_PKG_VERSION")
-            ),
+            _ => release_base_image(env!("CARGO_PKG_VERSION")),
         }
     }
 

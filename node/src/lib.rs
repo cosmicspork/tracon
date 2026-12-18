@@ -77,4 +77,5 @@ pub mod telemetry;
 #[cfg(test)]
 mod test_git_env;
 pub mod transfers;
+pub mod update;
 pub mod workspace;

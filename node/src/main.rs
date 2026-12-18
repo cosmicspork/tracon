@@ -117,6 +117,19 @@ enum Command {
     /// a crash, and a reboot.
     #[command(subcommand)]
     Service(ServiceCommand),
+    /// Move a standalone node onto the latest release: fetch and verify it
+    /// (checksum and build provenance), fetch its harness bundle and sandbox
+    /// base, replace this binary, and restart the service once no turn is
+    /// running. A node the desktop app or a container deployment runs is
+    /// pointed at that update path instead.
+    Update {
+        /// Only say whether a newer release is out; change nothing.
+        #[arg(long)]
+        check: bool,
+        /// Print the outcome as one JSON object.
+        #[arg(long)]
+        json: bool,
+    },
     /// Approvals and tokens per accepted change, human and agent time.
     Metrics {
         #[arg(long)]
@@ -1171,6 +1184,7 @@ async fn main() -> Result<()> {
                 | Command::CheckBoundary { .. }
                 | Command::Enroll { .. }
                 | Command::Service(_)
+                | Command::Update { .. }
         ) {
             anyhow::bail!("--node is for commands that talk to tracon serve; this one runs on this machine itself");
         }
@@ -1279,6 +1293,7 @@ async fn main() -> Result<()> {
         Command::External(cmd) => external_command(cmd).await,
         Command::Remote(cmd) => remote_command(cmd).await,
         Command::Push(cmd) => push_command(cmd).await,
+        Command::Update { check, json } => update_command(check, json).await,
         Command::Service(cmd) => match cmd {
             ServiceCommand::Install => tracon::service::install(),
             ServiceCommand::Uninstall => tracon::service::uninstall(),
@@ -2907,6 +2922,266 @@ fn unbuilt_line(note: &serde_json::Value) -> String {
         text("repo_path"),
         text("reason"),
     )
+}
+
+/// `tracon update` (#1624): this standalone node onto the latest release,
+/// verified, its boundary fetched, then restarted without cutting a turn
+/// off. What it checks and why is in `tracon::update`.
+async fn update_command(check: bool, json: bool) -> Result<()> {
+    use tracon::update;
+    let say = |line: String| {
+        if !json {
+            println!("{line}");
+        }
+    };
+    let host = update::Host::current()?;
+    if let Some(elsewhere) = update::managed_elsewhere(&host) {
+        anyhow::bail!("{}", elsewhere.advice());
+    }
+    let target = update::host_target().ok_or_else(|| {
+        anyhow::anyhow!(
+            "no release binary is built for {} {}; build from source (see the README)",
+            std::env::consts::OS,
+            std::env::consts::ARCH
+        )
+    })?;
+    let cfg = boundary_config()?;
+    // Replacing this binary changes nothing the service runs unless the
+    // service runs it.
+    let service = tracon::service::unit_runs()?;
+    if let Some(bin) = &service {
+        let bin = std::fs::canonicalize(bin).unwrap_or_else(|_| bin.clone());
+        if bin != host.exe {
+            anyhow::bail!(
+                "the service runs {}, not this binary ({}); run `{} update`, or `tracon service install` from the binary you mean to keep",
+                bin.display(),
+                host.exe.display(),
+                bin.display()
+            );
+        }
+    }
+    let current = env!("CARGO_PKG_VERSION");
+    let client = reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(10))
+        .build()?;
+    let tag = update::latest(&client, update::API).await?;
+    let latest = tag.trim_start_matches('v').to_string();
+    let url = running_node().await?;
+    let running = match &url {
+        Some(_) => node_call(reqwest::Method::GET, "/api/health", None, None)
+            .await
+            .ok()
+            .and_then(|v| v["version"].as_str().map(str::to_string)),
+        None => None,
+    };
+    let newer = update::is_newer(&tag, current);
+    let mut report = serde_json::json!({
+        "previous": current,
+        "latest": latest,
+        "installed": current,
+        "running": running,
+        "update_available": newer,
+        "updated": false,
+        "boundary": [],
+        "restart_pending": false,
+        "restart": serde_json::Value::Null,
+    });
+    let print = |report: &serde_json::Value| {
+        if json {
+            println!("{report}");
+        }
+    };
+    if check {
+        say(if newer {
+            format!("tracon {latest} is out; this is {current}. `tracon update` installs it")
+        } else {
+            format!("tracon {current} is the latest release")
+        });
+        print(&report);
+        return Ok(());
+    }
+    if newer {
+        let dir = host
+            .exe
+            .parent()
+            .ok_or_else(|| anyhow::anyhow!("{} has no directory", host.exe.display()))?;
+        let verifier = update::verifier(&cfg)?;
+        say(format!("fetching tracon {latest} for {target}"));
+        let release_url = cfg.sandbox.release_url();
+        let source = update::Source {
+            client: &client,
+            release_url: &release_url,
+            api: update::API,
+            verifier: &verifier,
+            policy: &update::POLICY,
+        };
+        let staged = update::fetch_verified(&source, &tag, target, dir)
+            .await
+            .map_err(|e| {
+                anyhow::anyhow!("{e:#}; nothing was changed, and this install stays on {current}")
+            })?;
+        say("verified its checksum and its build provenance from the release workflow".into());
+        let prepared = update::prepare_boundary(&cfg, &latest).await;
+        for step in &prepared {
+            say(if step.ok {
+                format!("fetched the {} ({})", step.what, step.detail)
+            } else {
+                format!(
+                    "could not fetch the {} ({}); the node fetches it when it starts",
+                    step.what, step.detail
+                )
+            });
+        }
+        report["boundary"] = serde_json::to_value(&prepared)?;
+        update::replace(staged, &host.exe)?;
+        report["installed"] = latest.clone().into();
+        report["updated"] = true.into();
+        say(format!(
+            "installed tracon {latest} at {}",
+            host.exe.display()
+        ));
+    } else if running.as_deref().is_none_or(|r| r == current) {
+        say(format!(
+            "tracon {current} is the latest release; nothing to do"
+        ));
+        print(&report);
+        return Ok(());
+    }
+
+    let installed = report["installed"].as_str().unwrap_or(current).to_string();
+    let (pending, how) = restart_onto(url.as_deref(), service.is_some(), &installed).await?;
+    say(how.clone());
+    report["restart_pending"] = pending.into();
+    report["restart"] = how.into();
+    if !pending && url.is_some() && !cfg.boundary.auto_reconcile {
+        // The node sets its boundary up for its new release by itself
+        // unless told not to; then this is the `tracon setup` it needs.
+        let status = std::process::Command::new(&host.exe)
+            .arg("setup")
+            .status()
+            .map_err(|e| anyhow::anyhow!("running tracon setup: {e}"))?;
+        if !status.success() {
+            say("`tracon setup` did not finish; run it again".into());
+        }
+    } else if pending && !cfg.boundary.auto_reconcile {
+        say("[boundary] auto_reconcile is off: run `tracon setup` once the node is back".into());
+    }
+    print(&report);
+    Ok(())
+}
+
+/// Restart the node onto the binary just installed, as its own restart does
+/// it: once no turn, check or review is running. `true` when the restart is
+/// still to come, with what was done or is waiting, as said to the operator.
+async fn restart_onto(url: Option<&str>, service: bool, version: &str) -> Result<(bool, String)> {
+    let Some(url) = url else {
+        return Ok((
+            false,
+            format!("the node is not running here; it starts on {version} next time"),
+        ));
+    };
+    let status = node_call(reqwest::Method::GET, "/api/restart", None, None).await?;
+    let busy = &status["busy"];
+    let count = |key: &str| busy[key].as_array().map_or(0, Vec::len) as i64;
+    let turns = count("turns");
+    let running = turns
+        + count("plugins")
+        + busy["checks"].as_i64().unwrap_or(0)
+        + busy["reviews"].as_i64().unwrap_or(0);
+    let applies = status["config"]["keys"]
+        .as_array()
+        .filter(|keys| !keys.is_empty())
+        .map(|keys| {
+            let keys: Vec<&str> = keys.iter().filter_map(|k| k.as_str()).collect();
+            format!(
+                " It also applies the node.toml changes that wait for a restart ({}).",
+                keys.join(", ")
+            )
+        })
+        .unwrap_or_default();
+
+    // The node's own restart drains and restarts by itself, so it can wait
+    // for running turns after this command has gone. It is an administrator
+    // action, which takes the operator token even here.
+    let mut refused = None;
+    if let Some(hash) = status["config"]["hash"].as_str() {
+        match node_call(
+            reqwest::Method::POST,
+            "/api/admin/restart",
+            Some(serde_json::json!({ "mode": "when_idle", "expected_hash": hash })),
+            None,
+        )
+        .await
+        {
+            Ok(_) if running == 0 => {
+                return Ok(match wait_for_version(url, version).await {
+                    true => (false, format!("restarted the node; it runs {version}.{applies}")),
+                    false => (
+                        true,
+                        format!("the node is restarting onto {version} and has not answered yet; `tracon service status` says how it is doing.{applies}"),
+                    ),
+                });
+            }
+            Ok(_) => {
+                return Ok((
+                    true,
+                    format!(
+                        "restart pending: the node takes no new sessions or turns, and restarts onto {version} once what is running is done ({running} turns, checks, reviews or plugin instances). If that takes more than 30 minutes it gives the restart up and takes work again; run `tracon update` again then.{applies}"
+                    ),
+                ))
+            }
+            Err(error) => refused = Some(format!("{error:#}")),
+        }
+    }
+    let why = refused.unwrap_or_else(|| "the node did not say which node.toml it runs".into());
+    if running == 0 && service {
+        tracon::service::restart()?;
+        return Ok(match wait_for_version(url, version).await {
+            true => (false, format!("restarted the service; the node runs {version}.{applies}")),
+            false => (
+                true,
+                format!("the service is restarting onto {version} and the node has not answered yet; `tracon service status` says how it is doing"),
+            ),
+        });
+    }
+    let work = match running {
+        1 => "1 piece of work is still running".to_string(),
+        n => format!("{n} pieces of work are still running"),
+    };
+    let what = if running == 0 {
+        "restart `tracon serve` to run it".to_string()
+    } else if service {
+        format!("{work}; run `tracon service restart` once it is done, or set TRACON_TOKEN to the operator token and run `tracon update` again for the node to restart itself then")
+    } else {
+        format!("{work}; restart `tracon serve` once it is done")
+    };
+    Ok((
+        true,
+        format!("restart pending: the node still runs its old release ({why}); {what}.{applies}"),
+    ))
+}
+
+/// Whether the node at `url` answers as `version` within two minutes.
+async fn wait_for_version(url: &str, version: &str) -> bool {
+    let client = match reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(2))
+        .build()
+    {
+        Ok(client) => client,
+        Err(_) => return false,
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    while std::time::Instant::now() < deadline {
+        if let Ok(response) = client.get(format!("{url}/api/health")).send().await {
+            if let Ok(v) = response.json::<serde_json::Value>().await {
+                if v["version"].as_str() == Some(version) {
+                    return true;
+                }
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    }
+    false
 }
 
 /// The node at [`node_url`], when it is on this machine, answers, and is the
