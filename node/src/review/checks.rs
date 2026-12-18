@@ -301,7 +301,7 @@ pub async fn run_required_for(
     let resolved_image = runner.resolved_image(Some(&raw_image)).await;
     let recorded_image = resolved_image.clone().unwrap_or_else(|| raw_image.clone());
     let pinned_image = resolved_image.as_deref().and_then(immutable_image_identity);
-    let inputs = check_inputs(cfg, &environment);
+    let inputs = check_inputs_on(cfg, backend, &environment);
     let inputs_json = serde_json::to_string(&inputs).map_err(|error| error.to_string())?;
     let timeout = Duration::from_secs(environment.timeout_secs);
     let mut results = Vec::with_capacity(commands.len());
@@ -1531,7 +1531,7 @@ pub async fn review_required_checks_current(
         .resolved_image(Some(&environment.image))
         .await;
     let pinned_image = resolved_image.as_deref().and_then(immutable_image_identity);
-    let inputs_json = serde_json::to_string(&check_inputs(cfg, &environment))
+    let inputs_json = serde_json::to_string(&check_inputs_on(cfg, backend, &environment))
         .map_err(|error| error.to_string())?;
     for command in &environment.checks {
         let definition_json = serde_json::to_string(&CheckDefinition {
@@ -1622,8 +1622,30 @@ pub(crate) fn immutable_image_identity(image: &str) -> Option<String> {
 /// established. Preparation is part of it only where a repository names some:
 /// a node with none keeps the identity its existing evidence was keyed on.
 pub(crate) fn check_inputs(cfg: &Config, environment: &RepoEnvironment) -> serde_json::Value {
+    let runtime = cfg
+        .runtime
+        .kind()
+        .map_or("none", crate::provider::ProviderKind::as_str);
+    inputs_for(cfg, runtime, environment)
+}
+
+/// [`check_inputs`] for checks run on `backend`: on a node with several
+/// runtimes, evidence is the runtime's that ran it, and is not reused on
+/// another.
+pub(crate) fn check_inputs_on(
+    cfg: &Config,
+    backend: &dyn crate::boundary::Backend,
+    environment: &RepoEnvironment,
+) -> serde_json::Value {
+    match cfg.runtime.all().len() > 1 {
+        true => inputs_for(cfg, backend.kind(), environment),
+        false => check_inputs(cfg, environment),
+    }
+}
+
+fn inputs_for(cfg: &Config, runtime: &str, environment: &RepoEnvironment) -> serde_json::Value {
     let mut inputs = json!({
-        "runtime": cfg.runtime.kind().map_or("none", crate::provider::ProviderKind::as_str),
+        "runtime": runtime,
         "timeout_secs": environment.timeout_secs,
         "dependency_inputs": cfg.live().supervision.dependency_inputs,
     });

@@ -418,10 +418,15 @@ async fn start(
                 let (root, repo, asked) = (&snapshot.root, Some(repo.as_path()), &asked[..]);
                 let (store_ref, manager_ref, candidate_ref, wants_ref) =
                     (&store, &manager, &candidate, &*wants);
-                let report =
-                    super::review::run_placed(&manager, &channel, repo, &entry, wants_ref, || {
+                let report = super::review::run_placed(
+                    &manager,
+                    &channel,
+                    repo,
+                    &entry,
+                    wants_ref,
+                    |backend| async move {
                         review::checks::run_required_for(
-                            manager_ref.backend().as_ref(),
+                            backend.as_ref(),
                             manager_ref.cfg(),
                             store_ref,
                             candidate_ref,
@@ -432,8 +437,10 @@ async fn start(
                             wants_ref,
                             Some(asked),
                         )
-                    })
-                    .await;
+                        .await
+                    },
+                )
+                .await;
                 manager.publish_queue().await;
                 drop(running);
                 tokio::task::spawn_blocking(move || drop(snapshot));

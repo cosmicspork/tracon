@@ -942,12 +942,185 @@ pub async fn clone_directory_volume_with(
     clone_directory_volume(root, source, destination)
 }
 
-/// The backend of the runtime `cfg` declares: its driver, from the
-/// registry, or one that runs nothing on a node that declares none.
+/// The backend of the first runtime in the order `cfg` gives
+/// ([`Backends::primary`]), or one that runs nothing on a node that declares
+/// none.
 pub async fn backend_for(cfg: &Arc<Config>) -> Arc<dyn Backend> {
-    match crate::driver::Boundary::for_config(cfg) {
-        Some(boundary) => Arc::new(boundary),
-        None => Arc::new(crate::driver::boundary::NoRuntime),
+    backends_for(cfg).primary().clone()
+}
+
+/// A backend for each runtime `cfg` declares, each its driver from the
+/// registry. They share what the node lends every driver (one set of egress
+/// grants, which one listener serves), so a grant issued for a sandbox on
+/// any of them is honoured.
+pub fn backends_for(cfg: &Arc<Config>) -> Backends {
+    let ctx = crate::driver::Ctx::default();
+    let list = cfg
+        .runtime
+        .all()
+        .iter()
+        .map(|runtime| {
+            let driver = (runtime.def.build)(cfg, &ctx);
+            Arc::new(crate::driver::Boundary::new(cfg, driver, &ctx)) as Arc<dyn Backend>
+        })
+        .collect();
+    Backends::new(list, Some(cfg.clone()))
+}
+
+/// The node's runtimes, one backend each, and which one a thing runs on.
+/// A backend is named by its `kind`, which is its driver's name and its
+/// table's (`[runtime.podman]`). Everything tied to a session, a snapshot or
+/// an image runs on the runtime it was made on ([`Backends::of`]); what is
+/// tied to none runs on the first in the node's order ([`Backends::primary`]);
+/// and what looks after every runtime (checks, setup, sweeps) goes through
+/// each ([`Backends::in_order`]).
+#[derive(Clone)]
+pub struct Backends {
+    /// In the order the node declares them.
+    list: Vec<Arc<dyn Backend>>,
+    /// What a node with no runtime answers with.
+    none: Arc<dyn Backend>,
+    /// Where the node's `[placement] order` is read, as it is now.
+    cfg: Option<Arc<Config>>,
+}
+
+impl Backends {
+    /// `list`, in the order the node declares them; `cfg` gives the order
+    /// they are tried in, read live.
+    pub fn new(list: Vec<Arc<dyn Backend>>, cfg: Option<Arc<Config>>) -> Self {
+        Self {
+            list,
+            none: Arc::new(crate::driver::boundary::NoRuntime),
+            cfg,
+        }
+    }
+
+    /// A node with this one backend.
+    pub fn one(backend: Arc<dyn Backend>) -> Self {
+        Self::new(vec![backend], None)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.list.is_empty()
+    }
+
+    /// More than one runtime: only then is there a choice among them.
+    pub fn several(&self) -> bool {
+        self.list.len() > 1
+    }
+
+    /// Each runtime's name, in the order the node declares them.
+    pub fn names(&self) -> Vec<String> {
+        self.list.iter().map(|b| b.kind().to_string()).collect()
+    }
+
+    /// The backends in `order` (names), each once; one `order` leaves out
+    /// follows in the order the node declares them.
+    pub fn ordered_by(&self, order: &[String]) -> Vec<&Arc<dyn Backend>> {
+        let mut out: Vec<&Arc<dyn Backend>> =
+            order
+                .iter()
+                .filter_map(|name| self.on(name))
+                .fold(Vec::new(), |mut out, backend| {
+                    if !out.iter().any(|seen| Arc::ptr_eq(seen, backend)) {
+                        out.push(backend);
+                    }
+                    out
+                });
+        for backend in &self.list {
+            if !out.iter().any(|seen| Arc::ptr_eq(seen, backend)) {
+                out.push(backend);
+            }
+        }
+        out
+    }
+
+    /// The backends in the node's order: `[placement] order` as it is now,
+    /// else the order the tables are declared in.
+    pub fn in_order(&self) -> Vec<&Arc<dyn Backend>> {
+        match &self.cfg {
+            Some(cfg) => self.ordered_by(&cfg.live().placement.order),
+            None => self.list.iter().collect(),
+        }
+    }
+
+    /// The first runtime in the node's order: what runs whatever is tied to
+    /// no session, snapshot or image of another runtime. One that runs
+    /// nothing on a node with none.
+    pub fn primary(&self) -> &Arc<dyn Backend> {
+        self.in_order().first().copied().unwrap_or(&self.none)
+    }
+
+    /// Each backend in the node's order, as [`Backend`]s: what looks after
+    /// every runtime goes through these.
+    pub fn each(&self) -> Vec<&dyn Backend> {
+        self.in_order()
+            .into_iter()
+            .map(|backend| backend.as_ref())
+            .collect()
+    }
+
+    /// The runtime called `name`, if the node runs it.
+    pub fn on(&self, name: &str) -> Option<&Arc<dyn Backend>> {
+        self.list.iter().find(|backend| backend.kind() == name)
+    }
+
+    /// The runtime something recorded as running on `runs_on` (a session's,
+    /// a snapshot's) is on, or the primary where it names none this node
+    /// runs.
+    pub fn of(&self, runs_on: Option<&str>) -> &Arc<dyn Backend> {
+        runs_on
+            .and_then(|name| self.on(name))
+            .unwrap_or_else(|| self.primary())
+    }
+
+    /// The runtime that holds `volume`, asked of each in the node's order;
+    /// the primary where none does (or there is only one to ask).
+    pub async fn holding(&self, volume: &str) -> &Arc<dyn Backend> {
+        if self.several() {
+            for backend in self.in_order() {
+                if backend.volume_exists(volume).await {
+                    return backend;
+                }
+            }
+        }
+        self.primary()
+    }
+
+    /// Make sure `to` holds `volume`: where another runtime holds it and
+    /// `to` does not, it is copied across through the node. A volume no
+    /// runtime holds is left for `to` to make.
+    pub async fn bring(&self, volume: &str, to: &Arc<dyn Backend>) -> Result<(), BoundaryError> {
+        if !self.several() || to.volume_exists(volume).await {
+            return Ok(());
+        }
+        for from in self.in_order() {
+            if Arc::ptr_eq(from, to) || !from.volume_exists(volume).await {
+                continue;
+            }
+            let stage = tempfile::tempdir()?;
+            let tree = stage.path().join("tree");
+            from.export_volume(volume, &tree).await?;
+            to.import_writable(volume, &tree).await?;
+            tracing::info!(
+                volume,
+                from = from.kind(),
+                to = to.kind(),
+                "carried a volume to the runtime that runs it now"
+            );
+            return Ok(());
+        }
+        Ok(())
+    }
+
+    /// What the node's own proxies refuse for every runtime's sandboxes:
+    /// what any of them would refuse.
+    pub fn egress_refusal(&self) -> crate::gateway::proxy::Refusal {
+        self.list
+            .iter()
+            .map(|backend| backend.egress_refusal())
+            .reduce(crate::gateway::proxy::Refusal::union)
+            .unwrap_or_else(|| self.none.egress_refusal())
     }
 }
 

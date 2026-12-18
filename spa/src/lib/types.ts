@@ -2093,7 +2093,7 @@ export interface NodeConfig {
   publish: { gh: string; glab: string; git: string }
   external: { enabled: boolean }
   providers: Record<string, ProviderConfig>
-  readonly: { hub_url: string | null; runtime: string | null; config_path: string }
+  readonly: { hub_url: string | null; runtime: string | null; runtimes?: string[]; config_path: string }
   running: { harness_id: string; harness_version: string; node_name: string }
   /** The file's version: what a `PATCH /api/config` is decided against. */
   hash: string

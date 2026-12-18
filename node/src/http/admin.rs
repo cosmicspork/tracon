@@ -716,8 +716,8 @@ pub async fn storage(
         })?),
         false => None,
     };
-    let items = crate::gc::sweep(
-        s.manager.backend().as_ref(),
+    let items = crate::gc::sweep_each(
+        &s.manager.backends().each(),
         &s.cfg,
         s.store(),
         &s.node_id,
@@ -828,14 +828,14 @@ pub async fn reset_service_volume(
             ),
         ));
     }
-    crate::service_volume::reset(
-        s.manager.backend().as_ref(),
-        s.store(),
-        &service_files(&s),
-        &volume,
-    )
-    .await
-    .map_err(|error| ApiError::new(StatusCode::CONFLICT, error))?;
+    // On the runtime that holds it.
+    let backend = s.manager.backends().holding(&volume).await.clone();
+    let files = backend
+        .sandbox_files_store()
+        .unwrap_or_else(crate::runner::sandbox_files::FilesStore::for_node);
+    crate::service_volume::reset(backend.as_ref(), s.store(), &files, &volume)
+        .await
+        .map_err(|error| ApiError::new(StatusCode::CONFLICT, error))?;
     tracing::info!(%volume, repo = %held.repo_path, service = %held.service, "the operator reset a service's data");
     Ok(Json(json!({
         "reset": volume,

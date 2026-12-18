@@ -37,10 +37,11 @@ impl Boundary {
         }
     }
 
-    /// The boundary of the runtime `cfg` declares, from the registry;
-    /// `None` on a node that declares none.
+    /// The boundary of the runtime `cfg` declares (the first it tries, on
+    /// a node with several), from the registry; `None` on a node that
+    /// declares none.
     pub fn for_config(cfg: &Arc<Config>) -> Option<Self> {
-        let def = cfg.runtime.declared()?.def;
+        let def = cfg.primary_runtime()?.def;
         let ctx = Ctx::default();
         Some(Self::new(cfg, (def.build)(cfg, &ctx), &ctx))
     }

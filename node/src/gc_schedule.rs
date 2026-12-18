@@ -272,8 +272,8 @@ pub async fn sweep_once(manager: &crate::session::Manager, cfg: &Config) {
         }
     }
     if run.error.is_none() {
-        let swept = crate::gc::sweep(
-            manager.backend().as_ref(),
+        let swept = crate::gc::sweep_each(
+            &manager.backends().each(),
             cfg,
             store,
             node_id,

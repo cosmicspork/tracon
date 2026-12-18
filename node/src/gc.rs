@@ -1044,6 +1044,19 @@ pub async fn sweep(
     node_id: &str,
     sweep: Sweep,
 ) -> Result<Vec<Item>, String> {
+    sweep_each(&[backend], cfg, store, node_id, sweep).await
+}
+
+/// [`sweep`] on each of the node's runtimes: what each runtime keeps (its
+/// transfers, volumes, images and builder) is named by that runtime, and
+/// what is in the node's state directory once.
+pub async fn sweep_each(
+    backends: &[&dyn Backend],
+    cfg: &Config,
+    store: &Store,
+    node_id: &str,
+    sweep: Sweep,
+) -> Result<Vec<Item>, String> {
     let Sweep { caches, apply, .. } = sweep;
     let mut owners =
         Owners::read(store, node_id, caches, &cfg.repos()).map_err(|e| e.to_string())?;
@@ -1052,63 +1065,83 @@ pub async fn sweep(
         .extend(crate::tools_image::kept(cfg, store));
     owners.served_tars = served_tars(cfg);
     owners.legacy = sweep.legacy;
-    // Transfers first: one left behind holds its volume and its image.
-    let (mut items, departing) = sweep_transfers(backend, &owners, apply).await;
-    let volumes = backend.list_volumes().await.map_err(|e| e.to_string())?;
+    let mut items = Vec::new();
     let mut failed_volumes = HashSet::new();
-    for volume in volumes {
-        let (remove, reason) = match volume.superseded {
-            true => classify_superseded(&volume.name, &owners),
-            false => classify_volume(&volume.name, volume.created_ms, &owners),
-        };
-        let mut item = item("volume", volume.name, remove, reason);
-        if apply && remove && volume.superseded {
-            let lock = crate::workspace::volume_lock(&item.name);
-            let _guard = lock.lock().await;
-            match backend.remove_superseded_volume(&item.name).await {
-                Ok(()) => item.removed = true,
-                Err(error) => item.error = Some(error.to_string()),
+    let mut staging_roots: Vec<std::path::PathBuf> = Vec::new();
+    for backend in backends {
+        let backend = *backend;
+        // Transfers first: one left behind holds its volume and its image.
+        let (transfers, departing) = sweep_transfers(backend, &owners, apply).await;
+        items.extend(transfers);
+        // One runtime that cannot be read leaves the others swept, on a
+        // node with several.
+        let volumes = match backend.list_volumes().await {
+            Ok(volumes) => volumes,
+            Err(error) if backends.len() > 1 => {
+                tracing::warn!(runtime = backend.kind(), %error, "could not list this runtime's volumes");
+                continue;
             }
-        } else if apply && remove {
-            let lock = crate::workspace::volume_lock(&item.name);
-            let _guard = lock.lock().await;
-            match backend.remove_volume(&item.name).await {
-                Ok(()) if crate::runner::sandbox_files::is_service_data(&item.name) => {
-                    item.removed = true;
-                    if let Err(error) = store.forget_service_volume(&item.name) {
-                        tracing::warn!(volume = %item.name, %error, "could not forget a removed service volume");
+            Err(error) => return Err(error.to_string()),
+        };
+        for volume in volumes {
+            let (remove, reason) = match volume.superseded {
+                true => classify_superseded(&volume.name, &owners),
+                false => classify_volume(&volume.name, volume.created_ms, &owners),
+            };
+            let mut item = item("volume", volume.name, remove, reason);
+            if apply && remove && volume.superseded {
+                let lock = crate::workspace::volume_lock(&item.name);
+                let _guard = lock.lock().await;
+                match backend.remove_superseded_volume(&item.name).await {
+                    Ok(()) => item.removed = true,
+                    Err(error) => item.error = Some(error.to_string()),
+                }
+            } else if apply && remove {
+                let lock = crate::workspace::volume_lock(&item.name);
+                let _guard = lock.lock().await;
+                match backend.remove_volume(&item.name).await {
+                    Ok(()) if crate::runner::sandbox_files::is_service_data(&item.name) => {
+                        item.removed = true;
+                        if let Err(error) = store.forget_service_volume(&item.name) {
+                            tracing::warn!(volume = %item.name, %error, "could not forget a removed service volume");
+                        }
+                    }
+                    Ok(()) => item.removed = true,
+                    Err(error) => {
+                        failed_volumes.insert(item.name.clone());
+                        item.error = Some(error.to_string());
                     }
                 }
-                Ok(()) => item.removed = true,
-                Err(error) => {
-                    failed_volumes.insert(item.name.clone());
-                    item.error = Some(error.to_string());
-                }
+            }
+            items.push(item);
+        }
+        if let Some(images) = backend.images() {
+            let mut knowledge = image_knowledge(cfg, &owners, node_id, &sweep);
+            knowledge.departing = departing;
+            let swept = images.sweep(&knowledge, apply).await?;
+            log_reclaimable(&swept, apply);
+            for image in swept {
+                items.push(Item {
+                    removed: image.removed,
+                    error: image.error,
+                    class: Some(image.class.as_str()),
+                    size: Some(image.reclaim),
+                    ..item("image", image.name, image.remove, image.reason)
+                });
             }
         }
-        items.push(item);
-    }
-    if let Some(images) = backend.images() {
-        let mut knowledge = image_knowledge(cfg, &owners, node_id, &sweep);
-        knowledge.departing = departing;
-        let swept = images.sweep(&knowledge, apply).await?;
-        log_reclaimable(&swept, apply);
-        for image in swept {
-            items.push(Item {
-                removed: image.removed,
-                error: image.error,
-                class: Some(image.class.as_str()),
-                size: Some(image.reclaim),
-                ..item("image", image.name, image.remove, image.reason)
-            });
+        items.extend(builder_items(backend, &sweep).await);
+        if let Some(files) = backend.sandbox_files_store() {
+            if !staging_roots.iter().any(|root| root == files.root()) {
+                staging_roots.push(files.root().to_path_buf());
+            }
         }
     }
-    items.extend(builder_items(backend, &sweep).await);
     let state_dir = Config::state_dir();
-    let staging = backend
-        .sandbox_files_store()
-        .map(|files| staging_items(files.root(), &state_dir, &owners))
-        .unwrap_or_default();
+    let staging: Vec<_> = staging_roots
+        .iter()
+        .flat_map(|root| staging_items(root, &state_dir, &owners))
+        .collect();
     for (mut item, path) in directory_items(&state_dir, &owners)
         .into_iter()
         .chain(staging)

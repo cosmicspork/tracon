@@ -60,7 +60,12 @@ pub fn config_view(cfg: &Config) -> Value {
         // enrolling or by the runtime it was started under.
         "readonly": {
             "hub_url": cfg.mesh.hub_url,
-            "runtime": cfg.runtime.declared().map(|runtime| &runtime.name),
+            "runtime": cfg.primary_runtime().map(|runtime| &runtime.name),
+            // Every runtime declared, in the order sessions try them.
+            "runtimes": match cfg.placement.order.is_empty() {
+                true => cfg.runtime.names(),
+                false => cfg.placement.order.clone(),
+            },
             "config_path": Config::config_path().to_string_lossy(),
         },
     })

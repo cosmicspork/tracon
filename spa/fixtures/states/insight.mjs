@@ -606,6 +606,24 @@ export default [
     }),
   },
   {
+    id: 'insight-nodes-two-runtimes',
+    area: 'insight',
+    route: '/settings#everywhere',
+    title: 'Nodes: the serving node runs two runtimes, one not ready',
+    note: 'Podman first and ready, Kubernetes after it and not ready with why; the node stays ready, since sessions overflow past the runtime that is not.',
+    api: (() => {
+      const kubernetes = podman({
+        runtime: 'kubernetes',
+        default: false,
+        max_sessions: 6,
+        ready: false,
+        not_ready: 'the cluster does not answer: no kubeconfig and no in-cluster service account',
+      })
+      const two = node({ id: SELF, name: 'laptop', is_self: true, runtimes: [podman(), kubernetes] })
+      return nodesApi({ self: two, nodes: [two, pod] })
+    })(),
+  },
+  {
     id: 'insight-nodes-self-refused',
     area: 'insight',
     route: '/settings#everywhere',

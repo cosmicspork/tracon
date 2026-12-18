@@ -627,7 +627,7 @@ pub async fn publish_review(
     if require_evidence {
         crate::review::checks::review_required_checks_current(
             ctx.store,
-            ctx.manager.backend().as_ref(),
+            ctx.manager.review_backend(review).as_ref(),
             &review.id,
             cfg,
         )

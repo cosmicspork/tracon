@@ -118,7 +118,7 @@ pub async fn call(
         .ok_or("no such session")?;
     let manager = &access.manager;
     let runner = manager
-        .backend()
+        .backend_of(session_id)
         .runner_for(&session.harness_id, Vec::new());
     let record = |payload: Value| manager.record_event(session_id, ek::SERVICE, payload);
     let cx = sidecars::Context {

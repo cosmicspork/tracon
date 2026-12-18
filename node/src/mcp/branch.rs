@@ -633,7 +633,7 @@ pub async fn call(
         .ok_or("this session has no repository to fetch from")?;
     let repo = crate::forge::managed_clone(&repo)?;
     let manager = &access.manager;
-    let backend = manager.backend().as_ref();
+    let backend = manager.backend_of(session_id).as_ref();
     let workspace_id = session
         .repo_path
         .strip_prefix("workspace://")

@@ -1060,6 +1060,8 @@ async fn submit(
         &submission.candidate.id,
         commands.clone(),
     );
+    // On the runtime the session ran on, in its line.
+    entry.run_on(manager.backend_of(session_id).kind());
     // While anything waits for room the node's checks run one at a time, and
     // these join the line; with nothing to run there is nothing to queue.
     let slot = match no_checks {
@@ -1133,11 +1135,15 @@ async fn submit(
                 };
                 // Not on a runtime the channel or repository rules out: they
                 // go back in the line, as checks short of room do.
-                let checked = match manager.checks_unsuitable_here(&ctx.channel, origin.as_deref())
-                {
-                    Some(why) => Checked::NoRoom(why),
-                    None => {
+                let checked = match manager.checks_runtime(
+                    &ctx.channel,
+                    origin.as_deref(),
+                    Some(&session_id),
+                ) {
+                    Err(why) => Checked::NoRoom(why),
+                    Ok(backend) => {
                         run_checks(
+                            backend.as_ref(),
                             &store,
                             &manager,
                             &session_id,
@@ -2267,22 +2273,30 @@ async fn check_kept_candidate(
         .line_entry(review_id, &candidate.id, commands);
     let (root, repo) = (&snapshot.root, repo.as_deref());
     let wants = &wants;
-    let report = run_placed(manager, &review.channel, repo, &entry, wants, || {
-        review::checks::run_required_for(
-            manager.backend().as_ref(),
-            manager.cfg(),
-            store,
-            candidate,
-            // The node's own run, for no session: whoever first captured
-            // this commit did not ask for it.
-            None,
-            repo,
-            root,
-            false,
-            wants,
-            None,
-        )
-    })
+    let report = run_placed(
+        manager,
+        &review.channel,
+        repo,
+        &entry,
+        wants,
+        |backend| async move {
+            review::checks::run_required_for(
+                backend.as_ref(),
+                manager.cfg(),
+                store,
+                candidate,
+                // The node's own run, for no session: whoever first captured
+                // this commit did not ask for it.
+                None,
+                repo,
+                root,
+                false,
+                wants,
+                None,
+            )
+            .await
+        },
+    )
     .await;
     let Some(report) = report else {
         tokio::task::spawn_blocking(move || drop(snapshot));
@@ -2355,10 +2369,18 @@ pub(crate) async fn run_placed<Here, HereRan>(
     here: Here,
 ) -> Option<Result<review::checks::CheckReport, String>>
 where
-    Here: Fn() -> HereRan,
+    Here: Fn(Arc<dyn crate::boundary::Backend>) -> HereRan,
     HereRan: std::future::Future<Output = Result<review::checks::CheckReport, String>>,
 {
     let checking = manager.checking().clone();
+    // In the line of the runtime they would run on now.
+    let runs_on = |manager: &Manager| {
+        manager
+            .checks_runtime(channel, repo, None)
+            .map(|backend| backend.kind().to_string())
+            .unwrap_or_else(|_| manager.backend().kind().to_string())
+    };
+    entry.run_on(&runs_on(manager));
     let mut slot = checking.start(entry);
     loop {
         let running = match slot.take() {
@@ -2371,16 +2393,26 @@ where
         // Not on a runtime the channel or repository rules out: they go
         // back in the line, as checks short of room do. Held, they could not
         // be run.
-        if let Some(why) = manager.checks_unsuitable_here(channel, repo) {
-            drop(running);
-            let now = checking.stopped_short(entry, why.clone());
-            if now.held.is_some() {
-                checking.leave(entry);
-                return Some(Err(why));
+        let backend = match manager.checks_runtime(channel, repo, None) {
+            Ok(backend) => backend,
+            Err(why) => {
+                drop(running);
+                let now = checking.stopped_short(entry, why.clone());
+                if now.held.is_some() {
+                    checking.leave(entry);
+                    return Some(Err(why));
+                }
+                continue;
             }
+        };
+        // Another runtime would run them now: its line, from the start.
+        if backend.kind() != entry.runtime() {
+            drop(running);
+            entry.run_on(backend.kind());
+            slot = checking.start(entry);
             continue;
         }
-        let report = here().await;
+        let report = here(backend).await;
         drop(running);
         let why = match &report {
             Ok(ran) if ran.cancelled.is_none() => ran.no_room.clone(),
@@ -3525,6 +3557,7 @@ enum Checked {
 /// session. The session is left in `waiting_on_check` for the caller to
 /// move.
 async fn run_checks(
+    backend: &dyn crate::boundary::Backend,
     store: &Arc<Store>,
     manager: &Manager,
     session_id: &str,
@@ -3533,7 +3566,7 @@ async fn run_checks(
     force_rerun: bool,
 ) -> Checked {
     let report = review::checks::run_required(
-        manager.backend().as_ref(),
+        backend,
         manager.cfg(),
         store,
         candidate,

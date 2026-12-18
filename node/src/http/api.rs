@@ -1479,10 +1479,17 @@ pub(super) async fn import_staged(
                 volume: crate::workspace::volume_name(&workspace_id),
                 snapshot: crate::workspace::snapshot_path(&workspace_id),
             };
-            crate::workspace::export(s.manager.backend().as_ref(), &workspace)
-                .await
-                .ok()
-                .map(|_| workspace)
+            crate::workspace::export(
+                s.manager
+                    .backends()
+                    .holding(&workspace.volume)
+                    .await
+                    .as_ref(),
+                &workspace,
+            )
+            .await
+            .ok()
+            .map(|_| workspace)
         }
         None => None,
     };
@@ -2212,25 +2219,23 @@ pub async fn prepare_workspace(
     let repo = crate::environment::origin_repo(s.store(), Some(&id))
         .ok()
         .flatten();
-    let environment = crate::repo_image::environment(
-        s.manager.backend().as_ref(),
-        &s.cfg,
-        s.store(),
-        repo.as_deref(),
-    )
-    .await
-    .map_err(|e| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, e))?;
+    // On the runtime that holds the workspace.
+    let backend = s
+        .manager
+        .backends()
+        .holding(&workspace.volume)
+        .await
+        .clone();
+    let environment =
+        crate::repo_image::environment(backend.as_ref(), &s.cfg, s.store(), repo.as_deref())
+            .await
+            .map_err(|e| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, e))?;
     let plan = crate::environment::inspect(&workspace.snapshot, &environment)
         .map_err(|e| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, e.to_string()))?;
-    let prepared = crate::environment::prepare(
-        s.manager.backend().as_ref(),
-        &s.cfg,
-        &workspace,
-        &plan,
-        &environment,
-    )
-    .await
-    .map_err(|e| ApiError::new(StatusCode::BAD_GATEWAY, e.to_string()))?;
+    let prepared =
+        crate::environment::prepare(backend.as_ref(), &s.cfg, &workspace, &plan, &environment)
+            .await
+            .map_err(|e| ApiError::new(StatusCode::BAD_GATEWAY, e.to_string()))?;
     Ok(Json(prepared))
 }
 
@@ -10192,26 +10197,42 @@ pub(crate) async fn recheck_boundary_with(
     s: AppState,
     deep: bool,
 ) -> ApiResult<Json<serde_json::Value>> {
-    let backend = s.manager.backend().clone();
-    // A node that declares no runtime has none to check.
-    let mut report = backend.check_all(&s.cfg, deep).await;
-    crate::boundary::reconcile::hold_unpinned(&mut report, super::self_reconciles(&s.cfg), &s.cfg);
+    // Each of the node's runtimes, in its order; a node that declares none
+    // has none to check. On a node with several, each check names the
+    // runtime it checked.
+    let backends = s.manager.backends().clone();
+    let several = backends.several();
+    let mut checks = Vec::new();
+    let mut providers = Vec::new();
+    for backend in backends.in_order() {
+        let mut report = backend.check_all(&s.cfg, deep).await;
+        crate::boundary::reconcile::hold_unpinned(
+            &mut report,
+            super::self_reconciles(&s.cfg),
+            &s.cfg,
+        );
+        // The runtime, shown beside its checks.
+        if let Some(mut provider) = crate::provider::backend_report(backend.describe(), &report) {
+            // A cluster's room for a session, which placement counts beside
+            // the session count; a machine's sessions and checks against
+            // their limits.
+            provider.room = backend.room(None).await.map(|read| match read {
+                Ok(fit) => crate::provider::Room::Read(fit),
+                Err(unread) => crate::provider::Room::Unread { unread },
+            });
+            provider.load = s.manager.local_load(backend.kind()).await;
+            providers.push(provider);
+        }
+        let report = match several {
+            true => report.of_runtime(backend.kind()),
+            false => report,
+        };
+        checks.extend(report.checks);
+    }
+    let report = crate::boundary::BoundaryReport { checks };
     let row = reverify(&s)
         .await
         .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    // The node's own runtime, shown beside its checks.
-    let mut providers: Vec<_> = crate::provider::backend_report(backend.describe(), &report)
-        .into_iter()
-        .collect();
-    // A cluster's room for a session, which placement counts beside the
-    // session count; a machine's sessions and checks against their limits.
-    if let Some(local) = providers.first_mut() {
-        local.room = backend.room(None).await.map(|read| match read {
-            Ok(fit) => crate::provider::Room::Read(fit),
-            Err(unread) => crate::provider::Room::Unread { unread },
-        });
-        local.load = s.manager.local_load().await;
-    }
     Ok(Json(
         json!({ "state": row.state, "checks": report, "providers": providers }),
     ))
@@ -10219,12 +10240,12 @@ pub(crate) async fn recheck_boundary_with(
 
 /// Verify the boundary, record the verdict, and tell every client.
 pub(crate) async fn reverify(s: &AppState) -> anyhow::Result<crate::store::NodeRow> {
-    let backend = s.manager.backend().clone();
+    let backends = s.manager.backends().clone();
     let row = super::verify_node(
         s.store(),
         &s.cfg,
         s.adapter.as_ref(),
-        backend.as_ref(),
+        &backends,
         &s.node_id,
         None,
     )
@@ -10272,10 +10293,11 @@ pub async fn run_setup(
             format!("nothing to set up: {}", crate::config::NO_RUNTIME),
         ));
     }
-    let backend = s.manager.backend().clone();
+    let backends = s.manager.backends().clone();
+    let each = backends.each();
     tokio::time::timeout(
         std::time::Duration::from_secs(600),
-        crate::boundary::reconcile::operator_setup(backend.as_ref(), &s.cfg, rebuild),
+        crate::boundary::reconcile::operator_setup_each(&each, &s.cfg, rebuild),
     )
     .await
     .map_err(|_| {

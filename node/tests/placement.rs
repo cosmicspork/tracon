@@ -183,6 +183,16 @@ async fn node(client_repo: &str, local_limit: u32) -> Node {
 
 /// [`node`], with `adjust` applied to its configuration last.
 async fn node_with(client_repo: &str, adjust: impl FnOnce(&mut Config)) -> Node {
+    node_on(client_repo, adjust, |_| None).await
+}
+
+/// [`node_with`], running on the backends `backends` gives, where it gives
+/// some.
+async fn node_on(
+    client_repo: &str,
+    adjust: impl FnOnce(&mut Config),
+    backends: impl FnOnce(&Arc<Config>) -> Option<tracon::boundary::Backends>,
+) -> Node {
     let store = Arc::new(Store::open_in_memory().unwrap());
     store.put_node(&node_row(false)).unwrap();
     let mut cfg = Config::on("podman");
@@ -227,6 +237,10 @@ async fn node_with(client_repo: &str, adjust: impl FnOnce(&mut Config)) -> Node 
         Default::default(),
         Arc::new(PodmanLike(LocalBackend)),
     );
+    let manager = match backends(&cfg) {
+        Some(backends) => manager.with_backends(backends),
+        None => manager,
+    };
     let _ = tools.session.set(tracon::mcp::SessionAccess {
         store: store.clone(),
         manager: manager.clone(),
@@ -719,4 +733,220 @@ async fn a_session_an_older_node_ran_on_digitalocean_still_loads(client_repo: &s
         events.to_string().contains("\"offer\":\"digitalocean\""),
         "{events}"
     );
+}
+
+/// One of a node's several runtimes, as placement sees it: no sandbox runs,
+/// the fake adapter never spawns.
+struct Like(&'static tracon::provider::described::Described);
+
+#[async_trait]
+impl Backend for Like {
+    fn kind(&self) -> &'static str {
+        self.0.kind.as_str()
+    }
+    fn describe(&self) -> Option<&'static tracon::provider::described::Described> {
+        Some(self.0)
+    }
+    async fn setup(&self, cfg: &Config, rebuild: bool) -> Result<(), BoundaryError> {
+        LocalBackend.setup(cfg, rebuild).await
+    }
+    async fn check_all(&self, _cfg: &Config, _deep: bool) -> BoundaryReport {
+        BoundaryReport { checks: Vec::new() }
+    }
+    fn runner(&self, extra_mounts: Vec<Mount>) -> Arc<dyn Runner> {
+        LocalBackend.runner(extra_mounts)
+    }
+    fn runner_for(&self, harness_id: &str, extra_mounts: Vec<Mount>) -> Arc<dyn Runner> {
+        LocalBackend.runner_for(harness_id, extra_mounts)
+    }
+    async fn import_volume(&self, v: &str, s: &std::path::Path) -> Result<(), BoundaryError> {
+        LocalBackend.import_volume(v, s).await
+    }
+    async fn export_volume(&self, v: &str, d: &std::path::Path) -> Result<(), BoundaryError> {
+        LocalBackend.export_volume(v, d).await
+    }
+    async fn export_workspace(&self, v: &str, d: &std::path::Path) -> Result<(), BoundaryError> {
+        LocalBackend.export_workspace(v, d).await
+    }
+    async fn clone_volume(&self, s: &str, d: &str) -> Result<(), BoundaryError> {
+        LocalBackend.clone_volume(s, d).await
+    }
+    fn harness_host(&self) -> String {
+        LocalBackend.harness_host()
+    }
+    async fn reconcile(&self, names: &[String]) {
+        LocalBackend.reconcile(names).await
+    }
+}
+
+/// A node declaring Podman then Kubernetes (`kinds`, in the file's order),
+/// each with `max_sessions = 1` unless `adjust` says otherwise; both
+/// verified unless `health` says one is not.
+async fn several(
+    client_repo: &str,
+    kinds: &[&'static tracon::provider::described::Described],
+    health: &[(&str, bool)],
+    adjust: impl FnOnce(&mut Config),
+) -> Node {
+    let names: Vec<&str> = kinds.iter().map(|kind| kind.kind.as_str()).collect();
+    let node = node_on(
+        client_repo,
+        |cfg| {
+            cfg.runtime = Default::default();
+            for name in &names {
+                cfg.runtime.also_mut(name).max_sessions = Some(1);
+            }
+            adjust(cfg);
+        },
+        |cfg| {
+            let backends = kinds
+                .iter()
+                .map(|kind| Arc::new(Like(kind)) as Arc<dyn Backend>)
+                .collect();
+            Some(tracon::boundary::Backends::new(backends, Some(cfg.clone())))
+        },
+    )
+    .await;
+    let mut row = node_row(true);
+    let runtimes: Vec<Value> = names
+        .iter()
+        .map(|name| {
+            let ready = health
+                .iter()
+                .find(|(n, _)| n == name)
+                .is_none_or(|(_, ok)| *ok);
+            json!({
+                "runtime": name, "tier": "container", "default": false,
+                "ready": ready,
+                "not_ready": (!ready).then_some(format!("{name}: the runtime does not answer")),
+            })
+        })
+        .collect();
+    row.runtimes_json = Some(Value::Array(runtimes).to_string());
+    node.store.put_node(&row).unwrap();
+    node
+}
+
+/// A node with several runtimes tries them in the order `[placement] order`
+/// gives (a channel's own first), else the order the tables are declared
+/// in: the first verified, with room and meeting what the session requires
+/// takes it, the next takes what it cannot, and a session every runtime that
+/// could run it is full for waits for the first of them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn several_runtimes_are_tried_in_order() {
+    use tracon::driver::{apple, kubernetes, podman};
+    state::isolate();
+    repo("order-client");
+    let client = tracon::forge::managed_root(&Config::state_dir())
+        .join("github.com/order-client/repo")
+        .to_string_lossy()
+        .to_string();
+    let both = [&podman::DESCRIBED, &kubernetes::DESCRIBED];
+
+    // Order unset: the declared order; the first full, the next takes it;
+    // both full, the third waits for the first.
+    let node = several(&client, &both, &[], |_| {}).await;
+    let names: Vec<String> = node
+        .manager
+        .offered_runtimes()
+        .into_iter()
+        .map(|r| format!("{}{}", r.runtime, if r.default { "*" } else { "" }))
+        .collect();
+    assert_eq!(names, ["podman*", "kubernetes"]);
+    let first = node.start(&repo("order-unset-1")).await;
+    let placed = node.event(&first, "placement", 0).await;
+    assert_eq!(placed["provider"], "podman", "{placed}");
+    assert_eq!(placed["order"], json!(["podman", "kubernetes"]), "{placed}");
+    node.event(&first, "session_started", 0).await;
+    let second = node.start(&repo("order-unset-2")).await;
+    let placed = node.event(&second, "placement", 0).await;
+    assert_eq!(placed["provider"], "kubernetes", "{placed}");
+    node.event(&second, "session_started", 0).await;
+    let row = node.store.get_session(&second).unwrap().unwrap();
+    assert_eq!(row.runs_on.as_deref(), Some("kubernetes"));
+    let third = node.start(&repo("order-unset-3")).await;
+    let placed = node.event(&third, "placement", 0).await;
+    assert_eq!(placed["decision"], "refuse", "{placed}");
+    assert_eq!(placed["waits_for"], "podman", "{placed}");
+    node.settled(&third).await;
+
+    // An explicit order: Kubernetes first.
+    let node = several(&client, &both, &[], |cfg| {
+        cfg.placement.order = vec!["kubernetes".into(), "podman".into()];
+    })
+    .await;
+    let first = node.start(&repo("order-explicit")).await;
+    let placed = node.event(&first, "placement", 0).await;
+    assert_eq!(placed["provider"], "kubernetes", "{placed}");
+    assert_eq!(placed["order"], json!(["kubernetes", "podman"]), "{placed}");
+
+    // Kubernetes first but not verified: it overflows to Podman.
+    let node = several(&client, &both, &[("kubernetes", false)], |cfg| {
+        cfg.placement.order = vec!["kubernetes".into(), "podman".into()];
+    })
+    .await;
+    let first = node.start(&repo("order-unhealthy")).await;
+    let placed = node.event(&first, "placement", 0).await;
+    assert_eq!(placed["provider"], "podman", "{placed}");
+
+    // A channel's own order, in place of the node's.
+    let node = several(&client, &both, &[], |cfg| {
+        cfg.placement.channel.insert(
+            "personal".into(),
+            tracon::provider::requirements::ChannelPlacement {
+                order: vec!["kubernetes".into(), "podman".into()],
+                ..Default::default()
+            },
+        );
+    })
+    .await;
+    let first = node.start(&repo("order-channel")).await;
+    let placed = node.event(&first, "placement", 0).await;
+    assert_eq!(placed["provider"], "kubernetes", "{placed}");
+
+    // A runtime named for the session skips the order.
+    let node = several(&client, &both, &[], |_| {}).await;
+    let (status, body) = node
+        .start_with(&repo("order-chosen"), json!({"execute_on": "kubernetes"}))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let chosen = body["id"].as_str().unwrap().to_string();
+    let placed = node.event(&chosen, "placement", 0).await;
+    assert_eq!(placed["provider"], "kubernetes", "{placed}");
+    assert_eq!(placed["chosen"], "kubernetes", "{placed}");
+
+    // The first short of what the channel requires: the next takes it.
+    let node = several(
+        &client,
+        &[&apple::DESCRIBED, &podman::DESCRIBED],
+        &[],
+        |cfg| {
+            cfg.placement.channel.insert(
+                "personal".into(),
+                tracon::provider::requirements::ChannelPlacement {
+                    require: tracon::provider::requirements::Requirements {
+                        tier: Some(vec![tracon::provider::capabilities::Tier::Container]),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+            );
+        },
+    )
+    .await;
+    let first = node.start(&repo("order-unsuitable")).await;
+    let placed = node.event(&first, "placement", 0).await;
+    assert_eq!(placed["provider"], "podman", "{placed}");
+
+    // Each runtime's checks, named, and its capabilities beside them.
+    let node = several(&client, &both, &[], |_| {}).await;
+    let (status, checked) = node.call("POST", "/api/boundary/check", None).await;
+    assert_eq!(status, StatusCode::OK, "{checked}");
+    let providers: Vec<&str> = checked["providers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["provider"].as_str().unwrap())
+        .collect();
+    assert_eq!(providers, ["podman", "kubernetes"], "{checked}");
 }

@@ -67,6 +67,9 @@ pub struct CheckResult {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub pending: bool,
     pub detail: String,
+    /// The runtime it checked, named on a node with several.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub runtime: Option<String>,
 }
 
 impl CheckResult {
@@ -76,6 +79,7 @@ impl CheckResult {
             ok: true,
             pending: false,
             detail: detail.into(),
+            runtime: None,
         }
     }
     pub fn fail(id: CheckId, detail: impl Into<String>) -> Self {
@@ -84,6 +88,7 @@ impl CheckResult {
             ok: false,
             pending: false,
             detail: detail.into(),
+            runtime: None,
         }
     }
     pub fn pending(id: CheckId, detail: impl Into<String>) -> Self {
@@ -92,6 +97,7 @@ impl CheckResult {
             ok: false,
             pending: true,
             detail: detail.into(),
+            runtime: None,
         }
     }
 
@@ -135,6 +141,15 @@ pub struct BoundaryReport {
 }
 
 impl BoundaryReport {
+    /// Name `runtime` on each of its checks, for a report beside another
+    /// runtime's.
+    pub fn of_runtime(mut self, runtime: &str) -> Self {
+        for check in &mut self.checks {
+            check.runtime = Some(runtime.to_string());
+        }
+        self
+    }
+
     pub fn passed(&self) -> bool {
         self.checks.iter().all(|c| c.ok)
     }

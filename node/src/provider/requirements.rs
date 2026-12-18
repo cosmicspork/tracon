@@ -19,6 +19,11 @@
 //! speak, a provider must satisfy every one of them: the stricter wins, and
 //! nothing a repository says loosens what its channel or its being client
 //! work requires.
+//!
+//! `order` names the node's runtimes in the order a session tries them
+//! (`[placement] order`); a channel or a repository may give its own, and
+//! the most specific given is the one tried ([`Placement::order_for`]).
+//! Each lists every declared runtime once ([`validate_order`]).
 
 use std::path::{Path, PathBuf};
 
@@ -60,6 +65,10 @@ pub struct ChannelPlacement {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub client: bool,
     pub require: Requirements,
+    /// The runtimes its sessions try, first first, in place of the node's
+    /// `[placement] order`. Empty: the node's.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub order: Vec<String>,
 }
 
 /// One `[[placement.repo]]` entry, matched as a `[[repo]]` entry's `path` is
@@ -72,12 +81,22 @@ pub struct RepoPlacement {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub client: bool,
     pub require: Requirements,
+    /// The runtimes its sessions try, first first, in place of its
+    /// channel's order and the node's. Empty: theirs.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub order: Vec<String>,
 }
 
 /// `[placement]`: where sessions may run. Read as each session starts.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Placement {
+    /// The node's runtimes in the order a session tries them: the first
+    /// that is healthy, has room and meets what the session requires takes
+    /// it, and the next is its overflow. Empty: the order the
+    /// `[runtime.<name>]` tables are declared in.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub order: Vec<String>,
     pub channel: std::collections::BTreeMap<String, ChannelPlacement>,
     pub repo: Vec<RepoPlacement>,
 }
@@ -261,6 +280,74 @@ impl Placement {
             client,
         }
     }
+
+    /// The runtimes a session on `channel`, in `repo` when it has one,
+    /// tries, first first: its repository entry's order, else its
+    /// channel's, else the node's, else `declared` (the order the node's
+    /// tables are declared in). Load holds each to the declared runtimes
+    /// ([`validate_order`]).
+    pub fn order_for(
+        &self,
+        channel: &str,
+        repo: Option<&Path>,
+        declared: &[String],
+    ) -> Vec<String> {
+        let on_repo = repo.and_then(|repo| {
+            self.repo
+                .iter()
+                .find(|entry| crate::config::repo_path_matches(&entry.path, repo))
+        });
+        [
+            on_repo.map(|entry| &entry.order),
+            self.channel.get(channel).map(|entry| &entry.order),
+            Some(&self.order),
+        ]
+        .into_iter()
+        .flatten()
+        .find(|order| !order.is_empty())
+        .cloned()
+        .unwrap_or_else(|| declared.to_vec())
+    }
+}
+
+/// Refuse an `order` that does not name each runtime the node declares
+/// (`declared`, by table name) exactly once: in `[placement]`, a channel's
+/// entry or a repository's.
+pub fn validate_order(placement: &Placement, declared: &[String]) -> Result<(), String> {
+    let held = |what: &str, order: &[String]| {
+        if order.is_empty() {
+            return Ok(());
+        }
+        for (at, name) in order.iter().enumerate() {
+            if !declared.contains(name) {
+                return Err(format!(
+                    "{what} order names {name:?}, which no [runtime.{name}] table declares: \
+                     declare it, or take it out of the list"
+                ));
+            }
+            if order[..at].contains(name) {
+                return Err(format!("{what} order names {name:?} twice"));
+            }
+        }
+        if let Some(missing) = declared.iter().find(|name| !order.contains(name)) {
+            return Err(format!(
+                "{what} order leaves out [runtime.{missing}]: an order lists every runtime the \
+                 node declares, in the order sessions try them"
+            ));
+        }
+        Ok(())
+    };
+    held("[placement]", &placement.order)?;
+    for (name, entry) in &placement.channel {
+        held(&format!("[placement.channel.{name}]"), &entry.order)?;
+    }
+    for entry in &placement.repo {
+        held(
+            &format!("[[placement.repo]] {}", entry.path.display()),
+            &entry.order,
+        )?;
+    }
+    Ok(())
 }
 
 /// Refuse a `[placement]` table the node could not honour: a memory floor
@@ -629,6 +716,92 @@ mod tests {
         assert!(floor.check(&open_vm()).is_ok());
         assert!(!floor.constrains_capabilities());
         assert!(Requirements::client_work().constrains_capabilities());
+    }
+
+    fn names(list: &[&str]) -> Vec<String> {
+        list.iter().map(|name| name.to_string()).collect()
+    }
+
+    /// The node's order, a channel's, then a repository's: the most
+    /// specific that gives one wins, and none leaves the declared order.
+    #[test]
+    fn the_most_specific_order_given_is_the_one_tried() {
+        let declared = names(&["podman", "kubernetes"]);
+        let none = Placement::default();
+        assert_eq!(none.order_for("personal", None, &declared), declared);
+        let p = parse(
+            r#"
+            order = ["kubernetes", "podman"]
+
+            [channel.work]
+            order = ["podman", "kubernetes"]
+
+            [[repo]]
+            path = "acme/site"
+            order = ["kubernetes", "podman"]
+            "#,
+        );
+        assert_eq!(
+            p.order_for("personal", None, &declared),
+            names(&["kubernetes", "podman"])
+        );
+        assert_eq!(
+            p.order_for("work", Some(Path::new("/src/blog")), &declared),
+            names(&["podman", "kubernetes"])
+        );
+        assert_eq!(
+            p.order_for("work", Some(Path::new("/src/acme/site")), &declared),
+            names(&["kubernetes", "podman"])
+        );
+    }
+
+    #[test]
+    fn an_order_is_refused_unless_it_names_each_declared_runtime_once() {
+        let declared = names(&["podman", "kubernetes"]);
+        validate_order(&Placement::default(), &declared).unwrap();
+        validate_order(&parse("order = [\"kubernetes\", \"podman\"]"), &declared).unwrap();
+
+        let unknown = validate_order(
+            &parse("order = [\"podman\", \"kubernetes\", \"apple\"]"),
+            &declared,
+        )
+        .unwrap_err();
+        assert_eq!(
+            unknown,
+            "[placement] order names \"apple\", which no [runtime.apple] table declares: \
+             declare it, or take it out of the list"
+        );
+        let left_out = validate_order(&parse("order = [\"kubernetes\"]"), &declared).unwrap_err();
+        assert_eq!(
+            left_out,
+            "[placement] order leaves out [runtime.podman]: an order lists every runtime the \
+             node declares, in the order sessions try them"
+        );
+        let twice = validate_order(
+            &parse("order = [\"podman\", \"kubernetes\", \"podman\"]"),
+            &declared,
+        )
+        .unwrap_err();
+        assert_eq!(twice, "[placement] order names \"podman\" twice");
+
+        let channel =
+            validate_order(&parse("[channel.work]\norder = [\"podman\"]"), &declared).unwrap_err();
+        assert!(
+            channel.starts_with("[placement.channel.work] order leaves out [runtime.kubernetes]"),
+            "{channel}"
+        );
+        let repo = validate_order(
+            &parse("[[repo]]\npath = \"acme/site\"\norder = [\"podman\", \"qemu\"]"),
+            &declared,
+        )
+        .unwrap_err();
+        assert!(
+            repo.starts_with("[[placement.repo]] acme/site order names \"qemu\""),
+            "{repo}"
+        );
+        // A node with no runtime has nothing to order.
+        let nothing = validate_order(&parse("order = [\"podman\"]"), &[]).unwrap_err();
+        assert!(nothing.contains("no [runtime.podman] table"), "{nothing}");
     }
 
     #[test]

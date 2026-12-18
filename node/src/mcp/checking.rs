@@ -13,7 +13,10 @@
 //!
 //! On this node's own machine (Apple, Podman) at most `max_checks` runs go
 //! at once ([`Checking::set_limit`]): one more joins the line and starts
-//! when one ends. That wait is no stop short of room, and never held.
+//! when one ends. That wait is no stop short of room, and never held. A
+//! node with several runtimes keeps a line and a limit for each: checks
+//! wait for room on the runtime they run on ([`Entry::run_on`]), not on
+//! another's.
 //!
 //! Checks the machine had no room for (`review::checks::no_room`: the pod
 //! could not be scheduled, was refused, or was evicted) are no verdict on
@@ -61,11 +64,15 @@ const TURN_POLL: Duration = Duration::from_millis(500);
 /// and the line of those waiting for room.
 pub struct Checking {
     entries: Mutex<HashMap<String, Arc<Entry>>>,
-    line: Mutex<Line>,
+    /// Each runtime's line, by its name; `""` for checks no runtime was
+    /// named for.
+    line: Mutex<HashMap<String, Line>>,
     moved: tokio::sync::Notify,
     retry_after_ms: AtomicU64,
     /// The most runs at once (`max_checks`); `usize::MAX` for no limit.
     limit: std::sync::atomic::AtomicUsize,
+    /// A runtime's own limit, where one was set for it by name.
+    limits: Mutex<HashMap<String, usize>>,
 }
 
 impl Default for Checking {
@@ -76,6 +83,7 @@ impl Default for Checking {
             moved: tokio::sync::Notify::new(),
             retry_after_ms: AtomicU64::new(RETRY_AFTER.as_millis() as u64),
             limit: std::sync::atomic::AtomicUsize::new(usize::MAX),
+            limits: Mutex::default(),
         }
     }
 }
@@ -120,16 +128,18 @@ pub enum Stop {
 pub struct Slot {
     checking: Arc<Checking>,
     serial: bool,
+    runtime: String,
 }
 
 impl Drop for Slot {
     fn drop(&mut self) {
-        let mut line = self.checking.line.lock().unwrap();
+        let mut lines = self.checking.line.lock().unwrap();
+        let line = lines.entry(self.runtime.clone()).or_default();
         line.running = line.running.saturating_sub(1);
         if self.serial {
             line.serial = line.serial.saturating_sub(1);
         }
-        drop(line);
+        drop(lines);
         self.checking.moved.notify_waiters();
     }
 }
@@ -153,6 +163,8 @@ pub struct Entry {
     /// How many times its checks have stopped short of room, kept while
     /// they run again.
     short: std::sync::atomic::AtomicU32,
+    /// The runtime its checks run on, whose line they wait in.
+    runtime: Mutex<String>,
 }
 
 #[derive(Clone)]
@@ -194,6 +206,7 @@ impl Checking {
             settled: tokio::sync::watch::Sender::new(None),
             queued: tokio::sync::watch::Sender::new(None),
             short: Default::default(),
+            runtime: Mutex::default(),
         });
         let mut entries = self.entries.lock().unwrap();
         let now = crate::store::now_ms();
@@ -226,6 +239,7 @@ impl Checking {
             settled: tokio::sync::watch::Sender::new(None),
             queued: tokio::sync::watch::Sender::new(None),
             short: Default::default(),
+            runtime: Mutex::default(),
         })
     }
 
@@ -258,9 +272,24 @@ impl Checking {
             .count()
     }
 
-    /// How many check runs are under way now, however they started.
+    /// How many check runs are under way now, however they started, on
+    /// every runtime.
     pub fn running_now(&self) -> usize {
-        self.line.lock().unwrap().running
+        self.line
+            .lock()
+            .unwrap()
+            .values()
+            .map(|line| line.running)
+            .sum()
+    }
+
+    /// How many check runs are under way now on the runtime `runtime`.
+    pub fn running_on(&self, runtime: &str) -> usize {
+        self.line
+            .lock()
+            .unwrap()
+            .get(runtime)
+            .map_or(0, |line| line.running)
     }
 
     /// How long a check that stopped short of room waits before its next
@@ -280,8 +309,24 @@ impl Checking {
         }
     }
 
-    fn limit(&self) -> usize {
-        self.limit.load(Ordering::Relaxed)
+    /// [`Self::set_limit`] for the runtime `runtime`'s line alone.
+    pub fn set_limit_on(&self, runtime: &str, limit: Option<u32>) {
+        let limit = limit.map_or(usize::MAX, |n| n.max(1) as usize);
+        let before = self
+            .limits
+            .lock()
+            .unwrap()
+            .insert(runtime.to_string(), limit);
+        if before != Some(limit) {
+            self.moved.notify_waiters();
+        }
+    }
+
+    fn limit(&self, runtime: &str) -> usize {
+        match self.limits.lock().unwrap().get(runtime) {
+            Some(limit) => *limit,
+            None => self.limit.load(Ordering::Relaxed),
+        }
     }
 
     /// Start `entry`'s checks now, when nothing waits for room, no run
@@ -289,12 +334,16 @@ impl Checking {
     /// than the limit run: its slot. Otherwise it joins the end of the
     /// line, and [`Self::turn`] waits for its slot.
     pub fn start(self: &Arc<Self>, entry: &Arc<Entry>) -> Option<Slot> {
-        let mut line = self.line.lock().unwrap();
-        if line.waiting.is_empty() && line.serial == 0 && line.running < self.limit() {
+        let runtime = entry.runtime();
+        let limit = self.limit(&runtime);
+        let mut lines = self.line.lock().unwrap();
+        let line = lines.entry(runtime.clone()).or_default();
+        if line.waiting.is_empty() && line.serial == 0 && line.running < limit {
             line.running += 1;
             return Some(Slot {
                 checking: self.clone(),
                 serial: false,
+                runtime,
             });
         }
         line.waiting.push_back(entry.clone());
@@ -334,7 +383,10 @@ impl Checking {
                 return Err(Stop::Cancelled(reason));
             }
             {
-                let mut line = self.line.lock().unwrap();
+                let runtime = entry.runtime();
+                let limit = self.limit(&runtime);
+                let mut lines = self.line.lock().unwrap();
+                let line = lines.entry(runtime.clone()).or_default();
                 let first = line
                     .waiting
                     .front()
@@ -348,7 +400,6 @@ impl Checking {
                 // room for nothing else: after stopping short of room, or
                 // where there is no limit, so that only room put it there.
                 // Behind the limit alone, as soon as one ends.
-                let limit = self.limit();
                 let short = entry.short.load(Ordering::Relaxed) > 0
                     || entry
                         .queued
@@ -370,6 +421,7 @@ impl Checking {
                     return Ok(Slot {
                         checking: self.clone(),
                         serial,
+                        runtime,
                     });
                 }
             }
@@ -401,13 +453,14 @@ impl Checking {
             held: held.clone(),
             not_before: Some(tokio::time::Instant::now() + after),
         };
-        let mut line = self.line.lock().unwrap();
+        let mut lines = self.line.lock().unwrap();
+        let line = lines.entry(entry.runtime()).or_default();
         line.waiting.retain(|waiting| !Arc::ptr_eq(waiting, entry));
         if held.is_none() {
             line.waiting.push_back(entry.clone());
         }
         entry.queued.send_replace(Some(queued.clone()));
-        drop(line);
+        drop(lines);
         self.moved.notify_waiters();
         queued
     }
@@ -416,10 +469,11 @@ impl Checking {
     /// when its turn comes, as if it had never stopped short. Whether it
     /// was held.
     pub fn release(&self, entry: &Arc<Entry>) -> bool {
-        let mut line = self.line.lock().unwrap();
+        let mut lines = self.line.lock().unwrap();
         if entry.held().is_none() || entry.outcome().is_some() {
             return false;
         }
+        let line = lines.entry(entry.runtime()).or_default();
         line.waiting.push_back(entry.clone());
         entry.short.store(0, Ordering::Relaxed);
         entry.queued.send_replace(Some(Queued {
@@ -429,17 +483,19 @@ impl Checking {
             held: None,
             not_before: None,
         }));
-        drop(line);
+        drop(lines);
         self.moved.notify_waiters();
         true
     }
 
     /// Take `entry` out of the line: its checks are not run.
     pub fn leave(&self, entry: &Arc<Entry>) {
-        let mut line = self.line.lock().unwrap();
-        line.waiting.retain(|waiting| !Arc::ptr_eq(waiting, entry));
+        let mut lines = self.line.lock().unwrap();
+        for line in lines.values_mut() {
+            line.waiting.retain(|waiting| !Arc::ptr_eq(waiting, entry));
+        }
         entry.queued.send_replace(None);
-        drop(line);
+        drop(lines);
         self.moved.notify_waiters();
     }
 
@@ -449,6 +505,7 @@ impl Checking {
         self.line
             .lock()
             .unwrap()
+            .get(&entry.runtime())?
             .waiting
             .iter()
             .position(|waiting| std::ptr::eq(waiting.as_ref(), entry))
@@ -467,6 +524,18 @@ impl Checking {
 }
 
 impl Entry {
+    /// The runtime its checks run on, whose line they wait in; `""` until
+    /// one is named.
+    pub fn runtime(&self) -> String {
+        self.runtime.lock().unwrap().clone()
+    }
+
+    /// Run its checks on the runtime `runtime`, waiting in its line: named
+    /// before they start or join one.
+    pub fn run_on(&self, runtime: &str) {
+        *self.runtime.lock().unwrap() = runtime.to_string();
+    }
+
     /// What the submission came to, once it has.
     pub fn outcome(&self) -> Option<Outcome> {
         self.settled

@@ -89,8 +89,8 @@ One configuration is what daily use runs on, and what a defect has to be in to c
 first: the desktop app, on Linux with rootless Podman or on macOS with Apple
 Containerization, Claude Code as the managed harness, a single node. Everything else
 (the native harness, the Kubernetes runtime, the hub and mesh, the installed phone app,
-moving work between nodes) is built, tested and in daily use. A session runs on the
-node's own runtime (Podman, Apple Containerization or Kubernetes) or on a mesh peer's;
+moving work between nodes) is built, tested and in daily use. A session runs on one of the
+node's own runtimes (Podman, Apple Containerization or Kubernetes) or on a mesh peer's;
 there is no cloud sandbox provider. The distinction orders defects; it is not a warning about the rest. The
 homelab node keeps running the hub and serving the phone.
 
@@ -827,7 +827,14 @@ either: each driver names itself (`provider::described::Described`, its title an
 on what it is), the node's own row lists every runtime its build carries
 (`known_runtimes`), and each runtime a node offers carries its title in the row the mesh
 passes on, so a peer on a newer release that runs a runtime this build has never heard of
-is still named as it names itself. The
+is still named as it names itself. A node may declare several runtimes, one per driver
+(`boundary::Backends`, a backend each, sharing one set of egress grants): what is tied to
+a session, snapshot or volume runs on the runtime it was made on (the session's
+`runs_on`), what looks after every runtime (checks, setup, sweeps, the hello's runtimes)
+goes through each, and a start walks them in the order `[placement] order` gives
+(`session::placing`), the first verified, with room and meeting the session's requirements
+taking it. The walk is a list of candidates tried in turn (`provider::place`), so a
+further condition on a runtime is one more predicate on its candidate. The
 harness reaches exactly two things: allowlisted provider hosts through the proxy, and
 the node through the forward. A third tunnel carries the node's per-client egress proxy,
 which opens nothing to a caller that presents no grant. The proxy never dials this machine or its link for a grant. In a cluster it sits
@@ -1443,7 +1450,10 @@ Checks the machine had no room for (a pod the scheduler could not place, the kub
 refused, or evicted under memory pressure; `review::checks::no_room`) are no verdict
 and refuse nothing: the submission joins a line (`queued`, the session
 `queued_for_check`), and while anything is in it the node runs checks one at a time,
-the next only once none is running. Checks run only on the node's own runtime. Stopped
+the next only once none is running. Checks run only on the node's own runtimes: a
+session's on the runtime it ran on, others on the first in the node's order that is
+verified and meets their channel's and repository's requirements, each runtime with a line
+and a `max_checks` of its own. Stopped
 short of room three times, they are held
 rather than tried for ever: the agent is told why, the session waits on the operator,
 and submitting the same commit again puts them back in line. On Apple and Podman the
