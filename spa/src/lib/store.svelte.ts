@@ -6,6 +6,7 @@ import * as push from './push'
 import { router } from './router.svelte'
 import { api, ApiError } from './api'
 import { upsertNode } from './nodes'
+import { learnRuntimes } from './runtimes'
 import { applyOperatorName, setOperatorNames } from './names'
 import { LOADING, refetchOnOpen, settledLoad, type LoadStatus } from './load'
 import { applySessionFrame } from './queue'
@@ -286,6 +287,7 @@ class Store {
       providers: settledLoad(this.loads.providers, providers),
     }
     this.nodes = kept(nodes, [] as NodeInfo[]).reduce(upsertNode, [] as NodeInfo[])
+    learnRuntimes(this.nodes)
     this.mesh = kept(mesh, this.mesh)
     this.channels = kept(channels, this.channels)
     this.providers = kept(providers, this.providers)
@@ -514,6 +516,7 @@ class Store {
         // dimming) reaches a live client without a reload. The frame carries a
         // `type` field the NodeInfo shape ignores.
         this.nodes = upsertNode(this.nodes, frame)
+        learnRuntimes(this.nodes)
         break
       }
       case 'mesh': {

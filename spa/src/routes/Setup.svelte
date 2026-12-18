@@ -26,7 +26,7 @@
 
   const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
-  // One look at a time: a slow `container system status` must not let the
+  // One look at a time: a runtime slow to answer whether it runs must not let the
   // timer stack another on top of it.
   let refreshing = false
 
@@ -88,7 +88,7 @@
               {#if s.href}
                 <a class="lnk" href={s.href} target="_blank" rel="noreferrer">{s.hrefLabel ?? s.href}</a>
               {/if}
-              {#if s.id === 'services' && !s.done}
+              {#if s.retry && !s.done}
                 <button class="btn" disabled={busy !== null} onclick={() => refresh()}>Retry detection</button>
               {/if}
               {#if s.id === 'service' && (canRestartNode(status) || (!s.done && status.owner !== 'foreign'))}

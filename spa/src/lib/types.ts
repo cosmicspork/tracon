@@ -8,6 +8,9 @@ export interface OfferedRuntime {
   runtime: string
   tier: string
   default: boolean
+  /** What its driver calls it, and one line on what it is. Absent from older builds. */
+  title?: string | null
+  about?: string | null
   /** The memory a session's sandbox gets there, when the node holds it to a figure. Absent from older builds. */
   memory_bytes?: number | null
   /** The CPUs and disk a session gets, and how many run at once; absent where the node sets none. */
@@ -19,6 +22,14 @@ export interface OfferedRuntime {
   not_ready?: string | null
   /** False or absent: an older build that said no limits, so they are unknown. */
   limits?: boolean
+}
+
+/** A runtime the serving node's build carries, as its driver describes itself (`known_runtimes`). */
+export interface KnownRuntime {
+  runtime: string
+  title: string
+  about?: string | null
+  tier: string
 }
 
 /** What a repository's `[[repo]]` entry says its sessions need (`GET /api/repos/needs`). */
@@ -98,6 +109,12 @@ export interface NodeInfo {
    * null when the bundle carries no id. Only on the serving node's row.
    */
   interface_build?: string | null
+  /**
+   * Every runtime the node's build carries, in the order its drivers are
+   * registered, each as it names itself. Only on the serving node's row, and
+   * absent from older builds.
+   */
+  known_runtimes?: KnownRuntime[]
   /**
    * The policy version this node runs, and the one its build ships. Only on
    * the serving node's row, and absent from older builds.
@@ -507,7 +524,7 @@ export interface SenderMute {
 export interface Session {
   id: string
   node_id: string
-  /** The runtime that executes it (`podman`, `apple`, `kubernetes`; `digitalocean` on an older node's rows) and its
+  /** The runtime that executes it (its driver's name; one no build runs any more on an older node's rows) and its
    * tier (`container`, `microvm`), once placement resolved. Absent before that and on older rows. */
   runs_on?: string | null
   runs_on_tier?: string | null
@@ -1980,14 +1997,14 @@ export interface ProviderCapabilities {
   verified: boolean
   lines: CapabilityLine[]
   /**
-   * A local runtime's room for one more session (and its checks on Kubernetes)
+   * A cluster runtime's room for one more session and its checks
    * (`free_cpu`, `free_memory`, `needs_cpu`, `needs_memory` in millicores
    * and bytes, `fits`, and `awaits_node` when a sandbox pool has no node
    * yet and the autoscaler adds one), or `unread` with why it was not read.
    * A cluster's only. Absent on other runtimes and from older nodes.
    */
   room?: Record<string, unknown>
-  /** Apple and Podman: sessions and checks running against their limits. */
+  /** A runtime on the node's own machine: sessions and checks running against their limits. */
   load?: import('./capabilities').Load
 }
 

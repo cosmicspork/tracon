@@ -16,6 +16,10 @@ pub struct Described {
     /// decide whether each promise is established
     /// (`capabilities::from_checks`).
     pub capabilities: Capabilities,
+    /// What a person calls it in the interface: "Apple container".
+    pub title: &'static str,
+    /// One line on what it is, beside its title.
+    pub about: &'static str,
     /// What it is called after its node's name: "home's Kubernetes
     /// runtime".
     pub noun: &'static str,
@@ -50,6 +54,14 @@ pub struct Facts {
     /// Service units of its own that an older node installed beside the
     /// node's, which uninstalling the node takes too.
     pub units: &'static [&'static str],
+}
+
+/// The words a runtime is named by.
+#[derive(Debug, Clone, Copy)]
+pub struct Words {
+    pub title: &'static str,
+    pub about: &'static str,
+    pub noun: &'static str,
 }
 
 /// The `node.toml` keys that size a sandbox on a runtime, as a message
@@ -110,7 +122,7 @@ impl Described {
     pub(crate) const fn new(
         kind: ProviderKind,
         capabilities: Capabilities,
-        noun: &'static str,
+        words: Words,
         keys: Keys,
         runtime_remedy: Option<&'static str>,
         facts: Facts,
@@ -119,7 +131,9 @@ impl Described {
         Self {
             kind,
             capabilities,
-            noun,
+            title: words.title,
+            about: words.about,
+            noun: words.noun,
             keys,
             runtime_remedy,
             facts,

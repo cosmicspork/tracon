@@ -76,6 +76,13 @@ const GB = 1024 ** 3
 /** What a node's own Podman gives each session; a refused node's is not ready. */
 const podman = (o = {}) => ({ runtime: 'podman', tier: 'container', default: true, memory_bytes: 8 * GB, cpu: 4, disk_bytes: 40 * GB, max_sessions: 3, ready: true, not_ready: null, limits: true, ...o })
 
+// Every runtime the serving node's build carries, as its own row lists them.
+const KNOWN_RUNTIMES = [
+  { runtime: 'podman', title: 'podman', about: "Rootless Podman on the node's own machine: each sandbox a container.", tier: 'container' },
+  { runtime: 'apple', title: 'Apple container', about: "Apple's container CLI on the node's Mac: each sandbox a lightweight VM of its own.", tier: 'microvm' },
+  { runtime: 'kubernetes', title: 'Kubernetes pod', about: "The node's cluster: each sandbox a pod of its own, with no privileges.", tier: 'container' },
+]
+
 const node = (o) => {
   const harnesses = o.harnesses ?? [harness('claude', '2.5.0', '2.5.0'), harness('native', '0.35.0', '0.35.0')]
   const first = harnesses[0] ?? { id: 'claude', pinned: '2.5.0', found: null, mismatch: false }
@@ -100,7 +107,7 @@ const node = (o) => {
       : o.state === 'unknown'
         ? {}
         : { runtimes: o.state === 'refused' ? [podman({ ready: false, not_ready: 'the isolation check failed' })] : [podman()] }),
-    ...(o.is_self ? { loopback: true, default_channel: 'personal' } : {}),
+    ...(o.is_self ? { loopback: true, default_channel: 'personal', known_runtimes: KNOWN_RUNTIMES } : {}),
   }
 }
 

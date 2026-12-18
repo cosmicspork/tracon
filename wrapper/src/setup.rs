@@ -58,6 +58,137 @@ pub struct SetupStatus {
     /// Why `container system status` said they are not running, or could
     /// not be asked.
     pub services_error: Option<String>,
+    /// What the node that answers says of itself when it declares no
+    /// runtime: then this machine needs none.
+    pub no_runtime: Option<String>,
+    /// The steps that stand for the runtime, as the setup page shows them.
+    pub boundary: Vec<Step>,
+}
+
+/// One step of the runtime's part of setup. The page shows each as given:
+/// the words for a machine's runtime are here, beside what finds it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Step {
+    pub id: &'static str,
+    pub title: &'static str,
+    /// A sentence; a path in it is between backticks.
+    pub detail: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub command: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub href: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub href_label: Option<&'static str>,
+    /// Why it is not working, in the runtime's own words.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    pub done: bool,
+    /// Nothing after it can work until it is done.
+    pub blocking: bool,
+    /// Looking again can change it, so the page offers to.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub retry: bool,
+}
+
+impl Step {
+    fn new(id: &'static str, title: &'static str, detail: impl Into<String>, done: bool) -> Self {
+        Self {
+            id,
+            title,
+            detail: detail.into(),
+            command: None,
+            href: None,
+            href_label: None,
+            reason: None,
+            done,
+            blocking: true,
+            retry: false,
+        }
+    }
+}
+
+/// The runtime's steps for `status`: the node's own word that it runs none,
+/// or the runtime this machine runs, found or not.
+fn boundary_steps(status: &SetupStatus) -> Vec<Step> {
+    if let Some(said) = &status.no_runtime {
+        return vec![Step {
+            blocking: false,
+            ..Step::new("runtime", "Runtime", said.clone(), true)
+        }];
+    }
+    if status.platform != "macos" {
+        return vec![podman_step(status.podman.as_deref())];
+    }
+    container_steps(status)
+}
+
+/// Linux: rootless Podman.
+fn podman_step(podman: Option<&str>) -> Step {
+    match podman {
+        Some(path) => Step::new("podman", "Podman", format!("Found at `{path}`."), true),
+        None => Step {
+            href: Some("https://podman.io/docs/installation"),
+            href_label: Some("Podman installation instructions"),
+            ..Step::new(
+                "podman",
+                "Podman",
+                "The boundary the agent runs inside. Install it, then this page picks it up.",
+                false,
+            )
+        },
+    }
+}
+
+/// macOS: Apple Containerization, each sandbox a VM of its own.
+fn container_steps(status: &SetupStatus) -> Vec<Step> {
+    let Some(path) = &status.container else {
+        return vec![Step {
+            href: Some("https://github.com/apple/container/releases"),
+            href_label: Some("container releases"),
+            ..Step::new(
+                "container",
+                "Apple container",
+                "The boundary the agent runs inside: each sandbox is a lightweight VM. It needs \
+                 macOS 26 on Apple silicon. Install the signed package, then this page picks it up.",
+                false,
+            )
+        }];
+    };
+    let found = Step::new(
+        "container",
+        "Apple container",
+        format!("Found at `{path}`."),
+        true,
+    );
+    let services = match status.services {
+        Some("running") => Step::new("services", "container services", "Running.", true),
+        Some("stopped") => Step {
+            reason: status.services_error.clone(),
+            command: Some("container system start --enable-kernel-install"),
+            retry: true,
+            ..Step::new(
+                "services",
+                "container services",
+                "Not running. Start them, then retry setup. The flag installs the kernel the VMs \
+                 boot without asking for it.",
+                false,
+            )
+        },
+        _ => Step {
+            reason: status.services_error.clone(),
+            command: Some("container system status"),
+            retry: true,
+            ..Step::new(
+                "services",
+                "container services",
+                "Could not tell whether they run: the container CLI may be too old or broken. \
+                 Resolve it, then retry.",
+                false,
+            )
+        },
+    };
+    vec![found, services]
 }
 
 /// Podman as the node will find it: the PATH a login shell would add, then
@@ -154,6 +285,9 @@ fn services_state_from(
 /// Why the service cannot be installed yet, if it cannot: the boundary the
 /// node runs every sandbox in is missing or not running.
 fn boundary_failure(status: &SetupStatus) -> Option<String> {
+    if status.no_runtime.is_some() {
+        return None;
+    }
     if status.platform != "macos" {
         return status.podman.is_none().then(|| {
             "Podman is required before installing the service. Install Podman, then retry setup."
@@ -195,6 +329,11 @@ pub async fn status(http: &reqwest::Client, url: &str) -> SetupStatus {
         Some(dir) => node::path_hint(dir).await,
         None => None,
     };
+    let no_runtime = if answering {
+        node::no_runtime(http, url).await
+    } else {
+        None
+    };
     let mac = cfg!(target_os = "macos");
     let podman = if mac { None } else { find_podman() };
     let container = if mac { find_container() } else { None };
@@ -205,7 +344,7 @@ pub async fn status(http: &reqwest::Client, url: &str) -> SetupStatus {
         }
         None => (None, None),
     };
-    SetupStatus {
+    let mut status = SetupStatus {
         platform: if cfg!(target_os = "macos") {
             "macos"
         } else {
@@ -229,7 +368,11 @@ pub async fn status(http: &reqwest::Client, url: &str) -> SetupStatus {
         container: container.map(|p| p.display().to_string()),
         services,
         services_error,
-    }
+        no_runtime,
+        boundary: Vec::new(),
+    };
+    status.boundary = boundary_steps(&status);
+    status
 }
 
 async fn blocking<T: Send + 'static>(
@@ -370,6 +513,8 @@ mod tests {
             container: Some("/usr/local/bin/container".into()),
             services: Some("running"),
             services_error: None,
+            no_runtime: None,
+            boundary: Vec::new(),
         }
     }
 
@@ -406,5 +551,61 @@ mod tests {
         assert!(boundary_failure(&status).unwrap().contains("Podman"));
         status.podman = Some("/usr/bin/podman".into());
         assert_eq!(boundary_failure(&status), None);
+    }
+
+    #[test]
+    fn the_steps_name_the_runtime_this_machine_runs() {
+        let mut status = mac();
+        let steps = boundary_steps(&status);
+        assert_eq!(
+            steps.iter().map(|s| (s.id, s.done)).collect::<Vec<_>>(),
+            [("container", true), ("services", true)]
+        );
+        status.services = Some("stopped");
+        let services = &boundary_steps(&status)[1];
+        assert!(!services.done && services.retry && services.blocking);
+        assert_eq!(
+            services.command,
+            Some("container system start --enable-kernel-install")
+        );
+        status.container = None;
+        let missing = boundary_steps(&status);
+        assert_eq!(missing.len(), 1);
+        assert_eq!(
+            missing[0].href,
+            Some("https://github.com/apple/container/releases")
+        );
+        let linux = SetupStatus {
+            platform: "linux",
+            container: None,
+            services: None,
+            ..mac()
+        };
+        assert_eq!(
+            boundary_steps(&linux)[0].detail,
+            "The boundary the agent runs inside. Install it, then this page picks it up."
+        );
+        let json = serde_json::to_value(&boundary_steps(&linux)[0]).unwrap();
+        assert_eq!(json["hrefLabel"], "Podman installation instructions");
+        assert!(json.get("retry").is_none());
+    }
+
+    /// A node that declares no runtime needs none on its machine: its one
+    /// step says so in the node's words, done, and the service installs
+    /// without Podman or `container`.
+    #[test]
+    fn a_node_with_no_runtime_needs_none_here() {
+        let status = SetupStatus {
+            platform: "linux",
+            container: None,
+            services: None,
+            no_runtime: Some("no runtime: this node runs no sandboxes".into()),
+            ..mac()
+        };
+        assert_eq!(boundary_failure(&status), None);
+        let steps = boundary_steps(&status);
+        assert_eq!(steps.len(), 1);
+        assert_eq!(steps[0].detail, "no runtime: this node runs no sandboxes");
+        assert!(steps[0].done && !steps[0].blocking);
     }
 }

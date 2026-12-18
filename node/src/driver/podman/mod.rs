@@ -45,7 +45,7 @@ use crate::config::Config;
 use crate::provider::capabilities::{
     Capabilities, Dns, ImageIdentityKind, Privilege, Route, RuntimeSocket, Tier,
 };
-use crate::provider::described::{size, Facts, Figures, Fitting, Keys};
+use crate::provider::described::{size, Facts, Figures, Fitting, Keys, Words};
 use crate::provider::{Capacity, Handle, ProviderError, ProviderKind, SnapshotId, Status};
 
 pub use cli::{CliError, PodmanCli, SystemCli};
@@ -79,7 +79,12 @@ pub static DESCRIBED: Described = Described::new(
         runtime_socket: RuntimeSocket::Absent,
         image_identity: ImageIdentityKind::Exact,
     },
-    "Podman runtime",
+    Words {
+        // Lower case: the interface has always named it by its command.
+        title: "podman",
+        about: "Rootless Podman on the node's own machine: each sandbox a container.",
+        noun: "Podman runtime",
+    },
     Keys {
         memory: "runtime.podman.memory",
         check_memory: "runtime.podman.memory",

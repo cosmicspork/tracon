@@ -340,6 +340,26 @@ pub async fn answering(http: &reqwest::Client, url: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// What the node says of itself when it declares no runtime (its state
+/// `off`), in its own words; `None` when it runs one, or cannot be asked.
+pub async fn no_runtime(http: &reqwest::Client, url: &str) -> Option<String> {
+    let v: serde_json::Value = http
+        .get(format!("{url}/api/node"))
+        .timeout(Duration::from_secs(2))
+        .send()
+        .await
+        .ok()?
+        .json()
+        .await
+        .ok()?;
+    (v["state"] == "off").then(|| {
+        v["failed_detail"]
+            .as_str()
+            .unwrap_or("no runtime: this node runs no sandboxes")
+            .to_string()
+    })
+}
+
 /// What holds a restart of the node up: the work this node is doing itself.
 /// Sessions on other mesh nodes, external harnesses, and sessions idle on the
 /// operator are not in it; a restart cuts none of them off mid-turn.

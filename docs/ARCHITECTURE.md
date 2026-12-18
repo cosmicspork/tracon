@@ -822,7 +822,12 @@ grants, the trees it keeps in its files store) is written once over any driver
 (`driver::Boundary`). Each runtime is one module under `driver/` and one line in the
 registry; what only some runtimes have (committing a sandbox, a builder, volumes of
 their own, a cluster's room and evictions) is an optional part of the trait with a
-default, never a branch on the runtime's name. The
+default, never a branch on the runtime's name. The interface holds no list of runtimes
+either: each driver names itself (`provider::described::Described`, its title and a line
+on what it is), the node's own row lists every runtime its build carries
+(`known_runtimes`), and each runtime a node offers carries its title in the row the mesh
+passes on, so a peer on a newer release that runs a runtime this build has never heard of
+is still named as it names itself. The
 harness reaches exactly two things: allowlisted provider hosts through the proxy, and
 the node through the forward. A third tunnel carries the node's per-client egress proxy,
 which opens nothing to a caller that presents no grant. The proxy never dials this machine or its link for a grant. In a cluster it sits

@@ -802,6 +802,25 @@ pub(crate) fn node_json(s: &AppState) -> Result<serde_json::Value, ApiError> {
 fn build_facts(v: &mut serde_json::Value) {
     v["application_build"] = json!(crate::build_info::build());
     v["interface_build"] = json!(super::spa::interface_build());
+    v["known_runtimes"] = known_runtimes();
+}
+
+/// Every runtime this build carries, in the order its drivers are
+/// registered, each as its driver describes itself: what the interface
+/// names a runtime by, for a session or a peer that names one this node
+/// does not run.
+fn known_runtimes() -> serde_json::Value {
+    crate::driver::registry::DRIVERS
+        .iter()
+        .map(|def| {
+            json!({
+                "runtime": def.name,
+                "title": def.described.title,
+                "about": def.described.about,
+                "tier": def.described.capabilities.tier.as_str(),
+            })
+        })
+        .collect()
 }
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "snake_case")]

@@ -66,6 +66,8 @@ pub fn offered(
         runtime: runtime.kind.as_str().to_string(),
         tier: runtime.capabilities.tier.as_str().to_string(),
         default: true,
+        title: Some(runtime.title.to_string()),
+        about: Some(runtime.about.to_string()),
         memory_bytes: crate::provider::memory::limit(cfg, runtime.kind, None, None, false).bytes,
         cpu: figures.cpu,
         disk_bytes: figures.disk_bytes,
@@ -357,6 +359,8 @@ mod tests {
             runtime: runtime.into(),
             tier: "container".into(),
             default,
+            title: None,
+            about: None,
             memory_bytes: Some(memory_gb << 30),
             cpu: Some(cpu),
             disk_bytes: None,
@@ -417,6 +421,10 @@ mod tests {
         assert_eq!(offered.len(), 1);
         assert_eq!(offered[0].runtime, "podman");
         assert!(offered[0].default);
+        // Named as its driver names itself, for an interface that does not
+        // know it.
+        assert_eq!(offered[0].title.as_deref(), Some("podman"));
+        assert!(offered[0].about.is_some());
         assert!(offered_of(&cfg, "test").is_empty());
     }
 

@@ -1,23 +1,53 @@
 // Where a session executes, as distinct from the node that supervises it: the
-// runtime (podman, apple, kubernetes) and its tier. The node
-// records it once placement resolves; a start may name one of the runtimes the
-// node offers (`execute_on`). Pure helpers, so the words are tested flat.
+// runtime and its tier. The node records it once placement resolves; a start
+// may name one of the runtimes the node offers (`execute_on`). Each runtime is
+// named as its driver names itself, from the nodes' rows: this interface keeps
+// no list of runtimes of its own. Pure helpers, so the words are tested flat.
+
+import { SvelteMap } from 'svelte/reactivity'
 
 import type { NodeInfo, OfferedRuntime, RepoNeeds, Session } from './types'
 
-/** A runtime by itself, as a person names it. */
-export function runtimeName(runtime: string): string {
-  switch (runtime) {
-    // An older node's session, from when it could run one there.
-    case 'digitalocean':
-      return 'DigitalOcean sandbox'
-    case 'apple':
-      return 'Apple container'
-    case 'kubernetes':
-      return 'Kubernetes pod'
-    default:
-      return runtime
+/**
+ * Runtimes no build runs any more, which only stored history names: an older
+ * node's session or placement on one. `name` is the place, `label` the
+ * sandbox. Nothing a node runs now belongs here.
+ */
+const RETIRED = new Map<string, { name: string; label: string }>([['digitalocean', { name: 'DigitalOcean', label: 'DigitalOcean sandbox' }]])
+
+/** A runtime only stored history names, or null for any other. */
+export function retiredRuntime(runtime: string): { name: string; label: string } | null {
+  return RETIRED.get(runtime) ?? null
+}
+
+const described = new SvelteMap<string, { title: string; about: string | null }>()
+
+/**
+ * Learn how each runtime names itself from the nodes' rows: every runtime
+ * this node's build carries (`known_runtimes` on its own row), then each one
+ * a node offers that this build does not carry, as that node's row says. A
+ * name once learnt is kept, so a frame that carries less forgets nothing.
+ */
+export function learnRuntimes(nodes: NodeInfo[]): void {
+  const self = nodes.find((n) => n.is_self)
+  for (const r of self?.known_runtimes ?? []) {
+    if (r.title) described.set(r.runtime, { title: r.title, about: r.about ?? null })
   }
+  for (const n of nodes) {
+    for (const r of n.runtimes ?? []) {
+      if (r.title && !described.has(r.runtime)) described.set(r.runtime, { title: r.title, about: r.about ?? null })
+    }
+  }
+}
+
+/** A runtime by itself, as its driver names it; an unknown one by its name. */
+export function runtimeName(runtime: string): string {
+  return described.get(runtime)?.title ?? retiredRuntime(runtime)?.label ?? runtime
+}
+
+/** One line on what a runtime is, as its driver says; null when no node said. */
+export function runtimeAbout(runtime: string): string | null {
+  return described.get(runtime)?.about ?? null
 }
 
 /** A tier as the operator reads it: `microVM` or `container`. */
@@ -32,7 +62,7 @@ export function tierName(tier: string | null | undefined): string {
  * on a peer's.
  */
 export function runsOnLabel(runtime: string, onSelf: boolean): string {
-  if (runtime === 'digitalocean') return runtimeName(runtime)
+  if (retiredRuntime(runtime)) return runtimeName(runtime)
   return `runs ${onSelf ? 'here' : 'there'} · ${runtimeName(runtime)}`
 }
 

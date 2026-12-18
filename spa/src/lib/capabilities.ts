@@ -37,7 +37,7 @@ export function cpuWords(millis: number): string {
 }
 
 /**
- * Why a Kubernetes runtime is full or has room, from a placement event's
+ * Why a cluster runtime is full or has room, from a placement event's
  * `capacity` or the checks' `room`: the cluster's free and needed figures,
  * the scheduler's refusal of the session's pod, or why the room was not
  * read; a sandbox pool with no node yet has room to wait for
@@ -78,7 +78,7 @@ export function roomLine(room: Record<string, unknown> | null | undefined): Runt
   }
 }
 
-/** What runs on this node's own machine (Apple, Podman), against its limits. */
+/** What runs on a runtime on this node's own machine, against its limits. */
 export interface Load {
   sessions: number
   max_sessions?: number | null
@@ -87,7 +87,7 @@ export interface Load {
 }
 
 /**
- * The lines an Apple or Podman runtime shows in place of a room: sessions
+ * The lines a runtime on the node's own machine shows in place of a room: sessions
  * and checks running against their limits. The machine is not measured, so
  * these counts are what holds it.
  */

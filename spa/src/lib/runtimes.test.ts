@@ -8,17 +8,21 @@ import {
   nodeLimits,
   shortOf,
   destinations,
+  learnRuntimes,
   memorySize,
   outOfMemory,
   roomierRuntimes,
   parseDestination,
+  retiredRuntime,
   runsOnLabel,
+  runtimeAbout,
+  runtimeName,
   runtimeChoiceText,
   runtimeVisible,
   sessionRunsOn,
   sessionRunsOnDetail,
 } from './runtimes'
-import type { NodeInfo, OfferedRuntime } from './types'
+import type { KnownRuntime, NodeInfo, OfferedRuntime } from './types'
 
 function node(over: Partial<NodeInfo>): NodeInfo {
   return {
@@ -62,6 +66,50 @@ const home = node({
   ],
 })
 const old = node({ id: 'o', name: 'old' })
+
+// What this node's build carries, as its own row says.
+const KNOWN: KnownRuntime[] = [
+  { runtime: 'podman', title: 'podman', about: 'Rootless Podman.', tier: 'container' },
+  { runtime: 'apple', title: 'Apple container', about: 'A VM each.', tier: 'microvm' },
+  { runtime: 'kubernetes', title: 'Kubernetes pod', about: 'A pod each.', tier: 'container' },
+]
+learnRuntimes([node({ id: 'self', is_self: true, known_runtimes: KNOWN })])
+
+test('a runtime this build carries is named as its driver names it', () => {
+  expect(runtimeName('podman')).toBe('podman')
+  expect(runtimeName('kubernetes')).toBe('Kubernetes pod')
+  expect(runtimeAbout('apple')).toBe('A VM each.')
+})
+
+test("a peer's runtime this build has never heard of is named as the peer's row names it", () => {
+  const sprites: OfferedRuntime = { runtime: 'sprites', tier: 'microvm', default: true, title: 'Fly Sprites', about: 'A Fly Machine each.' }
+  const fly = node({ id: 'f', name: 'fly', runtimes: [sprites] })
+  learnRuntimes([node({ id: 'self', is_self: true, known_runtimes: KNOWN }), fly])
+  expect(runsOnLabel('sprites', false)).toBe('runs there · Fly Sprites')
+  expect(sessionRunsOnDetail({ node_id: 'f', runs_on: 'sprites', runs_on_tier: 'microvm' }, [fly])).toBe('runs there · Fly Sprites · microVM')
+  expect(runtimeAbout('sprites')).toBe('A Fly Machine each.')
+  // A frame that carries less forgets nothing learnt.
+  learnRuntimes([fly, node({ id: 'self', is_self: true })])
+  expect(runtimeName('sprites')).toBe('Fly Sprites')
+})
+
+test("this build's own name for a runtime wins over a peer's", () => {
+  learnRuntimes([node({ id: 'p', name: 'p', runtimes: [{ runtime: 'apple', tier: 'microvm', default: true, title: 'Apple VM' }] })])
+  expect(runtimeName('apple')).toBe('Apple container')
+})
+
+test('a runtime no row names reads as its name', () => {
+  expect(runtimeName('somewhere-new')).toBe('somewhere-new')
+  expect(runtimeAbout('somewhere-new')).toBeNull()
+  expect(runsOnLabel('somewhere-new', true)).toBe('runs here · somewhere-new')
+})
+
+test('only stored history names a retired runtime, which keeps its old words', () => {
+  expect(retiredRuntime('digitalocean')).toEqual({ name: 'DigitalOcean', label: 'DigitalOcean sandbox' })
+  expect(retiredRuntime('podman')).toBeNull()
+  expect(retiredRuntime('constructor')).toBeNull()
+  expect(runtimeName('digitalocean')).toBe('DigitalOcean sandbox')
+})
 
 test('runs-on says here or there, and names an older node’s DigitalOcean sandbox as it was', () => {
   expect(runsOnLabel('podman', true)).toBe('runs here · podman')
