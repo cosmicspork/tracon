@@ -90,8 +90,8 @@ first: the desktop app, on Linux with rootless Podman or on macOS with Apple
 Containerization, Claude Code as the managed harness, a single node. Everything else
 (the native harness, the Kubernetes runtime, the hub and mesh, the installed phone app,
 moving work between nodes) is built, tested and in daily use. A session runs on one of the
-node's own runtimes (Podman, Apple Containerization or Kubernetes) or on a mesh peer's;
-there is no cloud sandbox provider. The distinction orders defects; it is not a warning about the rest. The
+node's own runtimes (Podman, Apple Containerization or Kubernetes) or on a mesh peer's,
+or on Fly Sprites, the one remote runtime, billed to the operator's Fly organization. The distinction orders defects; it is not a warning about the rest. The
 homelab node keeps running the hub and serving the phone.
 
 ## Topology
@@ -808,11 +808,13 @@ node that cannot enforce must not quietly run credential-adjacent work with a la
 on it. Refusal is the honest state, verified at startup, and a refusing node still
 serves its interface and relays so the refusal is visible from anywhere.
 
-The boundary is capability-driven, not tied to an OS or product. Three
+The boundary is capability-driven, not tied to an OS or product. Four
 implementations exist — rootless Podman on a Linux host and Apple Containerization on a
 Mac (each sandbox capability-dropped with no network at all, its one route the sandbox
-protocol's socket to the node) and Kubernetes (one sandbox pod per run, a NetworkPolicy
-making the node pod's sandbox port its only route). Over that one connection the node
+protocol's socket to the node), Kubernetes (one sandbox pod per run, a NetworkPolicy
+making the node pod's sandbox port its only route) and Fly Sprites (one Firecracker
+microVM of Fly's per run, a Fly network policy of address rules making the node's
+address, or the hub relay's, its only route). Over that one connection the node
 serves the MCP and model gateway, the allowlist CONNECT proxy and the egress proxy as
 tunnels on the sandbox's loopback. All answer the same checks behind the same seam.
 A runtime is a driver (`driver::Driver`, listed in `driver::registry`): it makes,
@@ -963,6 +965,26 @@ that have not ended (`driver::kubernetes::room`), read with cluster-wide read-on
 `get`/`list` on `nodes` and `pods` and kept for 3 s. `[runtime.kubernetes] max_sessions` still
 caps the count. A node that cannot read them places by count and records why
 (`capacity.unread` in the placement event).
+
+**A remote runtime: Fly Sprites.** `driver::sprites` makes each sandbox a sprite through
+the Sprites REST API, with the API token read from the node's credential store for each
+call. Nothing is mounted and nothing of the node's machine is used: the sprite fetches the
+release's linux/amd64 bundle itself (checked against the digest the node read from the
+release's `.sha256`), while its network is still Fly's default and nothing secret is in it.
+Then its network policy is set to address rules allowing the node's address (or the hub
+relay's) and read back as written, it is checked for a container runtime's socket, and
+only then is the run's one-time token written into it and `tracon-sandbox` started as a
+sprite service (an exec would end after ten minutes) that dials the node's sprite listener.
+A domain rule is never written: Fly's proxy ends TLS for one, which the pinned connection
+refuses and which would show Fly the traffic. Under an address-only policy a sprite has no
+resolver, TLS anywhere else is cut, and plain HTTP reaches only Fly's egress proxy, which
+refuses it. Auto-idle is off at create, so Fly never suspends a sprite under a running
+session; a session put away is suspended (memory and disk kept) and its supervisor redials
+on resume. The node owns, there, only what it named `<prefix>-<node8>-…`, listed by that
+prefix; it keeps no images, volumes or snapshots there, so a repository's `prepare` runs in
+each session's sprite. The runtime check reads the API, the way back and the bundle without
+making a sprite (each is billed); every sprite is held to the policy and the socket check as
+it is made, and `--deep` makes one probe sprite and tries the way out from inside it.
 
 **The checks verify what runs.** They render the same run specification a session
 uses onto a probe that is created but never started, so a mutating admission webhook
@@ -2062,10 +2084,9 @@ search meaningfully. The index is derived state — delete it and it rebuilds.
 
 ### Sandbox relay
 
-No runtime in this release makes a sandbox on a remote provider, so nothing uses the
-relay: the hub's relay, the node's `[mesh.sandbox_relay]` bridge and the sandbox's
-WebSocket carrier are kept, tested, for a remote driver to come. What follows is how
-they work.
+Fly Sprites is the one runtime that makes a sandbox on a remote provider; with
+`[runtime.sprites] relay = true` its sprites reach the node through the hub's relay, and
+otherwise at a public address of the node's own. What follows is how the relay works.
 
 A sandbox on a remote provider can dial only what its egress allowlist admits, and a
 laptop node has no public address at all. When the hub runs the relay

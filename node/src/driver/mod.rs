@@ -27,6 +27,7 @@ pub(crate) mod build_steps;
 pub mod kubernetes;
 pub mod podman;
 pub mod registry;
+pub mod sprites;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
 

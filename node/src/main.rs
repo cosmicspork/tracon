@@ -1605,7 +1605,7 @@ fn sandbox_port_held(cfg: &config::Config) -> Option<u16> {
 }
 
 /// The runtimes `tracon sandbox probe --provider` takes, as a sentence
-/// lists them: "apple, kubernetes and podman".
+/// lists them: "apple, kubernetes, podman and sprites".
 fn probe_providers() -> String {
     let mut names = tracon::driver::registry::names();
     names.sort_unstable();
@@ -7089,7 +7089,10 @@ mod tests {
     /// listed them.
     #[test]
     fn the_probe_names_every_runtime() {
-        assert_eq!(super::probe_providers(), "apple, kubernetes and podman");
+        assert_eq!(
+            super::probe_providers(),
+            "apple, kubernetes, podman and sprites"
+        );
     }
 
     /// A port something listens on is in use; a free one, or port 0, is not.

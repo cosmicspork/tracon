@@ -454,7 +454,7 @@ async fn chosen_runtimes(client_repo: &str) {
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
         assert!(
             body.to_string().contains(&format!(
-                "no runtime is called \\\"{gone}\\\"; name one of podman, apple or kubernetes"
+                "no runtime is called \\\"{gone}\\\"; name one of podman, apple, kubernetes or sprites"
             )),
             "{body}"
         );

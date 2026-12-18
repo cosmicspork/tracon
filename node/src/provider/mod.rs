@@ -1,5 +1,5 @@
 //! What is shared about the sandboxes a session runs in, whatever runtime
-//! makes them (Podman, Apple Containerization, Kubernetes; each a driver,
+//! makes them (Podman, Apple Containerization, Kubernetes, Fly Sprites; each a driver,
 //! `crate::driver`). Not to be confused with the model providers in
 //! `crate::providers`.
 //!
@@ -48,6 +48,7 @@ pub enum ProviderKind {
     Podman,
     Apple,
     Kubernetes,
+    Sprites,
 }
 
 impl ProviderKind {
@@ -56,6 +57,7 @@ impl ProviderKind {
             Self::Podman => "podman",
             Self::Apple => "apple",
             Self::Kubernetes => "kubernetes",
+            Self::Sprites => "sprites",
         }
     }
 
@@ -65,6 +67,7 @@ impl ProviderKind {
             "podman" => Some(Self::Podman),
             "apple" => Some(Self::Apple),
             "kubernetes" => Some(Self::Kubernetes),
+            "sprites" => Some(Self::Sprites),
             _ => None,
         }
     }

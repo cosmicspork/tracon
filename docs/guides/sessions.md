@@ -159,8 +159,8 @@ it.
 ### Where a session executes
 
 A session has two places: the node that supervises it (its record, its card, its
-transcript) and the runtime its sandbox executes on: `podman`, `apple` or
-`kubernetes`, each with its tier (a `container`, or a `microvm` with a kernel of its
+transcript) and the runtime its sandbox executes on: `podman`, `apple`,
+`kubernetes` or `sprites`, each with its tier (a `container`, or a `microvm` with a kernel of its
 own). The session's row records the second as `runs_on` and `runs_on_tier`, set when
 placement resolves and again if the session is placed again (its pod could not be
 scheduled). A row an older node wrote may say `digitalocean`, from when DigitalOcean
@@ -206,6 +206,29 @@ both, the node chip and then the runtime with the runner icon (`runs here · pod
 on this node's own runtime and `runs there · kubernetes` on a peer's). "Move or fork"
 lists each node with its runtimes as one choice, so "fork onto home's Kubernetes
 runtime" is a single pick.
+
+#### On Fly Sprites: what leaves the machine
+
+A session placed on `sprites` runs in a microVM in your Fly organization, not on this
+machine, and Fly can read what is in it. Sent there for the session: the files the
+session works on (the workspace and what the files channel sends of the session's state,
+as for any sandbox), the release's harness bundle (fetched there from the release, not
+from this machine), the run's one-time token, and anything the session's own commands
+write. What stays on the node: the model and forge credentials and every brokered
+credential, which the sandbox reaches only through the node's gateway over its one
+connection; a credential a session is lent as environment (`env` credentials bound to its
+channel) is sent with each command, as on any runtime. The Sprites API token itself stays
+on the node and is sent only to Fly's API.
+
+The sprite's network is a Fly network policy of address rules allowing the node's address
+(or the hub relay's) and nothing else, read back before the token goes in. Never a domain
+rule: Fly's proxy would end TLS for it, which the sandbox's pinned connection to the node
+refuses, and which would let Fly see the traffic in the clear. Under that policy the sprite
+has no resolver and reaches nothing on the internet; a session's egress grant (its
+repository's hosts) is served by the node's egress proxy through that connection, as on
+Apple. Fly's own egress proxy still answers plain HTTP there, refusing it
+(`x-sprite-egress-error: policy_denied`). The TLS between the sandbox and the node is the
+sandbox's own, pinned to the node's certificate, through the hub relay too.
 
 **Usage** shows what the node's model gateway counted, per channel, as seen from this
 node. A ChatGPT/Codex subscription is metered in usage windows and credits rather than
