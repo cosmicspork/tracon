@@ -834,7 +834,8 @@ async fn a_sandbox_with_the_wrong_token_is_refused_and_removed() {
 /// over. Podman itself is a script here.
 async fn the_podman_provider_takes_the_supervisors_connection_past_a_bad_one() {
     use tokio::io::AsyncWriteExt as _;
-    use tracon::provider::podman::{CliError, PodmanCli, PodmanOptions, PodmanProvider};
+    use tracon::driver::podman::{CliError, PodmanCli, PodmanDriver, PodmanOptions};
+    use tracon::driver::Driver as _;
     use tracon::provider::Bootstrap;
 
     struct Script;
@@ -856,9 +857,9 @@ async fn the_podman_provider_takes_the_supervisors_connection_past_a_bad_one() {
     let bundle = dir.path().join("bundle");
     std::fs::create_dir_all(bundle.join("bin")).unwrap();
     std::fs::write(bundle.join("bin/tracon-sandbox"), b"").unwrap();
-    let provider = PodmanProvider::with_cli(
+    let provider = PodmanDriver::with_cli(
         PodmanOptions {
-            spec: tracon::runner::podman::RunSpec::from_config(&tracon::config::Config::default()),
+            spec: tracon::driver::podman::RunSpec::from_config(&tracon::config::Config::default()),
             bundle,
             socket_dir: dir.path().join("s"),
             init: false,
@@ -880,7 +881,8 @@ async fn the_podman_provider_takes_the_supervisors_connection_past_a_bad_one() {
         token: token.clone(),
     };
     let handle = provider
-        .create(&CreateSpec {
+        .create(&tracon::driver::CreateSpec {
+            harness: "claude",
             name: Some("tracon-h-p"),
             image: "img",
             resources: &Resources::default(),

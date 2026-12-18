@@ -1,0 +1,363 @@
+//! What the node does the same way on every runtime, written once over a
+//! [`Driver`]: the runners that run commands over the sandbox protocol, the
+//! preparer, per-client egress grants, and the volumes the node keeps in its
+//! own files store, with the driver's own volumes, where it has any, beside
+//! them. [`Boundary`] is the `Backend` the rest of the node uses.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use async_trait::async_trait;
+
+use super::{Ctx, Driver, ImageRef};
+use crate::boundary::{
+    Backend, BoundaryError, BoundaryReport, HarnessImage, ImageBuilder, TransferInfo, VolumeInfo,
+};
+use crate::config::Config;
+use crate::runner::sandbox_files::FilesStore;
+use crate::runner::{Mount, Runner};
+
+/// A runtime's driver, with what the node keeps for every runtime.
+pub struct Boundary {
+    /// The node's own, shared.
+    cfg: Arc<Config>,
+    driver: Arc<dyn Driver>,
+    /// Who may leave through the node's proxy, and to where. Issued here,
+    /// honoured by the listener the node serves.
+    grants: crate::gateway::proxy::Grants,
+}
+
+impl Boundary {
+    pub fn new(cfg: &Arc<Config>, driver: Arc<dyn Driver>, ctx: &Ctx) -> Self {
+        Self {
+            cfg: cfg.clone(),
+            driver,
+            grants: ctx.grants.clone(),
+        }
+    }
+
+    /// The boundary of the runtime `cfg` names, from the registry; `None`
+    /// for a runtime that is no driver yet.
+    pub fn for_config(cfg: &Arc<Config>) -> Option<Self> {
+        let def = super::registry::find(cfg.runtime.kind.as_str())?;
+        let ctx = Ctx::default();
+        Some(Self::new(cfg, (def.build)(cfg, &ctx), &ctx))
+    }
+
+    pub fn driver(&self) -> &Arc<dyn Driver> {
+        &self.driver
+    }
+
+    fn runner_with(&self, harness_id: &str, image: String, mounts: Vec<Mount>) -> Arc<dyn Runner> {
+        protocol_runner(
+            &self.cfg,
+            self.driver.clone(),
+            harness_id,
+            image,
+            mounts,
+            "/work".into(),
+        )
+    }
+
+    /// The node's files store when it keeps `volume`, or is to keep a new
+    /// one of this name. Where the driver holds volumes of its own, one the
+    /// store does not keep (a dependency cache, or a workspace a node made
+    /// before its trees were its own) is the driver's.
+    fn store_for(&self, volume: &str) -> Option<FilesStore> {
+        let store = self.driver.files();
+        match self.driver.volumes() {
+            None => Some(store),
+            Some(_) => {
+                let keeps = store.holds(volume) || crate::runner::sandbox_files::backs(volume);
+                keeps.then_some(store)
+            }
+        }
+    }
+
+    /// The driver's volumes, for one the node does not keep.
+    fn volumes(&self, volume: &str) -> Result<&dyn super::Volumes, BoundaryError> {
+        self.driver.volumes().ok_or_else(|| {
+            BoundaryError::Other(format!(
+                "the {} backend holds no runtime volume {volume}",
+                self.kind()
+            ))
+        })
+    }
+}
+
+/// A sandbox per command, made by `driver` for `harness_id`, over the
+/// protocol: the runner keeps the mounts, image and working directory it is
+/// given, sends the trees in and takes them back over the files channel,
+/// opens the driver's tunnels, runs bundled services under the supervisor,
+/// sizes each sandbox on this machine (`provider::room`), and asks the
+/// driver what an image is.
+pub fn protocol_runner(
+    cfg: &Arc<Config>,
+    driver: Arc<dyn Driver>,
+    harness_id: &str,
+    image: String,
+    mounts: Vec<Mount>,
+    workdir: String,
+) -> Arc<dyn Runner> {
+    let room = crate::provider::room::HostRoom::new(driver.describe(), cfg);
+    let runner = crate::runner::protocol::ProtocolRunner::new(
+        Arc::new(super::AsProvider::new(driver.clone(), harness_id)),
+        image,
+    )
+    .with_mounts(mounts)
+    .with_workdir(workdir)
+    .with_identity(Arc::new(Identify(driver.clone())))
+    .with_bundled_harness(true)
+    .with_sandbox_services(true)
+    .with_files(driver.files())
+    .with_tunnels(driver.tunnels())
+    .with_host_room(room);
+    Arc::new(runner)
+}
+
+/// What a protocol runner asks its driver of an image.
+struct Identify(Arc<dyn Driver>);
+
+#[async_trait]
+impl crate::runner::protocol::ImageIdentity for Identify {
+    async fn identity(&self, image: &str) -> Option<String> {
+        self.0.identify(&ImageRef::oci(image)).await
+    }
+}
+
+#[async_trait]
+impl Backend for Boundary {
+    fn kind(&self) -> &'static str {
+        self.driver.describe().kind.as_str()
+    }
+
+    fn describe(&self) -> Option<&'static crate::provider::described::Described> {
+        Some(self.driver.describe())
+    }
+
+    async fn room(
+        &self,
+        figure: Option<u64>,
+    ) -> Option<Result<crate::provider::room::Fit, String>> {
+        self.driver.room(figure).await
+    }
+
+    fn start_allowance(&self) -> std::time::Duration {
+        self.driver.start_allowance()
+    }
+
+    async fn setup(&self, cfg: &Config, rebuild: bool) -> Result<(), BoundaryError> {
+        self.driver.converge(cfg, rebuild).await.map(|_| ())
+    }
+
+    async fn converge(&self, cfg: &Config) -> Result<bool, BoundaryError> {
+        self.driver.converge(cfg, false).await
+    }
+
+    fn definitions(&self, cfg: &Config) -> Option<String> {
+        self.driver.definitions(cfg)
+    }
+
+    async fn check_all(&self, cfg: &Config, deep: bool) -> BoundaryReport {
+        self.driver.check(cfg, deep).await
+    }
+
+    fn runner(&self, extra_mounts: Vec<Mount>) -> Arc<dyn Runner> {
+        self.runner_for(&self.cfg.harness.id, extra_mounts)
+    }
+
+    fn runner_for(&self, harness_id: &str, extra_mounts: Vec<Mount>) -> Arc<dyn Runner> {
+        self.runner_with(
+            harness_id,
+            crate::sandbox_images::base_image(&self.cfg),
+            extra_mounts,
+        )
+    }
+
+    fn runner_in(
+        &self,
+        harness_id: &str,
+        image: &str,
+        extra_mounts: Vec<Mount>,
+    ) -> Arc<dyn Runner> {
+        self.runner_with(harness_id, image.to_string(), extra_mounts)
+    }
+
+    async fn harness_images(&self, cfg: &Config) -> Vec<HarnessImage> {
+        self.driver.harness_images(cfg).await
+    }
+
+    fn image_builder(&self) -> Option<&dyn ImageBuilder> {
+        self.driver.builder()
+    }
+
+    /// Where the driver can commit a sandbox, a repository's `prepare` runs
+    /// in one and is committed: its tree goes over the files channel into
+    /// the sandbox's own filesystem, so the commit carries it.
+    fn preparer(&self) -> Option<crate::sandbox_images::Preparer> {
+        self.driver.snapshots()?;
+        Some(crate::sandbox_images::Preparer {
+            provider: Arc::new(super::AsProvider::new(
+                self.driver.clone(),
+                &self.cfg.harness.id,
+            )),
+            files: Some(self.driver.files()),
+            tunnels: self.driver.tunnels(),
+        })
+    }
+
+    fn sandbox_files_store(&self) -> Option<FilesStore> {
+        Some(self.driver.files())
+    }
+
+    fn files_for(&self, volume: &str) -> Option<FilesStore> {
+        self.store_for(volume)
+    }
+
+    async fn import_volume(&self, volume: &str, source: &Path) -> Result<(), BoundaryError> {
+        if let Some(store) = self.store_for(volume) {
+            return crate::boundary::import_into_store(&store, volume, source);
+        }
+        self.volumes(volume)?.import(volume, source).await
+    }
+
+    /// The node's copy carries only whether a file is executable, so a tree
+    /// it keeps is writable already.
+    async fn import_writable(&self, volume: &str, source: &Path) -> Result<(), BoundaryError> {
+        if let Some(store) = self.store_for(volume) {
+            return crate::boundary::import_into_store(&store, volume, source);
+        }
+        self.volumes(volume)?.import_writable(volume, source).await
+    }
+
+    async fn export_volume(&self, volume: &str, destination: &Path) -> Result<(), BoundaryError> {
+        match self.store_for(volume) {
+            Some(store) if self.driver.volumes().is_none() || store.holds(volume) => {
+                crate::boundary::export_from_store(&store, volume, destination, false).await
+            }
+            _ => self.volumes(volume)?.export(volume, destination).await,
+        }
+    }
+
+    async fn export_workspace(
+        &self,
+        volume: &str,
+        destination: &Path,
+    ) -> Result<(), BoundaryError> {
+        match self.store_for(volume) {
+            Some(store) if self.driver.volumes().is_none() || store.holds(volume) => {
+                crate::boundary::export_from_store(&store, volume, destination, true).await
+            }
+            _ => {
+                self.volumes(volume)?
+                    .export_workspace(volume, destination)
+                    .await
+            }
+        }
+    }
+
+    fn harness_host(&self) -> String {
+        self.driver.harness_host()
+    }
+
+    fn proxy_port(&self) -> Option<u16> {
+        self.driver.proxy_port()
+    }
+
+    fn egress_grants(&self) -> Option<&crate::gateway::proxy::Grants> {
+        Some(&self.grants)
+    }
+
+    fn egress_server(&self) -> Result<String, BoundaryError> {
+        self.driver.egress_server()
+    }
+
+    fn egress_refusal(&self) -> crate::gateway::proxy::Refusal {
+        self.driver.egress_refusal()
+    }
+
+    async fn reconcile(&self, names: &[String]) {
+        self.driver.reclaim(names).await
+    }
+
+    async fn list_volumes(&self) -> Result<Vec<VolumeInfo>, BoundaryError> {
+        let mut volumes = match self.driver.volumes() {
+            Some(held) => held.list().await?,
+            None => Vec::new(),
+        };
+        let kept = self
+            .driver
+            .files()
+            .list()
+            .map_err(|e| BoundaryError::Other(e.to_string()))?;
+        volumes.extend(kept);
+        volumes.sort_by(|a, b| a.name.cmp(&b.name));
+        volumes.dedup_by(|a, b| a.name == b.name);
+        Ok(volumes)
+    }
+
+    async fn volume_exists(&self, volume: &str) -> bool {
+        if self.driver.files().holds(volume) {
+            return true;
+        }
+        match self.driver.volumes() {
+            Some(held) => held.exists(volume).await,
+            None => false,
+        }
+    }
+
+    /// A tree the node keeps is copied (or, for a check, named) in its
+    /// store; the check's sandbox is sent it straight from the node's copy.
+    async fn clone_volume(&self, source: &str, destination: &str) -> Result<(), BoundaryError> {
+        match self.store_for(source) {
+            Some(store) if self.driver.volumes().is_none() || store.holds(source) => store
+                .clone_volume(source, destination)
+                .await
+                .map_err(|e| BoundaryError::Other(format!("copy {source}: {e}"))),
+            _ => {
+                self.volumes(source)?
+                    .clone_volume(source, destination)
+                    .await
+            }
+        }
+    }
+
+    /// Where the driver holds volumes, a new cache starts as a copy of the
+    /// base (`sandbox_images::seed_for` fills it from a snapshot's); where
+    /// the node keeps them all, a snapshot carries its cache inside it.
+    async fn seeds_cache(&self, base: &str, from_snapshot: bool) -> bool {
+        match self.driver.volumes() {
+            Some(_) => true,
+            None => !from_snapshot && self.driver.files().holds(base),
+        }
+    }
+
+    async fn remove_volume(&self, volume: &str) -> Result<(), BoundaryError> {
+        let store = self.driver.files();
+        if store.holds(volume) || self.driver.volumes().is_none() {
+            // As a runtime refuses to remove a volume a container mounts.
+            crate::boundary::refuse_live(volume)?;
+            return store
+                .remove(volume)
+                .map_err(|e| BoundaryError::Other(e.to_string()));
+        }
+        self.volumes(volume)?.remove(volume).await
+    }
+
+    async fn list_transfers(&self) -> Result<Vec<TransferInfo>, BoundaryError> {
+        match self.driver.volumes() {
+            Some(held) => held.transfers().await,
+            None => Ok(Vec::new()),
+        }
+    }
+
+    async fn remove_transfer(&self, name: &str) -> Result<(), BoundaryError> {
+        match self.driver.volumes() {
+            Some(held) => held.remove_transfer(name).await,
+            None => Err(BoundaryError::Other(format!(
+                "the {} backend cannot remove container {name}",
+                self.kind()
+            ))),
+        }
+    }
+}

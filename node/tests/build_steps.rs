@@ -24,9 +24,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
-use tracon::boundary::{ImageBuild, ImageBuilder as _};
+use tracon::boundary::ImageBuild;
 use tracon::config::{Config, HarnessListen, Repo};
-use tracon::runner::podman::RunSpec;
+use tracon::driver::podman::RunSpec;
 use tracon::runner::{Runner, RunnerCommand};
 
 use support::podman::{podman, requested};
@@ -156,7 +156,7 @@ async fn a_repository_built_from_steps_prepares_snapshots_and_starts() {
     let pinned = tracon::sandbox_images::base_image(&cfg);
     assert!(pinned.contains("@sha256:"), "{pinned}");
 
-    let backend = tracon::boundary::podman::PodmanBackend::detect(&Arc::new(cfg.clone())).await;
+    let backend = tracon::driver::Boundary::for_config(&Arc::new(cfg.clone())).unwrap();
     let store = tracon::store::Store::open_in_memory().unwrap();
 
     // The build, then the preparation and its snapshot, as a session's
@@ -232,7 +232,7 @@ async fn a_repository_built_from_steps_prepares_snapshots_and_starts() {
     let mut spec = RunSpec::for_harness(&cfg, "claude");
     spec.image = snapshot.clone();
     let runner: Arc<dyn Runner> =
-        tracon::boundary::podman::protocol_runner(&Arc::new(cfg.clone()), spec);
+        tracon::driver::podman::protocol_runner(&Arc::new(cfg.clone()), spec);
     let began = Instant::now();
     let out = runner
         .run_capture(RunnerCommand {
@@ -283,6 +283,9 @@ async fn a_repository_built_from_steps_prepares_snapshots_and_starts() {
     std::fs::create_dir_all(&empty).unwrap();
     let tag = format!("localhost/{prefix}refused:1");
     let built = backend
+        .driver()
+        .builder()
+        .unwrap()
         .build_with_egress(
             ImageBuild {
                 tag: &tag,

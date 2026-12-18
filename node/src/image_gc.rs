@@ -801,7 +801,7 @@ pub mod podman {
     /// `podman images -a --format json`, intermediate images included so
     /// what an image stands on can be followed.
     pub async fn list() -> Result<Vec<Image>, String> {
-        let out = crate::boundary::podman::podman(&["images", "-a", "--format", "json"])
+        let out = crate::driver::podman::cli::podman(&["images", "-a", "--format", "json"])
             .await
             .map_err(|error| format!("podman images: {error}"))?;
         parse(&out)
@@ -877,7 +877,7 @@ pub mod podman {
     /// The image id `reference` names, asked of Podman for one a list does
     /// not resolve (a base pinned by a digest only Podman maps).
     async fn inspect_id(reference: &str) -> Option<String> {
-        crate::boundary::podman::podman(&["image", "inspect", "--format", "{{.Id}}", reference])
+        crate::driver::podman::cli::podman(&["image", "inspect", "--format", "{{.Id}}", reference])
             .await
             .ok()
             .map(|id| id.trim().to_string())
@@ -889,7 +889,7 @@ pub mod podman {
     /// but the last is untagged by name, then the image goes by id, so a tag
     /// that moved since the list is never followed to another image.
     async fn remove(image: &Image) -> Result<(), String> {
-        use crate::boundary::podman::podman;
+        use crate::driver::podman::cli::podman;
         if let Some((_, rest)) = image.names.split_last() {
             for name in rest {
                 podman(&["untag", &image.id, name])
@@ -973,7 +973,7 @@ pub mod podman {
     async fn remove_verdict(images: &[Image], verdict: &Verdict) -> Result<(), String> {
         let image = &images[verdict.index];
         match &verdict.tag {
-            Some(tag) => crate::boundary::podman::podman(&["untag", &image.id, tag])
+            Some(tag) => crate::driver::podman::cli::podman(&["untag", &image.id, tag])
                 .await
                 .map(|_| ())
                 .map_err(|e| e.to_string()),

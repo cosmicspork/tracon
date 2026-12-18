@@ -2580,7 +2580,7 @@ fn retired_boundary_keys(text: &str) -> Vec<String> {
 
 /// What an older node's gateway and harness images were named, as its
 /// `node.toml` still says, so an upgraded node can find and remove them
-/// (`boundary::podman::setup::retire_gateway`, `tracon gc --legacy`). Not
+/// (`driver::podman::setup::retire_gateway`, `tracon gc --legacy`). Not
 /// part of the file's current shape: read from the retired keys, else the
 /// names every node used by default.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -3967,7 +3967,7 @@ pub struct Boundary {
     /// The name a harness reaches the node's gateways by: in a Podman
     /// sandbox, a hosts entry for its own loopback, where the tunnels listen.
     /// Once also the gateway container's name, which an upgraded node
-    /// removes under it (`boundary::podman::setup::retire_gateway`).
+    /// removes under it (`driver::podman::setup::retire_gateway`).
     pub gateway_container: String,
     /// Seconds between the SIGTERM a stopped harness container's init receives
     /// and the SIGKILL that follows. It bounds how long a stop can take, not

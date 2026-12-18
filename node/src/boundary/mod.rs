@@ -10,7 +10,6 @@
 pub mod apple;
 pub mod checks;
 pub mod kubernetes;
-pub mod podman;
 pub mod reconcile;
 pub mod registry;
 
@@ -289,6 +288,25 @@ pub trait ImageBuilder: Send + Sync {
     fn registry(&self) -> Option<String> {
         None
     }
+}
+
+/// The end of what a build printed, at most 8 KiB of it.
+pub(crate) fn log_tail(bytes: &[u8]) -> String {
+    const MAX: usize = 8192;
+    let text = String::from_utf8_lossy(bytes);
+    let start = text.len().saturating_sub(MAX);
+    let start = (start..text.len())
+        .find(|at| text.is_char_boundary(*at))
+        .unwrap_or(text.len());
+    text[start..].to_string()
+}
+
+/// Whether `image` can only be in this host's store: the name a local
+/// runtime gives what it built or committed. One that is missing is not
+/// anywhere, yet a runtime asks `https://localhost/v2/` for it unless told
+/// not to pull.
+pub(crate) fn local_only(image: &str) -> bool {
+    image.starts_with("localhost/")
 }
 
 /// One harness's image as the runtime holds it.
@@ -875,10 +893,12 @@ pub async fn clone_directory_volume_with(
 /// The backend `[runtime] kind` selects. Detection that needs the host (the
 /// SELinux probe) happens here, once, rather than per session.
 pub async fn backend_for(cfg: &Arc<Config>) -> Arc<dyn Backend> {
+    if let Some(boundary) = crate::driver::Boundary::for_config(cfg) {
+        return Arc::new(boundary);
+    }
     match cfg.runtime.kind {
-        RuntimeKind::Podman => Arc::new(podman::PodmanBackend::detect(cfg).await),
-        RuntimeKind::Kubernetes => Arc::new(kubernetes::KubeBackend::new(cfg)),
         RuntimeKind::Apple => Arc::new(apple::AppleBackend::new(cfg)),
+        _ => Arc::new(kubernetes::KubeBackend::new(cfg)),
     }
 }
 
@@ -1042,7 +1062,7 @@ mod tests {
                 Arc::new(Config::from_toml(&text, std::path::Path::new("node.toml")).unwrap());
             let backend: Arc<dyn Backend> = match table {
                 "apple" => Arc::new(apple::AppleBackend::new(&cfg)),
-                _ => Arc::new(podman::PodmanBackend::detect(&cfg).await),
+                _ => backend_for(&cfg).await,
             };
             assert!(backend.room(Some(2 << 30)).await.is_none(), "{table}");
         }

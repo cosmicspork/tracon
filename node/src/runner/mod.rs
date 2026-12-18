@@ -1,11 +1,9 @@
 //! How the node gets a harness process. `ProtocolRunner` puts it inside a
 //! sandbox provider's sandbox over the sandbox protocol: Podman's, Apple's,
-//! or a Kubernetes pod's. `podman::PodmanImages`
-//! answers for a Podman sandbox's image identity;
+//! or a Kubernetes pod's;
 //! `LocalRunner` (tests only) runs the argv on the host so the adapter can be
 //! exercised without containers.
 
-pub mod podman;
 pub mod protocol;
 pub mod reattach;
 pub mod sandbox_files;

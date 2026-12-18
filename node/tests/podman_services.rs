@@ -35,7 +35,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
 use tracon::config::{Config, HarnessListen, Service, ServiceRestart};
-use tracon::runner::podman::RunSpec;
+use tracon::driver::podman::RunSpec;
 use tracon::runner::{Mount, Runner, RunnerCommand};
 use tracon::sidecars;
 use tracon::store::{now_ms, NewEvent, SessionRow, Store};
@@ -102,7 +102,7 @@ impl Rig {
         let mut spec = RunSpec::from_config(&self.cfg);
         spec.image = self.image.clone();
         spec.extra_mounts = mounts;
-        tracon::boundary::podman::protocol_runner(&Arc::new(self.cfg.clone()), spec)
+        tracon::driver::podman::protocol_runner(&Arc::new(self.cfg.clone()), spec)
     }
 
     fn command(&self, what: &str, script: &str) -> RunnerCommand {
@@ -282,7 +282,7 @@ async fn the_browser_runs_in_the_session_sandbox_and_show_work_carries_its_scree
     let _ = podman(&["volume", "rm", "-f", &work]);
     rig.volumes.push(work.clone());
     let backend =
-        Arc::new(tracon::boundary::podman::PodmanBackend::detect(&Arc::new(rig.cfg.clone())).await);
+        Arc::new(tracon::driver::Boundary::for_config(&Arc::new(rig.cfg.clone())).unwrap());
     let h = support::harness::harness_on(rig.cfg.clone(), backend.clone()).await;
     let runner = rig.runner(vec![Mount::volume(&work, "/work", false)]);
 

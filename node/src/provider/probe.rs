@@ -22,7 +22,6 @@ use tracon_sandbox::tls::NodeIdentity;
 use super::apple::{AppleOptions, AppleProvider, BUNDLE_TARGET};
 use super::capabilities::{Dns, Route};
 use super::kubernetes::{KubeSandboxOptions, KubeSandboxProvider};
-use super::podman::PodmanProvider;
 use super::{
     Bootstrap, Capabilities, CreateSpec, Handle, ProviderKind, Resources, SandboxProvider,
 };
@@ -103,11 +102,14 @@ pub async fn run(options: ProbeOptions) -> Result<()> {
         })),
         // The boundary this node's configuration describes: its network,
         // gateway and proxy, as a session's sandbox gets them.
-        ProviderKind::Podman => {
+        kind @ ProviderKind::Podman => {
             let mut cfg = cfg.clone();
             cfg.sandbox.bundle = Some(bundle.clone());
-            let spec = crate::runner::podman::RunSpec::from_config(&cfg);
-            Box::new(PodmanProvider::from_config(&cfg, spec))
+            let cfg = std::sync::Arc::new(cfg);
+            let def = crate::driver::registry::of(kind)
+                .ok_or_else(|| anyhow::anyhow!("no {} driver", kind.as_str()))?;
+            let driver = (def.build)(&cfg, &Default::default());
+            Box::new(crate::driver::AsProvider::new(driver, &cfg.harness.id))
         }
         ProviderKind::Kubernetes => Box::new(kubernetes(&cfg, &bundle).await?),
     };

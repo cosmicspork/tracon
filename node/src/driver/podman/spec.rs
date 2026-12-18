@@ -1,22 +1,24 @@
 //! What a Podman sandbox container is made from, and the single place its
 //! `podman run` line is built (`RunSpec::sandbox_args`); the boundary checks
 //! render the same spec against a probe container, so what is verified is
-//! what sessions actually run. `PodmanImages` is what a sandbox's runner
-//! hands on: an image's identity.
+//! what sessions actually run. `PodmanImages` is how the driver says what
+//! image a run ran.
 
 use std::process::Stdio;
 
 use async_trait::async_trait;
 use tokio::process::Command;
 
-use super::Mount;
 use crate::config::Config;
+use crate::runner::Mount;
 
 /// Everything that puts a harness process inside the boundary.
 #[derive(Debug, Clone)]
 pub struct RunSpec {
     /// The podman binary, resolved once from config/PATH/known locations.
     pub podman_bin: String,
+    /// The harness whose state layout `state_env` and `state_dir` are.
+    pub harness: String,
     pub image: String,
     /// The name a harness reaches the gateways by: its own loopback, where
     /// the tunnels listen.
@@ -45,7 +47,8 @@ impl RunSpec {
     pub fn for_harness(cfg: &Config, harness_id: &str) -> Self {
         let layout = crate::adapter::layout(harness_id);
         Self {
-            podman_bin: crate::boundary::podman::resolve_podman_env(cfg),
+            podman_bin: super::cli::resolve_podman_env(cfg),
+            harness: harness_id.to_string(),
             image: crate::sandbox_images::base_image(cfg),
             gateway_host: cfg.boundary.gateway_container.clone(),
             proxy_port: cfg.gateway.proxy_port,
@@ -55,6 +58,18 @@ impl RunSpec {
             state_env: layout.env,
             state_dir: layout.dir,
             stop_timeout_secs: cfg.boundary.stop_timeout_secs,
+        }
+    }
+
+    /// This spec for another harness: its state layout, everything else
+    /// this one's.
+    pub fn for_layout(&self, harness_id: &str) -> Self {
+        let layout = crate::adapter::layout(harness_id);
+        Self {
+            harness: harness_id.to_string(),
+            state_env: layout.env,
+            state_dir: layout.dir,
+            ..self.clone()
         }
     }
 }
@@ -104,8 +119,7 @@ pub struct SandboxLaunch {
     pub service_bundles: Vec<(std::path::PathBuf, String)>,
 }
 
-/// Where the bundle is mounted inside a sandbox.
-pub const BUNDLE_TARGET: &str = "/opt/tracon";
+pub use crate::driver::BUNDLE_TARGET;
 /// The supervisor, inside the bundle.
 pub const SANDBOX_BIN: &str = "/opt/tracon/bin/tracon-sandbox";
 /// Where the socket directory is mounted inside a sandbox.
@@ -166,7 +180,7 @@ impl RunSpec {
             self.stop_timeout_secs.to_string(),
         ]);
         let proxy = format!("http://{}:{}", self.gateway_host, self.proxy_port);
-        let direct = super::no_proxy(&self.gateway_host);
+        let direct = crate::runner::no_proxy(&self.gateway_host);
         let state = format!("{}/{}", self.home, self.state_dir);
         for (k, v) in [
             ("HTTPS_PROXY", proxy.as_str()),
@@ -253,7 +267,7 @@ impl RunSpec {
             a.push("--memory".into());
             a.push(bytes.to_string());
         }
-        if crate::boundary::podman::local_only(image) {
+        if crate::boundary::local_only(image) {
             a.push("--pull=never".into());
         }
         match launch.entry {
@@ -271,8 +285,7 @@ impl RunSpec {
     }
 }
 
-/// What a sandbox's runner hands on: an image's identity, as podman itself
-/// resolves the reference.
+/// An image's identity, as podman itself resolves the reference.
 pub struct PodmanImages {
     podman_bin: String,
 }
@@ -294,7 +307,7 @@ impl PodmanImages {
 }
 
 #[async_trait]
-impl super::protocol::ImageIdentity for PodmanImages {
+impl crate::runner::protocol::ImageIdentity for PodmanImages {
     /// Ask podman itself for the digest of the image this command will run in
     /// rather than trusting a configured string: podman resolves exactly that
     /// reference to whatever it has cached locally under that name, and that

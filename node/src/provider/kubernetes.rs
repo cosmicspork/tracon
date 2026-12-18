@@ -99,7 +99,7 @@ use super::{
     Capacity, CreateSpec, Handle, ImageIdentity, Network, ProviderError, ProviderKind,
     SandboxProvider, Shape, SnapshotId, Status,
 };
-use crate::runner::podman::BUNDLE_TARGET;
+use crate::driver::BUNDLE_TARGET;
 use crate::runner::RunnerError;
 use crate::telemetry::{run_kind, telemetry};
 

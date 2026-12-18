@@ -1,0 +1,324 @@
+//! Sandbox runtimes as drivers. A driver is everything one runtime does for
+//! the node — make, reach, watch and remove a sandbox; bring in what its
+//! sandboxes start from; prove its boundary — and nothing the node does the
+//! same way whatever it runs on, which is [`Boundary`]'s, written once over
+//! any driver.
+//!
+//! A driver assumes neither a local container store nor a builder: what only
+//! some runtimes have (committing a sandbox as an image, building one, named
+//! volumes of their own) is an optional part ([`Driver::snapshots`],
+//! [`Driver::builder`], [`Driver::volumes`]). Nothing runs a command through
+//! a driver: a command runs over the sandbox protocol, on the
+//! [`SandboxConn`] the driver hands back.
+//!
+//! Each driver is one module here and one line in [`registry::DRIVERS`].
+
+mod adapter;
+mod boundary;
+pub mod podman;
+pub mod registry;
+
+use std::time::Duration;
+
+use async_trait::async_trait;
+use tracon_sandbox::node::{SandboxConn, SandboxServer};
+
+pub use adapter::AsProvider;
+pub use boundary::{protocol_runner, Boundary};
+pub use registry::{Ctx, Def};
+
+pub use crate::boundary::{BoundaryError, BoundaryReport, HarnessImage, ImageBuilder};
+pub use crate::boundary::{TransferInfo, VolumeInfo};
+pub use crate::provider::described::Described;
+pub use crate::provider::{
+    Bootstrap, Capabilities, Capacity, Handle, ImageIdentity, Network, ProviderError, Resources,
+    Shape, SnapshotId, Status,
+};
+
+use crate::config::Config;
+use crate::runner::{Mount, RunLabels};
+
+/// Where the harness bundle is mounted inside a sandbox.
+pub const BUNDLE_TARGET: &str = "/opt/tracon";
+
+/// An image as the node names it to a driver. Only a registry's reference
+/// today; an image a sandbox service holds under a name of its own would be
+/// another kind.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ImageRef {
+    /// `name:tag` or `name@sha256:…`, as an OCI registry or a local store
+    /// knows it.
+    Oci { reference: String },
+}
+
+impl ImageRef {
+    pub fn oci(reference: impl Into<String>) -> Self {
+        Self::Oci {
+            reference: reference.into(),
+        }
+    }
+
+    pub fn reference(&self) -> &str {
+        match self {
+            Self::Oci { reference } => reference,
+        }
+    }
+}
+
+/// One sandbox to make.
+#[derive(Debug, Clone, Copy)]
+pub struct CreateSpec<'a> {
+    /// The harness the sandbox is for, whose state layout its environment
+    /// names (`adapter::layout`). A command that is no harness's runs under
+    /// the node's own.
+    pub harness: &'a str,
+    /// The name the node knows the sandbox by, for a driver that can give it
+    /// one (Podman's container name, which a later `kill` and the session's
+    /// services address it by). `None`, or a driver that names its own,
+    /// leaves it to the driver; the handle says what it got.
+    pub name: Option<&'a str>,
+    /// By digest.
+    pub image: &'a str,
+    pub resources: &'a Resources,
+    /// The session's directories; the harness bundle is the driver's own.
+    pub mounts: &'a [Mount],
+    pub bootstrap: &'a Bootstrap,
+    /// What the run is for, for a driver that labels what it makes. Never a
+    /// secret: see `RunLabels`.
+    pub labels: &'a RunLabels,
+    pub shape: Shape,
+}
+
+/// What a driver reads back about one sandbox from outside it, never from
+/// inside: the harness may have changed anything in there.
+#[derive(Debug)]
+pub struct Observed {
+    /// The capabilities it actually has, or why it has none of the ones
+    /// promised (a boundary broken, a sandbox this driver did not make).
+    pub isolation: Result<Capabilities, ProviderError>,
+    pub network: Network,
+    pub image: ImageIdentity,
+}
+
+/// One way of running sandboxes. See the module's documentation.
+#[async_trait]
+pub trait Driver: Send + Sync {
+    /// The runtime as it describes itself, whatever its configuration.
+    fn describe(&self) -> &'static Described;
+
+    /// `name@sha256:…` for what a run of `image` runs here now, as the
+    /// runtime itself resolves it: the evidence a run records. `None` where
+    /// it cannot be confirmed; evidence never invents a pin.
+    async fn identify(&self, image: &ImageRef) -> Option<String>;
+
+    /// Make and start a sandbox, with the harness bundle in it and its
+    /// supervisor told how to meet the node.
+    async fn create(&self, spec: &CreateSpec<'_>) -> Result<Handle, ProviderError>;
+
+    /// The sandbox's connection, handshake done, within `within` of being
+    /// asked: accepted from it or made to it, whichever way this driver's
+    /// carrier runs. Called once per sandbox, after `create`.
+    async fn connect(
+        &self,
+        handle: &Handle,
+        server: &SandboxServer,
+        within: Duration,
+    ) -> Result<SandboxConn, ProviderError>;
+
+    /// For a sandbox an earlier node process left running: set up again the
+    /// carrier [`Self::connect`] set up, so its supervisor can redial this
+    /// process with its run's resume secret. `conn` is the run restored,
+    /// waiting for that redial.
+    async fn reattach(
+        &self,
+        handle: &Handle,
+        server: &SandboxServer,
+        conn: &SandboxConn,
+    ) -> Result<(), ProviderError> {
+        let _ = (handle, server, conn);
+        Err(ProviderError::Unsupported {
+            provider: self.describe().kind.as_str(),
+            operation: "reattach",
+        })
+    }
+
+    async fn status(&self, handle: &Handle) -> Result<Status, ProviderError>;
+
+    /// Stop it and remove everything the driver made for it. Idempotent.
+    async fn destroy(&self, handle: &Handle) -> Result<(), ProviderError>;
+
+    /// Its isolation, network and image, read back from the runtime.
+    async fn observe(&self, handle: &Handle) -> Result<Observed, ProviderError>;
+
+    /// How many sandboxes of this node's run here, and how many may.
+    async fn capacity(&self) -> Result<Capacity, ProviderError>;
+
+    /// How much room the runtime has for one more session, where it measures
+    /// it (a cluster): `None` where sessions are bounded by counts alone,
+    /// `Err` with why where it could not be read. `figure` is the
+    /// repository's own (`[[repo]] memory`). Asked apart from
+    /// [`Self::capacity`] because placement asks it of every candidate, and
+    /// a runtime that only counts would be asked to count for nothing.
+    async fn room(
+        &self,
+        figure: Option<u64>,
+    ) -> Option<Result<crate::provider::room::Fit, String>> {
+        let _ = figure;
+        None
+    }
+
+    /// How much longer than a harness's usual start a sandbox may take here
+    /// before it is given up (a cluster's autoscaler adding a machine).
+    fn start_allowance(&self) -> Duration {
+        Duration::ZERO
+    }
+
+    /// Remove sandboxes a previous node process left, by name.
+    async fn reclaim(&self, names: &[String]) {
+        for name in names {
+            if let Err(error) = self.destroy(&Handle(name.clone())).await {
+                tracing::warn!(%name, %error, "could not remove a leftover sandbox");
+            }
+        }
+    }
+
+    /// Make what every sandbox here starts from exist, touching only what
+    /// differs from what this binary and `node.toml` describe. `rebuild`
+    /// asks for what the node builds itself to be built again. `Ok(true)`
+    /// when anything changed.
+    async fn converge(&self, cfg: &Config, rebuild: bool) -> Result<bool, BoundaryError>;
+
+    /// A digest of what [`Self::converge`] works from: when it changes under
+    /// a running node, the node converges again.
+    fn definitions(&self, cfg: &Config) -> Option<String> {
+        Some(crate::boundary::release_definitions(cfg))
+    }
+
+    /// The startup verification, against the same specification a session
+    /// runs. `deep` adds the active egress probe from inside the boundary.
+    async fn check(&self, cfg: &Config, deep: bool) -> BoundaryReport;
+
+    /// Each supported harness's image and its state, for display.
+    async fn harness_images(&self, cfg: &Config) -> Vec<HarnessImage> {
+        let _ = cfg;
+        Vec::new()
+    }
+
+    /// The name by which a harness reaches the node from its sandbox.
+    fn harness_host(&self) -> String;
+
+    /// The port the node serves the allowlist proxy on, where a harness
+    /// reaches it directly rather than through a tunnel.
+    fn proxy_port(&self) -> Option<u16> {
+        None
+    }
+
+    /// `http://host:port`, where a sandbox reaches the node's per-client
+    /// egress proxy. `Err`, saying why, when no grant can be served now.
+    fn egress_server(&self) -> Result<String, BoundaryError> {
+        Err(BoundaryError::Other(format!(
+            "the {} backend has no per-client egress",
+            self.describe().kind.as_str()
+        )))
+    }
+
+    /// What the node's own proxies will not dial for a sandbox here.
+    fn egress_refusal(&self) -> crate::gateway::proxy::Refusal {
+        crate::gateway::proxy::Refusal::this_machine()
+    }
+
+    /// The routes to the node opened on every sandbox's connection.
+    fn tunnels(&self) -> Vec<crate::runner::tunnels::TunnelSpec>;
+
+    /// Where the node keeps the trees it sends its sandboxes over the files
+    /// channel.
+    fn files(&self) -> crate::runner::sandbox_files::FilesStore;
+
+    /// Committing a running sandbox as an image, where the runtime can.
+    fn snapshots(&self) -> Option<&dyn Snapshots> {
+        None
+    }
+
+    /// Building an image where the node's runs will find it, for a
+    /// repository's own (`[[repo]] dockerfile`, `build`).
+    fn builder(&self) -> Option<&dyn ImageBuilder> {
+        None
+    }
+
+    /// Named volumes of the runtime's own, beside the node's files store.
+    fn volumes(&self) -> Option<&dyn Volumes> {
+        None
+    }
+}
+
+/// A runtime that can make an image of a sandbox: what a repository's
+/// prepared snapshot is.
+#[async_trait]
+pub trait Snapshots: Send + Sync {
+    /// The sandbox's filesystem as the image `reference`, labelled with
+    /// `labels` and configured as the image it was made from.
+    async fn snapshot_as(
+        &self,
+        handle: &Handle,
+        reference: &str,
+        labels: &[(String, String)],
+    ) -> Result<SnapshotId, ProviderError>;
+
+    /// [`Self::snapshot_as`] for a sandbox made from `image` and still
+    /// connected as `conn`. A runtime that can commit a sandbox does that;
+    /// one that cannot reads what a preparation left back over the
+    /// connection instead, and builds the image from `image` and that.
+    async fn snapshot_from(
+        &self,
+        handle: &Handle,
+        conn: &SandboxConn,
+        image: &str,
+        reference: &str,
+        labels: &[(String, String)],
+    ) -> Result<SnapshotId, ProviderError> {
+        let _ = (conn, image);
+        self.snapshot_as(handle, reference, labels).await
+    }
+}
+
+/// Volumes the runtime holds itself, by name, which a sandbox mounts rather
+/// than being sent: a dependency cache, or a tree a node kept there before
+/// its trees were its own. Every one this node made begins with its
+/// resource prefix.
+#[async_trait]
+pub trait Volumes: Send + Sync {
+    /// This node's volumes here.
+    async fn list(&self) -> Result<Vec<VolumeInfo>, BoundaryError>;
+    async fn exists(&self, volume: &str) -> bool;
+    /// Copy a staged directory into a volume. The source is never mounted
+    /// into a harness.
+    async fn import(&self, volume: &str, source: &std::path::Path) -> Result<(), BoundaryError>;
+    /// As [`Self::import`], for a tree a run will work in: left writable to
+    /// its owner whatever modes it was staged with.
+    async fn import_writable(
+        &self,
+        volume: &str,
+        source: &std::path::Path,
+    ) -> Result<(), BoundaryError>;
+    async fn export(
+        &self,
+        volume: &str,
+        destination: &std::path::Path,
+    ) -> Result<(), BoundaryError>;
+    /// As [`Self::export`], as Git sees the tree: without what its
+    /// repository ignores.
+    async fn export_workspace(
+        &self,
+        volume: &str,
+        destination: &std::path::Path,
+    ) -> Result<(), BoundaryError>;
+    /// Make `destination` a copy of `source` inside the runtime.
+    async fn clone_volume(&self, source: &str, destination: &str) -> Result<(), BoundaryError>;
+    /// One a running sandbox still mounts is refused, never forced.
+    async fn remove(&self, volume: &str) -> Result<(), BoundaryError>;
+    /// The containers this node's copies in and out of volumes made that
+    /// are still here.
+    async fn transfers(&self) -> Result<Vec<TransferInfo>, BoundaryError>;
+    /// One still running is refused, never forced.
+    async fn remove_transfer(&self, name: &str) -> Result<(), BoundaryError>;
+}

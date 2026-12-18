@@ -22,9 +22,8 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use tracon::config::{Config, Repo};
-use tracon::provider::podman::PodmanProvider;
+use tracon::driver::podman::RunSpec;
 use tracon::repo_image::{ensure_base, Ensured};
-use tracon::runner::podman::RunSpec;
 use tracon::store::Store;
 
 use support::podman::{podman, requested};
@@ -133,8 +132,7 @@ async fn runs_asked_for_together_build_once_and_a_removed_image_is_never_pulled(
         }],
         ..Config::default()
     };
-    let backend =
-        tracon::boundary::podman::PodmanBackend::detect(&std::sync::Arc::new(cfg.clone())).await;
+    let backend = tracon::driver::Boundary::for_config(&std::sync::Arc::new(cfg.clone())).unwrap();
     let store = Store::open_in_memory().unwrap();
     let path = repo.to_string_lossy().into_owned();
 
@@ -206,8 +204,7 @@ async fn runs_asked_for_together_build_once_and_a_removed_image_is_never_pulled(
     // A cached rebuild leaves one image under two builds' tags; superseding
     // it removes it by its digest all the same.
     assert!(podman(&["tag", &image, &format!("{name}:cached-rebuild")]).is_some());
-    use tracon::boundary::ImageBuilder;
-    backend.remove(&image).await;
+    backend.driver().builder().unwrap().remove(&image).await;
     assert!(podman(&["image", "exists", &image]).is_none());
 
     let (ok, said, took) = run(&cfg, &image, &format!("{prefix}run-gone"));
@@ -216,7 +213,11 @@ async fn runs_asked_for_together_build_once_and_a_removed_image_is_never_pulled(
     assert!(!said.contains("registry"), "never pulled: {said}");
     assert!(took < Duration::from_secs(10), "at once: {took:?}");
 
-    let provider = PodmanProvider::from_config(&cfg, RunSpec::from_config(&cfg));
+    let provider = tracon::driver::podman::PodmanDriver::for_spec(
+        &std::sync::Arc::new(cfg.clone()),
+        RunSpec::from_config(&cfg),
+        &Default::default(),
+    );
     let refused = provider.entry_for(&image).await;
     let Err(error) = refused else {
         panic!("a removed image is refused");

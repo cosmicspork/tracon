@@ -108,7 +108,7 @@ struct Started {
 
 #[allow(clippy::too_many_arguments)]
 async fn start(
-    backend: &tracon::boundary::podman::PodmanBackend,
+    backend: &tracon::driver::Boundary,
     cfg: &Config,
     environment: &RepoEnvironment,
     repo: &Path,
@@ -146,9 +146,9 @@ async fn start(
     .unwrap();
     let prepare = began.elapsed();
 
-    let mut spec = tracon::runner::podman::RunSpec::for_harness(cfg, "claude");
+    let mut spec = tracon::driver::podman::RunSpec::for_harness(cfg, "claude");
     spec.image = environment.image.clone();
-    let runner = tracon::boundary::podman::protocol_runner(&std::sync::Arc::new(cfg.clone()), spec);
+    let runner = tracon::driver::podman::protocol_runner(&std::sync::Arc::new(cfg.clone()), spec);
     let began = Instant::now();
     let out = runner
         .run_capture(RunnerCommand {
@@ -219,8 +219,7 @@ async fn a_session_at_its_snapshots_commit_skips_prepare_and_another_prepares_on
     tracon::config::validate_sandbox(&cfg).unwrap();
     tracon::sandbox_images::converge(&cfg).await.unwrap();
     let pinned = tracon::sandbox_images::base_image(&cfg);
-    let backend =
-        tracon::boundary::podman::PodmanBackend::detect(&std::sync::Arc::new(cfg.clone())).await;
+    let backend = tracon::driver::Boundary::for_config(&std::sync::Arc::new(cfg.clone())).unwrap();
 
     let repo_dir = tempfile::tempdir().unwrap();
     let repo = repo_dir.path().join("app");

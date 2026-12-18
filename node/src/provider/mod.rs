@@ -8,8 +8,8 @@
 //! repository require (`[placement]`, [`requirements`]).
 //!
 //! The boundary backends (`crate::boundary`) still run sessions; Podman's
-//! runs them through [`podman::PodmanProvider`] and
-//! `crate::runner::protocol`. Podman's and
+//! is a driver (`crate::driver`), which the protocol runner drives as a
+//! provider (`driver::AsProvider`). Podman's and
 //! Kubernetes's checks also read as capabilities
 //! ([`capabilities::from_checks`]), shown in the checks interface and acted
 //! on by nothing yet.
@@ -37,7 +37,6 @@ pub mod kubernetes;
 pub mod memory;
 pub mod oci_layout;
 pub mod placement;
-pub mod podman;
 pub mod probe;
 pub mod requirements;
 pub mod room;

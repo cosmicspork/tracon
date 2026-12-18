@@ -450,7 +450,7 @@ pub async fn prepare_boundary(cfg: &Config, version: &str) -> Vec<Prepared> {
     let image = crate::config::release_base_image(version);
     let pulled = match cfg.runtime.kind {
         RuntimeKind::Podman => {
-            crate::boundary::podman::PodmanBackend::detect(&Arc::new(cfg.clone())).await;
+            crate::driver::podman::cli::detect(cfg);
             Some(crate::sandbox_images::pin_base_podman(&image).await)
         }
         RuntimeKind::Apple => Some(
