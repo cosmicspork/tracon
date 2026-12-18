@@ -1067,6 +1067,7 @@ fn insert_session_for_item(store: &Arc<Store>, budget: i64, item: Option<&str>) 
             runs_on_tier: None,
             started_by: None,
             held_on: None,
+            sandbox_paused_ms: None,
             request_id: None,
         })
         .unwrap();
@@ -2108,6 +2109,7 @@ async fn reconcile_after_restart_closes_paused_sessions_and_keeps_an_external_fe
             runs_on_tier: None,
             started_by: None,
             held_on: None,
+            sandbox_paused_ms: None,
             request_id: None,
         })
         .unwrap();
@@ -3020,7 +3022,10 @@ async fn an_idle_published_session_is_suspended_not_ended() {
     let rig = Rig::start(10_000, Duration::from_secs(60)).await;
     assert!(rig.await_state("running").await);
     rig.commands
-        .send(Command::Suspend { idle_ms: 1_800_000 })
+        .send(Command::Suspend {
+            idle_ms: 1_800_000,
+            paused: Duration::from_secs(3600),
+        })
         .await
         .unwrap();
     assert!(rig.await_state("suspended").await);
@@ -3039,7 +3044,10 @@ async fn a_busy_session_is_not_suspended() {
     let _answer = rig.request_permission().await;
     assert!(rig.await_state("waiting_on_you").await);
     rig.commands
-        .send(Command::Suspend { idle_ms: 1_800_000 })
+        .send(Command::Suspend {
+            idle_ms: 1_800_000,
+            paused: Duration::from_secs(3600),
+        })
         .await
         .unwrap();
     tokio::time::sleep(Duration::from_millis(200)).await;
@@ -4995,6 +5003,7 @@ async fn a_scheduled_session_waiting_on_the_operator_gives_its_sandbox_back() {
         Arc::new(RecordingBackend {
             inner: tracon::runner::local::LocalBackend,
             killed: killed.clone(),
+            pauses: None,
         }),
     )
     .await;
@@ -5054,6 +5063,12 @@ async fn a_scheduled_session_waiting_on_the_operator_gives_its_sandbox_back() {
         "its sandbox is released: {:?}",
         killed.lock().unwrap()
     );
+    let released =
+        h.o.store
+            .last_event_payload(&h.o.row.id, "sandbox_released")
+            .unwrap()
+            .expect("why it was released");
+    assert_eq!(released["reason"], "cannot_pause", "{released}");
     let state =
         h.o.store
             .last_event_payload(&h.o.row.id, "state")
@@ -5086,6 +5101,298 @@ async fn a_scheduled_session_waiting_on_the_operator_gives_its_sandbox_back() {
     h.o.manager.kill(&next.id).await.ok();
     tracon::session::materialize::remove(&h.o.row.id);
     tracon::session::materialize::remove(&next.id);
+}
+
+/// A scheduled session held on the operator, on a runtime that can put a
+/// sandbox away, waiting there to be put away.
+async fn held_to_put_away(
+    tag: &str,
+) -> (
+    Held,
+    Arc<Pauses>,
+    Arc<std::sync::Mutex<Vec<String>>>,
+    String,
+) {
+    let killed: Arc<std::sync::Mutex<Vec<String>>> = Default::default();
+    let pauses = Arc::new(Pauses::default());
+    let h = Held::on(
+        tag,
+        Phase::Plan,
+        Arc::new(RecordingBackend {
+            inner: tracon::runner::local::LocalBackend,
+            killed: killed.clone(),
+            pauses: Some(pauses.clone()),
+        }),
+    )
+    .await;
+    let asked = h
+        .tool(
+            "ask_operator",
+            json!({ "request_id": tag, "question": "Keep the ledger?", "wait_secs": 0 }),
+        )
+        .await;
+    let question = asked["question_id"].as_str().unwrap().to_string();
+    h.write_plan().await;
+    h.until(|s| s.state == "waiting_on_you", "held").await;
+    h.o.store
+        .conn()
+        .execute(
+            "UPDATE session SET started_by = 'schedule' WHERE id = ?1",
+            [h.o.row.id.as_str()],
+        )
+        .unwrap();
+    (h, pauses, killed, question)
+}
+
+/// Where the runtime can put a sandbox away, a session that sits waiting
+/// keeps it, paused: its harness is not stopped, it stays live and waiting,
+/// and the answer brings the sandbox back and goes to the same harness, not
+/// to a new session.
+#[tokio::test]
+async fn a_waiting_session_s_sandbox_is_paused_and_the_answer_brings_it_back_to_the_same_harness() {
+    state::isolate();
+    let (h, pauses, killed, question) = held_to_put_away("pause-answer").await;
+    let container = h.session().container_name.expect("a container");
+    let started = events_of(&h.o.store, &h.o.row.id, "session_started").len();
+
+    h.o.manager.suspend_unattended(Duration::ZERO).await;
+    let s = h
+        .until(|s| s.sandbox_paused_ms.is_some(), "its sandbox put away")
+        .await;
+    assert_eq!(s.state, "waiting_on_you", "still live and waiting");
+    let since = s.sandbox_paused_ms.unwrap();
+    assert_eq!(
+        pauses.put_away.lock().unwrap().clone(),
+        vec![(container.clone(), since)]
+    );
+    assert!(!killed.lock().unwrap().contains(&container), "not released");
+    let paused =
+        h.o.store
+            .last_event_payload(&h.o.row.id, "sandbox_paused")
+            .unwrap()
+            .expect("the log says so");
+    assert_eq!(paused["frees"], "cpu", "{paused}");
+    assert_eq!(paused["waiting_on"][0]["id"], question.as_str(), "{paused}");
+    // Put away once: the next sweep passes it by.
+    h.o.manager.suspend_unattended(Duration::ZERO).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(pauses.put_away.lock().unwrap().len(), 1);
+
+    let (status, body) = support::http::call(
+        &h.operator,
+        "POST",
+        &format!("/api/operator/questions/{question}/answer"),
+        Some(json!({ "answer": "yes" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    h.until(
+        |s| {
+            s.sandbox_paused_ms.is_none()
+                && events_of(&h.o.store, &s.id, "user_prompt").iter().any(|p| {
+                    p["text"]
+                        .as_str()
+                        .is_some_and(|t| t.contains("\"text\": \"yes\""))
+                })
+        },
+        "brought back and told the answer",
+    )
+    .await;
+    assert_eq!(
+        pauses.brought_back.lock().unwrap().clone(),
+        vec![container.clone()]
+    );
+    let back =
+        h.o.store
+            .last_event_payload(&h.o.row.id, "sandbox_brought_back")
+            .unwrap()
+            .expect("the log says so");
+    assert!(back["paused_ms"].as_i64().is_some(), "{back}");
+    assert_eq!(
+        events_of(&h.o.store, &h.o.row.id, "session_started").len(),
+        started,
+        "the same harness took it"
+    );
+    assert!(
+        h.o.store
+            .list_sessions(None)
+            .unwrap()
+            .iter()
+            .all(|s| s.continued_from.as_deref() != Some(h.o.row.id.as_str())),
+        "not carried on as a new session"
+    );
+    h.o.manager.kill(&h.o.row.id).await.ok();
+    tracon::session::materialize::remove(&h.o.row.id);
+}
+
+/// A sandbox the runtime fails to put away is released as one it cannot
+/// put away is, the log saying why.
+#[tokio::test]
+async fn a_sandbox_that_will_not_pause_is_released() {
+    state::isolate();
+    let (h, pauses, killed, _) = held_to_put_away("pause-fails").await;
+    pauses
+        .fail_put_away
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let container = h.session().container_name.expect("a container");
+    h.o.manager.suspend_unattended(Duration::ZERO).await;
+    let s = h.until(|s| s.state == "suspended", "released").await;
+    assert_eq!(s.sandbox_paused_ms, None);
+    assert!(killed.lock().unwrap().contains(&container));
+    let released =
+        h.o.store
+            .last_event_payload(&h.o.row.id, "sandbox_released")
+            .unwrap()
+            .expect("why");
+    assert_eq!(released["reason"], "pause_failed", "{released}");
+    assert!(
+        released["why"]
+            .as_str()
+            .is_some_and(|w| w.contains("the runtime would not pause it")),
+        "{released}"
+    );
+    tracon::session::materialize::remove(&h.o.row.id);
+}
+
+/// A sandbox put away for `[sandbox] paused_secs` is released: brought back
+/// first, for an orderly stop, then removed, and the session suspended with
+/// what it waits on, as one never put away is.
+#[tokio::test]
+async fn a_sandbox_put_away_past_its_cap_is_released() {
+    state::isolate();
+    let (h, pauses, killed, question) = held_to_put_away("pause-cap").await;
+    let container = h.session().container_name.expect("a container");
+    h.o.manager.suspend_unattended(Duration::ZERO).await;
+    h.until(|s| s.sandbox_paused_ms.is_some(), "put away").await;
+
+    h.o.manager
+        .release_put_away(Duration::from_secs(3600))
+        .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(
+        h.session().sandbox_paused_ms.is_some(),
+        "not yet at its cap"
+    );
+
+    h.o.manager.release_put_away(Duration::ZERO).await;
+    let s = h.until(|s| s.state == "suspended", "released").await;
+    assert_eq!(s.sandbox_paused_ms, None);
+    assert_eq!(
+        s.held_on.expect("what it waits on")[0]["id"],
+        question.as_str()
+    );
+    assert_eq!(
+        pauses.brought_back.lock().unwrap().clone(),
+        vec![container.clone()]
+    );
+    assert!(killed.lock().unwrap().contains(&container));
+    let released =
+        h.o.store
+            .last_event_payload(&h.o.row.id, "sandbox_released")
+            .unwrap()
+            .expect("why");
+    assert_eq!(released["reason"], "cap", "{released}");
+    assert!(released["paused_ms"].as_i64().is_some(), "{released}");
+    tracon::session::materialize::remove(&h.o.row.id);
+}
+
+/// A sandbox that cannot be brought back when the answer comes is released,
+/// and the session carried on from there as a released one is.
+#[tokio::test]
+async fn a_sandbox_that_will_not_come_back_is_released_and_carried_on() {
+    state::isolate();
+    let (h, pauses, killed, question) = held_to_put_away("pause-no-return").await;
+    let container = h.session().container_name.expect("a container");
+    h.o.manager.suspend_unattended(Duration::ZERO).await;
+    h.until(|s| s.sandbox_paused_ms.is_some(), "put away").await;
+    pauses
+        .fail_bring_back
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+
+    let (status, body) = support::http::call(
+        &h.operator,
+        "POST",
+        &format!("/api/operator/questions/{question}/answer"),
+        Some(json!({ "answer": "yes" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    h.until(|s| s.state == "suspended", "released").await;
+    // Its decision is in, so the node's tick carries it on.
+    h.o.manager.continue_held().await;
+    let s = h.until(|s| s.state == "closed", "carried on").await;
+    assert_eq!(s.end_reason.as_deref(), Some("continued"));
+    assert!(killed.lock().unwrap().contains(&container));
+    let released =
+        h.o.store
+            .last_event_payload(&h.o.row.id, "sandbox_released")
+            .unwrap()
+            .expect("why");
+    assert_eq!(released["reason"], "bring_back_failed", "{released}");
+    let next =
+        h.o.store
+            .list_sessions(None)
+            .unwrap()
+            .into_iter()
+            .find(|s| s.continued_from.as_deref() == Some(h.o.row.id.as_str()))
+            .expect("a continuation");
+    let first = first_prompt(&h.o.store, &next.id).await;
+    assert!(first.contains("\"text\": \"yes\""), "{first}");
+    h.o.manager.kill(&next.id).await.ok();
+    tracon::session::materialize::remove(&h.o.row.id);
+    tracon::session::materialize::remove(&next.id);
+}
+
+/// A node that restarts while a session's sandbox is put away finds it
+/// again: the session is suspended, its sandbox is not removed, and the
+/// time it was put away is kept, on its row and its record, for the cap.
+#[tokio::test]
+async fn a_restart_keeps_a_sandbox_put_away_with_its_pause_time() {
+    use tracon::runner::reattach::{self, Record};
+    state::isolate();
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    store.ensure_peer_node("n1").unwrap();
+    let id = insert_running_session(&store, 10_000);
+    let since = now_ms() - 600_000;
+    store
+        .update_session(
+            &id,
+            tracon::store::SessionPatch {
+                container_name: Some("tracon-h-away".into()),
+                state: Some("waiting_on_you".into()),
+                sandbox_paused_ms: Some(Some(since)),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    reattach::keep(&Record {
+        name: "tracon-h-away".into(),
+        run: "tracon-h-away:run".into(),
+        handle: "tracon-h-away".into(),
+        digest: "ab".repeat(32),
+        harness: Some(1),
+        in_turn: false,
+        image: None,
+        paused_ms: Some(since),
+    })
+    .unwrap();
+    let killed: Arc<std::sync::Mutex<Vec<String>>> = Default::default();
+    let backend = RecordingBackend {
+        inner: tracon::runner::local::LocalBackend,
+        killed: killed.clone(),
+        pauses: None,
+    };
+    tracon::session::reconcile_after_restart(&store, "n1", &backend).await;
+    let row = store.get_session(&id).unwrap().unwrap();
+    assert_eq!(row.state, "suspended");
+    assert_eq!(row.sandbox_paused_ms, Some(since));
+    assert!(
+        killed.lock().unwrap().is_empty(),
+        "{:?}",
+        killed.lock().unwrap()
+    );
+    assert_eq!(reattach::paused_ms("tracon-h-away"), Some(since));
+    reattach::forget("tracon-h-away");
 }
 
 /// A held session whose review the operator sends back for changes after
@@ -5400,11 +5707,24 @@ impl tracon::adapter::HarnessAdapter for StallingAdapter {
 struct RecordingBackend {
     inner: tracon::runner::local::LocalBackend,
     killed: Arc<std::sync::Mutex<Vec<String>>>,
+    /// A runtime that can put a sandbox away, recording when it does.
+    pauses: Option<Arc<Pauses>>,
 }
 
 struct RecordingRunner {
     inner: Arc<dyn Runner>,
     killed: Arc<std::sync::Mutex<Vec<String>>>,
+    pauses: Option<Arc<Pauses>>,
+}
+
+/// What a runner that can put a sandbox away was asked, and whether it
+/// fails to.
+#[derive(Default)]
+struct Pauses {
+    put_away: std::sync::Mutex<Vec<(String, i64)>>,
+    brought_back: std::sync::Mutex<Vec<String>>,
+    fail_put_away: std::sync::atomic::AtomicBool,
+    fail_bring_back: std::sync::atomic::AtomicBool,
 }
 
 #[async_trait]
@@ -5424,6 +5744,53 @@ impl Runner for RecordingRunner {
     async fn kill(&self, name: &str) -> Result<(), tracon::runner::RunnerError> {
         self.killed.lock().unwrap().push(name.to_string());
         self.inner.kill(name).await
+    }
+    fn keeps_put_away(&self) -> Option<tracon::driver::Kept> {
+        self.pauses
+            .as_ref()
+            .map(|_| tracon::driver::Kept::Everything {
+                frees: tracon::driver::Frees::Cpu,
+            })
+    }
+    async fn put_away(
+        &self,
+        name: &str,
+        paused_ms: i64,
+    ) -> Result<(), tracon::runner::RunnerError> {
+        let pauses = self
+            .pauses
+            .as_ref()
+            .expect("asked only of a runner that can");
+        if pauses
+            .fail_put_away
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err(tracon::runner::RunnerError::Other(
+                "the runtime would not pause it".into(),
+            ));
+        }
+        pauses
+            .put_away
+            .lock()
+            .unwrap()
+            .push((name.to_string(), paused_ms));
+        Ok(())
+    }
+    async fn bring_back(&self, name: &str) -> Result<(), tracon::runner::RunnerError> {
+        let pauses = self
+            .pauses
+            .as_ref()
+            .expect("asked only of a runner that can");
+        pauses.brought_back.lock().unwrap().push(name.to_string());
+        if pauses
+            .fail_bring_back
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err(tracon::runner::RunnerError::Other(
+                "the runtime would not unpause it".into(),
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -5449,12 +5816,14 @@ impl tracon::boundary::Backend for RecordingBackend {
         Arc::new(RecordingRunner {
             inner: self.inner.runner(extra),
             killed: self.killed.clone(),
+            pauses: self.pauses.clone(),
         })
     }
     fn runner_for(&self, harness_id: &str, extra: Vec<tracon::runner::Mount>) -> Arc<dyn Runner> {
         Arc::new(RecordingRunner {
             inner: self.inner.runner_for(harness_id, extra),
             killed: self.killed.clone(),
+            pauses: self.pauses.clone(),
         })
     }
     async fn import_volume(
@@ -5514,6 +5883,7 @@ async fn a_restart_removes_a_sessions_sandbox_with_its_services() {
     let backend = RecordingBackend {
         inner: tracon::runner::local::LocalBackend,
         killed: killed.clone(),
+        pauses: None,
     };
     tracon::session::reconcile_after_restart(&store, "n1", &backend).await;
     assert_eq!(
@@ -5601,6 +5971,7 @@ async fn a_harness_that_never_starts_fails_the_session_visibly_and_removes_the_h
         Arc::new(RecordingBackend {
             inner: tracon::runner::local::LocalBackend,
             killed: killed.clone(),
+            pauses: None,
         }),
     );
     let row = manager
@@ -8243,6 +8614,7 @@ async fn at_start_a_session_left_in_its_sandbox_is_carried_on_and_any_other_remo
             harness: Some(1),
             in_turn,
             image,
+            paused_ms: None,
         };
     reattach::keep(&kept(&container, true, Some(snapshot.clone()))).unwrap();
     reattach::keep(&kept("tracon-h-nobody", false, None)).unwrap();

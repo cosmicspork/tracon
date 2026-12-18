@@ -294,6 +294,13 @@ pub trait Driver: Send + Sync {
         None
     }
 
+    /// Setting a sandbox aside with everything in it kept, and bringing it
+    /// back as it was, where the runtime can: what a waiting session's
+    /// sandbox becomes instead of being released.
+    fn put_away(&self) -> Option<&dyn PutAway> {
+        None
+    }
+
     /// Building an image from a Containerfile where the node's runs will
     /// find it: a repository's own (`[[repo]] dockerfile`), and its `build`
     /// steps where [`ImageBuilder::builds_steps`] says it builds them.
@@ -388,6 +395,48 @@ pub trait Snapshots: Send + Sync {
         let _ = (conn, image);
         self.snapshot_as(handle, reference, labels).await
     }
+}
+
+/// What a sandbox put away gives back to its machine while it is away.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Frees {
+    /// Its processes stop running; their memory stays where it is, and
+    /// counts wherever room is measured.
+    Cpu,
+    /// Its memory is kept elsewhere (a runtime's own hibernation) and the
+    /// machine has it back too.
+    CpuAndMemory,
+}
+
+/// What a runtime keeps of a sandbox it puts away.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kept {
+    /// Its processes, their memory and its disk, all as they were: what
+    /// runs in it carries on where it stopped when it is brought back.
+    Everything { frees: Frees },
+}
+
+impl Kept {
+    pub fn frees(self) -> Frees {
+        match self {
+            Self::Everything { frees } => frees,
+        }
+    }
+}
+
+/// A runtime that can set a sandbox aside and bring it back as it was.
+/// Nothing in it runs while it is away, so its connection to the node goes
+/// quiet; the runner holds its run meanwhile
+/// (`tracon_sandbox::node::SandboxConn::hold`).
+#[async_trait]
+pub trait PutAway: Send + Sync {
+    fn keeps(&self) -> Kept;
+    /// Set it aside now. Idempotent.
+    async fn put_away(&self, handle: &Handle) -> Result<(), ProviderError>;
+    /// Bring it back as it was. Idempotent: one that was never put away,
+    /// or is back already, is fine.
+    async fn bring_back(&self, handle: &Handle) -> Result<(), ProviderError>;
 }
 
 /// An image store a runtime keeps, swept for what this node made there.

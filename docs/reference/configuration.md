@@ -209,6 +209,13 @@ driver = "podman"                   # after its driver (podman, apple or kuberne
                                     # dropped waits for its sandbox to redial (see "When a
                                     # sandbox's connection drops"); 0 ends the run with the
                                     # connection, as before resuming existed
+# paused_secs = 3600                # a waiting session's sandbox is paused, everything in it
+                                    # kept, where its runtime can (Podman), and released after
+                                    # this long; 0 never pauses: released at once, as before
+# paused_min_secs = 900             # a node short of room for a session it places releases the
+                                    # sandbox paused longest, of those paused at least this
+                                    # long, and only when that lets the session start; held to
+                                    # paused_secs when larger
 # [runtime.kubernetes]              # namespace (for sandbox pods; empty, the node pod's own),
                                     # state_mount (where the node's own claim is mounted),
                                     # gateway_host (the name a sandbox resolves to its loopback).

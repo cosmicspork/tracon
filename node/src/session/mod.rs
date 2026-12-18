@@ -8,6 +8,7 @@ pub mod external;
 pub mod handoff;
 pub mod materialize;
 pub mod placing;
+pub mod put_away;
 pub mod saved;
 pub mod sign_in;
 pub mod state;
@@ -1959,6 +1960,10 @@ impl Manager {
                     )
                 })?,
         };
+        // Its sandbox was left put away by a node process that stopped: back
+        // first, so it is carried on in it, or released here so that it is
+        // carried on in a new one.
+        let kept_away = self.back_after_restart(&was).await;
         if !self.store.reopen_session(id, &was.state)? {
             return Err(SessionError::Rejected(
                 "it changed while it was being reopened; look again".into(),
@@ -1978,9 +1983,9 @@ impl Manager {
         };
         // The node carries it on where it ran: the same runtime, or a new
         // session instead.
-        let execute_on = node_turn
-            .as_ref()
-            .and_then(|_| crate::provider::ProviderKind::parse(was.runs_on.as_deref()?));
+        let execute_on = (node_turn.is_some() || kept_away)
+            .then(|| crate::provider::ProviderKind::parse(was.runs_on.as_deref()?))
+            .flatten();
         let spec = NewSession {
             channel: was.channel.clone(),
             repo_path: was.repo_path.clone(),
@@ -2843,7 +2848,9 @@ impl Manager {
     }
 
     /// Put away every live session here whose work is published and which has
-    /// sat idle for `idle`: no turn, nothing waiting, nothing recorded. Its
+    /// sat idle for `idle`: no turn, nothing waiting, nothing recorded. Where
+    /// its runtime can, its sandbox is put away with everything in it kept
+    /// and the session stays live (`session::put_away`); otherwise its
     /// supervisor stops the harness and container and its egress grant goes
     /// with it; the workspace stays, and so does the row, as `suspended`.
     pub async fn suspend_idle_published(&self, idle: Duration) {
@@ -2853,7 +2860,10 @@ impl Manager {
             let Ok(Some(row)) = self.store.get_session(&id) else {
                 continue;
             };
-            if row.state != SessionState::Running.as_str() || row.turn_active != 0 {
+            if row.state != SessionState::Running.as_str()
+                || row.turn_active != 0
+                || row.sandbox_paused_ms.is_some()
+            {
                 continue;
             }
             if self
@@ -2886,17 +2896,20 @@ impl Manager {
             if idle_ms < idle.as_millis() as i64 {
                 continue;
             }
-            let _ = self.send(&id, Command::Suspend { idle_ms }).await;
+            let paused = self.cfg.live().sandbox.paused();
+            let _ = self.send(&id, Command::Suspend { idle_ms, paused }).await;
         }
     }
 
     /// Put away every live session here that the operator did not start by
     /// hand (`StartedBy`), that is waiting on them (`waiting_on_you`: a
     /// question, an approval, a review) with no turn running, and that has
-    /// sat so for `idle`. Its supervisor stops the harness and releases the
-    /// sandbox, keeping the workspace and what it waits on; once that is
-    /// decided it is carried on as a new session on its workspace
-    /// (`wait_moved`), as one the node stopped under is. A schedule whose
+    /// sat so for `idle`. Where its runtime can, its sandbox is put away with
+    /// everything in it kept, and brought back when that is decided
+    /// (`session::put_away`). Otherwise its supervisor stops the harness and
+    /// releases the sandbox, keeping the workspace and what it waits on;
+    /// once that is decided it is carried on as a new session on its
+    /// workspace (`wait_moved`), as one the node stopped under is. A schedule whose
     /// runs keep their sandbox (`keep_sandbox`), or a channel bound with
     /// `keep_sandbox: true`, keeps them as before.
     pub async fn suspend_unattended(&self, idle: Duration) {
@@ -2906,7 +2919,10 @@ impl Manager {
             let Ok(Some(row)) = self.store.get_session(&id) else {
                 continue;
             };
-            if row.state != SessionState::WaitingOnYou.as_str() || row.turn_active != 0 {
+            if row.state != SessionState::WaitingOnYou.as_str()
+                || row.turn_active != 0
+                || row.sandbox_paused_ms.is_some()
+            {
                 continue;
             }
             if !self.unattended(&row) {
@@ -2923,7 +2939,10 @@ impl Manager {
             if idle_ms < idle.as_millis() as i64 {
                 continue;
             }
-            let _ = self.send(&id, Command::SuspendWaiting { idle_ms }).await;
+            let paused = self.cfg.live().sandbox.paused();
+            let _ = self
+                .send(&id, Command::SuspendWaiting { idle_ms, paused })
+                .await;
         }
     }
 
@@ -3187,6 +3206,7 @@ impl Manager {
                     runs_on_tier: None,
                     started_by: None,
                     held_on: None,
+                    sandbox_paused_ms: None,
                     request_id: None,
                 })
                 .expect("test session row");
@@ -4069,6 +4089,7 @@ impl Manager {
             request_id: spec.request_id.clone(),
             started_by: Some(spec.started_by.as_str().into()),
             held_on: None,
+            sandbox_paused_ms: None,
         };
         self.store.insert_session(&row)?;
         self.store.exhaustion_choose(&id, &on_exhaustion)?;
@@ -4289,10 +4310,8 @@ impl Manager {
                 self.running_locally(id).await,
                 local_limit,
             );
-            local.room = match unschedulable {
-                Some(said) => Some(Room::unschedulable(said)),
-                None => self
-                    .backend
+            let read_room = || async {
+                self.backend
                     .room(
                         origin
                             .and_then(|repo| crate::provider::memory::repo_figure(&self.cfg, repo)),
@@ -4301,7 +4320,17 @@ impl Manager {
                     .map(|read| match read {
                         Ok(fit) => Room::Read(fit),
                         Err(unread) => Room::Unread { unread },
-                    }),
+                    })
+            };
+            local.room = match unschedulable {
+                Some(said) => Some(Room::unschedulable(said)),
+                None => {
+                    let room = read_room().await;
+                    match &room {
+                        Some(Room::Read(fit)) if self.make_room(id, fit).await => read_room().await,
+                        _ => room,
+                    }
+                }
             };
             providers.push(local);
         }
@@ -4334,6 +4363,50 @@ impl Manager {
                 anyhow::bail!("no sandbox provider can take this session: {reason}")
             }
         }
+    }
+
+    /// The full-node rule (`placing::to_release`): where session `id` does
+    /// not fit for want of memory a sandbox put away still holds, release
+    /// the oldest put away for at least `[sandbox] paused_min_secs` whose
+    /// release lets it start. `true` when one was released, so the room is
+    /// read again. Only memory is weighed: a sandbox put away has already
+    /// given up its CPU.
+    async fn make_room(&self, id: &str, fit: &crate::provider::room::Fit) -> bool {
+        if fit.fits || fit.needs_memory <= fit.free_memory {
+            return false;
+        }
+        let floor = self.cfg.live().sandbox.paused_min();
+        let Some(victim) = placing::to_release(
+            &self.slots.put_away_now(),
+            now_ms(),
+            floor,
+            fit.needs_memory - fit.free_memory,
+        ) else {
+            return false;
+        };
+        let (ack, released) = oneshot::channel();
+        let sent = self
+            .send(
+                &victim,
+                Command::Release {
+                    why: put_away::Released::Room,
+                    ack: Some(ack),
+                },
+            )
+            .await;
+        if sent.is_err() || !released.await.unwrap_or(false) {
+            return false;
+        }
+        tracing::info!(session = %id, released = %victim, "released a sandbox put away to make room");
+        // Its removal is the supervisor's last step; the room is read once
+        // it is gone.
+        let gone = async {
+            while self.live.lock().await.contains_key(&victim) {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        };
+        let _ = tokio::time::timeout(Duration::from_secs(60), gone).await;
+        true
     }
 
     /// Why a review's checks may not run on this node's own runtime
@@ -5541,7 +5614,11 @@ impl Manager {
         .with_waits(self.waits())
         .with_kickoff(kickoff)
         .with_series(series)
-        .with_saver(saved::Saver::new(self.backend.clone(), adapter.clone(), id));
+        .with_saver(saved::Saver::new(self.backend.clone(), adapter.clone(), id))
+        .with_put_away(put_away::Away {
+            slots: self.slots.clone(),
+            grants: self.backend.egress_grants().cloned(),
+        });
         let live = self.live.clone();
         let tokens = self.tokens.clone();
         let waits = self.waits();
@@ -5637,6 +5714,12 @@ impl Manager {
     ) -> Result<Prompted, SessionError> {
         self.ensure_active(id)?;
         self.refuse_turn_while_restarting(id)?;
+        if !self.ensure_back(id, "a prompt").await? {
+            // Released instead: carried on as a released session is, the
+            // prompt its first turn.
+            self.ask(id, Ask::Message(text)).await?;
+            return Ok(Prompted::Sent);
+        }
         let (ack, wait) = oneshot::channel();
         let command = if let Some(origin) = origin {
             Command::NodePrompt {
@@ -5693,11 +5776,191 @@ impl Manager {
         }
         self.ensure_active(id)?;
         self.refuse_turn_while_restarting(id)?;
+        // Written into the sandbox, so it is brought back first; one
+        // released instead takes them in the workspace the node keeps.
+        self.ensure_back(id, "a prompt with attachments").await?;
         let staged = self.stage_attachments(id, uploads).await?;
         let prompted = self
             .prompt(id, attachments::with_note(&text, &staged))
             .await?;
         Ok((prompted, staged))
+    }
+
+    /// Bring session `id`'s sandbox back if it is put away
+    /// (`session::put_away`), for `why`. `false` when it could not be and
+    /// was released instead; its supervisor has ended by the time this
+    /// answers, so it can be carried on as any released session is.
+    async fn ensure_back(&self, id: &str, why: &'static str) -> Result<bool, SessionError> {
+        if !self.slots.is_put_away(id) {
+            return Ok(true);
+        }
+        let (ack, back) = oneshot::channel();
+        self.send(id, Command::BringBack { why, ack }).await?;
+        if back.await.unwrap_or(false) {
+            return Ok(true);
+        }
+        let gone = async {
+            while self.live.lock().await.contains_key(id) {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        };
+        let _ = tokio::time::timeout(Duration::from_secs(30), gone).await;
+        Ok(false)
+    }
+
+    /// Bring back the sandbox a stopped node process left put away for
+    /// `row` (`runner::reattach`), before the session is carried on in it.
+    /// `true` when it is back. One that cannot be brought back is released,
+    /// and the session is carried on in a new sandbox, as one released
+    /// before the restart is.
+    async fn back_after_restart(&self, row: &SessionRow) -> bool {
+        let Some(name) = row.container_name.as_deref() else {
+            return false;
+        };
+        let Some(record) = crate::runner::reattach::all()
+            .into_iter()
+            .find(|r| r.name == name && r.paused_ms.is_some())
+        else {
+            return false;
+        };
+        let since = record.paused_ms.unwrap_or_default();
+        let handle = crate::provider::Handle(record.handle.clone());
+        let back = match self.backend.put_away() {
+            Some(put) => put.bring_back(&handle).await.map_err(|e| e.to_string()),
+            None => Err(format!(
+                "the {} runtime cannot bring a sandbox back",
+                self.backend.kind()
+            )),
+        };
+        match back {
+            Ok(()) => {
+                self.note_brought_back_after_restart(&row.id, since);
+                true
+            }
+            Err(error) => {
+                self.release_left_away(
+                    &row.id,
+                    name,
+                    since,
+                    &put_away::Released::BringBackFailed(error),
+                )
+                .await;
+                false
+            }
+        }
+    }
+
+    fn note_brought_back_after_restart(&self, id: &str, since: i64) {
+        let _ = self.store.update_session(
+            id,
+            SessionPatch {
+                sandbox_paused_ms: Some(None),
+                ..Default::default()
+            },
+        );
+        self.record(NewEvent {
+            session_id: id.to_string(),
+            work_item_id: None,
+            kind: ek::SANDBOX_BROUGHT_BACK.into(),
+            ref_id: None,
+            payload: json!({
+                "why": "the session being carried on",
+                "paused_ms": now_ms() - since,
+                "restarted": true,
+            }),
+            at_ms: now_ms(),
+            mono_ms: 0,
+        });
+    }
+
+    /// Release a sandbox a stopped node process left put away, for `why`:
+    /// its trees were taken back as it went and nothing has run in it
+    /// since, so it is removed as it is.
+    async fn release_left_away(&self, id: &str, name: &str, since: i64, why: &put_away::Released) {
+        crate::runner::reattach::forget(name);
+        self.backend.reconcile(&[name.to_string()]).await;
+        let _ = self.store.update_session(
+            id,
+            SessionPatch {
+                sandbox_paused_ms: Some(None),
+                ..Default::default()
+            },
+        );
+        self.record(NewEvent {
+            session_id: id.to_string(),
+            work_item_id: None,
+            kind: ek::SANDBOX_RELEASED.into(),
+            ref_id: None,
+            payload: json!({
+                "reason": why.code(),
+                "why": why.words(),
+                "paused_ms": now_ms() - since,
+            }),
+            at_ms: now_ms(),
+            mono_ms: 0,
+        });
+        if let Ok(Some(row)) = self.store.get_session(id) {
+            self.bus.publish(Frame::Session(Box::new(row)));
+        }
+    }
+
+    /// Release every sandbox put away for `paused` (`[sandbox] paused_secs`)
+    /// or longer: a live session's by its supervisor, which brings it back
+    /// for an orderly stop and its last take-back; one a stopped node
+    /// process left put away here. A tick.
+    pub async fn release_put_away(&self, paused: Duration) {
+        let now = now_ms();
+        for away in self.slots.put_away_now() {
+            if put_away::due(away.since_ms, now, paused) {
+                let _ = self
+                    .send(
+                        &away.session_id,
+                        Command::Release {
+                            why: put_away::Released::Cap(paused),
+                            ack: None,
+                        },
+                    )
+                    .await;
+            }
+        }
+        let rows = self.store.list_sessions(None).unwrap_or_default();
+        let live = self
+            .live
+            .lock()
+            .await
+            .keys()
+            .cloned()
+            .collect::<std::collections::HashSet<_>>();
+        for record in crate::runner::reattach::all() {
+            let Some(since) = record.paused_ms else {
+                continue;
+            };
+            let row = rows.iter().find(|s| {
+                s.node_id == self.node_id && s.container_name.as_deref() == Some(&record.name)
+            });
+            let why = match row {
+                Some(row) if live.contains(&row.id) => continue,
+                Some(row) if row.state == SessionState::Suspended.as_str() => {
+                    if !put_away::due(since, now, paused) {
+                        continue;
+                    }
+                    put_away::Released::Cap(paused)
+                }
+                _ => put_away::Released::SessionGone,
+            };
+            match row {
+                Some(row) => {
+                    self.release_left_away(&row.id, &record.name, since, &why)
+                        .await
+                }
+                None => {
+                    crate::runner::reattach::forget(&record.name);
+                    self.backend
+                        .reconcile(std::slice::from_ref(&record.name))
+                        .await;
+                }
+            }
+        }
     }
 
     /// [`Self::ask`] with a message and files the operator attached, staged
@@ -7305,6 +7568,14 @@ impl Manager {
             let row = rows.iter().find(|s| {
                 s.node_id == self.node_id && s.container_name.as_deref() == Some(&record.name)
             });
+            // Left put away: it stays so until the session is carried on,
+            // or its cap or the node's need releases it.
+            if record.paused_ms.is_some()
+                && row.is_some_and(|row| row.state == SessionState::Suspended.as_str())
+            {
+                tracing::info!(sandbox = %record.name, "a sandbox left put away stays put away");
+                continue;
+            }
             let carried = match row {
                 Some(row)
                     if row.state == SessionState::Closed.as_str()
@@ -7375,8 +7646,24 @@ pub async fn reconcile_after_restart(
         if s.node_id != self_node_id || state::SessionState::from_stored(&s.state).is_terminal() {
             continue;
         }
-        // Already put away: nothing of it was running to be lost.
+        // Already put away: nothing of it was running to be lost. A sandbox
+        // it says was left paused that no record kept is gone with the
+        // last process, and the row stops saying so.
         if s.state == state::SessionState::Suspended.as_str() {
+            let kept = s
+                .container_name
+                .as_deref()
+                .and_then(crate::runner::reattach::paused_ms)
+                .is_some();
+            if s.sandbox_paused_ms.is_some() && !kept {
+                let _ = store.update_session(
+                    &s.id,
+                    SessionPatch {
+                        sandbox_paused_ms: Some(None),
+                        ..Default::default()
+                    },
+                );
+            }
             continue;
         }
         for p in store.open_permissions().unwrap_or_default() {
@@ -7413,6 +7700,50 @@ pub async fn reconcile_after_restart(
                     ..Default::default()
                 },
             );
+            cleaned.push(s.id);
+            continue;
+        }
+        // Put away when the last process ended without stopping it (a
+        // crash): it is still there with everything in it, and stays put
+        // away for the session as a stopping node would have left it.
+        let left_away = s.sandbox_paused_ms.is_some()
+            && s.container_name
+                .as_deref()
+                .and_then(crate::runner::reattach::paused_ms)
+                .is_some();
+        if left_away {
+            let open = waits::open(store, &Default::default(), &s.id);
+            let waiting_on: Vec<_> = open.iter().map(waits::Wait::handle).collect();
+            let _ = store.update_session(
+                &s.id,
+                SessionPatch {
+                    state: Some(state::SessionState::Suspended.as_str().into()),
+                    turn_active: Some(false),
+                    held_on: (!waiting_on.is_empty()).then(|| json!(waiting_on).to_string()),
+                    ..Default::default()
+                },
+            );
+            for (kind, payload) in [
+                (
+                    ek::SESSION_SUSPENDED,
+                    json!({ "reason": "the node restarted while its sandbox was put away; it stays put away",
+                            "waiting_on": waiting_on }),
+                ),
+                (
+                    ek::STATE,
+                    json!({ "state": "suspended", "end_reason": null, "waiting_on": waiting_on }),
+                ),
+            ] {
+                let _ = store.append_event(&NewEvent {
+                    session_id: s.id.clone(),
+                    work_item_id: None,
+                    kind: kind.into(),
+                    ref_id: None,
+                    payload,
+                    at_ms: now_ms(),
+                    mono_ms: 0,
+                });
+            }
             cleaned.push(s.id);
             continue;
         }

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { meterShare, sessionIcon, sessionTone } from './tone'
+import { meterShare, sessionIcon, sessionLabel, sessionTone } from './tone'
 import { ICON } from './icons'
 import type { Session } from './types'
 
@@ -48,4 +48,12 @@ test('the meter is the share of the budget spent, capped, and absent with no bud
   expect(meterShare(412_000, 2_000_000)).toBe(21)
   expect(meterShare(3_000_000, 2_000_000)).toBe(100)
   expect(meterShare(5, 0)).toBeNull()
+})
+
+test('a session whose sandbox is put away says so after its state', () => {
+  const session = (state: Session['state'], sandbox_paused_ms: number | null) =>
+    ({ state, end_reason: null, harness_id: 'claude', sandbox_paused_ms }) as unknown as Session
+  expect(sessionLabel(session('waiting_on_you', 1_789_000_000_000))).toBe('Waiting on you · sandbox paused')
+  expect(sessionLabel(session('running', 1_789_000_000_000))).toBe('Running · sandbox paused')
+  expect(sessionLabel(session('running', null))).toBe('Running')
 })

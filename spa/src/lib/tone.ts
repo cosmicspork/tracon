@@ -67,8 +67,14 @@ export function meterShare(used: number, budget: number): number | null {
   return Math.max(0, Math.min(100, Math.round((used / budget) * 100)))
 }
 
-/** What a session's row and its page call its state, as the list says it. */
+/** What a session's row and its page call its state, as the list says it.
+ * A sandbox put away while the session waits says so after the state. */
 export function sessionLabel(session: Session): string {
+  const state = stateLabel(session)
+  return session.sandbox_paused_ms != null ? `${state} · sandbox paused` : state
+}
+
+function stateLabel(session: Session): string {
   const external = session.harness_id === 'external'
   const legacy = session.legacy_ms != null
   return (

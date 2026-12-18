@@ -364,6 +364,8 @@ const SHARED: &[KeySpec] = &[
     restart("sandbox.base_image").host_only(),
     restart("sandbox.release_url").host_only(),
     restart("sandbox.resume_within_secs"),
+    live("sandbox.paused_secs"),
+    live("sandbox.paused_min_secs"),
     live("sandbox.harness_memory"),
     live("sandbox.approved_images"),
     // [work]

@@ -475,6 +475,7 @@ impl SandboxServer {
             ended: CancellationToken::new(),
             connections: AtomicU64::new(0),
             closing: AtomicBool::new(false),
+            held: AtomicBool::new(false),
             driver: Mutex::new(None),
             tokens: self.tokens.clone(),
             runs: Arc::downgrade(&self.runs),
@@ -705,6 +706,9 @@ struct Inner {
     /// The node asked the sandbox to shut down: the connection that ends
     /// next ends the run, and nothing waits for it to redial.
     closing: AtomicBool,
+    /// The node froze the sandbox on purpose ([`SandboxConn::hold`]): a
+    /// connection that drops meanwhile waits for it however long it takes.
+    held: AtomicBool,
     driver: Mutex<Option<JoinHandle<()>>>,
     tokens: TokenRegistry,
     runs: Weak<Mutex<HashMap<String, Weak<Inner>>>>,
@@ -810,6 +814,9 @@ impl Inner {
     /// The window for the connection of `generation` to come back has
     /// passed.
     fn expire(&self, generation: u64) {
+        if self.held.load(Ordering::SeqCst) {
+            return;
+        }
         let lost = self.link.send_if_modified(|link| match link {
             Link::Down(dropped) if *dropped == generation => {
                 *link = Link::Lost;
@@ -1001,6 +1008,24 @@ impl SandboxConn {
 
     pub fn downgrade(&self) -> WeakConn {
         WeakConn(Arc::downgrade(&self.inner))
+    }
+
+    /// Hold the run while its sandbox is frozen on purpose, or let it go
+    /// again. Held, a connection that drops (its pings go unanswered) does
+    /// not lose the run however long the sandbox is away; let go, one that
+    /// is still down has the usual resume window from then.
+    pub fn hold(&self, held: bool) {
+        self.inner.held.store(held, Ordering::SeqCst);
+        if held {
+            return;
+        }
+        let down = match *self.inner.link.borrow() {
+            Link::Down(generation) => Some(generation),
+            _ => None,
+        };
+        if let Some(generation) = down {
+            self.inner.await_return(generation);
+        }
     }
 
     /// Whether a connection carries the run right now.

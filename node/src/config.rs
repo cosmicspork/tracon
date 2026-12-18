@@ -141,6 +141,17 @@ pub struct Sandbox {
     /// dropped connection ends the run. Unset, 120.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resume_within_secs: Option<u64>,
+    /// How long a waiting session's sandbox stays put away (paused, with
+    /// everything in it kept) before it is released, on a runtime that can
+    /// put one away. 0 never puts one away: a waiting session's sandbox is
+    /// released at once, as on a runtime that cannot. Unset, 3600.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paused_secs: Option<u64>,
+    /// How long a sandbox must have been put away before the node may
+    /// release it early to make room for work it could not otherwise start.
+    /// Held to `paused_secs` when longer. Unset, 900.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paused_min_secs: Option<u64>,
     /// What a session's harness takes beside its repository's own figure
     /// (`[[repo]] memory`): on a runtime that makes each sandbox to the
     /// figure, a session on a repository that states one is given this plus
@@ -153,6 +164,11 @@ pub struct Sandbox {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub approved_images: Vec<String>,
 }
+
+/// `[sandbox] paused_secs` when it is not set: an hour.
+pub const DEFAULT_PAUSED_SECS: u64 = 3600;
+/// `[sandbox] paused_min_secs` when it is not set: fifteen minutes.
+pub const DEFAULT_PAUSED_MIN_SECS: u64 = 900;
 
 /// Where releases are downloaded from, unless `[sandbox] release_url` says.
 pub const RELEASE_URL: &str = "https://github.com/cosmicspork/tracon/releases/download";
@@ -178,6 +194,18 @@ impl Sandbox {
             Some(url) if !url.is_empty() => url.trim_end_matches('/').to_string(),
             _ => RELEASE_URL.to_string(),
         }
+    }
+
+    /// `paused_secs`, or an hour. Zero never puts a sandbox away.
+    pub fn paused(&self) -> std::time::Duration {
+        std::time::Duration::from_secs(self.paused_secs.unwrap_or(DEFAULT_PAUSED_SECS))
+    }
+
+    /// `paused_min_secs`, or fifteen minutes, and never longer than
+    /// [`Self::paused`].
+    pub fn paused_min(&self) -> std::time::Duration {
+        std::time::Duration::from_secs(self.paused_min_secs.unwrap_or(DEFAULT_PAUSED_MIN_SECS))
+            .min(self.paused())
     }
 
     /// `resume_within_secs`, or the protocol's default.
@@ -4269,6 +4297,26 @@ fn write_replacing(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+
+    /// A waiting session's sandbox is put away for an hour by default, and
+    /// may be released for room after fifteen minutes; a floor longer than
+    /// the cap is held to the cap, and 0 never puts one away.
+    #[test]
+    fn a_paused_sandbox_s_cap_and_floor_read_as_documented() {
+        use std::time::Duration;
+        let cfg = |text: &str| Config::from_toml(text, Path::new("node.toml")).unwrap();
+        let default = cfg("");
+        assert_eq!(default.sandbox.paused(), Duration::from_secs(3600));
+        assert_eq!(default.sandbox.paused_min(), Duration::from_secs(900));
+        let short = cfg("[sandbox]\npaused_secs = 600\n");
+        assert_eq!(short.sandbox.paused_min(), Duration::from_secs(600));
+        let both = cfg("[sandbox]\npaused_secs = 7200\npaused_min_secs = 60\n");
+        assert_eq!(both.sandbox.paused(), Duration::from_secs(7200));
+        assert_eq!(both.sandbox.paused_min(), Duration::from_secs(60));
+        let off = cfg("[sandbox]\npaused_secs = 0\n");
+        assert!(off.sandbox.paused().is_zero());
+        assert!(off.sandbox.paused_min().is_zero());
+    }
 
     #[test]
     fn a_resource_prefix_names_a_second_node_s_resources_apart() {

@@ -2291,6 +2291,12 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (provider, credential)
     );
     "#,
+    // 120: when a waiting session's sandbox was put away (paused, with
+    // everything in it kept) rather than released. NULL while it runs, and
+    // once it is back or released.
+    r#"
+    ALTER TABLE session ADD COLUMN sandbox_paused_ms INTEGER;
+    "#,
 ];
 
 /// Migrations that SQL alone cannot express, run right after the numbered

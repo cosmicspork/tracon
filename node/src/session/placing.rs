@@ -284,6 +284,41 @@ pub struct Slots {
 struct Held {
     /// Sessions in `start`: `true` once placed on the node's own runtime.
     starting: HashMap<String, bool>,
+    /// Live sessions whose sandbox is put away (`session::put_away`): not
+    /// counted against `max_sessions`, so that putting one away lets
+    /// waiting work start. When, and the memory it keeps.
+    put_away: HashMap<String, PutAwaySandbox>,
+}
+
+/// A live session's sandbox put away, as the full-node rule weighs it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PutAwaySandbox {
+    pub session_id: String,
+    pub since_ms: i64,
+    /// What it still holds of its machine's memory while it is away, where
+    /// that is known; `None` frees nothing anyone measures.
+    pub memory_bytes: Option<u64>,
+}
+
+/// The full-node rule: the sandbox put away to release so that work the
+/// node could not start, for want of `short_bytes` of memory, can. Oldest
+/// put away first; only one away for at least `floor`, so a session is not
+/// put away and released at once because something is waiting; and only
+/// one whose release frees enough for the work to start. `None` when no
+/// release would let it start.
+pub fn to_release(
+    put_away: &[PutAwaySandbox],
+    now_ms: i64,
+    floor: std::time::Duration,
+    short_bytes: u64,
+) -> Option<String> {
+    let mut eligible: Vec<&PutAwaySandbox> = put_away
+        .iter()
+        .filter(|p| now_ms.saturating_sub(p.since_ms) >= floor.as_millis() as i64)
+        .filter(|p| p.memory_bytes.is_some_and(|held| held >= short_bytes))
+        .collect();
+    eligible.sort_by_key(|p| (p.since_ms, p.session_id.clone()));
+    eligible.first().map(|p| p.session_id.clone())
 }
 
 /// A session in `start`, held until it returns: by then the session is live,
@@ -322,11 +357,15 @@ impl Slots {
     }
 
     /// Sessions on the node's own runtime now, besides `id`: the `live`
-    /// ones, and the ones placed here still starting.
+    /// ones whose sandbox is not put away, and the ones placed here still
+    /// starting.
     pub fn running_locally(&self, live: &[String], id: &str) -> u32 {
         let held = self.held.lock();
         let starting = &held.starting;
-        let mut here: HashSet<&String> = live.iter().collect();
+        let mut here: HashSet<&String> = live
+            .iter()
+            .filter(|other| !held.put_away.contains_key(*other))
+            .collect();
         here.extend(
             starting
                 .iter()
@@ -334,6 +373,33 @@ impl Slots {
                 .map(|(other, _)| other),
         );
         here.into_iter().filter(|other| *other != id).count() as u32
+    }
+
+    /// `id`'s sandbox is put away since `since_ms`, keeping `memory_bytes`
+    /// of its machine's memory where that is known.
+    pub fn put_away(&self, id: &str, since_ms: i64, memory_bytes: Option<u64>) {
+        self.held.lock().put_away.insert(
+            id.to_string(),
+            PutAwaySandbox {
+                session_id: id.to_string(),
+                since_ms,
+                memory_bytes,
+            },
+        );
+    }
+
+    /// `id`'s sandbox is back, or gone.
+    pub fn brought_back(&self, id: &str) {
+        self.held.lock().put_away.remove(id);
+    }
+
+    pub fn is_put_away(&self, id: &str) -> bool {
+        self.held.lock().put_away.contains_key(id)
+    }
+
+    /// Every live session's sandbox put away now.
+    pub fn put_away_now(&self) -> Vec<PutAwaySandbox> {
+        self.held.lock().put_away.values().cloned().collect()
     }
 }
 
@@ -631,6 +697,56 @@ mod tests {
         assert_eq!(slots.running_locally(&live, "c"), 1);
         // Ended: nothing left.
         assert_eq!(slots.running_locally(&[], "c"), 0);
+    }
+
+    /// A live session whose sandbox is put away holds no slot of
+    /// `max_sessions`; brought back, it holds one again.
+    #[test]
+    fn a_session_put_away_does_not_count_against_max_sessions() {
+        let slots = Arc::new(Slots::default());
+        let live = vec!["a".to_string(), "b".to_string()];
+        assert_eq!(slots.running_locally(&live, "c"), 2);
+        slots.put_away("a", 1_000, None);
+        assert!(slots.is_put_away("a"));
+        assert_eq!(slots.running_locally(&live, "c"), 1);
+        slots.brought_back("a");
+        assert_eq!(slots.running_locally(&live, "c"), 2);
+    }
+
+    /// The full-node rule: oldest put away first, only past the floor, and
+    /// only one whose release lets the waiting work start.
+    #[test]
+    fn the_node_releases_the_oldest_put_away_sandbox_that_lets_work_start() {
+        const GI: u64 = 1 << 30;
+        let floor = std::time::Duration::from_secs(900);
+        let now = 10_000_000;
+        let away = |id: &str, ago_secs: i64, memory: Option<u64>| PutAwaySandbox {
+            session_id: id.into(),
+            since_ms: now - ago_secs * 1000,
+            memory_bytes: memory,
+        };
+        let put = vec![
+            away("recent", 60, Some(8 * GI)),
+            away("small", 3000, Some(GI)),
+            away("old", 2000, Some(4 * GI)),
+            away("older", 2500, Some(4 * GI)),
+            away("unknown", 3500, None),
+        ];
+        assert_eq!(
+            to_release(&put, now, floor, 2 * GI).as_deref(),
+            Some("older"),
+            "the oldest that frees enough, past the floor"
+        );
+        assert_eq!(
+            to_release(&put, now, floor, 6 * GI),
+            None,
+            "only the one under the floor would free enough"
+        );
+        assert_eq!(
+            to_release(&put, now, std::time::Duration::ZERO, 6 * GI).as_deref(),
+            Some("recent")
+        );
+        assert_eq!(to_release(&[], now, floor, 1), None);
     }
 
     #[test]

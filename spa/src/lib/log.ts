@@ -739,6 +739,27 @@ export function eventLine(e: Event): EventLine | null {
       if (Array.isArray(p.waiting_on)) return line('mark', ['suspended', str(p.reason) || 'waiting on you'])
       return line('mark', ['suspended', idle !== null ? `idle ${formatDuration(idle)} after publishing` : 'idle after publishing'])
     }
+    case 'sandbox_paused': {
+      // Put away rather than released: everything in it kept, brought back
+      // as it was when the session is needed.
+      const idle = num(p.idle_ms)
+      const why = Array.isArray(p.waiting_on) ? 'waiting on you' : idle !== null ? `idle ${formatDuration(idle)} after publishing` : str(p.reason)
+      return line('mark', ['sandbox paused', why, 'everything in it kept'])
+    }
+    case 'sandbox_brought_back': {
+      const away = num(p.paused_ms)
+      return line('mark', [
+        'sandbox brought back',
+        str(p.why) ? `for ${str(p.why)}` : '',
+        away !== null ? `after ${formatDuration(away)}` : '',
+        p.restarted === true ? 'its harness started again after the node restarted' : '',
+      ])
+    }
+    case 'sandbox_released': {
+      // Today's behaviour, as the fallback: the session carries on in a new sandbox.
+      const tone = p.reason === 'pause_failed' || p.reason === 'bring_back_failed' ? 'wait' : 'mark'
+      return line(tone, ['sandbox released', str(p.why) || str(p.reason)])
+    }
     case 'approval_settled': {
       const state = str(p.state) || 'settled'
       if (state === 'withdrawn') {

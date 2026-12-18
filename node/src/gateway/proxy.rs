@@ -338,6 +338,9 @@ pub struct Grant {
     /// Hosts this grant refused, in the order first refused, so whoever held
     /// it can say which when what it ran fails.
     refused: parking_lot::Mutex<Vec<String>>,
+    /// Its session's sandbox is put away: the token opens nothing until it
+    /// is back, though nothing about the grant changes.
+    held: std::sync::atomic::AtomicBool,
 }
 
 /// How many refused hosts a grant remembers. A preparation that hits more
@@ -425,6 +428,7 @@ impl Grants {
             upstreams: spec.upstreams,
             widened: Default::default(),
             refused: Default::default(),
+            held: Default::default(),
         };
         self.live.write().insert(token.clone(), Arc::new(grant));
         Ok(token)
@@ -439,7 +443,25 @@ impl Grants {
     }
 
     pub(crate) fn holder(&self, token: &str) -> Option<Arc<Grant>> {
-        self.live.read().get(token).cloned()
+        self.live
+            .read()
+            .get(token)
+            .filter(|grant| !grant.held.load(std::sync::atomic::Ordering::SeqCst))
+            .cloned()
+    }
+
+    /// Hold a session's grants while its sandbox is put away, or let them
+    /// go again: held, its token opens nothing, as if revoked, and the same
+    /// token works again once it is let go. Its harness took the token in
+    /// its environment when it started and is the same process when it is
+    /// brought back, so a new token would be one it never sees. False when
+    /// the session holds none.
+    pub fn hold_session(&self, session_id: &str, held: bool) -> bool {
+        let grants = self.of_session(session_id);
+        for grant in &grants {
+            grant.held.store(held, std::sync::atomic::Ordering::SeqCst);
+        }
+        !grants.is_empty()
     }
 
     /// The hosts the grant behind `token` refused so far; none for a token
@@ -1317,6 +1339,26 @@ mod tests {
         assert_eq!(grants.refused_by(&token).len(), REMEMBERED_REFUSALS);
         grants.revoke(&token);
         assert!(grants.refused_by(&token).is_empty());
+    }
+
+    /// A session's grant held while its sandbox is put away opens nothing,
+    /// and the same token opens what it did once it is let go.
+    #[test]
+    fn a_held_grant_opens_nothing_until_it_is_let_go() {
+        let grants = Grants::default();
+        let token = grants
+            .issue(GrantSpec {
+                client: "session".into(),
+                session_id: Some("s-1".into()),
+                hosts: vec!["crates.io".into()],
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(grants.hold_session("s-1", true));
+        assert!(grants.holder(&token).is_none());
+        assert!(!grants.hold_session("s-2", true), "no grant of its own");
+        assert!(grants.hold_session("s-1", false));
+        assert!(grants.holder(&token).unwrap().allows("crates.io"));
     }
 
     /// none of it is dialled for a grant, by address or by name, and a

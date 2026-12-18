@@ -81,6 +81,7 @@ fn session_row(id: &str, item: Option<&str>) -> SessionRow {
         runs_on_tier: None,
         started_by: None,
         held_on: None,
+        sandbox_paused_ms: None,
         request_id: None,
     }
 }

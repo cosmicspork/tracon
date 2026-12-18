@@ -278,6 +278,20 @@ pub mod event_kind {
     pub const PUBLISHED: &str = "published";
     /// A published session went idle and was put away (`idle_ms`).
     pub const SESSION_SUSPENDED: &str = "session_suspended";
+    /// A waiting session's sandbox was put away rather than released
+    /// (`session::put_away`): paused with everything in it kept. `reason` it
+    /// waits, `frees` (`cpu`, or `cpu_and_memory`), and `idle_ms` and
+    /// `waiting_on` as the suspension would have said them.
+    pub const SANDBOX_PAUSED: &str = "sandbox_paused";
+    /// Its sandbox was brought back as it was (`why`: what needed it;
+    /// `paused_ms`: how long it was away). `restarted` when a node restart
+    /// in between meant a new harness process was started in it.
+    pub const SANDBOX_BROUGHT_BACK: &str = "sandbox_brought_back";
+    /// A waiting session's sandbox was released rather than kept: `reason`
+    /// (`cap`, `room`, `cannot_pause`, `pausing_off`, `pause_failed`,
+    /// `bring_back_failed`, `session_gone`), `why` in words, and `paused_ms`
+    /// when it had been put away first.
+    pub const SANDBOX_RELEASED: &str = "sandbox_released";
     /// The host slept while this session was live (`asleep_ms`,
     /// `inhibitor_held`). An interruption, not a gap: the session's waiting
     /// cards had their deadlines moved on by the same time.

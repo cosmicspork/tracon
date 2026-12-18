@@ -38,8 +38,9 @@ use tracon_sandbox::carrier::Listener;
 use tracon_sandbox::node::{SandboxConn, SandboxServer};
 
 use super::{
-    BoundaryError, BoundaryReport, BuildCache, CreateSpec, Ctx, Def, Described, Driver,
-    HarnessImage, ImageBuilder, ImageRef, ImageStore, Images, Observed, Snapshots, Volumes,
+    BoundaryError, BoundaryReport, BuildCache, CreateSpec, Ctx, Def, Described, Driver, Frees,
+    HarnessImage, ImageBuilder, ImageRef, ImageStore, Images, Kept, Observed, PutAway, Snapshots,
+    Volumes,
 };
 use crate::config::Config;
 use crate::provider::capabilities::{
@@ -315,6 +316,10 @@ impl Driver for PodmanDriver {
         Some(self)
     }
 
+    fn put_away(&self) -> Option<&dyn PutAway> {
+        Some(self)
+    }
+
     fn builder(&self) -> Option<&dyn ImageBuilder> {
         Some(self)
     }
@@ -341,6 +346,24 @@ impl Snapshots for PodmanDriver {
         labels: &[(String, String)],
     ) -> Result<SnapshotId, ProviderError> {
         PodmanDriver::snapshot_as(self, handle, reference, labels).await
+    }
+}
+
+/// `podman pause` and `unpause`: rootless, through the cgroup freezer. The
+/// memory stays resident; the kernel reclaims a frozen cgroup's cold pages
+/// under pressure as it would any others.
+#[async_trait]
+impl PutAway for PodmanDriver {
+    fn keeps(&self) -> Kept {
+        Kept::Everything { frees: Frees::Cpu }
+    }
+
+    async fn put_away(&self, handle: &Handle) -> Result<(), ProviderError> {
+        self.pause_sandbox(handle).await
+    }
+
+    async fn bring_back(&self, handle: &Handle) -> Result<(), ProviderError> {
+        self.unpause_sandbox(handle).await
     }
 }
 

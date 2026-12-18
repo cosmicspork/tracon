@@ -43,6 +43,11 @@ pub struct Record {
     /// anything else in. `None` in a record from a node before it was kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image: Option<SessionImage>,
+    /// When the sandbox was put away (`driver::PutAway`), in ms since the
+    /// epoch: it is still put away, and is brought back before it is taken
+    /// back. `None` for one left running.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paused_ms: Option<i64>,
 }
 
 impl Record {
@@ -124,6 +129,15 @@ pub fn kept_image(name: &str) -> Option<SessionImage> {
         .image
 }
 
+/// When the sandbox in `name` was put away, from its record. `None` with no
+/// record, or one of a sandbox left running.
+pub fn paused_ms(name: &str) -> Option<i64> {
+    serde_json::from_slice::<Record>(&std::fs::read(path(name)).ok()?)
+        .ok()
+        .filter(|r| r.name == name)?
+        .paused_ms
+}
+
 /// The image each session's sandbox this process starts runs, by name, for
 /// the record left if the node stops while it runs.
 fn images() -> &'static Mutex<HashMap<String, SessionImage>> {
@@ -168,6 +182,7 @@ mod tests {
                 toolchain_image: Some("localhost/tracon-repo-x@sha256:0486".into()),
                 note: None,
             }),
+            paused_ms: Some(1_789_000_000_000),
         };
         keep(&record).unwrap();
         let mode = std::fs::metadata(path(&record.name))
@@ -179,6 +194,7 @@ mod tests {
         assert!(is_kept(&record.name));
         assert_eq!(record.digest(), Some([7u8; 32]));
         assert_eq!(kept_image(&record.name), record.image);
+        assert_eq!(paused_ms(&record.name), record.paused_ms);
         assert!(is_kept(&record.name), "reading its image leaves it kept");
         assert_eq!(take(&record.name), Some(record.clone()));
         assert_eq!(take(&record.name), None);

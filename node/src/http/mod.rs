@@ -1443,7 +1443,8 @@ pub async fn serve(listen: SocketAddr) -> Result<()> {
     }
 
     // A session whose work is published and which has gone quiet is put
-    // away rather than left holding its container and its way out.
+    // away rather than left holding its container and its way out: its
+    // sandbox paused where the runtime can, released otherwise.
     // Read at every tick, so turning it on, off or changing it applies
     // without a restart.
     {
@@ -1465,6 +1466,10 @@ pub async fn serve(listen: SocketAddr) -> Result<()> {
                         .suspend_unattended(std::time::Duration::from_secs(unattended))
                         .await;
                 }
+                // A sandbox put away rather than released is released once
+                // it has been away for `[sandbox] paused_secs`.
+                let paused = cfg.live().sandbox.paused();
+                manager.release_put_away(paused).await;
             }
         });
     }
