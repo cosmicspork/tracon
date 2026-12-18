@@ -2042,9 +2042,6 @@ pub(crate) mod tests {
             ) -> Result<(), BoundaryError> {
                 Ok(())
             }
-            fn harness_home(&self) -> String {
-                "/home/harness".into()
-            }
             async fn reconcile(&self, _names: &[String]) {}
         }
 
@@ -2505,9 +2502,6 @@ pub(crate) mod tests {
             _destination: &Path,
         ) -> Result<(), crate::boundary::BoundaryError> {
             Ok(())
-        }
-        fn harness_home(&self) -> String {
-            "/home/harness".into()
         }
         async fn reconcile(&self, _names: &[String]) {}
         async fn seeds_cache(&self, _base: &str, from_snapshot: bool) -> bool {

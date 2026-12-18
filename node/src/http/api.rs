@@ -8850,7 +8850,7 @@ async fn probe_models_once(
         )
     };
     let scratch = crate::session::materialize::probe_scratch(
-        &backend.harness_home(),
+        crate::sandbox_images::HOME,
         s.adapter.as_ref(),
         &wiring,
     )
@@ -10185,11 +10185,7 @@ pub(crate) async fn recheck_boundary_with(
         true => backend.check_all(&s.cfg, deep).await,
         false => crate::boundary::BoundaryReport { checks: Vec::new() },
     };
-    crate::boundary::reconcile::hold_unpinned(
-        &mut report,
-        super::self_reconciles(&s.cfg, backend.as_ref()),
-        &s.cfg,
-    );
+    crate::boundary::reconcile::hold_unpinned(&mut report, super::self_reconciles(&s.cfg), &s.cfg);
     let row = reverify(&s)
         .await
         .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;

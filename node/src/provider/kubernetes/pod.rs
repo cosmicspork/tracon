@@ -758,33 +758,9 @@ fn digest_pinned(image: &str) -> bool {
 pub struct DigestIdentity;
 
 #[async_trait::async_trait]
-impl crate::runner::Runner for DigestIdentity {
-    async fn spawn(
-        &self,
-        _cmd: crate::runner::RunnerCommand,
-    ) -> Result<crate::runner::Spawned, RunnerError> {
-        Err(RunnerError::Other(
-            "a sandbox pod's command runs over the sandbox protocol".into(),
-        ))
-    }
-
-    async fn run_capture(
-        &self,
-        _cmd: crate::runner::RunnerCommand,
-    ) -> Result<std::process::Output, RunnerError> {
-        Err(RunnerError::Other(
-            "a sandbox pod's command runs over the sandbox protocol".into(),
-        ))
-    }
-
-    async fn kill(&self, _name: &str) -> Result<(), RunnerError> {
-        Ok(())
-    }
-
-    async fn resolved_image(&self, image: Option<&str>) -> Option<String> {
-        image
-            .filter(|image| digest_pinned(image))
-            .map(str::to_string)
+impl crate::runner::protocol::ImageIdentity for DigestIdentity {
+    async fn identity(&self, image: &str) -> Option<String> {
+        digest_pinned(image).then(|| image.to_string())
     }
 }
 
@@ -801,7 +777,7 @@ pub(crate) fn normalize_image_id(raw: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::runner::Runner;
+    use crate::runner::protocol::ImageIdentity;
 
     fn spec() -> KubeSpec {
         KubeSpec::from_config(
@@ -828,15 +804,8 @@ mod tests {
         assert_eq!(spec.start_timeout, Duration::from_secs(15 * 60));
         let hex = "0123456789abcdef".repeat(4);
         let pinned = format!("ghcr.io/o/i@sha256:{hex}");
-        assert_eq!(
-            DigestIdentity.resolved_image(Some(&pinned)).await,
-            Some(pinned)
-        );
-        assert_eq!(
-            DigestIdentity.resolved_image(Some("ghcr.io/o/i:1")).await,
-            None
-        );
-        assert_eq!(DigestIdentity.resolved_image(None).await, None);
+        assert_eq!(DigestIdentity.identity(&pinned).await, Some(pinned));
+        assert_eq!(DigestIdentity.identity("ghcr.io/o/i:1").await, None);
     }
 
     #[test]

@@ -338,23 +338,12 @@ pub trait Backend: Send + Sync {
     async fn converge(&self, _cfg: &Config) -> Result<bool, BoundaryError> {
         Ok(false)
     }
-    /// Whether `converge` does anything here. Where the boundary is someone
-    /// else's to apply (a cluster's manifests), it does not.
-    fn converges(&self) -> bool {
-        false
-    }
     /// A digest of what `converge` would build from: when it changes under a
     /// running node (a new pinned base, a bundle named elsewhere), the node converges
     /// again. `None` where nothing is built.
     fn definitions(&self, _cfg: &Config) -> Option<String> {
         None
     }
-    /// Bring back what the boundary needs and finds stopped, without
-    /// rerunning setup, before the checks look for it: at startup and on a
-    /// re-check. Never creates what setup has not, and never touches what is
-    /// running. A failure is logged, not returned: the checks that follow say
-    /// what is still wrong.
-    async fn recover(&self, _cfg: &Config) {}
     /// The startup verification, against the same specification a session
     /// runs. `deep` adds the active egress probe from inside the boundary.
     async fn check_all(&self, cfg: &Config, deep: bool) -> BoundaryReport;
@@ -451,9 +440,6 @@ pub trait Backend: Send + Sync {
     /// The name by which a harness reaches the node (the MCP endpoint and the
     /// deep probe's ping).
     fn harness_host(&self) -> String;
-    /// The harness user's home inside its runner; state and gitconfig are
-    /// mounted under it.
-    fn harness_home(&self) -> String;
     /// The port the node itself serves the CONNECT allowlist proxy on, where
     /// a harness reaches it directly rather than through a tunnel.
     fn proxy_port(&self) -> Option<u16> {
@@ -465,6 +451,12 @@ pub trait Backend: Send + Sync {
     fn egress_grants(&self) -> Option<&crate::gateway::proxy::Grants> {
         None
     }
+    /// `http://host:port`, where a sandbox reaches the node's egress proxy
+    /// (`egress_grants`' listener). `Err`, saying why, when this backend
+    /// cannot issue a grant now.
+    fn egress_server(&self) -> Result<String, BoundaryError> {
+        Err(no_egress(self.kind()))
+    }
     /// Open a way out for one client, to exactly what `spec` names, until the
     /// returned grant is dropped. Each client is filtered by its own grant:
     /// there is no shared allow list to widen and nothing to wait for.
@@ -473,12 +465,19 @@ pub trait Backend: Send + Sync {
     /// (LLM-provider-only, and shared with every other session) egress path.
     fn egress_grant(
         &self,
-        _spec: crate::gateway::proxy::GrantSpec,
+        spec: crate::gateway::proxy::GrantSpec,
     ) -> Result<EgressGrant, BoundaryError> {
-        Err(BoundaryError::Other(format!(
-            "the {} backend has no per-client egress",
-            self.kind()
-        )))
+        let server = self.egress_server()?;
+        let grants = self.egress_grants().ok_or_else(|| no_egress(self.kind()))?;
+        let username = spec.client.clone();
+        let token = grants
+            .issue(spec)
+            .map_err(|error| BoundaryError::Other(format!("egress grant: {error}")))?;
+        let grants = grants.clone();
+        let revoked = token.clone();
+        Ok(EgressGrant::new(server, username, token, move || {
+            grants.revoke(&revoked)
+        }))
     }
     /// What the node's own proxies will not dial, whatever a grant or the
     /// allowlist names (`gateway::proxy::Refusal`): the per-client egress
@@ -521,13 +520,6 @@ pub trait Backend: Send + Sync {
         let _ = (base, from_snapshot);
         true
     }
-    /// Whether a session's workspace is sent over its image's own `/work`
-    /// rather than mounted in its place, so that what a prepared snapshot
-    /// left there (`node_modules`, `vendor/`) is under the session's tree.
-    /// Only then may a session at the snapshot's commit skip `prepare`.
-    fn workspace_over_image(&self) -> bool {
-        false
-    }
     /// Remove a runtime volume. One that does not exist is already removed;
     /// one a running harness still mounts is refused, never forced.
     async fn remove_volume(&self, volume: &str) -> Result<(), BoundaryError> {
@@ -552,6 +544,21 @@ pub trait Backend: Send + Sync {
             self.kind()
         )))
     }
+}
+
+fn no_egress(kind: &str) -> BoundaryError {
+    BoundaryError::Other(format!("the {kind} backend has no per-client egress"))
+}
+
+/// What `converge` builds from where it pulls rather than builds (Apple,
+/// Kubernetes): the release, the base it pins and the bundle.
+pub(crate) fn release_definitions(cfg: &Config) -> String {
+    format!(
+        "{}\u{1f}{}\u{1f}{:?}",
+        env!("CARGO_PKG_VERSION"),
+        cfg.sandbox.base_image_ref(),
+        cfg.sandbox.bundle
+    )
 }
 
 /// A transfer's container as its backend reports it.

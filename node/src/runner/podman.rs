@@ -1,7 +1,7 @@
 //! What a Podman sandbox container is made from, and the single place its
 //! `podman run` line is built (`RunSpec::sandbox_args`); the boundary checks
 //! render the same spec against a probe container, so what is verified is
-//! what sessions actually run. `PodmanRunner` is what a sandbox's runner
+//! what sessions actually run. `PodmanImages` is what a sandbox's runner
 //! hands on: an image's identity.
 
 use std::process::Stdio;
@@ -9,7 +9,7 @@ use std::process::Stdio;
 use async_trait::async_trait;
 use tokio::process::Command;
 
-use super::{Mount, Runner, RunnerCommand, RunnerError, Spawned};
+use super::Mount;
 use crate::config::Config;
 
 /// Everything that puts a harness process inside the boundary.
@@ -271,76 +271,37 @@ impl RunSpec {
     }
 }
 
-pub struct PodmanRunner {
-    spec: RunSpec,
+/// What a sandbox's runner hands on: an image's identity, as podman itself
+/// resolves the reference.
+pub struct PodmanImages {
+    podman_bin: String,
 }
 
-impl PodmanRunner {
-    pub fn new(spec: RunSpec) -> Self {
-        Self { spec }
-    }
-
-    pub fn spec(&self) -> &RunSpec {
-        &self.spec
+impl PodmanImages {
+    pub fn new(podman_bin: String) -> Self {
+        Self { podman_bin }
     }
 
     /// `podman`, checked by the path guard just before it is spawned.
     fn podman(&self) -> std::io::Result<Command> {
         let mut command = Command::new(crate::config::path_guard::program(
             "boundary.podman",
-            &self.spec.podman_bin,
+            &self.podman_bin,
         )?);
         command.env("PATH", crate::config::path_guard::child_path());
         Ok(command)
     }
 }
 
-/// What a Podman node runs a command in: always a sandbox, made by the
-/// provider (`boundary::podman::protocol_runner`).
-const NOT_A_SANDBOX: &str =
-    "a Podman node runs every command in a sandbox over the sandbox protocol";
-
 #[async_trait]
-impl Runner for PodmanRunner {
-    async fn spawn(&self, _cmd: RunnerCommand) -> Result<Spawned, RunnerError> {
-        Err(RunnerError::Other(NOT_A_SANDBOX.into()))
-    }
-
-    async fn run_capture(&self, _cmd: RunnerCommand) -> Result<std::process::Output, RunnerError> {
-        Err(RunnerError::Other(NOT_A_SANDBOX.into()))
-    }
-
-    /// Stop, then remove. `podman rm --force` on its own is a SIGKILL: the
-    /// container's processes are gone either way, but nothing gets to finish
-    /// writing. `stop` sends the container's stop signal to its init and waits
-    /// `--stop-timeout` before escalating, and the removal afterwards is what
-    /// tears the PID namespace down, so no harness, LSP or formatter process
-    /// can outlive this call whichever path it took.
-    async fn kill(&self, name: &str) -> Result<(), RunnerError> {
-        let timeout = self.spec.stop_timeout_secs.to_string();
-        let _ = self
-            .podman()?
-            .args(["stop", "--time", &timeout, "--ignore", name])
-            .output()
-            .await;
-        let _ = self
-            .podman()?
-            .args(["rm", "-f", "-i", name])
-            .output()
-            .await?;
-        Ok(())
-    }
-
+impl super::protocol::ImageIdentity for PodmanImages {
     /// Ask podman itself for the digest of the image this command will run in
     /// rather than trusting a configured string: podman resolves exactly that
     /// reference to whatever it has cached locally under that name, and that
     /// resolution — not the operator's text — is what `podman run` actually
-    /// executes. `image` is a command's own override (a project toolchain
-    /// image, a preparation image); without one this is the runner's spec
-    /// image, as before. `None` on any failure (image absent, no digest
-    /// recorded, podman unreachable): evidence must never invent a pin.
-    async fn resolved_image(&self, image: Option<&str>) -> Option<String> {
-        let image = image.unwrap_or(&self.spec.image);
+    /// executes. `None` on any failure (image absent, no digest recorded,
+    /// podman unreachable).
+    async fn identity(&self, image: &str) -> Option<String> {
         let output = self
             .podman()
             .ok()?
@@ -416,19 +377,6 @@ mod tests {
             "registry:5000/a/b"
         );
         assert_eq!(image_repository("registry:5000/a/b"), "registry:5000/a/b");
-    }
-
-    /// Nothing runs as a plain container on a Podman node: a sandbox's
-    /// runner is the provider's, and this one only ever answers for images.
-    #[tokio::test]
-    async fn a_command_is_never_run_outside_a_sandbox() {
-        let runner = PodmanRunner::new(spec());
-        let error = runner
-            .run_capture(RunnerCommand::default())
-            .await
-            .unwrap_err();
-        assert!(error.to_string().contains("in a sandbox"), "{error}");
-        assert!(runner.spawn(RunnerCommand::default()).await.is_err());
     }
 
     /// What only this host's store can hold is run without pulling, so one

@@ -2737,9 +2737,6 @@ mod tests {
         fn harness_host(&self) -> String {
             "localhost".into()
         }
-        fn harness_home(&self) -> String {
-            "/home/harness".into()
-        }
         async fn reconcile(&self, _names: &[String]) {}
     }
 

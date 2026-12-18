@@ -321,6 +321,15 @@ pub fn detach_all() -> usize {
     left
 }
 
+/// The identity of the image a command runs in, which a protocol runner
+/// asks its runtime for rather than finding out itself.
+#[async_trait]
+pub trait ImageIdentity: Send + Sync {
+    /// `name@sha256:…` for `image`, or `None` where it cannot be confirmed:
+    /// evidence must never invent a pin.
+    async fn identity(&self, image: &str) -> Option<String>;
+}
+
 pub struct ProtocolRunner {
     provider: Arc<dyn SandboxProvider>,
     /// `None` for this process's own, `node_server`.
@@ -334,7 +343,7 @@ pub struct ProtocolRunner {
     workdir: String,
     connect_within: Duration,
     /// What this runner hands on rather than does: the image identity.
-    delegate: Option<Arc<dyn Runner>>,
+    identity: Option<Arc<dyn ImageIdentity>>,
     /// Where the volumes it sends over the files channel are kept, rather
     /// than mounted (`sandbox_files`).
     files: Option<super::sandbox_files::FilesStore>,
@@ -369,7 +378,7 @@ impl ProtocolRunner {
             extra_mounts: Vec::new(),
             workdir: "/work".into(),
             connect_within: CONNECT_WITHIN,
-            delegate: None,
+            identity: None,
             files: None,
             tunnels: Vec::new(),
             bundled_harness: false,
@@ -480,8 +489,8 @@ impl ProtocolRunner {
         self
     }
 
-    pub fn with_delegate(mut self, delegate: Arc<dyn Runner>) -> Self {
-        self.delegate = Some(delegate);
+    pub fn with_identity(mut self, identity: Arc<dyn ImageIdentity>) -> Self {
+        self.identity = Some(identity);
         self
     }
 
@@ -1137,10 +1146,8 @@ impl Runner for ProtocolRunner {
     }
 
     async fn resolved_image(&self, image: Option<&str>) -> Option<String> {
-        let delegate = self.delegate.as_ref()?;
-        delegate
-            .resolved_image(Some(image.unwrap_or(&self.image)))
-            .await
+        let identity = self.identity.as_ref()?;
+        identity.identity(image.unwrap_or(&self.image)).await
     }
 
     async fn start_sidecar(&self, sidecar: &Sidecar) -> Result<(), RunnerError> {

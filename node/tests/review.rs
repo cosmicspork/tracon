@@ -6157,9 +6157,6 @@ impl tracon::boundary::Backend for ShortOfRoom {
     fn harness_host(&self) -> String {
         self.inner.harness_host()
     }
-    fn harness_home(&self) -> String {
-        self.inner.harness_home()
-    }
     async fn reconcile(&self, names: &[String]) {
         self.inner.reconcile(names).await
     }

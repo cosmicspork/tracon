@@ -5025,7 +5025,7 @@ impl Manager {
         // constraints, the channel's policy and what is known, and then
         // whatever conventions fit under the cap. Recorded as an event so the
         // transcript shows what the agent was told — and what it was not.
-        let harness_home = self.backend.harness_home();
+        let harness_home = crate::sandbox_images::HOME.to_string();
         let scratchpad = saved::scratchpad_target(&harness_home);
         let (orientation, missing) = {
             let session_row = self.store.get_session(id)?;
@@ -7676,8 +7676,7 @@ pub async fn prepare_session_workspace(
         // already holds under the workspace.
         Ok(_)
             if from.is_some_and(|from| {
-                backend.workspace_over_image()
-                    && crate::sandbox_images::skips_prepare(from.prepared_at, from.base)
+                crate::sandbox_images::skips_prepare(from.prepared_at, from.base)
             }) =>
         {
             PrepareOutcome::FromSnapshot {
@@ -7910,70 +7909,9 @@ mod tests {
         .await
     }
 
-    /// `LocalBackend`, but with a workspace sent over its image's `/work`,
-    /// as a node with files over the protocol sends it.
-    struct OverImage;
-
-    #[async_trait::async_trait]
-    impl crate::boundary::Backend for OverImage {
-        fn kind(&self) -> &'static str {
-            "local"
-        }
-        async fn setup(
-            &self,
-            _cfg: &Config,
-            _rebuild: bool,
-        ) -> Result<(), crate::boundary::BoundaryError> {
-            Ok(())
-        }
-        async fn check_all(&self, _cfg: &Config, _deep: bool) -> crate::boundary::BoundaryReport {
-            crate::boundary::BoundaryReport { checks: Vec::new() }
-        }
-        fn runner(&self, _extra: Vec<crate::runner::Mount>) -> Arc<dyn crate::runner::Runner> {
-            Arc::new(crate::runner::local::LocalRunner)
-        }
-        fn runner_for(
-            &self,
-            _harness: &str,
-            _extra: Vec<crate::runner::Mount>,
-        ) -> Arc<dyn crate::runner::Runner> {
-            Arc::new(crate::runner::local::LocalRunner)
-        }
-        fn harness_host(&self) -> String {
-            "localhost".into()
-        }
-        fn harness_home(&self) -> String {
-            materialize::PODMAN_HARNESS_HOME.into()
-        }
-        async fn reconcile(&self, _names: &[String]) {}
-        async fn import_volume(
-            &self,
-            volume: &str,
-            source: &std::path::Path,
-        ) -> Result<(), crate::boundary::BoundaryError> {
-            crate::runner::local::LocalBackend
-                .import_volume(volume, source)
-                .await
-        }
-        async fn export_volume(
-            &self,
-            volume: &str,
-            destination: &std::path::Path,
-        ) -> Result<(), crate::boundary::BoundaryError> {
-            crate::runner::local::LocalBackend
-                .export_volume(volume, destination)
-                .await
-        }
-        fn workspace_over_image(&self) -> bool {
-            true
-        }
-    }
-
     /// A session from its snapshot skips `prepare` only at the commit the
-    /// snapshot was prepared from, and only where its workspace is sent over
-    /// the snapshot's `/work`; at another commit, from a stale snapshot (no
-    /// commit to compare), or with the workspace mounted in place of the
-    /// image's, it prepares as before.
+    /// snapshot was prepared from; at another commit, or from a stale
+    /// snapshot (no commit to compare), it prepares as before.
     #[tokio::test]
     async fn a_session_at_its_snapshots_commit_skips_prepare() {
         use crate::environment::PrepareOutcome;
@@ -7985,12 +7923,12 @@ mod tests {
                 base,
             })
         };
-        let run = |backend: &'static dyn crate::boundary::Backend, from| {
+        let run = |from| {
             let environment = environment.clone();
             async move {
                 let (work, cache) = volumes();
                 let done = prepare_session_workspace(
-                    backend,
+                    &crate::runner::local::LocalBackend,
                     &environment,
                     (&work, Ok(&cache)),
                     "tracon-s-test",
@@ -8006,7 +7944,7 @@ mod tests {
             }
         };
 
-        let (done, ran) = run(&OverImage, at(Some("c1"), Some("c1"))).await;
+        let (done, ran) = run(at(Some("c1"), Some("c1"))).await;
         assert_eq!(
             done.outcome,
             PrepareOutcome::FromSnapshot {
@@ -8019,20 +7957,13 @@ mod tests {
         assert_eq!(payload["commit"], "c1");
         assert_eq!(payload["commands"][0], "touch prepared");
 
-        for (backend, from) in [
-            (
-                &OverImage as &dyn crate::boundary::Backend,
-                at(Some("c1"), Some("c2")),
-            ),
-            (&OverImage, at(None, Some("c1"))),
-            (&OverImage, at(Some("c1"), None)),
-            (&OverImage, None),
-            (
-                &crate::runner::local::LocalBackend,
-                at(Some("c1"), Some("c1")),
-            ),
+        for from in [
+            at(Some("c1"), Some("c2")),
+            at(None, Some("c1")),
+            at(Some("c1"), None),
+            None,
         ] {
-            let (done, ran) = run(backend, from).await;
+            let (done, ran) = run(from).await;
             assert_eq!(done.outcome, PrepareOutcome::Prepared, "{from:?}");
             assert!(ran, "{from:?}");
         }

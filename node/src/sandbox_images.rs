@@ -35,8 +35,8 @@
 //!   the default-branch commit it was prepared from ([`COMMIT_LABEL`] and the
 //!   store row's `source_commit`). A session that starts from the current
 //!   snapshot at that commit skips `prepare` ([`skips_prepare`]): what it
-//!   would install is already under its `/work`, wherever the runtime sends
-//!   the workspace over the image's own (`Backend::workspace_over_image`).
+//!   would install is already under its `/work`, since every runtime sends
+//!   the workspace over the image's own.
 //!   At any other commit, or for a resumed workspace, `prepare` runs again
 //!   in one sandbox from the snapshot, on its warm `/work` and `/cache`
 //!   ([`Held::for_session`]). A candidate's preparation always runs: it is a

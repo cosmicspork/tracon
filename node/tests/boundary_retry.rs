@@ -55,9 +55,6 @@ impl Backend for Flaky {
         tracon::sandbox_images::pin("ghcr.io/cosmicspork/tracon-sandbox-base:9.9.9", PINNED);
         Ok(true)
     }
-    fn converges(&self) -> bool {
-        true
-    }
     async fn check_all(&self, _cfg: &Config, _deep: bool) -> BoundaryReport {
         BoundaryReport { checks: Vec::new() }
     }
@@ -78,9 +75,6 @@ impl Backend for Flaky {
     }
     fn harness_host(&self) -> String {
         LocalBackend.harness_host()
-    }
-    fn harness_home(&self) -> String {
-        LocalBackend.harness_home()
     }
     async fn reconcile(&self, names: &[String]) {
         LocalBackend.reconcile(names).await

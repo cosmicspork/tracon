@@ -18,7 +18,7 @@ use async_trait::async_trait;
 
 use super::{Backend, BoundaryError, BoundaryReport};
 use crate::config::Config;
-use crate::runner::podman::{PodmanRunner, RunSpec};
+use crate::runner::podman::{PodmanImages, RunSpec};
 use crate::runner::{Mount, Runner};
 
 async fn volume_copy_in(
@@ -307,7 +307,7 @@ impl PodmanBackend {
 /// provider takes the boundary; the runner keeps `spec`'s mounts, image and
 /// working directory, sends the trees in and takes them back over the files
 /// channel, opens the gateway's tunnels, runs bundled services under the
-/// supervisor, and hands image identity on to a `PodmanRunner`.
+/// supervisor, and hands image identity on to `PodmanImages`.
 pub fn protocol_runner(cfg: &Arc<Config>, spec: RunSpec) -> Arc<dyn Runner> {
     sized_runner(cfg, spec)
 }
@@ -322,7 +322,7 @@ fn sized_runner(cfg: &Arc<Config>, spec: RunSpec) -> Arc<dyn Runner> {
     let runner = crate::runner::protocol::ProtocolRunner::new(Arc::new(provider), image)
         .with_mounts(mounts)
         .with_workdir(workdir)
-        .with_delegate(Arc::new(PodmanRunner::new(spec)))
+        .with_identity(Arc::new(PodmanImages::new(spec.podman_bin)))
         .with_bundled_harness(true)
         .with_sandbox_services(true)
         .with_files(crate::runner::sandbox_files::FilesStore::for_node())
@@ -376,10 +376,6 @@ impl Backend for PodmanBackend {
 
     async fn converge(&self, cfg: &Config) -> Result<bool, BoundaryError> {
         setup::converge(cfg).await
-    }
-
-    fn converges(&self) -> bool {
-        true
     }
 
     fn definitions(&self, cfg: &Config) -> Option<String> {
@@ -527,10 +523,6 @@ impl Backend for PodmanBackend {
         self.cfg.boundary.gateway_container.clone()
     }
 
-    fn harness_home(&self) -> String {
-        crate::sandbox_images::HOME.into()
-    }
-
     async fn reconcile(&self, names: &[String]) {
         use crate::provider::SandboxProvider as _;
         let provider = crate::provider::podman::PodmanProvider::from_config(&self.cfg, self.spec());
@@ -594,12 +586,6 @@ impl Backend for PodmanBackend {
             Err(BoundaryError::Podman(stderr)) if stderr.contains("no such container") => Ok(()),
             Err(error) => Err(error),
         }
-    }
-
-    /// A workspace from a snapshot is sent into the snapshot's own `/work`
-    /// (`FilesStore::plan_from`).
-    fn workspace_over_image(&self) -> bool {
-        true
     }
 
     async fn volume_exists(&self, volume: &str) -> bool {
@@ -676,30 +662,15 @@ impl Backend for PodmanBackend {
         Some(&self.grants)
     }
 
-    fn egress_grant(
-        &self,
-        spec: crate::gateway::proxy::GrantSpec,
-    ) -> Result<super::EgressGrant, BoundaryError> {
+    fn egress_server(&self) -> Result<String, BoundaryError> {
         if self.cfg.gateway.qa_proxy_port == 0 {
             return Err(BoundaryError::Podman(
                 "per-client egress is not configured (gateway.qa_proxy_port)".into(),
             ));
         }
-        let username = spec.client.clone();
-        let token = self
-            .grants
-            .issue(spec)
-            .map_err(|error| BoundaryError::Other(format!("egress grant: {error}")))?;
-        let grants = self.grants.clone();
-        let revoked = token.clone();
-        Ok(super::EgressGrant::new(
-            format!(
-                "http://{}:{}",
-                self.cfg.boundary.gateway_container, self.cfg.gateway.qa_proxy_port
-            ),
-            username,
-            token,
-            move || grants.revoke(&revoked),
+        Ok(format!(
+            "http://{}:{}",
+            self.cfg.boundary.gateway_container, self.cfg.gateway.qa_proxy_port
         ))
     }
 }
@@ -1031,6 +1002,49 @@ pub(crate) async fn podman_json(args: &[&str]) -> Result<serde_json::Value, Boun
 mod tests {
     use super::resolve_podman;
     use std::path::{Path, PathBuf};
+
+    /// A sandbox reaches its grant's proxy at the gateway's name on the
+    /// per-client port; with that port off no grant is issued, and a grant
+    /// dropped is revoked.
+    #[test]
+    fn a_grant_is_served_on_the_gateways_per_client_port() {
+        use crate::boundary::{Backend, BoundaryError};
+        let mut cfg = crate::config::Config::default();
+        cfg.gateway.qa_proxy_port = 7423;
+        let backend = super::PodmanBackend {
+            cfg: std::sync::Arc::new(cfg.clone()),
+            grants: Default::default(),
+        };
+        let grant = backend
+            .egress_grant(crate::gateway::proxy::GrantSpec {
+                client: "s-1".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(
+            grant.server,
+            format!("http://{}:7423", cfg.boundary.gateway_container)
+        );
+        assert_eq!(grant.username, "s-1");
+        assert!(backend.grants.holder(&grant.password).is_some());
+        let token = grant.password.clone();
+        drop(grant);
+        assert!(backend.grants.holder(&token).is_none());
+
+        cfg.gateway.qa_proxy_port = 0;
+        let off = super::PodmanBackend {
+            cfg: std::sync::Arc::new(cfg),
+            grants: Default::default(),
+        };
+        match off.egress_grant(Default::default()) {
+            Err(BoundaryError::Podman(why)) => assert_eq!(
+                why,
+                "per-client egress is not configured (gateway.qa_proxy_port)"
+            ),
+            Err(other) => panic!("{other}"),
+            Ok(_) => panic!("a grant with no per-client port"),
+        }
+    }
 
     /// A build's steps get one port of the node's loopback and nothing
     /// else, and the proxy variables by name only: their values, which carry

@@ -1,6 +1,6 @@
 //! How the node gets a harness process. `ProtocolRunner` puts it inside a
 //! sandbox provider's sandbox over the sandbox protocol: Podman's, Apple's,
-//! or a Kubernetes pod's. `PodmanRunner`
+//! or a Kubernetes pod's. `podman::PodmanImages`
 //! answers for a Podman sandbox's image identity;
 //! `LocalRunner` (tests only) runs the argv on the host so the adapter can be
 //! exercised without containers.
@@ -735,9 +735,6 @@ pub mod local {
         }
         fn harness_host(&self) -> String {
             "localhost".into()
-        }
-        fn harness_home(&self) -> String {
-            crate::session::materialize::PODMAN_HARNESS_HOME.into()
         }
         async fn reconcile(&self, _names: &[String]) {}
         async fn list_volumes(&self) -> Result<Vec<crate::boundary::VolumeInfo>, BoundaryError> {

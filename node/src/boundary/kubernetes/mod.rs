@@ -24,9 +24,9 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use rust_embed::Embed;
 
-use super::{Backend, BoundaryError, BoundaryReport, EgressGrant};
+use super::{Backend, BoundaryError, BoundaryReport};
 use crate::config::Config;
-use crate::gateway::proxy::{GrantSpec, Grants, Refusal};
+use crate::gateway::proxy::{Grants, Refusal};
 use crate::provider::kubernetes::pod::{DigestIdentity, KubeSpec, PodEnv};
 use crate::provider::kubernetes::room::{self, Fit};
 use crate::runner::{Mount, Runner};
@@ -315,7 +315,7 @@ impl KubeBackend {
             crate::runner::protocol::ProtocolRunner::new(Arc::new(provider), image)
                 .with_mounts(mounts)
                 .with_workdir(workdir)
-                .with_delegate(Arc::new(DigestIdentity))
+                .with_identity(Arc::new(DigestIdentity))
                 .with_files(self.files_store())
                 .with_tunnels(crate::runner::tunnels::kube_tunnels(&self.cfg))
                 .with_bundled_harness(true)
@@ -476,22 +476,11 @@ impl Backend for KubeBackend {
         }
     }
 
-    /// A bundle to fetch and a base to pin; the cluster's manifests stay the
-    /// operator's.
-    fn converges(&self) -> bool {
-        true
-    }
-
     /// The release, the base and the bundle. A base that could not be
     /// pinned (its registry did not answer) fails the converge, which the
     /// node's upkeep tries again with backoff.
     fn definitions(&self, cfg: &Config) -> Option<String> {
-        Some(format!(
-            "{}\u{1f}{}\u{1f}{:?}",
-            env!("CARGO_PKG_VERSION"),
-            cfg.sandbox.base_image_ref(),
-            cfg.sandbox.bundle
-        ))
+        Some(crate::boundary::release_definitions(cfg))
     }
 
     fn image_builder(&self) -> Option<&dyn super::ImageBuilder> {
@@ -618,10 +607,6 @@ impl Backend for KubeBackend {
         self.cfg.runtime.kubernetes.gateway_host.clone()
     }
 
-    fn harness_home(&self) -> String {
-        crate::sandbox_images::HOME.into()
-    }
-
     fn proxy_port(&self) -> Option<u16> {
         Some(self.cfg.gateway.proxy_port)
     }
@@ -636,25 +621,13 @@ impl Backend for KubeBackend {
     /// own loopback, through its tunnel. The grant's URL carries its
     /// password, so it goes in the run's `secret_env`, which travels with
     /// the spawn over the protocol.
-    fn egress_grant(&self, spec: GrantSpec) -> Result<EgressGrant, BoundaryError> {
+    fn egress_server(&self) -> Result<String, BoundaryError> {
         if let Some(why) = self.egress_unavailable() {
             return Err(BoundaryError::Other(why));
         }
-        let username = spec.client.clone();
-        let token = self
-            .grants
-            .issue(spec)
-            .map_err(|error| BoundaryError::Other(format!("egress grant: {error}")))?;
-        let grants = self.grants.clone();
-        let revoked = token.clone();
-        Ok(EgressGrant::new(
-            format!(
-                "http://{}:{}",
-                self.cfg.runtime.kubernetes.gateway_host, self.cfg.gateway.egress_port
-            ),
-            username,
-            token,
-            move || grants.revoke(&revoked),
+        Ok(format!(
+            "http://{}:{}",
+            self.cfg.runtime.kubernetes.gateway_host, self.cfg.gateway.egress_port
         ))
     }
 
@@ -702,12 +675,6 @@ impl Backend for KubeBackend {
     async fn seeds_cache(&self, base: &str, from_snapshot: bool) -> bool {
         !from_snapshot && self.files_store().holds(base)
     }
-
-    /// Every tree is sent onto the pod's own storage, and from a snapshot
-    /// onto its image's own `/work`.
-    fn workspace_over_image(&self) -> bool {
-        true
-    }
 }
 
 /// Export a volume a running sandbox holds from the sandbox itself, checked
@@ -754,9 +721,8 @@ mod tests {
         KubeBackend::new(&cfg)
     }
 
-    /// The node has a bundle to fetch and a base to pin, so it converges;
-    /// every harness runs on the base; a workspace goes over a snapshot's own
-    /// `/work`. Without a builder nothing is snapshotted.
+    /// The node has a bundle to fetch and a base to pin; every harness runs
+    /// on the base. Without a builder nothing is snapshotted.
     #[tokio::test]
     async fn every_harness_runs_on_the_base() {
         let tmp = tempfile::tempdir().unwrap();
@@ -764,11 +730,9 @@ mod tests {
         cfg.runtime.kind = crate::config::RuntimeKind::Kubernetes;
         cfg.runtime.kubernetes.state_mount = tmp.path().to_path_buf();
         let protocol = KubeBackend::new(&cfg);
-        assert!(protocol.converges());
         assert!(protocol
             .definitions(&cfg)
             .is_some_and(|d| d.contains(&cfg.sandbox.base_image_ref())));
-        assert!(protocol.workspace_over_image());
         assert_eq!(
             crate::environment::harness_image(&cfg),
             crate::sandbox_images::base_image(&cfg)

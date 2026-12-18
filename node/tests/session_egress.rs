@@ -87,9 +87,6 @@ impl Backend for Granting {
     fn harness_host(&self) -> String {
         "tracon-gw".into()
     }
-    fn harness_home(&self) -> String {
-        self.inner.harness_home()
-    }
     async fn reconcile(&self, names: &[String]) {
         self.inner.reconcile(names).await
     }
