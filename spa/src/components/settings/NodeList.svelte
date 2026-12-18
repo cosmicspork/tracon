@@ -13,7 +13,7 @@
   import { clock } from '../../lib/clock.svelte'
   import { formatAge } from '../../lib/format'
   import { harnessFact, nodeHarnesses, nodeReadiness, outboxLine } from '../../lib/nodes'
-  import { limitKey, limitsLine, offeredRuntimes, runtimeName, tierName } from '../../lib/runtimes'
+  import { limitKey, limitsLine, offeredRuntimes, runtimeAbout, runtimeName, tierName } from '../../lib/runtimes'
   import { store } from '../../lib/store.svelte'
 
   const nodes = $derived(store.nodes)
@@ -99,7 +99,7 @@
                 <tbody>
                   {#each offeredRuntimes(node) as r (r.runtime)}
                     <tr>
-                      <td>{runtimeName(r.runtime)} · {tierName(r.tier)}{#if r.default}<small> default</small>{/if}</td>
+                      <td title={runtimeAbout(r.runtime) ?? undefined}>{runtimeName(r.runtime)} · {tierName(r.tier)}{#if r.default}<small> default</small>{/if}</td>
                       <td
                         >{limitsLine(r)}{#if r.limits}<small>{limitKey(r.runtime, 'memory')} · {limitKey(r.runtime, 'cpu')}{r.disk_bytes ? ` · ${limitKey(r.runtime, 'disk')}` : ''}</small>{/if}</td
                       >

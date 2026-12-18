@@ -13,50 +13,53 @@ const fresh: SetupStatus = {
   service_running: false,
   service_failing: false,
   service_error: null,
-  podman: null,
-  container: '/usr/local/bin/container',
-  services: 'running',
-  services_error: null,
+  boundary: [
+    { id: 'container', title: 'Apple container', detail: 'Found at `/usr/local/bin/container`.', done: true, blocking: true },
+    { id: 'services', title: 'container services', detail: 'Running.', done: true, blocking: true },
+  ],
 }
 
 const byId = (s: SetupStatus) => Object.fromEntries(setupSteps(s).map((x) => [x.id, x]))
 
-test('a fresh mac with container running is asked for the service and the CLI', () => {
-  const steps = byId(fresh)
-  expect(steps.container.done).toBe(true)
-  expect(steps.services.done).toBe(true)
-  expect(steps.podman).toBeUndefined()
-  expect(steps.service.done).toBe(false)
-  expect(steps.cli.done).toBe(false)
-  expect(blocked(setupSteps(fresh))).toBe(false)
+test("the runtime's steps come first, as the app words them, then the service and the CLI", () => {
+  const steps = setupSteps(fresh)
+  expect(steps.map((s) => s.id)).toEqual(['container', 'services', 'service', 'cli'])
+  expect(steps[0].title).toBe('Apple container')
+  expect(byId(fresh).service.done).toBe(false)
+  expect(blocked(steps)).toBe(false)
 })
 
-test('a mac without container is pointed at its package, never at Podman', () => {
-  const none = setupSteps({ ...fresh, container: null, services: null })
-  expect(blocked(none)).toBe(true)
-  expect(none.map((s) => s.id)).toEqual(['container', 'service', 'cli'])
-  expect(none[0].href).toBe('https://github.com/apple/container/releases')
-  expect(none[0].hrefLabel).toBeDefined()
+test('a runtime step not done blocks setup, and one the app can look at again offers to', () => {
+  const stopped: SetupStatus = {
+    ...fresh,
+    boundary: [
+      fresh.boundary[0],
+      {
+        id: 'services',
+        title: 'container services',
+        detail: 'Not running.',
+        command: 'container system start --enable-kernel-install',
+        reason: 'apiserver is not running',
+        done: false,
+        blocking: true,
+        retry: true,
+      },
+    ],
+  }
+  expect(blocked(setupSteps(stopped))).toBe(true)
+  expect(byId(stopped).services.retry).toBe(true)
+  expect(byId(stopped).services.reason).toBe('apiserver is not running')
 })
 
-test('stopped and unaskable services both block setup with distinct recovery', () => {
-  const stopped = byId({ ...fresh, services: 'stopped', services_error: 'apiserver is not running' })
-  expect(stopped.services.command).toBe('container system start --enable-kernel-install')
-  expect(stopped.services.reason).toBe('apiserver is not running')
-  const failed = byId({ ...fresh, services: 'error', services_error: 'permission denied' })
-  expect(failed.services.detail).toContain('too old or broken')
-  expect(failed.services.command).toBe('container system status')
-  expect(blocked(setupSteps({ ...fresh, services: 'stopped' }))).toBe(true)
-  expect(blocked(setupSteps({ ...fresh, services: 'error' }))).toBe(true)
-})
-
-test('linux asks for Podman and has no container steps', () => {
-  const linux = { ...fresh, platform: 'linux' as const, container: null, services: null }
-  const missing = setupSteps({ ...linux, podman: null })
-  expect(missing.map((s) => s.id)).toEqual(['podman', 'service', 'cli'])
-  expect(missing[0].href).toBe('https://podman.io/docs/installation')
-  expect(blocked(missing)).toBe(true)
-  expect(blocked(setupSteps({ ...linux, podman: '/usr/bin/podman' }))).toBe(false)
+test('a node that declares no runtime needs none: one done step in its words, nothing blocked', () => {
+  const none = setupSteps({
+    ...fresh,
+    platform: 'linux',
+    boundary: [{ id: 'runtime', title: 'Runtime', detail: 'no runtime: this node runs no sandboxes', done: true, blocking: false }],
+  })
+  expect(none.map((s) => s.id)).toEqual(['runtime', 'service', 'cli'])
+  expect(none[0].detail).toBe('no runtime: this node runs no sandboxes')
+  expect(blocked(none)).toBe(false)
 })
 
 test('everything done under the service', () => {
@@ -88,9 +91,7 @@ test('a service whose node keeps exiting says why, and can be restarted', () => 
   const failing: SetupStatus = {
     ...fresh,
     platform: 'linux',
-    podman: '/usr/bin/podman',
-    container: null,
-    services: null,
+    boundary: [{ id: 'podman', title: 'Podman', detail: 'Found at `/usr/bin/podman`.', done: true, blocking: true }],
     service_installed: true,
     service_failing: true,
     service_error: 'the `omp` harness was removed at the OpenCode cutover.',

@@ -48,7 +48,7 @@ use crate::gateway::proxy::{Grants, Refusal};
 use crate::provider::capabilities::{
     Capabilities, Dns, ImageIdentityKind, Privilege, Route, RuntimeSocket, Tier,
 };
-use crate::provider::described::{size, Facts, Figures, Fitting, Keys};
+use crate::provider::described::{size, Facts, Figures, Fitting, Keys, Words};
 use crate::provider::{Capacity, Handle, ProviderError, ProviderKind, SnapshotId, Status};
 use crate::runner::protocol::ImageIdentity as _;
 use crate::runner::sandbox_files::FilesStore;
@@ -80,7 +80,11 @@ pub static DESCRIBED: Described = Described::new(
         runtime_socket: RuntimeSocket::Absent,
         image_identity: ImageIdentityKind::Exact,
     },
-    "Kubernetes runtime",
+    Words {
+        title: "Kubernetes pod",
+        about: "The node's cluster: each sandbox a pod of its own, with no privileges.",
+        noun: "Kubernetes runtime",
+    },
     Keys {
         memory: "runtime.kubernetes.memory",
         check_memory: "runtime.kubernetes.resources.command.memory_limit",

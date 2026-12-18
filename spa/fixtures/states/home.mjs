@@ -28,6 +28,13 @@ const anthropic = (channels = ['personal', 'work'], o = {}) => ({
   ...o,
 })
 
+// Every runtime the serving node's build carries, as its own row lists them.
+const KNOWN_RUNTIMES = [
+  { runtime: 'podman', title: 'podman', about: "Rootless Podman on the node's own machine: each sandbox a container.", tier: 'container' },
+  { runtime: 'apple', title: 'Apple container', about: "Apple's container CLI on the node's Mac: each sandbox a lightweight VM of its own.", tier: 'microvm' },
+  { runtime: 'kubernetes', title: 'Kubernetes pod', about: "The node's cluster: each sandbox a pod of its own, with no privileges.", tier: 'container' },
+]
+
 const node = (o = {}) => ({
   id: SELF,
   name: 'laptop',
@@ -47,6 +54,7 @@ const node = (o = {}) => ({
   default_channel: 'personal',
   application_version: '0.29.0',
   providers: [anthropic()],
+  known_runtimes: KNOWN_RUNTIMES,
   ...o,
 })
 
@@ -54,6 +62,20 @@ const node = (o = {}) => ({
 const LIMITED = [
   { runtime: 'kubernetes', tier: 'container', default: true, cpu: 1, memory_bytes: 2 * 2 ** 30, disk_bytes: 10 * 2 ** 30, max_sessions: 2, ready: true, limits: true },
 ]
+
+/** A newer peer's runtime this build carries no driver for, as the peer's row names it. */
+const SPRITES = {
+  runtime: 'sprites',
+  tier: 'microvm',
+  default: true,
+  title: 'Fly Sprites',
+  about: 'A Fly.io Sprite for each sandbox: a microVM that keeps its disk between runs.',
+  cpu: 2,
+  memory_bytes: 4 * 2 ** 30,
+  max_sessions: 4,
+  ready: true,
+  limits: true,
+}
 
 const peer = (o = {}) =>
   node({
@@ -65,6 +87,7 @@ const peer = (o = {}) =>
     last_seen_ms: -22000,
     loopback: undefined,
     default_channel: undefined,
+    known_runtimes: undefined,
     providers: [anthropic(['work'], { expires_ms: 4100000, updated_ms: -86400000 })],
     ...o,
   })
@@ -496,7 +519,7 @@ const tauri = (status, { reject = null, hang = false } = {}) => `(() => {
   };
 })()`
 
-const setupStatus = (o = {}) => ({
+const setupStatusOf = (o = {}) => ({
   platform: 'linux',
   owner: 'service',
   node_version: '0.29.0',
@@ -512,8 +535,75 @@ const setupStatus = (o = {}) => ({
   container: null,
   services: null,
   services_error: null,
+  no_runtime: null,
   ...o,
 })
+
+// The runtime's steps as the desktop app words them (`wrapper/src/setup.rs`).
+const boundaryOf = (s) => {
+  if (s.no_runtime) return [{ id: 'runtime', title: 'Runtime', detail: s.no_runtime, done: true, blocking: false }]
+  if (s.platform !== 'macos') {
+    return [
+      s.podman
+        ? { id: 'podman', title: 'Podman', detail: `Found at \`${s.podman}\`.`, done: true, blocking: true }
+        : {
+            id: 'podman',
+            title: 'Podman',
+            detail: 'The boundary the agent runs inside. Install it, then this page picks it up.',
+            href: 'https://podman.io/docs/installation',
+            hrefLabel: 'Podman installation instructions',
+            done: false,
+            blocking: true,
+          },
+    ]
+  }
+  if (!s.container) {
+    return [
+      {
+        id: 'container',
+        title: 'Apple container',
+        detail:
+          'The boundary the agent runs inside: each sandbox is a lightweight VM. It needs macOS 26 on Apple silicon. Install the signed package, then this page picks it up.',
+        href: 'https://github.com/apple/container/releases',
+        hrefLabel: 'container releases',
+        done: false,
+        blocking: true,
+      },
+    ]
+  }
+  const found = { id: 'container', title: 'Apple container', detail: `Found at \`${s.container}\`.`, done: true, blocking: true }
+  const reason = s.services_error ?? undefined
+  const services =
+    s.services === 'running'
+      ? { id: 'services', title: 'container services', detail: 'Running.', done: true, blocking: true }
+      : s.services === 'stopped'
+        ? {
+            id: 'services',
+            title: 'container services',
+            detail: 'Not running. Start them, then retry setup. The flag installs the kernel the VMs boot without asking for it.',
+            command: 'container system start --enable-kernel-install',
+            reason,
+            done: false,
+            blocking: true,
+            retry: true,
+          }
+        : {
+            id: 'services',
+            title: 'container services',
+            detail: 'Could not tell whether they run: the container CLI may be too old or broken. Resolve it, then retry.',
+            command: 'container system status',
+            reason,
+            done: false,
+            blocking: true,
+            retry: true,
+          }
+  return [found, services]
+}
+
+const setupStatus = (o = {}) => {
+  const s = setupStatusOf(o)
+  return { ...s, boundary: boundaryOf(s) }
+}
 
 // The rail is sticky; a full-page shot taken after an act scrolled the page
 // leaves it floating mid-page. Scroll back first.
@@ -664,6 +754,34 @@ export default [
     act: async (page) => {
       await page.locator('.cmp [data-seg="channel"]').click()
       await page.locator('.pop .opt', { hasText: 'work' }).click()
+      await page.locator('.cmp [data-seg="runner"]').click()
+    },
+  },
+  {
+    id: 'home-composer-runtime-unknown',
+    area: 'home',
+    route: '/',
+    title: 'Where it runs: a peer\'s runtime this build has never heard of',
+    note: 'work-pod runs a newer release whose `sprites` runtime this interface knows nothing of: it is named as the peer\'s row names it ("Fly Sprites"), with its tier, figures and readiness, like any other.',
+    api: base({
+      '/api/nodes': [node({ runtimes: LIMITED }), peer({ runtimes: [SPRITES], providers: [anthropic(['personal', 'work'])] })],
+    }),
+    act: async (page) => {
+      await page.locator('.cmp [data-seg="runner"]').click()
+      await page.locator('.pop .opt', { hasText: 'work-pod' }).click()
+      await page.locator('.cmp [data-seg="runtime"]').click()
+    },
+  },
+  {
+    id: 'home-composer-node-unknown-runtime',
+    area: 'home',
+    route: '/',
+    title: 'Which node: one whose runtime this build has never heard of',
+    note: 'The node picker names the peer\'s `sprites` runtime as the peer does, beside this node\'s Kubernetes pod.',
+    api: base({
+      '/api/nodes': [node({ runtimes: LIMITED }), peer({ runtimes: [SPRITES], providers: [anthropic(['personal', 'work'])] })],
+    }),
+    act: async (page) => {
       await page.locator('.cmp [data-seg="runner"]').click()
     },
   },
@@ -1899,6 +2017,14 @@ export default [
     title: 'Desktop setup, nothing installed (Linux)',
     note: 'No Podman, no service, no CLI: install link, disabled Install button (blocked by Podman).',
     init: tauri(setupStatus({ owner: 'none', node_version: null, cli_version: null, service_installed: false, service_running: false, podman: null })),
+  },
+  {
+    id: 'home-setup-desktop-no-runtime',
+    area: 'home',
+    route: '/setup.html',
+    title: 'Desktop setup, the node declares no runtime',
+    note: 'The node that answers declares no `[runtime.<name>]` table: the runtime step is done in the node\'s own words, and nothing asks for Podman.',
+    init: tauri(setupStatus({ podman: null, no_runtime: 'no runtime: this node runs no sandboxes' })),
   },
   {
     id: 'home-setup-desktop-macos-services',

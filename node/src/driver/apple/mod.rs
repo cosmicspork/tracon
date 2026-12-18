@@ -49,7 +49,7 @@ use crate::gateway::proxy::Grants;
 use crate::provider::capabilities::{
     Capabilities, Dns, ImageIdentityKind, Privilege, Route, RuntimeSocket, Tier,
 };
-use crate::provider::described::{size, Facts, Figures, Fitting, Keys};
+use crate::provider::described::{size, Facts, Figures, Fitting, Keys, Words};
 use crate::provider::{Capacity, Handle, ProviderError, ProviderKind, SnapshotId, Status};
 use crate::runner::sandbox_files::FilesStore;
 
@@ -94,7 +94,11 @@ pub static DESCRIBED: Described = Described::new(
         runtime_socket: RuntimeSocket::Absent,
         image_identity: ImageIdentityKind::Exact,
     },
-    "Apple container runtime",
+    Words {
+        title: "Apple container",
+        about: "Apple's container CLI on the node's Mac: each sandbox a lightweight VM of its own.",
+        noun: "Apple container runtime",
+    },
     Keys {
         memory: "runtime.apple.memory",
         check_memory: "runtime.apple.memory",

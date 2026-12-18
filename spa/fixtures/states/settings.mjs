@@ -94,6 +94,13 @@ const HARNESSES = [
 // What each node's sandboxes give a session, as a current build says.
 const PODMAN = { runtime: 'podman', tier: 'container', default: true, cpu: 4, memory_bytes: 8 * 2 ** 30, disk_bytes: 40 * 2 ** 30, max_sessions: 3, ready: true, not_ready: null, limits: true }
 
+// Every runtime the serving node's build carries, as its own row lists them.
+const KNOWN_RUNTIMES = [
+  { runtime: 'podman', title: 'podman', about: "Rootless Podman on the node's own machine: each sandbox a container.", tier: 'container' },
+  { runtime: 'apple', title: 'Apple container', about: "Apple's container CLI on the node's Mac: each sandbox a lightweight VM of its own.", tier: 'microvm' },
+  { runtime: 'kubernetes', title: 'Kubernetes pod', about: "The node's cluster: each sandbox a pod of its own, with no privileges.", tier: 'container' },
+]
+
 const selfNode = (over = {}) => ({
   id: SELF,
   name: 'laptop',
@@ -112,6 +119,7 @@ const selfNode = (over = {}) => ({
   default_channel: 'personal',
   application_version: '0.29.0',
   runtimes: [PODMAN],
+  known_runtimes: KNOWN_RUNTIMES,
   ...over,
 })
 const peerNode = (over = {}) => ({
@@ -1788,6 +1796,30 @@ export default [
         }),
         peerNode({ runtimes: [{ runtime: 'podman', tier: 'container', default: true, cpu: 8, memory_bytes: 16 * 2 ** 30, max_sessions: 3, ready: true, limits: true }] }),
         goneNode(),
+      ],
+    },
+  }),
+  S('mesh-runtime-unknown', '/settings#everywhere', "Nodes: a peer's runtime this build has never heard of", {
+    note: "work-pod runs a newer release whose `sprites` runtime this interface carries nothing for: it is named and described as the peer's row says (\"Fly Sprites\", microVM), with its figures and keys like any other.",
+    over: {
+      '/api/nodes': [
+        selfNode(),
+        peerNode({
+          runtimes: [
+            {
+              runtime: 'sprites',
+              tier: 'microvm',
+              default: true,
+              title: 'Fly Sprites',
+              about: 'A Fly.io Sprite for each sandbox: a microVM that keeps its disk between runs.',
+              cpu: 2,
+              memory_bytes: 4 * 2 ** 30,
+              max_sessions: 4,
+              ready: true,
+              limits: true,
+            },
+          ],
+        }),
       ],
     },
   }),

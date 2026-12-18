@@ -1388,6 +1388,23 @@ async fn the_node_says_which_build_it_and_its_interface_are() {
     assert_eq!(health["build"], json!(build));
 }
 
+/// The interface names a runtime by what its driver says, so a session or a
+/// peer that names one this node does not run still reads right.
+#[tokio::test]
+async fn the_node_lists_every_runtime_its_build_carries() {
+    let n = node();
+    let (_, v) = call(&n, "GET", "/api/node", Some(LOCAL), None).await;
+    let known = v["known_runtimes"].as_array().expect("known_runtimes");
+    let names: Vec<_> = known
+        .iter()
+        .map(|r| r["runtime"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, tracon::driver::registry::names());
+    let apple = known.iter().find(|r| r["runtime"] == "apple").unwrap();
+    assert_eq!(apple["title"], json!("Apple container"));
+    assert_eq!(apple["tier"], json!("microvm"));
+}
+
 fn session_on(id: &str, channel: &str, state: &str) -> tracon::store::SessionRow {
     tracon::store::SessionRow {
         id: id.into(),

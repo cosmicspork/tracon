@@ -14,17 +14,14 @@ export interface SetupStatus {
   service_failing: boolean
   // What the node said as it exited, while it is failing.
   service_error: string | null
-  // Linux only: rootless Podman, the boundary there.
-  podman: string | null
-  // macOS only: Apple's container CLI, the boundary there, and whether its
-  // services run.
-  container: string | null
-  services: 'running' | 'stopped' | 'error' | null
-  services_error: string | null
+  // The runtime's steps, worded by the app beside what finds the runtime
+  // this machine runs, or one done step in the node's own words when the
+  // node that answers declares no runtime.
+  boundary: SetupStep[]
 }
 
 export interface SetupStep {
-  id: 'podman' | 'container' | 'services' | 'service' | 'cli'
+  id: string
   title: string
   /** A sentence; a path in it is between backticks, and is shown as code. */
   detail: string
@@ -37,6 +34,8 @@ export interface SetupStep {
   done: boolean
   // Nothing after it can work until it is done.
   blocking: boolean
+  // Looking again can change it, so the page offers to.
+  retry?: boolean
 }
 
 function serviceStep(s: SetupStatus): SetupStep {
@@ -83,68 +82,8 @@ function cliStep(s: SetupStatus): SetupStep {
   return { ...step, done: true, detail: `v${s.cli_version} at \`${s.cli_path}\`.` }
 }
 
-// Linux: rootless Podman.
-function podmanSteps(s: SetupStatus): SetupStep[] {
-  return [
-    s.podman
-      ? { id: 'podman', title: 'Podman', done: true, blocking: true, detail: `Found at \`${s.podman}\`.` }
-      : {
-          id: 'podman',
-          title: 'Podman',
-          done: false,
-          blocking: true,
-          detail: 'The boundary the agent runs inside. Install it, then this page picks it up.',
-          href: 'https://podman.io/docs/installation',
-          hrefLabel: 'Podman installation instructions',
-        },
-  ]
-}
-
-// macOS: Apple Containerization, each sandbox a VM of its own.
-function containerSteps(s: SetupStatus): SetupStep[] {
-  if (!s.container) {
-    return [
-      {
-        id: 'container',
-        title: 'Apple container',
-        done: false,
-        blocking: true,
-        detail:
-          'The boundary the agent runs inside: each sandbox is a lightweight VM. It needs macOS 26 on Apple silicon. Install the signed package, then this page picks it up.',
-        href: 'https://github.com/apple/container/releases',
-        hrefLabel: 'container releases',
-      },
-    ]
-  }
-  const found: SetupStep = { id: 'container', title: 'Apple container', done: true, blocking: true, detail: `Found at \`${s.container}\`.` }
-  const services: SetupStep =
-    s.services === 'running'
-      ? { id: 'services', title: 'container services', done: true, blocking: true, detail: 'Running.' }
-      : s.services === 'stopped'
-        ? {
-            id: 'services',
-            title: 'container services',
-            done: false,
-            blocking: true,
-            detail: 'Not running. Start them, then retry setup. The flag installs the kernel the VMs boot without asking for it.',
-            reason: s.services_error ?? undefined,
-            command: 'container system start --enable-kernel-install',
-          }
-        : {
-            id: 'services',
-            title: 'container services',
-            done: false,
-            blocking: true,
-            detail: 'Could not tell whether they run: the container CLI may be too old or broken. Resolve it, then retry.',
-            reason: s.services_error ?? undefined,
-            command: 'container system status',
-          }
-  return [found, services]
-}
-
 export function setupSteps(s: SetupStatus): SetupStep[] {
-  const boundary = s.platform === 'macos' ? containerSteps(s) : podmanSteps(s)
-  return [...boundary, serviceStep(s), cliStep(s)]
+  return [...s.boundary, serviceStep(s), cliStep(s)]
 }
 
 // One line for Settings: who runs the node, or why nothing is.

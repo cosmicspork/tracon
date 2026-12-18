@@ -13,6 +13,7 @@ import { exhaustionNote } from './exhaustion'
 import { formatBytes } from './data'
 import { formatDuration, formatTokens } from './format'
 import { toolName } from './nodetools'
+import { retiredRuntime } from './runtimes'
 import { subagentOf, type Subagent } from './subagents'
 import type { Event, SessionExhaustion } from './types'
 
@@ -326,7 +327,8 @@ export function sessionImage(payload: Record<string, unknown>): string {
       return note ? ` · on the stock base: ${note}` : ''
     case 'prepared snapshot':
       return " · from the repository's prepared snapshot"
-    // An older node's session on DigitalOcean, in the image given for it.
+    // An older node's session on a runtime no build runs any more, in the
+    // image given for it.
     case 'operator image':
       return " · in the operator's image"
   }
@@ -576,18 +578,19 @@ export function eventLine(e: Event): EventLine | null {
       return line('sys', [`budget ${verb}`, `${side(from)} → ${side(to)}${to === 0 ? '' : ' tokens'}`])
     }
     case 'placement': {
-      // Where the session runs, when the node had to decide it. DigitalOcean,
-      // the card that asked about it and checks placed apart are an older
-      // node's, read back from its sessions.
-      const where = (v: unknown) => (str(v) === 'digitalocean' ? 'DigitalOcean' : str(v) ? `this node (${str(v)})` : '')
+      // Where the session runs, when the node had to decide it. A runtime no
+      // build runs any more, the card that asked about it and checks placed
+      // apart are an older node's, read back from its sessions.
+      const retired = (v: unknown) => retiredRuntime(str(v))
+      const where = (v: unknown) => retired(v)?.name ?? (str(v) ? `this node (${str(v)})` : '')
       if (str(p.for) === 'checks') {
-        if (str(p.decision) === 'place' && str(p.provider) === 'digitalocean')
-          return line('mark', ['checks ran on DigitalOcean', str(p.short)])
+        const gone = retired(p.provider)
+        if (str(p.decision) === 'place' && gone) return line('mark', [`checks ran on ${gone.name}`, str(p.short)])
         return line('sys', ['checks run on this node', str(p.short) ? `in its line: ${str(p.short)}` : ''])
       }
       switch (str(p.decision)) {
         case 'place':
-          return line(str(p.provider) === 'digitalocean' ? 'mark' : 'sys', [`runs on ${where(p.provider)}`])
+          return line(retired(p.provider) ? 'mark' : 'sys', [`runs on ${where(p.provider)}`])
         case 'ask':
           return line('wait', [`asked whether to run on ${where(p.offer) || 'another provider'}`, str(p.reason)])
         case 'refuse':

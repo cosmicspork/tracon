@@ -24,6 +24,11 @@
     ],
     "checked_at_ms": -420000,
     "is_self": true,
+    "known_runtimes": [
+      { "runtime": "podman", "title": "podman", "about": "Rootless Podman on the node's own machine: each sandbox a container.", "tier": "container" },
+      { "runtime": "apple", "title": "Apple container", "about": "Apple's container CLI on the node's Mac: each sandbox a lightweight VM of its own.", "tier": "microvm" },
+      { "runtime": "kubernetes", "title": "Kubernetes pod", "about": "The node's cluster: each sandbox a pod of its own, with no privileges.", "tier": "container" }
+    ],
     "work": { "priority_levels": [{ "name": "Urgent", "value": 4 }, { "name": "Priority", "value": 3 }, { "name": "Planned", "value": 2 }, { "name": "Backlog", "value": 1 }], "default_priority": 2 },
     "reachable": true,
     "last_seen_ms": null,
@@ -70,6 +75,11 @@
       ],
       "checked_at_ms": -420000,
       "is_self": true,
+      "known_runtimes": [
+        { "runtime": "podman", "title": "podman", "about": "Rootless Podman on the node's own machine: each sandbox a container.", "tier": "container" },
+        { "runtime": "apple", "title": "Apple container", "about": "Apple's container CLI on the node's Mac: each sandbox a lightweight VM of its own.", "tier": "microvm" },
+        { "runtime": "kubernetes", "title": "Kubernetes pod", "about": "The node's cluster: each sandbox a pod of its own, with no privileges.", "tier": "container" }
+      ],
       "work": { "priority_levels": [{ "name": "Urgent", "value": 4 }, { "name": "Priority", "value": 3 }, { "name": "Planned", "value": 2 }, { "name": "Backlog", "value": 1 }], "default_priority": 2 },
       "reachable": true,
       "last_seen_ms": null,

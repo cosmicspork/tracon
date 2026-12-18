@@ -3207,6 +3207,13 @@ mod records {
         pub tier: String,
         #[serde(default)]
         pub default: bool,
+        /// What a person calls it, and one line on what it is, as its
+        /// driver says: so an interface that has never heard of a runtime a
+        /// newer node runs can still name it. Absent from older builds.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub title: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub about: Option<String>,
         /// The memory a session's sandbox gets there, when the node holds it
         /// to a figure (`provider::memory::limit`): what "start again with
         /// more memory" compares. Absent from older builds.
