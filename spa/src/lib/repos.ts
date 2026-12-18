@@ -156,11 +156,13 @@ export function buildLine(build: RepoImageBuild): string {
   const what =
     build.kind === 'base'
       ? 'image'
-      : build.kind === 'trial'
-        ? 'image tried by a session'
-        : build.kind === 'snapshot'
-          ? 'prepared snapshot'
-          : build.kind
+      : build.kind === 'tools'
+        ? 'tools image'
+        : build.kind === 'trial'
+          ? 'image tried by a session'
+          : build.kind === 'snapshot'
+            ? 'prepared snapshot'
+            : build.kind
   const from = build.source_ref ? ` from ${build.source_ref} ${build.source_commit.slice(0, 12)}` : ''
   if (build.status === 'building') return `${what}${from} · building…`
   if (build.status === 'failed') return `${what}${from} · failed: ${build.error}`

@@ -1327,6 +1327,54 @@ export default [
       await page.locator('.builds details').first().evaluate((el) => (el.open = true))
     },
   }),
+  S('repositories-tools-image', '/settings#channels', "Repositories: the node's tools image, built", {
+    note: '`[sandbox] build` names steps: its image sits above the entries, and step-built entries say they build on it.',
+    over: withRepos({
+      ...REPO_ENV,
+      tools: {
+        steps: ['apt-get update', 'apt-get install -y --no-install-recommends just libssl-dev'],
+        hosts: ['snapshot.ubuntu.com', 'archive.ubuntu.com', 'security.ubuntu.com'],
+        build: build({ id: 't-1', repo_path: '', kind: 'tools', source_ref: '', source_commit: '', image: 'localhost/tracon-tools@sha256:7d2e…' }),
+        image: 'localhost/tracon-tools@sha256:7d2e…',
+        refused: null,
+        busy: false,
+      },
+      entries: [
+        ...REPO_ENV.entries,
+        {
+          entry: { path: 'github.com/op/site', build: ['apt-get install -y --no-install-recommends hugo'], egress: ['apt'] },
+          builds: [build({ id: 'b-5', repo_path: '/var/lib/tracon/repos/github.com/op/site', tools_image: 'localhost/tracon-tools@sha256:7d2e…' })],
+        },
+      ],
+    }),
+  }),
+  S('repositories-tools-image-failed', '/settings#channels', "Repositories: the node's tools image failed a step", {
+    note: 'A failed step is named with its exit status; sessions and builds are refused with that until it is built again.',
+    over: withRepos({
+      ...REPO_ENV,
+      tools: {
+        steps: ['apt-get update', 'apt-get install -y --no-install-recommends jusst'],
+        hosts: ['snapshot.ubuntu.com'],
+        build: build({
+          id: 't-2',
+          repo_path: '',
+          kind: 'tools',
+          source_ref: '',
+          source_commit: '',
+          image: '',
+          status: 'failed',
+          error: 'build step 2 failed (exit 100): podman build exited 100',
+          log_tail: 'STEP 5/7: RUN ["/bin/sh","-ec","apt-get install -y --no-install-recommends jusst"]\nE: Unable to locate package jusst\nError: building at STEP "RUN ...": exit status 100',
+        }),
+        image: null,
+        refused: "the node's tools image ([sandbox] build) did not build: build step 2 failed (exit 100): podman build exited 100; `tracon repo build --tools` tries again",
+        busy: false,
+      },
+    }),
+    act: async (page) => {
+      await page.locator('.tools details').first().evaluate((el) => (el.open = true))
+    },
+  }),
   S('repositories-empty', '/settings#channels', 'Repositories: no entries', {
     over: withRepos({ ...REPO_ENV, entries: [] }),
   }),

@@ -736,6 +736,10 @@ async fn make_snapshot(
             parent_image: &inputs.image,
         })
         .map_err(|error| error.to_string())?;
+    let tools = crate::tools_image::under(store, &inputs.image);
+    if !tools.is_empty() {
+        let _ = store.set_repo_image_tools(&row, &tools);
+    }
     let made = async {
         let tree = crate::review::snapshot_candidate(
             &repo_path,

@@ -118,14 +118,15 @@ pub async fn reconcile(backend: &dyn Backend, cfg: &Config, store: &Store, me: &
     rebuilt
 }
 
-/// Whether a clone of the repository is built from `build` steps while the
-/// stock base they stand on is not pinned yet: not a failure of the recipe,
-/// only a boundary still converging.
+/// Whether a clone of the repository is built from `build` steps, or on the
+/// node's tools image, while the stock base they stand on is not pinned yet:
+/// not a failure of the recipe, only a boundary still converging.
 fn waits_for_pinned_base(cfg: &Config, clones: &[PathBuf]) -> bool {
+    let tools = crate::tools_image::layer(cfg).is_some();
     crate::sandbox_images::active_base().is_none()
         && clones.iter().any(|clone| {
             crate::repo_image::building_entry(cfg, clone)
-                .is_some_and(|entry| !entry.build.is_empty())
+                .is_some_and(|entry| tools || !entry.build.is_empty())
         })
 }
 

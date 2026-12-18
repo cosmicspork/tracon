@@ -2297,6 +2297,12 @@ const MIGRATIONS: &[&str] = &[
     r#"
     ALTER TABLE session ADD COLUMN sandbox_paused_ms INTEGER;
     "#,
+    // 121: the node's tools image (`[sandbox] build`) a build stood on, by
+    // digest; empty for one on the stock base. A tools image is kept while a
+    // current build names it here.
+    r#"
+    ALTER TABLE repo_image ADD COLUMN tools_image TEXT NOT NULL DEFAULT '';
+    "#,
 ];
 
 /// Migrations that SQL alone cannot express, run right after the numbered

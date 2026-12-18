@@ -657,6 +657,22 @@ export default [
     }),
   },
   {
+    id: 'sessions-starting-tools-image',
+    area: 'sessions',
+    route: `/sessions/${S.starting.id}`,
+    title: "Starting: building the node's tools image first",
+    note: "`[sandbox] build` is set and its image is not built yet: the session waits for it, then for the repository's image on it.",
+    since: 'the node tools image',
+    api: page(S.starting, {
+      events: [
+        ev(S.starting.id, 'worktree', { path: S.starting.worktree_path, branch: 'fix/egress-retry', base: 'origin/main', main_checkout_dirty: false }, -38000),
+        ev(S.starting.id, 'repo_image', { status: 'building', tools: true }, -37000),
+        ev(S.starting.id, 'repo_image', { status: 'building', repo: '/home/op/src/orbit' }, -20000),
+      ],
+      detail: { usage: { ...usageReconciled, state: null, gateway_tokens: 0, harness_tokens: 0, charged_tokens: 0, cache_read_tokens: 0 } },
+    }),
+  },
+  {
     id: 'sessions-starting-prepare-failed',
     area: 'sessions',
     route: `/sessions/${S.starting.id}`,

@@ -148,6 +148,7 @@ test('a build reads as what it is and how it stands', () => {
     'prepared snapshot · ready',
   )
   expect(buildLine({ ...build, kind: 'trial' })).toBe('image tried by a session from origin/main 5a2bcd4d15b3 · ready')
+  expect(buildLine({ ...build, kind: 'tools', repo_path: '', source_ref: '', source_commit: '' })).toBe('tools image · ready')
 })
 
 test('a repository save is per-entry operations, and an untouched table sends none', () => {

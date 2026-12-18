@@ -2214,6 +2214,24 @@ export interface RepoImageBuild {
   warnings: string[]
   started_ms: number
   finished_ms: number | null
+  /** The node's tools image (`[sandbox] build`) it stood on; empty on the stock base. */
+  tools_image?: string
+}
+
+/** The node's tools image: `[sandbox] build`'s steps on the stock base, which
+    every repository's image and every session without one starts from. */
+export interface RepoToolsImage {
+  steps: string[]
+  /** The hosts the steps reach, presets expanded. */
+  hosts: string[]
+  /** The latest build of the current steps on the current base. */
+  build: RepoImageBuild | null
+  /** The image sessions and repository builds start from, once built. */
+  image: string | null
+  /** Why nothing starts from it now: a failed step, or a runtime that cannot build. */
+  refused: string | null
+  /** A build is under way, or waiting for one. */
+  busy: boolean
 }
 
 /** How one node's builds of a channel's repository stand against its current record. */
@@ -2288,6 +2306,8 @@ export interface RepoEnvironmentsSaved {
 
 export interface RepoEnvironments {
   can_build: boolean
+  /** The node's tools image, when `[sandbox] build` names steps. */
+  tools?: RepoToolsImage | null
   /** node.toml's version: a save names the one its table was read from. */
   hash: string
   /** Preset name, and the hosts it opens. */

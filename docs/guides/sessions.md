@@ -326,13 +326,14 @@ logs or evidence; `tracon gc` and Runtime storage show the last run and the next
 
 On Podman and Apple it lists images too, class by class with about what each frees and a total.
 Every image a node builds or commits (a build-steps image, a prepared snapshot, a
-repository's Dockerfile image and the `-src` image under it) carries two
+repository's Dockerfile image and the `-src` image under it, the node's tools image) carries two
 labels naming its owner, `io.tracon.node.prefix` (the `resource_prefix`) and
 `io.tracon.node.id`, and only images carrying this node's pair are ever removed:
 
 | Class | Removed with `--apply` |
 |---|---|
 | `base` | a `tracon-sandbox-base` other than the one the node pins, once nothing is built on it. Pulled bases carry no owner label, so a node with a prefix of its own leaves them to the default node unless `--adopt-unlabelled` |
+| `tools` | a tools image (`[sandbox] build`) other than the node's current one, once no current repository image or snapshot records it and no open session runs on it |
 | `repository` | a repository image no current build, snapshot or open session uses. A repository no `[[repo]]` entry names, and no open session runs on, has no current build (a managed clone whose entry was removed included) |
 | `snapshot` | a prepared snapshot that is no repository's current one |
 | `dangling` | a `<none>` image of this node's whose tag a later build took |
@@ -720,6 +721,36 @@ checks = ["just check"]
 Settings → Channels → Repositories offers it as *Build steps on the stock base*, and
 `tracon repo set <path> --build "apt-get update" --build "…" --egress apt` sets it from a
 shell. On any other node the key is refused at load, naming the setting it needs.
+
+**Tools every repository needs.** What all of a node's repositories want (`just`, a
+system library, a CLI) goes in `[sandbox] build` instead of each entry. Its steps make
+the node's **tools image**, on the pinned base, the same way a repository's `build`
+steps do, and everything starts from it: each repository's image (its steps, or its
+Dockerfile, whose `${TRACON_SANDBOX_BASE}` is then the tools image), and every session
+and check of a repository with no image of its own.
+
+```toml
+[sandbox]
+build = [
+  "apt-get update && apt-get install -y --no-install-recommends just libssl-dev && rm -rf /var/lib/apt/lists/*",
+]
+egress = ["apt"]
+```
+
+The chain is the stock base, then the tools image, then a repository's own `build` (if
+any), then its `prepare`, snapshotted. The tools image is keyed on the base's digest,
+the steps and `egress`, and the repository images and snapshots on it are keyed on its
+digest, so editing a step rebuilds the tools image and then, as each is next needed,
+every repository's image and snapshot on it. A `[sandbox] base_image` of your own is
+the base it builds on. It is built once, when a session, check or build first needs it,
+or now with `tracon repo build --tools` (Settings → Channels → Repositories shows it
+above the entries). A step that fails is named with its exit status, and until you
+build it again sessions and builds are refused with that reason, never run on the bare
+base; a runtime that cannot build steps says so the same way. The steps come only from
+`node.toml`: no repository names them, and no other node receives them. Without
+`[sandbox] build`, nothing changes. `tracon gc` lists a superseded tools image as
+class `tools` and removes it once no current repository image, snapshot or open
+session stands on it.
 
 Install what sessions need where uid 65532 can read and run it: under `/usr/local`
 (its `bin` is on `PATH`), not root's home. For rustup, set `CARGO_HOME=/usr/local/cargo`

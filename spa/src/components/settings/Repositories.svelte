@@ -81,7 +81,9 @@
   }
   const presets = $derived(loaded?.presets ?? [])
   const building = $derived(
-    loaded?.entries.some((item) => item.builds.some((build) => build.status === 'building')) ?? false,
+    (loaded?.entries.some((item) => item.builds.some((build) => build.status === 'building')) ?? false) ||
+      loaded?.tools?.busy === true ||
+      loaded?.tools?.build?.status === 'building',
   )
 
   // The form is seeded from the node once, and again only after a save: a
@@ -299,6 +301,21 @@
     }
   }
 
+  async function buildTools() {
+    if (busy) return
+    busy = 'build:tools'
+    note = ''
+    try {
+      await api.buildToolsImage()
+      await new Promise((resolve) => setTimeout(resolve, 700))
+      await load(false)
+    } catch (cause) {
+      error = cause instanceof Error ? cause.message : String(cause)
+    } finally {
+      busy = ''
+    }
+  }
+
   async function build(repo: string) {
     if (busy) return
     busy = `build:${repo}`
@@ -440,6 +457,35 @@
     </div>
   {/if}
 
+  {#if loaded?.tools}
+    {@const tools = loaded.tools}
+    {@const tone = tools.refused && !tools.busy ? 'crit' : tools.build?.status === 'building' || tools.busy ? 'run' : tools.image ? 'ok' : 'flat'}
+    <div class="srow tools tone-{tone}">
+        <div class="grow">
+          <p class="nm">The node's tools image</p>
+          <p class="body">
+            {tools.steps.length} step{tools.steps.length === 1 ? '' : 's'} from <code>[sandbox] build</code> on the stock base{tools.hosts.length ? `, reaching ${tools.hosts.join(', ')}` : ''}.
+            Every repository's image, and every session with no entry here, starts from it.
+          </p>
+          <div class="qrow-meta">
+            <span>{tools.build ? buildLine(tools.build) : tools.busy ? 'tools image · building…' : 'tools image · not built · builds on first use'}</span>
+            {#if tools.image}<span><code>{tools.image}</code></span>{/if}
+          </div>
+          {#if tools.refused && !tools.busy}<p class="note crit" role="alert">{tools.refused}</p>{/if}
+          {#if tools.build?.status === 'failed' && tools.build.log_tail}
+            <details><summary>Build output</summary><pre>{tools.build.log_tail}</pre></details>
+          {/if}
+        </div>
+        {#if loaded.can_build}
+          <div class="ra">
+            <button class="lnk" type="button" onclick={() => void buildTools()} disabled={busy !== '' || tools.busy || tools.build?.status === 'building'}>
+              {busy === 'build:tools' ? 'Starting…' : tools.build ? 'Build again' : 'Build now'}
+            </button>
+          </div>
+        {/if}
+    </div>
+  {/if}
+
   {#if loaded}
     {#if forms.length === 0 && removing.length === 0}
       <p class="dim">None. Every repository uses the harness image and runs no required checks.</p>
@@ -463,7 +509,7 @@
           <small class="qrow-meta">
             {#if built.length}<span class="chip solid">{built.some((b) => b.status === 'failed') ? 'build failed' : built.some((b) => b.status === 'building') ? 'building' : 'image ready'}</span>{/if}
             <span>
-            {form.source === 'dockerfile' ? `builds ${form.dockerfile || '…'}` : form.source === 'build' ? 'build steps on the base' : form.source === 'image' ? 'pinned image' : 'harness image'}{form.sessionEgress ? ' · registries open to sessions' : ''}{words(form.serviceVolumes).length ? ` · keeps ${words(form.serviceVolumes).join(', ')} data` : ''}{owner ? ` · ${owner.name}'s setup` : ''}</span>
+            {form.source === 'dockerfile' ? `builds ${form.dockerfile || '…'}` : form.source === 'build' ? `build steps on the ${loaded.tools ? 'tools image' : 'base'}` : form.source === 'image' ? 'pinned image' : 'harness image'}{form.sessionEgress ? ' · registries open to sessions' : ''}{words(form.serviceVolumes).length ? ` · keeps ${words(form.serviceVolumes).join(', ')} data` : ''}{owner ? ` · ${owner.name}'s setup` : ''}</span>
           </small>
         </summary>
         {#if owner}
@@ -500,13 +546,13 @@
             <span>Image</span>
             <select class="select" bind:value={form.source}>
               <option value="dockerfile">Built from its Dockerfile</option>
-              <option value="build">Build steps on the stock base</option>
+              <option value="build">Build steps on the {loaded.tools ? "node's tools image" : 'stock base'}</option>
               <option value="image">Pinned by hand</option>
               <option value="harness">The harness image</option>
             </select>
             <small>
               {#if form.source === 'dockerfile'}From the default branch. Devcontainer hooks and services are ignored.
-              {:else if form.source === 'build'}Run as root on the pinned base; sessions run as its user.
+              {:else if form.source === 'build'}Run as root on {loaded.tools ? "the node's tools image" : 'the pinned base'}; sessions run as its user.
               {:else if form.source === 'image'}Digest-pinned; you keep it current.
               {:else}No project toolchain.{/if}
             </small>
@@ -666,7 +712,10 @@
   .entry[open] { padding-bottom: 12px; border-bottom: 1px solid var(--rule); }
   .entry > :not(summary) { margin-left: 14px; margin-right: 4px; }
   .entry-foot { margin-top: 4px; }
-  .waiting .body { margin: 2px 0 6px; }
+  .waiting .body, .tools .body { margin: 2px 0 6px; }
+  .tools { margin-bottom: 12px; }
+  .tools code { font: 12px var(--mono); overflow-wrap: anywhere; }
+  .tools pre { white-space: pre-wrap; font-size: 11.5px; max-height: 12em; overflow: auto; }
   .waiting .option { display: flex; gap: 8px 14px; align-items: center; justify-content: space-between; flex-wrap: wrap; font-size: 12.5px; margin: 4px 0 0 12px; }
   .bad, .error { color: var(--crit); }
   .dim, .note, .error { margin: 0; font-size: 12.5px; }

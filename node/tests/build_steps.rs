@@ -305,3 +305,219 @@ async fn a_repository_built_from_steps_prepares_snapshots_and_starts() {
     assert!(log.contains("mirror 200"), "{log}");
     let _ = podman(&["image", "rm", "-f", &tag]);
 }
+
+/// `[sandbox] build` against real Podman: the node's tools image is built
+/// once on the pinned base, a repository's own steps are built on it and its
+/// snapshot prepared there, a run with no image of its own finds the tools
+/// in it, and an edited step builds a new tools image that the repository's
+/// next build stands on.
+#[tokio::test]
+#[ignore = "needs real Podman; run with TRACON_PODMAN_TESTS=1"]
+async fn the_nodes_tools_image_is_under_every_repository() {
+    if !requested() {
+        return;
+    }
+    support::state::isolate();
+    let base = std::env::var("TRACON_SANDBOX_BASE").expect("TRACON_SANDBOX_BASE");
+    assert!(podman(&["image", "exists", &base]).is_some(), "{base}");
+    let bundle =
+        PathBuf::from(std::env::var("TRACON_SANDBOX_BUNDLE").expect("TRACON_SANDBOX_BUNDLE"));
+    let prefix = std::env::var("TRACON_BUILD_STEPS_TEST_PREFIX")
+        .unwrap_or_else(|_| "tracon-test-steps-".into());
+    claim_resource_prefix(prefix.trim_end_matches('-'));
+
+    let repo_dir = tempfile::tempdir().unwrap();
+    let repo = repo_dir.path().join(format!("{prefix}tooled"));
+    // One with no image of its own: prepared in the tools image itself.
+    let plain = repo_dir.path().join(format!("{prefix}plain"));
+    for dir in [&repo, &plain] {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("README"), "tooled\n").unwrap();
+        git(dir, &["init", "-q", "-b", "main"]);
+        git(dir, &["add", "."]);
+        git(dir, &["commit", "-q", "-m", "one"]);
+    }
+
+    let _cleanup = Cleanup {
+        prefix: prefix.clone(),
+        repo_image: format!("localhost/{prefix}repo-{prefix}tooled-"),
+    };
+    let short = tempfile::Builder::new()
+        .prefix("bst")
+        .tempdir_in("/tmp")
+        .unwrap();
+
+    let mut cfg = Config::default();
+    cfg.boundary.resource_prefix = tracon::config::resource_prefix().to_string();
+    tracon::driver::podman::table::settings_mut(&mut cfg).gateway_name = format!("{prefix}gw");
+    cfg.gateway.harness_listen = HarnessListen::Unix(short.path().join("harness.sock"));
+    cfg.sandbox.base_image = Some(base.clone());
+    cfg.sandbox.bundle = Some(bundle);
+    // `tree` is not in the base, so its presence is the tools image's.
+    cfg.sandbox.build = vec![
+        "apt-get update".into(),
+        "apt-get install -y --no-install-recommends tree".into(),
+        "rm -rf /var/lib/apt/lists/*".into(),
+    ];
+    cfg.sandbox.egress = vec!["apt".into()];
+    cfg.repo = vec![
+        Repo {
+            path: repo.clone(),
+            build: vec!["echo repo-layer > /usr/local/share/repo-layer".into()],
+            prepare: vec![
+                "tree --version > /cache/tree && cat /usr/local/share/repo-layer > /cache/layer"
+                    .into(),
+            ],
+            ..Default::default()
+        },
+        Repo {
+            path: plain.clone(),
+            prepare: vec!["tree --version > /cache/tree".into()],
+            ..Default::default()
+        },
+    ];
+    tracon::config::validate_sandbox(&cfg).unwrap();
+    tracon::config::validate_repos(&cfg.repo).unwrap();
+    tracon::driver::podman::base::converge(&cfg).await.unwrap();
+    let pinned = tracon::sandbox_images::base_image(&cfg);
+    let backend = tracon::driver::Boundary::for_config(&Arc::new(cfg.clone())).unwrap();
+    let store = tracon::store::Store::open_in_memory().unwrap();
+
+    let began = Instant::now();
+    let tools = tracon::tools_image::ensure(&backend, &cfg, &store, false)
+        .await
+        .unwrap()
+        .expect("a tools image");
+    eprintln!("tools image built in {:?}: {tools}", began.elapsed());
+    assert!(
+        tools.starts_with(&tracon::tools_image::image_name()),
+        "{tools}"
+    );
+    let began = Instant::now();
+    let again = tracon::tools_image::ensure(&backend, &cfg, &store, false).await;
+    assert_eq!(again, Ok(Some(tools.clone())));
+    eprintln!("current again in {:?}", began.elapsed());
+    let row = store
+        .ready_repo_image(tracon::tools_image::ROW_PATH, tracon::tools_image::KIND)
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.parent_image, pinned);
+
+    // A run with no image of its own is in the tools image.
+    assert_eq!(tracon::environment::harness_image(&cfg), tools);
+    let mut spec = RunSpec::for_harness(&cfg, "claude");
+    spec.image = tracon::environment::harness_image(&cfg);
+    let runner: Arc<dyn Runner> =
+        tracon::driver::podman::protocol_runner(&Arc::new(cfg.clone()), spec);
+    let out = runner
+        .run_capture(RunnerCommand {
+            argv: vec!["sh".into(), "-c".into(), "id -u; tree --version".into()],
+            name: format!("{prefix}bare"),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let said = text(&out.stdout);
+    assert!(out.status.success(), "{said}{}", text(&out.stderr));
+    assert!(said.starts_with("65532\ntree v"), "{said}");
+
+    // A repository with no image of its own is prepared and snapshotted in
+    // it, and its snapshot says so.
+    let environment = tracon::environment::environment_for(&cfg, &store, Some(&plain));
+    assert_eq!(environment.image, tools);
+    let began = Instant::now();
+    tracon::sandbox_images::snapshot_for(&backend, &cfg, &store, &plain, &environment, true)
+        .await
+        .expect("the plain repository's snapshot");
+    let prepared = store
+        .ready_repo_image(&plain.to_string_lossy(), tracon::sandbox_images::SNAPSHOT)
+        .unwrap()
+        .unwrap();
+    assert_eq!(prepared.tools_image, tools);
+    eprintln!("plain repository prepared on it in {:?}", began.elapsed());
+
+    // The repository's steps on it, its snapshot prepared in that.
+    let began = Instant::now();
+    let tracon::repo_image::Ensured::Rebuilt(image) =
+        tracon::repo_image::ensure_base(&backend, &cfg, &store, &repo, false).await
+    else {
+        panic!("the repository's image is built");
+    };
+    eprintln!("repository image built in {:?}: {image}", began.elapsed());
+    let built = store
+        .ready_repo_image(&repo.to_string_lossy(), tracon::repo_image::BASE)
+        .unwrap()
+        .unwrap();
+    assert_eq!(built.tools_image, tools);
+    let environment = tracon::environment::environment_for(&cfg, &store, Some(&repo));
+    let snapshot =
+        tracon::sandbox_images::snapshot_for(&backend, &cfg, &store, &repo, &environment, false)
+            .await
+            .expect("a snapshot");
+    let prepared = store
+        .ready_repo_image(&repo.to_string_lossy(), tracon::sandbox_images::SNAPSHOT)
+        .unwrap()
+        .unwrap();
+    assert_eq!(prepared.tools_image, tools);
+    let mut spec = RunSpec::for_harness(&cfg, "claude");
+    spec.image = snapshot.clone();
+    let runner: Arc<dyn Runner> =
+        tracon::driver::podman::protocol_runner(&Arc::new(cfg.clone()), spec);
+    let out = runner
+        .run_capture(RunnerCommand {
+            argv: vec![
+                "sh".into(),
+                "-c".into(),
+                "tree --version; cat /cache/tree /cache/layer".into(),
+            ],
+            name: format!("{prefix}tooled-session"),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let said = text(&out.stdout);
+    assert!(out.status.success(), "{said}{}", text(&out.stderr));
+    let lines: Vec<&str> = said.lines().collect();
+    assert!(
+        lines[0].starts_with("tree v") && lines[1].starts_with("tree v"),
+        "{said}"
+    );
+    assert_eq!(lines[2], "repo-layer", "{said}");
+
+    // An edited step: a new tools image, and the repository rebuilt on it.
+    cfg.sandbox
+        .build
+        .push("echo edited > /usr/local/share/tools-edited".into());
+    let backend = tracon::driver::Boundary::for_config(&Arc::new(cfg.clone())).unwrap();
+    let began = Instant::now();
+    let edited = tracon::tools_image::ensure(&backend, &cfg, &store, false)
+        .await
+        .unwrap()
+        .unwrap();
+    eprintln!(
+        "edited tools image built in {:?}: {edited}",
+        began.elapsed()
+    );
+    assert_ne!(edited, tools);
+    let began = Instant::now();
+    let tracon::repo_image::Ensured::Rebuilt(rebuilt) =
+        tracon::repo_image::ensure_base(&backend, &cfg, &store, &repo, false).await
+    else {
+        panic!("the repository's image is rebuilt on the new tools image");
+    };
+    eprintln!("repository rebuilt in {:?}: {rebuilt}", began.elapsed());
+    assert_ne!(rebuilt, image);
+    let built = store
+        .ready_repo_image(&repo.to_string_lossy(), tracon::repo_image::BASE)
+        .unwrap()
+        .unwrap();
+    assert_eq!(built.tools_image, edited);
+    let tools_builds = store
+        .repo_image_builds(tracon::tools_image::ROW_PATH, tracon::tools_image::KIND)
+        .unwrap();
+    assert_eq!(tools_builds.len(), 2, "{tools_builds:?}");
+    eprintln!(
+        "first tools image still held: {}",
+        podman(&["image", "exists", &tools]).is_some()
+    );
+}

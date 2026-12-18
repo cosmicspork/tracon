@@ -368,6 +368,8 @@ const SHARED: &[KeySpec] = &[
     live("sandbox.paused_min_secs"),
     live("sandbox.harness_memory"),
     live("sandbox.approved_images"),
+    live("sandbox.build"),
+    live("sandbox.egress"),
     // [work]
     live("work.default_priority"),
     // [[work.priority]]

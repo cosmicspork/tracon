@@ -78,6 +78,8 @@ pub async fn list(State(s): State<AppState>) -> ApiResult<Json<Value>> {
     }
     Ok(Json(json!({
         "can_build": s.manager.backend().image_store().is_some(),
+        // The node's tools image (`[sandbox] build`), when it names steps.
+        "tools": crate::tools_image::status(&s.cfg, s.store()),
         "presets": crate::config::egress_presets(),
         "entries": entries,
         "hash": hash,
@@ -300,7 +302,11 @@ fn warm_newly_lent(s: &AppState, before: &[Repo], after: &[Repo]) {
 
 #[derive(Deserialize)]
 pub struct BuildBody {
+    #[serde(default)]
     repo: String,
+    /// Build the node's tools image (`[sandbox] build`) again instead.
+    #[serde(default)]
+    tools: bool,
 }
 
 /// Build a repository's image now, whether or not its recipe changed. The
@@ -314,6 +320,9 @@ pub async fn build(
     req: AdminRequest,
 ) -> Result<Json<Value>, super::passkey::Refusal> {
     let body: BuildBody = req.json()?;
+    if body.tools {
+        return build_tools(&s, req).await;
+    }
     if let Some(c) = super::config_api::hidden_char(&body.repo, &[]) {
         return Err(ApiError::new(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -395,12 +404,19 @@ pub async fn build(
                 )
             })?;
     }
-    let recipe = repo_image::recipe(&repo, &entry, &repo_image::RunAs::sandbox())
-        .await
-        .map_err(unprocessable)?;
+    // The node's tools image not built yet is built first, behind this
+    // answer, by the build it starts: the recipe is keyed on it.
+    let recipe =
+        match repo_image::recipe(&s.cfg, &repo, &entry, &repo_image::RunAs::sandbox()).await {
+            Ok(recipe) => Some(recipe),
+            Err(_) if crate::tools_image::will_build(&s.cfg) => None,
+            Err(error) => return Err(unprocessable(error).into()),
+        };
     // A build of this recipe already running is the one this request gets
     // (`ensure_base` joins it), so the caller follows that build's record.
-    let running = repo_image::in_flight(s.store(), &repo, &recipe.hash);
+    let running = recipe
+        .as_ref()
+        .and_then(|recipe| repo_image::in_flight(s.store(), &repo, &recipe.hash));
     let since_ms = running.unwrap_or_else(crate::store::now_ms);
     let (backend, cfg, store) = (
         s.manager.backend().clone(),
@@ -414,11 +430,50 @@ pub async fn build(
     Ok(Json(json!({
         "repo": repo,
         "since_ms": since_ms,
-        "source_ref": recipe.source_ref,
-        "source_commit": recipe.source_commit,
+        "source_ref": recipe.as_ref().map_or("", |recipe| recipe.source_ref.as_str()),
+        "source_commit": recipe.as_ref().map_or("", |recipe| recipe.source_commit.as_str()),
         "joined": running.is_some(),
         "cloned": uncloned.is_some(),
+        "tools_first": recipe.is_none(),
     })))
+}
+
+/// Build the node's tools image (`[sandbox] build`) again now, and retry
+/// steps that failed. It runs on after the response; the caller reads it
+/// back from the list's `tools`.
+async fn build_tools(
+    s: &AppState,
+    req: AdminRequest,
+) -> Result<Json<Value>, super::passkey::Refusal> {
+    req.confirm(s, "Build the node's tools image ([sandbox] build)")
+        .await?;
+    let unprocessable = |message: String| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, message);
+    if crate::tools_image::layer(&s.cfg).is_none() {
+        return Err(unprocessable(
+            "[sandbox] build names no steps, so there is no tools image".into(),
+        )
+        .into());
+    }
+    let backend = s.manager.backend();
+    if let Err(why) = backend.steps_builder() {
+        return Err(unprocessable(format!(
+            "[sandbox] build is set, but this node cannot make its tools image: {why}"
+        ))
+        .into());
+    }
+    if crate::sandbox_images::active_base().is_none() {
+        return Err(ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "the stock sandbox base is not pinned yet, so nothing was built; the node pins it when its boundary converges".to_string(),
+        )
+        .into());
+    }
+    let since_ms = crate::store::now_ms();
+    let (backend, cfg, store) = (backend.clone(), s.cfg.clone(), s.store().clone());
+    tokio::spawn(async move {
+        let _ = crate::tools_image::ensure(backend.as_ref(), &cfg, &store, true).await;
+    });
+    Ok(Json(json!({ "tools": true, "since_ms": since_ms })))
 }
 
 /// The repository a caller named: a checkout by its path, or a clone the node

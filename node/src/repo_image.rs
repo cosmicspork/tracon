@@ -62,6 +62,9 @@ pub struct Recipe {
     pub steps_base: String,
     /// The hosts `steps` reach, the entry's `egress` expanded.
     pub steps_egress: Vec<String>,
+    /// The node's tools image (`crate::tools_image`) the image is built on,
+    /// in place of the stock base; empty with no `[sandbox] build`.
+    pub tools_image: String,
 }
 
 /// What `ensure_base` found or made.
@@ -404,11 +407,23 @@ pub fn building_entry(cfg: &Config, repo: &Path) -> Option<Repo> {
         .cloned()
 }
 
-/// The recipe `entry` names, as the repository's default branch has it now.
-pub async fn recipe(repo: &Path, entry: &Repo, run_as: &RunAs) -> Result<Recipe, String> {
+/// The recipe `entry` names, as the repository's default branch has it now,
+/// on what the node builds repository images on now: its tools image where
+/// `[sandbox] build` makes one (`Err` while that is not built), else the
+/// pinned stock base.
+pub async fn recipe(
+    cfg: &Config,
+    repo: &Path,
+    entry: &Repo,
+    run_as: &RunAs,
+) -> Result<Recipe, String> {
+    let tools = crate::tools_image::current(cfg)?;
+    let base = tools.clone().or_else(crate::sandbox_images::active_base);
     if !entry.build.is_empty() {
-        let base = crate::sandbox_images::active_base().ok_or(STEPS_UNPINNED)?;
-        return steps_recipe(repo, entry, &base).await;
+        let base = base.ok_or(STEPS_UNPINNED)?;
+        let mut recipe = steps_recipe(repo, entry, &base).await?;
+        recipe.tools_image = tools.unwrap_or_default();
+        return Ok(recipe);
     }
     let dockerfile = entry
         .dockerfile
@@ -450,8 +465,8 @@ pub async fn recipe(repo: &Path, entry: &Repo, run_as: &RunAs) -> Result<Recipe,
     hash.update(run_as.key().as_bytes());
     hash.update([0]);
     // A recipe may stand on the stock base (`FROM ${TRACON_SANDBOX_BASE}`),
-    // so a new base is a new recipe.
-    if let Some(base) = crate::sandbox_images::active_base() {
+    // or the node's tools image in its place, so a new one is a new recipe.
+    if let Some(base) = &base {
         hash.update(crate::sandbox_images::BASE_ARG.as_bytes());
         hash.update([0]);
         hash.update(base.as_bytes());
@@ -467,6 +482,7 @@ pub async fn recipe(repo: &Path, entry: &Repo, run_as: &RunAs) -> Result<Recipe,
         steps: Vec::new(),
         steps_base: String::new(),
         steps_egress: Vec::new(),
+        tools_image: tools.unwrap_or_default(),
     })
 }
 
@@ -657,7 +673,7 @@ pub(crate) fn build_tag(name: &str, key: &str, build: &str) -> String {
 
 /// A build's labels: its recipe, and this node as its owner
 /// (`crate::image_gc`).
-fn build_labels(recipe_hash: &str) -> Vec<(String, String)> {
+pub(crate) fn build_labels(recipe_hash: &str) -> Vec<(String, String)> {
     crate::image_gc::with_owner(&[(RECIPE_LABEL.to_string(), recipe_hash.to_string())])
 }
 
@@ -825,13 +841,19 @@ impl SessionImage {
     /// bundle there is no harness image: a session with no image of its own
     /// runs on the stock base, and one in an image other than its toolchain
     /// runs from the snapshot prepared in that toolchain.
+    ///
+    /// With `[sandbox] build`, the node's own image is its tools image
+    /// (`crate::tools_image::SOURCE`) in place of the stock base.
     pub fn source(&self, cfg: &Config) -> &'static str {
+        let tools = crate::tools_image::current(cfg).ok().flatten();
         match (&self.image, &self.toolchain_image) {
+            (None, _) if tools.is_some() => crate::tools_image::SOURCE,
             (None, _) => STOCK_BASE,
             (Some(image), Some(toolchain)) if image != toolchain => {
                 crate::sandbox_images::SNAPSHOT_SOURCE
             }
             (Some(image), _) if *image == crate::sandbox_images::base_image(cfg) => STOCK_BASE,
+            (Some(image), _) if Some(image) == tools.as_ref() => crate::tools_image::SOURCE,
             (Some(_), _) => REPOSITORY_IMAGE,
         }
     }
@@ -840,12 +862,13 @@ impl SessionImage {
         self.source(cfg) == crate::sandbox_images::SNAPSHOT_SOURCE
     }
 
-    /// The image a session reports it runs in: the stock base, where a
-    /// session from the bundle has none of its own.
+    /// The image a session reports it runs in: the node's own
+    /// (`environment::harness_image`), where a session from the bundle has
+    /// none of its own.
     pub fn reported(&self, cfg: &Config) -> String {
         self.image
             .clone()
-            .unwrap_or_else(|| crate::sandbox_images::base_image(cfg))
+            .unwrap_or_else(|| crate::environment::harness_image(cfg))
     }
 
     fn aside(note: impl Into<String>) -> Self {
@@ -946,7 +969,7 @@ async fn repository_base(
             };
             match standing {
                 Some(row) => {
-                    let moved = recipe(repo, entry, &RunAs::sandbox())
+                    let moved = recipe(cfg, repo, entry, &RunAs::sandbox())
                         .await
                         .is_ok_and(|recipe| recipe.hash != row.recipe_hash);
                     if moved {
@@ -1071,6 +1094,9 @@ async fn resolve_base(
             reason: format!("the {} runtime cannot build images", backend.kind()),
         };
     };
+    // Built first: the recipe is keyed on it, and says why when it is not
+    // there.
+    let _ = crate::tools_image::ensure(backend, cfg, store, false).await;
     let runner = backend.runner(Vec::new());
     let commands = crate::environment::environment_for(cfg, store, Some(repo));
     let commands: Vec<String> = commands
@@ -1139,6 +1165,9 @@ pub(crate) async fn try_warm_base_cache(
     if environment.prepare.is_empty() {
         return Ok(());
     }
+    crate::tools_image::ensure(backend, cfg, store, false).await?;
+    // On the tools image the line above may just have built.
+    let environment = crate::environment::environment_for(cfg, store, Some(repo));
     // A repository prepared on the stock base has a snapshot too, so any
     // entry with a `prepare` is warmed.
     let Some(entry) = cfg
@@ -1190,6 +1219,8 @@ pub async fn environment(
     store: &Store,
     repo: Option<&Path>,
 ) -> Result<crate::environment::RepoEnvironment, String> {
+    // Nothing runs on the bare base in place of the tools image.
+    crate::tools_image::ensure(backend, cfg, store, false).await?;
     if let Some(repo) = repo {
         let repos = cfg.repos();
         if let Some(entry) = repos.iter().find(|entry| entry.matches(repo)) {
@@ -1255,7 +1286,7 @@ async fn ensure_with(
         },
         None => Ensured::Unavailable { reason: error },
     };
-    let recipe = match recipe(repo, entry, &RunAs::sandbox()).await {
+    let recipe = match recipe(cfg, repo, entry, &RunAs::sandbox()).await {
         Ok(recipe) => recipe,
         Err(error) => return fallback(error),
     };
@@ -1336,6 +1367,9 @@ async fn ensure_with(
                 &warnings,
             );
             let _ = store.set_repo_image_parent(&id, &built.source);
+            if !recipe.tools_image.is_empty() {
+                let _ = store.set_repo_image_tools(&id, &recipe.tools_image);
+            }
             warm(repo, &recipe.hash);
             supersede(makers.store, store, repo, BASE).await;
             if let Some(backend) = warm_in {
@@ -1403,6 +1437,7 @@ pub(crate) async fn supersede(images: &dyn ImageStore, store: &Store, repo: &Pat
         *count += 1;
     }
     let Some(victim) = victim else {
+        crate::tools_image::supersede(images, store, None).await;
         return;
     };
     let mut doomed = vec![victim.image.clone()];
@@ -1424,6 +1459,8 @@ pub(crate) async fn supersede(images: &dyn ImageStore, store: &Store, repo: &Pat
             images.remove(&image).await;
         }
     }
+    // This build may have moved the last thing off an older tools image.
+    crate::tools_image::supersede(images, store, None).await;
 }
 
 /// The image a repository image was built from under the node's layer: by
@@ -1540,6 +1577,9 @@ pub async fn build_for_trial(
             let _ =
                 store.finish_repo_image(&id, Ok(&built.image.image), &built.image.log_tail, &[]);
             let _ = store.set_repo_image_parent(&id, &built.source);
+            if !recipe.tools_image.is_empty() {
+                let _ = store.set_repo_image_tools(&id, &recipe.tools_image);
+            }
             // The trial image this replaces, unless the repository's own
             // entry has since adopted it: an adopted image is a kept build's.
             supersede(makers.store, store, repo, TRIAL).await;
@@ -1554,7 +1594,7 @@ pub async fn build_for_trial(
 }
 
 /// A directory to stage one build in, where the builder wants it.
-fn stage_dir(images: &dyn ImageStore) -> std::io::Result<tempfile::TempDir> {
+pub(crate) fn stage_dir(images: &dyn ImageStore) -> std::io::Result<tempfile::TempDir> {
     match images.scratch_dir() {
         Some(scratch) => {
             std::fs::create_dir_all(&scratch)?;
@@ -1639,7 +1679,11 @@ async fn build_base(
     .await
     .map_err(|e| staged(e.to_string()))?;
     let containerfile = stage.path().join("Containerfile");
-    let dockerfile = match crate::sandbox_images::active_base() {
+    let base = match recipe.tools_image.is_empty() {
+        true => crate::sandbox_images::active_base(),
+        false => Some(recipe.tools_image.clone()),
+    };
+    let dockerfile = match base {
         Some(base) => with_base_arg(&dockerfile, &base),
         None => dockerfile,
     };
@@ -1778,6 +1822,7 @@ async fn steps_recipe(repo: &Path, entry: &Repo, base: &str) -> Result<Recipe, S
         steps: entry.build.clone(),
         steps_base: base.to_string(),
         steps_egress,
+        tools_image: String::new(),
     })
 }
 
@@ -2267,7 +2312,10 @@ mod tests {
         let store = Store::open_in_memory().unwrap();
         let builder = FakeBuilder::default();
         let path = repo.to_string_lossy();
-        let hash = recipe(repo, &entry(repo), &pod()).await.unwrap().hash;
+        let hash = recipe(&Config::default(), repo, &entry(repo), &pod())
+            .await
+            .unwrap()
+            .hash;
 
         *builder.down.lock().unwrap() = Some("buildkitd did not answer, so no".into());
         let ensured = ensure(&builder, &store, repo, false).await;
@@ -2520,7 +2568,9 @@ mod tests {
         let builder = FakeBuilder::default();
         let cfg = Config::pod_hosted();
 
-        let first = recipe(repo, &entry(repo), &pod()).await.unwrap();
+        let first = recipe(&Config::default(), repo, &entry(repo), &pod())
+            .await
+            .unwrap();
         assert_eq!(
             already_built(&builder, &store, repo, &first.hash).await,
             None
@@ -2565,7 +2615,9 @@ mod tests {
                      && git update-ref refs/remotes/origin/main HEAD"
                 ),
             );
-            let next = recipe(repo, &entry(repo), &pod()).await.unwrap();
+            let next = recipe(&Config::default(), repo, &entry(repo), &pod())
+                .await
+                .unwrap();
             assert_ne!(next.hash, first.hash);
             images.push(
                 build_for_trial(&makers(&builder), &cfg, &store, repo, &next)
@@ -3035,8 +3087,12 @@ ENTRYPOINT []
 
         let tmp = checkout();
         let repo = tmp.path();
-        let sandbox = recipe(repo, &entry(repo), &pod()).await.unwrap();
-        let elsewhere = recipe(repo, &entry(repo), &agent).await.unwrap();
+        let sandbox = recipe(&Config::default(), repo, &entry(repo), &pod())
+            .await
+            .unwrap();
+        let elsewhere = recipe(&Config::default(), repo, &entry(repo), &agent)
+            .await
+            .unwrap();
         assert_ne!(sandbox.hash, elsewhere.hash);
         assert_eq!(
             (sandbox.context_tree, sandbox.source_commit),

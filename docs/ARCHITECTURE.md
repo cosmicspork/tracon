@@ -1482,7 +1482,20 @@ sandbox from the base started as root (`Driver::as_root`), with no network but a
 loopback tunnel to a listener serving an egress grant of exactly the entry's hosts, and
 saves it with its snapshot (`Driver::snapshots`), configured as the base; every step
 runs again whenever any changes. A driver with neither cannot build steps and says what
-it lacks. What every repository image and snapshot asks of the runtime's images (whether
+it lacks. `[sandbox] build` puts a layer of the node's own between the base and every
+repository (`crate::tools_image`): its steps are built the same way, once for the node,
+into a **tools image** keyed on the pinned base's digest, the steps and `[sandbox]
+egress`, and recorded in the same table as repository builds under no repository (kind
+`tools`). Every repository image is then built on it (its steps' `FROM`, a Dockerfile's
+`${TRACON_SANDBOX_BASE}`), so its recipe hash moves with the tools image's digest, and
+the row records the tools image it stood on (`repo_image.tools_image`); a repository with
+no image of its own runs, prepares and is snapshotted in the tools image, so the
+snapshot key's `image` is its digest. It is built on first need, under a lock of its
+own, or by `tracon repo build --tools`; a failed step is recorded with the step and its
+exit status and refuses every session and build that would stand on it until it is
+asked for again, and a node that cannot build steps refuses them saying so, rather than
+running on the bare base. With no steps there is no layer, and every key, name and
+recipe is what it was without one. What every repository image and snapshot asks of the runtime's images (whether
 one is there, what a tag names, removing one) is its `ImageStore`, apart from its
 builder, so a runtime with a store, a root sandbox and a snapshot and no builder still
 serves `build` and `prepare`; only a Dockerfile needs a builder. A Dockerfile, and steps
@@ -2876,7 +2889,9 @@ Three surfaces, three answers, and the differences are the point.
   the keys that configured them are ignored with a line in the log.
 - Sandboxes run on the stock base on every runtime, so a repository's toolchain is its
   `[[repo]]` `build` steps (or a Dockerfile `FROM ${TRACON_SANDBOX_BASE}`) on
-  `tracon-sandbox-base`, and a repository with none runs on the base itself. Required
+  `tracon-sandbox-base`, and a repository with none runs on the base itself. A node's
+  `[sandbox] build` steps make a tools image between the two, which every repository
+  image, and every repository with none, then starts from. Required
   checks and a session of either harness run in that image, after the preparation, and
   a session reaches the registries its repository opens to sessions (`session_egress`).
   The image is built by Podman, by `container` on Apple (its `build` steps in a root

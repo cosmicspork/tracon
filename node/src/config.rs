@@ -163,6 +163,19 @@ pub struct Sandbox {
     /// to digest-addressed images from safe devcontainer metadata.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub approved_images: Vec<String>,
+    /// Shell steps run as root, once per node, on the pinned stock base: the
+    /// node's tools image (`crate::tools_image`), which every repository's
+    /// image and every session without one of its own then starts from in
+    /// place of the bare base. Each step is one `RUN` of `sh -ec`, as a
+    /// `[[repo]] build` step is. Empty: there is no such layer, and
+    /// everything starts from the stock base.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub build: Vec<String>,
+    /// What `build` may reach: a preset (`apt`, `crates`, `npm`, `pypi`,
+    /// `packagist`, `github`) or a literal host name, as `[[repo]] egress`
+    /// takes them. Empty: the steps reach nothing.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub egress: Vec<String>,
 }
 
 /// `[sandbox] paused_secs` when it is not set: an hour.
@@ -214,6 +227,11 @@ impl Sandbox {
             .map(std::time::Duration::from_secs)
             .unwrap_or(tracon_sandbox::node::DEFAULT_RESUME_WITHIN)
     }
+
+    /// The hosts `build` reaches: `egress` expanded as `[[repo]] egress` is.
+    pub fn build_hosts(&self) -> Result<Vec<String>, String> {
+        egress_hosts(&self.egress)
+    }
 }
 
 /// Refuse a sandbox setting that cannot work rather than run sessions in
@@ -226,6 +244,18 @@ pub fn validate_sandbox(config: &Config) -> Result<(), String> {
             return Err("sandbox.release_url: must be an http(s) URL".into());
         }
     }
+    if config
+        .sandbox
+        .build
+        .iter()
+        .any(|step| step.trim().is_empty())
+    {
+        return Err("sandbox.build has an empty step".into());
+    }
+    config
+        .sandbox
+        .build_hosts()
+        .map_err(|error| format!("sandbox.{error}"))?;
     Ok(())
 }
 
@@ -2537,31 +2567,37 @@ impl Repo {
     /// The literal hosts `egress` names, presets expanded, in the order
     /// written and without repeats.
     pub fn egress_hosts(&self) -> Result<Vec<String>, String> {
-        let mut hosts: Vec<String> = Vec::new();
-        for entry in &self.egress {
-            let entry = entry.trim();
-            let expanded: Vec<&str> = match EGRESS_PRESETS.iter().find(|(name, _)| *name == entry) {
-                Some((_, preset)) => preset.to_vec(),
-                None if literal_host(entry) => vec![entry],
-                None => {
-                    return Err(format!(
-                        "egress {entry:?} is neither a preset ({}) nor a host name",
-                        EGRESS_PRESETS
-                            .iter()
-                            .map(|(name, _)| *name)
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    ))
-                }
-            };
-            for host in expanded {
-                if !hosts.iter().any(|seen| seen == host) {
-                    hosts.push(host.to_string());
-                }
+        egress_hosts(&self.egress)
+    }
+}
+
+/// `egress` as hosts: each preset expanded, each literal host kept, in order
+/// and once each. An entry that is neither is refused.
+pub fn egress_hosts(egress: &[String]) -> Result<Vec<String>, String> {
+    let mut hosts: Vec<String> = Vec::new();
+    for entry in egress {
+        let entry = entry.trim();
+        let expanded: Vec<&str> = match EGRESS_PRESETS.iter().find(|(name, _)| *name == entry) {
+            Some((_, preset)) => preset.to_vec(),
+            None if literal_host(entry) => vec![entry],
+            None => {
+                return Err(format!(
+                    "egress {entry:?} is neither a preset ({}) nor a host name",
+                    EGRESS_PRESETS
+                        .iter()
+                        .map(|(name, _)| *name)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ))
+            }
+        };
+        for host in expanded {
+            if !hosts.iter().any(|seen| seen == host) {
+                hosts.push(host.to_string());
             }
         }
-        Ok(hosts)
     }
+    Ok(hosts)
 }
 
 /// Whether `configured`, written as a `[[repo]]` entry's `path`, names `repo`: an
