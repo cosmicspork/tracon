@@ -75,14 +75,6 @@ pub const OPTION_ALLOW_CHANNEL: &str = "allow_channel";
 /// now on, or no.
 pub const FETCH_CARD_OPTIONS: &str = r#"[{"option_id":"allow_once","name":"Fetch once","kind":"allow_once"},{"option_id":"allow_channel","name":"Save to channel","kind":"allow_channel"},{"option_id":"reject_once","name":"Deny","kind":"reject_once"}]"#;
 
-/// The approval a session puts to the operator when this node's own
-/// boundary cannot take it and DigitalOcean could. Allowing it runs the
-/// session there; nothing else is run.
-pub const PLACE_TOOL: &str = "run_on_digitalocean";
-
-/// What a placement card offers: run it there, or not at all.
-pub const PLACE_CARD_OPTIONS: &str = r#"[{"option_id":"allow_once","name":"Run on DigitalOcean","kind":"allow_once"},{"option_id":"reject_once","name":"Don't run it","kind":"reject_once"}]"#;
-
 /// The approval the node puts to the operator before it installs or updates
 /// a plugin (`crate::plugin`). Its arguments name the exact build, by
 /// digest; allowing it makes that build the plugin's active one.
@@ -123,7 +115,6 @@ pub fn card_options(tool: &str) -> &'static str {
     match tool {
         EGRESS_TOOL => EGRESS_CARD_OPTIONS,
         PREPARE_EGRESS_TOOL => PREPARE_EGRESS_CARD_OPTIONS,
-        PLACE_TOOL => PLACE_CARD_OPTIONS,
         PLUGIN_INSTALL_TOOL => PLUGIN_CARD_OPTIONS,
         FETCH_TOOL => FETCH_CARD_OPTIONS,
         _ => CARD_OPTIONS,
@@ -730,8 +721,9 @@ impl Store {
                     session_state: r.get("intent_session_state")?,
                 };
                 let options = match approval.tool.as_str() {
-                    EGRESS_TOOL | PREPARE_EGRESS_TOOL | PLACE_TOOL | PLUGIN_INSTALL_TOOL
-                    | FETCH_TOOL => card_options(&approval.tool),
+                    EGRESS_TOOL | PREPARE_EGRESS_TOOL | PLUGIN_INSTALL_TOOL | FETCH_TOOL => {
+                        card_options(&approval.tool)
+                    }
                     SETUP_PROPOSE_TOOL => options_of(&approval),
                     _ => options,
                 };

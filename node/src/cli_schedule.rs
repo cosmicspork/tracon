@@ -99,7 +99,7 @@ pub struct StartFlags {
     /// Each run's token budget.
     #[arg(long, value_name = "TOKENS")]
     budget: Option<i64>,
-    #[arg(long, value_name = "RUNTIME", value_parser = ["podman", "apple", "kubernetes", "digitalocean"])]
+    #[arg(long, value_name = "RUNTIME", value_parser = ["podman", "apple", "kubernetes"])]
     runs_on: Option<String>,
 }
 

@@ -73,8 +73,7 @@ any harness: the node speaks the Anthropic and ChatGPT OAuth flows itself.
 
 **The supported configuration** is the desktop app, on Linux with rootless Podman or on
 macOS with Apple Containerization, Claude Code, one node. Everything beyond that (`tracon-agent`, the Kubernetes runtime,
-the DigitalOcean sandbox provider, the hub and mesh, the installed phone app, handoff
-between nodes) is built, tested and in daily use;
+the hub and mesh, the installed phone app, handoff between nodes) is built, tested and in daily use;
 [the architecture](docs/ARCHITECTURE.md#the-supported-configuration) says what the
 distinction is for.
 

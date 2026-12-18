@@ -221,7 +221,7 @@ async fn kagi_is_offered_everywhere_and_asked_with_the_bearer_token() {
         .unwrap();
     let spend = tracon::metrics::infra_spend_for(&h.store, &h.state.cfg, "n1");
     assert_eq!(spend.searches, 2);
-    assert!((spend.search_usd - 0.05).abs() < 1e-9, "{spend:?}");
+    assert!((spend.today_usd - 0.05).abs() < 1e-9, "{spend:?}");
 }
 
 #[tokio::test]
@@ -257,7 +257,7 @@ async fn a_refused_or_limited_kagi_search_fails_and_says_why_without_the_token()
         assert!(!e.to_string().contains(TOKEN));
     }
     let spend = tracon::metrics::infra_spend_for(&h.store, &h.state.cfg, "n1");
-    assert_eq!(spend.search_usd, 0.0);
+    assert_eq!(spend.today_usd, 0.0);
     // One provider, asked once per call: nothing else was tried.
     assert_eq!(p.requests.lock().unwrap().len(), 2);
 }
@@ -273,7 +273,6 @@ async fn searches_count_toward_the_daily_limit_and_stop_at_it() {
     }
     let spend = tracon::metrics::infra_spend_for(&h.store, &h.state.cfg, "n1");
     assert!(spend.at(), "{spend:?}");
-    assert_eq!(spend.search_usd, 1.0);
     assert_eq!(spend.today_usd, 1.0);
     let refused = search(&h, &session(), json!({"query": "serde"}))
         .await

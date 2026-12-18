@@ -656,23 +656,6 @@ fn shares() -> bool {
     true
 }
 
-/// What a DigitalOcean template key is made from, part by part
-/// ([`Command::DoTemplatePrepare`]): none of it is secret, and a repository's
-/// recipe travels only as its part's digest.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TemplateParts {
-    /// The stock base, `name@sha256:<digest>`.
-    pub base: String,
-    /// The harness bundle's release.
-    pub harness: String,
-    /// Each catalogue service with a bundle, `(name, version)`, by name.
-    #[serde(default)]
-    pub services: Vec<(String, String)>,
-    /// The repository part's digest; absent for the stock base.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub repo: Option<String>,
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Command {
@@ -927,26 +910,6 @@ pub enum Command {
         revision_id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         statement: Option<OperatorAssertion>,
-    },
-    /// Ask a node that builds DigitalOcean templates to make one for a
-    /// portable template key: `repository` (a forge identity, empty for the
-    /// stock base) prepared at its default branch, which the sender read at
-    /// `commit`. The builder computes its own key for the repository and
-    /// refuses when it differs, so it never registers a template the sender
-    /// did not describe. Answered at once; the build is reported in the
-    /// builder's hello. A repeat for a key it holds marks it still wanted.
-    /// An older peer cannot read this op and answers that it runs an older
-    /// build. `parts` is what the sender's key is made from, per part, so a
-    /// builder whose key differs can name the part; an older sender leaves
-    /// it off and is refused in general terms.
-    DoTemplatePrepare {
-        #[serde(default, skip_serializing_if = "String::is_empty")]
-        repository: String,
-        #[serde(default, skip_serializing_if = "String::is_empty")]
-        commit: String,
-        key: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        parts: Option<TemplateParts>,
     },
     /// From the node that imported a moved session's transfer package, to
     /// the package's origin: the import is confirmed and `session_id` is the
@@ -1784,24 +1747,6 @@ mod tests {
             serde_json::json!({ "op": "start_reviewer", "review_id": "rv1" })
         );
         assert_eq!(serde_json::from_value::<Command>(v).unwrap(), start);
-    }
-
-    /// A template request names itself on the wire; the stock base's leaves
-    /// the repository and commit off it.
-    #[test]
-    fn do_template_prepare_wire_name_is_stable() {
-        let base = Command::DoTemplatePrepare {
-            repository: String::new(),
-            commit: String::new(),
-            key: "ab".into(),
-            parts: None,
-        };
-        let v = serde_json::to_value(&base).unwrap();
-        assert_eq!(
-            v,
-            serde_json::json!({ "op": "do_template_prepare", "key": "ab" })
-        );
-        assert_eq!(serde_json::from_value::<Command>(v).unwrap(), base);
     }
 
     #[derive(serde::Deserialize)]

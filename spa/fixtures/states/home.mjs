@@ -50,10 +50,9 @@ const node = (o = {}) => ({
   ...o,
 })
 
-/** A node's own Kubernetes pods, small, and a cloud sandbox sized to fit. */
+/** A node's own Kubernetes pods, small. */
 const LIMITED = [
   { runtime: 'kubernetes', tier: 'container', default: true, cpu: 1, memory_bytes: 2 * 2 ** 30, disk_bytes: 10 * 2 ** 30, max_sessions: 2, ready: true, limits: true },
-  { runtime: 'digitalocean', tier: 'microvm', default: false, cpu: 4, memory_bytes: 8 * 2 ** 30, max_sessions: 6, ready: true, sized_to_fit: true, limits: true },
 ]
 
 const peer = (o = {}) =>
@@ -635,12 +634,17 @@ export default [
     id: 'home-composer-runtime-limits',
     area: 'home',
     route: '/',
-    title: 'Where it runs: each sandbox with what a session gets, held to what the repository needs',
-    note: 'The repository needs 6 GB: the Kubernetes pod (2 GB) is disabled with the key that sets it, "let it decide" says in amber that it would use the cloud sandbox, which is sized to fit.',
+    title: 'Where it runs: the sandbox with what a session gets, held to what the repository needs',
+    note: 'The repository needs 1 GB, which the Kubernetes pod (2 GB) gives: it is offered with its figures and how many run at once. A repository needing more than a node gives is the node picker\'s, in home-composer-node-limits.',
     since: '#1281',
     api: base({
-      '/api/nodes': [node({ runtimes: LIMITED }), peer({ runtimes: [{ runtime: 'podman', tier: 'container', default: true }] })],
-      'GET /api/repos/needs': { memory_bytes: 6 * 2 ** 30, cpu: null },
+      // The peer serves personal too, so the node segment shows and the
+      // runtime with it, though each node has one.
+      '/api/nodes': [
+        node({ runtimes: LIMITED }),
+        peer({ runtimes: [{ runtime: 'podman', tier: 'container', default: true }], providers: [anthropic(['personal', 'work'])] }),
+      ],
+      'GET /api/repos/needs': { memory_bytes: 2 ** 30, cpu: null },
     }),
     act: async (page) => {
       await page.locator('.cmp [data-seg="runtime"]').click()

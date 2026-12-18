@@ -1496,6 +1496,41 @@ mod tests {
         }
     }
 
+    /// The keys DigitalOcean's sandboxes read are not keys this node reads
+    /// any more: an edit that sets one is refused by name, and one that
+    /// removes it is how the operator clears it out.
+    #[test]
+    fn an_edit_setting_a_retired_digitalocean_key_is_refused_and_removing_it_is_not() {
+        let s = |v: &str| toml::Value::String(v.into());
+        let yes = toml::Value::Boolean(true);
+        for (key, value) in [
+            ("digitalocean.region", s("sfo")),
+            ("digitalocean.templates.source", s("peer")),
+            ("placement.digitalocean", s("overflow")),
+            ("placement.channel.acme.forbid_digitalocean", yes.clone()),
+            ("runtime.kubernetes.builder.do_token_file", s("/etc/token")),
+        ] {
+            let errors = check_named(&[op_set(key, value)], Editor::Local);
+            assert_eq!(errors.len(), 1, "{key}");
+            assert!(
+                errors[0].message.contains("not a node.toml key"),
+                "{key}: {}",
+                errors[0].message
+            );
+            assert!(
+                check_named(&[Op::remove(KeyPath::parse(key).unwrap())], Editor::Local).is_empty(),
+                "{key}"
+            );
+        }
+        let entry: toml::Table =
+            toml::from_str("path = \"/x\"\nforbid_digitalocean = true").unwrap();
+        let errors = check_named(
+            &[Op::append(KeyPath::keys(&["placement", "repo"]), entry)],
+            Editor::Local,
+        );
+        assert_eq!(errors[0].key, "placement.repo.forbid_digitalocean");
+    }
+
     /// The SPA's screenshots and UI audit render the settings form from
     /// `spa/fixtures/config.json`; its schema is this one, so the form they
     /// show is the form a node serves. `TRACON_WRITE_FIXTURES=1` rewrites it.

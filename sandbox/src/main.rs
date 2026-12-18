@@ -127,7 +127,7 @@ fn identity_from_env() -> Result<Identity, String> {
 /// move to its working directory. Whatever the user, nothing it starts may
 /// gain privileges by an exec (a setuid binary, a file capability): set on
 /// every provider, under Podman's `no-new-privileges` or an init that sets
-/// nothing (DigitalOcean's s6) alike.
+/// nothing (another init) alike.
 fn assume(identity: &Identity) -> Result<(), String> {
     if let Some(user) = identity.user {
         inside::user::become_user(user).map_err(|e| format!("TRACON_SANDBOX_USER {user}: {e}"))?;

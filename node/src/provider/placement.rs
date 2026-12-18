@@ -1,18 +1,15 @@
 //! Where a session runs: one pure decision over the providers this node has
 //! enabled, what each reports, and what the session is held to.
 //!
-//! Local providers are tried in the order given. DigitalOcean is the elastic
-//! one, used per `[placement] digitalocean`: never when `off`; first when
-//! `prefer`; and when `overflow`, automatically only once every local
-//! provider that would take the session is full. A local boundary that is
-//! not verified is never worked around on the node's own say: the operator
-//! is asked whether to run on DigitalOcean instead.
+//! Providers are tried in the order given: the first that meets the
+//! requirements, is verified and has room takes the session. When none
+//! does, the session is refused with why.
 
 use serde::Serialize;
 
 use super::capabilities::Capabilities;
 use super::kubernetes::room::Fit;
-use super::requirements::{DoMode, Requirements};
+use super::requirements::Requirements;
 use super::{Capacity, ProviderKind};
 
 /// One enabled provider, as placement sees it.
@@ -24,9 +21,6 @@ pub struct Candidate {
     /// `Err` with the reason when its isolation is not verified (a boundary
     /// check failed): it is not run on, whatever it reports.
     pub health: Result<(), String>,
-    /// Why it takes no new session now although it is healthy and has room:
-    /// the node's `[spend] infra_usd_per_day` is reached.
-    pub closed: Option<String>,
     /// What a cluster has room for, beside `capacity`'s count: a Kubernetes
     /// runtime is full when a session and one check would not fit, or when
     /// the scheduler has just refused this session's pod. `None` where the
@@ -107,8 +101,6 @@ impl Candidate {
 pub enum Placement {
     /// Run there.
     Place { provider: ProviderKind },
-    /// Run nowhere until the operator approves running on `offer`.
-    Ask { reason: String, offer: ProviderKind },
     /// Run nowhere.
     Refuse { reason: String },
 }
@@ -135,62 +127,13 @@ fn local<'a>(c: &'a Candidate, requirements: &Requirements) -> Local<'a> {
     Local::Free(c)
 }
 
-/// Whether DigitalOcean could take the session now, or why not.
-fn elastic<'a>(
-    providers: &'a [Candidate],
-    requirements: &Requirements,
-    mode: DoMode,
-    forbid: bool,
-) -> Result<&'a Candidate, String> {
-    if mode == DoMode::Off {
-        return Err("DigitalOcean is off on this node".into());
-    }
-    if forbid {
-        return Err("DigitalOcean is forbidden here".into());
-    }
-    let Some(c) = providers.iter().find(|c| c.kind.is_elastic()) else {
-        return Err("DigitalOcean is not set up on this node".into());
-    };
-    if let Err(why) = requirements.check(&c.capabilities) {
-        return Err(format!(
-            "DigitalOcean does not meet the requirements: {why}"
-        ));
-    }
-    if let Err(why) = &c.health {
-        return Err(format!("DigitalOcean is not verified: {why}"));
-    }
-    if c.capacity.is_full() {
-        return Err(format!("DigitalOcean is at its limit ({})", c.capacity));
-    }
-    if let Some(why) = &c.closed {
-        return Err(format!("DigitalOcean takes no new session: {why}"));
-    }
-    Ok(c)
-}
-
 /// Decide where a session runs.
 ///
-/// `providers` are the ones this node has enabled, locals in the order they
-/// are preferred; `requirements` and `forbid_digitalocean` are what the
-/// session's channel and repository resolved to
-/// (`requirements::Placement::resolve`).
-pub fn place(
-    providers: &[Candidate],
-    requirements: &Requirements,
-    digitalocean: DoMode,
-    forbid_digitalocean: bool,
-) -> Placement {
-    let elastic = elastic(providers, requirements, digitalocean, forbid_digitalocean);
-    if digitalocean == DoMode::Prefer {
-        if let Ok(c) = elastic {
-            return Placement::Place { provider: c.kind };
-        }
-    }
-    let locals: Vec<Local> = providers
-        .iter()
-        .filter(|c| !c.kind.is_elastic())
-        .map(|c| local(c, requirements))
-        .collect();
+/// `providers` are the ones this node has enabled, in the order they are
+/// preferred; `requirements` are what the session's channel and repository
+/// resolved to (`requirements::Placement::resolve`).
+pub fn place(providers: &[Candidate], requirements: &Requirements) -> Placement {
+    let locals: Vec<Local> = providers.iter().map(|c| local(c, requirements)).collect();
 
     if let Some(c) = locals.iter().find_map(|l| match l {
         Local::Free(c) => Some(*c),
@@ -207,11 +150,8 @@ pub fn place(
         })
         .collect();
     if !full.is_empty() {
-        return match elastic {
-            Ok(c) => Placement::Place { provider: c.kind },
-            Err(why) => Placement::Refuse {
-                reason: format!("{}; {why}", full.join("; ")),
-            },
+        return Placement::Refuse {
+            reason: full.join("; "),
         };
     }
 
@@ -242,37 +182,20 @@ pub fn place(
     } else {
         "no local provider is enabled".to_string()
     };
-    match elastic {
-        Ok(c) => Placement::Ask {
-            reason,
-            offer: c.kind,
-        },
-        Err(why) => Placement::Refuse {
-            reason: format!("{reason}; {why}"),
-        },
-    }
+    Placement::Refuse { reason }
 }
 
 /// Decide whether the runtime the operator `chosen` for a session can take
-/// it: run there, or refuse with why. Never another runtime, and never a
-/// card: the operator already chose. `chosen` must be one of `providers`.
+/// it: run there, or refuse with why. Never another runtime: the operator
+/// already chose. `chosen` must be one of `providers`.
 pub fn place_on(
     providers: &[Candidate],
     requirements: &Requirements,
     chosen: ProviderKind,
-    forbid_digitalocean: bool,
 ) -> Placement {
     let refuse = |why: String| Placement::Refuse {
         reason: format!("{} was chosen and cannot take it: {why}", chosen.as_str()),
     };
-    if chosen.is_elastic() {
-        // Chosen by name, so `[placement] digitalocean` decides nothing
-        // beyond whether the runtime is there at all.
-        return match elastic(providers, requirements, DoMode::Prefer, forbid_digitalocean) {
-            Ok(c) => Placement::Place { provider: c.kind },
-            Err(why) => refuse(why),
-        };
-    }
     let Some(c) = providers.iter().find(|c| c.kind == chosen) else {
         return refuse("it is not a runtime this node offers".into());
     };
@@ -302,31 +225,15 @@ mod tests {
         }
     }
 
-    fn droplet() -> Capabilities {
-        Capabilities {
-            tier: Tier::Microvm,
-            route: Route::NodeOnly,
-            dns: Dns::ProviderOpen,
-            privilege: Privilege::RootInVm,
-            runtime_socket: RuntimeSocket::Absent,
-            image_identity: ImageIdentityKind::Derived,
-        }
-    }
-
     fn free(kind: ProviderKind) -> Candidate {
         Candidate {
             kind,
-            capabilities: if kind.is_elastic() {
-                droplet()
-            } else {
-                container()
-            },
+            capabilities: container(),
             capacity: Capacity {
                 running: 1,
                 limit: Some(4),
             },
             health: Ok(()),
-            closed: None,
             room: None,
         }
     }
@@ -363,7 +270,7 @@ mod tests {
         }
     }
 
-    use ProviderKind::{DigitalOcean as Do, Kubernetes, Podman};
+    use ProviderKind::{Kubernetes, Podman};
 
     fn placed(p: &Placement) -> Option<ProviderKind> {
         match p {
@@ -372,120 +279,31 @@ mod tests {
         }
     }
 
-    fn asked(p: &Placement) -> bool {
-        matches!(p, Placement::Ask { offer: Do, .. })
-    }
-
     fn refused(p: &Placement) -> bool {
         matches!(p, Placement::Refuse { .. })
     }
 
     #[test]
     fn a_free_local_provider_takes_the_session() {
-        for mode in [DoMode::Off, DoMode::Overflow] {
-            let p = place(&[free(Podman), free(Do)], &Requirements::any(), mode, false);
-            assert_eq!(placed(&p), Some(Podman), "{mode:?}");
-        }
-    }
-
-    #[test]
-    fn prefer_runs_on_digitalocean_first() {
-        let p = place(
-            &[free(Podman), free(Do)],
-            &Requirements::any(),
-            DoMode::Prefer,
-            false,
-        );
-        assert_eq!(placed(&p), Some(Do));
-    }
-
-    #[test]
-    fn prefer_falls_back_to_local_when_digitalocean_cannot_take_it() {
-        for d in [unhealthy(Do), full(Do), unsuitable(Do)] {
-            let p = place(&[free(Podman), d], &node_only(), DoMode::Prefer, false);
-            assert_eq!(placed(&p), Some(Podman));
-        }
-        // Forbidden for the repository.
-        let p = place(
-            &[free(Podman), free(Do)],
-            &Requirements::any(),
-            DoMode::Prefer,
-            true,
-        );
+        let p = place(&[free(Podman)], &Requirements::any());
         assert_eq!(placed(&p), Some(Podman));
     }
 
     #[test]
-    fn overflow_is_automatic_only_at_capacity() {
-        let p = place(
-            &[full(Podman), free(Do)],
-            &Requirements::any(),
-            DoMode::Overflow,
-            false,
-        );
-        assert_eq!(placed(&p), Some(Do));
-    }
-
-    #[test]
-    fn a_reached_spend_limit_keeps_new_sessions_off_digitalocean() {
-        let spent = || Candidate {
-            closed: Some("today's infrastructure spend reached its limit".into()),
-            ..free(Do)
-        };
-        // Prefer falls back to a local provider with room.
-        let p = place(
-            &[free(Podman), spent()],
-            &Requirements::any(),
-            DoMode::Prefer,
-            false,
-        );
-        assert_eq!(placed(&p), Some(Podman));
-        // Overflow at capacity is refused, and says why.
-        let p = place(
-            &[full(Podman), spent()],
-            &Requirements::any(),
-            DoMode::Overflow,
-            false,
-        );
+    fn at_capacity_is_refused_and_says_why() {
+        let p = place(&[full(Podman)], &Requirements::any());
         let Placement::Refuse { reason } = p else {
             panic!("{p:?}")
         };
-        assert!(reason.contains("spend reached its limit"), "{reason}");
+        assert_eq!(reason, "podman is full (4 of 4)");
     }
 
     #[test]
-    fn at_capacity_without_digitalocean_is_refused_and_says_why() {
-        let p = place(&[full(Podman)], &Requirements::any(), DoMode::Off, false);
+    fn an_unhealthy_local_boundary_is_refused_and_says_why() {
+        let p = place(&[unhealthy(Podman)], &Requirements::any());
         let Placement::Refuse { reason } = p else {
             panic!("{p:?}")
         };
-        assert!(reason.contains("podman is full (4 of 4)"), "{reason}");
-        assert!(reason.contains("DigitalOcean is off"), "{reason}");
-
-        let p = place(
-            &[full(Podman), free(Do)],
-            &Requirements::any(),
-            DoMode::Overflow,
-            true,
-        );
-        let Placement::Refuse { reason } = p else {
-            panic!("{p:?}")
-        };
-        assert!(reason.contains("forbidden"), "{reason}");
-    }
-
-    #[test]
-    fn an_unhealthy_local_boundary_asks_rather_than_overflowing() {
-        let p = place(
-            &[unhealthy(Podman), free(Do)],
-            &Requirements::any(),
-            DoMode::Overflow,
-            false,
-        );
-        let Placement::Ask { reason, offer } = p else {
-            panic!("{p:?}")
-        };
-        assert_eq!(offer, Do);
         assert!(
             reason.contains("podman's boundary is not verified"),
             "{reason}"
@@ -494,66 +312,26 @@ mod tests {
     }
 
     #[test]
-    fn an_unhealthy_local_boundary_with_nothing_to_offer_is_refused() {
-        for (mode, forbid) in [
-            (DoMode::Off, false),
-            (DoMode::Overflow, true),
-            (DoMode::Prefer, true),
-        ] {
-            let p = place(
-                &[unhealthy(Podman), free(Do)],
-                &Requirements::any(),
-                mode,
-                forbid,
-            );
-            assert!(refused(&p), "{mode:?} {forbid}: {p:?}");
-        }
-        // DigitalOcean itself not verified.
-        let p = place(
-            &[unhealthy(Podman), unhealthy(Do)],
-            &Requirements::any(),
-            DoMode::Overflow,
-            false,
-        );
-        let Placement::Refuse { reason } = p else {
-            panic!("{p:?}")
-        };
-        assert!(reason.contains("DigitalOcean is not verified"), "{reason}");
-    }
-
-    #[test]
-    fn client_work_is_never_offered_an_open_resolver() {
+    fn client_work_runs_on_a_provider_that_meets_it() {
         let client = Requirements::client_work();
-        // Healthy local: runs locally, even under prefer.
-        let p = place(&[free(Podman), free(Do)], &client, DoMode::Prefer, false);
-        assert_eq!(placed(&p), Some(Podman));
-        // Full local: no overflow, since DigitalOcean's resolver is open.
-        let p = place(&[full(Podman), free(Do)], &client, DoMode::Overflow, false);
+        assert_eq!(placed(&place(&[free(Podman)], &client)), Some(Podman));
+        let open = Candidate {
+            capabilities: Capabilities {
+                dns: Dns::ProviderOpen,
+                ..container()
+            },
+            ..free(Podman)
+        };
+        let p = place(&[open], &client);
         let Placement::Refuse { reason } = p else {
             panic!("{p:?}")
         };
         assert!(reason.contains("dns is provider-open"), "{reason}");
-        // Unhealthy local: refused, not asked.
-        let p = place(
-            &[unhealthy(Podman), free(Do)],
-            &client,
-            DoMode::Overflow,
-            false,
-        );
-        assert!(refused(&p), "{p:?}");
-        // And the same node takes personal work there when asked.
-        let p = place(
-            &[unhealthy(Podman), free(Do)],
-            &Requirements::any(),
-            DoMode::Overflow,
-            false,
-        );
-        assert!(asked(&p), "{p:?}");
     }
 
     #[test]
     fn a_local_provider_that_meets_no_requirement_is_never_placed() {
-        let p = place(&[unsuitable(Podman)], &node_only(), DoMode::Off, false);
+        let p = place(&[unsuitable(Podman)], &node_only());
         let Placement::Refuse { reason } = p else {
             panic!("{p:?}")
         };
@@ -562,61 +340,39 @@ mod tests {
             "{reason}"
         );
         assert!(reason.contains("route is unverified"), "{reason}");
-        // With DigitalOcean able to, the operator is asked, never placed.
-        let p = place(
-            &[unsuitable(Podman), free(Do)],
-            &node_only(),
-            DoMode::Overflow,
-            false,
-        );
-        assert!(asked(&p), "{p:?}");
     }
 
     #[test]
-    fn with_no_local_provider_overflow_asks_and_prefer_places() {
-        let any = Requirements::any();
-        let p = place(&[free(Do)], &any, DoMode::Overflow, false);
-        let Placement::Ask { reason, .. } = &p else {
+    fn with_no_provider_it_is_refused() {
+        let p = place(&[], &Requirements::any());
+        let Placement::Refuse { reason } = p else {
             panic!("{p:?}")
         };
-        assert!(reason.contains("no local provider is enabled"));
-        assert_eq!(
-            placed(&place(&[free(Do)], &any, DoMode::Prefer, false)),
-            Some(Do)
-        );
-        assert!(refused(&place(&[], &any, DoMode::Overflow, false)));
-        assert!(refused(&place(&[], &any, DoMode::Off, false)));
+        assert_eq!(reason, "no local provider is enabled");
     }
 
     #[test]
     fn locals_are_tried_in_order_and_past_one_that_cannot_take_it() {
         let any = Requirements::any();
-        let p = place(&[free(Podman), free(Kubernetes)], &any, DoMode::Off, false);
+        let p = place(&[free(Podman), free(Kubernetes)], &any);
         assert_eq!(placed(&p), Some(Podman));
         for first in [full(Podman), unhealthy(Podman)] {
-            let p = place(&[first, free(Kubernetes)], &any, DoMode::Overflow, false);
+            let p = place(&[first, free(Kubernetes)], &any);
             assert_eq!(placed(&p), Some(Kubernetes));
         }
-        let p = place(
-            &[unsuitable(Podman), free(Kubernetes)],
-            &node_only(),
-            DoMode::Off,
-            false,
-        );
+        let p = place(&[unsuitable(Podman), free(Kubernetes)], &node_only());
         assert_eq!(placed(&p), Some(Kubernetes));
     }
 
-    /// One healthy local full and another unhealthy: the session overflows,
-    /// since the one that would take it is only busy.
+    /// One full and another unhealthy: refused as full, since the one that
+    /// would take it is only busy.
     #[test]
-    fn full_beside_unhealthy_overflows() {
-        let p = place(
-            &[unhealthy(Podman), full(Kubernetes), free(Do)],
-            &Requirements::any(),
-            DoMode::Overflow,
-            false,
-        );
-        assert_eq!(placed(&p), Some(Do));
+    fn full_beside_unhealthy_says_full() {
+        let p = place(&[unhealthy(Podman), full(Kubernetes)], &Requirements::any());
+        let Placement::Refuse { reason } = p else {
+            panic!("{p:?}")
+        };
+        assert_eq!(reason, "kubernetes is full (4 of 4)");
     }
 
     #[test]
@@ -626,10 +382,7 @@ mod tests {
             running: 10_000,
             limit: None,
         };
-        assert_eq!(
-            placed(&place(&[c], &Requirements::any(), DoMode::Off, false)),
-            Some(Podman)
-        );
+        assert_eq!(placed(&place(&[c], &Requirements::any())), Some(Podman));
         assert!(Capacity {
             running: 0,
             limit: Some(0)
@@ -637,93 +390,37 @@ mod tests {
         .is_full());
     }
 
-    #[derive(Debug, Clone, Copy, PartialEq)]
-    enum State {
-        Free,
-        Full,
-        Unhealthy,
-        Unsuitable,
-        Absent,
-    }
-
-    fn make(kind: ProviderKind, s: State) -> Option<Candidate> {
-        match s {
-            State::Free => Some(free(kind)),
-            State::Full => Some(full(kind)),
-            State::Unhealthy => Some(unhealthy(kind)),
-            State::Unsuitable => Some(unsuitable(kind)),
-            State::Absent => None,
-        }
-    }
-
-    /// Every combination of mode, forbid, one local and DigitalOcean, held
-    /// to the rules as the plan states them.
     #[test]
-    fn every_combination_follows_the_rules() {
-        use State::*;
-        let states = [Free, Full, Unhealthy, Unsuitable, Absent];
-        for mode in [DoMode::Off, DoMode::Overflow, DoMode::Prefer] {
-            for forbid in [false, true] {
-                for l in states {
-                    for d in states {
-                        let providers: Vec<Candidate> = [make(Podman, l), make(Do, d)]
-                            .into_iter()
-                            .flatten()
-                            .collect();
-                        let p = place(&providers, &node_only(), mode, forbid);
-                        let at = format!("{mode:?} forbid={forbid} local={l:?} do={d:?}: {p:?}");
-                        let do_ok = mode != DoMode::Off && !forbid && d == Free;
-                        let expected = if mode == DoMode::Prefer && do_ok {
-                            "do"
-                        } else {
-                            match l {
-                                Free => "local",
-                                Full if do_ok => "do",
-                                Full => "refuse",
-                                _ if do_ok => "ask",
-                                _ => "refuse",
-                            }
-                        };
-                        let got = match &p {
-                            Placement::Place { provider: Podman } => "local",
-                            Placement::Place { provider: Do } => "do",
-                            Placement::Ask { offer: Do, .. } => "ask",
-                            Placement::Refuse { .. } => "refuse",
-                            _ => "other",
-                        };
-                        assert_eq!(got, expected, "{at}");
-                        // Invariants that hold whatever the rule table says.
-                        if mode == DoMode::Off || forbid {
-                            assert_ne!(placed(&p), Some(Do), "{at}");
-                            assert!(!asked(&p), "{at}");
-                        }
-                        if l == Unhealthy && mode != DoMode::Prefer {
-                            assert_ne!(placed(&p), Some(Do), "{at}");
-                        }
-                        match &p {
-                            Placement::Refuse { reason } | Placement::Ask { reason, .. } => {
-                                assert!(!reason.is_empty(), "{at}")
-                            }
-                            Placement::Place { .. } => {}
-                        }
-                    }
+    fn every_state_follows_the_rules() {
+        for (c, expected) in [
+            (free(Podman), "local"),
+            (full(Podman), "refuse"),
+            (unhealthy(Podman), "refuse"),
+            (unsuitable(Podman), "refuse"),
+        ] {
+            let p = place(std::slice::from_ref(&c), &node_only());
+            let got = match &p {
+                Placement::Place { provider: Podman } => "local",
+                Placement::Refuse { reason } => {
+                    assert!(!reason.is_empty(), "{p:?}");
+                    "refuse"
                 }
-            }
+                _ => "other",
+            };
+            assert_eq!(got, expected, "{c:?}: {p:?}");
         }
     }
 
     #[test]
-    fn the_decision_serializes_for_an_approval_card() {
-        let p = Placement::Ask {
+    fn the_decision_serializes_with_its_reason() {
+        let p = Placement::Refuse {
             reason: "podman's boundary is not verified".into(),
-            offer: Do,
         };
         assert_eq!(
             serde_json::to_value(&p).unwrap(),
             serde_json::json!({
-                "decision": "ask",
+                "decision": "refuse",
                 "reason": "podman's boundary is not verified",
-                "offer": "digitalocean",
             })
         );
     }
@@ -751,40 +448,28 @@ mod tests {
     }
 
     /// A cluster without room for a session and one check is full with no
-    /// `local_limit`, under each `digitalocean` mode, and says why.
+    /// `local_limit`, and says why.
     #[test]
-    fn a_cluster_without_room_is_full_under_each_mode() {
+    fn a_cluster_without_room_is_full() {
         let any = Requirements::any();
         let full = cluster(630 * 1024 * 1024);
         assert!(full.is_full());
-        // Overflow and prefer move it.
-        for mode in [DoMode::Overflow, DoMode::Prefer] {
-            let p = place(&[full.clone(), free(Do)], &any, mode, false);
-            assert_eq!(placed(&p), Some(Do), "{mode:?}");
-        }
-        // Off, or forbidden for the repository, refuses it with the figures.
-        for (mode, forbid) in [(DoMode::Off, false), (DoMode::Overflow, true)] {
-            let p = place(&[full.clone(), free(Do)], &any, mode, forbid);
-            let Placement::Refuse { reason } = p else {
-                panic!("{mode:?}: {p:?}")
-            };
-            assert!(
-                reason.contains(
-                    "kubernetes is full (the cluster has 630 Mi free, a session and its checks need 3 Gi)"
-                ),
-                "{reason}"
-            );
-        }
+        let p = place(&[full], &any);
+        let Placement::Refuse { reason } = p else {
+            panic!("{p:?}")
+        };
+        assert!(
+            reason.contains(
+                "kubernetes is full (the cluster has 630 Mi free, a session and its checks need 3 Gi)"
+            ),
+            "{reason}"
+        );
         // A session that fits stays, whatever the count.
-        for mode in [DoMode::Off, DoMode::Overflow] {
-            let p = place(&[cluster(4 * GI), free(Do)], &any, mode, false);
-            assert_eq!(placed(&p), Some(Kubernetes), "{mode:?}");
-        }
+        assert_eq!(placed(&place(&[cluster(4 * GI)], &any)), Some(Kubernetes));
         // `local_limit` still caps it, whichever comes first.
         let mut capped = cluster(4 * GI);
         capped.capacity.limit = Some(4);
-        let p = place(&[capped, free(Do)], &any, DoMode::Overflow, false);
-        assert_eq!(placed(&p), Some(Do));
+        assert!(refused(&place(&[capped], &any)));
     }
 
     /// Room that was not read leaves the count alone to decide, as before;
@@ -799,8 +484,7 @@ mod tests {
             ..cluster(0)
         };
         assert!(!unread.is_full());
-        let p = place(&[unread, free(Do)], &any, DoMode::Overflow, false);
-        assert_eq!(placed(&p), Some(Kubernetes));
+        assert_eq!(placed(&place(&[unread], &any)), Some(Kubernetes));
 
         let refused = Candidate {
             room: Some(Room::unschedulable(
@@ -808,9 +492,7 @@ mod tests {
             )),
             ..cluster(4 * GI)
         };
-        let p = place(&[refused.clone(), free(Do)], &any, DoMode::Overflow, false);
-        assert_eq!(placed(&p), Some(Do));
-        let p = place(&[refused, free(Do)], &any, DoMode::Off, false);
+        let p = place(&[refused], &any);
         let Placement::Refuse { reason } = p else {
             panic!("{p:?}")
         };
@@ -820,62 +502,34 @@ mod tests {
     #[test]
     fn a_chosen_runtime_takes_the_session_or_refuses_it_never_another() {
         let reqs = Requirements::default();
-        let both = [free(ProviderKind::Podman), free(ProviderKind::DigitalOcean)];
+        let both = [free(Podman), free(Kubernetes)];
         assert_eq!(
-            place_on(&both, &reqs, ProviderKind::DigitalOcean, false),
+            place_on(&both, &reqs, Kubernetes),
             Placement::Place {
-                provider: ProviderKind::DigitalOcean
+                provider: Kubernetes
             }
         );
         assert_eq!(
-            place_on(&both, &reqs, ProviderKind::Podman, false),
-            Placement::Place {
-                provider: ProviderKind::Podman
-            }
+            place_on(&both, &reqs, Podman),
+            Placement::Place { provider: Podman }
         );
-        // Full here: refused, not overflowed to DigitalOcean.
-        let local_full = [full(ProviderKind::Podman), free(ProviderKind::DigitalOcean)];
-        let Placement::Refuse { reason } =
-            place_on(&local_full, &reqs, ProviderKind::Podman, false)
-        else {
+        // Full here: refused, not moved to another.
+        let local_full = [full(Podman), free(Kubernetes)];
+        let Placement::Refuse { reason } = place_on(&local_full, &reqs, Podman) else {
             panic!("a full chosen runtime must refuse");
         };
         assert!(reason.starts_with("podman was chosen"), "{reason}");
-        // Unverified: refused, never a card.
-        let Placement::Refuse { reason } = place_on(
-            &[
-                unhealthy(ProviderKind::Podman),
-                free(ProviderKind::DigitalOcean),
-            ],
-            &reqs,
-            ProviderKind::Podman,
-            false,
-        ) else {
+        let Placement::Refuse { reason } =
+            place_on(&[unhealthy(Podman), free(Kubernetes)], &reqs, Podman)
+        else {
             panic!("an unverified chosen runtime must refuse");
         };
         assert!(reason.contains("not verified"), "{reason}");
-        // Forbidden for the repository, or not set up here.
-        assert!(matches!(
-            place_on(&both, &reqs, ProviderKind::DigitalOcean, true),
-            Placement::Refuse { .. }
-        ));
-        assert!(matches!(
-            place_on(
-                &[free(ProviderKind::Podman)],
-                &reqs,
-                ProviderKind::Kubernetes,
-                false
-            ),
-            Placement::Refuse { .. }
-        ));
-        assert!(matches!(
-            place_on(
-                &[unsuitable(ProviderKind::Podman)],
-                &node_only(),
-                ProviderKind::Podman,
-                false
-            ),
-            Placement::Refuse { .. }
-        ));
+        assert!(refused(&place_on(&[free(Podman)], &reqs, Kubernetes)));
+        assert!(refused(&place_on(
+            &[unsuitable(Podman)],
+            &node_only(),
+            Podman
+        )));
     }
 }

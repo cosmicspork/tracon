@@ -418,13 +418,8 @@ async fn start(
                 let (root, repo, asked) = (&snapshot.root, Some(repo.as_path()), &asked[..]);
                 let (store_ref, manager_ref, candidate_ref, wants_ref) =
                     (&store, &manager, &candidate, &*wants);
-                let report = super::review::run_placed(
-                    &manager,
-                    &channel,
-                    repo,
-                    &entry,
-                    wants_ref,
-                    || {
+                let report =
+                    super::review::run_placed(&manager, &channel, repo, &entry, wants_ref, || {
                         review::checks::run_required_for(
                             manager_ref.backend().as_ref(),
                             manager_ref.cfg(),
@@ -437,26 +432,8 @@ async fn start(
                             wants_ref,
                             Some(asked),
                         )
-                    },
-                    |runtime, requirements| async move {
-                        review::forked::run_on_digitalocean(
-                            manager_ref.backend().as_ref(),
-                            manager_ref.cfg(),
-                            store_ref,
-                            candidate_ref,
-                            None,
-                            repo,
-                            root,
-                            false,
-                            wants_ref,
-                            &runtime,
-                            requirements,
-                            Some(asked),
-                        )
-                        .await
-                    },
-                )
-                .await;
+                    })
+                    .await;
                 manager.publish_queue().await;
                 drop(running);
                 tokio::task::spawn_blocking(move || drop(snapshot));
@@ -626,9 +603,6 @@ fn answer(
                 "refused": failure.refused,
             })),
         });
-    }
-    if let Some(elsewhere) = &report.elsewhere {
-        out["ran_on"] = json!(elsewhere.provider);
     }
     if let Some(why) = &report.no_room {
         out["no_room"] = json!(why);

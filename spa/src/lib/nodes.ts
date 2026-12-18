@@ -116,7 +116,7 @@ export function nodeReadiness(node: NodeInfo): { canRun: boolean; label: string;
     }
   }
   // Off by configuration, its own runtime runs nothing: it can still take
-  // work while another of its runtimes (DigitalOcean) is ready.
+  // work while another runtime it advertises is ready.
   if (node.state === 'off' && !node.runtimes?.some((runtime) => runtime.ready === true)) {
     return {
       canRun: false,

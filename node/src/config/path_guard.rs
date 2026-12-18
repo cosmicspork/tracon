@@ -74,10 +74,6 @@ pub const GUARDED: &[(&str, PathKind)] = &[
         "runtime.kubernetes.builder.docker_config",
         PathKind::SecretDir,
     ),
-    (
-        "runtime.kubernetes.builder.do_token_file",
-        PathKind::SecretFile,
-    ),
     ("runtime.kubernetes.state_mount", PathKind::Mount),
     ("embed.api_key_file", PathKind::SecretFile),
     ("remote.gateway.public_key", PathKind::SecretFile),
@@ -1527,9 +1523,6 @@ fn values(cfg: &Config) -> Vec<(&'static str, String)> {
             "runtime.kubernetes.builder.docker_config",
             shown(&builder.docker_config),
         ));
-        if let Some(file) = &builder.do_token_file {
-            out.push(("runtime.kubernetes.builder.do_token_file", shown(file)));
-        }
     }
     if let Some(file) = &cfg.embed.api_key_file {
         out.push(("embed.api_key_file", shown(file)));
@@ -2452,10 +2445,6 @@ mod tests {
                 "embed.api_key_file",
                 node.file("home/.config/embed.key", "sk-1"),
             ),
-            (
-                "runtime.kubernetes.builder.do_token_file",
-                node.file("home/token", "x"),
-            ),
             ("runtime.kubernetes.builder.tls_dir", node.dir("home/tls")),
             (
                 "runtime.kubernetes.builder.docker_config",
@@ -2552,11 +2541,7 @@ mod tests {
         let planted = node.file("work/tracon-1/token", "x");
         let refusal = node
             .guard()
-            .path(
-                "runtime.kubernetes.builder.do_token_file",
-                &shown(&planted),
-                Stage::Use,
-            )
+            .path("embed.api_key_file", &shown(&planted), Stage::Use)
             .unwrap_err();
         assert!(refusal.reason.contains("agent"), "{refusal}");
     }
@@ -2716,12 +2701,6 @@ mod tests {
         assert_eq!(schema, guarded);
         let mut cfg = Config::default();
         cfg.runtime.kubernetes.builder = Some(Default::default());
-        cfg.runtime
-            .kubernetes
-            .builder
-            .as_mut()
-            .unwrap()
-            .do_token_file = Some("/x".into());
         cfg.embed.api_key_file = Some("/x".into());
         cfg.docs.export_dir = Some("/x".into());
         cfg.provider_cli.push(Default::default());

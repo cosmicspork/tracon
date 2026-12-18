@@ -1178,20 +1178,6 @@ impl SandboxProvider for AppleProvider {
         })
     }
 
-    async fn snapshot(&self, handle: &Handle) -> Result<SnapshotId, ProviderError> {
-        self.densify(handle).await;
-        let reference = format!(
-            "tracon-snapshot/{}:{}",
-            handle.0,
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_millis())
-                .unwrap_or_default()
-        );
-        self.cli(&["commit", &handle.0, &reference]).await?;
-        Ok(SnapshotId(reference))
-    }
-
     /// The commit, built over with the configuration of the image the
     /// sandbox was made from and `labels`; the snapshot is named by its
     /// digest as well, so it runs by the reference the node records.
@@ -1221,18 +1207,6 @@ impl SandboxProvider for AppleProvider {
             tracing::warn!(image = %committed, %error, "could not remove a snapshot's commit");
         }
         configured.map(SnapshotId)
-    }
-
-    /// A new sandbox from the snapshot's filesystem: nothing of the
-    /// snapshot's processes survives, and the bundle is mounted afresh.
-    async fn fork(
-        &self,
-        snapshot: &SnapshotId,
-        resources: &Resources,
-        bootstrap: &Bootstrap,
-    ) -> Result<Handle, ProviderError> {
-        self.start(None, &snapshot.0, resources, &[], bootstrap)
-            .await
     }
 
     /// Exact, or derived from another by a snapshot (its label names which).
@@ -2214,40 +2188,6 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn a_fork_starts_the_snapshot_with_its_own_bootstrap() {
-        let s = setup(Fake::default());
-        let parent = Handle("tracon-parent".into());
-        let snapshot = s.provider.snapshot(&parent).await.unwrap();
-        assert!(snapshot.0.starts_with("tracon-snapshot/tracon-parent:"));
-        let child = s
-            .provider
-            .fork(&snapshot, &Resources::default(), &bootstrap())
-            .await
-            .unwrap();
-        assert_ne!(child, parent);
-        let calls = s.fake.calls.lock().unwrap().clone();
-        assert_eq!(
-            calls[0],
-            [
-                "exec",
-                "--user",
-                "0:0",
-                "tracon-parent",
-                "/bin/bash",
-                "-c",
-                DENSIFY
-            ]
-        );
-        assert_eq!(calls[1], ["commit", "tracon-parent", snapshot.0.as_str()]);
-        let run = calls[3].join(" ");
-        assert!(
-            run.ends_with(&format!("--entrypoint {SANDBOX_BIN} {}", snapshot.0)),
-            "{run}"
-        );
-        assert!(run.contains("target=/opt/tracon,readonly"), "{run}");
-    }
-
     #[test]
     fn the_sparse_pass_reports_what_it_rewrote() {
         assert_eq!(parse_densified("densified 3 failed 0\n"), Some((3, 0)));
@@ -2271,14 +2211,20 @@ mod tests {
             fail_exec: true,
             ..Fake::default()
         });
-        let snapshot = s
-            .provider
-            .snapshot(&Handle("tracon-p".into()))
+        let handle = Handle("tracon-p".into());
+        *s.fake.inspect.lock().unwrap() = Some(inspected(&s, &handle).to_string());
+        s.provider
+            .snapshot_as(&handle, "localhost/snap-app:k1", &[])
             .await
             .unwrap();
         let calls = s.fake.calls.lock().unwrap().clone();
-        assert_eq!(calls[0][0], "exec");
-        assert_eq!(calls[1], ["commit", "tracon-p", snapshot.0.as_str()]);
+        let exec = calls.iter().position(|c| c[0] == "exec").unwrap();
+        let commit = calls.iter().position(|c| c[0] == "commit").unwrap();
+        assert!(exec < commit, "{calls:?}");
+        assert_eq!(
+            calls[commit],
+            ["commit", "tracon-p", "localhost/snap-app-commit:k1"]
+        );
     }
 
     /// Against a real `container`: a sparse file written in a running
@@ -2317,7 +2263,9 @@ mod tests {
         let want = run(&["exec", &name, "/bin/sh", "-c", write]).await;
         let provider =
             AppleProvider::with_cli(AppleOptions::default(), Box::new(SystemCli::default()));
-        let snapshot = provider.snapshot(&Handle(name.clone())).await;
+        let snapshot = provider
+            .snapshot_as(&Handle(name.clone()), &format!("localhost/{name}:1"), &[])
+            .await;
         let _ = run(&["delete", "--force", &name]).await;
         let snapshot = snapshot.unwrap();
         let got = run(&[

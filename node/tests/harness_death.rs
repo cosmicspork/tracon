@@ -97,8 +97,7 @@ struct Rig {
 }
 
 impl Rig {
-    /// A session on a harness with no relaunch, as Claude Code's is on a
-    /// DigitalOcean sandbox.
+    /// A session on a harness with no relaunch.
     async fn start() -> Self {
         state::isolate();
         let store = Arc::new(Store::open_in_memory().unwrap());

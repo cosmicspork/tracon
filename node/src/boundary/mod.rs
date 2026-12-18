@@ -310,9 +310,7 @@ pub trait Backend: Send + Sync {
     /// not be read.
     ///
     /// Only a cluster answers it. This node's own machine on Apple and
-    /// Podman is bounded by counts, not measured (`provider::room`), and
-    /// DigitalOcean makes a droplet sized to each sandbox, held by its own
-    /// limits (`max_sessions`, `[spend]`).
+    /// Podman is bounded by counts, not measured (`provider::room`).
     ///
     /// `figure` is the repository's own (`[[repo]] memory`).
     async fn room(
@@ -397,15 +395,9 @@ pub trait Backend: Send + Sync {
     fn preparer(&self) -> Option<crate::sandbox_images::Preparer> {
         None
     }
-    /// Every prepared snapshot of this node's that the runtime holds, pinned;
-    /// its image builder removes one. A runtime that keeps them in a registry
-    /// lists none: the store's ready rows say which are current.
-    async fn prepared_snapshots(&self) -> Vec<String> {
-        Vec::new()
-    }
     /// Where a sandbox's trees are kept while it runs over the sandbox
-    /// protocol, for a sandbox elsewhere (DigitalOcean's) that runs beside
-    /// this node's own. `None` for a runtime whose sandboxes mount them.
+    /// protocol: a session's workspace and its repository's service data.
+    /// `None` for a runtime whose sandboxes mount them.
     fn sandbox_files_store(&self) -> Option<crate::runner::sandbox_files::FilesStore> {
         None
     }
@@ -414,12 +406,6 @@ pub trait Backend: Send + Sync {
     /// files channel and the runner locks it per send and per take-back.
     /// `None` for a volume the runtime holds and mounts.
     fn files_for(&self, _volume: &str) -> Option<crate::runner::sandbox_files::FilesStore> {
-        None
-    }
-    /// What builds a DigitalOcean template's source and pushes it to a
-    /// registry the runtime pulls from, where that is not the node's own
-    /// Podman: a cluster's BuildKit. `None` where nothing here can.
-    fn registry_builder(&self) -> Option<Arc<dyn ImageBuilder>> {
         None
     }
     /// Copy an explicitly staged directory into runtime-owned storage. The
@@ -881,16 +867,6 @@ pub async fn backend_for(cfg: &Arc<Config>) -> Arc<dyn Backend> {
         RuntimeKind::Podman => Arc::new(podman::PodmanBackend::detect(cfg).await),
         RuntimeKind::Kubernetes => Arc::new(kubernetes::KubeBackend::new(cfg)),
         RuntimeKind::Apple => Arc::new(apple::AppleBackend::new(cfg)),
-    }
-}
-
-/// Whether this node's sandboxes take their trees over the files channel and
-/// reach the node only through tunnels: what a sandbox that mounts nothing
-/// and has no network of its own (DigitalOcean's) needs of the node. Every
-/// runtime's do.
-pub fn sandboxes_over_protocol(cfg: &Config) -> bool {
-    match cfg.runtime.kind {
-        RuntimeKind::Apple | RuntimeKind::Podman | RuntimeKind::Kubernetes => true,
     }
 }
 

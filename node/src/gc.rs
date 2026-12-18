@@ -837,37 +837,6 @@ fn legacy_repositories(cfg: &Config) -> Vec<String> {
     out
 }
 
-/// `kept`, and with it the local copy of each DigitalOcean template source
-/// built from an image in it (`<registry>/<prefix>-do-sandbox:<tag>`, the tag
-/// named for that image's digest): the source of a template this node still
-/// runs from. Only where the node builds its sources itself.
-pub fn with_template_sources(
-    cfg: &Config,
-    prefix: &str,
-    kept: &[crate::image_gc::Kept],
-) -> Vec<crate::image_gc::Kept> {
-    let mut out = kept.to_vec();
-    let settings = &cfg.digitalocean;
-    if settings.registry.trim().is_empty() || !settings.image.trim().is_empty() {
-        return out;
-    }
-    for entry in kept {
-        if let Ok(tag) = crate::provider::digitalocean::images::tag_for(
-            &settings.registry,
-            prefix,
-            &entry.reference,
-        ) {
-            if !out.iter().any(|k| k.reference == tag) {
-                out.push(crate::image_gc::Kept {
-                    reference: tag,
-                    why: format!("the DigitalOcean template source of {}", entry.reference),
-                });
-            }
-        }
-    }
-    out
-}
-
 /// What the image sweep knows of this node.
 pub fn image_knowledge(
     cfg: &Config,
@@ -884,7 +853,7 @@ pub fn image_knowledge(
         pinned_base: crate::sandbox_images::active_base(),
         configured_base: Some(cfg.sandbox.base_image_ref()),
         bases_are_ours: owners.prefix == crate::config::DEFAULT_RESOURCE_PREFIX,
-        kept: with_template_sources(cfg, &owners.prefix, &owners.kept_images),
+        kept: owners.kept_images.clone(),
         legacy_repositories: legacy_repositories(cfg),
         now_ms: owners.now_ms,
         legacy: sweep.legacy,
@@ -2018,34 +1987,6 @@ mod tests {
             ..Default::default()
         }];
         assert!(Owners::default().repository_is_current(&named, &clone));
-    }
-
-    #[test]
-    fn the_template_source_of_a_kept_image_is_kept() {
-        const DIGEST: &str =
-            "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-        let kept = vec![
-            crate::image_gc::Kept {
-                reference: format!("localhost/tracon-snapshot-app@{DIGEST}"),
-                why: "a repository's current prepared snapshot".into(),
-            },
-            crate::image_gc::Kept {
-                reference: "localhost/tracon-repo-app:1".into(),
-                why: "no digest, so no template is named for it".into(),
-            },
-        ];
-        let mut cfg = Config::default();
-        assert_eq!(with_template_sources(&cfg, "tracon", &kept).len(), 2);
-        cfg.digitalocean.registry = "registry.digitalocean.com/acme".into();
-        let out = with_template_sources(&cfg, "tracon", &kept);
-        assert_eq!(out.len(), 3);
-        assert_eq!(
-            out[2].reference,
-            "registry.digitalocean.com/acme/tracon-do-sandbox:aaaaaaaaaaaaaaaa"
-        );
-        // The operator's own image: nothing is built locally.
-        cfg.digitalocean.image = format!("registry.example.com/x@{DIGEST}");
-        assert_eq!(with_template_sources(&cfg, "tracon", &kept).len(), 2);
     }
 
     #[test]

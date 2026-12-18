@@ -9,8 +9,7 @@
 //! check, and the machine is bounded by how many run at once:
 //! `max_sessions` for sessions and `max_checks` for checks and their
 //! preparations (`mcp::checking`). Each sandbox keeps its own memory
-//! ceiling ([`HostRoom::sandbox_memory`]). DigitalOcean makes a droplet
-//! sized to each sandbox, and keeps its own limits.
+//! ceiling ([`HostRoom::sandbox_memory`]).
 
 use std::sync::Arc;
 

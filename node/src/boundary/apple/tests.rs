@@ -241,10 +241,10 @@ async fn volumes_are_trees_in_the_files_store() {
     assert!(fake.calls.lock().unwrap().is_empty(), "no runtime involved");
 }
 
-/// `tracon gc` finds this node's snapshots by name, not a commit still being
-/// configured or another node's; removing one removes its tag too.
+/// Removing one of this node's snapshots removes its tag too, and leaves a
+/// commit still being configured and another node's.
 #[tokio::test]
-async fn snapshots_are_listed_by_this_nodes_name_and_removed_whole() {
+async fn a_snapshot_is_removed_whole() {
     let ours = crate::sandbox_images::snapshot_repo();
     let tagged = format!("{ours}-app-1:k1");
     let pinned = format!("{ours}-app-1@{DIGEST}");
@@ -257,7 +257,6 @@ async fn snapshots_are_listed_by_this_nodes_name_and_removed_whole() {
         "ubuntu:24.04".into(),
     ];
     let (b, fake) = backend(fake);
-    assert_eq!(b.prepared_snapshots().await, std::slice::from_ref(&pinned));
     b.remove(&pinned).await;
     let left = fake.images.lock().unwrap().clone();
     assert!(
@@ -351,7 +350,6 @@ async fn a_repository_is_prepared_once_and_its_sessions_start_from_the_snapshot(
     let out = crate::boundary::Backend::runner(&b, Vec::new())
         .run_capture(cmd)
         .await;
-    let snapshots = b.prepared_snapshots().await;
     let inspected = b
         .container(&["image", "inspect", &snapshot])
         .await
@@ -380,7 +378,6 @@ async fn a_repository_is_prepared_once_and_its_sessions_start_from_the_snapshot(
         stdout.starts_with("warm\nfrom the checkout\n65532\n"),
         "{stdout}"
     );
-    assert!(snapshots.contains(&snapshot), "{snapshots:?}");
     assert!(!b.exists(&snapshot).await);
     // Only this repository's: the store may hold a running node's own.
     let ours = image_name(&snapshot).to_string();

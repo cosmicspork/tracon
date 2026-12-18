@@ -93,7 +93,6 @@ const HARNESSES = [
 
 // What each node's sandboxes give a session, as a current build says.
 const PODMAN = { runtime: 'podman', tier: 'container', default: true, cpu: 4, memory_bytes: 8 * 2 ** 30, disk_bytes: 40 * 2 ** 30, max_sessions: 3, ready: true, not_ready: null, limits: true }
-const DIGITALOCEAN = { runtime: 'digitalocean', tier: 'microvm', default: false, cpu: 2, memory_bytes: 4 * 2 ** 30, max_sessions: 10, ready: true, not_ready: null, sized_to_fit: true, limits: true }
 
 const selfNode = (over = {}) => ({
   id: SELF,
@@ -112,7 +111,7 @@ const selfNode = (over = {}) => ({
   loopback: true,
   default_channel: 'personal',
   application_version: '0.29.0',
-  runtimes: [PODMAN, DIGITALOCEAN],
+  runtimes: [PODMAN],
   ...over,
 })
 const peerNode = (over = {}) => ({
@@ -1622,7 +1621,6 @@ export default [
         providers: [{
           provider: 'podman',
           verified: true,
-          enforced: true,
           lines: [],
           load: { sessions: 1, max_sessions: 4, checks: 2, max_checks: 2 },
         }],
@@ -1695,16 +1693,15 @@ export default [
   }),
   S('maintenance-local-off', '/settings#nodes', 'System: local sessions off by configuration', {
     since: '#1547',
-    note: '`[runtime] local_sessions = false`: no isolation failure and no critical banner; the Runtime boundary card says local sessions are off by configuration, and DigitalOcean still runs sessions.',
+    note: '`[runtime] local_sessions = false`: no isolation failure and no critical banner; the Runtime boundary card says local sessions are off by configuration, and the peer runs its sessions.',
     over: {
       '/api/nodes': [
         selfNode({
           state: 'off',
           failed_check: null,
-          failed_detail: 'local sessions are off by configuration ([runtime] local_sessions = false): this node does not set up its own runtime, and places sessions on DigitalOcean or a peer',
+          failed_detail: 'local sessions are off by configuration ([runtime] local_sessions = false): this node does not set up its own runtime, and its work goes to mesh peers',
           runtimes: [
-            { runtime: 'kubernetes', tier: 'container', default: false, ready: false, not_ready: 'local sessions are off by configuration ([runtime] local_sessions = false)', limits: true },
-            { runtime: 'digitalocean', tier: 'microvm', default: true, cpu: 4, memory_bytes: 8 * 2 ** 30, max_sessions: 6, ready: true, sized_to_fit: true, limits: true },
+            { runtime: 'kubernetes', tier: 'container', default: true, ready: false, not_ready: 'local sessions are off by configuration ([runtime] local_sessions = false)', limits: true },
           ],
         }),
         peerNode(),
@@ -1790,7 +1787,6 @@ export default [
         selfNode({
           runtimes: [
             { runtime: 'kubernetes', tier: 'container', default: true, cpu: 1, memory_bytes: 2 * 2 ** 30, disk_bytes: 10 * 2 ** 30, max_sessions: 2, ready: true, limits: true },
-            { runtime: 'digitalocean', tier: 'microvm', default: false, cpu: 4, memory_bytes: 8 * 2 ** 30, max_sessions: 6, ready: false, not_ready: 'the template for orbit is still building', sized_to_fit: true, limits: true },
           ],
         }),
         peerNode({ runtimes: [{ runtime: 'podman', tier: 'container', default: true, cpu: 8, memory_bytes: 16 * 2 ** 30, max_sessions: 3, ready: true, limits: true }] }),

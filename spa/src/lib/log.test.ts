@@ -204,7 +204,7 @@ test('the start line says which image the harness is in only when it matters', (
   expect(
     sessionImage({ image: 'localhost/tracon-snapshot-app@sha256:d6cc', image_source: 'prepared snapshot' }),
   ).toBe(" · from the repository's prepared snapshot")
-  // On DigitalOcean, the image given for every session.
+  // An older node's session on DigitalOcean, in the image given for it.
   expect(sessionImage({ image: 'registry.example/sandbox@sha256:aa', image_source: 'operator image' })).toBe(
     " · in the operator's image",
   )
@@ -374,34 +374,14 @@ test('each 0.29.0 kind reads as a sentence, not its name', () => {
       { provider: 'kagi', query: 'serde', status: 'rate_limited', error: 'Kagi is rate limiting or challenging the node; try again later' },
       'search failed · “serde” · Kagi is rate limiting or challenging the node; try again later',
     ],
-    ['placement', { decision: 'place', provider: 'digitalocean' }, "runs on DigitalOcean · this node's own runtime is full or DigitalOcean is preferred"],
-    ['placement', { decision: 'place', provider: 'digitalocean', approval_id: 'a1' }, 'runs on DigitalOcean · the operator allowed it'],
     ['placement', { decision: 'place', provider: 'podman' }, 'runs on this node (podman)'],
-    [
-      'placement',
-      {
-        decision: 'place',
-        provider: 'digitalocean',
-        providers: [
-          {
-            provider: 'kubernetes',
-            capacity: { running: 4, limit: null, free_cpu: 763, free_memory: 660602880, needs_cpu: 1250, needs_memory: 1610612736, fits: false },
-          },
-          { provider: 'digitalocean', capacity: { running: 0, limit: 2 } },
-        ],
-      },
-      'runs on DigitalOcean · the cluster has 630 Mi free, a session and its checks need 1.5 Gi',
-    ],
-    ['placement', { decision: 'ask', offer: 'digitalocean', reason: 'the gateway is down' }, 'asked whether to run on DigitalOcean · the gateway is down'],
     ['placement', { decision: 'refuse', reason: 'dns is provider-open' }, 'no sandbox provider can take it · dns is provider-open'],
-    ['placement', { for: 'checks', decision: 'place', provider: 'digitalocean', short: 'kubernetes evicted it' }, 'checks run on DigitalOcean · kubernetes evicted it'],
-    ['placement', { for: 'checks', decision: 'refuse', reason: 'dns is provider-open', short: 'kubernetes evicted it' }, 'checks run on this node · in its line: kubernetes evicted it'],
     ['placement', { for: 'checks', decision: 'place', provider: 'podman' }, 'checks run on this node'],
-    [
-      'placement',
-      { for: 'checks', decision: 'place', provider: 'podman', fell_back: 'its template was not ready within 10 minutes' },
-      'checks run on this node · not on DigitalOcean: its template was not ready within 10 minutes',
-    ],
+    // An older node's, from when it could place work on DigitalOcean.
+    ['placement', { decision: 'place', provider: 'digitalocean', approval_id: 'a1' }, 'runs on DigitalOcean'],
+    ['placement', { decision: 'ask', offer: 'digitalocean', reason: 'the gateway is down' }, 'asked whether to run on DigitalOcean · the gateway is down'],
+    ['placement', { for: 'checks', decision: 'place', provider: 'digitalocean', short: 'kubernetes evicted it' }, 'checks ran on DigitalOcean · kubernetes evicted it'],
+    ['placement', { for: 'checks', decision: 'refuse', reason: 'dns is provider-open', short: 'kubernetes evicted it' }, 'checks run on this node · in its line: kubernetes evicted it'],
   ]
   for (const [kind, payload, text] of lines) expect(eventLine(ev(kind, null, payload))?.text).toBe(text)
 })

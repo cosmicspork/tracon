@@ -871,7 +871,7 @@ fn unschedulable(status: &PodStatus) -> Option<String> {
 /// autoscaler has said of it (`scale_up`): `unschedulable_grace`, or for a
 /// pod in a pool the pool's `scale_up_grace` from the start, since a pool at
 /// zero needs minutes for a node and an autoscaler may say nothing of the pod
-/// for a while (DigitalOcean's has gone past a minute without a word). Only
+/// for a while (a managed cluster's has gone past a minute without a word). Only
 /// its saying that no node it could add would take the pod
 /// (`NotTriggerScaleUp`) cuts that back to `unschedulable_grace`.
 fn unschedulable_grace(k: &KubeSpec, scale_up: &ScaleUp) -> Duration {

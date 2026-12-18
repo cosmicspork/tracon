@@ -18,10 +18,9 @@ if [ ! -f "$index" ] || grep -q 'SPA not built' "$index"; then
 fi
 
 rm -rf "$staged"
-mkdir -p "$staged/spa" "$staged/deploy/kubernetes" "$staged/containers/browser" "$staged/containers/do-sandbox"
+mkdir -p "$staged/spa" "$staged/deploy/kubernetes" "$staged/containers/browser"
 cp -R "$root/spa/dist" "$staged/spa/dist"
 cp -R "$root/deploy/systemd" "$root/deploy/launchd" "$staged/deploy/"
 cp -R "$root/deploy/kubernetes/base" "$staged/deploy/kubernetes/base"
 cp "$root/containers/browser/Containerfile" "$staged/containers/browser/Containerfile"
-cp "$root/containers/do-sandbox/Containerfile" "$staged/containers/do-sandbox/Containerfile"
 echo "staged $(find "$staged" -type f | wc -l | tr -d ' ') files in node/staged"

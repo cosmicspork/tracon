@@ -15,7 +15,6 @@ pub mod config_schema;
 pub mod contract;
 pub mod corpus;
 pub mod data;
-pub mod do_harness;
 pub mod embed;
 pub mod environment;
 pub mod external_files;

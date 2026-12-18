@@ -236,8 +236,6 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/usage", get(api::usage))
         .route("/api/usage.csv", get(api::usage_csv))
-        .route("/api/usage/infra", get(api::usage_infra))
-        .route("/api/usage/infra.csv", get(api::usage_infra_csv))
         .route("/api/metrics", get(api::metrics))
         .route("/api/provenance/{sha}", get(api::provenance))
         .route(
@@ -1009,19 +1007,6 @@ pub async fn serve(listen: SocketAddr) -> Result<()> {
         supervisor::running::reap_orphans(&plugin_state, supervisor::Timings::default().stop_grace);
         supervisor::sweep_sockets();
     });
-    // Off unless `[digitalocean]` names a credential and `[placement]
-    // digitalocean` is not `off`.
-    if let Err(error) = crate::provider::digitalocean::runtime::DoRuntime::start(
-        &cfg,
-        broker.clone(),
-        &node_id,
-        backend.clone(),
-        store.clone(),
-    )
-    .await
-    {
-        tracing::error!(%error, "the DigitalOcean sandbox provider did not start");
-    }
     // Every request to the hub carries `[mesh] home_headers`, valued from
     // the broker when it is made.
     crate::mesh::hub_headers::install(&cfg.mesh.home_headers, Some(broker.clone()), &node_id);
@@ -1077,11 +1062,6 @@ pub async fn serve(listen: SocketAddr) -> Result<()> {
     };
     if let Some(m) = &state.mesh {
         m.set_executor(Arc::new(state.clone()));
-        // A node that takes its DigitalOcean templates from a peer asks for
-        // them over the mesh.
-        if let Some(runtime) = crate::provider::digitalocean::runtime::global() {
-            runtime.set_mesh(m.clone());
-        }
     }
     // External candidates' checks a restart interrupted, and the reviewers
     // that were waiting on them.
@@ -1729,7 +1709,7 @@ pub(crate) fn self_reconciles(cfg: &Config, backend: &dyn boundary::Backend) -> 
 /// boundary verdict.
 pub(crate) const LOCAL_SESSIONS_OFF: &str = "local sessions are off by configuration \
      ([runtime] local_sessions = false): this node does not set up its own runtime, and \
-     places sessions on DigitalOcean or a peer";
+     its work goes to mesh peers";
 
 /// One verification at a time. A re-check that began while the node was
 /// setting up its boundary must not land after the check that followed the
@@ -1851,8 +1831,7 @@ pub(crate) async fn verify_node(
 }
 
 /// The runtimes this node offers, each with whether a session can start
-/// there now: its own as its boundary checks found, DigitalOcean as its
-/// runtime says.
+/// there now, as its boundary checks found.
 fn offered_now(
     cfg: &Config,
     backend_kind: &str,
@@ -1861,13 +1840,9 @@ fn offered_now(
 ) -> Vec<crate::store::OfferedRuntime> {
     let mut offered = crate::session::placing::offered(cfg, backend_kind);
     for runtime in &mut offered {
-        let health = match runtime.runtime.as_str() {
-            "digitalocean" => match crate::provider::digitalocean::runtime::global() {
-                Some(rt) => rt.health(cfg),
-                None => Err("its runtime has not started yet".to_string()),
-            },
-            _ if ready => Ok(()),
-            _ => Err(failed
+        let health = match ready {
+            true => Ok(()),
+            false => Err(failed
                 .clone()
                 .unwrap_or_else(|| "a boundary check failed".into())),
         };
@@ -1882,9 +1857,8 @@ const RUNTIMES_REFRESH: std::time::Duration = std::time::Duration::from_secs(30)
 
 /// Rewrite the self row's runtimes as they stand now, without the boundary
 /// checks or the harness version reads [`verify_node`] does: only what
-/// [`offered_now`] reads changes (a DigitalOcean template turning ready, a
-/// peer builder's hello arriving), and `checked_at_ms` keeps meaning "the
-/// boundary checks ran". The boundary verdict on the row stands. Returns the
+/// [`offered_now`] reads changes (a live edit of a runtime's limits), and
+/// `checked_at_ms` keeps meaning "the boundary checks ran". The boundary verdict on the row stands. Returns the
 /// row when anything changed; the next hello carries it, and a hello whose
 /// node is unchanged is not sent.
 pub(crate) fn refresh_runtimes(

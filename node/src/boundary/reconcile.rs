@@ -355,8 +355,7 @@ fn failed_note(error: &str, retry: Retry, now_ms: i64) -> String {
 
 /// Hold a passing runtime check while the sandbox base is not pinned in this
 /// process: a node that sets its boundary up itself (`converges`) pins the
-/// base in doing so, and sessions, snapshots and DigitalOcean templates are
-/// keyed on that pin. A setup run in another process leaves the files right
+/// base in doing so, and sessions and snapshots are keyed on that pin. A setup run in another process leaves the files right
 /// and the node unpinned, which is exactly what this shows.
 pub fn hold_unpinned(report: &mut BoundaryReport, converges: bool, cfg: &Config) {
     if !converges || crate::sandbox_images::active_base().is_some() {

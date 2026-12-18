@@ -78,27 +78,7 @@ pub enum Applied {
 impl Mirror {
     pub fn apply(&self, sender: &str, channel: &str, payload: Payload) -> Applied {
         match payload {
-            Payload::Hello { node, contract } => {
-                let applied = self.apply_node(sender, &node, Some(contract));
-                // The templates a DigitalOcean builder holds, in its own
-                // verified word; a hello without them says it holds none.
-                if applied == Applied::Stored {
-                    let name = node["name"].as_str().map(super::admin::without_hidden);
-                    let reachable = self
-                        .store
-                        .get_node(sender)
-                        .ok()
-                        .flatten()
-                        .is_some_and(|row| row.reachable != 0);
-                    crate::provider::digitalocean::peers::record(
-                        sender,
-                        name.as_deref().unwrap_or(sender),
-                        node.get("do_templates"),
-                        reachable,
-                    );
-                }
-                applied
-            }
+            Payload::Hello { node, contract } => self.apply_node(sender, &node, Some(contract)),
             Payload::Node(node) => self.apply_node(sender, &node, None),
             Payload::Session(v) => match serde_json::from_value::<SessionRow>(v) {
                 Ok(row) if row.node_id == sender => {

@@ -17,8 +17,6 @@ export interface OfferedRuntime {
   /** Whether a session can start there now, and why not; absent (unknown) from older builds. */
   ready?: boolean | null
   not_ready?: string | null
-  /** A DigitalOcean sandbox is sized to what the repository needs. */
-  sized_to_fit?: boolean
   /** False or absent: an older build that said no limits, so they are unknown. */
   limits?: boolean
 }
@@ -509,7 +507,7 @@ export interface SenderMute {
 export interface Session {
   id: string
   node_id: string
-  /** The runtime that executes it (`podman`, `apple`, `kubernetes`, `digitalocean`) and its
+  /** The runtime that executes it (`podman`, `apple`, `kubernetes`; `digitalocean` on an older node's rows) and its
    * tier (`container`, `microvm`), once placement resolved. Absent before that and on older rows. */
   runs_on?: string | null
   runs_on_tier?: string | null
@@ -1649,10 +1647,6 @@ export interface ChannelMetrics {
   tokens: number
   /** Model (inference) cost; null when no provider carries a price. */
   cost_usd: number | null
-  /** What the channel's DigitalOcean sandboxes cost; null when none ran or none was priced. Absent from an older node. */
-  infra_cost_usd?: number | null
-  /** Sandbox wall-clock hours in the window. Absent from an older node. */
-  sandbox_hours?: number
   human_seconds: number
   agent_seconds: number
   sessions: number
@@ -1962,94 +1956,6 @@ export interface CapabilityLine {
   detail: string
 }
 
-/** Whether one catalogue service runs in a provider's sandboxes, and why not. */
-export interface ServiceSupport {
-  name: string
-  ok: boolean
-  why?: string
-}
-
-/** A provider elsewhere (DigitalOcean) as the node sees it now. */
-export interface Elsewhere {
-  /** `address`, `hub relay` or `hub url`: how its sandboxes reach the node. */
-  reach: string
-  /** What they dial. */
-  dial: string
-  /** The one destination each sandbox's egress admits. */
-  egress: string[]
-  /** `off`, `overflow` or `prefer`. */
-  placement: string
-  healthy: boolean
-  why?: string
-  capacity: { running: number; limit: number | null }
-  services: ServiceSupport[]
-  /** The uid a sandbox's supervisor must say it runs as. */
-  expected_uid: number | null
-  /** What the last sandbox to connect said of itself; absent until one has. */
-  reported: { version: string; uid: number | null } | null
-  /**
-   * The size a new sandbox with no memory floor is made at (`[digitalocean] size`, or the
-   * cheapest with at least 2 GiB), its memory and hourly price. Absent when none can be chosen;
-   * a configured size with the catalog not read has no memory or price.
-   */
-  size?: string
-  memory_mb?: number
-  price_per_hour_usd?: number
-  /** Why no size can be chosen, so a sandbox there would be refused. */
-  size_error?: string
-  /** `[digitalocean] size`, when set. */
-  configured_size?: string
-  /** Why the runtime's size catalog could not be read. */
-  catalog_error?: string
-  /** Each `[placement]` `require.memory` floor and the size it resolves to. Absent from an older node. */
-  floors?: SizeFloor[]
-  /** Today's sandbox spend against the limit. Absent from an older node. */
-  spend?: InfraSpend
-}
-
-/** One `[placement]` entry's memory floor and the size a sandbox under it is made at. */
-export interface SizeFloor {
-  /** `channel <name>`, or a repository's path. */
-  scope: string
-  /** As written: `4Gi`. */
-  memory: string
-  size?: string
-  memory_mb?: number
-  price_per_hour_usd?: number
-  /** Why no size meets it. */
-  error?: string
-}
-
-/** Today's infrastructure spend (sandboxes and searches) against `[spend] infra_usd_per_day`. */
-export interface InfraSpend {
-  /** Sandboxes and searches together. */
-  today_usd: number
-  /** Of `today_usd`, what today's `web_search` calls cost, and how many were sent. Absent from older nodes. */
-  search_usd?: number
-  searches?: number
-  limit_usd: number | null
-  /** `under`, `near`, `at`, or `none` when no limit is set. */
-  state: 'under' | 'near' | 'at' | 'none'
-  running: number
-  unpriced: number
-}
-
-/** One sandbox's lifetime on an elastic provider. */
-export interface SandboxUsage {
-  sandbox_id: string
-  provider: string
-  name: string | null
-  kind: string
-  session_id: string | null
-  channel: string | null
-  size: string | null
-  price_per_hour_usd: number | null
-  started_ms: number
-  ended_ms: number | null
-  end_reason: string | null
-}
-
-/** What a session's sandboxes cost, beside its model cost. */
 /** How current the node's copy of a sandboxed session's work is
  * (`files_sync` on `GET /api/sessions/:id`): from its running sandbox, or,
  * once that has ended, from its last `workspace_sync` event. */
@@ -2068,46 +1974,17 @@ export interface FilesSync {
   why?: string
 }
 
-export interface SessionRuntime {
-  cost_usd: number | null
-  hours: number
-  running: boolean
-  sandboxes: SandboxUsage[]
-}
-
-/** One row of `GET /api/usage/infra`. */
-export interface InfraTotal {
-  provider: string
-  channel: string | null
-  day: string | null
-  session_id: string | null
-  size: string | null
-  kind: string | null
-  sandboxes: number
-  hours: number
-  /** Null when no sandbox in the row was priced. */
-  cost_usd: number | null
-  unpriced: number
-}
-
-/**
- * What a sandbox provider can promise: the node's own runtime as its
- * boundary checks show it (reported), or a provider elsewhere as placement
- * holds sessions to it (`enforced`).
- */
+/** What the node's own runtime can promise, as its boundary checks show it. */
 export interface ProviderCapabilities {
   provider: string
   verified: boolean
   lines: CapabilityLine[]
-  enforced: boolean
-  /** Absent for the node's own runtime, and from a node that predates it. */
-  elsewhere?: Elsewhere
   /**
    * A local runtime's room for one more session (and its checks on Kubernetes)
    * (`free_cpu`, `free_memory`, `needs_cpu`, `needs_memory` in millicores
    * and bytes, `fits`, and `awaits_node` when a sandbox pool has no node
    * yet and the autoscaler adds one), or `unread` with why it was not read.
-   * A cluster's only. Absent elsewhere and from older nodes.
+   * A cluster's only. Absent on other runtimes and from older nodes.
    */
   room?: Record<string, unknown>
   /** Apple and Podman: sessions and checks running against their limits. */

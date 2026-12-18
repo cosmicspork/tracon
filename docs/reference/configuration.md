@@ -137,23 +137,21 @@ kind = "podman"                     # Linux; or "kubernetes", for a pod-hosted n
                                     # a Mac's default and the only kind it runs: its sandboxes
                                     # are VMs (see "On a Mac with Apple Containerization").
                                     # "podman" on a Mac is refused
-                                    # Every runtime's table, and [digitalocean], says what a session
+                                    # Every runtime's table says what a session
                                     # gets with the same keys: memory and disk as sizes ("512M",
                                     # "2G", binary units), cpu as a number of CPUs, max_sessions as
                                     # sessions at once. A key a runtime cannot hold is refused at
                                     # load, never ignored. The spellings before them (apple limit
-                                    # and cpus, digitalocean limit, [placement] local_limit, and a
-                                    # Kubernetes session's memory_limit and cpu_request), and
-                                    # [digitalocean]'s templates, builder and base_template (now
-                                    # [digitalocean.templates] source, builder and base), are
-                                    # rewritten at start, comments kept, the original kept as
-                                    # node.toml.pre-limits, and still read for one release
+                                    # and cpus, [placement] local_limit, and a Kubernetes session's
+                                    # memory_limit and cpu_request) are rewritten at start, comments
+                                    # kept, the original kept as node.toml.pre-limits, and still read
+                                    # for one release
 local_sessions = true               # run sessions, checks and preparations in this node's own
                                     # runtime. false: the node never sets that runtime up (no
                                     # converge, no harness bundle fetched or packed, no boundary
                                     # checks or their retries), its row reads "off" rather than
-                                    # refused, and placement sends work only to DigitalOcean
-                                    # ([digitalocean]) and peers. Default true, as before the key
+                                    # refused, and it starts no session of its own: its work goes
+                                    # to mesh peers. Default true, as before the key
 # [runtime.apple]
 # container = ""                    # Apple's container CLI; empty for /usr/local/bin/container
 # max_sessions = 4                  # most sandboxes at once; unset for no limit of its own
@@ -272,13 +270,13 @@ local_sessions = true               # run sessions, checks and preparations in t
                                     # left out, a pod-hosted node builds nothing
 # addr = "tcp://buildkitd.tracon-build.svc:1234"  # BuildKit's mutual-TLS listener
 # tls_dir = "/etc/tracon/buildkit"  # the client certificate: ca.crt, tls.crt, tls.key
-# registry = "registry.digitalocean.com/<registry>"  # host/namespace built images are pushed to
+# registry = "registry.example.com/<namespace>"  # host/namespace built images are pushed to
 # docker_config = "/etc/tracon/registry"  # a directory holding config.json with the push credential
 # timeout_secs = 2700               # one build's limit; left out, 45 minutes
 # buildctl = "buildctl"             # the client to run; the node image carries one on PATH
 # no_cache = false                  # true: build without BuildKit's cache, for a daemon shared with others
-# do_token_file = "/etc/tracon/do/token"  # DigitalOcean only: an API token for removing old images,
-                                    # when the registry refuses a delete; left out, the credential's own
+                                    # do_token_file, which DigitalOcean's registry took for removing
+                                    # old images, is ignored with a line in the log
 # approved_images = []              # digest-pinned project images preparation may use besides the stock base
 # harness_memory = "1G"            # (under [runtime]) what a session's harness takes beside its
                                     # repository's figure: a session on a repository with
@@ -346,8 +344,8 @@ local_sessions = true               # run sessions, checks and preparations in t
                                     # hold a forge credential that can clone each one
 # needs_memory = "6G"               # what a session here needs: a runtime that gives less is
 # needs_cpu = 2                     # refused for it with its figure and the key that sets it, and a
-                                    # start that chose none goes to one that fits (a DigitalOcean
-                                    # sandbox is sized to it). Left out, nothing is assumed
+                                    # start that chose none goes to one that fits. Left out, nothing
+                                    # is assumed
 # memory = "2G"                     # the memory one run of this repository's own suite needs. On
                                     # Apple and Podman its checks get this and its sessions this plus
                                     # [runtime] harness_memory, in place of the runtime's memory, so a
@@ -358,8 +356,7 @@ local_sessions = true               # run sessions, checks and preparations in t
                                     # both, as before. needs_memory stays a floor a runtime must meet.
                                     # On Kubernetes its check pods' memory limit is this, and its
                                     # session pods' this plus harness_memory, capped by
-                                    # [runtime.kubernetes.resources.session] memory_limit; a
-                                    # DigitalOcean sandbox is at least that big
+                                    # [runtime.kubernetes.resources.session] memory_limit
                                     # repo_setup_try suggests one from what its checks used
 
 # [upstreams]                       # credentials the node attaches to requests for one declared host,
@@ -376,25 +373,23 @@ local_sessions = true               # run sessions, checks and preparations in t
                                     # the credential's variables as ${NAME}, never a secret itself
 # sessions = false                  # attach it for sessions too, in channels the credential is bound to
 
-# [placement]                       # where sessions may run and what each channel and repository
-                                    # requires of the sandbox provider. Decided as each session starts
-                                    # once DigitalOcean is on or a requirement is set; the session's
-                                    # log says where it runs and why. A review's checks overflow the
-                                    # same way when the node has no room for them, client work never.
-                                    # Checks never run on a runtime their channel or repository's
-                                    # `require` rules out: until a provider that meets it takes them
-                                    # they wait in the node's check queue, and are held after three
-                                    # tries
-# digitalocean = "off"              # off | overflow (only once every local provider is full) | prefer.
-                                    # A node whose own boundary is not verified asks first: a card
-                                    # offers DigitalOcean, and nothing moves without it. A start
-                                    # that names its runtime (`execute_on`, `--runs-on`) is not
-                                    # decided here: it runs there or is refused with why
+# [placement]                       # what each channel and repository requires of the node's own
+                                    # runtime. Decided as each session starts once a requirement or
+                                    # a limit is set; the session's log says where it runs and why.
+                                    # A session the runtime cannot take (unverified, full, or short
+                                    # of what is required) is refused with why; nothing moves it
+                                    # elsewhere. A start that names its runtime (`execute_on`,
+                                    # `--runs-on`) runs there or is refused the same way. Checks
+                                    # never run on a runtime their channel or repository's
+                                    # `require` rules out: they wait in the node's check queue, and
+                                    # are held after three tries.
                                     # Sessions on this node's own runtime at once are its table's
-                                    # max_sessions; one more is full, and overflows or is refused
+                                    # max_sessions; one more is full, and is refused.
+                                    # `digitalocean` here and `forbid_digitalocean` under a channel
+                                    # or repository, from when DigitalOcean sandboxes could take a
+                                    # session, are ignored with a line in the log
 # [placement.channel.acme]          # one channel's requirements
 # client = true                     # client work: route must be node-only, and no open resolver
-# forbid_digitalocean = true
 # [[placement.repo]]                # one repository's, matched as a [[repo]] path is
 # path = "github.com/acme/site"
 # client = true
@@ -409,104 +404,13 @@ local_sessions = true               # run sessions, checks and preparations in t
 # image_identity = ["exact"]        # exact | derived
 # memory = "4Gi"                    # not a capability but a floor: the least memory each sandbox
                                     # is made with, as a Kubernetes quantity ("4Gi", not "4GiB").
-                                    # The larger of channel's and repository's wins. Read by
-                                    # DigitalOcean alone (the cheapest size in its catalog with at
-                                    # least this much, raising [digitalocean] size or its default);
-                                    # it never refuses a provider, and local runtimes ignore it.
-                                    # Settings shows the size each floor resolves to
+                                    # The larger of channel's and repository's wins. On Apple
+                                    # and Podman it raises a sandbox's memory; it never refuses a
+                                    # provider
 
-# [digitalocean]                    # DigitalOcean's Harness Runtime, for sessions [placement] sends
-                                    # there. Off without a credential. Each sandbox is a microVM whose
-                                    # egress admits one destination: node_addr, so its only route is
-                                    # this node, or (relay with no node_addr) the hub's host, which is
-                                    # not this node alone (see relay). DNS is the runtime's, open, so
-                                    # client work never goes. The runtime's init starts the supervisor
-                                    # as root; it becomes the stock base's user (uid 65532, home
-                                    # /home/harness, working in /work) before it starts anything, as
-                                    # on Podman and Apple, with no-new-privileges; a sandbox whose
-                                    # supervisor says it runs as anyone else (an image built from an
-                                    # older release) is refused. Every process gets the node's allowlist
-                                    # proxy through the tunnel, not the runtime's. A [[service]] with a
-                                    # bundle runs inside, from the template's copy; one with only an
-                                    # image is refused there. Settings' capability view shows how it is
-                                    # reached and why it cannot take a session. Nothing is mounted
-                                    # there: its trees and gateways go over the sandbox protocol
-# credential = "do"                 # a broker credential holding DIGITALOCEAN_ACCESS_TOKEN
-# registry = "registry.digitalocean.com/acme"  # where the node pushes the template sources it
-                                    # builds: its pinned base and each repository's prepared snapshot,
-                                    # with the bundle it verified, each [[service]] bundle it holds
-                                    # (the release's browser is fetched for it) and the tracon-sandbox
-                                    # service (containers/do-sandbox). A Podman node builds and pushes
-                                    # with the token; a Kubernetes node over the sandbox protocol
-                                    # builds on [runtime.kubernetes.builder]'s BuildKit and pushes with
-                                    # its credential, so this must be that builder's registry. amd64
-                                    # nodes only (all the runtime runs); Apple takes them from a
-                                    # peer. Each is registered as a template once per image digest
-                                    # and what goes
-                                    # into it (about seven minutes), as part of preparing it, never per
-                                    # session, so a release or a new browser bundle makes a new one and
-                                    # the old is swept; until a snapshot's is ready its sessions there
-                                    # run in the base's
-                                    # A node with registry also makes templates for peers that ask
-                                    # (do_template_prepare) by portable key: the base by its release
-                                    # (index digest), the repository by forge identity, its recipe
-                                    # (build or Dockerfile, prepare, egress, lockfiles), the harness
-                                    # release and each service bundle's name and version. It refuses
-                                    # a key its own recipe does not make (the repository's setup
-                                    # must be a channel both hold), lists each such template in its hello, names it
-                                    # <prefix>-tp-<key> (its own sessions in that image start from it
-                                    # too) and keeps it 14 days past the last peer's request
-# keep_sources = false              # a pushed source is removed from the registry once its template
-                                    # is ready: the runtime rebased it into an image of its own, and
-                                    # the registry bills for what it holds. Only from DigitalOcean's
-                                    # registry, with the API token, and only <prefix>-do-sandbox by
-                                    # the digest the template records. The registry frees the space
-                                    # at its next garbage collection. true keeps every source
-# image = "…@sha256:…"              # or one image of your own for every session there, built with
-                                    # containers/do-sandbox from this release's bundle (and any
-                                    # service bundles, which the node takes on trust); name this or
-                                    # registry, not both
-# region = ""                       # the API host's region; empty for the default
-# api_url = ""                      # the API's base URL, for a stand-in; empty for DigitalOcean's
-# size = ""                         # a sandbox size slug; empty for the cheapest size in the
-                                    # runtime's catalog with at least 2 GiB (mars-2vcpu-2gb today),
-                                    # never the runtime's own 1 GB default. A smaller slug set here
-                                    # is kept; a [placement] memory floor raises either. A slug the
-                                    # catalog does not list, a floor no size meets, or (with no slug
-                                    # set, or a floor) a catalog the node has never read refuses the
-                                    # sandbox with why; a slug set here lets sandboxes start without
-                                    # the catalog, unpriced. Settings shows the size, its memory and
-                                    # price
-# max_sessions = 4                  # sandboxes there at once
-# memory = "4G"                     # the least memory and the fewest vCPUs the size is chosen for,
-# cpu = 2                           # raised as a [placement] floor raises it. No disk: the catalog
-                                    # does not say one
-# listen = "0.0.0.0:8443"           # where the node takes its sandboxes' TLS connections
-# node_addr = "203.0.113.7:443"     # what they dial as raw TLS: an address, not a name. A load
-                                    # balancer's 443 forwarding to listen, or the hub relay listener's
-                                    # address. Empty with relay: they dial the hub's own URL instead
-# relay = false                     # reached through the hub relay ([mesh.sandbox_relay], whose
-                                    # target is listen); its name for this node is the SNI. With no
-                                    # node_addr, sandboxes open wss://<[mesh] hub_url host>/v0/relay/connect
-                                    # (a home node with no hub_url: its [mesh] home_url host)
-                                    # through the runtime's proxy, and egress admits that host alone.
-                                    # That host also reaches the hub's own public routes (/v0/info,
-                                    # /v0/enroll/{code}) and, behind a shared front (a CDN), any other
-                                    # site on it, so the route reads as unverified. Needs a hub that
-                                    # serves /v0/relay/connect (tracon-hub 0.49.0 or later); an older
-                                    # one is named in the provider's health and DigitalOcean is not used
-# server_name = ""                  # SNI to send otherwise; empty is tracon-node
-# [digitalocean.templates]          # where the templates come from and what they are built on
-# source = "own"                    # own (image or registry) | peer: a node that cannot build amd64,
-                                    # which is all the runtime runs (an Apple node), takes ready
-                                    # templates a peer with registry lists for its keys, and asks it
-                                    # to make one it lacks; meanwhile sessions there run in the base's,
-                                    # and Settings says "preparing on <peer>". Name neither image nor
-                                    # registry; needs [mesh] hub_url
-# builder = ""                      # with source = "peer": the one peer (node name or id) to take
-                                    # templates from; empty for any that lists them
-# base = "coding-base"              # the runtime's base the image is rebased onto (DigitalOcean
-                                    # no longer accepts the old name "sandbox")
+                                    # [digitalocean] and [digitalocean.templates], which configured
+                                    # DigitalOcean sandboxes and their templates, are ignored with a
+                                    # line in the log: those sandboxes were removed
 
 # [[service]]                       # something a session may start in its sandbox by name
                                     # (`service_start`), never by path or command. The sandbox's
@@ -518,8 +422,7 @@ local_sessions = true               # run sessions, checks and preparations in t
 # bundle = "release"                # required: what is at /opt/tracon-services/<name>, read-only, in
                                     # every sandbox (mounted on Podman and Apple; on Kubernetes a
                                     # session's pod copies it in from the node, "As a Kubernetes
-                                    # pod"; on DigitalOcean it is baked into the templates the node
-                                    # builds). A port one of the sandbox's tunnels listens on is
+                                    # pod"). A port one of the sandbox's tunnels listens on is
                                     # refused at service_start. An entry with only an `image`, which
                                     # ran as a container beside the sandbox, is refused at load; an
                                     # `image` beside a bundle is ignored, with a line in the log.
@@ -732,7 +635,8 @@ command_timeout_secs = 15
 
 [mesh.sandbox_relay]                # reached by remote sandboxes through the hub; off unless enabled.
                                     # They dial the hub's relay listener, or its own URL as a WebSocket;
-                                    # either way the TLS inside is theirs to this node
+                                    # either way the TLS inside is theirs to this node. No runtime in
+                                    # this release makes such sandboxes; the relay is kept for one
 # enabled = true
 # target = "127.0.0.1:7443"         # the local sandbox listener the hub's relayed TLS is bridged to
 # max_streams = 16
@@ -753,12 +657,10 @@ default_priority = 2                # what a new item gets when nobody says
 # name = "Urgent"                   # one whole (Urgent 4, Priority 3, Planned 2, Backlog 1)
 # value = 4
 
-# [spend]                           # what infrastructure may cost: sandboxes on DigitalOcean, and
-                                    # searches (`web_search`, each at [search] usd_per_search)
-# infra_usd_per_day = 10.0          # US dollars of sandbox time and searches per local day; once
-                                    # reached, no new session goes to DigitalOcean and no search is
-                                    # sent until the day turns (running sandboxes are not stopped).
-                                    # Unset or 0: no limit
+# [spend]                           # what infrastructure may cost: searches (`web_search`, each
+                                    # at [search] usd_per_search)
+# infra_usd_per_day = 10.0          # US dollars of searches per local day; once reached, no
+                                    # search is sent until the day turns. Unset or 0: no limit
 
 # [search]                          # web_search; unset or no provider: the tool is not offered.
                                     # One provider, never a fallback: a failed search fails and says why.
@@ -989,7 +891,7 @@ The tables of `node.toml`, each node scope:
 |---|---|---|
 | `node_name`, `[harness]`, `[harness.subagent_limits]` | node | |
 | `[boundary]`, `[gateway]`, `[sandbox]`, `[upstreams]`, `[[upstreams.host]]` | node | |
-| `[session]`, `[runtime]` and its `[runtime.*]` tables, `[digitalocean]`, `[digitalocean.templates]` | node | runtimes and their limits |
+| `[session]`, `[runtime]` and its `[runtime.*]` tables | node | runtimes and their limits |
 | `[placement]`, `[placement.channel.*]`, `[[placement.repo]]`, `[placement.repo.require]` | node | where this node's sessions may run, which another node decides for its own |
 | `[[repo]]` | node, or channel | an entry for an absolute path is always this node's. In a mesh that pins the operator key, an entry named by a forge identity becomes the channel's record (below), and the table is refused here afterwards |
 | `[[service]]`, `[[mcp_server]]`, `[[provider_cli]]` | node | |
