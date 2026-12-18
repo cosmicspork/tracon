@@ -11,7 +11,8 @@ use async_trait::async_trait;
 
 use super::{Ctx, Driver, ImageRef};
 use crate::boundary::{
-    Backend, BoundaryError, BoundaryReport, HarnessImage, ImageBuilder, TransferInfo, VolumeInfo,
+    Backend, BoundaryError, BoundaryReport, BuildFailure, BuiltImage, HarnessImage, ImageBuild,
+    ImageBuilder, ImageStore, StepsBuild, StepsBuilder, TransferInfo, VolumeInfo,
 };
 use crate::config::Config;
 use crate::runner::sandbox_files::FilesStore;
@@ -234,8 +235,19 @@ impl Backend for Boundary {
         self.driver.harness_images(cfg).await
     }
 
+    fn image_store(&self) -> Option<&dyn ImageStore> {
+        self.driver.image_store()
+    }
+
     fn image_builder(&self) -> Option<&dyn ImageBuilder> {
         self.driver.builder()
+    }
+
+    fn steps_builder(&self) -> Result<&dyn StepsBuilder, String> {
+        match super::build_steps::way(self.driver.as_ref()) {
+            super::build_steps::Way::Lacking(why) => Err(why),
+            _ => Ok(self),
+        }
     }
 
     fn images(&self) -> Option<&dyn super::Images> {
@@ -470,6 +482,24 @@ impl Backend for Boundary {
                 self.kind()
             ))),
         }
+    }
+}
+
+#[async_trait]
+impl StepsBuilder for Boundary {
+    async fn build_steps(
+        &self,
+        build: ImageBuild<'_>,
+        steps: &StepsBuild<'_>,
+    ) -> Result<BuiltImage, BuildFailure> {
+        super::build_steps::build_steps(
+            self.driver.as_ref(),
+            &self.grants,
+            &self.cfg.harness.id,
+            build,
+            steps,
+        )
+        .await
     }
 }
 

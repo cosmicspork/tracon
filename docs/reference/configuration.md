@@ -308,7 +308,10 @@ driver = "podman"                   # after its driver (podman, apple or kuberne
                                     # into one image that ends as the base's user 65532 in /work.
                                     # They reach only `egress`, over HTTPS. Rebuilt when the base,
                                     # a step or the egress changes (see "Repository recipes on the
-                                    # stock base")
+                                    # stock base"). Podman and Kubernetes build them with their
+                                    # builder, caching each step; Apple, and any runtime with no
+                                    # builder for them, runs them in turn in a sandbox it then
+                                    # saves, every step again on each rebuild
 # checks = ["just check"]           # the repository's required checks, the only ones there are:
                                     # with no entry, no `checks` key, or `checks = []`, none run,
                                     # and the review says why

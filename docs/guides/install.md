@@ -356,8 +356,9 @@ The Podman machine itself is left alone (`podman machine rm` when nothing else u
   arm64 bundle), mounted read-only at `/opt/tracon`. They run on the stock base
   (`[sandbox] base_image`), which is pulled and pinned at start by its linux/arm64
   manifest (only that platform is pulled), or on a repository's
-  image, which `container build` makes in `container`'s own builder VM and keeps in its
-  image store. The builder VM holds 2 CPUs and 2 GB while it runs, so the builds that
+  image, kept in `container`'s image store: its `build` steps run in a root sandbox of
+  the base that is then committed, and a Dockerfile is built by `container build` in
+  `container`'s own builder VM. The builder VM holds 2 CPUs and 2 GB while it runs, so the builds that
   started it stop it when the last of them is done; a builder that was already running is
   left alone. Its cache lives on a disk of its own
   (`~/Library/Application Support/com.apple.container/containers/buildkit/rootfs.ext4`),

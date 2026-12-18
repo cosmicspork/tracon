@@ -219,34 +219,12 @@ pub enum Presence {
     Unknown,
 }
 
-/// A runtime that can build an image where the node's runs will find it. A
-/// build reaches the network and runs the Containerfile's commands outside the
-/// harness boundary, so only what the operator named is ever built.
+/// Where a runtime keeps the images the node makes there (built, or
+/// snapshotted from a sandbox), as every repository image and snapshot asks
+/// after them: whether one is still there, what a tag names now, removing
+/// one superseded.
 #[async_trait]
-pub trait ImageBuilder: Send + Sync {
-    async fn build(&self, build: ImageBuild<'_>) -> Result<BuiltImage, BuildFailure>;
-    /// `build`, with the network its `RUN` steps get held to `hosts`,
-    /// through a grant on the node's egress proxy, where this builder can
-    /// hold it there (Podman's). One that cannot builds on its own network,
-    /// as it builds a Dockerfile: a cluster's BuildKit.
-    async fn build_with_egress(
-        &self,
-        build: ImageBuild<'_>,
-        _hosts: &[String],
-    ) -> Result<BuiltImage, BuildFailure> {
-        self.build(build).await
-    }
-    /// A repository's `build` steps, as `build`'s Containerfile (written
-    /// from them) has them, with their network held to the steps' hosts
-    /// where the builder can. A builder whose own build reaches the network
-    /// however it likes runs the steps some other way (Apple's).
-    async fn build_steps(
-        &self,
-        build: ImageBuild<'_>,
-        steps: &StepsBuild<'_>,
-    ) -> Result<BuiltImage, BuildFailure> {
-        self.build_with_egress(build, steps.hosts).await
-    }
+pub trait ImageStore: Send + Sync {
     /// Whether the runtime still holds this image. One it pruned has to be
     /// built again before anything can run in it.
     async fn exists(&self, image: &str) -> bool;
@@ -262,15 +240,15 @@ pub trait ImageBuilder: Send + Sync {
     fn scratch_dir(&self) -> Option<std::path::PathBuf> {
         None
     }
-    /// `exists`, with a third answer for a builder that may be unable to ask.
+    /// `exists`, with a third answer for a store that may be unable to ask.
     async fn presence(&self, image: &str) -> Presence {
         match self.exists(image).await {
             true => Presence::Present,
             false => Presence::Absent,
         }
     }
-    /// Why no build could succeed right now, asked before anything is staged
-    /// or recorded. `None` for a builder that is always there.
+    /// Why no image could be made here right now, asked before anything is
+    /// staged or recorded. `None` for a runtime that is always there.
     async fn unavailable(&self) -> Option<String> {
         None
     }
@@ -281,11 +259,59 @@ pub trait ImageBuilder: Send + Sync {
     fn retains_previous(&self) -> bool {
         false
     }
-    /// The registry every build is pushed to, without a trailing slash;
-    /// `None` for a builder whose images stay in a local store.
+    /// The registry every image made here is pushed to, without a trailing
+    /// slash; `None` for a store on the node's machine.
     fn registry(&self) -> Option<String> {
         None
     }
+}
+
+/// A runtime that can build an image from a Containerfile where the node's
+/// runs will find it. A build reaches the network and runs the
+/// Containerfile's commands outside the harness boundary, so only what the
+/// operator named is ever built.
+#[async_trait]
+pub trait ImageBuilder: Send + Sync {
+    async fn build(&self, build: ImageBuild<'_>) -> Result<BuiltImage, BuildFailure>;
+    /// `build`, with the network its `RUN` steps get held to `hosts`,
+    /// through a grant on the node's egress proxy, where this builder can
+    /// hold it there (Podman's). One that cannot builds on its own network,
+    /// as it builds a Dockerfile: a cluster's BuildKit.
+    async fn build_with_egress(
+        &self,
+        build: ImageBuild<'_>,
+        _hosts: &[String],
+    ) -> Result<BuiltImage, BuildFailure> {
+        self.build(build).await
+    }
+    /// Whether this builder builds a repository's `build` steps itself, from
+    /// the Containerfile written from them. One that does not (Apple's,
+    /// whose builder VM has a network nothing here can hold to a list)
+    /// leaves them to run in a sandbox (`driver::build_steps`).
+    fn builds_steps(&self) -> bool {
+        true
+    }
+    /// A repository's `build` steps, as `build`'s Containerfile (written
+    /// from them) has them, with their network held to the steps' hosts
+    /// where the builder can.
+    async fn build_steps(
+        &self,
+        build: ImageBuild<'_>,
+        steps: &StepsBuild<'_>,
+    ) -> Result<BuiltImage, BuildFailure> {
+        self.build_with_egress(build, steps.hosts).await
+    }
+}
+
+/// What makes a repository's `build` steps into its image on one runtime,
+/// whichever way it does (`driver::build_steps`).
+#[async_trait]
+pub trait StepsBuilder: Send + Sync {
+    async fn build_steps(
+        &self,
+        build: ImageBuild<'_>,
+        steps: &StepsBuild<'_>,
+    ) -> Result<BuiltImage, BuildFailure>;
 }
 
 /// The end of what a build printed, at most 8 KiB of it.
@@ -394,11 +420,20 @@ pub trait Backend: Send + Sync {
     async fn harness_images(&self, _cfg: &Config) -> Vec<HarnessImage> {
         Vec::new()
     }
-    /// What builds a repository's image for this runtime. `None` for a
-    /// runtime that only pulls: its repositories keep the images they are
-    /// given.
+    /// Where this runtime keeps the images it makes for repositories, built
+    /// or snapshotted. `None` for a runtime that only pulls: its
+    /// repositories keep the images they are given.
+    fn image_store(&self) -> Option<&dyn ImageStore> {
+        None
+    }
+    /// What builds a repository's Dockerfile for this runtime.
     fn image_builder(&self) -> Option<&dyn ImageBuilder> {
         None
+    }
+    /// What makes a repository's `build` steps into its image here; `Err`
+    /// says what the runtime lacks for them.
+    fn steps_builder(&self) -> Result<&dyn StepsBuilder, String> {
+        Err(format!("the {} runtime cannot build images", self.kind()))
     }
     /// The runtime's image store, which `tracon gc` sweeps. `None` where
     /// the node keeps none on its machine.

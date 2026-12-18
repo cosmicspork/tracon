@@ -6,7 +6,8 @@ use async_trait::async_trait;
 use super::cli::{guarded_podman, podman, podman_at, resolve_podman_env};
 use super::PodmanDriver;
 use crate::boundary::{
-    log_tail, BuildEgress, BuildFailure, BuiltImage, ImageBuild, ImageBuilder, BUILD_PROXY_VARS,
+    log_tail, BuildEgress, BuildFailure, BuiltImage, ImageBuild, ImageBuilder, ImageStore,
+    BUILD_PROXY_VARS,
 };
 use crate::driver::Driver as _;
 
@@ -104,7 +105,7 @@ impl PodmanDriver {
             let exit = out.status.code().unwrap_or(-1);
             return Err(failure(format!("podman build exited {exit}"), &log));
         }
-        let Some(image) = ImageBuilder::identity(self, build.tag).await else {
+        let Some(image) = ImageStore::identity(self, build.tag).await else {
             return Err(failure(
                 format!("the runtime reported no digest for {}", build.tag),
                 &log,
@@ -138,7 +139,10 @@ impl ImageBuilder for PodmanDriver {
         let (port, proxy) = (serving.port, serving.proxy(serving.port));
         self.build_in(build, Some((port, &proxy))).await
     }
+}
 
+#[async_trait]
+impl ImageStore for PodmanDriver {
     async fn exists(&self, image: &str) -> bool {
         podman(&["image", "exists", image]).await.is_ok()
     }

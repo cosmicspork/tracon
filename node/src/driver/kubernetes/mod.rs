@@ -41,7 +41,7 @@ use tracon_sandbox::node::{SandboxConn, SandboxServer};
 
 use super::{
     BoundaryError, BoundaryReport, BuildCache, CreateSpec, Ctx, Def, Described, Driver,
-    ImageBuilder, ImageRef, Observed, VolumeInfo, Volumes,
+    ImageBuilder, ImageRef, ImageStore, Observed, VolumeInfo, Volumes,
 };
 use crate::config::Config;
 use crate::gateway::proxy::{Grants, Refusal};
@@ -670,6 +670,15 @@ impl Driver for KubernetesDriver {
         Some(self)
     }
 
+    /// The registry the builder pushes to, asked through the builder.
+    fn image_store(&self) -> Option<&dyn ImageStore> {
+        match &self.builder {
+            Some(Ok(builder)) => Some(builder.as_ref()),
+            Some(Err(unusable)) => Some(unusable),
+            None => None,
+        }
+    }
+
     fn builder(&self) -> Option<&dyn ImageBuilder> {
         match &self.builder {
             Some(Ok(builder)) => Some(builder.as_ref()),
@@ -1007,12 +1016,20 @@ mod tests {
         let _ = std::fs::remove_dir_all(&browser);
 
         assert!(backend.sandbox_files_store().is_some());
-        let builder = backend.image_builder().expect("a builder");
+        assert!(backend.image_builder().is_some());
+        let builder = backend.image_store().expect("a store");
         assert_eq!(
             builder.registry().as_deref(),
             Some("registry.example.com/acme")
         );
         assert_eq!(builder.scratch_dir(), Some(tmp.path().join(build::SCRATCH)));
+        // A pod's snapshot is its `/cache` and `/work` alone, so build steps
+        // are the builder's here, not a root sandbox's.
+        assert!(crate::driver::Driver::as_root(&kubernetes).is_none());
+        assert!(matches!(
+            crate::driver::build_steps::way(&kubernetes),
+            crate::driver::build_steps::Way::Builder(_)
+        ));
     }
 
     /// Without `[runtime.kubernetes.builder]` nothing builds and the check
@@ -1028,6 +1045,7 @@ mod tests {
         table::settings_mut(&mut cfg).state_mount = tmp.path().to_path_buf();
         let unconfigured = driver(&cfg);
         assert!(boundary(&unconfigured).image_builder().is_none());
+        assert!(boundary(&unconfigured).image_store().is_none());
         assert!(unconfigured
             .builder_status()
             .await
@@ -1084,7 +1102,7 @@ mod tests {
         table::settings_mut(&mut cfg).state_mount = tmp.path().join("state");
         let configured = driver(&cfg);
         assert_eq!(
-            boundary(&configured).image_builder().unwrap().scratch_dir(),
+            boundary(&configured).image_store().unwrap().scratch_dir(),
             Some(tmp.path().join("state/tmp"))
         );
         let said = configured.builder_status().await;

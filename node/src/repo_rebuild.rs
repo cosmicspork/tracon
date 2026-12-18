@@ -91,7 +91,7 @@ pub async fn reconcile(backend: &dyn Backend, cfg: &Config, store: &Store, me: &
         let own = store.repo_build_get(&record.repo, me).ok().flatten();
         // `no_builder` stands only while there is still no builder: one
         // added since builds the current record.
-        let can_build = backend.image_builder().is_some();
+        let can_build = backend.image_store().is_some();
         let settled = own.is_some_and(|row| {
             row.build.issued_ms == record.issued_ms
                 && row.build.state != "rebuilding"
@@ -302,7 +302,7 @@ async fn retry_retired(backend: &dyn Backend, store: &Store) {
 /// Remove each image nothing current names and no open session started
 /// from. Those that stay: still in use, or still there after removing.
 async fn remove_unused(backend: &dyn Backend, store: &Store, images: Vec<String>) -> Vec<String> {
-    let Some(builder) = backend.image_builder() else {
+    let Some(held) = backend.image_store() else {
         return Vec::new();
     };
     let kept = kept_images(store);
@@ -317,8 +317,8 @@ async fn remove_unused(backend: &dyn Backend, store: &Store, images: Vec<String>
             left.push(image);
             continue;
         }
-        builder.remove(&image).await;
-        if builder.presence(&image).await == Presence::Present {
+        held.remove(&image).await;
+        if held.presence(&image).await == Presence::Present {
             left.push(image);
         } else {
             tracing::info!(%image, "removed an image an older repository record built");

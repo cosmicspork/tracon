@@ -215,6 +215,8 @@ pub fn snapshot_budget(free: Option<u64>) -> Result<u64, String> {
 #[derive(Clone)]
 pub struct Snapshots {
     pub builder: Arc<dyn crate::boundary::ImageBuilder>,
+    /// Where the builder stages a build (`ImageStore::scratch_dir`).
+    pub scratch: Option<std::path::PathBuf>,
     pub timeout: Duration,
     /// `(directory in the build's context, path in the sandbox)`:
     /// [`SNAPSHOT_TREES`].
@@ -222,8 +224,12 @@ pub struct Snapshots {
 }
 
 impl Snapshots {
-    pub fn new(builder: Arc<dyn crate::boundary::ImageBuilder>, timeout: Duration) -> Self {
+    pub fn new<B>(builder: Arc<B>, timeout: Duration) -> Self
+    where
+        B: crate::boundary::ImageBuilder + crate::boundary::ImageStore + 'static,
+    {
         Snapshots {
+            scratch: builder.scratch_dir(),
             builder,
             timeout,
             trees: SNAPSHOT_TREES
@@ -1821,10 +1827,7 @@ impl Pods {
                 operation: "snapshot",
             });
         };
-        let scratch = snapshots
-            .builder
-            .scratch_dir()
-            .unwrap_or_else(std::env::temp_dir);
+        let scratch = snapshots.scratch.clone().unwrap_or_else(std::env::temp_dir);
         let stage = std::fs::create_dir_all(&scratch)
             .and_then(|()| {
                 tempfile::Builder::new()

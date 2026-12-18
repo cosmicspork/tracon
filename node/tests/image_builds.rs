@@ -130,7 +130,7 @@ async fn runs_asked_for_together_build_once_and_a_removed_image_is_never_pulled(
             dockerfile: Some("Dockerfile".into()),
             ..Default::default()
         }],
-        ..Config::default()
+        ..Config::on("podman")
     };
     let backend = tracon::driver::Boundary::for_config(&std::sync::Arc::new(cfg.clone())).unwrap();
     let store = Store::open_in_memory().unwrap();
@@ -204,7 +204,7 @@ async fn runs_asked_for_together_build_once_and_a_removed_image_is_never_pulled(
     // A cached rebuild leaves one image under two builds' tags; superseding
     // it removes it by its digest all the same.
     assert!(podman(&["tag", &image, &format!("{name}:cached-rebuild")]).is_some());
-    backend.driver().builder().unwrap().remove(&image).await;
+    backend.driver().image_store().unwrap().remove(&image).await;
     assert!(podman(&["image", "exists", &image]).is_none());
 
     let (ok, said, took) = run(&cfg, &image, &format!("{prefix}run-gone"));

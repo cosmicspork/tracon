@@ -858,14 +858,14 @@ pub async fn build_needed(
     if !builds_image(entry) {
         return None;
     }
-    let builder = backend.image_builder()?;
+    let images = backend.image_store()?;
     let recipe = crate::repo_image::recipe(repo, entry, &crate::repo_image::RunAs::sandbox())
         .await
         .ok()?;
     if held_recipe(cfg, repo).await.as_deref() == Some(&recipe.hash) {
         return None;
     }
-    match crate::repo_image::already_built(builder, store, repo, &recipe.hash).await {
+    match crate::repo_image::already_built(images, store, repo, &recipe.hash).await {
         Some(_) => None,
         None => Some(recipe),
     }
@@ -1297,7 +1297,7 @@ async fn dockerfile_image(
     entry: &Repo,
     build: Option<&str>,
 ) -> Result<Option<String>, String> {
-    let builder = backend.image_builder().ok_or_else(|| {
+    let makers = crate::repo_image::Makers::of(backend).ok_or_else(|| {
         format!(
             "the {} runtime cannot build images, so a `{}` cannot be tried on this node",
             backend.kind(),
@@ -1310,7 +1310,8 @@ async fn dockerfile_image(
     })?;
     let recipe =
         crate::repo_image::recipe(repo, entry, &crate::repo_image::RunAs::sandbox()).await?;
-    if let Some(image) = crate::repo_image::already_built(builder, store, repo, &recipe.hash).await
+    if let Some(image) =
+        crate::repo_image::already_built(makers.store, store, repo, &recipe.hash).await
     {
         return Ok(Some(image));
     }
@@ -1346,7 +1347,7 @@ async fn dockerfile_image(
         // The entry's own image, built as its next run would build it.
         true => {
             let ensured = crate::repo_image::ensure_base(backend, cfg, store, repo, false).await;
-            match crate::repo_image::already_built(builder, store, repo, &recipe.hash).await {
+            match crate::repo_image::already_built(makers.store, store, repo, &recipe.hash).await {
                 Some(image) => Ok(image),
                 None => Err(match ensured {
                     crate::repo_image::Ensured::Stale { error, .. } => error,
@@ -1355,7 +1356,7 @@ async fn dockerfile_image(
                 }),
             }
         }
-        false => crate::repo_image::build_for_trial(builder, cfg, store, repo, &recipe)
+        false => crate::repo_image::build_for_trial(&makers, cfg, store, repo, &recipe)
             .await
             .map(|built| built.image)
             .map_err(|failure| format!("{}\n{}", failure.log_tail, failure.error)),

@@ -1472,7 +1472,21 @@ sandbox runs as the base's own user (65532), never root, with `/work`, `/cache` 
 home the base made that user's; the profile is part of the recipe's hash. A check run
 builds first when the recipe has moved; an approval only reads, so it cannot start a
 build, and a merged recipe change is a different execution image and therefore
-different evidence. The build goes through the runtime's `ImageBuilder`: Podman builds
+different evidence. `build` steps are made into the image one of two ways, decided in
+one place from what the driver declares (`driver::build_steps::way`): a builder that
+builds them itself (`ImageBuilder::builds_steps`: Podman's `podman build`, a cluster's
+BuildKit) is given a Containerfile written from them, one `RUN` each, and caches each
+step as a layer; a runtime whose builder does not (Apple's, whose builder VM has a
+network nothing here can hold to a list), or that has none, runs them in turn in a
+sandbox from the base started as root (`Driver::as_root`), with no network but a
+loopback tunnel to a listener serving an egress grant of exactly the entry's hosts, and
+saves it with its snapshot (`Driver::snapshots`), configured as the base; every step
+runs again whenever any changes. A driver with neither cannot build steps and says what
+it lacks. What every repository image and snapshot asks of the runtime's images (whether
+one is there, what a tag names, removing one) is its `ImageStore`, apart from its
+builder, so a runtime with a store, a root sandbox and a snapshot and no builder still
+serves `build` and `prepare`; only a Dockerfile needs a builder. A Dockerfile, and steps
+where the builder builds them, go through the runtime's `ImageBuilder`: Podman builds
 into its local store; on Kubernetes the node runs `buildctl` against a BuildKit daemon
 over mutual TLS, sends the materialised context itself, pushes to the configured
 registry, and takes the digest from the build's metadata. The registry credential is
@@ -2840,9 +2854,11 @@ Three surfaces, three answers, and the differences are the point.
   `tracon-sandbox-base`, and a repository with none runs on the base itself. Required
   checks and a session of either harness run in that image, after the preparation, and
   a session reaches the registries its repository opens to sessions (`session_egress`).
-  The image is built by Podman, by `container` on Apple, or on Kubernetes by a BuildKit
-  daemon the deployment runs (`[runtime.kubernetes.builder]`) and pushed to a registry;
-  a Kubernetes node without one builds nothing, and its repositories run on the base. A
+  The image is built by Podman, by `container` on Apple (its `build` steps in a root
+  sandbox that is then committed, every step again on each rebuild), or on Kubernetes by
+  a BuildKit daemon the deployment runs (`[runtime.kubernetes.builder]`) and pushed to a
+  registry; a Kubernetes node without one builds nothing, and its repositories run on
+  the base. A
   superseded image is removed only when nothing still runs from it under Podman; a
   registry's copy is deleted by digest, and frees space only when the registry's garbage
   collection runs. No other node reuses a pushed image: each node builds and pins its

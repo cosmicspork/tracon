@@ -686,7 +686,13 @@ checks = ["just check"]
   and builds one image per repository: no build context and no layer over it. The image
   is keyed on the base's digest, the steps and the egress, so a new base, an edited step
   or a host you add rebuilds it; a build that failed is not retried until one of those
-  changes or you ask (`tracon repo build`).
+  changes or you ask (`tracon repo build`). Podman and a cluster's BuildKit build that
+  Containerfile and keep each step as a cached layer, so editing the last step reruns
+  only that one. A runtime whose builder does not build steps (Apple's), or that has
+  none, runs them in turn instead in a sandbox from the base, as root in `/work` with
+  `HOME=/root`, then saves the sandbox as the image with the base's user, home and
+  directory: there is no cache per step, so a rebuild runs every step again, and its log
+  lists each step as `#n RUN <step>` followed by what it printed.
 - **`prepare`** then runs as uid 65532 on the default branch, in a sandbox from that
   image, which is snapshotted for the repository's sessions and checks as for any
   repository on the base. The snapshot keeps what `prepare` left in `/work`
@@ -697,9 +703,8 @@ checks = ["just check"]
   that proxy (`pasta --splice-only`), and no DNS: a step gets `HTTPS_PROXY` and nothing
   else. The proxy carries HTTPS only; the base's apt sources already are, and the `apt`
   preset names them. On Apple the steps don't go through `container build`, whose
-  builder VM has a network of its own: they run as root in a sandbox from the base,
-  with no network and one loopback tunnel to that grant, which is then committed and
-  given the base's user, home and directory. On Kubernetes the steps build on the
+  builder VM has a network of its own: they run in a sandbox, as above, with no network
+  and one loopback tunnel to that grant. On Kubernetes the steps build on the
   cluster's BuildKit (`[runtime.kubernetes.builder]`), whose rootless steps share the
   daemon's own network, which nothing in the node can narrow: each build gets the grant
   at the node pod's address on the egress port, as BuildKit's predefined proxy

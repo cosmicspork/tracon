@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use tracon::boundary::{
     Backend, BoundaryError, BoundaryReport, BuildFailure, BuiltImage, ImageBuild, ImageBuilder,
+    ImageStore, StepsBuild, StepsBuilder,
 };
 use tracon::config::Config;
 use tracon::runner::{local::LocalBackend, Mount, Runner};
@@ -287,6 +288,21 @@ impl ImageBuilder for Building {
             log_tail: "built".into(),
         })
     }
+}
+
+#[async_trait]
+impl StepsBuilder for Building {
+    async fn build_steps(
+        &self,
+        build: ImageBuild<'_>,
+        steps: &StepsBuild<'_>,
+    ) -> Result<BuiltImage, BuildFailure> {
+        ImageBuilder::build_steps(self, build, steps).await
+    }
+}
+
+#[async_trait]
+impl ImageStore for Building {
     async fn exists(&self, _image: &str) -> bool {
         true
     }
@@ -319,8 +335,14 @@ impl Backend for Building {
     fn runner_for(&self, harness_id: &str, extra: Vec<Mount>) -> Arc<dyn Runner> {
         LocalBackend.runner_for(harness_id, extra)
     }
+    fn image_store(&self) -> Option<&dyn ImageStore> {
+        Some(self)
+    }
     fn image_builder(&self) -> Option<&dyn ImageBuilder> {
         Some(self)
+    }
+    fn steps_builder(&self) -> Result<&dyn StepsBuilder, String> {
+        Ok(self)
     }
     async fn import_volume(
         &self,

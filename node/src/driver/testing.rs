@@ -2,16 +2,18 @@
 //! a relay over a socket): a double answers [`Sandboxes`] and is a
 //! [`Driver`] by that alone. The rest answers as a runtime with nothing to
 //! build, check or reclaim, describing itself as Podman, as a double for the
-//! protocol runner always has.
+//! protocol runner always has, unless the double offers a snapshot, a root
+//! sandbox, an image store or a builder of its own.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
 use tracon_sandbox::node::{SandboxConn, SandboxServer};
 
 use super::{
-    BoundaryError, BoundaryReport, Capacity, CreateSpec, Described, Driver, Handle, ImageRef,
-    Observed, ProviderError, Snapshots, Status,
+    BoundaryError, BoundaryReport, Capacity, CreateSpec, Described, Driver, Handle, ImageBuilder,
+    ImageRef, ImageStore, Observed, ProviderError, Snapshots, Status,
 };
 use crate::config::Config;
 use crate::provider::ProviderKind;
@@ -44,6 +46,18 @@ pub trait Sandboxes: Send + Sync {
     async fn destroy(&self, handle: &Handle) -> Result<(), ProviderError>;
 
     fn snapshots(&self) -> Option<&dyn Snapshots> {
+        None
+    }
+
+    fn as_root(&self) -> Option<Arc<dyn Driver>> {
+        None
+    }
+
+    fn image_store(&self) -> Option<&dyn ImageStore> {
+        None
+    }
+
+    fn builder(&self) -> Option<&dyn ImageBuilder> {
         None
     }
 }
@@ -136,6 +150,18 @@ impl<T: Sandboxes> Driver for T {
 
     fn snapshots(&self) -> Option<&dyn Snapshots> {
         Sandboxes::snapshots(self)
+    }
+
+    fn as_root(&self) -> Option<Arc<dyn Driver>> {
+        Sandboxes::as_root(self)
+    }
+
+    fn image_store(&self) -> Option<&dyn ImageStore> {
+        Sandboxes::image_store(self)
+    }
+
+    fn builder(&self) -> Option<&dyn ImageBuilder> {
+        Sandboxes::builder(self)
     }
 }
 
