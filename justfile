@@ -136,11 +136,14 @@ gui: spa
 # Homebrew's webkitgtk carries the wrapper's headers on a host that cannot
 # install Fedora's -devel packages (an immutable one). Only the wrapper recipes
 # put the brew prefix on the pkg-config path: anywhere else it would let brew's
-# libraries win over the system's for every build. The xkbcommon keg is named
-# because brew can leave it unlinked.
-brew_pkg_config := `b=$(brew --prefix 2>/dev/null) && [ -d "$b/opt/webkitgtk" ] && echo "$b/lib/pkgconfig:$b/share/pkgconfig:$b/opt/libxkbcommon/lib/pkgconfig" || true`
+# libraries win over the system's for every build. Every keg's own directory
+# follows the linked ones, because brew can leave a keg unlinked (xkbcommon,
+# libx11), and one missing `.pc` anywhere under webkit's requirements makes
+# pkg-config say webkit itself is missing.
+brew_pkg_config := `b=$(brew --prefix 2>/dev/null) && [ -d "$b/opt/webkitgtk" ] && { printf '%s' "$b/lib/pkgconfig:$b/share/pkgconfig"; for d in "$b"/opt/*/lib/pkgconfig "$b"/opt/*/share/pkgconfig; do [ -d "$d" ] && printf ':%s' "$d"; done; } || true`
 
-# The desktop wrapper: its own workspace, and it needs webkit and gtk headers.
+# The desktop wrapper: its own workspace, and it needs webkit and gtk headers,
+# and the built interface (`spa/dist`), which it embeds at compile time.
 # Built on the host when pkg-config can find them (system packages, or
 # `brew install webkitgtk libayatana-appindicator librsvg`). Otherwise in a
 # container that has them:
@@ -150,7 +153,7 @@ brew_pkg_config := `b=$(brew --prefix 2>/dev/null) && [ -d "$b/opt/webkitgtk" ] 
 # Without distrobox, `.devcontainer/` carries the same toolchain for the Dev
 # Container CLI: `devcontainer up --workspace-folder .` once, then
 # `devcontainer exec --workspace-folder . just wrapper-check`.
-wrapper:
+wrapper: spa
     #!/usr/bin/env sh
     set -e
     export PKG_CONFIG_PATH="{{brew_pkg_config}}${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
@@ -159,7 +162,7 @@ wrapper:
     fi
     cd {{justfile_directory()}}/wrapper && cargo build --release
 
-wrapper-check:
+wrapper-check: spa
     #!/usr/bin/env sh
     set -e
     export PKG_CONFIG_PATH="{{brew_pkg_config}}${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
