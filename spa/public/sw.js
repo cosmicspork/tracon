@@ -112,17 +112,34 @@ self.addEventListener('push', (event) => {
   const tag = (data && data.tag) || 'tracon-generic'
   const path = (data && data.path) || '/'
   event.waitUntil(
-    self.registration.showNotification(title, {
-      body,
-      tag,
-      // A tag replaces the banner with the same tag: two nodes announcing the
-      // same approval read as one, and a summary replaces the last summary.
-      renotify: false,
-      icon: '/icon-192.png',
-      data: { path },
-    }),
+    Promise.all([
+      showBadge(data && data.badge),
+      self.registration.showNotification(title, {
+        body,
+        tag,
+        // A tag replaces the banner with the same tag: two nodes announcing the
+        // same approval read as one, and a summary replaces the last
+        // summary.
+        renotify: false,
+        icon: '/icon-192.png',
+        data: { path },
+      }),
+    ]),
   )
 })
+
+// The home screen icon's count, from the push itself: with the app closed
+// nothing else can change it. The node counts what waits on the operator when
+// it sends; a push that says nothing (a test, a pipeline's outcome) leaves the
+// badge as it was. Opening the app sets the exact count from the interface.
+// iOS 16.4+ honours it for an installed app; Android Chrome has no
+// setAppBadge and badges from the open notifications instead.
+function showBadge(count) {
+  const nav = self.navigator
+  if (typeof count !== 'number' || !nav || !nav.setAppBadge) return Promise.resolve()
+  const set = count > 0 ? nav.setAppBadge(count) : nav.clearAppBadge()
+  return set.catch(() => {})
+}
 
 // Tapping lands on the item. An open window is reused and told where to go;
 // otherwise one is opened. Either way the path is resolved against this

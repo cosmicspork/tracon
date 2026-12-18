@@ -11,6 +11,7 @@ fn main() {
             "desktop_restart_node",
             "desktop_preferences",
             "desktop_set_preferences",
+            "desktop_set_waiting",
             "desktop_open_node",
         ]),
     ))

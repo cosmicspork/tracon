@@ -102,6 +102,13 @@ whether the push service accepted the push, which is as far as the node can see.
 the node's key changed since the phone subscribed, the page subscribes again with
 the new key the next time it loads or the toggle is turned on.
 
+The installed app's icon carries the count of decisions waiting on you, the same
+number as the badge on Home. With the app open the page keeps it exact; with it
+closed, each push carries the node's count of what is waiting and sets it. iOS
+shows the badge once notifications are allowed. Android has no badge a web app can
+set: its launcher dots the icon for the notifications you leave in the shade. In a
+browser tab the count goes in front of the page title and on the favicon.
+
 Any ingress or reverse proxy that terminates TLS works the same way; `localhost`
 counts as secure, which is why the laptop needed no ceremony. Issuing a token again
 rotates it and logs every client out. `tracon auth revoke` returns the node to

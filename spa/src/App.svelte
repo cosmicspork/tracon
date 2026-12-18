@@ -30,6 +30,7 @@
   import StatusStrip from './components/StatusStrip.svelte'
   import OutcomeToasts from './components/OutcomeToasts.svelte'
   import { attention } from './lib/attention'
+  import { showWaiting } from './lib/badge'
   import { stashToken, tokenFromHash } from './lib/auth'
   import { approving, closeApproval, openApproval } from './lib/approving.svelte'
   import { approvalFromHash } from './lib/device'
@@ -126,6 +127,9 @@
       now: clock.now,
     }).count,
   )
+  // The same count on the tab, the favicon, the installed app's icon and the
+  // desktop app's Dock and tray (lib/badge.ts).
+  $effect(() => showWaiting(waiting))
   const screen = $derived(screenFor(router.path))
   /** A record address that carries a name: resolved before the screen opens. */
   const lookup = $derived(nameLookup(router.path, router.search, router.hash))
