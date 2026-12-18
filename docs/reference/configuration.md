@@ -931,7 +931,10 @@ kept) and resumed when it is brought back. There are no snapshots: a repository'
 `prepare` runs in each session's sprite. `tracon check-boundary` reads the API, the way
 back and the bundle without making a sprite; `--deep` makes one under the node's policy,
 tries the way out from inside it, and removes it. Sprites a node left behind are its own by
-name, and only those are listed or removed.
+name, and only those are listed or removed: `tracon gc` lists each of this node's sprites as
+a `sandbox`, keeps one an open session runs in or made in the last day, and with `--apply`
+removes the rest (so does the `[gc]` schedule). A sprite whose session the node restarted
+around is carried on, not removed.
 
 **A node with no runtime.** A file whose `[runtime]` holds no table (an empty `[runtime]`
 is how it says so) runs no sandboxes. It starts and serves everything else: its interface,

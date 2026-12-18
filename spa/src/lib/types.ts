@@ -2583,8 +2583,11 @@ export interface DataInventory {
 }
 
 export interface StorageItem {
-  /** `builder` is the image builder's cache: always listed, reclaimed only when asked. */
-  kind: 'volume' | 'directory' | 'container' | 'file' | 'image' | 'builder'
+  /**
+   * `builder` is the image builder's cache: always listed, reclaimed only when asked.
+   * `sandbox` is one a remote runtime keeps (a sprite), gone once no open session runs in it.
+   */
+  kind: 'volume' | 'directory' | 'container' | 'file' | 'image' | 'builder' | 'sandbox'
   name: string
   remove: boolean
   reason: string

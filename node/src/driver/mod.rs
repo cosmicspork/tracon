@@ -334,6 +334,12 @@ pub trait Driver: Send + Sync {
         None
     }
 
+    /// Sandboxes it keeps away from this machine, which `tracon gc` lists
+    /// and removes once no open session runs in them.
+    fn leftovers(&self) -> Option<&dyn Leftovers> {
+        None
+    }
+
     /// The one port on this machine the node listens on for every sandbox
     /// of its, where it has one: a second process cannot listen there while
     /// a serving node does. `None` where each sandbox has a socket of its
@@ -467,6 +473,32 @@ pub trait BuildCache: Send + Sync {
     /// `sweep.builder` and `sweep.apply` what it may reclaim reclaimed. A
     /// preview, or a sweep without `builder`, changes nothing.
     async fn items(&self, sweep: &crate::gc::Sweep) -> Vec<crate::gc::Item>;
+}
+
+/// Sandboxes a runtime keeps away from this machine, which outlive a node
+/// that lost track of them (a remote runtime's: Fly Sprites). `tracon gc`
+/// lists them and removes those no open session runs in.
+#[async_trait]
+pub trait Leftovers: Send + Sync {
+    /// Every sandbox this node made there, each with the container name of
+    /// the open session it is for, where `open` (the open sessions'
+    /// container names) holds it.
+    async fn held(
+        &self,
+        open: &std::collections::HashSet<String>,
+    ) -> Result<Vec<HeldSandbox>, String>;
+    /// Remove one, by the name [`Self::held`] gave; one already gone is
+    /// removed.
+    async fn remove(&self, name: &str) -> Result<(), String>;
+}
+
+/// One sandbox a runtime holds, as [`Leftovers::held`] names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeldSandbox {
+    pub name: String,
+    /// The open session's container name it is for.
+    pub for_session: Option<String>,
+    pub created_ms: Option<i64>,
 }
 
 /// Volumes the runtime holds itself, by name, which a sandbox mounts rather

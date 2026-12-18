@@ -955,6 +955,10 @@ impl Driver for SpritesDriver {
             .keeping_every_volume()
     }
 
+    fn leftovers(&self) -> Option<&dyn super::Leftovers> {
+        Some(self)
+    }
+
     fn put_away(&self) -> Option<&dyn PutAway> {
         Some(self)
     }
@@ -998,3 +1002,34 @@ impl PutAway for SpritesDriver {
 
 #[cfg(test)]
 mod tests;
+
+/// This node's sprites, which outlive a node that lost track of them: each
+/// is an open session's where its container name gives the sprite's name.
+#[async_trait]
+impl super::Leftovers for SpritesDriver {
+    async fn held(
+        &self,
+        open: &std::collections::HashSet<String>,
+    ) -> Result<Vec<super::HeldSandbox>, String> {
+        let listed = self.list_own().await.map_err(|e| e.to_string())?;
+        let mine: HashMap<String, String> = open
+            .iter()
+            .filter_map(|container| Some((self.sprite_name(container).ok()?, container.clone())))
+            .collect();
+        Ok(listed
+            .into_iter()
+            .filter(|sprite| sprite.status != "deleting")
+            .map(|sprite| super::HeldSandbox {
+                for_session: mine.get(&sprite.name).cloned(),
+                created_ms: sprite.created_at_ms,
+                name: sprite.name,
+            })
+            .collect())
+    }
+
+    async fn remove(&self, name: &str) -> Result<(), String> {
+        Driver::destroy(self, &Handle(name.to_string()))
+            .await
+            .map_err(|e| e.to_string())
+    }
+}

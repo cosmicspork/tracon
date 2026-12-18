@@ -754,3 +754,40 @@ async fn each_sprite_is_metered_from_its_start_until_it_is_gone() {
         ]
     );
 }
+
+#[tokio::test]
+async fn gc_is_offered_this_nodes_sprites_with_the_session_each_is_for() {
+    use crate::driver::Leftovers;
+    let stub = Stub::start().await;
+    let cfg = config("");
+    let d = driver(&stub, &cfg);
+    stub.add(&own("h-open"), "running", 5);
+    stub.add(&own("h-gone"), "suspended", 6);
+    stub.add("tracon-ffffffff-h-other", "running", 7);
+    let open = ["tracon-h-open".to_string(), "tracon-h-never".to_string()]
+        .into_iter()
+        .collect();
+    let mut held = d.held(&open).await.unwrap();
+    held.sort_by(|a, b| a.name.cmp(&b.name));
+    assert_eq!(
+        held,
+        [
+            crate::driver::HeldSandbox {
+                name: own("h-gone"),
+                for_session: None,
+                created_ms: Some(6),
+            },
+            crate::driver::HeldSandbox {
+                name: own("h-open"),
+                for_session: Some("tracon-h-open".into()),
+                created_ms: Some(5),
+            },
+        ]
+    );
+    d.remove(&own("h-gone")).await.unwrap();
+    d.remove(&own("h-gone")).await.unwrap();
+    assert_eq!(
+        stub.names(),
+        [own("h-open"), "tracon-ffffffff-h-other".to_string()]
+    );
+}

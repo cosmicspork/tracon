@@ -1911,6 +1911,8 @@ export default [
           { kind: 'directory', name: '/home/op/.local/state/tracon/workspaces/s-3be91d07-orbit-fix-flaky-integration-test-on-ci', remove: true, reason: 'session archived 2 days ago' },
           { kind: 'volume', name: 'tracon-cache-cargo-orbit', remove: true, reason: 'dependency cache; rebuilt when next needed' },
           { kind: 'volume', name: 'tracon-ws-s-run', remove: false, reason: 'session s-run is running' },
+          { kind: 'sandbox', name: 'tracon-1234abcd-h-0f3a9c2e', remove: true, reason: 'no open session of this node runs in it' },
+          { kind: 'sandbox', name: 'tracon-1234abcd-h-s-run', remove: false, reason: 'an open session runs in it (tracon-h-s-run)' },
         ],
       },
     },
@@ -1918,7 +1920,7 @@ export default [
       await page.getByLabel(/Include dependency caches/).check()
       await click(page, 'Find reclaimable storage')
       await page.waitForTimeout(200)
-      await page.getByRole('button', { name: 'Remove 3…', exact: true }).click()
+      await page.getByRole('button', { name: 'Remove 4…', exact: true }).click()
       await page.locator('details').filter({ hasText: 'Kept ·' }).evaluate((el) => (el.open = true))
       await scrollTo(page, 'Runtime storage')
     },

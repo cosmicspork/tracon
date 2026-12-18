@@ -445,6 +445,10 @@ pub trait Backend: Send + Sync {
     fn build_cache(&self) -> Option<&dyn crate::driver::BuildCache> {
         None
     }
+    /// Sandboxes it keeps away from this machine (`driver::Leftovers`).
+    fn leftovers(&self) -> Option<&dyn crate::driver::Leftovers> {
+        None
+    }
     /// Setting a waiting session's sandbox aside with everything in it, where
     /// the runtime can (`driver::PutAway`).
     fn put_away(&self) -> Option<&dyn crate::driver::PutAway> {
