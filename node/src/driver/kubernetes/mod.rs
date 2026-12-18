@@ -101,6 +101,7 @@ pub static DESCRIBED: Described = Described::new(
         always_on: true,
         state_in_runtime_volumes: false,
         units: &[],
+        billed: false,
     },
     figures,
 );

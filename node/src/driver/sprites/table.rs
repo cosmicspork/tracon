@@ -62,7 +62,20 @@ pub struct SpritesRuntime {
     /// Unset: none of the node's own.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub spend_limit_usd: Option<f64>,
+    /// What one sprite is counted at toward `[spend] infra_usd_per_day`, in
+    /// US dollars an hour, for as long as it exists. Unset: its size at
+    /// Fly's listed rates ([`USD_PER_CPU_HOUR`], [`USD_PER_GB_HOUR`]), which
+    /// is what it costs at most while it runs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub usd_per_hour: Option<f64>,
 }
+
+/// Fly's listed price of a running sprite's CPU, per CPU an hour
+/// (fly.io/sprites, December 2026). Fly bills what is used, so this is a
+/// ceiling.
+pub const USD_PER_CPU_HOUR: f64 = 0.0385;
+/// And of its memory, per GB an hour.
+pub const USD_PER_GB_HOUR: f64 = 0.021875;
 
 /// What a sprite sends in SNI when nothing else names the node.
 pub const DEFAULT_SERVER_NAME: &str = "tracon-node";
@@ -78,6 +91,7 @@ impl Default for SpritesRuntime {
             server_name: String::new(),
             relay: false,
             spend_limit_usd: None,
+            usd_per_hour: None,
         }
     }
 }
@@ -127,6 +141,13 @@ impl SpritesRuntime {
         }
     }
 
+    /// What a sprite of `cpus` and `ram_gb` is counted at an hour.
+    pub fn price_per_hour(&self, cpus: u32, ram_gb: u32) -> f64 {
+        self.usd_per_hour
+            .filter(|usd| usd.is_finite() && *usd >= 0.0)
+            .unwrap_or(cpus as f64 * USD_PER_CPU_HOUR + ram_gb as f64 * USD_PER_GB_HOUR)
+    }
+
     /// `spend_limit_usd` in whole cents, as the API takes it.
     pub fn spend_limit_cents(&self) -> Option<u64> {
         self.spend_limit_usd
@@ -161,6 +182,7 @@ const KEYS: &[KeySpec] = &[
     restart("runtime.sprites.server_name"),
     restart("runtime.sprites.relay"),
     restart("runtime.sprites.spend_limit_usd"),
+    restart("runtime.sprites.usd_per_hour"),
     restart("runtime.sprites.memory"),
     restart("runtime.sprites.cpu"),
     live("runtime.sprites.max_sessions"),
@@ -219,6 +241,14 @@ fn settle(runtime: &mut Declared) -> Result<(), String> {
             ));
         }
     }
+    if let Some(usd) = own.usd_per_hour {
+        if !usd.is_finite() || !(0.0..=1000.0).contains(&usd) {
+            return Err(format!(
+                "runtime.sprites.usd_per_hour = {usd}: give US dollars from 0 to 1000, or \
+                 leave it out to count each sprite at its size"
+            ));
+        }
+    }
     if !own.server_name.is_empty()
         && !own
             .server_name
@@ -271,6 +301,8 @@ mod tests {
         assert_eq!(s.api(), DEFAULT_API);
         assert_eq!(s.node_addr().unwrap().to_string(), "203.0.113.7:443");
         assert_eq!(s.spend_limit_cents(), Some(250));
+        // 2 CPUs and 4 GB at Fly's listed rates.
+        assert!((s.price_per_hour(2, 4) - 0.1645).abs() < 1e-9);
         assert_eq!(c.runtime.common_of("sprites").max_sessions, Some(3));
         assert_eq!(c.runtime.ports(), vec![("runtime.sprites.listen", 7443)]);
         // The node's base, Sprites' own, or one named.
@@ -298,6 +330,7 @@ mod tests {
             ("cpu = 32", "whole vCPUs"),
             ("spend_limit_usd = 0", "spend_limit_usd"),
             ("spend_limit_usd = -1", "spend_limit_usd"),
+            ("usd_per_hour = -0.5", "usd_per_hour"),
             ("server_name = \"a b\"", "not a host name"),
             ("api = \"ftp://x\"", "not an http(s) URL"),
             ("image = \"ubuntu:latest\"", "refuses `latest`"),

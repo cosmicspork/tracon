@@ -44,6 +44,7 @@ fn driver_with(stub: &Stub, cfg: &Arc<Config>, token: &str) -> SpritesDriver {
             version: "0.80.0".into(),
             node_id: Some(NODE.into()),
             backoff: Duration::from_millis(5),
+            meter: Some(Arc::new(crate::store::Store::open_in_memory().unwrap())),
         },
     )
 }
@@ -97,6 +98,7 @@ fn a_sprite_is_named_for_the_node_and_the_run() {
             version: "0.80.0".into(),
             node_id: Some(NODE.into()),
             backoff: Duration::from_millis(1),
+            meter: None,
         },
     );
     assert_eq!(d.own_prefix().unwrap(), "tracon-1234abcd-");
@@ -710,3 +712,45 @@ async fn observe_reads_the_policy_back() {
 }
 
 use crate::boundary::CheckId;
+
+#[tokio::test]
+async fn each_sprite_is_metered_from_its_start_until_it_is_gone() {
+    let stub = Stub::start().await;
+    let cfg = config("memory = \"4G\"\ncpu = 2");
+    let d = driver(&stub, &cfg);
+    let a = create(&d, "tracon-h-m1", &bootstrap("tok-a"))
+        .await
+        .unwrap();
+    let b = create(&d, "tracon-h-m2", &bootstrap("tok-b"))
+        .await
+        .unwrap();
+    let store = d.meter().unwrap();
+    let running = store.running_sandboxes("sprites").unwrap();
+    assert_eq!(running.len(), 2);
+    for row in &running {
+        assert_eq!(row.size.as_deref(), Some("2cpu-4gb"));
+        assert_eq!(row.kind, "session");
+        // 2 CPUs and 4 GB at Fly's listed rates.
+        assert!((row.price_per_hour_usd.unwrap() - 0.1645).abs() < 1e-9);
+    }
+    d.destroy(&a).await.unwrap();
+    // Removed behind the node's back: the next list ends it.
+    stub.with(|inner| inner.sprites.remove(&b.0));
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    d.capacity().await.unwrap();
+    assert!(store.running_sandboxes("sprites").unwrap().is_empty());
+    let mut ended: Vec<(String, String)> = store
+        .sandboxes_between(0, None, None)
+        .unwrap()
+        .into_iter()
+        .map(|r| (r.name.unwrap(), r.end_reason.unwrap()))
+        .collect();
+    ended.sort();
+    assert_eq!(
+        ended,
+        [
+            (own("h-m1"), "destroyed".to_string()),
+            (own("h-m2"), "gone".to_string())
+        ]
+    );
+}

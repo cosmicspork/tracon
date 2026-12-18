@@ -950,3 +950,91 @@ async fn several_runtimes_are_tried_in_order() {
         .collect();
     assert_eq!(providers, ["podman", "kubernetes"], "{checked}");
 }
+
+/// A billed runtime (`Facts::billed`: Fly Sprites) is overflowed to like
+/// any other until the day's infrastructure spend reaches `[spend]
+/// infra_usd_per_day`; then it is passed over, and a session that named it
+/// is refused with the spend's reason.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_billed_runtime_takes_overflow_until_the_days_spend_is_reached() {
+    use tracon::driver::{podman, sprites};
+    state::isolate();
+    repo("billed-client");
+    let client = tracon::forge::managed_root(&Config::state_dir())
+        .join("github.com/billed-client/repo")
+        .to_string_lossy()
+        .to_string();
+    let kinds = [&podman::DESCRIBED, &sprites::DESCRIBED];
+    let budget = |cfg: &mut Config| {
+        cfg.runtime.also_mut("sprites").max_sessions = Some(5);
+        cfg.spend.infra_usd_per_day = Some(1.0);
+    };
+    let node = several(&client, &kinds, &[], budget).await;
+
+    let first = node.start(&repo("billed-1")).await;
+    let placed = node.event(&first, "placement", 0).await;
+    assert_eq!(placed["provider"], "podman", "{placed}");
+    node.event(&first, "session_started", 0).await;
+    let second = node.start(&repo("billed-2")).await;
+    let placed = node.event(&second, "placement", 0).await;
+    assert_eq!(placed["provider"], "sprites", "{placed}");
+    node.event(&second, "session_started", 0).await;
+
+    // A sprite running today at a price that has spent the day's dollar.
+    let now = now_ms();
+    node.store
+        .sandbox_started(&tracon::store::SandboxUsage {
+            sandbox_id: "tracon-1234abcd-h-x@1".into(),
+            provider: "sprites".into(),
+            kind: "session".into(),
+            price_per_hour_usd: Some(1_000_000.0),
+            started_ms: now - 1_000,
+            ..Default::default()
+        })
+        .unwrap();
+    let third = node.start(&repo("billed-3")).await;
+    let placed = node.event(&third, "placement", 0).await;
+    assert_eq!(placed["decision"], "refuse", "{placed}");
+    // Podman is full: what the session waits for is room there.
+    assert_eq!(placed["waits_for"], "podman", "{placed}");
+    let over = placed["providers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["provider"] == "sprites")
+        .unwrap();
+    assert!(
+        over["over_budget"]
+            .as_str()
+            .unwrap()
+            .contains("reached [spend] infra_usd_per_day $1.00"),
+        "{placed}"
+    );
+    node.settled(&third).await;
+
+    // Named, past the spend: refused in its words, never run elsewhere.
+    let (_, body) = node
+        .start_with(&repo("billed-chosen"), json!({"execute_on": "sprites"}))
+        .await;
+    let chosen = body["id"].as_str().unwrap().to_string();
+    let placed = node.event(&chosen, "placement", 0).await;
+    assert_eq!(placed["decision"], "refuse", "{placed}");
+    assert!(
+        placed["reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("sprites was chosen and cannot take it: it is billed and today's"),
+        "{placed}"
+    );
+
+    // Named, under the spend: it runs there.
+    let node = several(&client, &kinds, &[], budget).await;
+    let (status, body) = node
+        .start_with(&repo("billed-chosen-2"), json!({"execute_on": "sprites"}))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let chosen = body["id"].as_str().unwrap().to_string();
+    let placed = node.event(&chosen, "placement", 0).await;
+    assert_eq!(placed["provider"], "sprites", "{placed}");
+    assert_eq!(placed["chosen"], "sprites", "{placed}");
+}

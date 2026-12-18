@@ -2585,11 +2585,15 @@ anyway.
 Cost has two halves, kept apart. **Model cost** (inference) is gateway tokens at each
 provider's configured `price`, or what the harness reported (`session.cost_usd`).
 **Infra cost** is web searches, each at the `[search] usd_per_search` it was sent
-under. `[spend] infra_usd_per_day` (live, unset by default) caps a local day's: once
-reached, no search is sent until the day turns. Inference is capped separately, by
-each channel's token ceiling. The `sandbox_usage` table, where older nodes recorded
-the hours their DigitalOcean sandboxes ran, is kept and exported, and nothing writes
-it any more.
+under, and sandboxes on a runtime that bills the operator (`Facts::billed`: Fly Sprites),
+each recorded in `sandbox_usage` from create to removal at its hourly price
+(`runtime.sprites.usd_per_hour`, by default its size at Fly's listed rates, a ceiling).
+`[spend] infra_usd_per_day` (live, unset by default) caps a local day's: once reached, no
+search is sent, and placement passes a billed runtime over (the walk goes on down the
+order, a session that named it is refused with the reason, and checks do not start
+there), until the day turns. The predicate is the runtime's declared fact, never its
+name. Inference is capped separately, by each channel's token ceiling. Rows older nodes
+wrote for their DigitalOcean sandboxes stay in the same table and count the same way.
 
 That is the workflow's own record, served as JSON at `/api/metrics`. What the cluster
 needs to decide how big a node must be is a scrape target: `[metrics] listen` (unset by

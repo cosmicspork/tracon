@@ -106,6 +106,7 @@ pub static DESCRIBED: Described = Described::new(
         always_on: false,
         state_in_runtime_volumes: false,
         units: &[],
+        billed: true,
     },
     figures,
 );
@@ -140,6 +141,9 @@ pub struct Options {
     pub node_id: Option<String>,
     /// The first wait before a request is sent again.
     pub backoff: Duration,
+    /// Where each sprite's life is recorded; `None` is the node's
+    /// (`metrics::meter`).
+    pub meter: Option<Arc<crate::store::Store>>,
 }
 
 /// The Sprites runtime. Cheap to clone.
@@ -158,6 +162,7 @@ struct State {
     digest: OnceCell<String>,
     /// Each sprite made in this process and not yet connected or removed.
     made: Mutex<HashMap<String, Made>>,
+    meter: Option<Arc<crate::store::Store>>,
 }
 
 struct Made {
@@ -182,6 +187,7 @@ impl SpritesDriver {
                 version: env!("CARGO_PKG_VERSION").into(),
                 node_id: None,
                 backoff: Duration::from_secs(1),
+                meter: None,
             },
         )
     }
@@ -202,11 +208,91 @@ impl SpritesDriver {
             listener: OnceCell::new(),
             digest: OnceCell::new(),
             made: Mutex::new(HashMap::new()),
+            meter: options.meter,
         }))
     }
 
     pub fn api(&self) -> &Api {
         &self.0.api
+    }
+
+    /// Where this driver records each sprite's life.
+    pub fn meter(&self) -> Option<Arc<crate::store::Store>> {
+        self.0.meter.clone().or_else(crate::metrics::meter::store)
+    }
+
+    /// Note sprite `name` made for `spec` (asked for as `asked`), counted
+    /// toward `[spend] infra_usd_per_day` at its size's price until it is
+    /// removed or found gone.
+    fn metered(&self, spec: &CreateSpec<'_>, asked: &str, name: &str) {
+        let Some(store) = self.meter() else { return };
+        let (cpus, ram_gb) = self.size(spec);
+        let node = self
+            .0
+            .node_id
+            .clone()
+            .or_else(|| crate::image_gc::node_id().map(|id| id.to_string()));
+        let session = node.and_then(|node| store.session_by_container(&node, asked).ok().flatten());
+        let started_ms = crate::store::now_ms();
+        let usage = crate::store::SandboxUsage {
+            sandbox_id: format!("{name}@{started_ms}"),
+            provider: DEF.name.into(),
+            name: Some(name.to_string()),
+            kind: spec
+                .labels
+                .kind
+                .map_or("session", crate::runner::RunKind::as_str)
+                .into(),
+            session_id: session.as_ref().map(|s| s.id.clone()),
+            channel: session
+                .map(|s| s.channel)
+                .or_else(|| spec.labels.channel.clone()),
+            size: Some(format!("{cpus}cpu-{ram_gb}gb")),
+            price_per_hour_usd: Some(self.own().price_per_hour(cpus, ram_gb)),
+            started_ms,
+            ended_ms: None,
+            end_reason: None,
+        };
+        if let Err(error) = store.sandbox_started(&usage) {
+            tracing::warn!(sprite = %name, %error, "sprite's life not recorded");
+        }
+    }
+
+    /// Note sprite `name` gone, for `reason`.
+    fn unmetered(&self, name: &str, reason: &str) {
+        let Some(store) = self.meter() else { return };
+        if let Err(error) =
+            store.sandbox_ended_named(DEF.name, name, crate::store::now_ms(), reason)
+        {
+            tracing::warn!(sprite = %name, %error, "sprite's end not recorded");
+        }
+    }
+
+    /// End each sprite recorded as running that `listed` (this node's, as
+    /// the API listed them, asked for at `listed_ms`) no longer holds. One
+    /// recorded after the list was asked for may be missing only because
+    /// it is new, and is left.
+    fn settle_meter(&self, listed: &[api::Sprite], listed_ms: i64) {
+        let Some(store) = self.meter() else { return };
+        let Ok(running) = store.running_sandboxes(DEF.name) else {
+            return;
+        };
+        let Ok(prefix) = self.own_prefix() else {
+            return;
+        };
+        for row in running {
+            let Some(name) = row.name.as_deref() else {
+                continue;
+            };
+            if row.started_ms < listed_ms
+                && name.starts_with(&prefix)
+                && !listed
+                    .iter()
+                    .any(|s| s.name == name && s.status != "deleting")
+            {
+                self.unmetered(name, "gone");
+            }
+        }
     }
 
     fn own(&self) -> &table::SpritesRuntime {
@@ -608,6 +694,7 @@ impl Driver for SpritesDriver {
         match self.make(spec, &name).await {
             Ok(made) => {
                 self.0.made.lock().unwrap().insert(name.clone(), made);
+                self.metered(spec, &asked, &name);
                 Ok(Handle(name))
             }
             Err(error) => {
@@ -718,7 +805,9 @@ impl Driver for SpritesDriver {
                 listener.forget(&made.run);
             }
         }
-        self.0.api.delete(&name).await.map_err(failed)
+        self.0.api.delete(&name).await.map_err(failed)?;
+        self.unmetered(&name, "destroyed");
+        Ok(())
     }
 
     async fn observe(&self, handle: &Handle) -> Result<Observed, ProviderError> {
@@ -802,12 +891,10 @@ impl Driver for SpritesDriver {
     }
 
     async fn capacity(&self) -> Result<Capacity, ProviderError> {
-        let running = self
-            .list_own()
-            .await?
-            .iter()
-            .filter(|s| s.status != "deleting")
-            .count() as u32;
+        let listed_ms = crate::store::now_ms();
+        let listed = self.list_own().await?;
+        self.settle_meter(&listed, listed_ms);
+        let running = listed.iter().filter(|s| s.status != "deleting").count() as u32;
         Ok(Capacity {
             running,
             limit: self.0.cfg.live().runtime.common_of("sprites").max_sessions,

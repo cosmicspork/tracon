@@ -303,6 +303,9 @@ driver = "podman"                   # after its driver (podman, apple, kubernete
 # spend_limit_usd = 5.0             # each sprite's monthly limit, set as it is made; a token that may
                                     # not set it (only an org admin's or an unrestricted one may)
                                     # fails every start. Unset: none of the node's own
+# usd_per_hour = 0.1645             # what each sprite counts toward [spend] infra_usd_per_day an
+                                    # hour, while it exists. Unset: its size at Fly's listed rates
+                                    # ($0.0385 a CPU, $0.021875 a GB), the most it can cost running
 # api = "https://api.sprites.dev"   # the API's base URL, for a stand-in
 # memory = "4G"                     # (under [runtime.sprites]) a sprite's memory, in whole GB (rounded
                                     # up); Sprites bill it while the sprite runs. Unset: 4G
@@ -722,9 +725,11 @@ default_priority = 2                # what a new item gets when nobody says
 # value = 4
 
 # [spend]                           # what infrastructure may cost: searches (`web_search`, each
-                                    # at [search] usd_per_search)
-# infra_usd_per_day = 10.0          # US dollars of searches per local day; once reached, no
-                                    # search is sent until the day turns. Unset or 0: no limit
+                                    # at [search] usd_per_search) and sandboxes on billed runtimes
+                                    # (Fly Sprites, each at runtime.sprites.usd_per_hour)
+# infra_usd_per_day = 10.0          # US dollars per local day; once reached, no search is sent and
+                                    # no session is placed on a billed runtime until the day turns.
+                                    # Unset or 0: no limit
 
 # [search]                          # web_search; unset or no provider: the tool is not offered.
                                     # One provider, never a fallback: a failed search fails and says why.
@@ -901,6 +906,16 @@ or alone. What it needs:
 - **The release's bundle.** A sprite fetches the release's linux/amd64 harness bundle from
   `[sandbox] release_url` itself and checks it against the digest the node read from the
   release's `.sha256`; `[sandbox] bundle` (a directory on this machine) is refused there.
+
+- **What it may cost.** Sprites bill your Fly organization. Each sprite the node makes is
+  recorded from its start until it is removed (or found gone) at `usd_per_hour`, by default
+  its size at Fly's listed rates, which is the most it can cost while it runs (Fly bills
+  what is used, and a suspended sprite's compute nothing). That counts toward `[spend]
+  infra_usd_per_day` with the day's searches: once the day reaches it, placement passes
+  Sprites over (the next runtime in the order takes the session, or it waits for room
+  there), a session started with `--runs-on sprites` is refused with the spend's reason,
+  and checks do not start there, until the day turns. The deep check's probe sprite is not
+  counted.
 
 Each sprite is made with auto-idle off (the node decides when it sleeps), sized from
 `memory` and `cpu`, given the bundle, then closed: its network policy is set to address

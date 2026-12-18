@@ -4411,6 +4411,7 @@ impl Manager {
         if unschedulable.is_none()
             && chosen.is_none()
             && !several
+            && !first.is_some_and(|runtime| runtime.facts.billed)
             && !placing::in_play(first_limit, &resolved)
         {
             let kind = first.map(|runtime| runtime.kind);
@@ -4443,6 +4444,7 @@ impl Manager {
                 Some((on, said)) if on == name => Some(Room::unschedulable(said)),
                 _ => read_room(backend).await,
             };
+            candidate.spend = self.spend_allows(runtime);
             providers.push(candidate);
         }
         let decide = |providers: &[crate::provider::Candidate]| match chosen {
@@ -4497,6 +4499,20 @@ impl Manager {
             Placement::Refuse { reason } => {
                 anyhow::bail!("no sandbox provider can take this session: {reason}")
             }
+        }
+    }
+
+    /// Whether the day's infrastructure spend lets a sandbox start on
+    /// `runtime`: always where it bills nothing (`Facts::billed`); else
+    /// `Err` with why once `[spend] infra_usd_per_day` is reached.
+    fn spend_allows(&self, runtime: &crate::provider::described::Described) -> Result<(), String> {
+        if !runtime.facts.billed {
+            return Ok(());
+        }
+        let spend = crate::metrics::infra_spend_for(&self.store, &self.cfg, &self.node_id);
+        match spend.at() {
+            true => Err(spend.reason()),
+            false => Ok(()),
         }
     }
 
@@ -4583,6 +4599,12 @@ impl Manager {
                 false => placing::node_health(node.as_ref()),
             };
             let here = placing::local_candidate(runtime, health.clone(), 0, None);
+            if let Err(spent) = self.spend_allows(runtime) {
+                first_why.get_or_insert_with(|| {
+                    format!("{} is billed and {spent}", runtime.kind.as_str())
+                });
+                continue;
+            }
             match placing::checks_unsuitable(&here, &resolved) {
                 None if health.is_ok() || !several => return Ok(backend.clone()),
                 None => first_why.get_or_insert_with(|| {

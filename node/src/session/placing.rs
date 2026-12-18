@@ -52,6 +52,7 @@ pub fn local_candidate(
         capacity: Capacity { running, limit },
         health,
         room: None,
+        spend: Ok(()),
     }
 }
 
@@ -264,7 +265,9 @@ pub fn waits_for(
     chosen: Option<ProviderKind>,
 ) -> Option<usize> {
     let at = providers.iter().position(|c| {
-        chosen.is_none_or(|chosen| c.kind == chosen) && requirements.check(&c.capabilities).is_ok()
+        chosen.is_none_or(|chosen| c.kind == chosen)
+            && requirements.check(&c.capabilities).is_ok()
+            && c.spend.is_ok()
     })?;
     providers[at].is_full().then_some(at)
 }
@@ -286,12 +289,16 @@ pub fn event(decision: &Placement, resolved: &Resolved, providers: &[Candidate])
             ) {
                 fields.extend(room.as_object().cloned().unwrap_or_default());
             }
-            json!({
+            let mut provider = json!({
                 "provider": c.kind,
                 "capacity": capacity,
                 "healthy": c.health.is_ok(),
                 "why": c.health.as_ref().err(),
-            })
+            });
+            if let Err(spent) = &c.spend {
+                provider["over_budget"] = json!(spent);
+            }
+            provider
         })
         .collect();
     payload

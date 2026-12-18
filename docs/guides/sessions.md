@@ -230,6 +230,11 @@ Apple. Fly's own egress proxy still answers plain HTTP there, refusing it
 (`x-sprite-egress-error: policy_denied`). The TLS between the sandbox and the node is the
 sandbox's own, pinned to the node's certificate, through the hub relay too.
 
+Sprites bill your Fly organization, so the node counts each sprite from its start until it
+is removed toward `[spend] infra_usd_per_day`; once the day reaches it, placement passes
+Sprites over for the next runtime in the order, and a session started with `--runs-on
+sprites` is refused saying so, until the day turns.
+
 **Usage** shows what the node's model gateway counted, per channel, as seen from this
 node. A ChatGPT/Codex subscription is metered in usage windows and credits rather than
 tokens, so for an `openai-codex` provider the page (and the Usage today card in

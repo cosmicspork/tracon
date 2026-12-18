@@ -68,6 +68,7 @@ async fn a_sprite_is_made_suspended_resumed_and_removed() {
             version: env!("CARGO_PKG_VERSION").into(),
             node_id: Some(NODE.into()),
             backoff: Duration::from_secs(1),
+            meter: Some(Arc::new(tracon::store::Store::open_in_memory().unwrap())),
         },
     );
     // Deep: one probe sprite under the policy tries the way out, and goes.

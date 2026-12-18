@@ -31,6 +31,7 @@ pub mod exhaustion;
 pub mod external;
 pub mod follow_up;
 pub mod holdings;
+pub mod infra;
 pub mod limits;
 pub mod manifest;
 pub mod metrics;
@@ -74,6 +75,7 @@ pub(crate) const SESSION_SELECT: &str = "SELECT session.*, \
 pub use credential_revokes::*;
 pub use device::*;
 pub use evidence::*;
+pub use infra::*;
 pub use limits::*;
 pub use manifest::*;
 pub use operator::*;

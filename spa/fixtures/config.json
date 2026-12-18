@@ -2334,6 +2334,22 @@
       "editable_by_peer": true,
       "exec_path": false,
       "fs_path": false,
+      "key": "runtime.sprites.usd_per_hour",
+      "path": null,
+      "secret": false,
+      "shape": {
+        "kind": "float",
+        "optional": true
+      }
+    },
+    {
+      "admin": true,
+      "apply": "restart",
+      "editable": true,
+      "editable_at_node": true,
+      "editable_by_peer": true,
+      "exec_path": false,
+      "fs_path": false,
       "key": "runtime.sprites.memory",
       "path": null,
       "secret": false,
