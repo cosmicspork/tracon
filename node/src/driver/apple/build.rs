@@ -478,11 +478,164 @@ impl ImageBuilder for AppleDriver {
     }
 }
 
+/// `container`'s builder VM as one item: its disk's allocated size, and
+/// with `builder` and `apply`, deleted while it is stopped
+/// ([`reclaim_builder`]).
+pub async fn builder_item(
+    cli: &dyn ContainerCli,
+    disk: &Path,
+    sweep: &crate::gc::Sweep,
+) -> crate::gc::Item {
+    let measured = measure_builder(cli, disk).await;
+    let size = match (&measured.on_disk, measured.state) {
+        (Some(bytes), _) => format!("{} on this Mac's disk", crate::gc_schedule::bytes(*bytes)),
+        (None, BuilderStatus::Absent) => "no builder".to_string(),
+        (None, _) => format!("could not measure it: no disk at {}", disk.display()),
+    };
+    let inside = measured
+        .in_buildkit
+        .as_ref()
+        .map(|total| format!(", {total} counted inside BuildKit"))
+        .unwrap_or_default();
+    let shared = "container's one builder, shared with your own `container build` and \
+                  anything else on this Mac that builds";
+    let (remove, why) = match (measured.state, sweep.builder) {
+        (BuilderStatus::Absent, _) => (false, "nothing to reclaim".to_string()),
+        (_, false) => (
+            false,
+            "`tracon gc --builder --apply` deletes it while it is stopped".to_string(),
+        ),
+        (BuilderStatus::Stopped, true) => (
+            true,
+            "deleted while stopped; the next build makes it again with an empty cache, \
+             which drops the cache of your own builds too"
+                .to_string(),
+        ),
+        (BuilderStatus::Running, true) => (
+            false,
+            "kept: it is running, so a build is using it; ask again once it is stopped".to_string(),
+        ),
+        (BuilderStatus::Unknown, true) => (
+            false,
+            "kept: its status could not be read, so it is taken as running".to_string(),
+        ),
+    };
+    let mut item = crate::gc::item(
+        "builder",
+        format!("container builder ({BUILDER_NAME})"),
+        remove,
+        format!("{size}{inside}; {shared}; {why}"),
+    );
+    item.size = measured.on_disk;
+    if remove && sweep.apply {
+        match reclaim_builder(&BUILDER, cli, disk).await {
+            Ok(freed) => {
+                item.removed = true;
+                item.freed = Some(freed);
+            }
+            Err(error) => item.error = Some(error),
+        }
+    }
+    item
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use std::sync::Mutex;
     use std::time::Duration;
+
+    /// `container` answering for a builder in `state`; `delete` removes
+    /// its disk.
+    struct AppleBuilder {
+        state: Mutex<&'static str>,
+        disk: PathBuf,
+        deleted: Mutex<bool>,
+    }
+
+    #[async_trait::async_trait]
+    impl ContainerCli for AppleBuilder {
+        async fn run(&self, args: &[String]) -> Result<String, CliError> {
+            match args[1].as_str() {
+                "status" => Ok(serde_json::json!([
+                    {"id": "buildkit", "status": {"state": *self.state.lock().unwrap()}}
+                ])
+                .to_string()),
+                "delete" => {
+                    *self.deleted.lock().unwrap() = true;
+                    std::fs::remove_file(&self.disk).unwrap();
+                    Ok(String::new())
+                }
+                _ => Ok(String::new()),
+            }
+        }
+    }
+
+    fn apple_builder_in(state: &'static str) -> (AppleBuilder, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let disk = dir.path().join("rootfs.ext4");
+        std::fs::write(&disk, vec![1u8; 128 * 1024]).unwrap();
+        (
+            AppleBuilder {
+                state: Mutex::new(state),
+                disk,
+                deleted: Mutex::new(false),
+            },
+            dir,
+        )
+    }
+
+    /// The builder is always listed with its size, and nothing short of
+    /// `--builder --apply` touches it.
+    #[tokio::test]
+    async fn the_builder_is_listed_and_only_reclaimed_when_asked() {
+        let (cli, _dir) = apple_builder_in("stopped");
+        let plain = crate::gc::Sweep {
+            apply: true,
+            caches: true,
+            ..Default::default()
+        };
+        let listed = builder_item(&cli, &cli.disk, &plain).await;
+        assert_eq!(listed.kind, "builder");
+        assert!(!listed.remove && !listed.removed, "{listed:?}");
+        assert!(listed.size.unwrap() > 0);
+        assert!(listed.reason.contains("--builder"), "{}", listed.reason);
+        assert!(listed.reason.contains("shared"), "{}", listed.reason);
+        assert!(!*cli.deleted.lock().unwrap());
+
+        let preview = crate::gc::Sweep {
+            builder: true,
+            ..Default::default()
+        };
+        let previewed = builder_item(&cli, &cli.disk, &preview).await;
+        assert!(previewed.remove && !previewed.removed);
+        assert!(!*cli.deleted.lock().unwrap(), "a preview deletes nothing");
+
+        let asked = crate::gc::Sweep {
+            builder: true,
+            apply: true,
+            ..Default::default()
+        };
+        let size = previewed.size;
+        let reclaimed = builder_item(&cli, &cli.disk, &asked).await;
+        assert!(reclaimed.removed, "{reclaimed:?}");
+        assert_eq!(reclaimed.freed, size);
+    }
+
+    /// A running builder is kept with the reason, even when asked.
+    #[tokio::test]
+    async fn a_running_builder_is_kept_when_asked() {
+        let (cli, _dir) = apple_builder_in("running");
+        let asked = crate::gc::Sweep {
+            builder: true,
+            apply: true,
+            ..Default::default()
+        };
+        let item = builder_item(&cli, &cli.disk, &asked).await;
+        assert!(!item.remove && !item.removed, "{item:?}");
+        assert!(item.reason.contains("running"), "{}", item.reason);
+        assert!(!*cli.deleted.lock().unwrap());
+    }
 
     /// `container builder status --format json` with the builder `state`, or
     /// nothing for `builder stop`.

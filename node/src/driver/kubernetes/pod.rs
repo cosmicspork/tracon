@@ -11,7 +11,7 @@ use k8s_openapi::api::core::v1::{
 use k8s_openapi::apimachinery::pkg::api::resource::Quantity;
 
 use crate::config::{Config, KubePool, KubeResources, PodSizing};
-use crate::runner::{Mount, RunLabels, RunnerError};
+use crate::runner::{label_value, Mount, RunLabels, RunnerError};
 
 pub const ROLE_LABEL: &str = "tracon.dev/role";
 /// Which node a pod is, or was made by: its `[boundary] resource_prefix`.
@@ -128,30 +128,6 @@ impl Sizing {
     }
 }
 
-/// `value` as a Kubernetes label value, or `None` when nothing of it is left:
-/// at most 63 characters, alphanumeric at both ends, `[-_.A-Za-z0-9]` between.
-/// Lowercased, with any other character (`/`, `@`, a space, anything not
-/// ASCII) made a `-` and runs of `-` collapsed. Two long names that differ only
-/// past the 63rd character share a value, which a label can live with.
-pub fn label_value(value: &str) -> Option<String> {
-    let mut out = String::with_capacity(value.len());
-    for c in value.chars() {
-        let c = c.to_ascii_lowercase();
-        let c = if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
-            c
-        } else {
-            '-'
-        };
-        if c == '-' && out.ends_with('-') {
-            continue;
-        }
-        out.push(c);
-    }
-    out.truncate(63);
-    let trimmed = out.trim_matches(|c: char| !c.is_ascii_alphanumeric());
-    (!trimmed.is_empty()).then(|| trimmed.to_string())
-}
-
 /// The labels a sandbox pod carries: the three every selector reads (its
 /// role, which node made it, its name), then what it is for. A value with
 /// nothing left once sanitized is left out rather than rendered empty.
@@ -210,11 +186,11 @@ pub enum Refusal {
 impl Refusal {
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::OutOfCpu => "out_of_cpu",
-            Self::OutOfMemory => "out_of_memory",
-            Self::OutOfPods => "out_of_pods",
-            Self::OutOfEphemeralStorage => "out_of_ephemeral_storage",
-            Self::OutOfOther => "out_of_other",
+            Self::OutOfCpu => crate::runner::OUT_OF_CPU,
+            Self::OutOfMemory => crate::runner::OUT_OF_MEMORY,
+            Self::OutOfPods => crate::runner::OUT_OF_PODS,
+            Self::OutOfEphemeralStorage => crate::runner::OUT_OF_EPHEMERAL_STORAGE,
+            Self::OutOfOther => crate::runner::OUT_OF_OTHER,
             Self::Quota => "quota",
         }
     }
@@ -896,48 +872,6 @@ mod tests {
             "not scheduled: Unschedulable: 0/1 nodes are available"
         );
         assert_eq!(pending_reason(&PodStatus::default()), "phase Pending");
-    }
-
-    /// Every value fits a Kubernetes label: at most 63 characters,
-    /// alphanumeric at both ends, `[-_.A-Za-z0-9]` between.
-    #[test]
-    fn label_values_are_sanitized_to_what_kubernetes_accepts() {
-        let valid = |value: &str| {
-            value.len() <= 63
-                && value.starts_with(|c: char| c.is_ascii_alphanumeric())
-                && value.ends_with(|c: char| c.is_ascii_alphanumeric())
-                && value
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
-        };
-        assert_eq!(label_value("personal").as_deref(), Some("personal"));
-        assert_eq!(label_value("@ops").as_deref(), Some("ops"));
-        assert_eq!(
-            label_value("Cosmic Spork/Repo").as_deref(),
-            Some("cosmic-spork-repo")
-        );
-        assert_eq!(label_value("café au lait").as_deref(), Some("caf-au-lait"));
-        let long = label_value(&format!("{}-{}", "a".repeat(62), "b".repeat(37))).unwrap();
-        assert!(long.len() <= 63, "{long}");
-        assert!(
-            long.ends_with(|c: char| c.is_ascii_alphanumeric()),
-            "{long}"
-        );
-        assert_eq!(label_value("---"), None);
-        assert_eq!(label_value(""), None);
-        for input in [
-            "personal",
-            "@ops",
-            "Cosmic Spork/Repo",
-            "café",
-            "a.b_c-d",
-            "_x_",
-            &"z/".repeat(80),
-        ] {
-            if let Some(value) = label_value(input) {
-                assert!(valid(&value), "{input:?} -> {value:?}");
-            }
-        }
     }
 
     /// A pod the kubelet refuses at admission never ran: it is a refusal

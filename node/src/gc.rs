@@ -53,11 +53,13 @@
 //! swap moved aside (`…-old`) whose volume is missing is that volume's only
 //! copy: it stays, and the node puts it back at its next start.
 //!
-//! Images on Podman and in Apple's `container` store are swept by
-//! `crate::image_gc`: only those carrying this node's owner labels, by class
-//! (superseded bases, repository images, snapshots, dangling builds, and with
-//! `--legacy` what sandbox images retired, and the stock base tags of other
-//! releases), with what each would free.
+//! Images in a runtime's own store, where it keeps one, are swept by its
+//! driver (`crate::driver::Images`) as `crate::image_gc` classes them: only
+//! those carrying this node's owner labels, by class (superseded bases,
+//! repository images, snapshots, dangling builds, and with `--legacy` what
+//! sandbox images retired, and the stock base tags of other releases), with
+//! what each would free. The image builder's cache is its driver's to list
+//! (`crate::driver::BuildCache`).
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -125,7 +127,7 @@ pub struct Owners {
     /// A managed clone whose entry was removed is one of them.
     pub retired_repositories: HashSet<String>,
     /// The file names under `bundles/` of the tars of the bundles this node
-    /// serves now (`crate::driver::kubernetes::served_tar_name`).
+    /// serves now (`crate::bundle::served_tar_name`).
     pub served_tars: HashSet<String>,
     /// Each repository's service volumes (`crate::service_volume`), by
     /// volume name, with whether the node still builds for the repository:
@@ -773,7 +775,7 @@ fn is_served_tar(name: &str) -> bool {
 }
 
 /// The tars of the bundles this node serves now: its harness bundle and each
-/// catalogue service's, as `crate::driver::kubernetes` names them.
+/// catalogue service's.
 fn served_tars(cfg: &Config) -> HashSet<String> {
     crate::bundle::effective(cfg)
         .into_iter()
@@ -782,11 +784,12 @@ fn served_tars(cfg: &Config) -> HashSet<String> {
                 .into_iter()
                 .map(|(_, dir)| dir),
         )
-        .map(|dir| crate::driver::kubernetes::served_tar_name(&dir))
+        .map(|dir| crate::bundle::served_tar_name(&dir))
         .collect()
 }
 
-fn item(kind: &'static str, name: String, remove: bool, reason: String) -> Item {
+/// An item as a sweep first lists it: nothing done to it yet.
+pub(crate) fn item(kind: &'static str, name: String, remove: bool, reason: String) -> Item {
     Item {
         kind,
         name,
@@ -897,24 +900,6 @@ async fn sweep_transfers(
     (items, departing)
 }
 
-/// The image store `backend` keeps, swept.
-async fn sweep_images(
-    backend: &dyn Backend,
-    cfg: &Config,
-    knowledge: &crate::image_gc::Knowledge,
-    apply: bool,
-) -> Result<Vec<crate::image_gc::Swept>, String> {
-    match backend.kind() {
-        "apple" => {
-            let cli = crate::driver::apple::SystemCli {
-                bin: cfg.runtime.apple.container.clone(),
-            };
-            crate::image_gc::apple::sweep(&cli, knowledge, apply).await
-        }
-        _ => crate::image_gc::podman::sweep(knowledge, apply).await,
-    }
-}
-
 /// Say in the node's log how much of the image store is reclaimable, without
 /// removing anything: run after the boundary converges.
 pub async fn note_reclaimable_images(
@@ -923,9 +908,9 @@ pub async fn note_reclaimable_images(
     store: &Store,
     node_id: &str,
 ) {
-    if !matches!(backend.kind(), "podman" | "apple") {
+    let Some(images) = backend.images() else {
         return;
-    }
+    };
     let owners = match Owners::read(store, node_id, false, &cfg.repos()) {
         Ok(owners) => owners,
         Err(error) => {
@@ -936,7 +921,7 @@ pub async fn note_reclaimable_images(
     let mut knowledge = image_knowledge(cfg, &owners, node_id, &Sweep::default());
     let (_, departing) = sweep_transfers(backend, &owners, false).await;
     knowledge.departing = departing;
-    match sweep_images(backend, cfg, &knowledge, false).await {
+    match images.sweep(&knowledge, false).await {
         Ok(swept) => log_reclaimable(&swept, false),
         Err(error) => tracing::debug!(%error, "could not list the image store"),
     }
@@ -971,199 +956,11 @@ fn log_reclaimable(swept: &[crate::image_gc::Swept], applied: bool) {
 /// owner label ties a builder or its records to this node, so it is taken
 /// as shared, and only `Sweep::builder` reclaims it. A preview, or a sweep
 /// without `builder`, never starts, stops or changes a builder.
-async fn builder_items(backend: &dyn Backend, cfg: &Config, sweep: &Sweep) -> Vec<Item> {
-    match backend.kind() {
-        "apple" => {
-            let cli = crate::driver::apple::SystemCli {
-                bin: cfg.runtime.apple.container.clone(),
-            };
-            vec![apple_builder(&cli, &crate::driver::apple::builder_disk(), sweep).await]
-        }
-        "podman" => {
-            let mut items = Vec::new();
-            match crate::image_gc::podman::list().await {
-                Ok(images) => items.push(podman_untied(&images)),
-                Err(error) => tracing::debug!(%error, "could not list the image store"),
-            }
-            items.extend(podman_cache_mounts(&buildah_cache_dirs()));
-            items
-        }
-        "kubernetes" => cfg
-            .runtime
-            .kubernetes
-            .builder
-            .as_ref()
-            .map(kubernetes_builder)
-            .into_iter()
-            .collect(),
-        _ => Vec::new(),
+async fn builder_items(backend: &dyn Backend, sweep: &Sweep) -> Vec<Item> {
+    match backend.build_cache() {
+        Some(cache) => cache.items(sweep).await,
+        None => Vec::new(),
     }
-}
-
-/// Untagged layers in Podman's store that nothing ties to an owner
-/// ([`crate::image_gc::untied_layers`]), counted, never removed: no node
-/// can tell its own from another's or from your own builds', and a broad
-/// prune would take every one. The listing gives the command to remove
-/// them by hand.
-pub fn podman_untied(images: &[crate::image_gc::Image]) -> Item {
-    let untied = crate::image_gc::untied_layers(images);
-    let size: u64 = untied
-        .iter()
-        .map(|at| crate::image_gc::own_size(images, *at))
-        .sum();
-    let reason = match untied.len() {
-        0 => "none: every untagged layer stands under an image with a name, a container \
-              or an owner label"
-            .to_string(),
-        n => format!(
-            "{n} untagged layer{s}, about {size}, that no name, container or owner label ties \
-             to a node; tracon leaves them, since another node's builds or your own may have \
-             left them. Check with `podman images -a --filter dangling=true` and remove what \
-             is yours with `podman image rm <id>`",
-            s = if n == 1 { "" } else { "s" },
-            size = crate::gc_schedule::bytes(size),
-        ),
-    };
-    let mut item = item("builder", "podman untagged layers".into(), false, reason);
-    item.size = Some(size);
-    item
-}
-
-/// Where Buildah keeps `RUN --mount=type=cache` caches for this user:
-/// `buildah-cache-<uid>` under `$TMPDIR` and `/var/tmp`.
-fn buildah_cache_dirs() -> Vec<std::path::PathBuf> {
-    // SAFETY: getuid cannot fail.
-    let uid = unsafe { libc::getuid() };
-    let name = format!("buildah-cache-{uid}");
-    let mut dirs = vec![
-        std::env::temp_dir().join(&name),
-        Path::new("/var/tmp").join(&name),
-    ];
-    dirs.dedup();
-    dirs
-}
-
-/// Each Buildah cache-mount directory that exists, measured and never
-/// removed: a build may be using it, and it is shared with your own builds.
-pub fn podman_cache_mounts(dirs: &[std::path::PathBuf]) -> Vec<Item> {
-    dirs.iter()
-        .filter(|dir| dir.is_dir())
-        .map(|dir| {
-            let size = allocated_under(dir);
-            let mut item = item(
-                "builder",
-                format!("build cache mounts ({})", dir.display()),
-                false,
-                format!(
-                    "{}; Buildah's `RUN --mount=type=cache` caches, shared with your own builds; \
-                     tracon leaves them. Remove the directory by hand while no build runs",
-                    crate::gc_schedule::bytes(size)
-                ),
-            );
-            item.size = Some(size);
-            item
-        })
-        .collect()
-}
-
-/// The disk a directory's files take, by allocated blocks.
-fn allocated_under(dir: &Path) -> u64 {
-    use std::os::unix::fs::MetadataExt as _;
-    let mut total = 0;
-    let mut stack = vec![dir.to_path_buf()];
-    while let Some(here) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&here) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let Ok(meta) = entry.metadata() else { continue };
-            total += meta.blocks() * 512;
-            if meta.is_dir() {
-                stack.push(entry.path());
-            }
-        }
-    }
-    total
-}
-
-/// The BuildKit daemon a Kubernetes node builds on, listed and never
-/// reclaimed: its cache is the daemon's to bound (`gckeepstorage`), and it
-/// serves whatever else builds there.
-pub fn kubernetes_builder(builder: &crate::config::KubeBuilder) -> Item {
-    let addr = builder.addr.trim();
-    item(
-        "builder",
-        format!("BuildKit at {addr}"),
-        false,
-        format!(
-            "not measured; the daemon keeps its own cache and tracon never prunes it. Bound it \
-             with `gckeepstorage` in the daemon's buildkitd.toml, or by hand with \
-             `buildctl --addr {addr} --tlsdir {} prune --keep-storage <MB>`",
-            builder.tls_dir.display()
-        ),
-    )
-}
-
-/// `container`'s builder VM as one item: its disk's allocated size, and
-/// with `builder` and `apply`, deleted while it is stopped
-/// (`driver::apple::reclaim_builder`).
-pub async fn apple_builder(
-    cli: &dyn crate::driver::apple::ContainerCli,
-    disk: &Path,
-    sweep: &Sweep,
-) -> Item {
-    use crate::driver::apple::{self as apple, BuilderStatus};
-    let measured = apple::measure_builder(cli, disk).await;
-    let size = match (&measured.on_disk, measured.state) {
-        (Some(bytes), _) => format!("{} on this Mac's disk", crate::gc_schedule::bytes(*bytes)),
-        (None, BuilderStatus::Absent) => "no builder".to_string(),
-        (None, _) => format!("could not measure it: no disk at {}", disk.display()),
-    };
-    let inside = measured
-        .in_buildkit
-        .as_ref()
-        .map(|total| format!(", {total} counted inside BuildKit"))
-        .unwrap_or_default();
-    let shared = "container's one builder, shared with your own `container build` and \
-                  anything else on this Mac that builds";
-    let (remove, why) = match (measured.state, sweep.builder) {
-        (BuilderStatus::Absent, _) => (false, "nothing to reclaim".to_string()),
-        (_, false) => (
-            false,
-            "`tracon gc --builder --apply` deletes it while it is stopped".to_string(),
-        ),
-        (BuilderStatus::Stopped, true) => (
-            true,
-            "deleted while stopped; the next build makes it again with an empty cache, \
-             which drops the cache of your own builds too"
-                .to_string(),
-        ),
-        (BuilderStatus::Running, true) => (
-            false,
-            "kept: it is running, so a build is using it; ask again once it is stopped".to_string(),
-        ),
-        (BuilderStatus::Unknown, true) => (
-            false,
-            "kept: its status could not be read, so it is taken as running".to_string(),
-        ),
-    };
-    let mut item = item(
-        "builder",
-        format!("container builder ({})", apple::BUILDER_NAME),
-        remove,
-        format!("{size}{inside}; {shared}; {why}"),
-    );
-    item.size = measured.on_disk;
-    if remove && sweep.apply {
-        match apple::reclaim_builder(&apple::BUILDER, cli, disk).await {
-            Ok(freed) => {
-                item.removed = true;
-                item.freed = Some(freed);
-            }
-            Err(error) => item.error = Some(error),
-        }
-    }
-    item
 }
 
 /// What a build that ran out of disk says, besides the builder's words:
@@ -1230,10 +1027,10 @@ pub async fn sweep(
         }
         items.push(item);
     }
-    if matches!(backend.kind(), "podman" | "apple") {
+    if let Some(images) = backend.images() {
         let mut knowledge = image_knowledge(cfg, &owners, node_id, &sweep);
         knowledge.departing = departing;
-        let swept = sweep_images(backend, cfg, &knowledge, apply).await?;
+        let swept = images.sweep(&knowledge, apply).await?;
         log_reclaimable(&swept, apply);
         for image in swept {
             items.push(Item {
@@ -1245,7 +1042,7 @@ pub async fn sweep(
             });
         }
     }
-    items.extend(builder_items(backend, cfg, &sweep).await);
+    items.extend(builder_items(backend, &sweep).await);
     let state_dir = Config::state_dir();
     let staging = backend
         .sandbox_files_store()
@@ -1275,98 +1072,6 @@ pub async fn sweep(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// `container` answering for a builder in `state`; `delete` removes
-    /// its disk.
-    struct AppleBuilder {
-        state: std::sync::Mutex<&'static str>,
-        disk: PathBuf,
-        deleted: std::sync::Mutex<bool>,
-    }
-
-    #[async_trait::async_trait]
-    impl crate::driver::apple::ContainerCli for AppleBuilder {
-        async fn run(&self, args: &[String]) -> Result<String, crate::driver::apple::CliError> {
-            match args[1].as_str() {
-                "status" => Ok(serde_json::json!([
-                    {"id": "buildkit", "status": {"state": *self.state.lock().unwrap()}}
-                ])
-                .to_string()),
-                "delete" => {
-                    *self.deleted.lock().unwrap() = true;
-                    std::fs::remove_file(&self.disk).unwrap();
-                    Ok(String::new())
-                }
-                _ => Ok(String::new()),
-            }
-        }
-    }
-
-    fn apple_builder_in(state: &'static str) -> (AppleBuilder, tempfile::TempDir) {
-        let dir = tempfile::tempdir().unwrap();
-        let disk = dir.path().join("rootfs.ext4");
-        std::fs::write(&disk, vec![1u8; 128 * 1024]).unwrap();
-        (
-            AppleBuilder {
-                state: std::sync::Mutex::new(state),
-                disk,
-                deleted: std::sync::Mutex::new(false),
-            },
-            dir,
-        )
-    }
-
-    /// The builder is always listed with its size, and nothing short of
-    /// `--builder --apply` touches it.
-    #[tokio::test]
-    async fn the_builder_is_listed_and_only_reclaimed_when_asked() {
-        let (cli, _dir) = apple_builder_in("stopped");
-        let plain = Sweep {
-            apply: true,
-            caches: true,
-            ..Default::default()
-        };
-        let listed = apple_builder(&cli, &cli.disk, &plain).await;
-        assert_eq!(listed.kind, "builder");
-        assert!(!listed.remove && !listed.removed, "{listed:?}");
-        assert!(listed.size.unwrap() > 0);
-        assert!(listed.reason.contains("--builder"), "{}", listed.reason);
-        assert!(listed.reason.contains("shared"), "{}", listed.reason);
-        assert!(!*cli.deleted.lock().unwrap());
-
-        let preview = Sweep {
-            builder: true,
-            ..Default::default()
-        };
-        let previewed = apple_builder(&cli, &cli.disk, &preview).await;
-        assert!(previewed.remove && !previewed.removed);
-        assert!(!*cli.deleted.lock().unwrap(), "a preview deletes nothing");
-
-        let asked = Sweep {
-            builder: true,
-            apply: true,
-            ..Default::default()
-        };
-        let size = previewed.size;
-        let reclaimed = apple_builder(&cli, &cli.disk, &asked).await;
-        assert!(reclaimed.removed, "{reclaimed:?}");
-        assert_eq!(reclaimed.freed, size);
-    }
-
-    /// A running builder is kept with the reason, even when asked.
-    #[tokio::test]
-    async fn a_running_builder_is_kept_when_asked() {
-        let (cli, _dir) = apple_builder_in("running");
-        let asked = Sweep {
-            builder: true,
-            apply: true,
-            ..Default::default()
-        };
-        let item = apple_builder(&cli, &cli.disk, &asked).await;
-        assert!(!item.remove && !item.removed, "{item:?}");
-        assert!(item.reason.contains("running"), "{}", item.reason);
-        assert!(!*cli.deleted.lock().unwrap());
-    }
 
     #[test]
     fn a_build_out_of_disk_points_at_gc() {
@@ -1551,7 +1256,7 @@ mod tests {
     /// `.partial` goes once it is a day old.
     #[test]
     fn only_the_tars_of_bundles_served_now_stay() {
-        use crate::driver::kubernetes::served_tar_name;
+        use crate::bundle::served_tar_name;
         let state = tempfile::tempdir().unwrap();
         let bundles = state.path().join(crate::bundle::DIR);
         let current = bundles.join("1.2.0").join("amd64");
@@ -1987,59 +1692,5 @@ mod tests {
             ..Default::default()
         }];
         assert!(Owners::default().repository_is_current(&named, &clone));
-    }
-
-    #[test]
-    fn podman_lists_what_it_cannot_tie_and_never_removes_it() {
-        use crate::image_gc::Image;
-        let images = vec![
-            Image {
-                id: "f1".into(),
-                size: 120,
-                ..Default::default()
-            },
-            Image {
-                id: "named".into(),
-                names: vec!["localhost/x:1".into()],
-                ..Default::default()
-            },
-        ];
-        let item = podman_untied(&images);
-        assert_eq!(
-            (item.kind, item.remove, item.size),
-            ("builder", false, Some(120))
-        );
-        assert!(item.reason.contains("1 untagged layer,"), "{}", item.reason);
-        assert!(item.reason.contains("podman image rm"), "{}", item.reason);
-        assert!(podman_untied(&images[1..]).reason.starts_with("none"));
-
-        let dir = tempfile::tempdir().unwrap();
-        let cache = dir.path().join("buildah-cache-1000");
-        std::fs::create_dir_all(cache.join("a")).unwrap();
-        std::fs::write(cache.join("a/f"), vec![1u8; 10_000]).unwrap();
-        let items = podman_cache_mounts(&[cache.clone(), dir.path().join("missing")]);
-        assert_eq!(items.len(), 1);
-        assert!(!items[0].remove);
-        assert!(items[0].size.unwrap() >= 10_000);
-        assert!(items[0].name.contains(&cache.display().to_string()));
-    }
-
-    #[test]
-    fn a_kubernetes_builder_is_report_only() {
-        let builder = crate::config::KubeBuilder {
-            addr: "tcp://buildkitd.tracon-build.svc:1234".into(),
-            tls_dir: "/etc/tracon/buildkit".into(),
-            ..Default::default()
-        };
-        let item = kubernetes_builder(&builder);
-        assert_eq!((item.kind, item.remove), ("builder", false));
-        assert!(item.reason.contains("gckeepstorage"), "{}", item.reason);
-        assert!(
-            item.reason.contains(
-                "buildctl --addr tcp://buildkitd.tracon-build.svc:1234 --tlsdir /etc/tracon/buildkit prune --keep-storage"
-            ),
-            "{}",
-            item.reason
-        );
     }
 }

@@ -5202,10 +5202,11 @@ impl Manager {
         )?;
         // A session from before its state was its own (an upgraded node's)
         // takes what its resume needs out of the runtime's volumes.
-        if let Some(reopened) = reopened
-            .as_ref()
-            .filter(|_| self.cfg.runtime.kind == crate::config::RuntimeKind::Podman)
-        {
+        if let Some(reopened) = reopened.as_ref().filter(|_| {
+            crate::provider::described::for_config(&self.cfg)
+                .facts
+                .state_in_runtime_volumes
+        }) {
             materialize::carry_from_runtime_volumes(
                 self.backend.as_ref(),
                 &scratch,

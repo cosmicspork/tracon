@@ -6,8 +6,10 @@
 //!
 //! A driver assumes neither a local container store nor a builder: what only
 //! some runtimes have (committing a sandbox as an image, building one, named
-//! volumes of their own) is an optional part ([`Driver::snapshots`],
-//! [`Driver::builder`], [`Driver::volumes`]). Nothing runs a command through
+//! volumes of their own, an image store and a builder's cache for `tracon
+//! gc` to sweep) is an optional part ([`Driver::snapshots`],
+//! [`Driver::builder`], [`Driver::volumes`], [`Driver::images`],
+//! [`Driver::build_cache`]). Nothing runs a command through
 //! a driver: a command runs over the sandbox protocol, on the
 //! [`SandboxConn`] the driver hands back.
 //!
@@ -286,6 +288,27 @@ pub trait Driver: Send + Sync {
         None
     }
 
+    /// The image store the runtime keeps on the node's machine, where what
+    /// the node pulls, builds and commits stays until `tracon gc` removes
+    /// it.
+    fn images(&self) -> Option<&dyn Images> {
+        None
+    }
+
+    /// What the runtime's image builder keeps between builds, which
+    /// `tracon gc` lists whether or not it is asked to reclaim it.
+    fn build_cache(&self) -> Option<&dyn BuildCache> {
+        None
+    }
+
+    /// The one port on this machine the node listens on for every sandbox
+    /// of its, where it has one: a second process cannot listen there while
+    /// a serving node does. `None` where each sandbox has a socket of its
+    /// own.
+    fn sandbox_port(&self) -> Option<u16> {
+        None
+    }
+
     /// Why no sandbox can be made for `harness` now, which a runner made
     /// meanwhile says on its first command rather than when it is made.
     fn unavailable(&self, harness: &str) -> Option<String> {
@@ -340,6 +363,35 @@ pub trait Snapshots: Send + Sync {
         let _ = (conn, image);
         self.snapshot_as(handle, reference, labels).await
     }
+}
+
+/// An image store a runtime keeps, swept for what this node made there.
+///
+/// One sweep, not a list to remove from item by item: each store has its
+/// own way of saying what removing an image frees (Podman's parent chain,
+/// `container`'s shared manifests) and its own order of removal, and
+/// Podman's lists again after each pass to take what the last one freed.
+/// The classes, reasons and guards are `crate::image_gc`'s, the same for
+/// every store.
+#[async_trait]
+pub trait Images: Send + Sync {
+    /// This node's images here, each with its class and what removing it
+    /// frees, and with `apply` those that go removed, never forced.
+    async fn sweep(
+        &self,
+        knowledge: &crate::image_gc::Knowledge,
+        apply: bool,
+    ) -> Result<Vec<crate::image_gc::Swept>, String>;
+}
+
+/// What an image builder keeps between builds. No owner label ties it to
+/// this node, so it is taken as shared with whatever else builds there.
+#[async_trait]
+pub trait BuildCache: Send + Sync {
+    /// What `tracon gc` lists for it, measured where it can be, and with
+    /// `sweep.builder` and `sweep.apply` what it may reclaim reclaimed. A
+    /// preview, or a sweep without `builder`, changes nothing.
+    async fn items(&self, sweep: &crate::gc::Sweep) -> Vec<crate::gc::Item>;
 }
 
 /// Volumes the runtime holds itself, by name, which a sandbox mounts rather

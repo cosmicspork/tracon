@@ -217,7 +217,7 @@ async fn a_session_at_its_snapshots_commit_skips_prepare_and_another_prepares_on
         std::env::var("TRACON_SANDBOX_BUNDLE").expect("TRACON_SANDBOX_BUNDLE"),
     ));
     tracon::config::validate_sandbox(&cfg).unwrap();
-    tracon::sandbox_images::converge(&cfg).await.unwrap();
+    tracon::driver::podman::base::converge(&cfg).await.unwrap();
     let pinned = tracon::sandbox_images::base_image(&cfg);
     let backend = tracon::driver::Boundary::for_config(&std::sync::Arc::new(cfg.clone())).unwrap();
 

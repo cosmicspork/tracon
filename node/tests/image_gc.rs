@@ -316,7 +316,7 @@ async fn a_sweep_removes_exactly_this_node_s_unused_images() {
     };
 
     // The dry run.
-    let dry = tracon::image_gc::podman::sweep(&knowledge(false, false), false)
+    let dry = tracon::driver::podman::images::sweep(&knowledge(false, false), false)
         .await
         .unwrap();
     let dangling = format!("<none> {}", &id["moved"][..12]);
@@ -403,7 +403,7 @@ async fn a_sweep_removes_exactly_this_node_s_unused_images() {
     }
 
     // Apply: exactly the four go.
-    let applied = tracon::image_gc::podman::sweep(&knowledge(false, false), true)
+    let applied = tracon::driver::podman::images::sweep(&knowledge(false, false), true)
         .await
         .unwrap();
     for it in applied.iter().filter(|s| s.remove) {
@@ -415,7 +415,7 @@ async fn a_sweep_removes_exactly_this_node_s_unused_images() {
     }
 
     // Adopting the unlabelled and taking the legacy ones.
-    let adopted = tracon::image_gc::podman::sweep(&knowledge(true, true), true)
+    let adopted = tracon::driver::podman::images::sweep(&knowledge(true, true), true)
         .await
         .unwrap();
     for it in adopted.iter().filter(|s| s.remove) {

@@ -38,7 +38,7 @@ pub async fn setup(cfg: &Config, _rebuild: bool) -> Result<(), BoundaryError> {
 /// The node's own setup: only what is out of step changes. `Ok(true)` when
 /// anything changed.
 pub async fn converge(cfg: &Config) -> Result<bool, BoundaryError> {
-    let fetched = crate::sandbox_images::converge(cfg)
+    let fetched = super::base::converge(cfg)
         .await
         .map_err(BoundaryError::Other)?;
     std::fs::create_dir_all(Config::harness_state_dir())?;
@@ -54,9 +54,7 @@ pub async fn converge(cfg: &Config) -> Result<bool, BoundaryError> {
 /// few minutes.
 pub fn definitions(cfg: &Config) -> String {
     use sha2::{Digest, Sha256};
-    hex::encode(Sha256::digest(
-        crate::sandbox_images::definitions(cfg).as_bytes(),
-    ))
+    hex::encode(Sha256::digest(super::base::definitions(cfg).as_bytes()))
 }
 
 /// The user service an older node ran its gateway under, on a Linux host.

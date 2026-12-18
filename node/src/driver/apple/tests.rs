@@ -650,8 +650,8 @@ async fn a_sweep_removes_only_this_nodes_superseded_images() {
         now_ms: crate::store::now_ms() + 2 * crate::image_gc::GRACE_MS,
         ..Default::default()
     };
-    let dry = crate::image_gc::apple::sweep(&cli, &knowledge, false).await;
-    let applied = crate::image_gc::apple::sweep(&cli, &knowledge, true).await;
+    let dry = super::images::sweep(&cli, &knowledge, false).await;
+    let applied = super::images::sweep(&cli, &knowledge, true).await;
     let held: Vec<String> = b
         .references()
         .await

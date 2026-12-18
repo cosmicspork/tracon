@@ -21,12 +21,14 @@
 //! - `setup`, `checks`: what every sandbox starts from, and the startup
 //!   checks.
 //! - `build`: a repository's image, and the builder VM's upkeep.
+//! - `images`: `container`'s image store, swept by `tracon gc`.
 //! - `oci_layout`: a commit reconfigured as a snapshot.
 //! - `cli`: running `container` itself.
 
 pub mod build;
 pub mod checks;
 pub mod cli;
+pub mod images;
 pub mod oci_layout;
 pub mod sandbox;
 pub mod setup;
@@ -38,15 +40,15 @@ use async_trait::async_trait;
 use tracon_sandbox::node::{SandboxConn, SandboxServer};
 
 use super::{
-    BoundaryError, BoundaryReport, CreateSpec, Ctx, Def, Described, Driver, HarnessImage,
-    ImageBuilder, ImageRef, Observed, Snapshots,
+    BoundaryError, BoundaryReport, BuildCache, CreateSpec, Ctx, Def, Described, Driver,
+    HarnessImage, ImageBuilder, ImageRef, Images, Observed, Snapshots,
 };
 use crate::config::Config;
 use crate::gateway::proxy::Grants;
 use crate::provider::capabilities::{
     Capabilities, Dns, ImageIdentityKind, Privilege, Route, RuntimeSocket, Tier,
 };
-use crate::provider::described::{size, Figures, Fitting, Keys};
+use crate::provider::described::{size, Facts, Figures, Fitting, Keys};
 use crate::provider::{Capacity, Handle, ProviderError, ProviderKind, SnapshotId, Status};
 use crate::runner::sandbox_files::FilesStore;
 
@@ -97,6 +99,13 @@ pub static DESCRIBED: Described = Described::new(
         cpu: "runtime.apple.cpu",
     },
     None,
+    Facts {
+        no_network: true,
+        local_browser: true,
+        always_on: false,
+        state_in_runtime_volumes: false,
+        units: &[],
+    },
     figures,
 );
 
@@ -294,6 +303,14 @@ impl Driver for AppleDriver {
     }
 
     fn builder(&self) -> Option<&dyn ImageBuilder> {
+        Some(self)
+    }
+
+    fn images(&self) -> Option<&dyn Images> {
+        Some(self)
+    }
+
+    fn build_cache(&self) -> Option<&dyn BuildCache> {
         Some(self)
     }
 }

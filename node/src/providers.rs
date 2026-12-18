@@ -23,7 +23,7 @@ use self::callback::{CallbackCapture, CallbackError, CallbackOutcome, CaptureEve
 use self::mesh::{claim_key, designated_renewer, ClaimResult, CredentialMesh, RenewRole};
 use crate::{
     broker::{self, Broker, Credential, SharedBroker, KIND_API_KEY, KIND_OAUTH},
-    config::{Config, Provider, RuntimeKind},
+    config::{Config, Provider},
     oauth::{self, anthropic, codex, Endpoints, Flow, OAuthError, Pkce, Tokens},
     store::now_ms,
     stream::{Bus, Frame},
@@ -634,7 +634,10 @@ impl Providers {
     fn own_role(&self) -> Option<RenewRole> {
         if self.cfg.mesh.renew_credentials {
             Some(RenewRole::Configured)
-        } else if self.cfg.runtime.kind == RuntimeKind::Kubernetes {
+        } else if crate::provider::described::for_config(&self.cfg)
+            .facts
+            .always_on
+        {
             Some(RenewRole::AlwaysOn)
         } else {
             None

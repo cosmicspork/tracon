@@ -903,7 +903,7 @@ repository's short name), `tracon.dev/channel`, `tracon.dev/harness` (the adapte
 on session pods and harness probes) and `tracon.dev/phase` (on session pods). A
 cluster's metrics stack joins its per-pod CPU and memory to these through
 `kube_pod_labels` rather than parsing pod-name prefixes, which are not a contract.
-Values are sanitized to what a label allows (`driver::kubernetes::pod::label_value`:
+Values are sanitized to what a label allows (`runner::label_value`:
 lowercased, other characters made `-`, at most 63) and left out when nothing is left.
 Labels are readable by anyone with `get pods`, so none is ever a credential, a branch,
 a prompt or a path; the owner of a repository is left out too. A session's labels live

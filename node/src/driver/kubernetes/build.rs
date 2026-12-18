@@ -700,9 +700,46 @@ impl BuildKitBuilder {
     }
 }
 
+/// The BuildKit daemon a Kubernetes node builds on, listed and never
+/// reclaimed: its cache is the daemon's to bound (`gckeepstorage`), and it
+/// serves whatever else builds there.
+pub fn builder_item(builder: &KubeBuilder) -> crate::gc::Item {
+    let addr = builder.addr.trim();
+    crate::gc::item(
+        "builder",
+        format!("BuildKit at {addr}"),
+        false,
+        format!(
+            "not measured; the daemon keeps its own cache and tracon never prunes it. Bound it \
+             with `gckeepstorage` in the daemon's buildkitd.toml, or by hand with \
+             `buildctl --addr {addr} --tlsdir {} prune --keep-storage <MB>`",
+            builder.tls_dir.display()
+        ),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_kubernetes_builder_is_report_only() {
+        let builder = KubeBuilder {
+            addr: "tcp://buildkitd.tracon-build.svc:1234".into(),
+            tls_dir: "/etc/tracon/buildkit".into(),
+            ..Default::default()
+        };
+        let item = builder_item(&builder);
+        assert_eq!((item.kind, item.remove), ("builder", false));
+        assert!(item.reason.contains("gckeepstorage"), "{}", item.reason);
+        assert!(
+            item.reason.contains(
+                "buildctl --addr tcp://buildkitd.tracon-build.svc:1234 --tlsdir /etc/tracon/buildkit prune --keep-storage"
+            ),
+            "{}",
+            item.reason
+        );
+    }
 
     /// A node with its own resource prefix pushes under its own stem, and
     /// only a repository image is renamed.

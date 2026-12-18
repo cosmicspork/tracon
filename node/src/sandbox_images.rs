@@ -120,12 +120,6 @@ pub const BUNDLE_BIN: &str = "/opt/tracon/bin";
 /// The build argument a repository's Dockerfile names the base by.
 pub const BASE_ARG: &str = "TRACON_SANDBOX_BASE";
 
-/// Whether this node's own Podman converges and runs the stock base and the
-/// bundle: a Podman node's, whose every sandbox runs on them.
-pub fn enabled(cfg: &Config) -> bool {
-    cfg.runtime.kind == crate::config::RuntimeKind::Podman
-}
-
 /// The base image as configured, and as this process pinned it.
 static PINNED: RwLock<Option<(String, String)>> = RwLock::new(None);
 
@@ -218,27 +212,6 @@ pub async fn pinned() {
     PIN_CHANGED.notified().await
 }
 
-/// What a Podman boundary's converge brings in: the bundle for this
-/// release, and the base image pulled and pinned. `Ok(true)` when it
-/// fetched or pulled anything.
-pub async fn converge(cfg: &Config) -> Result<bool, String> {
-    if !enabled(cfg) {
-        return Ok(false);
-    }
-    let fetched = match crate::bundle::ensure(cfg).await {
-        Ok(Some(crate::bundle::Ensured::Fetched(path))) => {
-            tracing::info!(bundle = %path.display(), "fetched the harness bundle for this release");
-            true
-        }
-        Ok(_) => false,
-        Err(error) => return Err(format!("harness bundle: {error}")),
-    };
-    let configured = cfg.sandbox.base_image_ref();
-    let (pinned, pulled) = pin_base_podman(&configured).await?;
-    pin(&configured, &pinned);
-    Ok(fetched || pulled)
-}
-
 /// `configured` as `name@sha256:…` of the manifest its registry has for
 /// Linux on `arch`: an index's entry for it, or the manifest itself when the
 /// reference names a single platform's image. Pinned by that and not by the
@@ -261,73 +234,6 @@ pub async fn resolve_base(
         .ok_or_else(|| format!("{configured} is not in its registry"))
 }
 
-/// The base pulled into Podman for this host's architecture alone, pinned
-/// by that architecture's manifest; `true` when it pulled. A registry that
-/// cannot be asked (offline, or a credential only Podman holds) leaves it to
-/// Podman to pull as configured, and what it holds is pinned.
-pub async fn pin_base_podman(configured: &str) -> Result<(String, bool), String> {
-    use crate::driver::podman::cli::{image_identity, podman};
-    async fn held(image: &str) -> bool {
-        podman(&["image", "exists", image]).await.is_ok()
-    }
-    let arch = crate::boundary::registry::host_architecture();
-    let platform = format!("linux/{arch}");
-    let registry = crate::boundary::registry::Registry::new(None);
-    let resolved = match resolve_base(&registry, configured, arch).await {
-        Ok(resolved) => resolved,
-        Err(error) => {
-            tracing::warn!(image = %configured, %error, "could not resolve the sandbox base's {platform} manifest; pinning it as Podman holds it");
-            None
-        }
-    };
-    let Some(target) = resolved else {
-        let mut pulled = false;
-        if !held(configured).await {
-            tracing::info!(image = %configured, "pulling the sandbox base image");
-            podman(&["pull", "--quiet", "--platform", &platform, configured])
-                .await
-                .map_err(|error| format!("pull {configured}: {error}"))?;
-            pulled = true;
-        }
-        let pinned = image_identity(configured)
-            .await
-            .ok_or_else(|| format!("{configured} has no digest to pin"))?;
-        return Ok((pinned, pulled));
-    };
-    let mut pulled = false;
-    if !held(&target).await {
-        tracing::info!(image = %target, "pulling the sandbox base image for {platform}");
-        podman(&["pull", "--quiet", "--platform", &platform, &target])
-            .await
-            .map_err(|error| format!("pull {target}: {error}"))?;
-        pulled = true;
-    }
-    // Named as configured too, so a start that cannot reach the registry
-    // still finds it.
-    if !configured.contains('@') {
-        podman(&["tag", &target, configured])
-            .await
-            .map_err(|error| format!("tag {target} as {configured}: {error}"))?;
-    }
-    Ok((target, pulled))
-}
-
-/// What [`converge`] depends on, for `Backend::definitions`: a change is a
-/// reason to converge again.
-pub fn definitions(cfg: &Config) -> String {
-    if !enabled(cfg) {
-        return String::new();
-    }
-    format!(
-        "sandbox-images\0{}\0{}\0{}",
-        env!("CARGO_PKG_VERSION"),
-        crate::bundle::effective(cfg)
-            .map(|path| path.display().to_string())
-            .unwrap_or_default(),
-        cfg.sandbox.base_image_ref()
-    )
-}
-
 /// Where this node keeps its snapshots: `localhost/<prefix>-snapshot`.
 /// Named per node, unlike a repository's image, because a snapshot is this
 /// node's preparation and its sweep removes it.
@@ -343,35 +249,6 @@ pub fn snapshot_repository(repo: &Path) -> String {
         .strip_prefix(&crate::repo_image::image_stem())
         .unwrap_or(&image);
     format!("{}-{rest}", snapshot_repo())
-}
-
-/// Every prepared snapshot image the runtime holds: pinned
-/// (`name@sha256:…`, as the store records it) and as `podman image rm` takes
-/// it.
-pub async fn snapshot_images() -> Vec<(String, String)> {
-    let filter = format!("label={KEY_LABEL}");
-    let Ok(out) = crate::driver::podman::cli::podman(&[
-        "images",
-        "--filter",
-        &filter,
-        "--format",
-        "{{.Repository}} {{.Digest}} {{.ID}}",
-    ])
-    .await
-    else {
-        return Vec::new();
-    };
-    // Every node on the host labels its snapshots alike; only the name says
-    // which are this node's.
-    let ours = format!("{}-", snapshot_repo());
-    out.lines()
-        .filter_map(|line| {
-            let mut fields = line.split_whitespace();
-            let (name, digest, id) = (fields.next()?, fields.next()?, fields.next()?);
-            (name.starts_with(&ours) || name == snapshot_repo())
-                .then(|| (format!("{name}@{digest}"), id.to_string()))
-        })
-        .collect()
 }
 
 /// The bundle's copy of a harness an adapter names by its path
@@ -1843,20 +1720,6 @@ mod tests {
         );
         assert_eq!(bundled_argv0("sh"), None);
         assert_eq!(bundled_argv0("/usr/local/bin/node"), None);
-    }
-
-    #[test]
-    fn every_podman_node_runs_the_sandbox_images() {
-        let mut cfg = Config::default();
-        assert!(enabled(&cfg));
-        assert!(definitions(&cfg).starts_with("sandbox-images"));
-        crate::config::validate_sandbox(&cfg).unwrap();
-        cfg.sandbox.release_url = Some("ftp://example".into());
-        assert!(crate::config::validate_sandbox(&cfg).is_err());
-        let mut kube = Config::default();
-        kube.runtime.kind = crate::config::RuntimeKind::Kubernetes;
-        assert!(!enabled(&kube));
-        assert_eq!(definitions(&kube), "");
     }
 
     #[test]

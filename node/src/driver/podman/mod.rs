@@ -10,15 +10,19 @@
 //!
 //! - `sandbox`: making, reaching, reading back and removing one sandbox.
 //! - `spec`: the single place its `podman run` line is built.
-//! - `checks`, `setup`: the startup checks, and what every sandbox starts
-//!   from.
+//! - `checks`, `setup`, `base`: the startup checks, and what every sandbox
+//!   starts from.
 //! - `build`: a repository's image.
+//! - `images`: Podman's image store, swept by `tracon gc`, and what builds
+//!   keep beside it.
 //! - `volumes`: Podman's own named volumes, for dependency caches.
 //! - `cli`: running `podman` itself.
 
+pub mod base;
 pub mod build;
 pub mod checks;
 pub mod cli;
+pub mod images;
 pub mod sandbox;
 pub mod setup;
 pub mod spec;
@@ -33,14 +37,14 @@ use tracon_sandbox::carrier::Listener;
 use tracon_sandbox::node::{SandboxConn, SandboxServer};
 
 use super::{
-    BoundaryError, BoundaryReport, CreateSpec, Ctx, Def, Described, Driver, HarnessImage,
-    ImageBuilder, ImageRef, Observed, Snapshots, Volumes,
+    BoundaryError, BoundaryReport, BuildCache, CreateSpec, Ctx, Def, Described, Driver,
+    HarnessImage, ImageBuilder, ImageRef, Images, Observed, Snapshots, Volumes,
 };
 use crate::config::Config;
 use crate::provider::capabilities::{
     Capabilities, Dns, ImageIdentityKind, Privilege, Route, RuntimeSocket, Tier,
 };
-use crate::provider::described::{size, Figures, Fitting, Keys};
+use crate::provider::described::{size, Facts, Figures, Fitting, Keys};
 use crate::provider::{Capacity, Handle, ProviderError, ProviderKind, SnapshotId, Status};
 
 pub use cli::{CliError, PodmanCli, SystemCli};
@@ -83,6 +87,13 @@ pub static DESCRIBED: Described = Described::new(
         "start the container runtime, or set `podman` under [boundary] in node.toml, then \
          restart the node",
     ),
+    Facts {
+        no_network: true,
+        local_browser: true,
+        always_on: false,
+        state_in_runtime_volumes: true,
+        units: &[setup::GATEWAY_UNIT],
+    },
     figures,
 );
 
@@ -244,7 +255,7 @@ impl Driver for PodmanDriver {
     }
 
     async fn pull_base(&self, configured: &str) -> Option<Result<(String, bool), String>> {
-        Some(crate::sandbox_images::pin_base_podman(configured).await)
+        Some(base::pin_base(configured).await)
     }
 
     fn definitions(&self, cfg: &Config) -> Option<String> {
@@ -292,6 +303,14 @@ impl Driver for PodmanDriver {
     }
 
     fn volumes(&self) -> Option<&dyn Volumes> {
+        Some(self)
+    }
+
+    fn images(&self) -> Option<&dyn Images> {
+        Some(self)
+    }
+
+    fn build_cache(&self) -> Option<&dyn BuildCache> {
         Some(self)
     }
 }

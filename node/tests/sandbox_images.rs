@@ -242,7 +242,9 @@ async fn the_node_fetches_its_bundle_and_runs_harnesses_from_it_in_the_base_imag
 
     // The node's own converge: nothing configured but the setting.
     let began = std::time::Instant::now();
-    assert!(tracon::sandbox_images::converge(&rig.cfg).await.unwrap());
+    assert!(tracon::driver::podman::base::converge(&rig.cfg)
+        .await
+        .unwrap());
     let fetched = began.elapsed();
     let bundle = tracon::bundle::effective(&rig.cfg).unwrap();
     assert!(
@@ -252,7 +254,9 @@ async fn the_node_fetches_its_bundle_and_runs_harnesses_from_it_in_the_base_imag
     );
     tracon::bundle::verify_dir(&bundle, VERSION, "amd64").unwrap();
     // A restart of the same release uses what it has.
-    assert!(!tracon::sandbox_images::converge(&rig.cfg).await.unwrap());
+    assert!(!tracon::driver::podman::base::converge(&rig.cfg)
+        .await
+        .unwrap());
     let pinned = tracon::sandbox_images::base_image(&rig.cfg);
     assert!(pinned.contains("@sha256:"), "{pinned}");
     eprintln!("fetched and checked the bundle in {fetched:?}; base pinned as {pinned}");
@@ -480,7 +484,9 @@ async fn a_repository_prepares_once_and_its_sessions_fork_from_the_snapshot() {
         std::env::var("TRACON_SANDBOX_BUNDLE").expect("TRACON_SANDBOX_BUNDLE"),
     ));
     // Pin the base as the node's converge would.
-    tracon::sandbox_images::converge(&rig.cfg).await.unwrap();
+    tracon::driver::podman::base::converge(&rig.cfg)
+        .await
+        .unwrap();
     let base = tracon::sandbox_images::base_image(&rig.cfg);
 
     let repo_dir = tempfile::tempdir().unwrap();
@@ -687,7 +693,9 @@ async fn a_session_on_the_stock_base_has_its_home_and_its_gitconfig() {
     rig.cfg.sandbox.bundle = Some(PathBuf::from(
         std::env::var("TRACON_SANDBOX_BUNDLE").expect("TRACON_SANDBOX_BUNDLE"),
     ));
-    tracon::sandbox_images::converge(&rig.cfg).await.unwrap();
+    tracon::driver::podman::base::converge(&rig.cfg)
+        .await
+        .unwrap();
     let base = tracon::sandbox_images::base_image(&rig.cfg);
 
     let seed = tempfile::tempdir().unwrap();

@@ -237,6 +237,14 @@ impl Backend for Boundary {
         self.driver.builder()
     }
 
+    fn images(&self) -> Option<&dyn super::Images> {
+        self.driver.images()
+    }
+
+    fn build_cache(&self) -> Option<&dyn super::BuildCache> {
+        self.driver.build_cache()
+    }
+
     /// Where the driver can commit a sandbox, a repository's `prepare` runs
     /// in one and is committed: its tree goes over the files channel into
     /// the sandbox's own filesystem, so the commit carries it.

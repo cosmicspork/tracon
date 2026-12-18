@@ -229,6 +229,31 @@ impl RunLabels {
     }
 }
 
+/// `value` as a Kubernetes label value, or `None` when nothing of it is left:
+/// at most 63 characters, alphanumeric at both ends, `[-_.A-Za-z0-9]` between.
+/// Lowercased, with any other character (`/`, `@`, a space, anything not
+/// ASCII) made a `-` and runs of `-` collapsed. Two long names that differ only
+/// past the 63rd character share a value, which a label can live with. A
+/// metric's label values are sanitized the same way, so the two join.
+pub fn label_value(value: &str) -> Option<String> {
+    let mut out = String::with_capacity(value.len());
+    for c in value.chars() {
+        let c = c.to_ascii_lowercase();
+        let c = if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
+            c
+        } else {
+            '-'
+        };
+        if c == '-' && out.ends_with('-') {
+            continue;
+        }
+        out.push(c);
+    }
+    out.truncate(63);
+    let trimmed = out.trim_matches(|c: char| !c.is_ascii_alphanumeric());
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
+}
+
 /// A repository's short name, its directory's, for a label or a metric
 /// series. `None` for a `workspace://` path, whose last segment is a session
 /// id: a value that identifies one session and never recurs.
@@ -293,6 +318,17 @@ pub const UNSCHEDULABLE: &str = "unschedulable";
 /// usually), which says nothing about its command.
 pub const EVICTED: &str = "evicted";
 
+/// What a refusal for a sandbox its machine turned away when it was made,
+/// for a resource it had run out of, is classified as
+/// (`RunnerError::Refused::reason`), by the resource: as with
+/// [`UNSCHEDULABLE`], the machine had no room just then.
+pub const OUT_OF_CPU: &str = "out_of_cpu";
+pub const OUT_OF_MEMORY: &str = "out_of_memory";
+pub const OUT_OF_PODS: &str = "out_of_pods";
+pub const OUT_OF_EPHEMERAL_STORAGE: &str = "out_of_ephemeral_storage";
+/// Another resource: an extended one, a device.
+pub const OUT_OF_OTHER: &str = "out_of_other";
+
 #[derive(Debug, thiserror::Error)]
 pub enum RunnerError {
     #[error("spawn: {0}")]
@@ -301,7 +337,8 @@ pub enum RunnerError {
     Other(String),
     /// The runtime refused to run the command before anything of it
     /// started: the cluster for lack of capacity. `reason` classifies it
-    /// (`driver::kubernetes::pod::Refusal::as_str`); `message` says why, and
+    /// ([`UNSCHEDULABLE`], [`EVICTED`], an `OUT_OF_*`, or a quota's
+    /// refusal); `message` says why, and
     /// for capacity names the resource and the setting that sizes it.
     #[error("{message}")]
     Refused {
@@ -845,6 +882,48 @@ pub mod local {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every value fits a Kubernetes label: at most 63 characters,
+    /// alphanumeric at both ends, `[-_.A-Za-z0-9]` between.
+    #[test]
+    fn label_values_are_sanitized_to_what_kubernetes_accepts() {
+        let valid = |value: &str| {
+            value.len() <= 63
+                && value.starts_with(|c: char| c.is_ascii_alphanumeric())
+                && value.ends_with(|c: char| c.is_ascii_alphanumeric())
+                && value
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        };
+        assert_eq!(label_value("personal").as_deref(), Some("personal"));
+        assert_eq!(label_value("@ops").as_deref(), Some("ops"));
+        assert_eq!(
+            label_value("Cosmic Spork/Repo").as_deref(),
+            Some("cosmic-spork-repo")
+        );
+        assert_eq!(label_value("café au lait").as_deref(), Some("caf-au-lait"));
+        let long = label_value(&format!("{}-{}", "a".repeat(62), "b".repeat(37))).unwrap();
+        assert!(long.len() <= 63, "{long}");
+        assert!(
+            long.ends_with(|c: char| c.is_ascii_alphanumeric()),
+            "{long}"
+        );
+        assert_eq!(label_value("---"), None);
+        assert_eq!(label_value(""), None);
+        for input in [
+            "personal",
+            "@ops",
+            "Cosmic Spork/Repo",
+            "café",
+            "a.b_c-d",
+            "_x_",
+            &"z/".repeat(80),
+        ] {
+            if let Some(value) = label_value(input) {
+                assert!(valid(&value), "{input:?} -> {value:?}");
+            }
+        }
+    }
 
     /// A command is logged whole in places; its secret values never are.
     #[test]

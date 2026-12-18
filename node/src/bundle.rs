@@ -790,16 +790,26 @@ pub fn remove_superseded(state_dir: &Path, keep_version: &str) {
     }
 }
 
+/// The file name, under the served directory, of the tar of the bundle at
+/// `dir`, for a runtime that serves its sandboxes the bundle rather than
+/// mounting it: keyed by the directory's path, so each release's bundle
+/// directory gets its own and `crate::gc` can tell which ones are still
+/// served.
+pub fn served_tar_name(dir: &Path) -> String {
+    let key = hex::encode(Sha256::digest(dir.as_os_str().as_encoded_bytes()));
+    format!("served-{}.tar", &key[..16])
+}
+
 /// Removes a bundle's version directory and, from `served`, the tar packed
-/// from each of its architectures' directories
-/// (`crate::driver::kubernetes::served_tar_name`), which nothing will serve
+/// from each of its architectures' directories ([`served_tar_name`]), which
+/// nothing will serve
 /// again either. Without this a Kubernetes node keeps every past release's
 /// tar until a `tracon gc` sweep.
 pub fn remove_with_served_tars(version_dir: &Path, served: &Path) -> std::io::Result<()> {
     let tars: Vec<PathBuf> = std::fs::read_dir(version_dir)?
         .flatten()
         .filter(|entry| entry.path().is_dir())
-        .map(|entry| served.join(crate::driver::kubernetes::served_tar_name(&entry.path())))
+        .map(|entry| served.join(served_tar_name(&entry.path())))
         .collect();
     std::fs::remove_dir_all(version_dir)?;
     for tar in tars {
@@ -1038,7 +1048,7 @@ pub(crate) mod tests {
         let new = managed_dir(state.path(), "1.1.0", "amd64");
         for dir in [&old, &new] {
             std::fs::create_dir_all(dir).unwrap();
-            let tar = served.join(crate::driver::kubernetes::served_tar_name(dir));
+            let tar = served.join(served_tar_name(dir));
             std::fs::write(tar, b"tar").unwrap();
         }
         remove_superseded(state.path(), "1.1.0");
@@ -1048,7 +1058,7 @@ pub(crate) mod tests {
             .map(|entry| entry.file_name().to_string_lossy().into_owned())
             .filter(|name| name.starts_with("served-"))
             .collect();
-        assert_eq!(tars, vec![crate::driver::kubernetes::served_tar_name(&new)]);
+        assert_eq!(tars, vec![served_tar_name(&new)]);
         assert!(!old.exists());
         assert!(new.is_dir());
     }
