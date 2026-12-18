@@ -331,7 +331,7 @@ fn check_node_only(cfg: &Config, c: &serde_json::Value) -> CheckResult {
     if hc["Dns"].as_array().is_some_and(|d| !d.is_empty()) {
         return CheckResult::fail(CheckId::NetworkIsolated, "the sandbox is given a resolver");
     }
-    let gateway = &cfg.boundary.gateway_container;
+    let gateway = &crate::driver::podman::table::settings(cfg).gateway_name;
     let loopback = format!("{gateway}:127.0.0.1");
     let hosts: Vec<&str> = hc["ExtraHosts"]
         .as_array()
@@ -406,9 +406,9 @@ pub async fn check_egress(cfg: &Config, probe: &str) -> CheckResult {
     let script = format!(
         "{}curl -s -o /dev/null -m 10 -x http://{}:{} https://example.com/ && echo {ANONYMOUS_GRANT}; {}",
         node_only_script(cfg),
-        cfg.boundary.gateway_container,
+        crate::driver::podman::table::settings(cfg).gateway_name,
         cfg.gateway.qa_proxy_port,
-        egress_script(&cfg.boundary.gateway_container, cfg.gateway.forward_port),
+        egress_script(&crate::driver::podman::table::settings(cfg).gateway_name, cfg.gateway.forward_port),
     );
     let cmd = RunnerCommand {
         argv: vec!["sh".into(), "-c".into(), script],

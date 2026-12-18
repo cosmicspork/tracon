@@ -26,6 +26,7 @@ pub mod images;
 pub mod sandbox;
 pub mod setup;
 pub mod spec;
+pub mod table;
 pub mod volumes;
 
 use std::collections::HashMap;
@@ -56,6 +57,7 @@ pub const DEF: Def = Def {
     name: "podman",
     described: &DESCRIBED,
     build,
+    table: &table::TABLE,
 };
 
 fn build(cfg: &Arc<Config>, ctx: &Ctx) -> Arc<dyn Driver> {
@@ -84,8 +86,8 @@ pub static DESCRIBED: Described = Described::new(
         cpu: "runtime.podman.cpu",
     },
     Some(
-        "start the container runtime, or set `podman` under [boundary] in node.toml, then \
-         restart the node",
+        "start the container runtime, or set `podman` under [runtime.podman] in node.toml, \
+         then restart the node",
     ),
     Facts {
         no_network: true,
@@ -100,10 +102,10 @@ pub static DESCRIBED: Described = Described::new(
 /// `[runtime.podman]`: one figure for every sandbox, a repository's own
 /// held between `min_memory` and `max_memory`.
 fn figures(cfg: &Config) -> Figures {
-    let podman = &cfg.runtime.podman;
+    let podman = cfg.runtime.common_of("podman");
     let memory = size(&podman.memory);
     Figures {
-        max_sessions: podman.max_sessions.or(cfg.placement.local_limit),
+        max_sessions: podman.max_sessions,
         max_checks: Some(
             podman
                 .max_checks
@@ -271,7 +273,7 @@ impl Driver for PodmanDriver {
     }
 
     fn harness_host(&self) -> String {
-        self.cfg.boundary.gateway_container.clone()
+        table::settings(&self.cfg).gateway_name.clone()
     }
 
     fn egress_server(&self) -> Result<String, BoundaryError> {
@@ -282,7 +284,8 @@ impl Driver for PodmanDriver {
         }
         Ok(format!(
             "http://{}:{}",
-            self.cfg.boundary.gateway_container, self.cfg.gateway.qa_proxy_port
+            table::settings(&self.cfg).gateway_name,
+            self.cfg.gateway.qa_proxy_port
         ))
     }
 
@@ -360,7 +363,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             grant.server,
-            format!("http://{}:7423", cfg.boundary.gateway_container)
+            format!("http://{}:7423", super::table::settings(&cfg).gateway_name)
         );
         assert_eq!(grant.username, "s-1");
         assert!(grants.holder(&grant.password).is_some());
@@ -385,13 +388,13 @@ mod tests {
     #[test]
     fn sandboxes_read_their_settings_and_sockets_from_the_node() {
         let default = crate::config::Config::default();
-        assert!(!default.runtime.podman.sandbox_init);
+        assert!(!super::table::settings(&default).sandbox_init);
         assert!(default.sandbox.bundle.is_none());
         let on: crate::config::Config = toml::from_str(
             "[runtime.podman]\nsandbox_init = true\n[sandbox]\nbundle = \"/opt/bundle\"\n",
         )
         .unwrap();
-        assert!(on.runtime.podman.sandbox_init);
+        assert!(super::table::settings(&on).sandbox_init);
         assert_eq!(on.sandbox.bundle.as_deref(), Some(Path::new("/opt/bundle")));
         // Beside the harness socket, so a node with its own keeps its own.
         let mut scratch = on.clone();

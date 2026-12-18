@@ -26,6 +26,11 @@
       "max_diff_lines": 4000,
       "max_files": 120
     },
+    "runtime": {
+      "podman": {
+        "driver": "podman"
+      }
+    },
     "service": [
       {
         "image": "ghcr.io/op/chromium@sha256:5b0e8a1c9d2f4e6a8b0c2d4e6f8a0b2c4d6e8f0a2b4c6d8e0f2a4b6c8d0e2f4a",
@@ -45,12 +50,10 @@
     },
     "boundary": {
       "auto_reconcile": true,
-      "gateway_container": "tracon-gw",
       "gateway_image": "localhost/tracon-gateway",
       "gateway_ip": "10.89.0.2",
       "harness_image": "localhost/tracon-harness-claude",
       "network": "tracon-int",
-      "podman": "",
       "start_machine": true,
       "stop_timeout_secs": 10,
       "subnet": "10.89.0.0/24"
@@ -148,24 +151,11 @@
       "max_files": 120
     },
     "runtime": {
-      "approved_images": [],
-      "kind": "podman",
-      "kubernetes": {
-        "gateway_host": "tracon-gw",
-        "harness_home": "/home/harness",
-        "harness_image": "ghcr.io/cosmicspork/tracon-harness-claude:0.32.0",
-        "image_pull_secrets": [],
-        "internal_cidrs": [],
-        "namespace": "",
-        "resources": {
-          "command": {},
-          "session": {}
-        },
-        "shm_size": "1Gi",
-        "start_timeout_secs": 900,
-        "state_claim": "tracon-state",
-        "state_mount": "/state",
-        "uid": 65532
+      "podman": {
+        "driver": "podman",
+        "gateway_name": "tracon-gw",
+        "podman": "",
+        "sandbox_init": false
       }
     },
     "service": [
@@ -381,38 +371,6 @@
       "shape": {
         "item": "string",
         "kind": "list",
-        "optional": false
-      }
-    },
-    {
-      "admin": true,
-      "apply": "restart",
-      "editable": true,
-      "editable_at_node": true,
-      "editable_by_peer": true,
-      "exec_path": true,
-      "fs_path": false,
-      "key": "boundary.podman",
-      "path": "executable",
-      "secret": false,
-      "shape": {
-        "kind": "string",
-        "optional": false
-      }
-    },
-    {
-      "admin": true,
-      "apply": "restart",
-      "editable": true,
-      "editable_at_node": true,
-      "editable_by_peer": true,
-      "exec_path": false,
-      "fs_path": false,
-      "key": "boundary.gateway_container",
-      "path": null,
-      "secret": false,
-      "shape": {
-        "kind": "string",
         "optional": false
       }
     },
@@ -1265,16 +1223,27 @@
       "editable_by_peer": true,
       "exec_path": false,
       "fs_path": false,
-      "key": "runtime.kind",
+      "key": "runtime.podman.driver",
       "path": null,
       "secret": false,
       "shape": {
-        "choices": [
-          "podman",
-          "kubernetes",
-          "apple"
-        ],
-        "kind": "enum",
+        "kind": "string",
+        "optional": true
+      }
+    },
+    {
+      "admin": true,
+      "apply": "restart",
+      "editable": true,
+      "editable_at_node": true,
+      "editable_by_peer": true,
+      "exec_path": true,
+      "fs_path": false,
+      "key": "runtime.podman.podman",
+      "path": "executable",
+      "secret": false,
+      "shape": {
+        "kind": "string",
         "optional": false
       }
     },
@@ -1286,40 +1255,7 @@
       "editable_by_peer": true,
       "exec_path": false,
       "fs_path": false,
-      "key": "runtime.local_sessions",
-      "path": null,
-      "secret": false,
-      "shape": {
-        "kind": "bool",
-        "optional": false
-      }
-    },
-    {
-      "admin": true,
-      "apply": "live",
-      "editable": true,
-      "editable_at_node": true,
-      "editable_by_peer": true,
-      "exec_path": false,
-      "fs_path": false,
-      "key": "runtime.approved_images",
-      "path": null,
-      "secret": false,
-      "shape": {
-        "item": "string",
-        "kind": "list",
-        "optional": false
-      }
-    },
-    {
-      "admin": true,
-      "apply": "live",
-      "editable": true,
-      "editable_at_node": true,
-      "editable_by_peer": true,
-      "exec_path": false,
-      "fs_path": false,
-      "key": "runtime.harness_memory",
+      "key": "runtime.podman.gateway_name",
       "path": null,
       "secret": false,
       "shape": {
@@ -1453,6 +1389,22 @@
       "shape": {
         "kind": "string",
         "optional": false
+      }
+    },
+    {
+      "admin": true,
+      "apply": "restart",
+      "editable": true,
+      "editable_at_node": true,
+      "editable_by_peer": true,
+      "exec_path": false,
+      "fs_path": false,
+      "key": "runtime.apple.driver",
+      "path": null,
+      "secret": false,
+      "shape": {
+        "kind": "string",
+        "optional": true
       }
     },
     {
@@ -1597,6 +1549,22 @@
       "shape": {
         "kind": "string",
         "optional": false
+      }
+    },
+    {
+      "admin": true,
+      "apply": "restart",
+      "editable": true,
+      "editable_at_node": true,
+      "editable_by_peer": true,
+      "exec_path": false,
+      "fs_path": false,
+      "key": "runtime.kubernetes.driver",
+      "path": null,
+      "secret": false,
+      "shape": {
+        "kind": "string",
+        "optional": true
       }
     },
     {
@@ -4375,6 +4343,39 @@
       "editable_by_peer": true,
       "exec_path": false,
       "fs_path": false,
+      "key": "sandbox.harness_memory",
+      "path": null,
+      "secret": false,
+      "shape": {
+        "kind": "string",
+        "optional": false
+      }
+    },
+    {
+      "admin": true,
+      "apply": "live",
+      "editable": true,
+      "editable_at_node": true,
+      "editable_by_peer": true,
+      "exec_path": false,
+      "fs_path": false,
+      "key": "sandbox.approved_images",
+      "path": null,
+      "secret": false,
+      "shape": {
+        "item": "string",
+        "kind": "list",
+        "optional": false
+      }
+    },
+    {
+      "admin": true,
+      "apply": "live",
+      "editable": true,
+      "editable_at_node": true,
+      "editable_by_peer": true,
+      "exec_path": false,
+      "fs_path": false,
       "key": "work.default_priority",
       "path": null,
       "secret": false,
@@ -4687,22 +4688,6 @@
       "secret": false,
       "shape": {
         "kind": "float",
-        "optional": true
-      }
-    },
-    {
-      "admin": true,
-      "apply": "live",
-      "editable": true,
-      "editable_at_node": true,
-      "editable_by_peer": true,
-      "exec_path": false,
-      "fs_path": false,
-      "key": "placement.local_limit",
-      "path": null,
-      "secret": false,
-      "shape": {
-        "kind": "integer",
         "optional": true
       }
     },
@@ -5034,5 +5019,5 @@
     }
   ],
   "redacted": "<redacted>",
-  "toml": "node_name = \"laptop\"\n\n[harness]\nid = \"claude\"\nversion = \"2.5.0\"\n\n[session]\nbudget_tokens = 2000000\ndefault_channel = \"personal\"\n\n[review]\nmax_diff_lines = 4000\nmax_files = 120\n\n[publish]\ngh = \"/usr/bin/gh\"\n\n[github.dispatch]\n\"op/homelab\" = [\"renovate.yaml\"]\n\n[mesh]\nhub_url = \"https://hub.example.net\"\n\n[notify]\ncontact = \"mailto:op@example.com\"\n\n[[service]]\nname = \"browser\"\nimage = \"ghcr.io/op/chromium@sha256:5b0e8a1c9d2f4e6a8b0c2d4e6f8a0b2c4d6e8f0a2b4c6d8e0f2a4b6c8d0e2f4a\"\nport = 9222\nready = \"/json/version\"\n"
+  "toml": "node_name = \"laptop\"\n\n[harness]\nid = \"claude\"\nversion = \"2.5.0\"\n\n[session]\nbudget_tokens = 2000000\ndefault_channel = \"personal\"\n\n[review]\nmax_diff_lines = 4000\nmax_files = 120\n\n[publish]\ngh = \"/usr/bin/gh\"\n\n[github.dispatch]\n\"op/homelab\" = [\"renovate.yaml\"]\n\n[mesh]\nhub_url = \"https://hub.example.net\"\n\n[notify]\ncontact = \"mailto:op@example.com\"\n\n[[service]]\nname = \"browser\"\nimage = \"ghcr.io/op/chromium@sha256:5b0e8a1c9d2f4e6a8b0c2d4e6f8a0b2c4d6e8f0a2b4c6d8e0f2a4b6c8d0e2f4a\"\nport = 9222\nready = \"/json/version\"\n\n[runtime.podman]\ndriver = \"podman\"\n"
 }

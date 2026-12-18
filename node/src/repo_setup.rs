@@ -1510,7 +1510,7 @@ mod tests {
     fn a_trials_own_memory_sizes_its_checks_over_the_committed_entrys() {
         const GI: u64 = 1 << 30;
         let mut cfg = Config::default();
-        cfg.runtime.podman.memory = "2G".into();
+        cfg.runtime.common_mut("podman").memory = "2G".into();
         let repo = Path::new("/src/tracon");
         cfg.repo = vec![Repo {
             path: repo.into(),

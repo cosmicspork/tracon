@@ -50,7 +50,9 @@ impl RunSpec {
             podman_bin: super::cli::resolve_podman_env(cfg),
             harness: harness_id.to_string(),
             image: crate::sandbox_images::base_image(cfg),
-            gateway_host: cfg.boundary.gateway_container.clone(),
+            gateway_host: crate::driver::podman::table::settings(cfg)
+                .gateway_name
+                .clone(),
             proxy_port: cfg.gateway.proxy_port,
             extra_mounts: Vec::new(),
             workdir: "/work".into(),
@@ -298,7 +300,7 @@ impl PodmanImages {
     /// `podman`, checked by the path guard just before it is spawned.
     fn podman(&self) -> std::io::Result<Command> {
         let mut command = Command::new(crate::config::path_guard::program(
-            "boundary.podman",
+            "runtime.podman.podman",
             &self.podman_bin,
         )?);
         command.env("PATH", crate::config::path_guard::child_path());

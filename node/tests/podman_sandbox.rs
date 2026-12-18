@@ -69,7 +69,7 @@ impl Rig {
             .tempdir_in("/tmp")
             .unwrap();
         let mut cfg = Config::default();
-        cfg.boundary.gateway_container = format!("{prefix}gw");
+        tracon::driver::podman::table::settings_mut(&mut cfg).gateway_name = format!("{prefix}gw");
         cfg.sandbox.base_image = Some(image.clone());
         cfg.gateway.harness_listen = HarnessListen::Unix(short.path().join("harness.sock"));
         cfg.sandbox.bundle = Some(bundle);
@@ -182,7 +182,7 @@ async fn under_init_the_supervisor_is_a_child_and_still_runs_the_command() {
     let Some(mut rig) = Rig::new("init") else {
         return;
     };
-    rig.cfg.runtime.podman.sandbox_init = true;
+    tracon::driver::podman::table::settings_mut(&mut rig.cfg).sandbox_init = true;
     let out = rig
         .runner(Vec::new())
         .run_capture(rig.command(

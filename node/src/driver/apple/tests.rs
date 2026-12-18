@@ -74,8 +74,7 @@ impl ContainerCli for Fake {
 }
 
 fn backend(fake: Fake) -> (AppleDriver, Arc<Fake>) {
-    let mut cfg = Config::default();
-    cfg.runtime.kind = crate::config::RuntimeKind::Apple;
+    let mut cfg = Config::on("apple");
     cfg.gateway.qa_proxy_port = 7423;
     let fake = Arc::new(fake);
     (
@@ -293,8 +292,7 @@ async fn a_repository_is_prepared_once_and_its_sessions_start_from_the_snapshot(
         eprintln!("skipped: no bundle or base named");
         return;
     };
-    let mut cfg = Config::default();
-    cfg.runtime.kind = crate::config::RuntimeKind::Apple;
+    let mut cfg = Config::on("apple");
     cfg.sandbox.bundle = Some(bundle.into());
     cfg.sandbox.base_image = Some(base);
     let b = AppleDriver::from_config(&std::sync::Arc::new(cfg.clone()), &Ctx::default());
@@ -445,8 +443,7 @@ async fn build_steps_reach_only_their_egress_and_end_as_the_bases_user() {
     git(&["add", "."]);
     git(&["commit", "-q", "-m", "one"]);
 
-    let mut cfg = Config::default();
-    cfg.runtime.kind = crate::config::RuntimeKind::Apple;
+    let mut cfg = Config::on("apple");
     cfg.sandbox.bundle = Some(bundle.into());
     cfg.sandbox.base_image = Some(base);
     // `jq` is in the base; `tree` is not, so its presence is the build's.
@@ -589,8 +586,7 @@ async fn a_sweep_removes_only_this_nodes_superseded_images() {
             .to_string()
     }
     let cli = SystemCli::default();
-    let mut cfg = Config::default();
-    cfg.runtime.kind = crate::config::RuntimeKind::Apple;
+    let cfg = Config::on("apple");
     let b = AppleDriver::from_config(&std::sync::Arc::new(cfg.clone()), &Ctx::default());
     if let Some(why) = AppleDriver::unavailable(&b).await {
         panic!("{why}");
@@ -723,8 +719,7 @@ async fn while_the_node_fetches_its_bundles_the_check_is_pending_not_fetching() 
             held.push(conn);
         }
     });
-    let mut cfg = Config::default();
-    cfg.runtime.kind = crate::config::RuntimeKind::Apple;
+    let mut cfg = Config::on("apple");
     cfg.sandbox.release_url = Some(url);
     let Some(bundle) = crate::bundle::effective(&cfg) else {
         return; // no release is built for this architecture

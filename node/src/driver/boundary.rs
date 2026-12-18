@@ -36,10 +36,10 @@ impl Boundary {
         }
     }
 
-    /// The boundary of the runtime `cfg` names, from the registry; `None`
-    /// for a runtime this build carries no driver for.
+    /// The boundary of the runtime `cfg` declares, from the registry;
+    /// `None` on a node that declares none.
     pub fn for_config(cfg: &Arc<Config>) -> Option<Self> {
-        let def = super::registry::find(cfg.runtime.kind.as_str())?;
+        let def = cfg.runtime.declared()?.def;
         let ctx = Ctx::default();
         Some(Self::new(cfg, (def.build)(cfg, &ctx), &ctx))
     }
@@ -141,7 +141,7 @@ pub fn protocol_runner(
 /// at construction: `Backend::runner` is infallible because a refused node
 /// never reaches it (the checks failed first), and the sync signature keeps
 /// the session path free of a second async hop.
-struct Unavailable(String);
+pub(crate) struct Unavailable(pub(crate) String);
 
 #[async_trait]
 impl Runner for Unavailable {
@@ -471,4 +471,53 @@ impl Backend for Boundary {
             ))),
         }
     }
+}
+
+/// The `Backend` of a node that declares no runtime: it runs nothing, holds
+/// nothing, and says why to anything that asks it to.
+pub struct NoRuntime;
+
+fn no_runtime() -> BoundaryError {
+    BoundaryError::Other(crate::config::NO_RUNTIME.into())
+}
+
+#[async_trait]
+impl Backend for NoRuntime {
+    fn kind(&self) -> &'static str {
+        "none"
+    }
+
+    fn describe(&self) -> Option<&'static crate::provider::described::Described> {
+        None
+    }
+
+    async fn setup(&self, _cfg: &Config, _rebuild: bool) -> Result<(), BoundaryError> {
+        Err(no_runtime())
+    }
+
+    async fn check_all(&self, _cfg: &Config, _deep: bool) -> BoundaryReport {
+        BoundaryReport { checks: Vec::new() }
+    }
+
+    fn runner(&self, _extra_mounts: Vec<Mount>) -> Arc<dyn Runner> {
+        Arc::new(Unavailable(crate::config::NO_RUNTIME.into()))
+    }
+
+    fn runner_for(&self, _harness_id: &str, _extra_mounts: Vec<Mount>) -> Arc<dyn Runner> {
+        Arc::new(Unavailable(crate::config::NO_RUNTIME.into()))
+    }
+
+    async fn import_volume(&self, _volume: &str, _source: &Path) -> Result<(), BoundaryError> {
+        Err(no_runtime())
+    }
+
+    async fn export_volume(&self, _volume: &str, _destination: &Path) -> Result<(), BoundaryError> {
+        Err(no_runtime())
+    }
+
+    fn harness_host(&self) -> String {
+        "localhost".into()
+    }
+
+    async fn reconcile(&self, _names: &[String]) {}
 }

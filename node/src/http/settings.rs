@@ -33,7 +33,6 @@ pub fn config_view(cfg: &Config) -> Value {
         },
         "gateway": { "allow_hosts": cfg.gateway.allow_hosts },
         "publish": { "gh": cfg.publish.gh, "glab": cfg.publish.glab, "git": cfg.publish.git },
-        "boundary": { "podman": cfg.boundary.podman },
         "external": {
             "enabled": cfg.external.enabled,
         },
@@ -61,7 +60,7 @@ pub fn config_view(cfg: &Config) -> Value {
         // enrolling or by the runtime it was started under.
         "readonly": {
             "hub_url": cfg.mesh.hub_url,
-            "runtime": cfg.runtime.kind,
+            "runtime": cfg.runtime.declared().map(|runtime| &runtime.name),
             "config_path": Config::config_path().to_string_lossy(),
         },
     })
@@ -193,16 +192,6 @@ pub fn apply(cfg: &Config, patch: &Value) -> Result<Patch, String> {
                         "glab" => set_string(&cfg.publish.glab, v, "publish.glab", &mut out)?,
                         "git" => set_string(&cfg.publish.git, v, "publish.git", &mut out)?,
                         other => return Err(unknown(&format!("publish.{other}"))),
-                    }
-                }
-            }
-            "boundary" => {
-                for (k, v) in object(value, "boundary")? {
-                    match k.as_str() {
-                        "podman" => {
-                            set_string(&cfg.boundary.podman, v, "boundary.podman", &mut out)?
-                        }
-                        other => return Err(unknown(&format!("boundary.{other}"))),
                     }
                 }
             }
@@ -497,7 +486,6 @@ mod tests {
         let cfg = Config::default();
         let v = config_view(&cfg);
         assert!(v["harness"]["id"].is_string());
-        assert!(v["boundary"]["podman"].is_string());
         assert!(v["readonly"]["config_path"].is_string());
         // The view is an allowlist, so assert the whole shape rather than
         // hunting for substrings: anything new here is a deliberate decision
@@ -508,7 +496,6 @@ mod tests {
         assert_eq!(
             keys,
             [
-                "boundary",
                 "external",
                 "gateway",
                 "harness",

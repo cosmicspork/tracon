@@ -67,8 +67,8 @@ pub struct Keys {
 /// What `node.toml` gives a runtime's sandboxes.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Figures {
-    /// The most sessions at once: the runtime's `max_sessions`, else
-    /// `[placement] local_limit`. `None` for no limit of the node's own.
+    /// The most sessions at once: the runtime's `max_sessions`. `None` for
+    /// no limit of the node's own.
     pub max_sessions: Option<u32>,
     /// The most check and preparation sandboxes at once on the node's own
     /// machine; `None` where the runtime says itself when it has no room
@@ -141,17 +141,35 @@ pub fn of(kind: ProviderKind) -> &'static Described {
         .described
 }
 
-/// The runtime `cfg` runs its sessions on (`[runtime] kind`), for code that
-/// has a configuration and no backend.
-pub fn for_config(cfg: &Config) -> &'static Described {
-    crate::driver::registry::find(cfg.runtime.kind.as_str())
-        .expect("every runtime is a driver")
-        .described
+/// The runtime `cfg` runs its sessions on (its `[runtime.<name>]` table),
+/// for code that has a configuration and no backend; `None` on a node that
+/// runs no sandboxes.
+pub fn for_config(cfg: &Config) -> Option<&'static Described> {
+    cfg.runtime.declared().map(|runtime| runtime.def.described)
 }
 
-/// What `cfg` gives the sandboxes of the runtime it names.
-pub fn figures(cfg: &Config) -> Figures {
-    for_config(cfg).figures(cfg)
+/// What is true of the node's runtime, or, on a node that declares none, of
+/// its machine: a pod's deployment keeps it up and has no browser, and any
+/// other machine is the reverse.
+pub fn facts(cfg: &Config) -> Facts {
+    match for_config(cfg) {
+        Some(described) => described.facts,
+        None => {
+            let pod = crate::config::Host::here().pod;
+            Facts {
+                no_network: false,
+                local_browser: !pod,
+                always_on: pod,
+                state_in_runtime_volumes: false,
+                units: &[],
+            }
+        }
+    }
+}
+
+/// What `cfg` gives the sandboxes of the runtime it declares.
+pub fn figures(cfg: &Config) -> Option<Figures> {
+    for_config(cfg).map(|described| described.figures(cfg))
 }
 
 /// A size key's value in bytes: `None` where it is unset, or not a size
@@ -163,7 +181,6 @@ pub(crate) fn size(value: &str) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::RuntimeKind;
 
     #[test]
     fn each_kind_describes_itself() {
@@ -173,15 +190,9 @@ mod tests {
             ProviderKind::Kubernetes,
         ] {
             assert_eq!(of(kind).kind, kind);
+            assert_eq!(for_config(&Config::on(kind.as_str())).unwrap().kind, kind);
         }
-        let mut cfg = Config::default();
-        for (runtime, kind) in [
-            (RuntimeKind::Podman, ProviderKind::Podman),
-            (RuntimeKind::Apple, ProviderKind::Apple),
-            (RuntimeKind::Kubernetes, ProviderKind::Kubernetes),
-        ] {
-            cfg.runtime.kind = runtime;
-            assert_eq!(for_config(&cfg).kind, kind);
-        }
+        assert!(for_config(&Config::default()).is_none());
+        assert!(figures(&Config::default()).is_none());
     }
 }

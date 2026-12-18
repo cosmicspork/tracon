@@ -190,7 +190,7 @@ restart key still sees what is running. Live today: `[[repo]]`, the `[session]` 
 (budget, permission and approval timeouts, harness API timeout, default channel, claim
 grace, suspend-after), `[publish]`, `[github] dispatch`, `[supervision]`, `[review]`
 limits, `[notify] contact`, `[memory] promote_at`, provider prices,
-`[runtime] approved_images` and the `[docs]` export keys. Everything else (listeners,
+`[sandbox] approved_images` and the `[docs]` export keys. Everything else (listeners,
 the boundary and runtime, the mesh, providers' credentials and upstreams, the harness,
 `[auth]`, `[ui]`) holds until a restart. The node remembers the file it started from and
 reports the restart-only keys that differ from it now (`GET /api/restart`, and a
@@ -396,7 +396,7 @@ chose; a directory the node writes into or replaces could be one something else 
 runs. `config::path_guard` holds each such key to rules for what it names
 (`config_schema::PathKind`), and where a rule can be an allowlist, it is one:
 
-- **Programs** (`boundary.podman`, `publish.gh`, `publish.glab`, `publish.git`,
+- **Programs** (`runtime.podman.podman`, `publish.gh`, `publish.glab`, `publish.git`,
   `runtime.kubernetes.builder.buildctl`, `runtime.apple.container`): an absolute path
   without `..`, or a bare name looked up on the node's `PATH`, whose file name is exactly
   one the key runs (`podman` or `podman-remote`, `gh`, `glab`, `git`, `buildctl`,
@@ -475,8 +475,8 @@ worktree root, Podman's container storage (the data directory's `containers`, an
 `/var/lib/containers` on Linux, where named volumes and container layers live), and the
 node's runtime directory. In a pod the state volume is found from the running process
 (the filesystem the state directory is on, or its nearest existing ancestor on a first
-start, where `KUBERNETES_SERVICE_HOST` is set and the file says `runtime.kind =
-"kubernetes"`; never `/` or a home directory), not only from `state_mount`, and an edit is judged against the places the
+start, where `KUBERNETES_SERVICE_HOST` is set and the file declares
+`[runtime.kubernetes]`; never `/` or a home directory), not only from `state_mount`, and an edit is judged against the places the
 running node started with as well as those either file names, so two edits cannot move
 the volume and then use what was on it. Every place is matched as written, as it resolves, and by the
 identity of the directory on disk, so `/tmp` and `/private/tmp`, `/home` and
@@ -1449,7 +1449,7 @@ fails. Sandboxes there are bounded by counts instead: `max_sessions` for session
 the line behind the limit and starts as soon as one ends, never counted as stopping
 short of room. What a sandbox is made with comes from its repository: `[[repo]]
 memory` is one run of its own suite, so a check is given that figure and a session
-that plus `[runtime] harness_memory` (`provider::memory::limit`). On Kubernetes the same figure is a check
+that plus `[sandbox] harness_memory` (`provider::memory::limit`). On Kubernetes the same figure is a check
 pod's memory limit and, with the harness's, a session pod's, capped by the session pod's
 own. A
 restart interrupts whatever was still `running` and closes the sessions that asked for

@@ -136,11 +136,17 @@ otherwise leaves the restart to you. A node the desktop app runs is updated from
 and one in a container by its deployment's image; `tracon update` says so and changes
 nothing.
 
-If `tracon setup` cannot find podman — a node started from a desktop launcher
-inherits a minimal PATH — set `podman` under `[boundary]` in `node.toml` to its
-full path. The interface says so too, in the refusal it shows. A Mac runs Apple
-Containerization and nothing else: with no `[runtime] kind` it runs `apple`, and a
-`node.toml` that says `kind = "podman"` there is refused at load, naming the way over. The node keeps the boundary in step by itself: when it
+A node runs its sandboxes on the runtime its `node.toml` declares, one
+`[runtime.<name>]` table named after its driver: `[runtime.podman]` on Linux,
+`[runtime.apple]` on a Mac, `[runtime.kubernetes]` in a cluster. `tracon setup` on a new
+machine writes the table for the machine's own runtime; a node with none runs no
+sandboxes and sends its work to peers (configuration reference, "Runtimes"). A file from
+an older release, which chose the runtime with `[runtime] kind`, is rewritten at its first
+start, with the original kept as `node.toml.pre-drivers`. If `tracon setup` cannot find
+podman — a node started from a desktop launcher inherits a minimal PATH — set `podman`
+under `[runtime.podman]` in `node.toml` to its full path. The interface says so too, in
+the refusal it shows. A Mac runs Apple Containerization and nothing else: `[runtime.podman]`
+there is refused at load, naming the way over. The node keeps the boundary in step by itself: when it
 starts (after an upgrade), and when what it fetches changes under it, it fetches the
 harness bundle for its own release and pulls and pins the stock base, then checks the
 boundary again. The interface says nothing unless a check still fails, and the check

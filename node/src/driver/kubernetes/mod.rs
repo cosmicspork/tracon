@@ -27,6 +27,7 @@ pub mod checks;
 pub mod pod;
 pub mod room;
 pub mod sandbox;
+pub mod table;
 
 pub use sandbox::*;
 
@@ -59,6 +60,7 @@ pub const DEF: Def = Def {
     name: "kubernetes",
     described: &DESCRIBED,
     build,
+    table: &table::TABLE,
 };
 
 fn build(cfg: &Arc<Config>, ctx: &Ctx) -> Arc<dyn Driver> {
@@ -103,16 +105,12 @@ pub static DESCRIBED: Described = Described::new(
 /// (`limits::apply` writes `memory`, `cpu` and `disk` into the session
 /// pod's). The cluster says when it has no room, so checks are not counted.
 fn figures(cfg: &crate::config::Config) -> Figures {
-    let resources = &cfg.runtime.kubernetes.resources;
+    let resources = &table::settings(cfg).resources;
     let session = resources.session();
     let command = resources.command();
     let millis = room::millis(&session.cpu_request);
     Figures {
-        max_sessions: cfg
-            .runtime
-            .kubernetes
-            .max_sessions
-            .or(cfg.placement.local_limit),
+        max_sessions: cfg.runtime.common_of("kubernetes").max_sessions,
         max_checks: None,
         memory: size(&session.memory_limit),
         check_memory: size(&command.memory_limit),
@@ -183,8 +181,8 @@ fn builder_for(
     grants: &Grants,
     refused: Option<&str>,
 ) -> Option<Result<Arc<build::BuildKitBuilder>, build::Unusable>> {
-    let settings = cfg.runtime.kubernetes.builder.as_ref()?;
-    let scratch = cfg.runtime.kubernetes.state_mount.join(build::SCRATCH);
+    let settings = table::settings(cfg).builder.as_ref()?;
+    let scratch = table::settings(cfg).state_mount.join(build::SCRATCH);
     Some(
         build::BuildKitBuilder::new(settings, scratch)
             .map(|builder| {
@@ -243,7 +241,7 @@ impl KubernetesDriver {
         client: tokio::sync::OnceCell<Result<kube::Client, String>>,
         pods: OnceLock<Pods>,
     ) -> Self {
-        let refusal = Refusal::cluster(&cfg.runtime.kubernetes.internal_cidrs)
+        let refusal = Refusal::cluster(&table::settings(cfg).internal_cidrs)
             .map_err(|error| format!("[runtime.kubernetes] internal_cidrs: {error}"));
         let builder = builder_for(
             cfg,
@@ -302,10 +300,7 @@ impl KubernetesDriver {
         let configured = self.cfg.sandbox.base_image_ref();
         // The builder's credential for a base kept in its registry; a base
         // anywhere else (the release's, on GHCR) is public and read without.
-        let docker_config = self
-            .cfg
-            .runtime
-            .kubernetes
+        let docker_config = table::settings(&self.cfg)
             .builder
             .as_ref()
             .and_then(|builder| {
@@ -418,7 +413,7 @@ impl KubernetesDriver {
     /// except the harness state every session once shared, which no sandbox
     /// is handed (a session gets its own, `materialize::own_state`).
     pub fn files_store(&self) -> FilesStore {
-        FilesStore::new(&self.cfg.runtime.kubernetes.state_mount)
+        FilesStore::new(&table::settings(&self.cfg).state_mount)
             .withholding(crate::session::materialize::harness_state_volume())
             .keeping_every_volume()
     }
@@ -435,7 +430,7 @@ impl KubernetesDriver {
             &std::path::Path,
         ) -> Result<(), crate::workspace::WorkspaceError>,
     ) -> Result<(), BoundaryError> {
-        let source = self.cfg.runtime.kubernetes.state_mount.join(volume);
+        let source = table::settings(&self.cfg).state_mount.join(volume);
         if !source.is_dir() {
             return Err(BoundaryError::Other(format!(
                 "runtime volume {volume} does not exist"
@@ -551,7 +546,7 @@ impl Driver for KubernetesDriver {
             Ok(env) => match self.client().await {
                 Err(why) => Err(why),
                 Ok(client) => {
-                    let k = &self.cfg.runtime.kubernetes;
+                    let k = table::settings(&self.cfg);
                     let needs = room::needs(&k.resources);
                     match k.pool.is_set() {
                         true => {
@@ -569,7 +564,7 @@ impl Driver for KubernetesDriver {
 
     /// A pool may have to grow a node for a session's pod first.
     fn start_allowance(&self) -> Duration {
-        let pool = &self.cfg.runtime.kubernetes.pool;
+        let pool = &table::settings(&self.cfg).pool;
         match pool.is_set() {
             true => Duration::from_secs(pool.scale_up_grace_secs),
             false => Duration::ZERO,
@@ -624,7 +619,7 @@ impl Driver for KubernetesDriver {
     }
 
     fn harness_host(&self) -> String {
-        self.cfg.runtime.kubernetes.gateway_host.clone()
+        table::settings(&self.cfg).gateway_host.clone()
     }
 
     fn proxy_port(&self) -> Option<u16> {
@@ -641,7 +636,8 @@ impl Driver for KubernetesDriver {
         }
         Ok(format!(
             "http://{}:{}",
-            self.cfg.runtime.kubernetes.gateway_host, self.cfg.gateway.egress_port
+            table::settings(&self.cfg).gateway_host,
+            self.cfg.gateway.egress_port
         ))
     }
 
@@ -687,12 +683,12 @@ impl Driver for KubernetesDriver {
     /// The BuildKit daemon `[runtime.kubernetes.builder]` names, usable or
     /// not: it is listed either way.
     fn build_cache(&self) -> Option<&dyn BuildCache> {
-        self.cfg.runtime.kubernetes.builder.as_ref()?;
+        table::settings(&self.cfg).builder.as_ref()?;
         Some(self)
     }
 
     fn sandbox_port(&self) -> Option<u16> {
-        Some(self.cfg.runtime.kubernetes.sandbox_port)
+        Some(table::settings(&self.cfg).sandbox_port)
     }
 
     /// A runner that cannot be made says why on its first command: a node
@@ -781,9 +777,7 @@ impl super::Snapshots for KubernetesDriver {
 #[async_trait]
 impl BuildCache for KubernetesDriver {
     async fn items(&self, _sweep: &crate::gc::Sweep) -> Vec<crate::gc::Item> {
-        self.cfg
-            .runtime
-            .kubernetes
+        table::settings(&self.cfg)
             .builder
             .as_ref()
             .map(build::builder_item)
@@ -795,7 +789,7 @@ impl BuildCache for KubernetesDriver {
 #[async_trait]
 impl Volumes for KubernetesDriver {
     async fn list(&self) -> Result<Vec<VolumeInfo>, BoundaryError> {
-        crate::boundary::directory_volumes(&self.cfg.runtime.kubernetes.state_mount)
+        crate::boundary::directory_volumes(&table::settings(&self.cfg).state_mount)
     }
 
     async fn exists(&self, volume: &str) -> bool {
@@ -807,7 +801,7 @@ impl Volumes for KubernetesDriver {
     async fn import(&self, volume: &str, source: &std::path::Path) -> Result<(), BoundaryError> {
         crate::workspace::validate_tree(source).map_err(|e| BoundaryError::Other(e.to_string()))?;
         crate::boundary::refuse_live(volume)?;
-        let root = self.cfg.runtime.kubernetes.state_mount.join(volume);
+        let root = table::settings(&self.cfg).state_mount.join(volume);
         let staged = root.with_extension(format!("staging-{}", uuid::Uuid::now_v7()));
         let _ = std::fs::remove_dir_all(&staged);
         if let Err(error) = crate::workspace::copy_tree(source, &staged, false) {
@@ -862,7 +856,7 @@ impl Volumes for KubernetesDriver {
     async fn clone_volume(&self, source: &str, destination: &str) -> Result<(), BoundaryError> {
         crate::boundary::clone_directory_volume_with(
             "cp",
-            &self.cfg.runtime.kubernetes.state_mount,
+            &table::settings(&self.cfg).state_mount,
             source,
             destination,
         )
@@ -871,7 +865,7 @@ impl Volumes for KubernetesDriver {
 
     async fn remove(&self, volume: &str) -> Result<(), BoundaryError> {
         crate::boundary::refuse_live(volume)?;
-        crate::boundary::remove_directory_volume(&self.cfg.runtime.kubernetes.state_mount, volume)
+        crate::boundary::remove_directory_volume(&table::settings(&self.cfg).state_mount, volume)
     }
 
     async fn transfers(&self) -> Result<Vec<crate::boundary::TransferInfo>, BoundaryError> {
@@ -933,9 +927,8 @@ mod tests {
     }
 
     fn backend(state: &std::path::Path) -> Boundary {
-        let mut cfg = Config::default();
-        cfg.runtime.kind = crate::config::RuntimeKind::Kubernetes;
-        cfg.runtime.kubernetes.state_mount = state.to_path_buf();
+        let mut cfg = Config::on("kubernetes");
+        table::settings_mut(&mut cfg).state_mount = state.to_path_buf();
         boundary(&driver(&cfg))
     }
 
@@ -944,9 +937,8 @@ mod tests {
     #[tokio::test]
     async fn every_harness_runs_on_the_base() {
         let tmp = tempfile::tempdir().unwrap();
-        let mut cfg = Config::default();
-        cfg.runtime.kind = crate::config::RuntimeKind::Kubernetes;
-        cfg.runtime.kubernetes.state_mount = tmp.path().to_path_buf();
+        let mut cfg = Config::on("kubernetes");
+        table::settings_mut(&mut cfg).state_mount = tmp.path().to_path_buf();
         let protocol = boundary(&driver(&cfg));
         assert!(protocol
             .definitions(&cfg)
@@ -982,13 +974,13 @@ mod tests {
         let (url, _) = crate::bundle::tests::serve(release.path().to_path_buf()).await;
 
         let tmp = tempfile::tempdir().unwrap();
-        let mut cfg = Config::default();
-        cfg.runtime.kind = crate::config::RuntimeKind::Kubernetes;
-        cfg.runtime.kubernetes.state_mount = tmp.path().to_path_buf();
-        cfg.runtime.kubernetes.builder = Some(crate::config::KubeBuilder {
-            registry: "registry.example.com/acme".into(),
-            ..Default::default()
-        });
+        let mut cfg = Config::on("kubernetes");
+        table::settings_mut(&mut cfg).state_mount = tmp.path().to_path_buf();
+        table::settings_mut(&mut cfg).builder =
+            Some(crate::driver::kubernetes::table::KubeBuilder {
+                registry: "registry.example.com/acme".into(),
+                ..Default::default()
+            });
         // A bundle of the operator's, so nothing else is fetched, and a base
         // no pod could pull, so the pin fails.
         cfg.sandbox.bundle = Some(tmp.path().join("bundle"));
@@ -1028,9 +1020,8 @@ mod tests {
     #[tokio::test]
     async fn the_builder_is_handed_out_only_when_configured() {
         let tmp = tempfile::tempdir().unwrap();
-        let mut cfg = Config::default();
-        cfg.runtime.kind = crate::config::RuntimeKind::Kubernetes;
-        cfg.runtime.kubernetes.state_mount = tmp.path().to_path_buf();
+        let mut cfg = Config::on("kubernetes");
+        table::settings_mut(&mut cfg).state_mount = tmp.path().to_path_buf();
         let unconfigured = driver(&cfg);
         assert!(boundary(&unconfigured).image_builder().is_none());
         assert!(unconfigured
@@ -1038,12 +1029,12 @@ mod tests {
             .await
             .contains("builder: not configured"));
 
-        let mut cfg = Config::default();
-        cfg.runtime.kind = crate::config::RuntimeKind::Kubernetes;
-        cfg.runtime.kubernetes.builder = Some(crate::config::KubeBuilder {
-            registry: "cosmicspork".into(),
-            ..Default::default()
-        });
+        let mut cfg = Config::on("kubernetes");
+        table::settings_mut(&mut cfg).builder =
+            Some(crate::driver::kubernetes::table::KubeBuilder {
+                registry: "cosmicspork".into(),
+                ..Default::default()
+            });
         let invalid = driver(&cfg);
         let said = invalid.builder_status().await;
         assert!(said.contains("is not usable (registry must be"), "{said}");
@@ -1080,12 +1071,13 @@ mod tests {
         .unwrap();
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&buildctl, std::fs::Permissions::from_mode(0o755)).unwrap();
-        cfg.runtime.kubernetes.builder = Some(crate::config::KubeBuilder {
-            registry: "registry.example.com/cosmicspork".into(),
-            buildctl: buildctl.to_string_lossy().into_owned(),
-            ..Default::default()
-        });
-        cfg.runtime.kubernetes.state_mount = tmp.path().join("state");
+        table::settings_mut(&mut cfg).builder =
+            Some(crate::driver::kubernetes::table::KubeBuilder {
+                registry: "registry.example.com/cosmicspork".into(),
+                buildctl: buildctl.to_string_lossy().into_owned(),
+                ..Default::default()
+            });
+        table::settings_mut(&mut cfg).state_mount = tmp.path().join("state");
         let configured = driver(&cfg);
         assert_eq!(
             boundary(&configured).image_builder().unwrap().scratch_dir(),

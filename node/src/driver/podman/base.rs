@@ -9,7 +9,7 @@ use super::cli::{image_identity, podman};
 /// Whether this node's own Podman converges and runs the stock base and the
 /// bundle: a Podman node's, whose every sandbox runs on them.
 pub fn enabled(cfg: &Config) -> bool {
-    cfg.runtime.kind == crate::config::RuntimeKind::Podman
+    cfg.runtime.kind() == Some(crate::provider::ProviderKind::Podman)
 }
 
 /// What a Podman boundary's converge brings in: the bundle for this
@@ -134,14 +134,14 @@ mod tests {
 
     #[test]
     fn every_podman_node_runs_the_sandbox_images() {
-        let mut cfg = Config::default();
+        let mut cfg = Config::on("podman");
         assert!(enabled(&cfg));
+        assert!(!enabled(&Config::default()));
         assert!(definitions(&cfg).starts_with("sandbox-images"));
         crate::config::validate_sandbox(&cfg).unwrap();
         cfg.sandbox.release_url = Some("ftp://example".into());
         assert!(crate::config::validate_sandbox(&cfg).is_err());
-        let mut kube = Config::default();
-        kube.runtime.kind = crate::config::RuntimeKind::Kubernetes;
+        let kube = Config::on("kubernetes");
         assert!(!enabled(&kube));
         assert_eq!(definitions(&kube), "");
     }

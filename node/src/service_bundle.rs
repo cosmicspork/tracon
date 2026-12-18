@@ -506,13 +506,9 @@ pub(crate) mod tests {
             service: vec![service("browser", Some("release"))],
             ..Config::default()
         };
-        for kind in [
-            crate::config::RuntimeKind::Podman,
-            crate::config::RuntimeKind::Apple,
-            crate::config::RuntimeKind::Kubernetes,
-        ] {
-            cfg.runtime.kind = kind;
-            assert!(wanted(&cfg), "{kind:?}");
+        for kind in crate::driver::registry::names() {
+            cfg.runtime = crate::config::Runtimes::of(kind);
+            assert!(wanted(&cfg), "{kind}");
         }
         cfg.service = vec![service("browser", Some("/srv/browser"))];
         assert!(!wanted(&cfg), "an explicit bundle is not fetched");

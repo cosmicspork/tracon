@@ -435,23 +435,16 @@ pub fn snapshot_at(path: &Path) -> Result<Snapshot, EditError> {
     })
 }
 
-/// `text` as a start would load it, without writing anything: the retired
-/// harness is migrated in memory, as a load migrates it (the file itself is
-/// rewritten by the next start, not by a reader).
+/// `text` as a start would load it, without writing anything: what a start
+/// migrates is migrated in memory (the file itself is rewritten by the next
+/// start, not by a reader).
 pub fn load_text(text: &str, path: &Path) -> Result<Config, String> {
     load_text_with(text, path, HostRules::here())
 }
 
 /// [`load_text`] under `host`'s rules.
 fn load_text_with(text: &str, path: &Path, host: HostRules) -> Result<Config, String> {
-    let text = match crate::legacy::migrate_config(text) {
-        Some(migration) => migration.text,
-        None => text.to_string(),
-    };
-    match super::limits::migrate(&text) {
-        Some((migrated, _)) => Config::from_toml_with(&migrated, path, host),
-        None => Config::from_toml_with(&text, path, host),
-    }
+    Config::from_toml_with(&super::migrated_text(text), path, host)
 }
 
 /// Settle the audit rows an interrupted edit left pending: landed if the
@@ -539,7 +532,15 @@ pub fn edit_at(
     if expected_hash.is_some_and(|expected| expected != old_hash) {
         return Err(EditError::Conflict { current: old_hash });
     }
-    let text = String::from_utf8(bytes).map_err(|_| unparseable(path, "not UTF-8"))?;
+    let mut text = String::from_utf8(bytes).map_err(|_| unparseable(path, "not UTF-8"))?;
+    // A node with no file runs the runtime a start gives it; the file an
+    // edit creates declares that runtime, so the next load has nothing to
+    // rewrite.
+    if text.trim().is_empty() {
+        if let Some((declared, _)) = super::runtimes_migration::migrate(&text) {
+            text = declared;
+        }
+    }
     let next = apply_to_text(&text, ops).map_err(|error| match error {
         EditError::Unparseable(e) => unparseable(path, &e),
         other => other,
@@ -548,7 +549,7 @@ pub fn edit_at(
     // harness (migrated at every load) can be edited.
     let config = load_text(&next, path).map_err(EditError::Invalid)?;
     let changes = diff(&text, &next);
-    check_builder(&config, &changes)?;
+    check_runtimes(&config, &changes)?;
     if changes.is_empty() {
         return Ok(EditOutcome {
             new_hash: old_hash.clone(),
@@ -640,7 +641,7 @@ pub fn preview_of(
     let next = apply_to_text(text, ops)?;
     let config = load_text_with(&next, file, host).map_err(EditError::Invalid)?;
     let changes = diff(text, &next);
-    check_builder(&config, &changes)?;
+    check_runtimes(&config, &changes)?;
     Ok(Preview {
         config,
         changes,
@@ -781,16 +782,19 @@ pub fn redact(at: &[String], value: &toml::Value) -> toml::Value {
     }
 }
 
-/// A builder the node cannot use is reported at start rather than fatal
-/// there, so a node keeps running with one; but an edit that writes the
-/// table is held to it.
-fn check_builder(config: &Config, changes: &[Change]) -> Result<(), EditError> {
-    let builder = KeyPath::keys(&["runtime", "kubernetes", "builder"]);
-    if changes.iter().any(|c| c.key.0.starts_with(&builder.0)) {
-        if let Some(settings) = &config.runtime.kubernetes.builder {
-            crate::driver::kubernetes::build::validate_settings(settings).map_err(|why| {
-                EditError::Invalid(format!("[runtime.kubernetes.builder]: {why}"))
-            })?;
+/// What each declared runtime's driver holds an edit of its table to beyond
+/// what a load checks (`runtimes::Table::edited`).
+fn check_runtimes(config: &Config, changes: &[Change]) -> Result<(), EditError> {
+    let changed: Vec<String> = changes.iter().map(|c| c.key.to_string()).collect();
+    for runtime in config.runtime.all() {
+        let prefix = format!("runtime.{}", runtime.name);
+        let own: Vec<String> = changed
+            .iter()
+            .filter(|key| *key == &prefix || key.starts_with(&format!("{prefix}.")))
+            .cloned()
+            .collect();
+        if !own.is_empty() {
+            (runtime.def.table.edited)(runtime, &own).map_err(EditError::Invalid)?;
         }
     }
     Ok(())
@@ -804,6 +808,7 @@ pub fn apply_to_text(text: &str, ops: &[Op]) -> Result<String, EditError> {
     for op in ops {
         apply(&mut doc, op)?;
     }
+    super::runtimes_migration::keep_declaration(&mut doc);
     Ok(doc.to_string())
 }
 
@@ -2131,7 +2136,7 @@ checks = []
     }
 
     #[test]
-    fn a_missing_file_is_created_with_only_what_was_set() {
+    fn a_missing_file_is_created_with_its_runtime_and_what_was_set() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("fresh/node.toml");
         let snap = snapshot_at(&path).unwrap();
@@ -2144,7 +2149,15 @@ checks = []
             "test",
         )
         .unwrap();
-        assert_eq!(read(&path).trim(), "[mesh]\nhub_url = \"https://hub\"");
+        // With the runtime a start gives a node with no file, written down.
+        let host = match cfg!(target_os = "macos") {
+            true => "apple",
+            false => "podman",
+        };
+        assert_eq!(
+            read(&path).trim(),
+            format!("[runtime.{host}]\ndriver = \"{host}\"\n\n[mesh]\nhub_url = \"https://hub\"")
+        );
     }
 
     #[test]

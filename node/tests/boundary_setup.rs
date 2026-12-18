@@ -74,7 +74,7 @@ impl Backend for Pinning {
 #[tokio::test]
 async fn tracon_setup_asks_the_running_node_which_pins_its_base() {
     let backend = Arc::new(Pinning::default());
-    let h = harness_on(Config::default(), backend.clone()).await;
+    let h = harness_on(Config::on("podman"), backend.clone()).await;
     let app = tracon::http::router(h.state.clone()).layer(axum::middleware::from_fn_with_state(
         h.state.clone(),
         tracon::http::auth::guard,

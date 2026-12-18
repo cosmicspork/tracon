@@ -984,7 +984,6 @@ async fn the_config_is_readable_and_carries_no_secrets() {
     assert_eq!(
         keys,
         [
-            "boundary",
             "document",
             "effective",
             "external",
@@ -2544,7 +2543,7 @@ async fn the_repository_table_is_saved_whole_and_applies_without_a_restart() {
         Some(entries),
     )
     .await;
-    assert_eq!(v["changed"], json!(false));
+    assert_eq!(v["changed"], json!(false), "{v}");
 
     for (bad, why) in [
         (

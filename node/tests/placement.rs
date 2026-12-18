@@ -176,7 +176,7 @@ fn repo(owner: &str) -> String {
 
 async fn node(client_repo: &str, local_limit: u32) -> Node {
     node_with(client_repo, |cfg| {
-        cfg.placement.local_limit = Some(local_limit);
+        cfg.runtime.common_mut("podman").max_sessions = Some(local_limit);
     })
     .await
 }
@@ -185,7 +185,7 @@ async fn node(client_repo: &str, local_limit: u32) -> Node {
 async fn node_with(client_repo: &str, adjust: impl FnOnce(&mut Config)) -> Node {
     let store = Arc::new(Store::open_in_memory().unwrap());
     store.put_node(&node_row(false)).unwrap();
-    let mut cfg = Config::default();
+    let mut cfg = Config::on("podman");
     cfg.harness.id = "claude".into();
     cfg.providers.clear();
     cfg.providers.insert(
@@ -382,7 +382,7 @@ async fn a_session_runs_here_or_is_refused() {
 /// runs.
 async fn chosen_runtimes(client_repo: &str) {
     let node = node_with(client_repo, |cfg| {
-        cfg.placement.local_limit = None;
+        cfg.runtime.common_mut("podman").max_sessions = None;
     })
     .await;
     let offered = node.manager.offered_runtimes();
@@ -501,9 +501,9 @@ async fn chosen_runtimes(client_repo: &str) {
 /// or not, and a peer is held to what its hello said.
 async fn held_to_what_the_repository_needs(client_repo: &str) {
     let node = node_with(client_repo, |cfg| {
-        cfg.placement.local_limit = None;
-        cfg.runtime.podman.memory = "2G".into();
-        cfg.runtime.podman.cpu = Some(2.0);
+        cfg.runtime.common_mut("podman").max_sessions = None;
+        cfg.runtime.common_mut("podman").memory = "2G".into();
+        cfg.runtime.common_mut("podman").cpu = Some(2.0);
         cfg.repo.push(tracon::config::Repo {
             path: "github.com/needy/repo".into(),
             needs_memory: "6G".into(),
@@ -577,8 +577,8 @@ async fn held_to_what_the_repository_needs(client_repo: &str) {
 /// allows is refused, not started (#1282).
 async fn full_at_max_sessions(client_repo: &str) {
     let node = node_with(client_repo, |cfg| {
-        cfg.placement.local_limit = None;
-        cfg.runtime.podman.max_sessions = Some(1);
+        cfg.runtime.common_mut("podman").max_sessions = None;
+        cfg.runtime.common_mut("podman").max_sessions = Some(1);
     })
     .await;
     node.store.put_node(&node_row(true)).unwrap();
@@ -596,7 +596,7 @@ async fn full_at_max_sessions(client_repo: &str) {
 /// has, and placement is not asked.
 async fn never_short_of_memory(client_repo: &str) {
     let node = node_with(client_repo, |cfg| {
-        cfg.placement.local_limit = None;
+        cfg.runtime.common_mut("podman").max_sessions = None;
     })
     .await;
     node.store.put_node(&node_row(true)).unwrap();
@@ -664,7 +664,7 @@ async fn burst_at_the_local_limit(client_repo: &str) {
 /// the node.
 async fn client_work_runs_here(client_repo: &str) {
     let node = node_with(client_repo, |cfg| {
-        cfg.placement.local_limit = Some(4);
+        cfg.runtime.common_mut("podman").max_sessions = Some(4);
     })
     .await;
     node.store.put_node(&node_row(true)).unwrap();
@@ -680,7 +680,7 @@ async fn client_work_runs_here(client_repo: &str) {
 /// names DigitalOcean is refused, naming the runtimes there are.
 async fn a_session_an_older_node_ran_on_digitalocean_still_loads(client_repo: &str) {
     let node = node_with(client_repo, |cfg| {
-        cfg.placement.local_limit = None;
+        cfg.runtime.common_mut("podman").max_sessions = None;
     })
     .await;
     node.store.put_node(&node_row(true)).unwrap();

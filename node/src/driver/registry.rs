@@ -20,14 +20,15 @@ pub struct Ctx {
 pub type Build = fn(&Arc<Config>, &Ctx) -> Arc<dyn Driver>;
 
 /// One driver, as the registry knows it.
-///
-/// Its `node.toml` table, the keys in it and the guards on them join this
-/// in a later change; today `config` still names each runtime's.
 pub struct Def {
-    /// `[runtime] kind`, as `RuntimeKind::as_str` spells it.
+    /// Its name: the `driver` a runtime's table names, and the table's own
+    /// name (`[runtime.podman]`).
     pub name: &'static str,
     pub described: &'static Described,
     pub build: Build,
+    /// Its `[runtime.<name>]` table: the keys in it, how they are read and
+    /// checked, and the guards on them.
+    pub table: &'static crate::config::runtimes::Table,
 }
 
 pub const DRIVERS: &[Def] = &[
@@ -73,6 +74,23 @@ mod tests {
             assert_eq!(def.described.kind.as_str(), def.name);
         }
         assert!(find("nothing").is_none());
+    }
+
+    /// `ProviderKind` is what stored data (`runs_on`, `execute_on`, check
+    /// evidence) and the mesh wire spell a runtime as: every one it parses
+    /// is a driver's, and every driver's is one it parses.
+    #[test]
+    fn every_stored_runtime_name_is_a_drivers() {
+        for name in ["podman", "apple", "kubernetes"] {
+            let kind = crate::provider::ProviderKind::parse(name).unwrap();
+            assert_eq!(of(kind).map(|def| def.name), Some(name));
+        }
+        for def in DRIVERS {
+            assert_eq!(
+                crate::provider::ProviderKind::parse(def.name),
+                Some(def.described.kind)
+            );
+        }
     }
 
     #[test]

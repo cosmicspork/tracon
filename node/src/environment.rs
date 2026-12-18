@@ -1025,7 +1025,7 @@ pub(crate) fn approved_image(
             if image.contains("@sha256:")
                 || cfg
                     .live()
-                    .runtime
+                    .sandbox
                     .approved_images
                     .iter()
                     .any(|allowed| allowed == image) =>

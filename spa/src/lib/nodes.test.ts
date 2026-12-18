@@ -223,15 +223,15 @@ test('a serving node that cannot run says so, unless a ready peer runs instead',
   expect(servingBanner([bare, node({ id: 'p', models: [model] })])).toBeNull()
 })
 
-test('a node with local sessions off runs only while another of its runtimes is ready', () => {
+test('a node that declares no runtime runs only while another of its runtimes is ready', () => {
   const model = { value: 'anthropic/x', name: 'X' }
   const off = node({ id: 'me', is_self: true, state: 'off', models: [model] })
-  expect(nodeReadiness(off).label).toBe('Local sessions off')
+  expect(nodeReadiness(off).label).toBe('No runtime')
   expect(nodeReadiness(off).canRun).toBe(false)
   const other = { runtime: 'kubernetes', tier: 'container', default: true, ready: true }
   expect(nodeReadiness({ ...off, runtimes: [other] }).canRun).toBe(true)
   // Not the isolation failure's banner, and none while a peer runs instead.
-  expect(servingBanner([off])?.detail).toContain('off by configuration')
+  expect(servingBanner([off])?.detail).toContain('declares no runtime')
   expect(servingBanner([off, node({ id: 'p', models: [model] })])).toBeNull()
 })
 

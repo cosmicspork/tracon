@@ -357,7 +357,7 @@ pub struct KubeSandboxOptions {
 
 impl KubeSandboxOptions {
     pub fn from_config(cfg: &crate::config::Config, spec: KubeSpec) -> Self {
-        let k = &cfg.runtime.kubernetes;
+        let k = crate::driver::kubernetes::table::settings(cfg);
         KubeSandboxOptions {
             node_namespace: pod::PodEnv::own_namespace()
                 .unwrap_or_else(|| spec.env.namespace.clone()),
@@ -799,10 +799,10 @@ fn sizing(shape: Shape) -> Sizing {
 /// no more than that. A probe, or a sandbox with no figure, keeps the pod
 /// spec's.
 fn figure_sized(
-    mut pod: crate::config::PodSizing,
+    mut pod: crate::driver::kubernetes::table::PodSizing,
     memory: Option<u64>,
     shape: Shape,
-) -> crate::config::PodSizing {
+) -> crate::driver::kubernetes::table::PodSizing {
     let Some(bytes) = memory.filter(|_| shape != Shape::Probe) else {
         return pod;
     };
@@ -815,7 +815,7 @@ fn figure_sized(
 }
 
 /// `[runtime.kubernetes.pool] tolerations` entry as the pod spells it.
-fn toleration(t: &crate::config::KubeToleration) -> Toleration {
+fn toleration(t: &crate::driver::kubernetes::table::KubeToleration) -> Toleration {
     let set = |value: &str| (!value.is_empty()).then(|| value.to_string());
     Toleration {
         key: set(&t.key),

@@ -10,8 +10,8 @@ data:
   node.toml: |
     node_name = "work"
 
-    [runtime]
-    kind = "kubernetes"
+    [runtime.kubernetes]
+    driver = "kubernetes"
 
     [gateway]
     # The node's listeners face its pod network; its sandboxes reach them

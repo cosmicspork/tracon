@@ -26,7 +26,8 @@ use k8s_openapi::apimachinery::pkg::api::resource::Quantity;
 use kube::api::ListParams;
 use kube::Api;
 
-use crate::config::{kube_quantity, KubePool, KubeResources, KubeToleration};
+use crate::config::kube_quantity;
+use crate::driver::kubernetes::table::{KubePool, KubeResources, KubeToleration};
 
 pub use crate::provider::room::{cpu_words, memory_words, Fit};
 

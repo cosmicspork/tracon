@@ -1238,14 +1238,11 @@ pub async fn get_node_config(
     Ok(Json(with_node(v, &s, &node_id)))
 }
 
-/// The rules a peer's `node.toml` is read under here: the runtime kind the
-/// peer reports it runs (its `effective` table, which its own host settled),
-/// for a file that names none, and none of this host's own.
-fn peer_rules(read: &Value) -> crate::config::HostRules {
-    let runs = read["effective"]["runtime"]["kind"]
-        .as_str()
-        .and_then(|kind| serde_json::from_value(json!(kind)).ok());
-    crate::config::HostRules::peer(runs)
+/// The rules a peer's `node.toml` is read under here: none of this host's
+/// own. Whether the peer's machine runs the runtime it declares is the
+/// peer's to judge.
+fn peer_rules(_read: &Value) -> crate::config::HostRules {
+    crate::config::HostRules::NEUTRAL
 }
 
 /// `PATCH /api/nodes/{id}/config`: edit that node's `node.toml`, the body
@@ -1404,36 +1401,27 @@ mod tests {
         assert_eq!(errors[0].key, "ops[0]");
     }
 
-    /// A peer's file is read under that peer's rules: the kind it reports
-    /// it runs, and nothing refused for this host's sake. A Mac checking an
-    /// edit to a Linux peer whose file says `kind = "podman"` passes it on.
+    /// A peer's file is read under no host's rules here: whether its
+    /// machine runs the runtime it declares is the peer's to judge. A Mac
+    /// checking an edit to a Linux peer's `[runtime.podman]` passes it on.
     #[test]
     fn a_peers_file_is_read_under_its_own_rules_not_this_hosts() {
-        use crate::config::{HostRules, RuntimeKind};
+        use crate::config::{Host, HostRules};
         let file = std::path::Path::new("node.toml on peer");
-        let text = "[runtime]\nkind = \"podman\"\n";
+        let text = "[runtime.podman]\n";
         let ops = [op_set("review.max_files", toml::Value::Integer(3))];
-        let mac = HostRules {
-            default_kind: Some(RuntimeKind::Apple),
+        let mac = HostRules::of(Host {
             mac: true,
-        };
+            pod: false,
+        });
         // This host's rules, were they applied, would refuse it.
         assert!(edit::preview_of(file, text, &ops, mac).is_err());
-        let linux = json!({"effective": {"runtime": {"kind": "podman"}}});
-        assert_eq!(
-            peer_rules(&linux),
-            HostRules::peer(Some(RuntimeKind::Podman))
-        );
+        let linux = json!({"effective": {"runtime": {"podman": {}}}});
+        assert_eq!(peer_rules(&linux), HostRules::NEUTRAL);
         let Ok((changes, _)) = prompt_within(file, text, &ops, peer_rules(&linux), 400) else {
             panic!("a Linux peer's Podman file was refused here");
         };
         assert_eq!(changes.len(), 1);
-        // A Mac peer's file that names no kind runs Apple there.
-        let apple = json!({"effective": {"runtime": {"kind": "apple"}}});
-        let seen = edit::preview_of(file, "", &[], peer_rules(&apple)).unwrap();
-        assert_eq!(seen.config.runtime.kind, RuntimeKind::Apple);
-        // A peer that says nothing: the file alone.
-        assert_eq!(peer_rules(&json!({})), HostRules::peer(None));
     }
 
     fn op_set(key: &str, value: toml::Value) -> Op {

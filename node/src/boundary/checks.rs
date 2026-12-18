@@ -365,7 +365,7 @@ mod remedy_tests {
             "podman is not running",
             Some(of(ProviderKind::Podman)),
         );
-        assert!(podman.contains("[boundary] in node.toml"), "{podman}");
+        assert!(podman.contains("[runtime.podman] in node.toml"), "{podman}");
         for runtime in [
             Some(of(ProviderKind::Kubernetes)),
             Some(of(ProviderKind::Apple)),

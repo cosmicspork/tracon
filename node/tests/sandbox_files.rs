@@ -414,7 +414,7 @@ async fn a_sessions_trees_go_in_come_back_and_resume() {
     harness
         .run(&format!("echo two > {w}/a.txt; echo new > {w}/b.txt"))
         .await;
-    let cfg = tracon::config::Config::default();
+    let cfg = tracon::config::Config::on("podman");
     let backend = tracon::driver::Boundary::for_config(&std::sync::Arc::new(cfg.clone())).unwrap();
     let workspace = tracon::workspace::Workspace {
         id: "p3loop".into(),

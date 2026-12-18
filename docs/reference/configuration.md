@@ -7,7 +7,7 @@ result that would not load is refused before anything is written. Each write is 
 with who made it and which keys it changed, and pushed to your subscribed devices
 ("node.toml changed: ... by ...").
 
-Keys that name a program the node runs (`podman`, `gh`, `glab`, `git`, the
+Keys that name a program the node runs (`[runtime.podman] podman`, `gh`, `glab`, `git`, the
 builder's `buildctl`) or a file or directory it reads, sends on or writes
 (`embed.api_key_file`, the builder's certificate, registry and token paths,
 `docs.export_dir`, `worktree_root`, `repo_roots`,
@@ -33,7 +33,7 @@ the secrets directory, until you move it. The rules in full are in
 Some keys apply to the running node at once: `[[repo]]`, the `[session]` defaults (budget,
 timeouts, default channel, claim grace, suspend-after), `[publish]`, `[github] dispatch`,
 `[supervision]`, `[review]`, `[notify] contact`, `[memory] promote_at`, provider prices,
-`[runtime] approved_images` and the `[docs]` export keys, from the next session, turn,
+`[sandbox] approved_images` and the `[docs]` export keys, from the next session, turn,
 check or push. The rest wait for a restart, and every screen of the interface says which
 until then ("node.toml changed: restart to apply ..."), with one **Restart**. The same
 control is in Settings › Nodes › Restart on every node, whether or not a change is
@@ -86,15 +86,14 @@ requests = 200                      # a run's model requests before it is told t
                                     # stopped at half as many again
 park_secs = 420                     # idle this long, one is parked (a message starts it again)
 
-[boundary]                          # the rootless-Podman boundary a Linux host establishes
-podman = ""                         # empty: found on PATH, then the usual install locations
+[boundary]                          # what the node keeps of its runtime, whichever it is
 # stop_timeout_secs = 10            # between a stopped harness container's SIGTERM and SIGKILL; also
-                                    # the pod's terminationGracePeriodSeconds
-gateway_container = "tracon-gw"     # the name a sandbox reaches the gateways by, on its own
-                                    # loopback. network, subnet, gateway_ip, gateway_image,
-                                    # harness_image and start_machine configured what older
-                                    # releases ran; they are ignored, with a line in the log, but
-                                    # for naming what an upgraded node removes
+                                    # the pod's terminationGracePeriodSeconds. network, subnet,
+                                    # gateway_ip, gateway_image, harness_image and start_machine
+                                    # configured what older releases ran; they are ignored, with a
+                                    # line in the log, but for naming what an upgraded node removes.
+                                    # podman and gateway_container are now [runtime.podman] podman
+                                    # and gateway_name (see "Runtimes")
 auto_reconcile = true               # set up the boundary at start and when what it fetches
                                     # changes; false leaves it to `tracon setup`
 resource_prefix = "tracon"          # every runtime volume and container this node names starts
@@ -132,26 +131,25 @@ unattended_idle_secs = 300          # a session nobody started by hand, waiting 
 auth_wait_secs = 86400              # a session refused by an expired sign-in waits this long for a new one; 0 always
 # worktree_root = "/private/tmp"    # on macOS; the system temp directory elsewhere
 
-[runtime]
-kind = "podman"                     # Linux; or "kubernetes", for a pod-hosted node, or "apple",
-                                    # a Mac's default and the only kind it runs: its sandboxes
-                                    # are VMs (see "On a Mac with Apple Containerization").
-                                    # "podman" on a Mac is refused
-                                    # Every runtime's table says what a session
-                                    # gets with the same keys: memory and disk as sizes ("512M",
-                                    # "2G", binary units), cpu as a number of CPUs, max_sessions as
-                                    # sessions at once. A key a runtime cannot hold is refused at
-                                    # load, never ignored. The spellings before them (apple limit
-                                    # and cpus, [placement] local_limit, and a Kubernetes session's
-                                    # memory_limit and cpu_request) are rewritten at start, comments
-                                    # kept, the original kept as node.toml.pre-limits, and still read
-                                    # for one release
-local_sessions = true               # run sessions, checks and preparations in this node's own
-                                    # runtime. false: the node never sets that runtime up (no
-                                    # converge, no harness bundle fetched or packed, no boundary
-                                    # checks or their retries), its row reads "off" rather than
-                                    # refused, and it starts no session of its own: its work goes
-                                    # to mesh peers. Default true, as before the key
+[runtime.podman]                    # the runtime this node runs its sandboxes on: one table, named
+driver = "podman"                   # after its driver (podman, apple or kubernetes), which driver
+                                    # may say or leave out. None: the node runs no sandboxes (see
+                                    # "Runtimes" below the block). One runtime per node: a second
+                                    # table is refused at load. Every runtime's table says what a
+                                    # sandbox gets with the same keys, read by the node whatever the
+                                    # driver: memory and disk as sizes ("512M", "2G", binary units),
+                                    # cpu as a number of CPUs, max_sessions as sessions at once,
+                                    # max_checks, min_memory and max_memory. A key a runtime cannot
+                                    # hold is refused at load; one its driver does not read is
+                                    # named in the log and ignored. Everything else in the table is
+                                    # the driver's. The spellings before them (apple limit and cpus,
+                                    # and a Kubernetes session's memory_limit and cpu_request) are
+                                    # rewritten at start, comments kept, the original kept as
+                                    # node.toml.pre-limits, and still read for one release
+# podman = ""                       # (under [runtime.podman]) the podman binary; empty: found on
+                                    # PATH, then the usual install locations
+# gateway_name = "tracon-gw"        # (under [runtime.podman]) the name a sandbox reaches the
+                                    # gateways by, on its own loopback
 # [runtime.apple]
 # container = ""                    # Apple's container CLI; empty for /usr/local/bin/container
 # max_sessions = 4                  # most sandboxes at once; unset for no limit of its own
@@ -277,8 +275,9 @@ local_sessions = true               # run sessions, checks and preparations in t
 # no_cache = false                  # true: build without BuildKit's cache, for a daemon shared with others
                                     # do_token_file, which DigitalOcean's registry took for removing
                                     # old images, is ignored with a line in the log
-# approved_images = []              # digest-pinned project images preparation may use besides the stock base
-# harness_memory = "1G"            # (under [runtime]) what a session's harness takes beside its
+# approved_images = []              # (under [sandbox]) digest-pinned project images preparation may
+                                    # use besides the stock base
+# harness_memory = "1G"             # (under [sandbox]) what a session's harness takes beside its
                                     # repository's figure: a session on a repository with
                                     # [[repo]] memory gets this plus the figure. Empty: 1G
 
@@ -348,7 +347,7 @@ local_sessions = true               # run sessions, checks and preparations in t
                                     # is assumed
 # memory = "2G"                     # the memory one run of this repository's own suite needs. On
                                     # Apple and Podman its checks get this and its sessions this plus
-                                    # [runtime] harness_memory, in place of the runtime's memory, so a
+                                    # [sandbox] harness_memory, in place of the runtime's memory, so a
                                     # session's sandbox is made with 3G here and each check's with
                                     # 2G; nothing waits for that memory to be free. Raised to the runtime's
                                     # min_memory, refused above its max_memory, raised again by
@@ -764,6 +763,57 @@ timeout_secs = 60
 min_similarity = 0.45               # cosine floor for a semantic match; model-dependent
 context_tokens = 2048               # tokens one input may hold: --ctx-size / --parallel, at most --ubatch-size
 ```
+
+## Runtimes
+
+A runtime exists only where a `[runtime.<name>]` table declares it. The table is named
+after its driver: `[runtime.podman]` (rootless Podman on Linux), `[runtime.apple]`
+(Apple Containerization on a Mac) or `[runtime.kubernetes]` (sandbox pods, for a node
+that runs as a pod). `driver = "<name>"` may say so or be left out. In this release a
+table must be named after its driver: a session records the runtime it ran on by that
+name (`runs_on`), a schedule names one with `execute_on`, peers advertise them, and check
+evidence is keyed on them, so `[runtime.laptop]` with `driver = "podman"` is refused at
+load, naming `[runtime.podman]`. A node runs one runtime: a second table is refused at
+load, naming the tables. Whether this machine can run the runtime is the driver's to say:
+`[runtime.podman]` on a Mac is refused with the way over to `[runtime.apple]`.
+
+**A node with no runtime.** A file whose `[runtime]` holds no table (an empty `[runtime]`
+is how it says so) runs no sandboxes. It starts and serves everything else: its interface,
+documents, plugins, the mesh and, as a home, the hub. It logs `no runtime: this node runs
+no sandboxes` once as it starts, at `info`, runs no boundary checks and retries nothing,
+and its row in Settings › Nodes reads `off` with that sentence. A session started on it is
+refused with the same sentence; start it on a peer instead (the composer's node, `tracon
+session start --node`). `tracon setup` there says there is nothing to set up.
+
+**The move to runtime tables.** Older releases chose the runtime with `[runtime] kind`, and a
+file that named none ran the host's (Apple on a Mac, Podman elsewhere). The node
+rewrites such a file once, at its first start on this release, as text: comments and
+everything else in it are kept, the original is kept as `node.toml.pre-drivers`, and
+each change is logged. A file is in the older shape when it sets one of the keys below,
+or has no `[runtime]` at all; a node with no `node.toml` reads the same way, without
+writing one. The rewrite:
+
+| Before | After |
+|---|---|
+| `[runtime] kind = "<name>"`, or no kind | `[runtime.<name>]` with `driver = "<name>"`, created if absent; with no kind, the runtime the node ran: `apple` on a Mac, `podman` elsewhere. Any other `[runtime.<name>]` table is commented out at the end of the file, with a line in the log |
+| `[runtime] local_sessions = false` | every runtime's table commented out, and an empty `[runtime]`: a node with no runtime. `true` is dropped |
+| `[placement] local_limit` | the runtime's `max_sessions`; dropped, and commented out, where that is set or there is no runtime |
+| `[boundary] podman`, `[boundary] gateway_container` | `[runtime.podman] podman`, `gateway_name`; commented out on a node that does not run Podman |
+| `[runtime] harness_memory`, `[runtime] approved_images` | `[sandbox] harness_memory`, `approved_images` |
+
+A file that holds both shapes (one of those keys beside a runtime's table with `driver`)
+is not rewritten, and refuses to load, naming each key and where it went, for example:
+`[runtime] kind (now a runtime is declared by its own table: [runtime.<name>], with driver
+= "<name>") is no longer read. The file also declares a runtime as [runtime.<name>] with
+driver set, so it was not migrated: move each to where it went, or delete it`. A file the
+node cannot write (a read-only mount) is read as rewritten at every start, with a warning
+saying so.
+
+`tracon setup` on a machine with no `node.toml` writes one declaring the machine's own
+runtime (`[runtime.podman]` on Linux, `[runtime.apple]` on a Mac, `[runtime.kubernetes]`
+in a pod) and says so; `tracon setup --no-runtime` writes one with none instead, and on a
+file with no `[runtime]` at all adds an empty one, so the next start does not give it this
+machine's runtime. Neither touches a file that already declares one.
 
 For `[embed]`, a local `llama-server --embedding -m <model>.gguf` is enough; BGE-M3
 and Qwen3-Embedding-0.6B (which wants `pooling = last`) are the models it was built

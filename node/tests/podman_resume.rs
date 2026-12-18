@@ -67,7 +67,7 @@ impl Rig {
             .unwrap();
         let mut cfg = Config::default();
         cfg.sandbox.base_image = Some(image.clone());
-        cfg.boundary.gateway_container = format!("{prefix}gw");
+        tracon::driver::podman::table::settings_mut(&mut cfg).gateway_name = format!("{prefix}gw");
         cfg.gateway.harness_listen = HarnessListen::Unix(short.path().join("harness.sock"));
         cfg.sandbox.bundle = Some(bundle);
         Some(Rig {

@@ -95,7 +95,7 @@ async fn an_upgraded_node_carries_the_shared_harness_state_into_its_store_once()
         .prefix("carry")
         .tempdir_in("/tmp")
         .unwrap();
-    cfg.boundary.gateway_container = format!("{PREFIX}-gw");
+    tracon::driver::podman::table::settings_mut(&mut cfg).gateway_name = format!("{PREFIX}-gw");
     cfg.sandbox.base_image = Some(image.clone());
     cfg.gateway.harness_listen = HarnessListen::Unix(short.path().join("harness.sock"));
     cfg.sandbox.bundle = Some(bundle);

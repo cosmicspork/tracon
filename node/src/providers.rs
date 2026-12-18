@@ -634,10 +634,7 @@ impl Providers {
     fn own_role(&self) -> Option<RenewRole> {
         if self.cfg.mesh.renew_credentials {
             Some(RenewRole::Configured)
-        } else if crate::provider::described::for_config(&self.cfg)
-            .facts
-            .always_on
-        {
+        } else if crate::provider::described::facts(&self.cfg).always_on {
             Some(RenewRole::AlwaysOn)
         } else {
             None

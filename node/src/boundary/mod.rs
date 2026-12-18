@@ -4,8 +4,8 @@
 //! The boundary has more than one implementation — rootless Podman on a
 //! laptop, sandbox pods behind a NetworkPolicy on a cluster — and every one of
 //! them answers the same five checks (`checks::CheckId`) and hands out the
-//! same `Runner`. `Backend` is that seam; `backend_for` picks one from
-//! `[runtime] kind`.
+//! same `Runner`. `Backend` is that seam; `backend_for` picks one from the
+//! `[runtime.<name>]` table the node declares.
 
 pub mod checks;
 pub mod reconcile;
@@ -902,9 +902,13 @@ pub async fn clone_directory_volume_with(
     clone_directory_volume(root, source, destination)
 }
 
-/// The backend `[runtime] kind` selects: its driver, from the registry.
+/// The backend of the runtime `cfg` declares: its driver, from the
+/// registry, or one that runs nothing on a node that declares none.
 pub async fn backend_for(cfg: &Arc<Config>) -> Arc<dyn Backend> {
-    Arc::new(crate::driver::Boundary::for_config(cfg).expect("every runtime is a driver"))
+    match crate::driver::Boundary::for_config(cfg) {
+        Some(boundary) => Arc::new(boundary),
+        None => Arc::new(crate::driver::boundary::NoRuntime),
+    }
 }
 
 #[cfg(test)]
@@ -1060,9 +1064,7 @@ mod tests {
     #[tokio::test]
     async fn a_machines_backend_reads_no_room() {
         for table in ["apple", "podman"] {
-            let text = format!(
-                "[runtime]\nkind = \"{table}\"\n[runtime.{table}]\nreserve_memory = \"1000G\"\n"
-            );
+            let text = format!("[runtime.{table}]\nreserve_memory = \"1000G\"\n");
             let cfg =
                 Arc::new(Config::from_toml(&text, std::path::Path::new("node.toml")).unwrap());
             let backend = backend_for(&cfg).await;

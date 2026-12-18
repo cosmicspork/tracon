@@ -30,7 +30,7 @@ export interface RepoNeeds {
 export interface NodeInfo {
   id: string
   name: string
-  /** `off`: `[runtime] local_sessions = false`, so the node sets up no runtime of its own. */
+  /** `off`: the node declares no `[runtime.<name>]` table, so it sets up no runtime of its own. */
   state: 'ready' | 'refused' | 'unknown' | 'off'
   failed_check: string | null
   failed_detail: string | null
@@ -2072,10 +2072,9 @@ export interface NodeConfig {
   review: { max_diff_lines: number; max_files: number }
   gateway: { allow_hosts: string[] }
   publish: { gh: string; glab: string; git: string }
-  boundary: { podman: string }
   external: { enabled: boolean }
   providers: Record<string, ProviderConfig>
-  readonly: { hub_url: string | null; runtime: string; config_path: string }
+  readonly: { hub_url: string | null; runtime: string | null; config_path: string }
   running: { harness_id: string; harness_version: string; node_name: string }
   /** The file's version: what a `PATCH /api/config` is decided against. */
   hash: string

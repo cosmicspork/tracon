@@ -5,8 +5,7 @@ use crate::provider::{Bootstrap, Resources};
 use crate::runner::{Mount, RunKind, RunLabels};
 
 fn options() -> KubeSandboxOptions {
-    let mut cfg = Config::default();
-    cfg.runtime.kind = crate::config::RuntimeKind::Kubernetes;
+    let cfg = Config::on("kubernetes");
     let spec = KubeSpec::from_config(
         &cfg,
         PodEnv {
@@ -809,10 +808,10 @@ async fn an_unschedulable_pod_is_given_up_after_its_grace() {
     );
 }
 
-fn pool() -> crate::config::KubePool {
-    crate::config::KubePool {
+fn pool() -> crate::driver::kubernetes::table::KubePool {
+    crate::driver::kubernetes::table::KubePool {
         node_selector: BTreeMap::from([("workload".into(), "tracon-sandbox".into())]),
-        tolerations: vec![crate::config::KubeToleration {
+        tolerations: vec![crate::driver::kubernetes::table::KubeToleration {
             key: "workload".into(),
             value: "tracon-sandbox".into(),
             effect: "NoSchedule".into(),
@@ -1378,7 +1377,7 @@ async fn image_identity_gives_up_when_no_digest_comes() {
 
 #[test]
 fn a_repositorys_figure_sets_the_pods_memory_limit_and_holds_its_request_under_it() {
-    let resources = crate::config::KubeResources::default();
+    let resources = crate::driver::kubernetes::table::KubeResources::default();
     // No figure: the pod spec's.
     let pod = figure_sized(resources.command(), None, Shape::Command);
     assert_eq!(

@@ -520,7 +520,10 @@ state_claim = "tracon-state"
             crate::adapter::pinned_version(&cfg),
             crate::adapter::image_version("claude")
         );
-        assert_eq!(cfg.runtime.kind, crate::config::RuntimeKind::Kubernetes);
+        assert_eq!(
+            cfg.runtime.kind(),
+            Some(crate::provider::ProviderKind::Kubernetes)
+        );
         // The retired image's key is gone, so nothing names another.
         assert_eq!(cfg.retired.harness_image, "localhost/tracon-harness-claude");
         assert_eq!(
