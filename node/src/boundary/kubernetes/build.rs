@@ -627,7 +627,7 @@ impl BuildKitBuilder {
     ) -> Result<BuiltImage, BuildFailure> {
         let failure = |error: String, log: &[u8]| BuildFailure {
             error,
-            log_tail: crate::boundary::podman::log_tail(log),
+            log_tail: crate::boundary::log_tail(log),
             ..Default::default()
         };
         let target = self.pushed_name(build.tag);
@@ -695,7 +695,7 @@ impl BuildKitBuilder {
             .map_err(|error| failure(error, &log))?;
         Ok(BuiltImage {
             image: format!("{}@{digest}", untagged(&target)),
-            log_tail: crate::boundary::podman::log_tail(&log),
+            log_tail: crate::boundary::log_tail(&log),
         })
     }
 }

@@ -6,7 +6,7 @@
 
 use crate::config::Config;
 
-use super::podman;
+use super::cli::podman;
 use crate::boundary::BoundaryError;
 
 /// Each harness's image here, which is the stock base every harness runs in

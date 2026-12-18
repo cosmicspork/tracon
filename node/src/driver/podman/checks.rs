@@ -2,13 +2,11 @@
 //! is run against a sandbox as the provider makes one for a session, via a
 //! probe container that is created but never started.
 
-use super::{podman, podman_json};
+use super::cli::{podman, podman_json};
+use super::spec::RunSpec;
 use crate::boundary::checks::{egress_script, egress_verdict, CheckId, CheckResult, Denial};
 use crate::boundary::{BoundaryError, BoundaryReport};
-use crate::{
-    config::Config,
-    runner::{podman::RunSpec, RunnerCommand},
-};
+use crate::{config::Config, runner::RunnerCommand};
 
 pub async fn check_all(cfg: &Config, deep: bool) -> BoundaryReport {
     let mut checks = Vec::new();
@@ -152,11 +150,17 @@ async fn create_sandbox_probe(
     spec: &RunSpec,
     probe: &str,
 ) -> Result<serde_json::Value, BoundaryError> {
-    use crate::provider::{Bootstrap, CreateSpec, Resources};
+    use crate::driver::CreateSpec;
+    use crate::provider::{Bootstrap, Resources};
     let _ = podman(&["rm", "-f", "-i", probe]).await;
     let mut boundary = spec.clone();
     let mounts = std::mem::take(&mut boundary.extra_mounts);
-    let provider = crate::provider::podman::PodmanProvider::from_config(cfg, boundary);
+    let provider = super::PodmanDriver::with_cli(
+        super::PodmanOptions::from_config(cfg, boundary),
+        Box::new(super::SystemCli {
+            bin: spec.podman_bin.clone(),
+        }),
+    );
     let pin = crate::runner::protocol::node_server()
         .map_err(|e| BoundaryError::Other(e.to_string()))?
         .pin()
@@ -168,6 +172,7 @@ async fn create_sandbox_probe(
     };
     let labels = crate::runner::RunLabels::of(crate::runner::RunKind::Probe);
     let create = CreateSpec {
+        harness: &spec.harness,
         name: Some(probe),
         image: &spec.image,
         resources: &Resources::default(),
@@ -292,7 +297,7 @@ fn check_node_only(cfg: &Config, c: &serde_json::Value) -> CheckResult {
             format!("the sandbox has network {mode:?} ({nets:?}); it must have none"),
         );
     }
-    let binds = crate::provider::podman::other_binds(c);
+    let binds = super::other_binds(c);
     if !binds.is_empty() {
         return CheckResult::fail(
             CheckId::NetworkIsolated,
@@ -305,7 +310,7 @@ fn check_node_only(cfg: &Config, c: &serde_json::Value) -> CheckResult {
     let socket_dir = c["Mounts"].as_array().and_then(|mounts| {
         mounts
             .iter()
-            .find(|m| m["Destination"].as_str() == Some(crate::runner::podman::SOCKET_DIR_TARGET))
+            .find(|m| m["Destination"].as_str() == Some(super::spec::SOCKET_DIR_TARGET))
     });
     match socket_dir {
         Some(m) if m["RW"].as_bool() == Some(false) => {}
@@ -343,7 +348,7 @@ fn check_node_only(cfg: &Config, c: &serde_json::Value) -> CheckResult {
             "route: node-only, dns: none. No network (podman `none`): the one way out is the node's \
              socket, mounted read-only at {}; {gateway} is loopback, where the MCP and model gateway \
              and both proxies are tunnels to the node; no gateway container or internal network",
-            crate::runner::podman::SOCKET_DIR_TARGET
+            super::spec::SOCKET_DIR_TARGET
         ),
     )
 }

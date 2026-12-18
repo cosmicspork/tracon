@@ -30,7 +30,7 @@ use std::time::{Duration, Instant};
 
 use tracon::boundary::Backend as _;
 use tracon::config::{Config, HarnessListen};
-use tracon::runner::podman::RunSpec;
+use tracon::driver::podman::RunSpec;
 use tracon::runner::sandbox_files::{self, FilesStore};
 use tracon::runner::{Mount, RunKind, RunLabels, Runner, RunnerCommand};
 
@@ -98,7 +98,7 @@ impl Rig {
         let mut spec = RunSpec::from_config(cfg);
         spec.image = self.image.clone();
         spec.extra_mounts = mounts;
-        tracon::boundary::podman::protocol_runner(&Arc::new(cfg.clone()), spec)
+        tracon::driver::podman::protocol_runner(&Arc::new(cfg.clone()), spec)
     }
 
     /// Where a harness in a sandbox reaches the node's harness listener:
@@ -118,8 +118,8 @@ impl Rig {
         }
     }
 
-    async fn backend(&self, cfg: &Config) -> tracon::boundary::podman::PodmanBackend {
-        tracon::boundary::podman::PodmanBackend::detect(&Arc::new(cfg.clone())).await
+    async fn backend(&self, cfg: &Config) -> tracon::driver::Boundary {
+        tracon::driver::Boundary::for_config(&Arc::new(cfg.clone())).unwrap()
     }
 }
 

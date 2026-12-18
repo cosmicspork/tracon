@@ -814,7 +814,12 @@ Mac (each sandbox capability-dropped with no network at all, its one route the s
 protocol's socket to the node) and Kubernetes (one sandbox pod per run, a NetworkPolicy
 making the node pod's sandbox port its only route). Over that one connection the node
 serves the MCP and model gateway, the allowlist CONNECT proxy and the egress proxy as
-tunnels on the sandbox's loopback. All answer the same checks behind the same seam. The
+tunnels on the sandbox's loopback. All answer the same checks behind the same seam.
+A runtime is a driver (`driver::Driver`, listed in `driver::registry`): it makes,
+reaches, reads back and removes sandboxes and proves its own boundary, while what the
+node does the same way on every runtime (runners over the sandbox protocol, egress
+grants, the trees it keeps in its files store) is written once over any driver
+(`driver::Boundary`). Podman is a driver today; Apple and Kubernetes follow. The
 harness reaches exactly two things: allowlisted provider hosts through the proxy, and
 the node through the forward. A third tunnel carries the node's per-client egress proxy,
 which opens nothing to a caller that presents no grant. The proxy never dials this machine or its link for a grant. In a cluster it sits

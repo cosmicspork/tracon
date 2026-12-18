@@ -720,7 +720,7 @@ pub fn uninstall() -> Result<()> {
         let _ = run("systemctl", &["--user", "disable", "--now", LINUX_UNIT]);
         // The gateway has its own unit so a node restart leaves it running;
         // uninstalling the node takes it too.
-        let gateway = crate::boundary::podman::setup::GATEWAY_UNIT;
+        let gateway = crate::driver::podman::setup::GATEWAY_UNIT;
         let _ = run("systemctl", &["--user", "disable", "--now", gateway]);
         if let Some(dir) = path.parent() {
             let unit = dir.join(gateway);
@@ -815,7 +815,7 @@ mod tests {
         }
         // `process` or `none` would leave the node's podman clients, git and
         // helpers behind; the sandboxes it leaves running are kept out of the
-        // unit's cgroup instead (`provider::podman::outside_the_service`).
+        // unit's cgroup instead (`driver::podman::cli::outside_the_service`).
         let kill_mode = text
             .lines()
             .filter_map(|l| l.trim().strip_prefix("KillMode="))

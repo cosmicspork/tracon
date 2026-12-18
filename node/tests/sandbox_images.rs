@@ -26,9 +26,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use tracon::config::{Config, HarnessListen};
-use tracon::provider::podman::PodmanProvider;
+use tracon::driver::podman::RunSpec;
+use tracon::driver::AsProvider;
 use tracon::provider::{Bootstrap, ImageIdentity, Resources, SandboxProvider as _};
-use tracon::runner::podman::RunSpec;
 use tracon::runner::{Mount, Runner, RunnerCommand};
 use tracon::sandbox_images::{Held, Lockfile, SnapshotInputs};
 
@@ -107,11 +107,11 @@ impl Rig {
         let mut spec = RunSpec::for_harness(&self.cfg, "claude");
         spec.image = image.to_string();
         spec.extra_mounts = mounts;
-        tracon::boundary::podman::protocol_runner(&std::sync::Arc::new(self.cfg.clone()), spec)
+        tracon::driver::podman::protocol_runner(&std::sync::Arc::new(self.cfg.clone()), spec)
     }
 
-    fn provider(&self) -> Arc<PodmanProvider> {
-        Arc::new(PodmanProvider::from_config(
+    fn provider(&self) -> Arc<AsProvider> {
+        Arc::new(tracon::driver::podman::provider(
             &self.cfg,
             RunSpec::from_config(&self.cfg),
         ))
@@ -260,7 +260,7 @@ async fn the_node_fetches_its_bundle_and_runs_harnesses_from_it_in_the_base_imag
     // base image, as its own user.
     for harness in ["claude", "native"] {
         assert_eq!(
-            tracon::runner::podman::RunSpec::for_harness(&rig.cfg, harness).image,
+            tracon::driver::podman::RunSpec::for_harness(&rig.cfg, harness).image,
             pinned
         );
     }
@@ -556,8 +556,7 @@ async fn a_repository_prepares_once_and_its_sessions_fork_from_the_snapshot() {
         .finish_repo_image(&row, Ok(&snapshot), "", &[])
         .unwrap();
     let backend =
-        tracon::boundary::podman::PodmanBackend::detect(&std::sync::Arc::new(rig.cfg.clone()))
-            .await;
+        tracon::driver::Boundary::for_config(&std::sync::Arc::new(rig.cfg.clone())).unwrap();
     assert_eq!(
         tracon::sandbox_images::current(&backend, &store, &repo, &key)
             .await

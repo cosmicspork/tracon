@@ -31,81 +31,26 @@
 //!
 //! **Cgroup.** A sandbox the node leaves running for its next process must
 //! not go down with this one, so `podman` runs without systemd's
-//! `INVOCATION_ID` ([`outside_the_service`]).
+//! `INVOCATION_ID` ([`super::cli::outside_the_service`]).
 //!
 //! Isolation is read back from `podman inspect`, never from inside.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::time::Duration;
 
-use async_trait::async_trait;
 use sha2::{Digest as _, Sha256};
 use tracon_sandbox::carrier::{bind_unix_labelled, label_path, Listener};
 use tracon_sandbox::node::{SandboxConn, SandboxError, SandboxServer};
 
-use super::capabilities::{
-    Capabilities, Dns, ImageIdentityKind, Privilege, Route, RuntimeSocket, Tier,
+use super::cli::CliError;
+use super::spec::{RunSpec, SandboxEntry, SandboxLaunch, SANDBOX_LABEL, SOCKET_DIR_TARGET};
+use super::PodmanDriver;
+use crate::driver::{CreateSpec, Observed, BUNDLE_TARGET};
+use crate::provider::capabilities::{Capabilities, Dns, Route};
+use crate::provider::{
+    Capacity, Handle, ImageIdentity, Network, ProviderError, Resources, SnapshotId, Status,
 };
-use super::described::{size, Described, Figures, Fitting, Keys};
-use super::{
-    Capacity, CreateSpec, Handle, ImageIdentity, Network, ProviderError, ProviderKind, Resources,
-    SandboxProvider, SnapshotId, Status,
-};
-use crate::runner::podman::{
-    RunSpec, SandboxEntry, SandboxLaunch, BUNDLE_TARGET, SANDBOX_LABEL, SOCKET_DIR_TARGET,
-};
-
-/// Podman as it describes itself (`provider::described`). What today's
-/// boundary checks establish: no network but the node's socket, and no DNS.
-pub static DESCRIBED: Described = Described::new(
-    ProviderKind::Podman,
-    Capabilities {
-        tier: Tier::Container,
-        route: Route::NodeOnly,
-        dns: Dns::None,
-        privilege: Privilege::Unprivileged,
-        runtime_socket: RuntimeSocket::Absent,
-        image_identity: ImageIdentityKind::Exact,
-    },
-    "Podman runtime",
-    Keys {
-        memory: "runtime.podman.memory",
-        check_memory: "runtime.podman.memory",
-        cpu: "runtime.podman.cpu",
-    },
-    Some(
-        "start the container runtime, or set `podman` under [boundary] in node.toml, then \
-         restart the node",
-    ),
-    figures,
-);
-
-/// `[runtime.podman]`: one figure for every sandbox, a repository's own
-/// held between `min_memory` and `max_memory`.
-fn figures(cfg: &crate::config::Config) -> Figures {
-    let podman = &cfg.runtime.podman;
-    let memory = size(&podman.memory);
-    Figures {
-        max_sessions: podman.max_sessions.or(cfg.placement.local_limit),
-        max_checks: Some(
-            podman
-                .max_checks
-                .unwrap_or(crate::config::limits::DEFAULT_MAX_CHECKS)
-                .max(1),
-        ),
-        memory,
-        check_memory: memory,
-        fitting: Fitting::Made {
-            min: size(&podman.min_memory).map(|bytes| (bytes, "runtime.podman.min_memory")),
-            max: size(&podman.max_memory).map(|bytes| (bytes, "runtime.podman.max_memory")),
-        },
-        cpu: podman.cpu,
-        disk_bytes: None,
-        check_sizing: None,
-    }
-}
 
 /// The label the node's socket is created with, so a container may connect.
 const SOCKET_CONTEXT: &str = "system_u:system_r:container_t:s0";
@@ -116,78 +61,7 @@ const SOCKET_NAME: &str = "node.sock";
 /// Linux's `sun_path`, including the terminating NUL.
 const SUN_PATH_MAX: usize = 108;
 
-/// How the node runs `podman`. A trait so tests can stand in for it.
-#[async_trait]
-pub trait PodmanCli: Send + Sync {
-    /// Run `podman` with `args`, and `env` added to its own environment;
-    /// stdout, or stderr as the error.
-    async fn run(&self, args: &[String], env: &[(String, String)]) -> Result<String, CliError>;
-}
-
-#[derive(Debug, thiserror::Error)]
-pub enum CliError {
-    #[error("{0}")]
-    Failed(String),
-    #[error("run podman: {0}")]
-    Spawn(std::io::Error),
-}
-
-impl CliError {
-    fn not_found(&self) -> bool {
-        matches!(self, CliError::Failed(text)
-            if text.contains("no such container") || text.contains("no such object"))
-    }
-}
-
-impl From<CliError> for ProviderError {
-    fn from(error: CliError) -> Self {
-        ProviderError::Failed(error.to_string())
-    }
-}
-
-/// The real `podman`, through the path guard.
-pub struct SystemCli {
-    pub bin: String,
-}
-
-#[async_trait]
-impl PodmanCli for SystemCli {
-    async fn run(&self, args: &[String], env: &[(String, String)]) -> Result<String, CliError> {
-        let bin = crate::config::path_guard::program("boundary.podman", &self.bin)
-            .map_err(CliError::Spawn)?;
-        let mut command = tokio::process::Command::new(bin);
-        outside_the_service(&mut command);
-        let out = command
-            .args(args)
-            .envs(env.iter().cloned())
-            .env("PATH", crate::config::path_guard::child_path())
-            .stdin(std::process::Stdio::null())
-            .kill_on_drop(true)
-            .output()
-            .await
-            .map_err(CliError::Spawn)?;
-        if out.status.success() {
-            Ok(String::from_utf8_lossy(&out.stdout).into_owned())
-        } else {
-            Err(CliError::Failed(super::failure_text(&out)))
-        }
-    }
-}
-
-/// Run `podman` so a sandbox's conmon gets a cgroup of its own rather than
-/// staying in the node's. Podman moves conmon into a `libpod-conmon-<id>.scope`
-/// unless `INVOCATION_ID` is set, which systemd sets for a service and Podman
-/// takes to mean the unit is meant to own the container. Under
-/// `tracon.service` that left conmon in the unit's cgroup, where stopping or
-/// restarting the unit killed it, and with it every sandbox `detach_all` had
-/// left for the next node process. Without it, the unit's stop still reaches
-/// the node and everything it spawned, and a left sandbox that is never taken
-/// back still ends itself once its redials run out (`--rm` removes it).
-pub fn outside_the_service(command: &mut tokio::process::Command) {
-    command.env_remove("INVOCATION_ID");
-}
-
-/// What the provider is configured with.
+/// What the driver makes every sandbox with.
 #[derive(Debug, Clone)]
 pub struct PodmanOptions {
     /// The boundary each sandbox gets: network, gateway, the gate, the
@@ -222,30 +96,11 @@ pub struct PodmanOptions {
     pub resources: Resources,
 }
 
-pub struct PodmanProvider {
-    cli: Box<dyn PodmanCli>,
-    options: PodmanOptions,
-    /// Bound at create, taken by the first connect.
-    listeners: Mutex<HashMap<String, Listener>>,
-}
-
-impl PodmanProvider {
-    pub fn new(options: PodmanOptions) -> Self {
-        let bin = options.spec.podman_bin.clone();
-        Self::with_cli(options, Box::new(SystemCli { bin }))
-    }
-
-    pub fn with_cli(options: PodmanOptions, cli: Box<dyn PodmanCli>) -> Self {
-        PodmanProvider {
-            cli,
-            options,
-            listeners: Mutex::new(HashMap::new()),
-        }
-    }
-
-    /// The provider a node configured for it runs with, around `spec`.
+impl PodmanOptions {
+    /// What a node configured for Podman makes its sandboxes with, around
+    /// `spec`.
     pub fn from_config(cfg: &crate::config::Config, spec: RunSpec) -> Self {
-        Self::new(PodmanOptions {
+        PodmanOptions {
             spec,
             bundle: crate::bundle::effective(cfg).unwrap_or_default(),
             socket_dir: cfg.sandbox_socket_dir(),
@@ -262,9 +117,11 @@ impl PodmanProvider {
                 .collect(),
             service_bundles: service_bundles(cfg),
             resources: cfg.podman_resources(),
-        })
+        }
     }
+}
 
+impl PodmanDriver {
     pub fn options(&self) -> &PodmanOptions {
         &self.options
     }
@@ -322,9 +179,17 @@ impl PodmanProvider {
             true => self.options.spec.image.as_str(),
             false => spec.image,
         };
-        self.options
-            .spec
+        self.spec_for(spec.harness)
             .sandbox_args(name, image, spec.mounts, &launch, create_only)
+    }
+
+    /// The boundary's spec, with the state layout of `harness`.
+    fn spec_for(&self, harness: &str) -> std::borrow::Cow<'_, RunSpec> {
+        let spec = &self.options.spec;
+        if spec.harness == harness {
+            return std::borrow::Cow::Borrowed(spec);
+        }
+        std::borrow::Cow::Owned(spec.for_layout(harness))
     }
 
     /// How the supervisor starts in `image`: an image with an entrypoint of
@@ -343,7 +208,7 @@ impl PodmanProvider {
         ];
         let text = match self.cli(&inspect).await {
             Ok(text) => text,
-            Err(_) if crate::boundary::podman::local_only(image) => {
+            Err(_) if crate::boundary::local_only(image) => {
                 return Err(ProviderError::Failed(format!(
                     "{image} is no longer in Podman's store: a rebuild of its tag replaced \
                      it, or it was removed. No registry holds a localhost/ image, so it is \
@@ -511,7 +376,7 @@ impl PodmanProvider {
     }
 }
 
-impl PodmanProvider {
+impl PodmanDriver {
     /// The configuration of the image `reference` (`podman image inspect`).
     async fn image_inspect(&self, reference: &str) -> Result<serde_json::Value, ProviderError> {
         let text = self
@@ -779,13 +644,11 @@ fn node_only_route(c: &serde_json::Value) -> Route {
     }
 }
 
-#[async_trait]
-impl SandboxProvider for PodmanProvider {
-    fn kind(&self) -> ProviderKind {
-        ProviderKind::Podman
-    }
-
-    async fn create(&self, spec: &CreateSpec<'_>) -> Result<Handle, ProviderError> {
+impl PodmanDriver {
+    pub(super) async fn create_sandbox(
+        &self,
+        spec: &CreateSpec<'_>,
+    ) -> Result<Handle, ProviderError> {
         let name = match spec.name {
             Some(name) if !name.is_empty() => name.to_string(),
             _ => crate::config::resource_name(&format!(
@@ -820,7 +683,7 @@ impl SandboxProvider for PodmanProvider {
             Ok(_) => Ok(handle),
             Err(error) => {
                 // A failed run can still leave the container behind.
-                let _ = self.destroy(&handle).await;
+                let _ = self.destroy_sandbox(&handle).await;
                 Err(error.into())
             }
         }
@@ -830,7 +693,7 @@ impl SandboxProvider for PodmanProvider {
     /// connection that fails its handshake is not the supervisor's, and
     /// the next is waited for; a sandbox that stops first fails at once,
     /// with what it wrote.
-    async fn connect(
+    pub(super) async fn connect_sandbox(
         &self,
         handle: &Handle,
         server: &SandboxServer,
@@ -865,7 +728,7 @@ impl SandboxProvider for PodmanProvider {
             let mut interval = tokio::time::interval(Duration::from_millis(500));
             loop {
                 interval.tick().await;
-                match self.status(handle).await {
+                match self.sandbox_status(handle).await {
                     Ok(Status::Starting | Status::Running) => {}
                     Ok(status) => return status,
                     Err(_) => return Status::Lost,
@@ -898,13 +761,13 @@ impl SandboxProvider for PodmanProvider {
         accepted
     }
 
-    async fn reattach(
+    pub(super) async fn reattach_sandbox(
         &self,
         handle: &Handle,
         server: &SandboxServer,
         conn: &SandboxConn,
     ) -> Result<(), ProviderError> {
-        match self.status(handle).await? {
+        match self.sandbox_status(handle).await? {
             Status::Running => {}
             status => {
                 return Err(ProviderError::Failed(format!(
@@ -920,7 +783,7 @@ impl SandboxProvider for PodmanProvider {
 
     /// Stop (the supervisor tears its processes down on the stop signal,
     /// and `--stop-timeout` bounds how long it may take), then remove.
-    async fn destroy(&self, handle: &Handle) -> Result<(), ProviderError> {
+    pub(super) async fn destroy_sandbox(&self, handle: &Handle) -> Result<(), ProviderError> {
         self.listeners.lock().unwrap().remove(&handle.0);
         let timeout = self.options.spec.stop_timeout_secs.to_string();
         let _ = self
@@ -944,7 +807,7 @@ impl SandboxProvider for PodmanProvider {
         removed.map(|_| ()).map_err(Into::into)
     }
 
-    async fn status(&self, handle: &Handle) -> Result<Status, ProviderError> {
+    pub(super) async fn sandbox_status(&self, handle: &Handle) -> Result<Status, ProviderError> {
         let c = match self.inspect(handle).await {
             Err(ProviderError::NotFound(_)) => return Ok(Status::Lost),
             other => other?,
@@ -962,22 +825,10 @@ impl SandboxProvider for PodmanProvider {
         })
     }
 
-    async fn snapshot_as(
-        &self,
-        handle: &Handle,
-        reference: &str,
-        labels: &[(String, String)],
-    ) -> Result<SnapshotId, ProviderError> {
-        PodmanProvider::snapshot_as(self, handle, reference, labels).await
-    }
-
-    async fn image_identity(&self, handle: &Handle) -> Result<ImageIdentity, ProviderError> {
+    /// One `podman inspect`, and the image's own for its identity.
+    pub(super) async fn observe_sandbox(&self, handle: &Handle) -> Result<Observed, ProviderError> {
         let c = self.inspect(handle).await?;
-        self.identity_of(&c).await
-    }
-
-    async fn network(&self, handle: &Handle) -> Result<Network, ProviderError> {
-        let c = self.inspect(handle).await?;
+        let image = self.identity_of(&c).await?;
         let socket = format!(
             "unix:{}",
             self.socket_dir(&handle.0).join(SOCKET_NAME).display()
@@ -986,14 +837,22 @@ impl SandboxProvider for PodmanProvider {
         if node_only_route(&c) == Route::Unverified {
             destinations.extend(networks(&c).into_iter().map(|n| format!("network:{n}")));
         }
-        Ok(Network {
-            destinations,
-            dns: Dns::None,
+        Ok(Observed {
+            isolation: self.isolation_of(handle, &c, &image),
+            network: Network {
+                destinations,
+                dns: Dns::None,
+            },
+            image,
         })
     }
 
-    async fn verify_isolation(&self, handle: &Handle) -> Result<Capabilities, ProviderError> {
-        let c = self.inspect(handle).await?;
+    fn isolation_of(
+        &self,
+        handle: &Handle,
+        c: &serde_json::Value,
+        image: &ImageIdentity,
+    ) -> Result<Capabilities, ProviderError> {
         let labels = &c["Config"]["Labels"];
         let (key, value) = SANDBOX_LABEL.split_once('=').expect("label is key=value");
         if labels[key].as_str() != Some(value) {
@@ -1003,33 +862,27 @@ impl SandboxProvider for PodmanProvider {
             )));
         }
         let mut found = breaches(
-            &c,
+            c,
             &self.options.bundle,
             tracon_sandbox::carrier::selinux_enabled(),
         );
         found.extend(
-            other_binds(&c)
+            other_binds(c)
                 .into_iter()
                 .map(|d| format!("a host path is bind-mounted at {d}")),
         );
         if !found.is_empty() {
             return Err(ProviderError::Failed(found.join("; ")));
         }
-        let (route, dns) = (node_only_route(&c), Dns::None);
-        let image_identity = self.identity_of(&c).await?.kind();
         Ok(Capabilities {
-            route,
-            dns,
-            image_identity,
-            ..self.capabilities()
+            route: node_only_route(c),
+            dns: Dns::None,
+            image_identity: image.kind(),
+            ..super::DESCRIBED.capabilities
         })
     }
 
-    fn capabilities(&self) -> Capabilities {
-        DESCRIBED.capabilities
-    }
-
-    async fn capacity(&self) -> Result<Capacity, ProviderError> {
+    pub(super) async fn count_sandboxes(&self) -> Result<Capacity, ProviderError> {
         // Every node on the container host labels its sandboxes alike; only
         // the name says which are this node's.
         let text = self
@@ -1055,9 +908,13 @@ impl SandboxProvider for PodmanProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::driver::podman::cli::PodmanCli;
+    use crate::driver::Driver as _;
     use crate::provider::{Bootstrap, Resources};
     use crate::runner::Mount;
+    use async_trait::async_trait;
     use std::sync::Arc;
+    use std::sync::Mutex;
 
     /// One `podman` call: its argv, and what was added to its environment.
     type Call = (Vec<String>, Vec<(String, String)>);
@@ -1119,7 +976,7 @@ mod tests {
     }
 
     struct Setup {
-        provider: PodmanProvider,
+        provider: PodmanDriver,
         fake: Fake,
         dir: tempfile::TempDir,
     }
@@ -1139,7 +996,7 @@ mod tests {
             "/root/.claude",
             false,
         )];
-        let provider = PodmanProvider::with_cli(
+        let provider = PodmanDriver::with_cli(
             PodmanOptions {
                 spec,
                 bundle,
@@ -1185,6 +1042,7 @@ mod tests {
     ) -> Result<Handle, ProviderError> {
         s.provider
             .create(&CreateSpec {
+                harness: "claude",
                 name: Some(name),
                 image,
                 resources: &Resources::default(),
@@ -1205,16 +1063,6 @@ mod tests {
             .find(|(args, _)| args[0] == "run")
             .cloned()
             .unwrap()
-    }
-
-    #[test]
-    fn podman_runs_without_the_services_invocation_id_so_conmon_leaves_its_cgroup() {
-        let mut command = tokio::process::Command::new("podman");
-        command.env("INVOCATION_ID", "0123abcd");
-        outside_the_service(&mut command);
-        let envs: Vec<_> = command.as_std().get_envs().collect();
-        // `None` is a removal: the child does not inherit it either.
-        assert_eq!(envs, [(std::ffi::OsStr::new("INVOCATION_ID"), None)]);
     }
 
     #[tokio::test]
@@ -1429,17 +1277,22 @@ mod tests {
         *s.fake.inspect.lock().unwrap() = Some(inspected(&s).to_string());
         let handle = Handle("tracon-h-1".into());
         assert_eq!(
-            s.provider.verify_isolation(&handle).await.unwrap(),
-            s.provider.capabilities()
+            s.provider
+                .observe(&handle)
+                .await
+                .unwrap()
+                .isolation
+                .unwrap(),
+            super::super::DESCRIBED.capabilities
         );
         assert_eq!(s.provider.status(&handle).await.unwrap(), Status::Running);
         assert_eq!(
-            s.provider.image_identity(&handle).await.unwrap(),
+            s.provider.observe(&handle).await.unwrap().image,
             ImageIdentity::Exact {
                 digest: "sha256:29d3eabf".into()
             }
         );
-        let network = s.provider.network(&handle).await.unwrap();
+        let network = s.provider.observe(&handle).await.unwrap().network;
         assert_eq!(network.dns, Dns::None);
         assert!(network.destinations[0].starts_with("unix:"), "{network:?}");
 
@@ -1449,7 +1302,13 @@ mod tests {
         doc[0]["NetworkSettings"]["Networks"] = serde_json::json!({"podman": {}});
         *s.fake.inspect.lock().unwrap() = Some(doc.to_string());
         assert_eq!(
-            s.provider.verify_isolation(&handle).await.unwrap().route,
+            s.provider
+                .observe(&handle)
+                .await
+                .unwrap()
+                .isolation
+                .unwrap()
+                .route,
             Route::Unverified
         );
     }
@@ -1495,7 +1354,13 @@ mod tests {
             let mut doc = inspected(&s);
             *doc[0].pointer_mut(pointer).unwrap() = value;
             *s.fake.inspect.lock().unwrap() = Some(doc.to_string());
-            let error = s.provider.verify_isolation(&handle).await.unwrap_err();
+            let error = s
+                .provider
+                .observe(&handle)
+                .await
+                .unwrap()
+                .isolation
+                .unwrap_err();
             assert!(error.to_string().contains(expect), "{pointer}: {error}");
         }
     }
@@ -1523,9 +1388,15 @@ mod tests {
         doc[0]["NetworkSettings"]["Networks"] = serde_json::json!({"none": {"IPAddress": ""}});
         *s.fake.inspect.lock().unwrap() = Some(doc.to_string());
         let handle = Handle("tracon-h-1".into());
-        let caps = s.provider.verify_isolation(&handle).await.unwrap();
+        let caps = s
+            .provider
+            .observe(&handle)
+            .await
+            .unwrap()
+            .isolation
+            .unwrap();
         assert_eq!((caps.route, caps.dns), (Route::NodeOnly, Dns::None));
-        let network = s.provider.network(&handle).await.unwrap();
+        let network = s.provider.observe(&handle).await.unwrap().network;
         assert_eq!(network.destinations.len(), 1, "{:?}", network.destinations);
         assert!(network.destinations[0].starts_with("unix:"));
         assert!(!s
@@ -1541,7 +1412,13 @@ mod tests {
         doc[0]["HostConfig"]["NetworkMode"] = serde_json::json!("bridge");
         *s.fake.inspect.lock().unwrap() = Some(doc.to_string());
         assert_eq!(
-            s.provider.verify_isolation(&handle).await.unwrap().route,
+            s.provider
+                .observe(&handle)
+                .await
+                .unwrap()
+                .isolation
+                .unwrap()
+                .route,
             Route::Unverified
         );
 
@@ -1553,7 +1430,13 @@ mod tests {
             .unwrap()
             .push(serde_json::json!({"Type": "bind", "Source": "/home", "Destination": "/home", "RW": true}));
         *s.fake.inspect.lock().unwrap() = Some(doc.to_string());
-        let error = s.provider.verify_isolation(&handle).await.unwrap_err();
+        let error = s
+            .provider
+            .observe(&handle)
+            .await
+            .unwrap()
+            .isolation
+            .unwrap_err();
         assert!(
             error.to_string().contains("bind-mounted at /home"),
             "{error}"
@@ -1627,8 +1510,11 @@ mod tests {
 #[cfg(test)]
 mod snapshot_tests {
     use super::*;
-    use crate::runner::podman::RunSpec;
+    use crate::driver::podman::cli::PodmanCli;
+    use crate::driver::Driver as _;
+    use async_trait::async_trait;
     use std::sync::Arc;
+    use std::sync::Mutex;
 
     /// A container made from `localhost/base`, and that image with a
     /// snapshot of it once committed.
@@ -1670,11 +1556,11 @@ mod snapshot_tests {
         }
     }
 
-    fn provider(fake: &Fake, dir: &Path) -> PodmanProvider {
+    fn provider(fake: &Fake, dir: &Path) -> PodmanDriver {
         let bundle = dir.join("bundle");
         std::fs::create_dir_all(bundle.join("bin")).unwrap();
         std::fs::write(bundle.join("bin/tracon-sandbox"), b"").unwrap();
-        PodmanProvider::with_cli(
+        PodmanDriver::with_cli(
             PodmanOptions {
                 spec: RunSpec::from_config(&crate::config::Config::default()),
                 bundle,
@@ -1752,7 +1638,7 @@ mod snapshot_tests {
             .tempdir_in("/tmp")
             .unwrap();
         let p = provider(&fake, dir.path());
-        let derived = p.image_identity(&Handle("fork-1".into())).await.unwrap();
+        let derived = p.observe(&Handle("fork-1".into())).await.unwrap().image;
         assert_eq!(
             derived,
             ImageIdentity::Derived {
@@ -1760,7 +1646,7 @@ mod snapshot_tests {
                 actual: "sha256:snap".into(),
             }
         );
-        let exact = p.image_identity(&Handle("prep".into())).await.unwrap();
+        let exact = p.observe(&Handle("prep".into())).await.unwrap().image;
         assert_eq!(
             exact,
             ImageIdentity::Exact {

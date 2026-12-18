@@ -29,8 +29,8 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 use tracon::config::{Config, HarnessListen, Provider, SHAPE_ANTHROPIC};
+use tracon::driver::podman::RunSpec;
 use tracon::gateway::proxy::{Allowlist, GrantSpec, Granted, Grants, Refusal, Resolve};
-use tracon::runner::podman::RunSpec;
 use tracon::runner::{Mount, Runner, RunnerCommand, SecretEnv};
 
 use support::fake::FakeAdapter;
@@ -279,7 +279,7 @@ impl Rig {
     }
 
     fn runner(&self, mounts: Vec<Mount>) -> Arc<dyn Runner> {
-        tracon::boundary::podman::protocol_runner(&Arc::new(self.cfg.clone()), self.spec(mounts))
+        tracon::driver::podman::protocol_runner(&Arc::new(self.cfg.clone()), self.spec(mounts))
     }
 
     fn command(&self, what: &str, script: &str) -> RunnerCommand {
@@ -644,10 +644,9 @@ async fn the_checks_verify_the_single_route() {
     let state = rig.volume("state");
     let spec = rig.spec(vec![Mount::volume(&state, "/home/harness/.claude", false)]);
     let mut checks =
-        tracon::boundary::podman::checks::probe_checks(&rig.cfg, &spec, &rig.name("probe")).await;
+        tracon::driver::podman::checks::probe_checks(&rig.cfg, &spec, &rig.name("probe")).await;
     // The deep check runs in the configured harness image.
-    let egress =
-        tracon::boundary::podman::checks::check_egress(&rig.cfg, &rig.name("egress")).await;
+    let egress = tracon::driver::podman::checks::check_egress(&rig.cfg, &rig.name("egress")).await;
     checks.push(egress);
     for check in &checks {
         eprintln!("{:?}: {} {}", check.id, check.ok, check.detail);
@@ -670,7 +669,7 @@ async fn the_checks_verify_the_single_route() {
     };
     report.checks.extend(checks);
     let caps =
-        tracon::provider::capabilities::from_checks(&tracon::provider::podman::DESCRIBED, &report);
+        tracon::provider::capabilities::from_checks(&tracon::driver::podman::DESCRIBED, &report);
     let value = |name: &str| {
         caps.lines
             .iter()

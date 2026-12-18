@@ -924,7 +924,7 @@ impl AppleProvider {
         // `container` asks a registry for any image its store lacks, and
         // for a localhost/ one that is nowhere: tens of seconds, then a
         // refused connection.
-        if crate::boundary::podman::local_only(image) {
+        if crate::boundary::local_only(image) {
             match self.cli(&["image", "inspect", image]).await {
                 Ok(_) => {}
                 Err(error) if error.not_found() => {

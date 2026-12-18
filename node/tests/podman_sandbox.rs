@@ -27,7 +27,7 @@ use std::time::Duration;
 
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tracon::config::{Config, HarnessListen};
-use tracon::runner::podman::RunSpec;
+use tracon::driver::podman::RunSpec;
 use tracon::runner::{Mount, Runner, RunnerCommand};
 
 use support::podman::{podman, requested};
@@ -97,7 +97,7 @@ impl Rig {
         let mut spec = RunSpec::from_config(&self.cfg);
         spec.image = self.image.clone();
         spec.extra_mounts = mounts;
-        tracon::boundary::podman::protocol_runner(&Arc::new(self.cfg.clone()), spec)
+        tracon::driver::podman::protocol_runner(&Arc::new(self.cfg.clone()), spec)
     }
 
     fn command(&self, what: &str, script: &str) -> RunnerCommand {

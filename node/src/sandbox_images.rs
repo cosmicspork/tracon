@@ -249,7 +249,7 @@ pub async fn resolve_base(
     configured: &str,
     arch: &str,
 ) -> Result<Option<String>, String> {
-    if crate::boundary::podman::local_only(configured) {
+    if crate::boundary::local_only(configured) {
         return Ok(None);
     }
     registry
@@ -265,7 +265,7 @@ pub async fn resolve_base(
 /// cannot be asked (offline, or a credential only Podman holds) leaves it to
 /// Podman to pull as configured, and what it holds is pinned.
 pub async fn pin_base_podman(configured: &str) -> Result<(String, bool), String> {
-    use crate::boundary::podman::{image_identity, podman};
+    use crate::driver::podman::cli::{image_identity, podman};
     async fn held(image: &str) -> bool {
         podman(&["image", "exists", image]).await.is_ok()
     }
@@ -349,7 +349,7 @@ pub fn snapshot_repository(repo: &Path) -> String {
 /// it.
 pub async fn snapshot_images() -> Vec<(String, String)> {
     let filter = format!("label={KEY_LABEL}");
-    let Ok(out) = crate::boundary::podman::podman(&[
+    let Ok(out) = crate::driver::podman::cli::podman(&[
         "images",
         "--filter",
         &filter,

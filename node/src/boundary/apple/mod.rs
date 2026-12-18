@@ -476,7 +476,7 @@ impl crate::runner::protocol::ImageIdentity for Images {
 }
 
 pub(crate) fn log_tail(bytes: &[u8]) -> String {
-    crate::boundary::podman::log_tail(bytes)
+    crate::boundary::log_tail(bytes)
 }
 
 #[async_trait]

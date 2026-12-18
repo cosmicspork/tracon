@@ -742,7 +742,7 @@ impl Guard {
     fn check_entry(&self, key: &'static str, value: &str) -> Result<(), Refusal> {
         match kind_of(key) {
             Some(PathKind::Executable) if key == "boundary.podman" => {
-                let candidates = crate::boundary::podman::podman_candidates();
+                let candidates = crate::driver::podman::cli::podman_candidates();
                 let refs: Vec<&Path> = candidates.iter().map(PathBuf::as_path).collect();
                 self.program_with(key, value, &refs).map(drop)
             }
