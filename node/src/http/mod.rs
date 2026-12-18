@@ -1799,7 +1799,7 @@ pub(crate) async fn verify_node(
         harnesses_json: serde_json::to_string(&harnesses).ok(),
         runtimes_json: serde_json::to_string(&offered_now(
             cfg,
-            backend.kind(),
+            backend.describe(),
             ready,
             match local {
                 true => failed.as_ref().map(|f| f.detail.clone()),
@@ -1833,11 +1833,11 @@ pub(crate) async fn verify_node(
 /// there now, as its boundary checks found.
 fn offered_now(
     cfg: &Config,
-    backend_kind: &str,
+    runtime: Option<&crate::provider::described::Described>,
     ready: bool,
     failed: Option<String>,
 ) -> Vec<crate::store::OfferedRuntime> {
-    let mut offered = crate::session::placing::offered(cfg, backend_kind);
+    let mut offered = crate::session::placing::offered(cfg, runtime);
     for runtime in &mut offered {
         let health = match ready {
             true => Ok(()),
@@ -1863,18 +1863,13 @@ const RUNTIMES_REFRESH: std::time::Duration = std::time::Duration::from_secs(30)
 pub(crate) fn refresh_runtimes(
     store: &Store,
     cfg: &Config,
-    backend_kind: &str,
+    runtime: Option<&crate::provider::described::Described>,
     id: &str,
 ) -> Option<NodeRow> {
     let mut row = store.get_node(id).ok().flatten()?;
     let ready = row.state == "ready";
-    let now = serde_json::to_string(&offered_now(
-        cfg,
-        backend_kind,
-        ready,
-        row.failed_detail.clone(),
-    ))
-    .ok()?;
+    let now =
+        serde_json::to_string(&offered_now(cfg, runtime, ready, row.failed_detail.clone())).ok()?;
     if row.runtimes_json.as_deref() == Some(now.as_str()) {
         return None;
     }
@@ -1893,8 +1888,8 @@ async fn runtimes_upkeep(s: AppState) {
     every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         every.tick().await;
-        let kind = s.manager.backend().kind().to_string();
-        if refresh_runtimes(s.store(), &s.cfg, &kind, &s.node_id).is_some() {
+        let runtime = s.manager.backend().describe();
+        if refresh_runtimes(s.store(), &s.cfg, runtime, &s.node_id).is_some() {
             if let Ok(v) = api::node_json(&s) {
                 s.manager.bus().publish(crate::stream::Frame::Node(v));
             }
@@ -2001,6 +1996,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = crate::store::Store::open(&dir.path().join("node.db")).unwrap();
         let cfg = crate::config::Config::default();
+        let runtime = Some(crate::provider::described::of(
+            crate::provider::ProviderKind::Podman,
+        ));
         let stale = r#"[{"runtime":"podman","ready":false,"not_ready":"its template has not been looked for yet"}]"#;
         let row = crate::store::NodeRow {
             id: "n1".into(),
@@ -2029,7 +2027,7 @@ mod tests {
             transfer_version: None,
         };
         store.put_node(&row).unwrap();
-        let fresh = super::refresh_runtimes(&store, &cfg, "podman", "n1").expect("it changed");
+        let fresh = super::refresh_runtimes(&store, &cfg, runtime, "n1").expect("it changed");
         let runtimes: Vec<crate::store::OfferedRuntime> =
             serde_json::from_str(fresh.runtimes_json.as_deref().unwrap()).unwrap();
         let podman = runtimes.iter().find(|r| r.runtime == "podman").unwrap();
@@ -2041,13 +2039,13 @@ mod tests {
         assert_eq!(stored.checked_at_ms, Some(5));
         assert_eq!(stored.state, "ready");
         // Nothing changed: nothing written, nothing for a hello to carry.
-        assert!(super::refresh_runtimes(&store, &cfg, "podman", "n1").is_none());
+        assert!(super::refresh_runtimes(&store, &cfg, runtime, "n1").is_none());
         // A refused node's runtimes say why, from its recorded check.
         let mut refused = stored.clone();
         refused.state = "refused".into();
         refused.failed_detail = Some("podman is not running".into());
         store.put_node(&refused).unwrap();
-        let again = super::refresh_runtimes(&store, &cfg, "podman", "n1").expect("it changed");
+        let again = super::refresh_runtimes(&store, &cfg, runtime, "n1").expect("it changed");
         assert!(again
             .runtimes_json
             .unwrap()
@@ -2156,6 +2154,9 @@ mod tests {
         impl Backend for EmptyPool {
             fn kind(&self) -> &'static str {
                 "kubernetes"
+            }
+            fn describe(&self) -> Option<&'static crate::provider::described::Described> {
+                Some(&crate::provider::kubernetes::DESCRIBED)
             }
             async fn setup(&self, _cfg: &Config, _rebuild: bool) -> Result<(), BoundaryError> {
                 Ok(())

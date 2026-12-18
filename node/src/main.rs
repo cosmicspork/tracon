@@ -1540,7 +1540,7 @@ async fn check_boundary(deep: bool) -> Result<()> {
 async fn local_boundary_check(cfg: &config::Config, deep: bool) -> serde_json::Value {
     let backend = boundary::backend_for(&std::sync::Arc::new(cfg.clone())).await;
     let report = backend.check_all(cfg, deep).await;
-    let providers: Vec<_> = tracon::provider::backend_report(backend.kind(), &report)
+    let providers: Vec<_> = tracon::provider::backend_report(backend.describe(), &report)
         .into_iter()
         .collect();
     serde_json::json!({ "checks": report, "providers": providers })

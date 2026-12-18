@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use serde::Serialize;
 
-use super::ProviderKind;
+use super::described::Described;
 use crate::config::Config;
 
 /// What a workload needs, against what the cluster's roomiest schedulable
@@ -96,12 +96,12 @@ impl std::fmt::Display for Fit {
 /// This node's machine, as Apple's and Podman's sandboxes are sized on it.
 #[derive(Clone)]
 pub struct HostRoom {
-    runtime: ProviderKind,
+    runtime: &'static Described,
     cfg: Arc<Config>,
 }
 
 impl HostRoom {
-    pub fn new(runtime: ProviderKind, cfg: &Arc<Config>) -> Self {
+    pub fn new(runtime: &'static Described, cfg: &Arc<Config>) -> Self {
         Self {
             runtime,
             cfg: cfg.clone(),
@@ -111,7 +111,7 @@ impl HostRoom {
     /// What one more sandbox needs, for a repository with `figure` as its
     /// own (`[[repo]] memory`).
     fn needs(&self, session: bool, figure: Option<u64>) -> super::memory::MemoryLimit {
-        super::memory::limit(&self.cfg, self.runtime, figure, None, !session)
+        super::memory::limit(&self.cfg, self.runtime.kind, figure, None, !session)
     }
 
     /// The memory a sandbox here is made with, for a repository with
@@ -146,7 +146,7 @@ pub(crate) mod tests {
     fn a_repositorys_figure_sizes_what_a_session_needs_here() {
         let mut cfg = Config::default();
         cfg.runtime.apple.memory = "6G".into();
-        let room = HostRoom::new(ProviderKind::Apple, &Arc::new(cfg));
+        let room = HostRoom::new(&crate::provider::apple::DESCRIBED, &Arc::new(cfg));
         assert_eq!(room.needs(true, None).bytes, Some(6 * GI));
         assert_eq!(room.needs(false, None).bytes, Some(6 * GI));
         assert_eq!(room.sandbox_memory(true, None), None);

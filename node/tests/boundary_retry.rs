@@ -40,6 +40,9 @@ impl Backend for Flaky {
     fn kind(&self) -> &'static str {
         "local"
     }
+    fn describe(&self) -> Option<&'static tracon::provider::described::Described> {
+        None
+    }
     async fn setup(&self, cfg: &Config, _rebuild: bool) -> Result<(), BoundaryError> {
         self.converge(cfg).await.map(|_| ())
     }

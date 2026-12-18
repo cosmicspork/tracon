@@ -304,6 +304,11 @@ pub struct HarnessImage {
 pub trait Backend: Send + Sync {
     /// `podman` or `kubernetes`; shown in logs and `/api/nodes`.
     fn kind(&self) -> &'static str;
+    /// The runtime this backend runs sandboxes on, as it describes itself
+    /// (`provider::described`): what shared code asks rather than deciding
+    /// by its kind. `None` for a backend that is no sandbox runtime (a test
+    /// double that runs on the host).
+    fn describe(&self) -> Option<&'static crate::provider::described::Described>;
     /// How much room the runtime has for one more session (on a cluster, with
     /// one check's pod), for placement (`provider::kubernetes::room`): `None` where it has no
     /// such measure and counts sessions alone, `Err` with why where it could

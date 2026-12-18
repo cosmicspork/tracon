@@ -2694,6 +2694,9 @@ mod tests {
         fn kind(&self) -> &'static str {
             "pulling"
         }
+        fn describe(&self) -> Option<&'static crate::provider::described::Described> {
+            None
+        }
         async fn setup(
             &self,
             _cfg: &Config,

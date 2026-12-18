@@ -43,11 +43,61 @@ use tracon_sandbox::node::{SandboxConn, SandboxServer};
 use super::capabilities::{
     Capabilities, Dns, ImageIdentityKind, Privilege, Route, RuntimeSocket, Tier,
 };
+use super::described::{size, Described, Figures, Fitting, Keys};
 use super::{
     Bootstrap, Capacity, CreateSpec, Handle, ImageIdentity, Network, ProviderError, ProviderKind,
     Resources, SandboxProvider, SnapshotId, Status,
 };
 use crate::runner::Mount;
+
+/// Apple Containerization as it describes itself (`provider::described`):
+/// each sandbox a VM of its own, whose root is the VM's.
+pub static DESCRIBED: Described = Described::new(
+    ProviderKind::Apple,
+    Capabilities {
+        tier: Tier::Microvm,
+        route: Route::NodeOnly,
+        dns: Dns::None,
+        privilege: Privilege::RootInVm,
+        // The container API server is reached over XPC on the host, and
+        // virtiofs relays no sockets into the VM.
+        runtime_socket: RuntimeSocket::Absent,
+        image_identity: ImageIdentityKind::Exact,
+    },
+    "Apple container runtime",
+    Keys {
+        memory: "runtime.apple.memory",
+        check_memory: "runtime.apple.memory",
+        cpu: "runtime.apple.cpu",
+    },
+    None,
+    figures,
+);
+
+/// `[runtime.apple]`: one figure for every VM, a repository's own held
+/// between `min_memory` and `max_memory`.
+fn figures(cfg: &crate::config::Config) -> Figures {
+    let apple = &cfg.runtime.apple;
+    let memory = size(&apple.memory);
+    Figures {
+        max_sessions: apple.max_sessions.or(cfg.placement.local_limit),
+        max_checks: Some(
+            apple
+                .max_checks
+                .unwrap_or(crate::config::limits::DEFAULT_MAX_CHECKS)
+                .max(1),
+        ),
+        memory,
+        check_memory: memory,
+        fitting: Fitting::Made {
+            min: size(&apple.min_memory).map(|bytes| (bytes, "runtime.apple.min_memory")),
+            max: size(&apple.max_memory).map(|bytes| (bytes, "runtime.apple.max_memory")),
+        },
+        cpu: apple.cpu,
+        disk_bytes: None,
+        check_sizing: None,
+    }
+}
 
 /// Where the bundle is mounted inside.
 pub const BUNDLE_TARGET: &str = "/opt/tracon";
@@ -1276,16 +1326,7 @@ impl SandboxProvider for AppleProvider {
     }
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities {
-            tier: Tier::Microvm,
-            route: Route::NodeOnly,
-            dns: Dns::None,
-            privilege: Privilege::RootInVm,
-            // The container API server is reached over XPC on the host, and
-            // virtiofs relays no sockets into the VM.
-            runtime_socket: RuntimeSocket::Absent,
-            image_identity: ImageIdentityKind::Exact,
-        }
+        DESCRIBED.capabilities
     }
 
     async fn capacity(&self) -> Result<Capacity, ProviderError> {

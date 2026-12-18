@@ -29,9 +29,13 @@ impl CheckId {
 
 /// What fixes a failed check, said by the node because only it knows its
 /// runtime and the error: a check id and an error string are a diagnosis,
-/// not an instruction. `runtime` is the node's own sandbox runtime
-/// (`podman`, `kubernetes`, `apple`), `None` when a row does not say.
-pub fn remedy(check: &str, detail: &str, runtime: Option<&str>) -> String {
+/// not an instruction. `runtime` is the node's own sandbox runtime, `None`
+/// when a row does not say.
+pub fn remedy(
+    check: &str,
+    detail: &str,
+    runtime: Option<&crate::provider::described::Described>,
+) -> String {
     const DEEP: &str = "run `tracon check-boundary --deep` at the node for detail";
     const SETUP: &str = "run `tracon setup` to bring the boundary in step, then restart the node";
     if crate::gc::is_disk_full(detail) {
@@ -40,17 +44,10 @@ pub fn remedy(check: &str, detail: &str, runtime: Option<&str>) -> String {
             crate::gc::DISK_FULL_HINT
         );
     }
-    match (check, runtime) {
-        ("runtime", Some("podman")) => {
-            "start the container runtime, or set `podman` under [boundary] in node.toml, then \
-             restart the node"
-                .into()
-        }
-        ("runtime", Some("kubernetes")) => format!(
-            "{DEEP}: the cluster, the node's service account and its sandbox pool are what this \
-             check reads; then Set up again under Settings › Nodes"
-        ),
-        ("runtime", _) => format!("{DEEP}, then Set up again under Settings › Nodes"),
+    let runtime_remedy = runtime.and_then(|runtime| runtime.runtime_remedy);
+    match (check, runtime_remedy) {
+        ("runtime", Some(remedy)) => remedy.into(),
+        ("runtime", None) => format!("{DEEP}, then Set up again under Settings › Nodes"),
         ("harness_unprivileged" | "no_runtime_socket", _) => {
             "run `tracon setup` to bring the base image and bundle back, then restart the node"
                 .into()
@@ -356,14 +353,24 @@ mod tests {
 #[cfg(test)]
 mod remedy_tests {
     use super::remedy;
+    use crate::provider::described::of;
+    use crate::provider::ProviderKind;
 
     /// The Podman wording only on Podman; a full disk points at room,
     /// whatever the runtime or check.
     #[test]
     fn a_remedy_fits_the_runtime_and_the_error() {
-        let podman = remedy("runtime", "podman is not running", Some("podman"));
+        let podman = remedy(
+            "runtime",
+            "podman is not running",
+            Some(of(ProviderKind::Podman)),
+        );
         assert!(podman.contains("[boundary] in node.toml"), "{podman}");
-        for runtime in [Some("kubernetes"), Some("apple"), None] {
+        for runtime in [
+            Some(of(ProviderKind::Kubernetes)),
+            Some(of(ProviderKind::Apple)),
+            None,
+        ] {
             let other = remedy("runtime", "access review: forbidden", runtime);
             assert!(!other.contains("podman"), "{runtime:?}: {other}");
             assert!(other.contains("check-boundary --deep"), "{other}");
@@ -371,12 +378,12 @@ mod remedy_tests {
         let full = remedy(
             "runtime",
             "harness bundle: io: No space left on device (os error 28)",
-            Some("kubernetes"),
+            Some(of(ProviderKind::Kubernetes)),
         );
         assert!(full.contains("`tracon gc`"), "{full}");
         assert!(full.contains("Set up again"), "{full}");
         assert!(!full.contains("podman"), "{full}");
-        assert!(remedy("egress", "", Some("podman")).contains("tracon setup"));
+        assert!(remedy("egress", "", Some(of(ProviderKind::Podman))).contains("tracon setup"));
         assert!(remedy("something_new", "", None).contains("check-boundary --deep"));
     }
 }

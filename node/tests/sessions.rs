@@ -5432,6 +5432,9 @@ impl tracon::boundary::Backend for RecordingBackend {
     fn kind(&self) -> &'static str {
         self.inner.kind()
     }
+    fn describe(&self) -> Option<&'static tracon::provider::described::Described> {
+        self.inner.describe()
+    }
     async fn setup(
         &self,
         cfg: &Config,
@@ -9152,6 +9155,9 @@ impl Keeping {
 impl tracon::boundary::Backend for Keeping {
     fn kind(&self) -> &'static str {
         self.0.kind()
+    }
+    fn describe(&self) -> Option<&'static tracon::provider::described::Described> {
+        self.0.describe()
     }
     async fn setup(
         &self,

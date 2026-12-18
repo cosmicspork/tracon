@@ -334,7 +334,7 @@ fn sized_runner(cfg: &Arc<Config>, spec: RunSpec) -> Arc<dyn Runner> {
 /// The machine that runs the containers, as its sandboxes are sized on it
 /// (`provider::room`).
 fn host_room(cfg: &Arc<Config>) -> crate::provider::room::HostRoom {
-    crate::provider::room::HostRoom::new(crate::provider::ProviderKind::Podman, cfg)
+    crate::provider::room::HostRoom::new(&crate::provider::podman::DESCRIBED, cfg)
 }
 
 /// The image the node's own short-lived containers (volume transfers and
@@ -368,6 +368,9 @@ impl Backend for PodmanBackend {
 
     fn kind(&self) -> &'static str {
         "podman"
+    }
+    fn describe(&self) -> Option<&'static crate::provider::described::Described> {
+        Some(&crate::provider::podman::DESCRIBED)
     }
 
     async fn setup(&self, cfg: &Config, rebuild: bool) -> Result<(), BoundaryError> {

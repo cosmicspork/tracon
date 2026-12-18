@@ -10190,7 +10190,7 @@ pub(crate) async fn recheck_boundary_with(
         .await
         .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     // The node's own runtime, shown beside its checks.
-    let mut providers: Vec<_> = crate::provider::backend_report(backend.kind(), &report)
+    let mut providers: Vec<_> = crate::provider::backend_report(backend.describe(), &report)
         .into_iter()
         .collect();
     // A cluster's room for a session, which placement counts beside the

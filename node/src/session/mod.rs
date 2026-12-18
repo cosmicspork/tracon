@@ -4259,7 +4259,8 @@ impl Manager {
     ) -> anyhow::Result<()> {
         use crate::provider::{Placement, ProviderKind, Room};
         let resolved = placing::resolve(&self.cfg, channel, origin);
-        let local_kind = ProviderKind::of_backend(self.backend.kind());
+        let local = self.backend.describe();
+        let local_kind = local.map(|runtime| runtime.kind);
         let runs_on = |kind: Option<ProviderKind>| {
             let Some(kind) = kind else { return };
             if let Err(error) =
@@ -4280,10 +4281,10 @@ impl Manager {
         }
         let _deciding = self.slots.deciding().await;
         let mut providers = Vec::new();
-        if let Some(kind) = local_kind {
+        if let Some(runtime) = local {
             let node = self.store.get_node(&self.node_id).ok().flatten();
             let mut local = placing::local_candidate(
-                kind,
+                runtime,
                 placing::node_health(node.as_ref()),
                 self.running_locally(id).await,
                 local_limit,
@@ -4343,9 +4344,9 @@ impl Manager {
         origin: Option<&std::path::Path>,
     ) -> Option<String> {
         let resolved = placing::resolve(&self.cfg, channel, origin);
-        let kind = crate::provider::ProviderKind::of_backend(self.backend.kind())?;
+        let runtime = self.backend.describe()?;
         let node = self.store.get_node(&self.node_id).ok().flatten();
-        let here = placing::local_candidate(kind, placing::node_health(node.as_ref()), 0, None);
+        let here = placing::local_candidate(runtime, placing::node_health(node.as_ref()), 0, None);
         placing::checks_unsuitable(&here, &resolved)
     }
 
@@ -6656,7 +6657,7 @@ impl Manager {
 
     /// The runtimes this node offers a session (`placing::offered`).
     pub fn offered_runtimes(&self) -> Vec<crate::store::OfferedRuntime> {
-        placing::offered(&self.cfg, self.backend.kind())
+        placing::offered(&self.cfg, self.backend.describe())
     }
 
     /// Refuse to ask `node` to run a session on `chosen` when it would not

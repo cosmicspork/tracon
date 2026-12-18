@@ -32,6 +32,9 @@ impl Backend for Pinning {
     fn kind(&self) -> &'static str {
         "local"
     }
+    fn describe(&self) -> Option<&'static tracon::provider::described::Described> {
+        None
+    }
     async fn setup(&self, _cfg: &Config, _rebuild: bool) -> Result<(), BoundaryError> {
         self.setups.fetch_add(1, Ordering::SeqCst);
         tracon::sandbox_images::pin(CONFIGURED, PINNED);

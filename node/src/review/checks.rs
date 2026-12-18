@@ -567,7 +567,7 @@ pub async fn run_required_for(
             Ok(Ok(output)) => killed_line(
                 cfg,
                 store,
-                backend.kind(),
+                backend.describe(),
                 environment.repo.as_deref(),
                 output,
             ),
@@ -881,7 +881,7 @@ struct Killed {
 fn killed_line(
     cfg: &crate::config::Config,
     store: &crate::store::Store,
-    backend: &str,
+    runtime: Option<&crate::provider::described::Described>,
     repo: Option<&str>,
     output: &std::process::Output,
 ) -> Option<Killed> {
@@ -896,14 +896,14 @@ fn killed_line(
             .map(|n| n.name)
             .filter(|name| !name.is_empty())
             .unwrap_or_else(|| "this node".into());
-        let Some(runtime) = crate::provider::ProviderKind::of_backend(backend) else {
+        let Some(runtime) = runtime else {
             return Some(Killed {
                 line: "killed: out of memory".into(),
                 limit: None,
             });
         };
         let figure = repo.and_then(|repo| memory::repo_figure_named(cfg, repo));
-        let limit = memory::limit(cfg, runtime, figure, None, true);
+        let limit = memory::limit(cfg, runtime.kind, figure, None, true);
         return Some(Killed {
             line: memory::out_of_memory(&limit, &node),
             limit: Some(json!({
@@ -1804,22 +1804,24 @@ pub(crate) mod tests {
             stdout: Vec::new(),
             stderr: stderr.as_bytes().to_vec(),
         };
+        let kubernetes = Some(crate::provider::described::of(
+            crate::provider::ProviderKind::Kubernetes,
+        ));
         let oom = output(137, &format!("building\n{}\n", crate::runner::OOM_NOTE));
-        let killed = killed_line(&cfg, &store, "kubernetes", None, &oom).expect("said");
+        let killed = killed_line(&cfg, &store, kubernetes, None, &oom).expect("said");
         assert_eq!(
             killed.line,
             "killed: out of memory at 2 GB on this node's Kubernetes runtime \
              (`runtime.kubernetes.resources.command.memory_limit`)"
         );
         assert_eq!(killed.limit.unwrap()["bytes"], json!(2u64 << 30));
-        let unknown =
-            killed_line(&cfg, &store, "kubernetes", None, &output(137, "")).expect("said");
+        let unknown = killed_line(&cfg, &store, kubernetes, None, &output(137, "")).expect("said");
         assert_eq!(
             unknown.line,
             "killed by SIGKILL (exit 137); the runtime did not report it as out of memory, \
              so the cause is unknown"
         );
-        assert!(killed_line(&cfg, &store, "kubernetes", None, &output(1, "")).is_none());
+        assert!(killed_line(&cfg, &store, kubernetes, None, &output(1, "")).is_none());
     }
 
     /// A store with the one node every test session belongs to.
@@ -2008,6 +2010,9 @@ pub(crate) mod tests {
         impl Backend for FakeBackend {
             fn kind(&self) -> &'static str {
                 "fake"
+            }
+            fn describe(&self) -> Option<&'static crate::provider::described::Described> {
+                None
             }
             async fn remove_volume(&self, volume: &str) -> Result<(), BoundaryError> {
                 self.removed.lock().unwrap().push(volume.to_string());
@@ -2465,6 +2470,9 @@ pub(crate) mod tests {
     impl Backend for RecordingBackend {
         fn kind(&self) -> &'static str {
             "recording"
+        }
+        fn describe(&self) -> Option<&'static crate::provider::described::Described> {
+            None
         }
         async fn setup(
             &self,

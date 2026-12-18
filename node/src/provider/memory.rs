@@ -11,6 +11,7 @@
 
 use serde::Serialize;
 
+use super::described::{self, Fitting};
 use super::ProviderKind;
 use crate::config::limits::parse_size;
 use crate::config::Config;
@@ -39,11 +40,7 @@ fn is_zero(value: &u64) -> bool {
 
 /// The key that sizes a sandbox's memory on `runtime`.
 pub fn key(runtime: ProviderKind) -> &'static str {
-    match runtime {
-        ProviderKind::Podman => "runtime.podman.memory",
-        ProviderKind::Apple => "runtime.apple.memory",
-        ProviderKind::Kubernetes => "runtime.kubernetes.memory",
-    }
+    described::of(runtime).keys.memory
 }
 
 /// What `[runtime] harness_memory` gives a session's harness beside its
@@ -97,80 +94,50 @@ pub fn limit(
     required: Option<u64>,
     check: bool,
 ) -> MemoryLimit {
+    let described = described::of(runtime);
     let live = cfg.live();
-    let configured = |value: &str| parse_size(value).ok();
-    let (bounds, harness) = match runtime {
-        ProviderKind::Podman => (
-            Some((
-                configured(&live.runtime.podman.min_memory),
-                configured(&live.runtime.podman.max_memory),
-                "runtime.podman.min_memory",
-                "runtime.podman.max_memory",
-            )),
-            &live.runtime.harness_memory,
-        ),
-        ProviderKind::Apple => (
-            Some((
-                configured(&live.runtime.apple.min_memory),
-                configured(&live.runtime.apple.max_memory),
-                "runtime.apple.min_memory",
-                "runtime.apple.max_memory",
-            )),
-            &live.runtime.harness_memory,
-        ),
-        _ => (None, &live.runtime.harness_memory),
-    };
-    let harness = match harness.trim() {
+    let figures = described.figures(&live);
+    let harness = match live.runtime.harness_memory.trim() {
         "" => HARNESS_MEMORY,
-        set => configured(set).unwrap_or(HARNESS_MEMORY),
-    };
-    let own = match runtime {
-        ProviderKind::Podman => configured(&live.runtime.podman.memory),
-        ProviderKind::Apple => configured(&live.runtime.apple.memory),
-        // `limits::apply` writes `memory` into the session pod's limit; both
-        // kinds of pod have a default of their own.
-        ProviderKind::Kubernetes => {
-            let resources = &live.runtime.kubernetes.resources;
-            let sizing = match check {
-                true => resources.command(),
-                false => resources.session(),
-            };
-            configured(&sizing.memory_limit)
-        }
+        set => parse_size(set).unwrap_or(HARNESS_MEMORY),
     };
     drop(live);
-    let mut sized = MemoryLimit {
-        runtime,
-        bytes: own,
-        key: match (runtime, check) {
-            (ProviderKind::Kubernetes, true) => "runtime.kubernetes.resources.command.memory_limit",
-            _ => key(runtime),
+    let mut sized = match check {
+        true => MemoryLimit {
+            runtime,
+            bytes: figures.check_memory,
+            key: described.keys.check_memory,
+            harness: 0,
         },
-        harness: 0,
+        false => MemoryLimit {
+            runtime,
+            bytes: figures.memory,
+            key: described.keys.memory,
+            harness: 0,
+        },
     };
-    if let (Some((min, max, min_key, max_key)), Some(figure)) = (bounds, figure) {
-        sized.bytes = Some(figure);
-        sized.key = "repo.memory";
-        if let Some(min) = min.filter(|min| figure < *min) {
-            sized.bytes = Some(min);
-            sized.key = min_key;
+    match (figures.fitting, figure) {
+        (Fitting::Made { min, max }, Some(figure)) => {
+            sized.bytes = Some(figure);
+            sized.key = "repo.memory";
+            if let Some((min, min_key)) = min.filter(|(min, _)| figure < *min) {
+                sized.bytes = Some(min);
+                sized.key = min_key;
+            }
+            // Load refuses a figure above it; one that got past is held to it.
+            if let Some((max, max_key)) = max.filter(|(max, _)| figure > *max) {
+                sized.bytes = Some(max);
+                sized.key = max_key;
+            }
+            if !check {
+                sized.bytes = sized.bytes.map(|bytes| bytes + harness);
+                sized.harness = harness;
+            }
         }
-        // Load refuses a figure above it; one that got past is held to it.
-        if let Some(max) = max.filter(|max| figure > *max) {
-            sized.bytes = Some(max);
-            sized.key = max_key;
-        }
-        if !check {
-            sized.bytes = sized.bytes.map(|bytes| bytes + harness);
-            sized.harness = harness;
-        }
-    }
-    // Kubernetes: a check's pod is held to the repository's figure; a
-    // session's pod gets the figure and the harness's, capped by the session
-    // pod's own limit (`resources.session`), which placement holds a
-    // requirement to as well.
-    if let (ProviderKind::Kubernetes, Some(figure)) = (runtime, figure) {
-        match check {
+        // A check's pod is held to the repository's figure; a session's pod
+        // gets the figure and the harness's, capped by the session pod's own
+        // limit, which placement holds a requirement to as well.
+        (Fitting::Capped, Some(figure)) => match check {
             true => {
                 sized.bytes = Some(figure);
                 sized.key = "repo.memory";
@@ -183,13 +150,14 @@ pub fn limit(
                     sized.harness = harness;
                 }
             }
-        }
+        },
+        (_, None) => {}
     }
     // A pod's limit is the pod spec's; a requirement above it is refused by
     // placement rather than met. The others make the sandbox at least as big.
-    let raised = match runtime {
-        ProviderKind::Kubernetes => None,
-        _ => required.filter(|req| sized.bytes.is_none_or(|own| *req > own)),
+    let raised = match figures.fitting {
+        Fitting::Capped => None,
+        Fitting::Made { .. } => required.filter(|req| sized.bytes.is_none_or(|own| *req > own)),
     };
     match raised {
         Some(bytes) => MemoryLimit {
@@ -220,11 +188,7 @@ pub fn size(bytes: u64) -> String {
 
 /// Where it ran: "home's Kubernetes runtime", "laptop's Podman runtime".
 pub fn place(runtime: ProviderKind, node: &str) -> String {
-    match runtime {
-        ProviderKind::Podman => format!("{node}'s Podman runtime"),
-        ProviderKind::Apple => format!("{node}'s Apple container runtime"),
-        ProviderKind::Kubernetes => format!("{node}'s Kubernetes runtime"),
-    }
+    format!("{node}'s {}", described::of(runtime).noun)
 }
 
 /// An out-of-memory end the runtime reported: "killed: out of memory at

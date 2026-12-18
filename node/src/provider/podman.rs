@@ -48,6 +48,7 @@ use tracon_sandbox::node::{SandboxConn, SandboxError, SandboxServer};
 use super::capabilities::{
     Capabilities, Dns, ImageIdentityKind, Privilege, Route, RuntimeSocket, Tier,
 };
+use super::described::{size, Described, Figures, Fitting, Keys};
 use super::{
     Capacity, CreateSpec, Handle, ImageIdentity, Network, ProviderError, ProviderKind, Resources,
     SandboxProvider, SnapshotId, Status,
@@ -55,6 +56,56 @@ use super::{
 use crate::runner::podman::{
     RunSpec, SandboxEntry, SandboxLaunch, BUNDLE_TARGET, SANDBOX_LABEL, SOCKET_DIR_TARGET,
 };
+
+/// Podman as it describes itself (`provider::described`). What today's
+/// boundary checks establish: no network but the node's socket, and no DNS.
+pub static DESCRIBED: Described = Described::new(
+    ProviderKind::Podman,
+    Capabilities {
+        tier: Tier::Container,
+        route: Route::NodeOnly,
+        dns: Dns::None,
+        privilege: Privilege::Unprivileged,
+        runtime_socket: RuntimeSocket::Absent,
+        image_identity: ImageIdentityKind::Exact,
+    },
+    "Podman runtime",
+    Keys {
+        memory: "runtime.podman.memory",
+        check_memory: "runtime.podman.memory",
+        cpu: "runtime.podman.cpu",
+    },
+    Some(
+        "start the container runtime, or set `podman` under [boundary] in node.toml, then \
+         restart the node",
+    ),
+    figures,
+);
+
+/// `[runtime.podman]`: one figure for every sandbox, a repository's own
+/// held between `min_memory` and `max_memory`.
+fn figures(cfg: &crate::config::Config) -> Figures {
+    let podman = &cfg.runtime.podman;
+    let memory = size(&podman.memory);
+    Figures {
+        max_sessions: podman.max_sessions.or(cfg.placement.local_limit),
+        max_checks: Some(
+            podman
+                .max_checks
+                .unwrap_or(crate::config::limits::DEFAULT_MAX_CHECKS)
+                .max(1),
+        ),
+        memory,
+        check_memory: memory,
+        fitting: Fitting::Made {
+            min: size(&podman.min_memory).map(|bytes| (bytes, "runtime.podman.min_memory")),
+            max: size(&podman.max_memory).map(|bytes| (bytes, "runtime.podman.max_memory")),
+        },
+        cpu: podman.cpu,
+        disk_bytes: None,
+        check_sizing: None,
+    }
+}
 
 /// The label the node's socket is created with, so a container may connect.
 const SOCKET_CONTEXT: &str = "system_u:system_r:container_t:s0";
@@ -974,17 +1025,8 @@ impl SandboxProvider for PodmanProvider {
         })
     }
 
-    /// What today's boundary checks establish: no network but the node's
-    /// socket, and no DNS.
     fn capabilities(&self) -> Capabilities {
-        Capabilities {
-            tier: Tier::Container,
-            route: Route::NodeOnly,
-            dns: Dns::None,
-            privilege: Privilege::Unprivileged,
-            runtime_socket: RuntimeSocket::Absent,
-            image_identity: ImageIdentityKind::Exact,
-        }
+        DESCRIBED.capabilities
     }
 
     async fn capacity(&self) -> Result<Capacity, ProviderError> {
