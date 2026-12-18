@@ -124,6 +124,9 @@ Booleans are integers, 0 or 1.
 | `evidence` | candidates and their files, checks, demonstrations, reviews with their revisions, dependencies and threads, publications, QA runs, prototypes | `candidate`, `candidate_file`, `check_run`, `demonstration`, `review`, `review_revision`, `review_revision_trigger`, `review_session_revision`, `review_dependency`, `review_thread`, `review_thread_comment`, `publication`, `shown_work`, `qa_deployment`, `qa_browser_run`, `qa_asset`, `prototype` |
 | `provenance` | where things came from: session packages (signed, verbatim) and their history, configuration changes, installed policy, the replication log | `transfer`, `transfer_event`, `transfer_import`, `config_audit`, `policy_installation`, `policy_rollout`, `policy_rollout_target`, `change_log` |
 
+`sandbox_usage` holds the hours older nodes' DigitalOcean sandboxes ran. Nothing
+writes it any more; it is exported as it stands.
+
 A table the node does not have (an older schema) is simply absent. The node's
 build refuses a table that is in neither this list nor the omissions, so a new
 table is always placed on purpose.

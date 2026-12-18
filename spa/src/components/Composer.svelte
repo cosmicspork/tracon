@@ -42,7 +42,7 @@
   import { defaultRepo, managedFor, projectRepo, repoLabel } from '../lib/repo'
   import { StartRequest } from '../lib/requestId'
   import { router } from '../lib/router.svelte'
-  import { atOnce, defaultRuntime, isRemote, limitsLine, nodeFit, nodeLimits, offeredRuntimes, runsOnLabel, runtimeChoiceText, runtimeVisible, shortOf, tierName } from '../lib/runtimes'
+  import { atOnce, defaultRuntime, limitsLine, nodeFit, nodeLimits, offeredRuntimes, runsOnLabel, runtimeChoiceText, runtimeVisible, shortOf, tierName } from '../lib/runtimes'
   import { store } from '../lib/store.svelte'
   import { startBlock, startLabel as startLabelFor } from '../lib/composerStart'
   import { defaultWhen, ruleOf, whenLabel, type WhenForm } from '../lib/schedules'
@@ -914,7 +914,7 @@
               <span
                 ><span class="nm">{runsOnLabel(r.runtime, selectedNode.is_self)}</span><span class="sub" class:crit={short !== null} class:wait={short === null && down !== null}
                   >{short ??
-                    [tierName(r.tier), isRemote(r.runtime) ? 'billed while it runs' : `on ${selectedNode.name} itself`, down ? `not ready: ${down}` : null]
+                    [tierName(r.tier), `on ${selectedNode.name} itself`, down ? `not ready: ${down}` : null]
                       .filter(Boolean)
                       .join(' · ')}</span
                 ><span class="sub lim">{[limitsLine(r), atOnce(r)].filter(Boolean).join(' · ')}</span></span

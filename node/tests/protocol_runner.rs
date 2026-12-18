@@ -24,8 +24,8 @@ use tracon::provider::capabilities::{
     Capabilities, Dns, ImageIdentityKind, Privilege, Route, RuntimeSocket, Tier,
 };
 use tracon::provider::{
-    Capacity, CreateSpec, Handle, ImageIdentity, Network, ProviderError, ProviderKind,
-    Requirements, Resources, SandboxProvider, Status,
+    Capacity, CreateSpec, Handle, ImageIdentity, Network, ProviderError, ProviderKind, Resources,
+    SandboxProvider, Status,
 };
 use tracon::runner::protocol::ProtocolRunner;
 use tracon::runner::{Mount, Runner, RunnerCommand};
@@ -687,12 +687,7 @@ async fn a_sandbox_left_running_is_taken_back_by_the_next_node_process() {
 
 async fn a_capture_runs_with_its_env_cwd_and_exit_code() {
     let provider = Loopback::new(false);
-    // A memory floor among its requirements is DigitalOcean's to read: a
-    // local provider would turn it into a limit, so it is never passed on.
-    let r = runner(provider.clone()).with_requirements(Requirements {
-        memory: Some("4Gi".into()),
-        ..Requirements::default()
-    });
+    let r = runner(provider.clone());
     let work = tempfile::tempdir().unwrap();
     let workdir = work.path().to_string_lossy().into_owned();
     let mut cmd = sh(
@@ -872,7 +867,6 @@ async fn the_podman_provider_takes_the_supervisors_connection_past_a_bad_one() {
             user: None,
             userns: None,
             env: Vec::new(),
-            snapshot_repo: "localhost/spike-snapshot".into(),
             service_bundles: Vec::new(),
             resources: Default::default(),
         },

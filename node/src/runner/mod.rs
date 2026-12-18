@@ -1,6 +1,6 @@
 //! How the node gets a harness process. `ProtocolRunner` puts it inside a
 //! sandbox provider's sandbox over the sandbox protocol: Podman's, Apple's,
-//! DigitalOcean's, or a Kubernetes pod's. `PodmanRunner`
+//! or a Kubernetes pod's. `PodmanRunner`
 //! answers for a Podman sandbox's image identity;
 //! `LocalRunner` (tests only) runs the argv on the host so the adapter can be
 //! exercised without containers.
@@ -292,10 +292,8 @@ pub enum RunnerError {
     #[error("{0}")]
     Other(String),
     /// The provider refused to run the command before anything of it
-    /// started: the cluster for lack of capacity, or DigitalOcean for a
-    /// template it no longer has. `reason` classifies it
-    /// (`provider::kubernetes::pod::Refusal::as_str`,
-    /// `provider::digitalocean::TEMPLATE_GONE`); `message` says why, and
+    /// started: the cluster for lack of capacity. `reason` classifies it
+    /// (`provider::kubernetes::pod::Refusal::as_str`); `message` says why, and
     /// for capacity names the resource and the setting that sizes it.
     #[error("{message}")]
     Refused {

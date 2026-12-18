@@ -21,7 +21,7 @@
   import { providerCardHref, providerLabel } from '../lib/providers'
   import { budgetProblem, heldAtBudget, spent, suggestedBudget } from '../lib/budget'
   import { externalAgent, formatAge, formatBudget, formatDuration, formatTokens } from '../lib/format'
-  import { runtimeNote as runtimeNoteFor, usageNote as usageNoteFor } from '../lib/usage'
+  import { usageNote as usageNoteFor } from '../lib/usage'
   import { filesSyncNote, logRoot } from '../lib/filesSync'
   import { repetitionHint } from '../lib/log'
   import { eventsOf, readOnlyReason, spendOf, spendWords, statusTone, stoppable, subagentsOf } from '../lib/subagents'
@@ -39,7 +39,6 @@
     type CeilingInfo,
     type OperatorQuestion,
     type SessionExhaustion,
-    type SessionRuntime,
     type FilesSync,
     type SignInWait,
     type SetupRebuild,
@@ -90,7 +89,6 @@
   let sending = $state(false)
   let error = $state<string | null>(null)
   let usage = $state<SessionUsage | null>(null)
-  let runtime = $state<SessionRuntime | null>(null)
   let filesSync = $state<FilesSync | null>(null)
   let ceiling = $state<CeilingInfo | null>(null)
   let exhaustion = $state<SessionExhaustion | null>(null)
@@ -175,7 +173,6 @@
     readError = null
     questions = result.questions
     usage = result.usage
-    runtime = result.runtime ?? null
     filesSync = result.files_sync ?? null
     ceiling = result.ceiling
     exhaustion = result.exhaustion ?? null
@@ -340,7 +337,6 @@
   }
 
   const usageNote = $derived(usageNoteFor(usage))
-  const runtimeNote = $derived(runtimeNoteFor(runtime))
   const syncNote = $derived(filesSyncNote(filesSync, clock.now, session?.turn_active === 1))
 
   let controlling = $state(false)
@@ -656,7 +652,7 @@
           <span class="fig" title="context window"><span class="meter-bar" style:--meter-fill="{meterShare(session.context_used, session.context_size) ?? 0}%" aria-hidden="true"><i></i></span>ctx {formatTokens(session.context_used)}/{formatTokens(session.context_size)}</span>
         {/if}
         {#if session.cost_usd != null}
-          <span class="fig" title="Model cost, as the harness reported it">{runtimeNote ? 'model ' : ''}${session.cost_usd.toFixed(2)}</span>
+          <span class="fig" title="Model cost, as the harness reported it">${session.cost_usd.toFixed(2)}</span>
         {/if}
         {#if usageNote}
           <span class="fig dim" class:unsure={usageNote.warn} title={usageNote.title}>{usageNote.text}</span>
@@ -666,9 +662,6 @@
             >sessions {sessionsShared.budget ? formatBudget(sessionsShared.held, sessionsShared.budget) : `${formatTokens(sessionsShared.held)} · channel limit`} tok</span
           >
         {/if}
-      {/if}
-      {#if runtimeNote}
-        <span class="fig" title={runtimeNote.title}>{runtimeNote.text}</span>
       {/if}
       {#if syncNote}
         <span class="fig files-sync" class:stale={syncNote.warn} title={syncNote.title}>{syncNote.text}</span>

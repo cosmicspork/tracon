@@ -25,10 +25,6 @@ use crate::provider::{
 };
 use crate::telemetry::{run_kind, telemetry};
 
-/// Why a catalogue service (by name) cannot run in the sandbox `handle`
-/// (`None`: not known to this process), if it cannot.
-pub type ServiceRefusal = Arc<dyn Fn(Option<&Handle>, &str) -> Option<String> + Send + Sync>;
-
 /// How long a sandbox has to start and connect.
 pub const CONNECT_WITHIN: Duration = Duration::from_secs(60);
 
@@ -350,29 +346,17 @@ pub struct ProtocolRunner {
     /// Run catalogue services inside a session's sandbox, under its
     /// supervisor. Without it, this runner runs none.
     sandbox_services: bool,
-    /// What each sandbox's isolation, read back from the provider once it
-    /// has connected, must satisfy before anything is sent into it.
-    requirements: Option<crate::provider::Requirements>,
-    /// What each sandbox is made with. Left at the default for a local
-    /// provider, which would turn a memory floor into a limit.
-    resources: Resources,
-    /// How long a run's token may wait to be redeemed; `None` for as long
-    /// as the run lasts.
-    token_window: Option<Duration>,
     /// Every process and service this runner starts gets this environment,
     /// under what each sets itself: for a provider that does not set it on
     /// the sandbox, whose supervisor's own environment is the provider's.
     env: Vec<(String, String)>,
-    /// Why a catalogue service cannot run in one of this runner's
-    /// sandboxes, said before anything reaches it.
-    service_refusal: Option<ServiceRefusal>,
     /// This node's machine, where its sandboxes share it (Apple, Podman):
     /// how each sandbox is sized. Nothing is refused for memory here; the
     /// machine is bounded by counts (`provider::room`).
     host_room: Option<crate::provider::room::HostRoom>,
-    /// Where sandboxes are not on this node's machine (Kubernetes,
-    /// DigitalOcean): the configuration and runtime a repository's own
-    /// figure (`[[repo]] memory`) sizes each sandbox by.
+    /// Where sandboxes are not on this node's machine (Kubernetes): the
+    /// configuration and runtime a repository's own figure (`[[repo]]
+    /// memory`) sizes each sandbox by.
     figures: Option<(crate::config::Config, crate::provider::ProviderKind)>,
 }
 
@@ -390,11 +374,7 @@ impl ProtocolRunner {
             tunnels: Vec::new(),
             bundled_harness: false,
             sandbox_services: false,
-            requirements: None,
-            resources: Resources::default(),
-            token_window: None,
             env: Vec::new(),
-            service_refusal: None,
             host_room: None,
             figures: None,
         }
@@ -425,16 +405,9 @@ impl ProtocolRunner {
         self
     }
 
-    /// Refuse a catalogue service at `service_start` when `refusal` says
-    /// why, rather than letting it fail inside the sandbox.
-    pub fn with_service_refusal(mut self, refusal: ServiceRefusal) -> Self {
-        self.service_refusal = Some(refusal);
-        self
-    }
-
     /// Why `sidecar` cannot run with this runner, before anything reaches
-    /// its sandbox: the runner runs no services, the provider refuses it, or
-    /// it would listen where one of the sandbox's tunnels does.
+    /// its sandbox: the runner runs no services, or it would listen where
+    /// one of the sandbox's tunnels does.
     fn service_refusal(&self, sidecar: &Sidecar) -> Option<String> {
         let service = sidecar
             .name
@@ -444,16 +417,6 @@ impl ProtocolRunner {
             return Some(format!(
                 "service {service}: this runner runs no catalogue services"
             ));
-        }
-        if let Some(refusal) = &self.service_refusal {
-            let handle = running()
-                .lock()
-                .unwrap()
-                .get(&sidecar.session_container)
-                .map(|(handle, _)| handle.clone());
-            if let Some(why) = refusal(handle.as_ref(), service) {
-                return Some(why);
-            }
         }
         self.tunnels
             .iter()
@@ -468,28 +431,6 @@ impl ProtocolRunner {
                     sidecar.port, tunnel.name
                 )
             })
-    }
-
-    /// Hold every sandbox to `requirements`, as its provider reads its
-    /// isolation back after it connects: one that falls short is removed
-    /// before any file, tunnel or command reaches it.
-    pub fn with_requirements(mut self, requirements: crate::provider::Requirements) -> Self {
-        self.requirements = Some(requirements);
-        self
-    }
-
-    /// Make every sandbox with `resources`: for a provider elsewhere that
-    /// sizes what it makes by them (DigitalOcean's memory floor).
-    pub fn with_resources(mut self, resources: Resources) -> Self {
-        self.resources = resources;
-        self
-    }
-
-    /// Refuse a run's token once `window` has passed unredeemed, for a
-    /// provider that may keep a copy of how the token was delivered.
-    pub fn with_token_window(mut self, window: Duration) -> Self {
-        self.token_window = Some(window);
-        self
     }
 
     /// Send the volumes `store` keeps over the files channel instead of
@@ -584,27 +525,13 @@ impl ProtocolRunner {
             _ => None,
         };
         let adopted = kept.is_some();
-        let (handle, conn, mut teardown) = match kept {
+        let (_, conn, mut teardown) = match kept {
             Some(record) => self.adopt(name, record, &server).await?,
             None => {
                 self.make(name, cmd, shape, &server, &provided, &image)
                     .await?
             }
         };
-        if let Some(requirements) = &self.requirements {
-            let verified = self
-                .provider
-                .verify_isolation(&handle)
-                .await
-                .map_err(|e| e.to_string())
-                .and_then(|caps| requirements.check(&caps));
-            if let Err(why) = verified {
-                teardown.finish().await;
-                return Err(RunnerError::Other(format!(
-                    "sandbox {name} is not isolated as required: {why}"
-                )));
-            }
-        }
         super::services::register(name, &teardown.run, conn.clone());
         if adopted {
             super::services::adopt(name).await;
@@ -702,12 +629,12 @@ impl ProtocolRunner {
                 .labels
                 .memory
                 .or_else(|| room.figure_named(cmd.labels.repo.as_deref()));
-            if self.resources.memory_bytes.is_none() && shape != Shape::Probe {
+            if shape != Shape::Probe {
                 sized = room
                     .sandbox_memory(shape == Shape::Session, figure)
                     .map(|bytes| Resources {
                         memory_bytes: Some(bytes),
-                        ..self.resources.clone()
+                        ..Resources::default()
                     });
             }
         }
@@ -723,21 +650,19 @@ impl ProtocolRunner {
                     cfg,
                     *runtime,
                     figure,
-                    self.resources.memory_bytes,
+                    None,
                     shape == Shape::Command,
                 );
                 sized = Some(Resources {
                     memory_bytes: limit.bytes,
-                    ..self.resources.clone()
+                    ..Resources::default()
                 });
             }
         }
-        let resources = sized.as_ref().unwrap_or(&self.resources);
+        let resources = sized.unwrap_or_default();
+        let resources = &resources;
         let run = format!("{name}:{}", uuid::Uuid::now_v7().simple());
-        let token = match self.token_window {
-            Some(window) => server.tokens().issue_within(run.clone(), window),
-            None => server.tokens().issue(run.clone()),
-        };
+        let token = server.tokens().issue(run.clone());
         let bootstrap = Bootstrap {
             run: run.clone(),
             cert_pin: server.pin().to_string(),

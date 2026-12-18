@@ -450,8 +450,8 @@ mod tests {
     use std::sync::Mutex;
     use tokio::net::TcpListener;
 
-    /// DigitalOcean's, as a sandbox there sees it.
-    const DO_NO_PROXY: &str = "169.254.169.254,localhost,127.0.0.1,.vpc-endpoint.internal.digitalocean.com,otlp-insights.digitalocean.com";
+    /// A provider's, as a sandbox behind its proxy sees it.
+    const PROVIDER_NO_PROXY: &str = "169.254.169.254,localhost,127.0.0.1,.vpc-endpoint.internal.cloud.test,otlp-insights.cloud.test";
 
     fn env(vars: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
         let vars: Vec<(String, String)> = vars
@@ -463,15 +463,15 @@ mod tests {
 
     #[test]
     fn no_proxy_lists_are_read_as_curl_reads_them() {
-        assert!(!bypasses(DO_NO_PROXY, "tracon-hub.0x69.xyz", 443));
-        assert!(bypasses(DO_NO_PROXY, "169.254.169.254", 80));
-        assert!(bypasses(DO_NO_PROXY, "LocalHost", 443));
+        assert!(!bypasses(PROVIDER_NO_PROXY, "tracon-hub.0x69.xyz", 443));
+        assert!(bypasses(PROVIDER_NO_PROXY, "169.254.169.254", 80));
+        assert!(bypasses(PROVIDER_NO_PROXY, "LocalHost", 443));
         assert!(bypasses(
-            DO_NO_PROXY,
-            "x.vpc-endpoint.internal.digitalocean.com",
+            PROVIDER_NO_PROXY,
+            "x.vpc-endpoint.internal.cloud.test",
             443
         ));
-        assert!(!bypasses(DO_NO_PROXY, "evil-digitalocean.com", 443));
+        assert!(!bypasses(PROVIDER_NO_PROXY, "evil-cloud.test", 443));
         assert!(bypasses("example.com", "hub.example.com", 443));
         assert!(!bypasses("example.com", "notexample.com", 443));
         assert!(bypasses("*.example.com", "hub.example.com", 443));
@@ -485,11 +485,11 @@ mod tests {
     #[test]
     fn the_proxy_is_the_environments_unless_its_no_proxy_says_otherwise() {
         let url = "wss://tracon-hub.0x69.xyz/v0/relay/connect";
-        let on_do = env(&[
+        let behind_proxy = env(&[
             ("HTTPS_PROXY", "http://169.254.169.254:3128"),
-            ("NO_PROXY", DO_NO_PROXY),
+            ("NO_PROXY", PROVIDER_NO_PROXY),
         ]);
-        let relay = RelayUrl::from_env(url, on_do).unwrap();
+        let relay = RelayUrl::from_env(url, behind_proxy).unwrap();
         assert_eq!(relay.proxy().as_deref(), Some("169.254.169.254:3128"));
         assert_eq!(
             (relay.host.as_str(), relay.port),
@@ -672,7 +672,7 @@ mod tests {
         (addr, paths)
     }
 
-    /// An HTTP CONNECT proxy admitting `allow` only, as DigitalOcean's does;
+    /// An HTTP CONNECT proxy admitting `allow` only, as a provider's may;
     /// records each CONNECT's target.
     async fn connect_proxy(allow: &'static str) -> (SocketAddr, Arc<Mutex<Vec<String>>>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

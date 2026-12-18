@@ -1,6 +1,6 @@
 // How a provider's reported capabilities read in the checks list.
 
-import type { CapabilityLine, Elsewhere } from './types'
+import type { CapabilityLine } from './types'
 
 const NAMES: Record<string, string> = {
   runtime_socket: 'runtime socket',
@@ -64,7 +64,7 @@ export function roomWords(room: Record<string, unknown> | null | undefined): str
 }
 
 /** The room line a local runtime shows beside its capabilities. */
-export function roomLine(room: Record<string, unknown> | null | undefined): ElsewhereLine | null {
+export function roomLine(room: Record<string, unknown> | null | undefined): RuntimeLine | null {
   const text = roomWords(room)
   if (!text || !room) return null
   if (typeof room.unread === 'string') {
@@ -74,7 +74,7 @@ export function roomLine(room: Record<string, unknown> | null | undefined): Else
     label: 'room',
     tone: room.fits === false ? 'warn' : '',
     text: room.fits === false ? 'full' : 'room for a session',
-    detail: room.fits === false ? `${text}: a new session overflows or is refused` : text,
+    detail: room.fits === false ? `${text}: a new session is refused` : text,
   }
 }
 
@@ -91,7 +91,7 @@ export interface Load {
  * and checks running against their limits. The machine is not measured, so
  * these counts are what holds it.
  */
-export function loadLines(load: Load | null | undefined): ElsewhereLine[] {
+export function loadLines(load: Load | null | undefined): RuntimeLine[] {
   if (!load) return []
   const full = (n: number, max: number | null | undefined) => max != null && n >= max
   const sessionsLimit = load.max_sessions != null ? ` of ${load.max_sessions}` : ''
@@ -111,143 +111,10 @@ export function loadLines(load: Load | null | undefined): ElsewhereLine[] {
   ]
 }
 
-/** One line of what a provider elsewhere stands at, in the checks list. */
-export interface ElsewhereLine {
+/** One line of where a runtime stands, beside its capabilities in the checks list. */
+export interface RuntimeLine {
   label: string
   tone: 'off' | 'warn' | 'bad' | ''
   text: string
   detail?: string
-}
-
-const REACH: Record<string, string> = {
-  address: "the node's own address, as TLS",
-  'hub relay': "the hub relay's listener, as TLS",
-  'hub url': "the hub's own URL, as TLS in a WebSocket",
-}
-
-/**
- * A provider elsewhere as lines beside its capabilities: whether a session
- * can go there now and why not, how its sandboxes reach the node, when
- * placement sends sessions there and how many run, and which catalogue
- * services run in its sandboxes.
- */
-export function elsewhereLines(e: Elsewhere): ElsewhereLine[] {
-  const limit = e.capacity.limit === null ? '' : ` of ${e.capacity.limit}`
-  const lines: ElsewhereLine[] = [
-    e.healthy
-      ? { label: 'health', tone: '', text: 'can take a session' }
-      : { label: 'health', tone: 'bad', text: 'unavailable', detail: e.why ?? 'no reason given' },
-    {
-      label: 'reach',
-      tone: e.reach === 'hub url' ? 'warn' : '',
-      text: `${e.reach} · ${e.dial}`,
-      detail: `${REACH[e.reach] ?? e.reach}; egress admits ${e.egress.join(', ') || 'nothing'}`,
-    },
-    {
-      label: 'placement',
-      tone: e.placement === 'off' ? 'off' : '',
-      text: `${e.placement} · ${e.capacity.running}${limit} running`,
-    },
-    userLine(e),
-  ]
-  const size = defaultSizeLine(e)
-  if (size) lines.push(size)
-  for (const f of e.floors ?? []) {
-    lines.push(
-      f.size
-        ? { label: `floor ${f.scope}`, tone: '', text: `${f.memory} → ${sized(f.size, f.memory_mb, f.price_per_hour_usd)}` }
-        : { label: `floor ${f.scope}`, tone: 'bad', text: `${f.memory} → none`, detail: f.error },
-    )
-  }
-  if (e.spend) {
-    const s = e.spend
-    const today = `$${s.today_usd.toFixed(2)}`
-    lines.push({
-      label: 'spend',
-      tone: s.state === 'at' ? 'bad' : s.state === 'near' ? 'warn' : '',
-      text: s.limit_usd === null ? `${today} today · no limit` : `${today} of $${s.limit_usd.toFixed(2)} today`,
-      detail:
-        s.state === 'at'
-          ? 'limit reached: new sessions stay off DigitalOcean and no web search is sent until the day turns ([spend] infra_usd_per_day)'
-          : s.limit_usd === null
-            ? 'set [spend] infra_usd_per_day in Configuration to cap it'
-            : undefined,
-    })
-  }
-  for (const s of e.services) {
-    lines.push(
-      s.ok
-        ? { label: `service ${s.name}`, tone: '', text: 'runs inside' }
-        : { label: `service ${s.name}`, tone: 'off', text: 'refused', detail: s.why },
-    )
-  }
-  return lines
-}
-
-/** A size as `slug · 2048 MB · $0.107/h`, or unpriced when the catalog was not read. */
-function sized(slug: string, memoryMb?: number, price?: number): string {
-  if (price === undefined) return `${slug} · unpriced`
-  const memory = memoryMb === undefined ? '' : ` · ${memoryMb} MB`
-  return `${slug}${memory} · $${price.toFixed(3)}/h`
-}
-
-const BILLED = 'billed from create to destroy: sandboxes are kept warm, so idle time counts'
-
-/**
- * The size a sandbox with no memory floor is made at, and why none can be:
- * a configured size the catalog does not list, or a catalog not read with
- * no size configured. Nothing from an older node that sent neither.
- */
-function defaultSizeLine(e: Elsewhere): ElsewhereLine | null {
-  const label = 'default size'
-  if (e.size_error !== undefined) {
-    if (e.catalog_error !== undefined) {
-      return { label, tone: 'bad', text: 'catalog not read', detail: `${e.catalog_error}. ${e.size_error}` }
-    }
-    if (e.configured_size !== undefined) {
-      return { label, tone: 'bad', text: `${e.configured_size} · not in DigitalOcean's catalog`, detail: e.size_error }
-    }
-    return { label, tone: 'bad', text: 'none', detail: e.size_error }
-  }
-  if (!e.size) return null
-  const why = e.configured_size !== undefined ? 'set by [digitalocean] size' : 'the cheapest with at least 2 GiB'
-  return {
-    label,
-    tone: e.catalog_error !== undefined ? 'warn' : '',
-    text: sized(e.size, e.memory_mb, e.price_per_hour_usd),
-    detail:
-      e.catalog_error !== undefined ? `${why}, unpriced: catalog not read: ${e.catalog_error}` : `${why}; ${BILLED}`,
-  }
-}
-
-/**
- * Who a sandbox's harness runs as, on the evidence of what its supervisor
- * said: not established until one has connected, and a caution when it
- * said another user (such a sandbox is refused).
- */
-function userLine(e: Elsewhere): ElsewhereLine {
-  const want = e.expected_uid === null ? 'its user' : `uid ${e.expected_uid}`
-  if (!e.reported) {
-    return {
-      label: 'user',
-      tone: 'off',
-      text: 'not established',
-      detail: `no sandbox has connected since the node started; one whose supervisor is not ${want} is refused`,
-    }
-  }
-  const said = e.reported.uid === null ? 'no uid' : `uid ${e.reported.uid}`
-  if (e.expected_uid === null || e.reported.uid === e.expected_uid) {
-    return {
-      label: 'user',
-      tone: '',
-      text: said,
-      detail: `as tracon-sandbox ${e.reported.version} reported it; the harness and its services run as it`,
-    }
-  }
-  return {
-    label: 'user',
-    tone: 'bad',
-    text: said,
-    detail: `tracon-sandbox ${e.reported.version} did not become ${want}, so its sandbox was refused: rebuild the template's image from this release`,
-  }
 }

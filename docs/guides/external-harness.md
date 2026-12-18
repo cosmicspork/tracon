@@ -115,8 +115,8 @@ snapshots the worktree's HEAD commit as `submit_review` does (uncommitted
 changes are not in it), prepares it as the repository's `[[repo]]` entry says,
 and runs the configured checks (or the ones `checks` names, or the one
 `command`) in the repository's image on a fresh copy of the prepared tree, with
-the dependency cache read-only and no network. They wait for room and are placed
-like a review's checks, DigitalOcean included where placement allows. The
+the dependency cache read-only and no network. They wait for room on the node's own
+runtime like a review's checks. The
 outcome, exit status and end of each one's output go back to the agent and are
 attached to nothing: no review, no candidate, nothing a later submission reuses.
 A call blocks only as long as a status call may (45 s, or longer when the harness

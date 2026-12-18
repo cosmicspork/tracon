@@ -2,15 +2,11 @@
 //! on, and the `[placement]` table that says so.
 //!
 //! ```toml
-//! [placement]
-//! digitalocean = "overflow"          # off | overflow | prefer
-//!
 //! [placement.channel.acme]
 //! client = true                      # client work: the stricter defaults
 //!
 //! [[placement.repo]]
 //! path = "github.com/acme/site"
-//! forbid_digitalocean = true
 //! [placement.repo.require]
 //! tier = ["microvm"]
 //! memory = "4Gi"
@@ -18,8 +14,8 @@
 //!
 //! Each requirement is the set of values it accepts; a capability left out
 //! accepts any. `memory` is no capability but a floor on the sandbox's
-//! memory, which a provider that sizes what it makes (DigitalOcean) meets;
-//! it never refuses a provider. Where a channel, a repository and the client defaults all
+//! memory, which Podman and Apple meet by making the sandbox at least that
+//! big; it never refuses a provider. Where a channel, a repository and the client defaults all
 //! speak, a provider must satisfy every one of them: the stricter wins, and
 //! nothing a repository says loosens what its channel or its being client
 //! work requires.
@@ -31,19 +27,6 @@ use serde::{Deserialize, Serialize};
 use super::capabilities::{
     Capabilities, Dns, ImageIdentityKind, Privilege, Route, RuntimeSocket, Tier,
 };
-
-/// Whether this node may run sessions on DigitalOcean's Harness Runtime.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum DoMode {
-    /// Never.
-    #[default]
-    Off,
-    /// When every local provider that would take the session is full.
-    Overflow,
-    /// First, falling back to a local provider when it cannot take one.
-    Prefer,
-}
 
 /// The values each capability may take for a session to run there. `None`
 /// accepts any value; a list accepts only what it names.
@@ -76,8 +59,6 @@ pub struct ChannelPlacement {
     /// Client work: held to [`Requirements::client_work`] as well.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub client: bool,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub forbid_digitalocean: bool,
     pub require: Requirements,
 }
 
@@ -90,8 +71,6 @@ pub struct RepoPlacement {
     /// Client work: held to [`Requirements::client_work`] as well.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub client: bool,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub forbid_digitalocean: bool,
     pub require: Requirements,
 }
 
@@ -99,10 +78,8 @@ pub struct RepoPlacement {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Placement {
-    pub digitalocean: DoMode,
     /// The most sessions this node runs on its own machine at once; one
-    /// more is full, and with `digitalocean = "overflow"` runs there.
-    /// Unset: no limit of the node's own.
+    /// more is full. Unset: no limit of the node's own.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub local_limit: Option<u32>,
     pub channel: std::collections::BTreeMap<String, ChannelPlacement>,
@@ -114,7 +91,6 @@ pub struct Placement {
 pub struct Resolved {
     pub requirements: Requirements,
     pub client: bool,
-    pub forbid_digitalocean: bool,
 }
 
 /// Every accept list, by capability name, for one generic walk.
@@ -287,8 +263,6 @@ impl Placement {
         Resolved {
             requirements,
             client,
-            forbid_digitalocean: on_channel.is_some_and(|c| c.forbid_digitalocean)
-                || on_repo.is_some_and(|r| r.forbid_digitalocean),
         }
     }
 }
@@ -359,9 +333,9 @@ mod tests {
         }
     }
 
-    /// DigitalOcean as the spikes found it: a VM, route limited to the
-    /// node, the provider's resolver open, the image rebuilt.
-    fn digitalocean() -> Capabilities {
+    /// A VM whose route is limited to the node, with the provider's
+    /// resolver open and the image rebuilt.
+    fn open_vm() -> Capabilities {
         Capabilities {
             tier: Tier::Microvm,
             route: Route::NodeOnly,
@@ -381,12 +355,12 @@ mod tests {
         let any = Placement::default().resolve("personal", Some(Path::new("/src/blog")));
         assert_eq!(any, Resolved::default());
         assert!(any.requirements.check(&caps()).is_ok());
-        assert!(any.requirements.check(&digitalocean()).is_ok());
+        assert!(any.requirements.check(&open_vm()).is_ok());
         let worst = Capabilities {
             route: Route::Unverified,
             dns: Dns::ProviderOpen,
             runtime_socket: RuntimeSocket::Present,
-            ..digitalocean()
+            ..open_vm()
         };
         assert!(any.requirements.check(&worst).is_ok());
     }
@@ -401,7 +375,7 @@ mod tests {
                 ..caps()
             })
             .is_ok());
-        let open = client.check(&digitalocean()).unwrap_err();
+        let open = client.check(&open_vm()).unwrap_err();
         assert!(open.contains("dns is provider-open"), "{open}");
         let unverified = client
             .check(&Capabilities {
@@ -444,11 +418,10 @@ mod tests {
             r#"
             [channel.acme]
             client = true
-            forbid_digitalocean = true
             "#,
         );
         let r = p.resolve("acme", Some(Path::new("/src/anything")));
-        assert!(r.client && r.forbid_digitalocean);
+        assert!(r.client);
         assert_eq!(r.requirements, Requirements::client_work());
         assert_eq!(p.resolve("personal", None), Resolved::default());
     }
@@ -505,7 +478,7 @@ mod tests {
             ..Requirements::default()
         };
         assert!(unprivileged.check(&caps()).is_ok());
-        assert!(unprivileged.check(&digitalocean()).is_ok());
+        assert!(unprivileged.check(&open_vm()).is_ok());
         let root_container = Capabilities {
             privilege: Privilege::RootInVm,
             ..caps()
@@ -554,34 +527,19 @@ mod tests {
             client = true
             [[repo]]
             path = "site"
-            forbid_digitalocean = true
+            [repo.require]
+            tier = ["microvm"]
             "#,
         );
         let r = p.resolve("personal", Some(Path::new("/src/acme/site")));
-        assert!(r.client && !r.forbid_digitalocean);
+        assert!(r.client && r.requirements.tier.is_none());
         let r = p.resolve("personal", Some(Path::new("/src/other/site")));
-        assert!(!r.client && r.forbid_digitalocean);
+        assert!(!r.client && r.requirements.tier == Some(vec![Tier::Microvm]));
         // Component-wise, as `[[repo]]` matches.
         assert_eq!(
             p.resolve("personal", Some(Path::new("/src/acme/website"))),
             Resolved::default()
         );
-    }
-
-    #[test]
-    fn digitalocean_is_off_unless_turned_on() {
-        assert_eq!(Placement::default().digitalocean, DoMode::Off);
-        for (text, mode) in [
-            ("off", DoMode::Off),
-            ("overflow", DoMode::Overflow),
-            ("prefer", DoMode::Prefer),
-        ] {
-            assert_eq!(
-                parse(&format!("digitalocean = \"{text}\"")).digitalocean,
-                mode
-            );
-        }
-        assert!(toml::from_str::<Placement>("digitalocean = \"always\"").is_err());
     }
 
     #[test]
@@ -672,7 +630,7 @@ mod tests {
             ..Requirements::default()
         };
         assert!(floor.check(&caps()).is_ok());
-        assert!(floor.check(&digitalocean()).is_ok());
+        assert!(floor.check(&open_vm()).is_ok());
         assert!(!floor.constrains_capabilities());
         assert!(Requirements::client_work().constrains_capabilities());
     }

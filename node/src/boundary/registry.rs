@@ -8,16 +8,9 @@
 //! token service (`Bearer realm=…,service=…,scope=…`) or `Basic`. The token
 //! service is given the Docker config's credential for the registry's host,
 //! or nothing, which public registries answer with an anonymous pull token.
-//!
-//! DigitalOcean's registry routes a manifest `DELETE` and asks for the
-//! `delete` action on the repository (observed 2026-10-13: an unauthenticated
-//! `DELETE /v2/<repo>/manifests/<digest>` is answered 401 with
-//! `scope="repository:<repo>:delete"`). Whether its token service grants that
-//! action to a read/write registry credential is not documented, and its own
-//! documented route is the API's
-//! `DELETE /v2/registries/{registry}/repositories/{repo}/digests/{digest}`.
-//! So a removal tries the distribution API first and, on that host only,
-//! falls back to the DigitalOcean API when the registry refuses it.
+//! A removal is the distribution API's manifest `DELETE`, which asks the
+//! token service for the `delete` action on the repository; a registry that
+//! refuses it is reported.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -36,9 +29,6 @@ const MANIFEST_TYPES: &str = "application/vnd.oci.image.index.v1+json, \
      application/vnd.oci.image.manifest.v1+json, \
      application/vnd.docker.distribution.manifest.list.v2+json, \
      application/vnd.docker.distribution.manifest.v2+json";
-
-pub const DIGITALOCEAN_HOST: &str = "registry.digitalocean.com";
-const DIGITALOCEAN_API: &str = "https://api.digitalocean.com";
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{0}")]
@@ -316,9 +306,6 @@ pub struct Registry {
     http: reqwest::Client,
     docker_config: Option<PathBuf>,
     scheme: &'static str,
-    digitalocean_host: String,
-    digitalocean_api: String,
-    digitalocean_token: Option<PathBuf>,
 }
 
 impl Registry {
@@ -332,26 +319,13 @@ impl Registry {
             http,
             docker_config,
             scheme: "https",
-            digitalocean_host: DIGITALOCEAN_HOST.into(),
-            digitalocean_api: DIGITALOCEAN_API.into(),
-            digitalocean_token: None,
         }
     }
 
-    /// The token the DigitalOcean API fallback presents, instead of the
-    /// registry credential's password.
-    pub fn with_digitalocean_token(mut self, token_file: Option<PathBuf>) -> Self {
-        self.digitalocean_token = token_file;
-        self
-    }
-
-    /// A test's fake registry: plain HTTP, and its own stand-in for
-    /// DigitalOcean's host and API.
+    /// A test's fake registry: plain HTTP.
     #[doc(hidden)]
-    pub fn for_test(mut self, digitalocean_host: &str, digitalocean_api: &str) -> Self {
+    pub fn for_test(mut self) -> Self {
         self.scheme = "http";
-        self.digitalocean_host = digitalocean_host.into();
-        self.digitalocean_api = digitalocean_api.into();
         self
     }
 
@@ -658,48 +632,7 @@ impl Registry {
             }
             Err(error) => error.0,
         };
-        if reference.host != self.digitalocean_host {
-            return Err(RegistryError(refused));
-        }
-        self.remove_through_digitalocean(&reference, &digest)
-            .await
-            .map_err(|error| {
-                RegistryError(format!("{refused}; through the DigitalOcean API: {error}"))
-            })
-    }
-
-    async fn remove_through_digitalocean(
-        &self,
-        reference: &Reference,
-        digest: &str,
-    ) -> Result<(), RegistryError> {
-        let (registry, repository) = reference
-            .repository
-            .split_once('/')
-            .ok_or_else(|| RegistryError(format!("{} names no registry", reference.name)))?;
-        let token = match &self.digitalocean_token {
-            Some(file) => crate::config::path_guard::read_secret(
-                "runtime.kubernetes.builder.do_token_file",
-                file,
-            )
-            .map(|token| token.trim().to_string())
-            .map_err(|error| RegistryError(format!("{}: {error}", file.display())))?,
-            None => {
-                self.credentials(&reference.host)?
-                    .ok_or_else(|| RegistryError("no API token and no registry credential".into()))?
-                    .1
-            }
-        };
-        let url = format!(
-            "{}/v2/registries/{registry}/repositories/{}/digests/{digest}",
-            self.digitalocean_api,
-            repository.replace('/', "%2F")
-        );
-        let response = self.http.delete(&url).bearer_auth(token).send().await?;
-        match response.status() {
-            status if status.is_success() || status == StatusCode::NOT_FOUND => Ok(()),
-            status => Err(RegistryError(format!("answered {status}"))),
-        }
+        Err(RegistryError(refused))
     }
 
     /// Whether the Docker config's credential may push under `prefix`
@@ -714,8 +647,8 @@ impl Registry {
     /// claim or naming the repository otherwise, or a Basic registry).
     ///
     /// The probe repository does not exist, so a registry at its repository
-    /// limit (DOCR's plans cap them) refuses it although every repository
-    /// already there takes pushes: that is [`PushCheck::NoNewRepositories`],
+    /// limit (some hosted registries' plans cap them) refuses it although
+    /// every repository already there takes pushes: that is [`PushCheck::NoNewRepositories`],
     /// not a refusal, or a full registry would stop every build.
     pub async fn check_push(&self, prefix: &str) -> Result<PushCheck, RegistryError> {
         let host = prefix.split('/').next().unwrap_or(prefix);
@@ -857,7 +790,7 @@ fn refusal_message(body: &str) -> Option<String> {
 }
 
 /// Whether a refusal says the registry holds as many repositories as it may
-/// (DOCR: "registry contains 5 repositories, limit is 5").
+/// ("registry contains 5 repositories, limit is 5").
 fn names_a_repository_limit(said: &str) -> bool {
     let said = said.to_ascii_lowercase();
     said.contains("repositor") && said.contains("limit")
@@ -957,8 +890,8 @@ pub(crate) mod tests {
         /// Name this repository in the JWT's claim instead of the scope's;
         /// an empty name leaves the `access` claim out.
         pub jwt_name: Mutex<Option<String>>,
-        /// Refuse every token as DOCR does once the registry holds as many
-        /// repositories as its plan allows.
+        /// Refuse every token as a hosted registry does once it holds as
+        /// many repositories as its plan allows.
         pub repository_limit: Mutex<bool>,
         pub base: Mutex<String>,
         /// digest → the manifest served for it; empty where not set.
@@ -1158,47 +1091,11 @@ pub(crate) mod tests {
         }
     }
 
-    async fn digitalocean(State(fake): State<Arc<Fake>>, request: Request) -> Response {
-        let path = request.uri().path().to_string();
-        fake.seen
-            .lock()
-            .unwrap()
-            .push(format!("{} {path}", request.method()));
-        if request
-            .headers()
-            .get("authorization")
-            .and_then(|v| v.to_str().ok())
-            != Some("Bearer secret")
-        {
-            return StatusCode::UNAUTHORIZED.into_response();
-        }
-        let Some(rest) = path.strip_prefix("/api/v2/registries/") else {
-            return StatusCode::NOT_FOUND.into_response();
-        };
-        let mut parts = rest.split('/');
-        let (registry, _, repository, _, digest) = (
-            parts.next().unwrap_or_default(),
-            parts.next(),
-            parts.next().unwrap_or_default(),
-            parts.next(),
-            parts.next().unwrap_or_default(),
-        );
-        let repository = format!("{registry}/{}", url_decode(repository));
-        let mut manifests = fake.manifests.lock().unwrap();
-        let held = manifests.entry(repository).or_default();
-        if !held.contains_key(digest) {
-            return StatusCode::NOT_FOUND.into_response();
-        }
-        held.retain(|_, held| held != digest);
-        StatusCode::NO_CONTENT.into_response()
-    }
-
     /// Serve the fake; returns it with its `host:port`.
     pub(crate) async fn serve() -> (Arc<Fake>, String) {
         let fake = Arc::new(Fake::default());
         let app = axum::Router::new()
             .route("/token", axum::routing::get(token))
-            .route("/api/{*rest}", axum::routing::any(digitalocean))
             .route("/v2/", axum::routing::any(registry))
             .route("/v2/{*rest}", axum::routing::any(registry))
             .with_state(fake.clone());
@@ -1225,13 +1122,13 @@ pub(crate) mod tests {
     #[test]
     fn references_are_taken_apart_as_a_registry_is_called() {
         let parsed =
-            Reference::parse("registry.digitalocean.com/cosmicspork/tracon-repo-a:0123").unwrap();
-        assert_eq!(parsed.host, "registry.digitalocean.com");
+            Reference::parse("registry.example.com/cosmicspork/tracon-repo-a:0123").unwrap();
+        assert_eq!(parsed.host, "registry.example.com");
         assert_eq!(parsed.repository, "cosmicspork/tracon-repo-a");
         assert_eq!(parsed.reference, "0123");
         assert_eq!(
             parsed.name,
-            "registry.digitalocean.com/cosmicspork/tracon-repo-a"
+            "registry.example.com/cosmicspork/tracon-repo-a"
         );
 
         let parsed = Reference::parse(&format!("localhost:5000/a/b@{DIGEST}")).unwrap();
@@ -1288,14 +1185,14 @@ pub(crate) mod tests {
         std::fs::write(
             dir.path().join("config.json"),
             serde_json::json!({ "auths": {
-                "registry.digitalocean.com": { "auth": auth },
+                "registry.example.com": { "auth": auth },
                 "https://index.docker.io/v1/": { "username": "me", "password": "pw" },
             }})
             .to_string(),
         )
         .unwrap();
         assert_eq!(
-            credentials(dir.path(), "registry.digitalocean.com"),
+            credentials(dir.path(), "registry.example.com"),
             Ok(Some(("tok".into(), "tok-secret".into())))
         );
         assert_eq!(
@@ -1344,8 +1241,7 @@ pub(crate) mod tests {
         *fake.basic.lock().unwrap() = true;
         fake.put("ns/app", "t1", DIGEST);
         let config = docker_config(&host);
-        let registry =
-            Registry::new(Some(config.path().to_path_buf())).for_test("unused", "unused");
+        let registry = Registry::new(Some(config.path().to_path_buf())).for_test();
         assert_eq!(
             registry.identity(&format!("{host}/ns/app:t1")).await,
             Some(format!("{host}/ns/app@{DIGEST}"))
@@ -1358,7 +1254,7 @@ pub(crate) mod tests {
         assert!(!registry.exists(&format!("{host}/ns/app@{DIGEST}")).await);
         assert!(fake.scopes.lock().unwrap().is_empty());
 
-        let anonymous = Registry::new(None).for_test("unused", "unused");
+        let anonymous = Registry::new(None).for_test();
         let error = anonymous
             .digest(&format!("{host}/ns/app:t1"))
             .await
@@ -1373,8 +1269,7 @@ pub(crate) mod tests {
         let (fake, host) = serve().await;
         fake.put("ns/app", "t1", DIGEST);
         let config = docker_config(&host);
-        let registry =
-            Registry::new(Some(config.path().to_path_buf())).for_test("unused", "unused");
+        let registry = Registry::new(Some(config.path().to_path_buf())).for_test();
         let image = format!("{host}/ns/app@{DIGEST}");
         assert_eq!(
             registry.presence(&image).await,
@@ -1400,8 +1295,7 @@ pub(crate) mod tests {
     async fn a_full_registry_is_no_refusal_of_the_credential() {
         let (fake, host) = serve().await;
         let config = docker_config(&host);
-        let registry =
-            Registry::new(Some(config.path().to_path_buf())).for_test("unused", "unused");
+        let registry = Registry::new(Some(config.path().to_path_buf())).for_test();
         let prefix = format!("{host}/cs");
         *fake.repository_limit.lock().unwrap() = true;
         let Ok(PushCheck::NoNewRepositories(said)) = registry.check_push(&prefix).await else {
@@ -1436,8 +1330,7 @@ pub(crate) mod tests {
     async fn a_read_only_credential_fails_the_push_check() {
         let (fake, host) = serve().await;
         let config = docker_config(&host);
-        let registry =
-            Registry::new(Some(config.path().to_path_buf())).for_test("unused", "unused");
+        let registry = Registry::new(Some(config.path().to_path_buf())).for_test();
         let prefix = format!("{host}/cs");
 
         assert_eq!(registry.check_push(&prefix).await, Ok(PushCheck::Unsaid));
@@ -1465,7 +1358,7 @@ pub(crate) mod tests {
         )
         .unwrap();
         let refused = Registry::new(Some(wrong.path().to_path_buf()))
-            .for_test("unused", "unused")
+            .for_test()
             .check_push(&prefix)
             .await
             .unwrap_err();
@@ -1485,8 +1378,7 @@ pub(crate) mod tests {
         let (fake, host) = serve().await;
         fake.put("ns/app", "t1", DIGEST);
         let config = docker_config(&host);
-        let registry =
-            Registry::new(Some(config.path().to_path_buf())).for_test("unused", "unused");
+        let registry = Registry::new(Some(config.path().to_path_buf())).for_test();
 
         assert_eq!(
             registry.identity(&format!("{host}/ns/app:t1")).await,
@@ -1525,7 +1417,7 @@ pub(crate) mod tests {
     async fn a_missing_credential_is_named() {
         let (fake, host) = serve().await;
         fake.put("ns/app", "t1", DIGEST);
-        let registry = Registry::new(None).for_test("unused", "unused");
+        let registry = Registry::new(None).for_test();
         let error = registry
             .digest(&format!("{host}/ns/app:t1"))
             .await
@@ -1652,8 +1544,7 @@ pub(crate) mod tests {
         let single = br#"{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json","layers":[]}"#;
         let single_digest = fake.put_manifest("ns/base", "single", single);
         let config = docker_config(&host);
-        let registry =
-            Registry::new(Some(config.path().to_path_buf())).for_test("unused", "unused");
+        let registry = Registry::new(Some(config.path().to_path_buf())).for_test();
         assert_eq!(
             registry
                 .platform_identity(&format!("{host}/ns/base:1"), "amd64")
@@ -1683,8 +1574,7 @@ pub(crate) mod tests {
         fake.put("ns/app", "t1", DIGEST);
         *fake.no_digest_header.lock().unwrap() = true;
         let config = docker_config(&host);
-        let registry =
-            Registry::new(Some(config.path().to_path_buf())).for_test("unused", "unused");
+        let registry = Registry::new(Some(config.path().to_path_buf())).for_test();
         let digest = registry
             .digest(&format!("{host}/ns/app:t1"))
             .await
@@ -1697,59 +1587,24 @@ pub(crate) mod tests {
         );
     }
 
-    /// DigitalOcean's registry refusing a manifest delete falls back to its
-    /// API, with the nested repository encoded; any other registry's refusal
-    /// is reported.
+    /// A registry refusing a manifest delete is reported, with its own
+    /// words.
     #[tokio::test]
-    async fn a_refused_delete_falls_back_to_the_digitalocean_api() {
+    async fn a_refused_delete_is_reported() {
         let (fake, host) = serve().await;
         fake.put("cosmicspork/tracon/app", "t1", DIGEST);
         *fake.refuse_delete.lock().unwrap() = true;
         let config = docker_config(&host);
-
-        let elsewhere =
-            Registry::new(Some(config.path().to_path_buf())).for_test("unused", "unused");
-        let error = elsewhere
+        let registry = Registry::new(Some(config.path().to_path_buf())).for_test();
+        let error = registry
             .remove(&format!("{host}/cosmicspork/tracon/app@{DIGEST}"))
             .await
             .unwrap_err();
         assert!(error.0.contains("UNSUPPORTED"), "{error}");
-
-        let api = format!("http://{host}/api");
-        let digitalocean = Registry::new(Some(config.path().to_path_buf())).for_test(&host, &api);
-        digitalocean
-            .remove(&format!("{host}/cosmicspork/tracon/app:t1"))
-            .await
-            .unwrap();
-        let seen = fake.seen.lock().unwrap().clone();
         assert!(
-            seen.contains(&format!(
-                "DELETE /api/v2/registries/cosmicspork/repositories/tracon%2Fapp/digests/{DIGEST}"
-            )),
-            "{seen:?}"
-        );
-        assert!(
-            !digitalocean
+            registry
                 .exists(&format!("{host}/cosmicspork/tracon/app@{DIGEST}"))
                 .await
-        );
-
-        // A configured API token is presented instead of the credential.
-        fake.put("cosmicspork/app", "t2", DIGEST);
-        let token = tempfile::NamedTempFile::new().unwrap();
-        std::fs::write(token.path(), "wrong\n").unwrap();
-        let with_token = Registry::new(Some(config.path().to_path_buf()))
-            .with_digitalocean_token(Some(token.path().to_path_buf()))
-            .for_test(&host, &api);
-        let error = with_token
-            .remove(&format!("{host}/cosmicspork/app:t2"))
-            .await
-            .unwrap_err();
-        assert!(
-            error
-                .0
-                .contains("through the DigitalOcean API: answered 401"),
-            "{error}"
         );
     }
 }

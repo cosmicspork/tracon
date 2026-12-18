@@ -154,7 +154,7 @@ impl KubeBackend {
     /// architecture (a pool of another is refused by the `runtime` check). Nothing is pulled here; a pod's
     /// kubelet pulls the pinned digest. The release's browser bundle too,
     /// where a `[[service]]` names it: a session's pod copies it in from the
-    /// node, and the DigitalOcean templates the node builds hold it.
+    /// node.
     /// `Ok(true)` when a bundle was fetched or the pin moved.
     pub async fn converge_images(&self) -> Result<bool, String> {
         let fetched = match crate::bundle::ensure(&self.cfg).await {
@@ -165,9 +165,8 @@ impl KubeBackend {
             Ok(_) => false,
             Err(error) => return Err(format!("harness bundle: {error}")),
         };
-        // Sessions and the DigitalOcean templates this node builds want the
-        // browser, and a peer's request waits on it: fetched whether or not
-        // the pin succeeds.
+        // Sessions want the browser, and a peer's request waits on it:
+        // fetched whether or not the pin succeeds.
         let browser = crate::service_bundle::converge(&self.cfg).await;
         let configured = self.cfg.sandbox.base_image_ref();
         // The builder's credential for a base kept in its registry; a base
@@ -535,12 +534,6 @@ impl Backend for KubeBackend {
         Some(self.files_store())
     }
 
-    fn registry_builder(&self) -> Option<Arc<dyn super::ImageBuilder>> {
-        match &self.builder {
-            Some(Ok(builder)) => Some(builder.clone()),
-            _ => None,
-        }
-    }
     fn runner(&self, extra_mounts: Vec<Mount>) -> Arc<dyn Runner> {
         Backend::runner_for(self, &self.cfg.harness.id, extra_mounts)
     }
@@ -784,12 +777,11 @@ mod tests {
         assert!(!protocol.seeds_cache("tracon-cache-base-x", true).await);
     }
 
-    /// A node that builds DigitalOcean's templates fetches the release's
-    /// browser bundle for them as it converges, whatever becomes of the
-    /// base's pin; it keeps its trees where its own sandboxes do and hands
-    /// out its builder for the templates.
+    /// A node whose sessions want the release's browser bundle fetches it as
+    /// it converges, whatever becomes of the base's pin, and keeps its trees
+    /// where its own sandboxes do.
     #[tokio::test]
-    async fn a_digitalocean_template_builder_fetches_the_browser() {
+    async fn a_node_fetches_the_browser_as_it_converges() {
         use crate::service_bundle::{self, CHROME_VERSION};
         let Some(arch) = crate::bundle::host_arch() else {
             return;
@@ -812,7 +804,7 @@ mod tests {
         cfg.runtime.kind = crate::config::RuntimeKind::Kubernetes;
         cfg.runtime.kubernetes.state_mount = tmp.path().to_path_buf();
         cfg.runtime.kubernetes.builder = Some(crate::config::KubeBuilder {
-            registry: "registry.digitalocean.com/acme".into(),
+            registry: "registry.example.com/acme".into(),
             ..Default::default()
         });
         // A bundle of the operator's, so nothing else is fetched, and a base
@@ -826,10 +818,6 @@ mod tests {
             port: 9222,
             ..Default::default()
         }];
-        cfg.digitalocean.credential = "do".into();
-        cfg.digitalocean.image = String::new();
-        cfg.digitalocean.registry = "registry.digitalocean.com/acme".into();
-        cfg.placement.digitalocean = crate::provider::requirements::DoMode::Overflow;
         let browser = service_bundle::managed_dir(&Config::state_dir(), CHROME_VERSION, arch);
         let _ = std::fs::remove_dir_all(&browser);
 
@@ -840,10 +828,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&browser);
 
         assert!(backend.sandbox_files_store().is_some());
-        let builder = backend.registry_builder().expect("a builder");
+        let builder = backend.image_builder().expect("a builder");
         assert_eq!(
             builder.registry().as_deref(),
-            Some("registry.digitalocean.com/acme")
+            Some("registry.example.com/acme")
         );
         assert_eq!(builder.scratch_dir(), Some(tmp.path().join(build::SCRATCH)));
     }
@@ -907,7 +895,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&buildctl, std::fs::Permissions::from_mode(0o755)).unwrap();
         cfg.runtime.kubernetes.builder = Some(crate::config::KubeBuilder {
-            registry: "registry.digitalocean.com/cosmicspork".into(),
+            registry: "registry.example.com/cosmicspork".into(),
             buildctl: buildctl.to_string_lossy().into_owned(),
             ..Default::default()
         });

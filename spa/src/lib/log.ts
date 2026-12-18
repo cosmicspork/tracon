@@ -8,7 +8,6 @@
 // those through left no two calls side by side.
 
 import { nameOf, shortHash } from './names'
-import { roomWords } from './capabilities'
 import { sizeText, stagedOf } from './attachments'
 import { exhaustionNote } from './exhaustion'
 import { formatBytes } from './data'
@@ -327,6 +326,7 @@ export function sessionImage(payload: Record<string, unknown>): string {
       return note ? ` · on the stock base: ${note}` : ''
     case 'prepared snapshot':
       return " · from the repository's prepared snapshot"
+    // An older node's session on DigitalOcean, in the image given for it.
     case 'operator image':
       return " · in the operator's image"
   }
@@ -576,26 +576,18 @@ export function eventLine(e: Event): EventLine | null {
       return line('sys', [`budget ${verb}`, `${side(from)} → ${side(to)}${to === 0 ? '' : ' tokens'}`])
     }
     case 'placement': {
-      // Where the session runs, when the node had to decide it.
+      // Where the session runs, when the node had to decide it. DigitalOcean,
+      // the card that asked about it and checks placed apart are an older
+      // node's, read back from its sessions.
       const where = (v: unknown) => (str(v) === 'digitalocean' ? 'DigitalOcean' : str(v) ? `this node (${str(v)})` : '')
       if (str(p.for) === 'checks') {
-        // Where a review's checks run: elsewhere only when placed on DigitalOcean.
         if (str(p.decision) === 'place' && str(p.provider) === 'digitalocean')
-          return line('mark', ['checks run on DigitalOcean', str(p.short) || 'DigitalOcean is preferred'])
-        if (str(p.fell_back)) return line('sys', ['checks run on this node', `not on DigitalOcean: ${str(p.fell_back)}`])
+          return line('mark', ['checks ran on DigitalOcean', str(p.short)])
         return line('sys', ['checks run on this node', str(p.short) ? `in its line: ${str(p.short)}` : ''])
       }
       switch (str(p.decision)) {
-        case 'place': {
-          if (str(p.provider) !== 'digitalocean') return line('sys', [`runs on ${where(p.provider)}`])
-          if (p.approval_id) return line('mark', ['runs on DigitalOcean', 'the operator allowed it'])
-          // A cluster without room says what it has free and what was needed.
-          const providers = Array.isArray(p.providers) ? (p.providers as Record<string, unknown>[]) : []
-          const full = providers
-            .map((c) => (c && typeof c.capacity === 'object' ? (c.capacity as Record<string, unknown>) : null))
-            .find((c) => c?.fits === false)
-          return line('mark', ['runs on DigitalOcean', roomWords(full) || "this node's own runtime is full or DigitalOcean is preferred"])
-        }
+        case 'place':
+          return line(str(p.provider) === 'digitalocean' ? 'mark' : 'sys', [`runs on ${where(p.provider)}`])
         case 'ask':
           return line('wait', [`asked whether to run on ${where(p.offer) || 'another provider'}`, str(p.reason)])
         case 'refuse':

@@ -11,8 +11,7 @@
 //! daemon's credential requests during a build with that username and
 //! secret, for the `FROM` pulls and the push alike. A daemon that runs a
 //! hostile Dockerfile can therefore obtain the push credential, which is why
-//! it should be scoped to the registry and nothing else (a DigitalOcean
-//! `doctl registry docker-config --read-write` credential is). The image is
+//! it should be scoped to the registry and nothing else. The image is
 //! reported by the digest the daemon pushed (`--metadata-file`), never by a
 //! tag a later push could move.
 //!
@@ -243,9 +242,9 @@ pub fn validate_settings(settings: &KubeBuilder) -> Result<String, String> {
             .is_some_and(|host| host.contains(['.', ':']))
     {
         return Err(format!(
-                "registry must be host/namespace, such as registry.digitalocean.com/<registry> (got {:?})",
-                settings.registry
-            ));
+            "registry must be host/namespace, such as registry.example.com/<namespace> (got {:?})",
+            settings.registry
+        ));
     }
     Ok(prefix)
 }
@@ -255,8 +254,7 @@ impl BuildKitBuilder {
     /// `scratch`, or why it cannot be one.
     pub fn new(settings: &KubeBuilder, scratch: PathBuf) -> Result<Self, String> {
         let prefix = validate_settings(settings)?;
-        let registry = Registry::new(Some(settings.docker_config.clone()))
-            .with_digitalocean_token(settings.do_token_file.clone());
+        let registry = Registry::new(Some(settings.docker_config.clone()));
         Ok(Self {
             settings: settings.clone(),
             prefix,
@@ -742,14 +740,13 @@ mod tests {
     fn the_builder_table_is_read_with_its_defaults() {
         let cfg: crate::config::Config = toml::from_str(
             "[runtime]\nkind = \"kubernetes\"\n\
-             [runtime.kubernetes.builder]\nregistry = \"registry.digitalocean.com/cs\"\ntimeout_secs = 600\n",
+             [runtime.kubernetes.builder]\nregistry = \"registry.example.com/cs\"\ntimeout_secs = 600\n",
         )
         .unwrap();
         let builder = cfg.runtime.kubernetes.builder.clone().unwrap();
         assert_eq!(builder.addr, "tcp://buildkitd.tracon-build.svc:1234");
-        assert_eq!(builder.registry, "registry.digitalocean.com/cs");
+        assert_eq!(builder.registry, "registry.example.com/cs");
         assert_eq!(builder.timeout_secs, Some(600));
-        assert_eq!(builder.do_token_file, None);
         let saved = toml::to_string(&cfg).unwrap();
         let back: crate::config::Config = toml::from_str(&saved).unwrap();
         assert_eq!(back.runtime.kubernetes.builder, Some(builder));
@@ -765,18 +762,17 @@ mod tests {
     #[test]
     fn a_misconfigured_builder_says_what_is_wrong() {
         assert!(
-            BuildKitBuilder::new_for_test(&settings("registry.digitalocean.com/cosmicspork"))
-                .is_ok()
+            BuildKitBuilder::new_for_test(&settings("registry.example.com/cosmicspork")).is_ok()
         );
         for (registry, addr) in [
             ("", "tcp://b:1234"),
             ("cosmicspork", "tcp://b:1234"),
-            ("registry.digitalocean.com", "tcp://b:1234"),
-            ("registry.digitalocean.com/", "tcp://b:1234"),
-            ("https://registry.digitalocean.com/x", "tcp://b:1234"),
+            ("registry.example.com", "tcp://b:1234"),
+            ("registry.example.com/", "tcp://b:1234"),
+            ("https://registry.example.com/x", "tcp://b:1234"),
             ("localhost/x", "tcp://b:1234"),
             (
-                "registry.digitalocean.com/x",
+                "registry.example.com/x",
                 "unix:///run/buildkit/buildkitd.sock",
             ),
         ] {
@@ -795,12 +791,11 @@ mod tests {
     #[test]
     fn the_build_is_rendered_as_one_buildctl_call() {
         let builder =
-            BuildKitBuilder::new_for_test(&settings("registry.digitalocean.com/cosmicspork/"))
-                .unwrap();
+            BuildKitBuilder::new_for_test(&settings("registry.example.com/cosmicspork/")).unwrap();
         let target = builder.pushed_name("localhost/tracon-repo-app-0123456789-src:abc");
         assert_eq!(
             target,
-            "registry.digitalocean.com/cosmicspork/tracon-repo-app-0123456789-src:abc"
+            "registry.example.com/cosmicspork/tracon-repo-app-0123456789-src:abc"
         );
         let labels = [("io.tracon.recipe".to_string(), "abc".to_string())];
         let build = ImageBuild {
@@ -836,7 +831,7 @@ mod tests {
                 "--opt",
                 "label:io.tracon.recipe=abc",
                 "--output",
-                "type=image,name=registry.digitalocean.com/cosmicspork/tracon-repo-app-0123456789-src:abc,push=true",
+                "type=image,name=registry.example.com/cosmicspork/tracon-repo-app-0123456789-src:abc,push=true",
                 "--metadata-file",
                 "/tmp/stage/meta.json",
                 "--progress",
@@ -848,7 +843,7 @@ mod tests {
     /// `no_cache` builds without BuildKit's cache; off, nothing is added.
     #[test]
     fn no_cache_is_passed_to_buildctl() {
-        let mut config = settings("registry.digitalocean.com/cs");
+        let mut config = settings("registry.example.com/cs");
         let build = ImageBuild {
             tag: "localhost/tracon-repo-a:t",
             containerfile: Path::new("/tmp/stage/Containerfile"),
@@ -867,23 +862,22 @@ mod tests {
 
     #[test]
     fn names_move_into_the_registry_and_others_stay_as_they_are() {
-        let builder =
-            BuildKitBuilder::new_for_test(&settings("registry.digitalocean.com/cs")).unwrap();
+        let builder = BuildKitBuilder::new_for_test(&settings("registry.example.com/cs")).unwrap();
         assert_eq!(
             builder.resolve("localhost/tracon-repo-a@sha256:00"),
-            "registry.digitalocean.com/cs/tracon-repo-a@sha256:00"
+            "registry.example.com/cs/tracon-repo-a@sha256:00"
         );
         assert_eq!(
             builder.resolve("ghcr.io/cosmicspork/tracon-harness-claude:1"),
             "ghcr.io/cosmicspork/tracon-harness-claude:1"
         );
         assert_eq!(
-            builder.pushed_name("registry.digitalocean.com/cs/tracon-repo-a:1"),
-            "registry.digitalocean.com/cs/tracon-repo-a:1"
+            builder.pushed_name("registry.example.com/cs/tracon-repo-a:1"),
+            "registry.example.com/cs/tracon-repo-a:1"
         );
         assert_eq!(
             builder.pushed_name("tracon-repo-a:1"),
-            "registry.digitalocean.com/cs/tracon-repo-a:1"
+            "registry.example.com/cs/tracon-repo-a:1"
         );
         assert_eq!(duration_words(Duration::from_secs(90)), "90 seconds");
         assert_eq!(duration_words(Duration::from_secs(45 * 60)), "45 minutes");
@@ -1022,21 +1016,20 @@ mod tests {
     /// what this node pushed is ever its to remove.
     #[test]
     fn this_nodes_repository_images_and_snapshots_are_its_own() {
-        let builder =
-            BuildKitBuilder::new_for_test(&settings("registry.digitalocean.com/cs")).unwrap();
+        let builder = BuildKitBuilder::new_for_test(&settings("registry.example.com/cs")).unwrap();
         assert_eq!(
             builder.pushed_name("localhost/tracon-snapshot-app-0123:k1"),
-            "registry.digitalocean.com/cs/tracon-snapshot-app-0123:k1"
+            "registry.example.com/cs/tracon-snapshot-app-0123:k1"
         );
         for own in [
-            "registry.digitalocean.com/cs/tracon-repo-app@sha256:00",
-            "registry.digitalocean.com/cs/tracon-snapshot-app@sha256:00",
+            "registry.example.com/cs/tracon-repo-app@sha256:00",
+            "registry.example.com/cs/tracon-snapshot-app@sha256:00",
         ] {
             assert!(builder.pushed_here(own), "{own}");
         }
         for theirs in [
-            "registry.digitalocean.com/cs/spike-snapshot-app@sha256:00",
-            "registry.digitalocean.com/cs/tracon-sandbox-base@sha256:00",
+            "registry.example.com/cs/spike-snapshot-app@sha256:00",
+            "registry.example.com/cs/tracon-sandbox-base@sha256:00",
             "ghcr.io/cosmicspork/tracon-snapshot-app@sha256:00",
         ] {
             assert!(!builder.pushed_here(theirs), "{theirs}");
@@ -1048,7 +1041,7 @@ mod tests {
         let metadata = serde_json::json!({
             "containerimage.config.digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
             "containerimage.digest": DIGEST,
-            "image.name": "registry.digitalocean.com/cs/a:t",
+            "image.name": "registry.example.com/cs/a:t",
         });
         assert_eq!(pushed_digest(&metadata.to_string()).unwrap(), DIGEST);
         assert!(pushed_digest("{}")
@@ -1125,8 +1118,7 @@ mod tests {
         );
         let (_fake, host) = serve().await;
         let credential = docker_config(&host);
-        let fake_registry =
-            || Registry::new(Some(credential.path().to_path_buf())).for_test("unused", "unused");
+        let fake_registry = || Registry::new(Some(credential.path().to_path_buf())).for_test();
         let mut at_fake = config.clone();
         at_fake.registry = format!("{host}/cs");
         let failed = BuildKitBuilder::new_for_test(&at_fake)
@@ -1272,298 +1264,5 @@ mod tests {
             .await
             .unwrap_err();
         assert!(failed.error.contains("build metadata"), "{}", failed.error);
-    }
-
-    /// A DigitalOcean template's source is built from its staged context and
-    /// pushed under the name it was given, in this registry, and named by the
-    /// digest the daemon pushed; it is none of this node's to remove.
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn a_digitalocean_template_source_is_pushed_as_named() {
-        const FROM: &str = "registry.example.com/cs/tracon-snapshot-app@sha256:aaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-        let tmp = tempfile::tempdir().unwrap();
-        let mut config = settings("registry.example.com/cs");
-        config.buildctl = stub(
-            tmp.path(),
-            &format!(
-                "for a in \"$@\"; do case \"$a\" in context=*) cp \"${{a#context=}}/Containerfile\" {log}/containerfile;; esac; done\n\
-                 while [ \"$1\" != --metadata-file ]; do shift; done\n\
-                 printf '{{\"containerimage.digest\":\"{DIGEST}\"}}' > \"$2\"",
-                log = tmp.path().display()
-            ),
-        );
-        let scratch = tmp.path().join("state").join(SCRATCH);
-        let builder = BuildKitBuilder::new(&config, scratch.clone()).unwrap();
-        let bundle = tmp.path().join("bundle");
-        std::fs::create_dir_all(bundle.join("bin")).unwrap();
-        std::fs::write(bundle.join("bin/tracon-sandbox"), "x").unwrap();
-        let pushed = crate::provider::digitalocean::images::build_and_push_with(
-            &builder,
-            FROM,
-            &crate::provider::digitalocean::images::Contents {
-                bundle: &bundle,
-                services: &[],
-            },
-            "registry.example.com/cs",
-            "tracon",
-        )
-        .await
-        .unwrap();
-        assert_eq!(
-            pushed,
-            format!("registry.example.com/cs/tracon-do-sandbox@{DIGEST}")
-        );
-        let argv = std::fs::read_to_string(tmp.path().join("argv")).unwrap();
-        assert!(
-            argv.contains(
-                "type=image,name=registry.example.com/cs/tracon-do-sandbox:aaaaaaaaaaaaaaaa,push=true"
-            ),
-            "{argv}"
-        );
-        assert!(
-            argv.contains(&format!("context={}", scratch.display())),
-            "{argv}"
-        );
-        assert!(!argv.contains("build-arg:"), "{argv}");
-        let containerfile = std::fs::read_to_string(tmp.path().join("containerfile")).unwrap();
-        assert!(containerfile.contains(&format!("ARG BASE={FROM}\n")));
-        assert!(!builder.pushed_here(&pushed));
-    }
-
-    /// A build past its deadline is given up, and the client is killed with
-    /// it rather than left pushing.
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn a_build_past_its_deadline_is_killed() {
-        let tmp = tempfile::tempdir().unwrap();
-        let containerfile = tmp.path().join("Containerfile");
-        std::fs::write(&containerfile, "FROM scratch\n").unwrap();
-        let mut config = settings("registry.example.com/cs");
-        config.buildctl = stub(
-            tmp.path(),
-            &format!("echo $$ > {}/pid; exec sleep 30", tmp.path().display()),
-        );
-        config.timeout_secs = Some(1);
-        let started = std::time::Instant::now();
-        let failed = BuildKitBuilder::new_for_test(&config)
-            .unwrap()
-            .build(ImageBuild {
-                tag: "localhost/tracon-repo-a:t",
-                containerfile: &containerfile,
-                context: tmp.path(),
-                labels: &[],
-                timeout: Duration::from_secs(600),
-            })
-            .await
-            .unwrap_err();
-        assert_eq!(failed.error, "the build did not finish in 1 second");
-        assert!(!failed.transient);
-        assert!(started.elapsed() < Duration::from_secs(10));
-        let pid = std::fs::read_to_string(tmp.path().join("pid")).unwrap();
-        let mut gone = false;
-        for _ in 0..50 {
-            let state = std::fs::read_to_string(format!("/proc/{}/stat", pid.trim()));
-            // Gone, or a zombie waiting on its reaper.
-            if state.map(|s| s.contains(") Z ")).unwrap_or(true) {
-                gone = true;
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-        assert!(gone, "buildctl {pid} still runs");
-    }
-
-    /// `exists`, `identity` and `remove` take the `localhost/` spelling, and
-    /// `remove` never touches another registry's image.
-    #[tokio::test]
-    async fn lookups_take_either_spelling_and_remove_stays_in_its_registry() {
-        let (fake, host) = serve().await;
-        fake.put("cs/tracon-repo-a", "t", DIGEST);
-        fake.put("other/harness", "1", DIGEST);
-        fake.put("cs/toolchain", "1", DIGEST);
-        let config = docker_config(&host);
-        let mut settings = settings(&format!("{host}/cs"));
-        settings.docker_config = config.path().to_path_buf();
-        let registry =
-            Registry::new(Some(config.path().to_path_buf())).for_test("unused", "unused");
-        let builder = BuildKitBuilder::new_for_test(&settings)
-            .unwrap()
-            .with_registry(registry);
-
-        assert_eq!(
-            builder.identity("localhost/tracon-repo-a:t").await,
-            Some(format!("{host}/cs/tracon-repo-a@{DIGEST}"))
-        );
-        assert!(
-            builder
-                .exists(&format!("localhost/tracon-repo-a@{DIGEST}"))
-                .await
-        );
-        assert!(
-            builder
-                .exists(&format!("{host}/cs/tracon-repo-a@{DIGEST}"))
-                .await
-        );
-
-        builder.remove(&format!("{host}/other/harness:1")).await;
-        assert!(builder.exists(&format!("{host}/other/harness:1")).await);
-        // An operator's own image in the same namespace is not this node's.
-        builder.remove(&format!("{host}/cs/toolchain:1")).await;
-        assert!(builder.exists(&format!("{host}/cs/toolchain:1")).await);
-        builder.remove("localhost/tracon-repo-a:t").await;
-        assert!(!builder.exists("localhost/tracon-repo-a:t").await);
-    }
-
-    /// Against a real daemon and registry, when one is given:
-    /// `TRACON_E2E_BUILDKIT_ADDR` (tcp://…), `TRACON_E2E_BUILDKIT_TLS` (the
-    /// client certificate's directory), `TRACON_E2E_REGISTRY` (a plain-HTTP
-    /// registry with deletion on, as `host:port/namespace`) and
-    /// `TRACON_E2E_BUILDCTL`. Builds an image and one `FROM` it by digest,
-    /// as `repo_image` does, looks both up, and removes them.
-    #[tokio::test]
-    #[ignore = "needs a BuildKit daemon and a registry"]
-    async fn a_real_daemon_builds_pushes_and_the_registry_answers() {
-        let var = |name: &str| std::env::var(name).ok();
-        let (Some(addr), Some(tls), Some(registry), Some(buildctl)) = (
-            var("TRACON_E2E_BUILDKIT_ADDR"),
-            var("TRACON_E2E_BUILDKIT_TLS"),
-            var("TRACON_E2E_REGISTRY"),
-            var("TRACON_E2E_BUILDCTL"),
-        ) else {
-            eprintln!("skipped: no daemon named");
-            return;
-        };
-        let host = registry.split('/').next().unwrap().to_string();
-        let config = tempfile::tempdir().unwrap();
-        let auth = {
-            use base64::Engine;
-            base64::engine::general_purpose::STANDARD.encode("e2e:e2e")
-        };
-        std::fs::write(
-            config.path().join("config.json"),
-            serde_json::json!({ "auths": { host.clone(): { "auth": auth } } }).to_string(),
-        )
-        .unwrap();
-        let settings = KubeBuilder {
-            addr,
-            tls_dir: tls.into(),
-            registry: registry.clone(),
-            docker_config: config.path().to_path_buf(),
-            buildctl,
-            ..Default::default()
-        };
-        let plain = Registry::new(Some(config.path().to_path_buf())).for_test("unused", "unused");
-        let builder = BuildKitBuilder::new_for_test(&settings)
-            .unwrap()
-            .with_registry(plain);
-        builder.check().await.unwrap();
-
-        let stage = tempfile::tempdir().unwrap();
-        let context = stage.path().join("context");
-        std::fs::create_dir_all(&context).unwrap();
-        std::fs::write(context.join("a.txt"), "from the context\n").unwrap();
-        let containerfile = stage.path().join("Containerfile");
-        std::fs::write(
-            &containerfile,
-            "FROM docker.io/library/busybox:1.36\nCOPY a.txt /a.txt\nRUN cat /a.txt\n",
-        )
-        .unwrap();
-        let labels = [("io.tracon.recipe".to_string(), "e2e".to_string())];
-        let tag = format!("localhost/tracon-repo-e2e-{}-src:t", std::process::id());
-        let source = builder
-            .build(ImageBuild {
-                tag: &tag,
-                containerfile: &containerfile,
-                context: &context,
-                labels: &labels,
-                timeout: Duration::from_secs(600),
-            })
-            .await
-            .unwrap_or_else(|failure| panic!("{}\n{}", failure.error, failure.log_tail));
-        assert!(source
-            .image
-            .starts_with(&format!("{registry}/tracon-repo-e2e-")));
-        assert_eq!(
-            builder.identity(&tag).await.as_deref(),
-            Some(source.image.as_str())
-        );
-        assert!(builder.exists(&source.image).await);
-
-        let layer = stage.path().join("Normalised.Containerfile");
-        std::fs::write(&layer, format!("FROM {}\nWORKDIR /work\n", source.image)).unwrap();
-        let empty = stage.path().join("empty");
-        std::fs::create_dir_all(&empty).unwrap();
-        let layered = builder
-            .build(ImageBuild {
-                tag: &format!("localhost/tracon-repo-e2e-{}:t", std::process::id()),
-                containerfile: &layer,
-                context: &empty,
-                labels: &labels,
-                timeout: Duration::from_secs(600),
-            })
-            .await
-            .unwrap_or_else(|failure| panic!("{}\n{}", failure.error, failure.log_tail));
-        assert!(builder.exists(&layered.image).await);
-
-        builder.remove(&layered.image).await;
-        builder.remove(&tag).await;
-        assert!(!builder.exists(&layered.image).await);
-        assert!(!builder.exists(&source.image).await);
-    }
-
-    /// The check names the daemon's refusal, and a registry that refuses the
-    /// credential, separately.
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn the_check_says_which_half_is_wrong() {
-        let (_fake, host) = serve().await;
-        let tmp = tempfile::tempdir().unwrap();
-        let config = docker_config(&host);
-        let mut settings = settings(&format!("{host}/cs"));
-        settings.docker_config = config.path().to_path_buf();
-        let registry =
-            || Registry::new(Some(config.path().to_path_buf())).for_test("unused", "unused");
-
-        settings.buildctl = stub(
-            tmp.path(),
-            "echo 'error: tls: failed to verify certificate: x509: certificate signed by unknown authority' >&2; exit 1",
-        );
-        let error = BuildKitBuilder::new_for_test(&settings)
-            .unwrap()
-            .with_registry(registry())
-            .check()
-            .await
-            .unwrap_err();
-        assert!(
-            error.contains("refused `buildctl debug workers`") && error.contains("x509"),
-            "{error}"
-        );
-        assert_eq!(
-            std::fs::read_to_string(tmp.path().join("argv")).unwrap(),
-            "--addr\ntcp://buildkitd.tracon-build.svc:1234\n--tlsdir\n/etc/tracon/buildkit\ndebug\nworkers\n"
-        );
-
-        settings.buildctl = stub(tmp.path(), "echo 'ID PLATFORMS'; echo 'abc linux/amd64'");
-        let said = BuildKitBuilder::new_for_test(&settings)
-            .unwrap()
-            .with_registry(registry())
-            .check()
-            .await
-            .unwrap();
-        assert!(
-            said.contains("1 worker(s)") && said.contains("accepts the credential"),
-            "{said}"
-        );
-
-        let empty = tempfile::tempdir().unwrap();
-        let error = BuildKitBuilder::new_for_test(&settings)
-            .unwrap()
-            .with_registry(
-                Registry::new(Some(empty.path().to_path_buf())).for_test("unused", "unused"),
-            )
-            .check()
-            .await
-            .unwrap_err();
-        assert!(error.contains("holds no credential"), "{error}");
     }
 }

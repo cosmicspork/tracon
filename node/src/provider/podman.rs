@@ -49,8 +49,8 @@ use super::capabilities::{
     Capabilities, Dns, ImageIdentityKind, Privilege, Route, RuntimeSocket, Tier,
 };
 use super::{
-    Bootstrap, Capacity, CreateSpec, Handle, ImageIdentity, Network, ProviderError, ProviderKind,
-    Resources, SandboxProvider, SnapshotId, Status,
+    Capacity, CreateSpec, Handle, ImageIdentity, Network, ProviderError, ProviderKind, Resources,
+    SandboxProvider, SnapshotId, Status,
 };
 use crate::runner::podman::{
     RunSpec, SandboxEntry, SandboxLaunch, BUNDLE_TARGET, SANDBOX_LABEL, SOCKET_DIR_TARGET,
@@ -163,8 +163,6 @@ pub struct PodmanOptions {
     pub userns: Option<String>,
     /// Environment every sandbox gets beyond the boundary's.
     pub env: Vec<(String, String)>,
-    /// What [`SandboxProvider::snapshot`] names its images (`<repo>:<id>`).
-    pub snapshot_repo: String,
     /// Catalogue service bundles mounted read-only into every sandbox, with
     /// where.
     pub service_bundles: Vec<(PathBuf, String)>,
@@ -211,7 +209,6 @@ impl PodmanProvider {
             env: std::iter::once(("HOME".into(), crate::sandbox_images::HOME.into()))
                 .chain(crate::sandbox_images::sandbox_env())
                 .collect(),
-            snapshot_repo: crate::sandbox_images::snapshot_repo(),
             service_bundles: service_bundles(cfg),
             resources: cfg.podman_resources(),
         })
@@ -914,26 +911,6 @@ impl SandboxProvider for PodmanProvider {
         })
     }
 
-    /// A commit of the sandbox (see [`PodmanProvider::snapshot_as`]), under
-    /// `snapshot_repo`.
-    async fn snapshot(&self, handle: &Handle) -> Result<SnapshotId, ProviderError> {
-        let from = match self.identity_of(&self.inspect(handle).await?).await? {
-            ImageIdentity::Exact { digest } => digest,
-            ImageIdentity::Derived { from, .. } => from,
-        };
-        let reference = format!(
-            "{}:{}",
-            self.options.snapshot_repo,
-            uuid::Uuid::now_v7().simple()
-        );
-        self.snapshot_as(
-            handle,
-            &reference,
-            &[(crate::sandbox_images::FROM_LABEL.to_string(), from)],
-        )
-        .await
-    }
-
     async fn snapshot_as(
         &self,
         handle: &Handle,
@@ -941,27 +918,6 @@ impl SandboxProvider for PodmanProvider {
         labels: &[(String, String)],
     ) -> Result<SnapshotId, ProviderError> {
         PodmanProvider::snapshot_as(self, handle, reference, labels).await
-    }
-
-    /// A sandbox made from the snapshot's image: a commit is an image like
-    /// any other here, so a fork is a create from it, with nothing of the
-    /// snapshot's processes and the bundle mounted afresh.
-    async fn fork(
-        &self,
-        snapshot: &SnapshotId,
-        resources: &Resources,
-        bootstrap: &Bootstrap,
-    ) -> Result<Handle, ProviderError> {
-        self.create(&CreateSpec {
-            name: None,
-            image: &snapshot.0,
-            resources,
-            mounts: &[],
-            bootstrap,
-            labels: &crate::runner::RunLabels::default(),
-            shape: super::Shape::Session,
-        })
-        .await
     }
 
     async fn image_identity(&self, handle: &Handle) -> Result<ImageIdentity, ProviderError> {
@@ -1152,7 +1108,6 @@ mod tests {
                 user: None,
                 userns: None,
                 env: Vec::new(),
-                snapshot_repo: "localhost/spike-snapshot".into(),
                 service_bundles: vec![(
                     dir.path().join("browser"),
                     "/opt/tracon-services/browser".into(),
@@ -1688,7 +1643,6 @@ mod snapshot_tests {
                 user: Some("65532:65532".into()),
                 userns: Some("keep-id:uid=65532,gid=65532".into()),
                 env: vec![("DISABLE_TELEMETRY".into(), "1".into())],
-                snapshot_repo: "localhost/spike-snapshot".into(),
                 service_bundles: Vec::new(),
                 resources: Resources::default(),
             },
@@ -1704,8 +1658,15 @@ mod snapshot_tests {
             .tempdir_in("/tmp")
             .unwrap();
         let p = provider(&fake, dir.path());
-        let id = p.snapshot(&Handle("prep".into())).await.unwrap();
-        assert!(id.0.starts_with("localhost/spike-snapshot:"), "{id:?}");
+        let from = [(
+            crate::sandbox_images::FROM_LABEL.to_string(),
+            "sha256:base".to_string(),
+        )];
+        let id = p
+            .snapshot_as(&Handle("prep".into()), "localhost/spike-snapshot:1", &from)
+            .await
+            .unwrap();
+        assert_eq!(id.0, "localhost/spike-snapshot:1");
         let calls = fake.calls.lock().unwrap().clone();
         let commit = calls.iter().find(|c| c[0] == "commit").unwrap();
         let changes: Vec<&str> = commit
@@ -1742,36 +1703,13 @@ mod snapshot_tests {
     }
 
     #[tokio::test]
-    async fn a_fork_is_a_sandbox_of_the_snapshot_and_reads_as_derived() {
+    async fn a_sandbox_of_a_snapshot_reads_as_derived() {
         let fake = Fake::default();
         let dir = tempfile::Builder::new()
             .prefix("pf")
             .tempdir_in("/tmp")
             .unwrap();
         let p = provider(&fake, dir.path());
-        let bootstrap = crate::provider::Bootstrap {
-            run: "fork-run".into(),
-            cert_pin: format!("sha256:{}", "ab".repeat(32)),
-            token: "fork-secret".into(),
-        };
-        let handle = p
-            .fork(
-                &SnapshotId("localhost/spike-snapshot:1".into()),
-                &Resources::default(),
-                &bootstrap,
-            )
-            .await
-            .unwrap();
-        let calls = fake.calls.lock().unwrap().clone();
-        let run = calls.iter().find(|c| c[0] == "run").unwrap();
-        assert_eq!(run.last().unwrap(), "localhost/spike-snapshot:1");
-        // The sandbox runs as the base's user, which is the node's own.
-        let user = run.iter().position(|a| a == "--user").unwrap();
-        assert_eq!(run[user + 1], "65532:65532");
-        assert!(run.contains(&"--userns=keep-id:uid=65532,gid=65532".to_string()));
-        assert!(run.contains(&"DISABLE_TELEMETRY=1".to_string()));
-        p.destroy(&handle).await.unwrap();
-
         let derived = p.image_identity(&Handle("fork-1".into())).await.unwrap();
         assert_eq!(
             derived,

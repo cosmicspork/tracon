@@ -31,7 +31,6 @@ pub mod exhaustion;
 pub mod external;
 pub mod follow_up;
 pub mod holdings;
-pub mod infra;
 pub mod limits;
 pub mod manifest;
 pub mod metrics;
@@ -75,7 +74,6 @@ pub(crate) const SESSION_SELECT: &str = "SELECT session.*, \
 pub use credential_revokes::*;
 pub use device::*;
 pub use evidence::*;
-pub use infra::*;
 pub use limits::*;
 pub use manifest::*;
 pub use operator::*;
@@ -3229,11 +3227,6 @@ mod records {
         pub ready: Option<bool>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub not_ready: Option<String>,
-        /// A DigitalOcean sandbox is sized to what the repository needs
-        /// (`memory_bytes` and `cpu` are its floor); the others are held
-        /// to their figures.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        pub sized_to_fit: bool,
         /// Whether this build said its limits at all: false for an older
         /// one, whose figures are unknown rather than absent.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -3572,7 +3565,8 @@ mod records {
         #[serde(default)]
         pub open_turn_tokens: i64,
         /// The runtime that executes the session (`podman`, `apple`,
-        /// `kubernetes`, `digitalocean`), as placement resolved it, and that
+        /// `kubernetes`; `digitalocean` on rows from older nodes), as
+        /// placement resolved it, and that
         /// runtime's tier (`container`, `microvm`). `node_id` is the node
         /// that supervises it; this is where its sandbox is. Set when
         /// placement resolves and again if the session is placed again.

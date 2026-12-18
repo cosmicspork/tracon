@@ -73,8 +73,7 @@ pub fn resolve(service: &Service) -> Option<PathBuf> {
 }
 
 /// Each catalogue service's bundle on this host and where a sandbox mounts
-/// it (or a DigitalOcean template holds it), for a runtime that runs
-/// services in its sandboxes.
+/// it, for a runtime that runs services in its sandboxes.
 pub fn mounts(cfg: &Config) -> Vec<(PathBuf, String)> {
     cfg.service
         .iter()
@@ -92,8 +91,7 @@ pub fn named(cfg: &Config) -> Vec<(String, PathBuf)> {
 }
 
 /// Whether the node fetches the release's browser bundle: one asks for it.
-/// Every runtime runs services in its sandboxes, and a node building
-/// DigitalOcean's templates bakes them in.
+/// Every runtime runs services in its sandboxes.
 pub fn wanted(cfg: &Config) -> bool {
     cfg.service.iter().any(is_release)
 }

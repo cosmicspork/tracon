@@ -1,20 +1,17 @@
 //! What a session gets on each runtime, spelled the same way on every one
 //! (#1282): `memory`, `cpu`, `disk` and `max_sessions` under
-//! `[runtime.podman]`, `[runtime.apple]`, `[runtime.kubernetes]` and
-//! `[digitalocean]`, with sizes (`"512M"`, `"2G"`) read by [`parse_size`]
-//! alone.
+//! `[runtime.podman]`, `[runtime.apple]` and `[runtime.kubernetes]`, with
+//! sizes (`"512M"`, `"2G"`) read by [`parse_size`] alone.
 //!
 //! Every key is held by its runtime or refused at load ([`validate`]): none
 //! is accepted and then ignored. Podman takes `--memory` and `--cpus`;
 //! Apple's VMs their memory and whole CPUs; a Kubernetes session pod its
-//! memory limit, CPU request and ephemeral-storage limit; DigitalOcean
-//! chooses the cheapest size with at least the memory and vCPUs asked. A
-//! disk size is refused where nothing holds a sandbox to one (Podman, whose
-//! storage drivers do not all take one; Apple, whose VM disk is its image's;
-//! DigitalOcean, whose size catalog does not say).
+//! memory limit, CPU request and ephemeral-storage limit. A disk size is
+//! refused where nothing holds a sandbox to one (Podman, whose storage
+//! drivers do not all take one; Apple, whose VM disk is its image's).
 //!
 //! The spellings before them (`[runtime.apple] limit` and `cpus`,
-//! `[digitalocean] limit`, `[placement] local_limit`, and
+//! `[placement] local_limit`, and
 //! `[runtime.kubernetes.resources.session] memory_limit` and `cpu_request`
 //! in whole binary units) are rewritten by [`migrate`] at start, keeping the
 //! file's comments; every load migrates the text it reads the same way in
@@ -137,19 +134,6 @@ pub fn apply(config: &mut Config) -> Result<(), String> {
         return Err(
             "runtime.apple.disk: a sandbox VM's disk is its image's, so it is refused \
              rather than ignored; leave it out"
-                .into(),
-        );
-    }
-
-    let digitalocean = &config.digitalocean;
-    memory("digitalocean.memory", &digitalocean.memory)?;
-    if let Some(cpu) = digitalocean.cpu {
-        millis("digitalocean.cpu", cpu)?;
-    }
-    if !digitalocean.disk.trim().is_empty() {
-        return Err(
-            "digitalocean.disk: DigitalOcean's size catalog says nothing of disk, so a \
-             size cannot be chosen for one; it is refused rather than ignored"
                 .into(),
         );
     }
@@ -322,9 +306,8 @@ pub struct Renamed {
 pub const MIGRATION: &str = "limits";
 
 /// What Settings says of that migration.
-pub const MIGRATION_SUMMARY: &str = "Limits were renamed to memory, cpu, disk and max_sessions \
-     under each runtime's table, and DigitalOcean's template settings moved under \
-     [digitalocean.templates] (#1282).";
+pub const MIGRATION_SUMMARY: &str =
+    "Limits were renamed to memory, cpu, disk and max_sessions under each runtime's table (#1282).";
 
 /// `text` with every old spelling of a limit rewritten to the new one,
 /// comments and layout kept, and what was renamed; `None` when the file
@@ -348,47 +331,6 @@ pub fn migrate(text: &str) -> Option<(String, Vec<Renamed>)> {
         &mut renamed,
     );
     rename(&mut doc, &["runtime", "apple"], "cpus", "cpu", &mut renamed);
-    rename(
-        &mut doc,
-        &["digitalocean"],
-        "limit",
-        "max_sessions",
-        &mut renamed,
-    );
-
-    // DigitalOcean's template settings group under `[digitalocean.templates]`:
-    // where they come from (`templates`, a string before), the one peer to
-    // take them from, and the runtime base they are rebased onto.
-    for (from, to) in [
-        ("templates", "source"),
-        ("builder", "builder"),
-        ("base_template", "base"),
-    ] {
-        let Some(table) = table_mut(&mut doc, &["digitalocean"]) else {
-            break;
-        };
-        if table.get(from).is_none_or(|i| i.is_table_like())
-            || table
-                .get("templates")
-                .and_then(Item::as_table_like)
-                .is_some_and(|t| t.contains_key(to))
-        {
-            continue;
-        }
-        let decor = table.key(from).map(|k| k.leaf_decor().clone());
-        let Some(item) = table.remove(from) else {
-            continue;
-        };
-        let group = ensure_table(&mut doc, &["digitalocean", "templates"]);
-        group.insert(to, item);
-        if let (Some(decor), Some(mut key)) = (decor, group.key_mut(to)) {
-            *key.leaf_decor_mut() = decor;
-        }
-        renamed.push(Renamed {
-            from: format!("digitalocean.{from}"),
-            to: format!("digitalocean.templates.{to}"),
-        });
-    }
 
     // `[placement] local_limit` capped the node's own runtime, whichever it
     // was: it moves to that runtime's table. On a Mac with an Apple limit of
@@ -579,45 +521,25 @@ mod tests {
         assert_eq!(quantity(2 << 30), "2Gi");
     }
 
+    /// The `[digitalocean]` table is ignored at load now, so its old
+    /// spellings are left as written rather than moved.
     #[test]
-    fn digitaloceans_template_settings_move_under_one_table() {
+    fn digitaloceans_old_spellings_are_left_alone() {
         let text = r#"[digitalocean]
-# from the amd64 box
+limit = 5
 templates = "peer"
 builder = "amd64-box"
 base_template = "coding-base-2"
-region = "sfo"
 "#;
-        let (out, renamed) = migrate(text).unwrap();
-        let moved: Vec<_> = renamed
-            .iter()
-            .map(|r| (r.from.as_str(), r.to.as_str()))
-            .collect();
-        assert_eq!(
-            moved,
-            [
-                ("digitalocean.templates", "digitalocean.templates.source"),
-                ("digitalocean.builder", "digitalocean.templates.builder"),
-                ("digitalocean.base_template", "digitalocean.templates.base"),
-            ]
-        );
+        assert!(migrate(text).is_none());
+        let both = format!("{text}\n[runtime.apple]\ncpus = 2\n");
+        let (out, renamed) = migrate(&both).unwrap();
+        let froms: Vec<_> = renamed.iter().map(|r| r.from.as_str()).collect();
+        assert_eq!(froms, ["runtime.apple.cpus"]);
         assert!(
-            out.contains("[digitalocean.templates]\n# from the amd64 box\nsource = \"peer\""),
+            out.contains("[digitalocean]\nlimit = 5\ntemplates = \"peer\""),
             "{out}"
         );
-        assert!(migrate(&out).is_none());
-        let path = std::path::Path::new("node.toml");
-        let old = super::super::edit::load_text(text, path).unwrap();
-        let new = Config::from_toml(&out, path).unwrap();
-        assert_eq!(old.digitalocean, new.digitalocean);
-        let templates = &new.digitalocean.templates;
-        assert_eq!(
-            templates.source,
-            crate::provider::digitalocean::TemplateSource::Peer
-        );
-        assert_eq!(templates.builder, "amd64-box");
-        assert_eq!(templates.base, "coding-base-2");
-        assert_eq!(new.digitalocean.region, "sfo");
     }
 
     #[test]
@@ -631,11 +553,7 @@ kind = "kubernetes"
 limit = 3 # at most
 cpus = 2
 
-[digitalocean]
-limit = 5
-
 [placement]
-digitalocean = "overflow"
 local_limit = 4
 
 [runtime.kubernetes.resources.session]
@@ -650,7 +568,6 @@ memory_request = "1Gi"
             [
                 "runtime.apple.limit",
                 "runtime.apple.cpus",
-                "digitalocean.limit",
                 "placement.local_limit",
                 "runtime.kubernetes.resources.session.memory_limit",
                 "runtime.kubernetes.resources.session.cpu_request",
@@ -663,7 +580,6 @@ memory_request = "1Gi"
         );
         assert!(out.contains("cpu = 2"), "{out}");
         let v: toml::Table = toml::from_str(&out).unwrap();
-        assert_eq!(v["digitalocean"]["max_sessions"].as_integer(), Some(5));
         assert_eq!(
             v["runtime"]["kubernetes"]["max_sessions"].as_integer(),
             Some(4)
@@ -688,7 +604,6 @@ memory_request = "1Gi"
             old.runtime.kubernetes.resources.session(),
             new.runtime.kubernetes.resources.session()
         );
-        assert_eq!(old.digitalocean.max_sessions, new.digitalocean.max_sessions);
         assert_eq!(old.runtime.apple.cpu, Some(2.0));
     }
 

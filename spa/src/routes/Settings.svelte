@@ -69,7 +69,7 @@
   import { clock } from '../lib/clock.svelte'
   import { formatAge } from '../lib/format'
   import { remedy } from '../lib/refusal'
-  import { capabilityName, capabilityTone, elsewhereLines, loadLines, roomLine } from '../lib/capabilities'
+  import { capabilityName, capabilityTone, loadLines, roomLine } from '../lib/capabilities'
   import { modelsForChannel, nodeHarnesses } from '../lib/nodes'
   import { versionLabel } from '../lib/version'
   import type { HarnessState } from '../lib/types'
@@ -1277,7 +1277,7 @@
         </div>
       {/if}
       {#if store.node?.state === 'off'}
-        <p class="why off"><b>Local sessions are off by configuration</b><i><code>[runtime] local_sessions = false</code>: this node sets up no runtime of its own and runs no boundary checks; sessions go to DigitalOcean or a peer.</i></p>
+        <p class="why off"><b>Local sessions are off by configuration</b><i><code>[runtime] local_sessions = false</code>: this node sets up no runtime of its own and runs no boundary checks; its work goes to mesh peers.</i></p>
       {/if}
       {#if refused && store.node}
         <p class="why"><b>{store.node.failed_check}: {store.node.failed_detail}</b>{#if !store.node.reconciling}<i>{remedy(store.node.failed_check, store.node.remedy)}</i>{/if}</p>
@@ -1288,17 +1288,8 @@
       {/if}
       {#if checks}<ul class="checks">{#each checks as c (c.id)}<li><span class="chip" class:bad={!c.ok && !c.pending} class:warn={c.pending}>{c.ok ? 'ok' : c.pending ? 'pending' : 'fail'}</span> {c.id} · <small>{c.detail}</small></li>{/each}</ul>{/if}
       {#each sandboxes as p (p.provider)}
-        {#if p.elsewhere}
-          <p class="dim">Capabilities · {p.provider}{p.verified ? '' : ' · unavailable'} <Help label="About {p.provider}">What this provider promises of every sandbox it makes, and how each is reached. Placement holds sessions to these: each sandbox's isolation is read back from {p.provider} and checked against what its work requires before anything is sent in.</Help></p>
-        {:else}
-          <p class="dim">Capabilities · {p.provider}{p.verified ? '' : ' · not verified'} <Help label="About capabilities">What this runtime's checks show it can promise a session, by the check each rests on. Reported only: sessions are not placed by them yet.</Help></p>
-        {/if}
+        <p class="dim">Capabilities · {p.provider}{p.verified ? '' : ' · not verified'} <Help label="About capabilities">What this runtime's checks show it can promise a session, by the check each rests on. Reported only: sessions are not placed by them yet.</Help></p>
         <ul class="checks">
-          {#if p.elsewhere}
-            {#each elsewhereLines(p.elsewhere) as e (e.label)}
-              <li><span class="chip" class:off={e.tone === 'off'} class:warn={e.tone === 'warn'} class:bad={e.tone === 'bad'}>{e.label}</span> {e.text}{#if e.detail} · <small>{e.detail}</small>{/if}</li>
-            {/each}
-          {/if}
           {#if roomLine(p.room)}
             {@const r = roomLine(p.room)!}
             <li><span class="chip" class:off={r.tone === 'off'} class:warn={r.tone === 'warn'}>{r.label}</span> {r.text}{#if r.detail} · <small>{r.detail}</small>{/if}</li>

@@ -93,10 +93,7 @@ import type {
   WorkView,
   Project,
   UsageTotal,
-  InfraSpend,
-  InfraTotal,
   FilesSync,
-  SessionRuntime,
   ManifestView,
   ReviewerView,
   ForkRequest,
@@ -469,8 +466,6 @@ export const api = {
       waiting: unknown[]
       questions: OperatorQuestion[]
       usage: SessionUsage
-      /** What its sandboxes cost. Absent from an older node. */
-      runtime?: SessionRuntime
       /** How current the node's copy of its work is: null for an external
           session or mounted files. Absent from an older node. */
       files_sync?: FilesSync | null
@@ -1272,12 +1267,6 @@ export const api = {
   /** What the gateway counted, grouped; `params` is `usageParams`'s query. */
   usage: (params: URLSearchParams) =>
     call<{ since_ms: number; until_ms: number | null; totals: UsageTotal[] }>('GET', `/api/usage?${params}`),
-  /** What sandboxes cost in the same window, by day, channel, session or size. */
-  usageInfra: (params: URLSearchParams) =>
-    call<{ since_ms: number; until_ms: number | null; totals: InfraTotal[]; spend: InfraSpend }>(
-      'GET',
-      `/api/usage/infra?${params}`,
-    ),
 }
 
 /** Where one saved context downloads as a single JSON document, every file in it. */

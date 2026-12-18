@@ -111,14 +111,6 @@ pub struct CapabilityReport {
     pub lines: Vec<CapabilityLine>,
     /// The whole set, when every line has a value.
     pub capabilities: Option<Capabilities>,
-    /// Whether placement holds sessions to these: a provider elsewhere's
-    /// are read back from each sandbox and held to what its work requires;
-    /// a local runtime's are shown beside its checks.
-    pub enforced: bool,
-    /// For a provider elsewhere (DigitalOcean): how its sandboxes reach the
-    /// node, and whether it can take a session now.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub elsewhere: Option<Elsewhere>,
     /// For a local runtime on a cluster: its room for one more session
     /// with one check's pod, as placement reads it.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -138,94 +130,6 @@ pub struct Load {
     pub max_sessions: Option<u32>,
     pub checks: u32,
     pub max_checks: u32,
-}
-
-/// A provider elsewhere as the node sees it now.
-#[derive(Debug, Clone, Serialize)]
-pub struct Elsewhere {
-    /// How its sandboxes reach the node: `address` (raw TLS to the node's
-    /// public address), `hub relay` (raw TLS to the hub relay's listener),
-    /// or `hub url` (the same TLS inside a WebSocket to the hub's own URL).
-    pub reach: &'static str,
-    /// What they dial.
-    pub dial: String,
-    /// The one destination each sandbox's egress admits, by address or name.
-    pub egress: Vec<String>,
-    /// When placement sends sessions there: `overflow` or `prefer`.
-    pub placement: super::requirements::DoMode,
-    /// Whether it can take a session now, and why not.
-    pub healthy: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub why: Option<String>,
-    pub capacity: super::Capacity,
-    /// Each catalogue service, and whether it runs in a sandbox there.
-    pub services: Vec<ServiceSupport>,
-    /// The uid a sandbox's supervisor must say it runs as; one that says
-    /// otherwise, or nothing, is refused before anything is sent in.
-    pub expected_uid: Option<u32>,
-    /// What the last sandbox to connect said of itself; `None` until one
-    /// has, so who the harness runs as is not established.
-    pub reported: Option<Reported>,
-    /// The size a new sandbox with no memory floor is made at, its memory
-    /// and its hourly price in the runtime's catalog: `[digitalocean] size`,
-    /// or the cheapest with at least 2 GiB. With the catalog not read, a
-    /// configured size alone, unpriced; `None` when none can be chosen.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub size: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub memory_mb: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub price_per_hour_usd: Option<f64>,
-    /// Why no size can be chosen, so a sandbox would be refused.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub size_error: Option<String>,
-    /// `[digitalocean] size`, when set.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub configured_size: Option<String>,
-    /// Why the runtime's size catalog could not be read.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub catalog_error: Option<String>,
-    /// Each `[placement]` `require.memory` floor and the size it resolves
-    /// to.
-    pub floors: Vec<SizeFloor>,
-    /// Today's sandbox spend against `[spend] infra_usd_per_day`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub spend: Option<crate::metrics::InfraSpend>,
-}
-
-/// One `[placement]` entry's memory floor and the size a sandbox under it
-/// alone is made at.
-#[derive(Debug, Clone, Serialize)]
-pub struct SizeFloor {
-    /// `channel <name>`, or a repository's path.
-    pub scope: String,
-    /// As written: `4Gi`.
-    pub memory: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub size: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub memory_mb: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub price_per_hour_usd: Option<f64>,
-    /// Why no size meets it, so its sessions there would be refused.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
-}
-
-/// What a sandbox's supervisor said of itself in its hello.
-#[derive(Debug, Clone, Serialize)]
-pub struct Reported {
-    pub version: String,
-    pub uid: Option<u32>,
-}
-
-/// Whether one catalogue service runs on a provider, and why not.
-#[derive(Debug, Clone, Serialize)]
-pub struct ServiceSupport {
-    pub name: String,
-    pub ok: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub why: Option<String>,
 }
 
 impl Tier {
@@ -394,8 +298,6 @@ pub fn from_checks(provider: ProviderKind, report: &BoundaryReport) -> Capabilit
         verified: report.passed(),
         lines,
         capabilities,
-        enforced: false,
-        elsewhere: None,
         room: None,
         load: None,
     }
@@ -449,7 +351,6 @@ mod tests {
         for kind in [ProviderKind::Podman, ProviderKind::Kubernetes] {
             let r = from_checks(kind, &all_ok());
             assert!(r.verified);
-            assert!(!r.enforced);
             assert_eq!(
                 r.capabilities,
                 Some(Capabilities {

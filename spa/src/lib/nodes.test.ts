@@ -228,8 +228,8 @@ test('a node with local sessions off runs only while another of its runtimes is 
   const off = node({ id: 'me', is_self: true, state: 'off', models: [model] })
   expect(nodeReadiness(off).label).toBe('Local sessions off')
   expect(nodeReadiness(off).canRun).toBe(false)
-  const droplets = { runtime: 'digitalocean', tier: 'microvm', default: true, ready: true }
-  expect(nodeReadiness({ ...off, runtimes: [droplets] }).canRun).toBe(true)
+  const other = { runtime: 'kubernetes', tier: 'container', default: true, ready: true }
+  expect(nodeReadiness({ ...off, runtimes: [other] }).canRun).toBe(true)
   // Not the isolation failure's banner, and none while a peer runs instead.
   expect(servingBanner([off])?.detail).toContain('off by configuration')
   expect(servingBanner([off, node({ id: 'p', models: [model] })])).toBeNull()

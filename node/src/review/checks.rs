@@ -140,25 +140,11 @@ pub struct CheckReport {
     /// run is one to make again when there is room, not a verdict.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub no_room: Option<String>,
-    /// Where the checks ran when it was not the node's own runtime, and
-    /// what that provider confirmed they ran in.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub elsewhere: Option<Elsewhere>,
     /// Why no required check ran because the repository has none
     /// ([`crate::environment::NoChecks::line`]); `None` when it has some, or
     /// when what ran was asked for rather than required.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub no_checks: Option<String>,
-}
-
-/// Checks run off the node's own runtime: by which provider, and the image
-/// identity it confirmed for the sandbox they were forked from.
-#[derive(Debug, Clone, Serialize, PartialEq)]
-pub struct Elsewhere {
-    pub provider: crate::provider::ProviderKind,
-    pub identity: crate::provider::ImageIdentity,
-    /// The sandboxes forked from the prepared one, one per check that ran.
-    pub forks: usize,
 }
 
 /// One preparation of a candidate: the repository's `prepare` commands, run
@@ -372,12 +358,10 @@ pub async fn run_required_for(
                 candidate,
                 session_id,
                 Pending {
-                    index,
                     command: command.clone(),
                     definition_json,
                     definition_hash,
                     reuse_key,
-                    rerun_of: None,
                 },
                 (&recorded_image, &inputs_json),
                 source,
@@ -756,7 +740,6 @@ pub async fn run_required_for(
         image_source: environment.image_source,
         cancelled,
         no_room: short_of_room,
-        elsewhere: None,
         no_checks: environment
             .no_checks
             .as_ref()
@@ -773,15 +756,12 @@ pub async fn run_required_for(
     })
 }
 
-/// A check that is to execute rather than be reused: its place among the
-/// candidate's checks and the identity its record is kept under.
+/// A check whose evidence is reused: the identity its record is kept under.
 pub(crate) struct Pending {
-    pub index: usize,
     pub command: String,
     pub definition_json: String,
     pub definition_hash: String,
     pub reuse_key: Option<String>,
-    pub rerun_of: Option<String>,
 }
 
 /// Record `pending` as reusing `source`'s evidence, run in `image` with
@@ -1559,9 +1539,10 @@ pub async fn review_required_checks_current(
         let definition_hash = hash(&definition_json);
         // Evidence of either kind answers for the review, each under its own
         // key: exact, from the node's own runtime and the image it confirms
-        // now; or derived from this same image by a provider elsewhere
-        // (`forked`), keyed on the digest the image names. Neither is ever
-        // looked up under the other's.
+        // now; or derived from this same image, keyed on the digest the image
+        // names, which older nodes recorded for checks run on DigitalOcean
+        // and a review submitted then may still carry. Neither is ever looked
+        // up under the other's.
         let derived_from = immutable_image_identity(&environment.image);
         let keys: Vec<String> = pinned_image
             .iter()
@@ -1620,8 +1601,8 @@ pub(crate) fn reuse_key(
     ))
 }
 
-/// The image part of the key of evidence a provider elsewhere recorded from
-/// a sandbox derived from the image whose digest is `from`
+/// The image part of the key of evidence an older node recorded from a
+/// sandbox derived from the image whose digest is `from`
 /// (`ImageIdentity::Derived`): never the same as that digest's exact key, so
 /// derived evidence is never taken for exact, nor exact for derived.
 pub(crate) fn derived_key(from: &str) -> String {
@@ -2152,8 +2133,8 @@ pub(crate) mod tests {
         );
 
         // Before a dispatch, the review's evidence may be exact (run here)
-        // or derived from the same image elsewhere (DigitalOcean), each
-        // found under its own key only.
+        // or derived from the same image (an older node's, run on
+        // DigitalOcean), each found under its own key only.
         let pinned = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
         let environment = environment_for(&cfg, &store, None);
         let inputs_json = serde_json::to_string(&check_inputs(&cfg, &environment)).unwrap();

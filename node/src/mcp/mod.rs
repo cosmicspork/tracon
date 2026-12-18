@@ -4637,11 +4637,9 @@ impl Tools {
         // An egress card opens or saves the host it asked about and runs no
         // call, so an edit to it would be silently dropped: what the operator
         // allowed would not be what happened. Refused instead.
-        let place = crate::store::approvals::PLACE_TOOL;
         let plugin = crate::store::approvals::PLUGIN_INSTALL_TOOL;
         let plugin_card = crate::store::approvals::PLUGIN_CARD_TOOL;
         let takes_no_edit = matches!(approval.tool.as_str(), egress::REQUEST | egress::PREPARE)
-            || approval.tool == place
             || approval.tool == plugin
             || approval.tool == plugin_card;
         if takes_no_edit
@@ -4652,10 +4650,6 @@ impl Tools {
                 let asked: Value = serde_json::from_str(&approval.arguments).unwrap_or_default();
                 if *edited != asked {
                     let message = match approval.tool.as_str() {
-                        t if t == place => {
-                            "this card runs the session where it asked and takes no edit; \
-                                 reject it instead"
-                        }
                         t if t == plugin => {
                             "a plugin is installed as published, or not: this card takes no \
                                  edit; reject it instead"
@@ -4681,40 +4675,6 @@ impl Tools {
                 return self
                     .allow_egress(&approval, option_id, opened, notes, by.as_deref())
                     .await;
-            }
-        }
-        // A placement card runs the session there or ends it: there is no
-        // call to run, and nothing to change.
-        if approval.tool == place {
-            if option_id == OPTION_REQUEST_CHANGES {
-                return Err(rejected(
-                    "a session is run on DigitalOcean or not run: allow it or reject it",
-                ));
-            }
-            if option_id == OPTION_ALLOW_ONCE {
-                use crate::store::approvals::{Decision, RUNNING, SUCCEEDED};
-                let decision = Decision {
-                    state: RUNNING,
-                    option_id,
-                    note: notes.as_deref(),
-                    bound_to: Some(&approval.arguments),
-                    ..Default::default()
-                };
-                if !access.store.decide_approval(id, &decision)? {
-                    return Err(no_longer_waiting());
-                }
-                let decided = access.store.get_approval(id)?.unwrap_or(approval);
-                access
-                    .manager
-                    .approval_answered(&decided, RUNNING, by.as_deref())
-                    .await;
-                access.store.finish_approval(
-                    id,
-                    SUCCEEDED,
-                    Some(&json!({ "placed": "digitalocean" }).to_string()),
-                    None,
-                )?;
-                return Ok(());
             }
         }
         // A plugin's card runs nothing here: allowing it settles it as

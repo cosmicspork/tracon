@@ -4,7 +4,7 @@
 //!
 //! The figure is the one the node gives that runtime's sandboxes now
 //! (`[runtime.podman] memory`, `[runtime.apple] memory`, the Kubernetes
-//! session pod's memory limit, `[digitalocean] memory`), raised to a
+//! session pod's memory limit), raised to a
 //! repository's `[placement] require.memory` where that runtime makes its
 //! sandbox at least that big. A kill the runtime did not report as one for
 //! memory is not called one: its cause is said to be unknown.
@@ -43,7 +43,6 @@ pub fn key(runtime: ProviderKind) -> &'static str {
         ProviderKind::Podman => "runtime.podman.memory",
         ProviderKind::Apple => "runtime.apple.memory",
         ProviderKind::Kubernetes => "runtime.kubernetes.memory",
-        ProviderKind::DigitalOcean => "digitalocean.memory",
     }
 }
 
@@ -89,9 +88,8 @@ pub fn repo_figure_named(cfg: &Config, name: &str) -> Option<u64> {
 /// `[runtime] harness_memory`. A repository with no figure gets the
 /// runtime's `memory` for both, as before. `require.memory` raises either.
 /// On Kubernetes a check's pod is held to the figure and a session's to the
-/// figure plus the harness's, capped by the session pod's limit; on
-/// DigitalOcean the droplet is at least that big. Without a figure both size
-/// as before.
+/// figure plus the harness's, capped by the session pod's limit. Without a
+/// figure both size as before.
 pub fn limit(
     cfg: &Config,
     runtime: ProviderKind,
@@ -139,7 +137,6 @@ pub fn limit(
             };
             configured(&sizing.memory_limit)
         }
-        ProviderKind::DigitalOcean => configured(&live.digitalocean.memory),
     };
     drop(live);
     let mut sized = MemoryLimit {
@@ -188,19 +185,6 @@ pub fn limit(
             }
         }
     }
-    // DigitalOcean: a droplet at least as big as the figure (a session's
-    // plus the harness's); `[digitalocean] memory` still raises it.
-    if let (ProviderKind::DigitalOcean, Some(figure)) = (runtime, figure) {
-        let wanted = match check {
-            true => figure,
-            false => figure + harness,
-        };
-        if sized.bytes.is_none_or(|own| wanted > own) {
-            sized.bytes = Some(wanted);
-            sized.key = "repo.memory";
-            sized.harness = if check { 0 } else { harness };
-        }
-    }
     // A pod's limit is the pod spec's; a requirement above it is refused by
     // placement rather than met. The others make the sandbox at least as big.
     let raised = match runtime {
@@ -234,13 +218,12 @@ pub fn size(bytes: u64) -> String {
     }
 }
 
-/// Where it ran: "home's Kubernetes runtime", "home's DigitalOcean sandbox".
+/// Where it ran: "home's Kubernetes runtime", "laptop's Podman runtime".
 pub fn place(runtime: ProviderKind, node: &str) -> String {
     match runtime {
         ProviderKind::Podman => format!("{node}'s Podman runtime"),
         ProviderKind::Apple => format!("{node}'s Apple container runtime"),
         ProviderKind::Kubernetes => format!("{node}'s Kubernetes runtime"),
-        ProviderKind::DigitalOcean => format!("{node}'s DigitalOcean sandbox"),
     }
 }
 
@@ -416,39 +399,5 @@ mod tests {
             false,
         );
         assert_eq!((pod.bytes, pod.key), (Some(3 * GI), "repo.memory"));
-    }
-
-    #[test]
-    fn on_digitalocean_the_droplet_is_at_least_the_figure() {
-        const GI: u64 = 1 << 30;
-        let mut cfg = Config::default();
-        let at = |cfg: &Config, figure: Option<u64>, required: Option<u64>, check: bool| {
-            let l = limit(cfg, ProviderKind::DigitalOcean, figure, required, check);
-            (l.bytes.map(|b| b / GI), l.key, l.harness / GI)
-        };
-        assert_eq!(
-            at(&cfg, None, None, false),
-            (None, "digitalocean.memory", 0)
-        );
-        assert_eq!(
-            at(&cfg, Some(2 * GI), None, false),
-            (Some(3), "repo.memory", 1)
-        );
-        assert_eq!(
-            at(&cfg, Some(2 * GI), None, true),
-            (Some(2), "repo.memory", 0)
-        );
-        // `[digitalocean] memory` above it still sizes the droplet.
-        cfg.digitalocean.memory = "8G".into();
-        assert_eq!(
-            at(&cfg, Some(2 * GI), None, false),
-            (Some(8), "digitalocean.memory", 0)
-        );
-        // So does a requirement.
-        cfg.digitalocean.memory = String::new();
-        assert_eq!(
-            at(&cfg, Some(2 * GI), Some(16 * GI), false),
-            (Some(16), "placement.require.memory", 0)
-        );
     }
 }

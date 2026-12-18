@@ -159,16 +159,16 @@ it.
 ### Where a session executes
 
 A session has two places: the node that supervises it (its record, its card, its
-transcript) and the runtime its sandbox executes on: `podman`, `apple`, `kubernetes`
-or `digitalocean`, each with its tier (a `container`, or a `microvm` with a kernel of
-its own). The session's row records the second as `runs_on` and `runs_on_tier`, set
-when placement resolves and again if the session is placed again (its pod could not
-be scheduled), so a session sent to DigitalOcean by overflow says so.
+transcript) and the runtime its sandbox executes on: `podman`, `apple` or
+`kubernetes`, each with its tier (a `container`, or a `microvm` with a kernel of its
+own). The session's row records the second as `runs_on` and `runs_on_tier`, set when
+placement resolves and again if the session is placed again (its pod could not be
+scheduled). A row an older node wrote may say `digitalocean`, from when DigitalOcean
+sandboxes could take a session; it still loads and shows, and a continuation of it is
+placed afresh.
 
-Each node advertises the runtimes it offers in its hello (`runtimes` on the node:
-its own runtime, and DigitalOcean when `[placement] digitalocean` is on and
-`[digitalocean]` is set up), marking as `default` the one its placement rules pick
-now for a start that asks nothing of a provider. A start can name one of them as
+Each node advertises the runtimes it offers in its hello (`runtimes` on the node: its
+own runtime), marking it `default`. A start can name one of them as
 `execute_on` on `POST /api/sessions`, `/api/compose`, `POST /api/sessions/{id}/fork`,
 a continuation (`execute_on` beside `session_id`), and a transfer's import, or with
 `--runs-on` on `tracon session start`, `tracon work start` and `tracon session fork`.
@@ -177,10 +177,8 @@ session runs there or not at all: a runtime the node does not offer is refused a
 the start, and one it offers but that cannot take the session now (full, its
 boundary not verified, ruled out by the channel's or repository's `[placement]`
 requirements) ends the start with that reason. It never falls back to another
-runtime. DigitalOcean named this way raises no "run on DigitalOcean" card, because
-the operator already chose it; a session overflow sends there still asks as before.
-So `tracon session fork <id> --runs-on digitalocean` hands local work to the cloud
-sandbox on the same node.
+runtime. `digitalocean` is no runtime now: naming it is refused with the runtimes there
+are.
 
 A start that names a runtime and a peer is only sent to a peer whose hello listed
 that runtime. A peer on an older build lists none and would ignore the choice, so
@@ -190,8 +188,8 @@ A session or a check killed for memory says how much it was allowed, where, and 
 sets it: "killed: out of memory at 2 GB on home's Kubernetes runtime
 (`runtime.kubernetes.memory`)". The figure is the one the node gives that runtime's
 sandboxes (`[runtime.podman] memory`, `[runtime.apple] memory`, the Kubernetes session
-pod's limit or, for a check, `[runtime.kubernetes.resources.command] memory_limit`,
-`[digitalocean] memory`), or a repository's `[placement] require.memory` where that
+pod's limit or, for a check, `[runtime.kubernetes.resources.command] memory_limit`),
+or a repository's `[placement] require.memory` where that
 runtime makes the sandbox at least that big. A runtime that gives no limit of its own
 says so and names the key that sets one. A SIGKILL the sandbox did not report as an
 out-of-memory kill is not called one: the message says its cause is unknown. Each node
@@ -204,10 +202,10 @@ supervises the session (shown when there is more than one to choose), then **run
 on**, the runtimes that node offers. Its first option lets the node decide and says
 what that resolves to now; picking another node clears the runtime choice. Session
 rows, task rows and the session header show
-both, the node chip and then the runtime with the runner icon (`cloud sandbox`, or
-`runs here · podman` on this node's own runtime and `runs there · podman` on a
-peer's). "Move or fork" lists each node with its runtimes as one choice, so "fork
-into the cloud sandbox on this node" is a single pick.
+both, the node chip and then the runtime with the runner icon (`runs here · podman`
+on this node's own runtime and `runs there · kubernetes` on a peer's). "Move or fork"
+lists each node with its runtimes as one choice, so "fork onto home's Kubernetes
+runtime" is a single pick.
 
 **Usage** shows what the node's model gateway counted, per channel, as seen from this
 node. A ChatGPT/Codex subscription is metered in usage windows and credits rather than
@@ -334,9 +332,8 @@ labels naming its owner, `io.tracon.node.prefix` (the `resource_prefix`) and
 | `base` | a `tracon-sandbox-base` other than the one the node pins, once nothing is built on it. Pulled bases carry no owner label, so a node with a prefix of its own leaves them to the default node unless `--adopt-unlabelled` |
 | `repository` | a repository image no current build, snapshot or open session uses. A repository no `[[repo]]` entry names, and no open session runs on, has no current build (a managed clone whose entry was removed included) |
 | `snapshot` | a prepared snapshot that is no repository's current one |
-| `template` | a DigitalOcean template's source as the node built it locally (`<registry>/<resource_prefix>-do-sandbox:<tag>`) before pushing it, unless it is the source of an image the node still runs from (a current snapshot or build, or an open session's). The registry holds what was pushed, so the local copy is only disk |
 | `dangling` | a `<none>` image of this node's whose tag a later build took |
-| `legacy` | what older releases built and nothing runs now: the harness images and the gateway's (named from `[boundary] harness_image` and `gateway_image` where an older `node.toml` still sets them), and the layered `-claude`/`-native` session images; and, one line per tag, each `tracon-sandbox-base` tag of another release on a base image that stays (the pinned base under an earlier release's tag, or a base only other bases are built on), which goes by untagging and leaves the image. A tag stays, naming the image, while an image that is no base (a live repository image) is built on its base; only with `--legacy` |
+| `legacy` | what older releases built and nothing runs now: the harness images and the gateway's (named from `[boundary] harness_image` and `gateway_image` where an older `node.toml` still sets them), and the layered `-claude`/`-native` session images; the DigitalOcean template sources older nodes built locally (`<registry>/<resource_prefix>-do-sandbox:<tag>`); and, one line per tag, each `tracon-sandbox-base` tag of another release on a base image that stays (the pinned base under an earlier release's tag, or a base only other bases are built on), which goes by untagging and leaves the image. A tag stays, naming the image, while an image that is no base (a live repository image) is built on its base; only with `--legacy` |
 | `unowned` | never: an image named as this node's with no owner label (made before the labels). `--adopt-unlabelled` takes it as the node's, and it is then judged as above |
 
 Nothing a container uses (running or stopped, any node's) is removed, nothing an image
@@ -1513,7 +1510,7 @@ staged.
 
 Before the prompt is sent, the node stages each file into the session's workspace,
 under one fixed path, `.tracon/attachments/<id>/<name>`, on every runtime (Podman,
-Apple, Kubernetes, DigitalOcean): into the running sandbox's own tree over the files
+Apple, Kubernetes): into the running sandbox's own tree over the files
 channel, or into the node's copy of the workspace that the sandbox is sent when it
 starts. The write follows the files channel's rules — plain files only, nothing
 written through a link left in the workspace — so nothing lands outside that
@@ -1577,8 +1574,7 @@ session records what started it (`started_by`: `operator`, `schedule`, `session`
 `follow_up`). One started by anything but you that has sat *waiting on you* (on a
 question, an approval or a review) with no turn running for
 `[session] unattended_idle_secs` (300 by default; 0 never) is suspended: its harness
-is stopped and its sandbox released, which on DigitalOcean ends the sandbox you are
-billed for, while its workspace is kept. Its row says *Suspended · waiting on you* and
+is stopped and its sandbox released, while its workspace is kept. Its row says *Suspended · waiting on you* and
 what it waits on, under **Suspended** on the sessions page rather than running. Your
 decision carries it on as a new session on the same workspace, told the decision as
 the status tool would have returned it, and started by the same thing. A wait the

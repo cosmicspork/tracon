@@ -542,11 +542,7 @@ fn push_waiting(out: &mut String, facts: &Facts) {
         // A review's checks are the node's wait, not the operator's, but
         // they come back the same way, queued for room or running.
         let checks = match facts.tools.iter().any(|t| t == crate::mcp::review::STATUS) {
-            true => {
-                " So do a review's required checks, running or queued for room on the node, or \
-                 running on DigitalOcean when the node has no room and may place them there \
-                 (review_status says where they run)."
-            }
+            true => " So do a review's required checks, running or queued for room on the node.",
             false => "",
         };
         // What of a review or report is not brought back, said only where
@@ -1195,8 +1191,9 @@ fn push_check(out: &mut String, store: &Store, run: &crate::store::CheckRunRow) 
         ));
         return;
     }
-    // Checks placed off the node say where: their evidence is derived from
-    // the check image (a template built from it), not that image exactly.
+    // Checks an older node placed on DigitalOcean say where: their evidence
+    // is derived from the check image (a template built from it), not that
+    // image exactly.
     let elsewhere = serde_json::from_str::<serde_json::Value>(&run.metadata_json)
         .ok()
         .filter(|metadata| metadata["execution_backend"] == "digitalocean")
@@ -3235,7 +3232,8 @@ mod tests {
         store
             .insert_check_run(&check_run(head, "c2", "cargo fmt --check", "passed", "ok"))
             .unwrap();
-        // Placed on DigitalOcean: said, as derived from the check image.
+        // Placed on DigitalOcean by an older node: said, as derived from the
+        // check image.
         let mut remote = check_run(head, "c4", "cargo clippy", "passed", "clean");
         remote.metadata_json = json!({ "execution_backend": "digitalocean" }).to_string();
         store.insert_check_run(&remote).unwrap();

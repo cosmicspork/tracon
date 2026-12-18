@@ -1,7 +1,6 @@
 //! Sandbox providers: what makes, runs and tears down the sandbox a session
-//! runs in (Podman, Apple Containerization, Kubernetes, DigitalOcean's
-//! Harness Runtime). Not to be confused with the model providers in
-//! `crate::providers`.
+//! runs in (Podman, Apple Containerization, Kubernetes). Not to be confused
+//! with the model providers in `crate::providers`.
 //!
 //! Every provider answers the same [`SandboxProvider`] interface and reports
 //! the same [`Capabilities`]; [`placement::place`] decides which one a
@@ -27,13 +26,12 @@
 //! - Apple: `container` relays a socket only out of the VM, so the sandbox
 //!   listens and the node connects in.
 //! - A provider whose sandboxes dial the node's address over a network (a
-//!   pod, a DigitalOcean session) holds one listener for all of them and
+//!   pod) holds one listener for all of them and
 //!   hands each connection to the handle whose [`Bootstrap::run`] the token
 //!   was issued for.
 
 pub mod apple;
 pub mod capabilities;
-pub mod digitalocean;
 pub mod kubernetes;
 pub mod memory;
 pub mod oci_layout;
@@ -51,7 +49,7 @@ use tracon_sandbox::node::{SandboxConn, SandboxServer};
 
 pub use capabilities::{Capabilities, CapabilityReport};
 pub use placement::{place, place_on, Candidate, Placement, Room};
-pub use requirements::{DoMode, Requirements};
+pub use requirements::Requirements;
 
 use crate::boundary::BoundaryReport;
 use crate::runner::{Mount, RunLabels};
@@ -63,8 +61,6 @@ pub enum ProviderKind {
     Podman,
     Apple,
     Kubernetes,
-    #[serde(rename = "digitalocean")]
-    DigitalOcean,
 }
 
 impl ProviderKind {
@@ -73,14 +69,7 @@ impl ProviderKind {
             Self::Podman => "podman",
             Self::Apple => "apple",
             Self::Kubernetes => "kubernetes",
-            Self::DigitalOcean => "digitalocean",
         }
-    }
-
-    /// Elastic: off the node's own machine, used per `[placement]
-    /// digitalocean` rather than whenever it is free.
-    pub fn is_elastic(self) -> bool {
-        self == Self::DigitalOcean
     }
 
     /// The provider named `name`, as `as_str` spells it.
@@ -89,16 +78,15 @@ impl ProviderKind {
             "podman" => Some(Self::Podman),
             "apple" => Some(Self::Apple),
             "kubernetes" => Some(Self::Kubernetes),
-            "digitalocean" => Some(Self::DigitalOcean),
             _ => None,
         }
     }
 
     /// How its sandboxes are separated from the host: a VM of their own on a
-    /// Mac and on DigitalOcean, a container elsewhere.
+    /// Mac, a container elsewhere.
     pub fn tier(self) -> capabilities::Tier {
         match self {
-            Self::Apple | Self::DigitalOcean => capabilities::Tier::Microvm,
+            Self::Apple => capabilities::Tier::Microvm,
             Self::Podman | Self::Kubernetes => capabilities::Tier::Container,
         }
     }
@@ -126,8 +114,8 @@ where
         None | Some("") => Ok(None),
         Some(name) => ProviderKind::parse(name).map(Some).ok_or_else(|| {
             serde::de::Error::custom(format!(
-                "execute_on: no runtime is called {name:?}; name one of podman, apple, \
-                 kubernetes or digitalocean, or leave it empty to let the node decide"
+                "execute_on: no runtime is called {name:?}; name one of podman, apple or \
+                 kubernetes, or leave it empty to let the node decide"
             ))
         }),
     }
@@ -287,7 +275,8 @@ pub struct Network {
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProviderError {
-    /// This provider cannot do it at all (`pause` on one with no pause).
+    /// This provider cannot do it at all (`snapshot_as` on one that cannot
+    /// commit a sandbox).
     #[error("{provider} does not support {operation}")]
     Unsupported {
         provider: &'static str,
@@ -295,9 +284,8 @@ pub enum ProviderError {
     },
     #[error("no such sandbox: {0}")]
     NotFound(String),
-    /// Refused before anything of it started (for lack of capacity, or a
-    /// DigitalOcean template found gone), as `RunnerError::Refused`
-    /// classifies it.
+    /// Refused before anything of it started (for lack of capacity), as
+    /// `RunnerError::Refused` classifies it.
     #[error("{message}")]
     Refused {
         reason: &'static str,
@@ -358,18 +346,6 @@ pub trait SandboxProvider: Send + Sync {
         None
     }
 
-    async fn pause(&self, _handle: &Handle) -> Result<(), ProviderError> {
-        Err(self.unsupported("pause"))
-    }
-
-    async fn resume(&self, _handle: &Handle) -> Result<(), ProviderError> {
-        Err(self.unsupported("resume"))
-    }
-
-    async fn snapshot(&self, _handle: &Handle) -> Result<SnapshotId, ProviderError> {
-        Err(self.unsupported("snapshot"))
-    }
-
     /// The sandbox's filesystem as the image `reference`, labelled with
     /// `labels` and configured as the image it was made from: what a
     /// repository's prepared snapshot is.
@@ -396,46 +372,6 @@ pub trait SandboxProvider: Send + Sync {
     ) -> Result<SnapshotId, ProviderError> {
         let _ = (conn, image);
         self.snapshot_as(handle, reference, labels).await
-    }
-
-    /// A new sandbox from a snapshot, with its own bootstrap: a fork is a
-    /// different run and never holds its parent's token.
-    async fn fork(
-        &self,
-        _snapshot: &SnapshotId,
-        _resources: &Resources,
-        _bootstrap: &Bootstrap,
-    ) -> Result<Handle, ProviderError> {
-        Err(self.unsupported("fork"))
-    }
-
-    /// Several sandboxes from one snapshot, each with the bootstrap at its
-    /// place in `bootstraps`: what each child came to, in that order. One
-    /// [`Self::fork`] each, unless the provider forks several in one call
-    /// (DigitalOcean's runtime, at most [`Self::fork_batch`] at a time).
-    /// `Err` when none was made.
-    async fn fork_many(
-        &self,
-        snapshot: &SnapshotId,
-        resources: &Resources,
-        bootstraps: &[Bootstrap],
-    ) -> Result<Vec<Result<Handle, ProviderError>>, ProviderError> {
-        let mut children = Vec::with_capacity(bootstraps.len());
-        for bootstrap in bootstraps {
-            children.push(self.fork(snapshot, resources, bootstrap).await);
-        }
-        Ok(children)
-    }
-
-    /// The most children [`Self::fork_many`] makes in one call.
-    fn fork_batch(&self) -> usize {
-        1
-    }
-
-    /// Remove a snapshot nothing forks from any more. Best effort: one a
-    /// provider keeps of its own accord, or sweeps later, is left.
-    async fn forget_snapshot(&self, _snapshot: &SnapshotId) -> Result<(), ProviderError> {
-        Ok(())
     }
 
     async fn image_identity(&self, handle: &Handle) -> Result<ImageIdentity, ProviderError>;
@@ -554,20 +490,9 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(p.status(&h).await.unwrap(), Status::Paused);
-        let refused = p.pause(&h).await.unwrap_err();
-        assert_eq!(refused.to_string(), "podman does not support pause");
-        assert!(matches!(
-            p.resume(&h).await,
-            Err(ProviderError::Unsupported {
-                operation: "resume",
-                ..
-            })
-        ));
-        assert!(p.snapshot(&h).await.is_err());
-        assert!(p
-            .fork(&SnapshotId("s".into()), &Resources::default(), &bootstrap())
-            .await
-            .is_err());
+        let refused = p.snapshot_as(&h, "img:1", &[]).await.unwrap_err();
+        assert_eq!(refused.to_string(), "podman does not support snapshot_as");
+        assert!(p.evicted(&h).await.is_none());
         assert!(matches!(
             p.status(&Handle("gone".into())).await,
             Err(ProviderError::NotFound(_))
@@ -637,10 +562,6 @@ mod tests {
             ProviderKind::Kubernetes
         );
         assert!(backend_report("test", &report).is_none());
-        assert_eq!(
-            serde_json::to_value(ProviderKind::DigitalOcean).unwrap(),
-            serde_json::json!("digitalocean")
-        );
     }
 }
 

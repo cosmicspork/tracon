@@ -1,5 +1,5 @@
 // Where a session executes, as distinct from the node that supervises it: the
-// runtime (podman, apple, kubernetes, digitalocean) and its tier. The node
+// runtime (podman, apple, kubernetes) and its tier. The node
 // records it once placement resolves; a start may name one of the runtimes the
 // node offers (`execute_on`). Pure helpers, so the words are tested flat.
 
@@ -8,8 +8,9 @@ import type { NodeInfo, OfferedRuntime, RepoNeeds, Session } from './types'
 /** A runtime by itself, as a person names it. */
 export function runtimeName(runtime: string): string {
   switch (runtime) {
+    // An older node's session, from when it could run one there.
     case 'digitalocean':
-      return 'cloud sandbox'
+      return 'DigitalOcean sandbox'
     case 'apple':
       return 'Apple container'
     case 'kubernetes':
@@ -25,18 +26,13 @@ export function tierName(tier: string | null | undefined): string {
   return tier ?? ''
 }
 
-/** Whether a runtime runs off the node, in a sandbox it rents. */
-export function isRemote(runtime: string): boolean {
-  return runtime === 'digitalocean'
-}
-
 /**
  * Where something executes, beside the chip of the node that supervises it:
- * `cloud sandbox`, or `runs here · podman` on this node's own runtime and
- * `runs there · podman` on a peer's.
+ * `runs here · podman` on this node's own runtime and `runs there · podman`
+ * on a peer's.
  */
 export function runsOnLabel(runtime: string, onSelf: boolean): string {
-  if (isRemote(runtime)) return runtimeName(runtime)
+  if (runtime === 'digitalocean') return runtimeName(runtime)
   return `runs ${onSelf ? 'here' : 'there'} · ${runtimeName(runtime)}`
 }
 
@@ -58,7 +54,7 @@ export function sessionRunsOn(session: Pick<Session, 'node_id' | 'runs_on'>, nod
   return runsOnLabel(session.runs_on, onSelf)
 }
 
-/** The longer form, for the session's facts: `cloud sandbox · microVM`. */
+/** The longer form, for the session's facts: `runs here · Apple container · microVM`. */
 export function sessionRunsOnDetail(
   session: Pick<Session, 'node_id' | 'runs_on' | 'runs_on_tier'>,
   nodes: NodeInfo[],
@@ -71,8 +67,8 @@ export function sessionRunsOnDetail(
 
 /**
  * The composer's "runs on" value: the runtime chosen, or, left to the node,
- * what that resolves to now (`cloud sandbox`), or `node decides` when the
- * node does not say.
+ * what that resolves to now (`runs here · podman`), or `node decides` when
+ * the node does not say.
  */
 export function runtimeChoiceText(node: NodeInfo | null | undefined, chosen: string): string {
   if (chosen) return runsOnLabel(chosen, node?.is_self ?? false)
@@ -173,7 +169,7 @@ export function parseDestination(value: string): {
 
 /** The key that sets one of a runtime's limits, as Settings and a refusal name it. */
 export function limitKey(runtime: string, what: 'memory' | 'cpu' | 'disk' | 'max_sessions'): string {
-  return runtime === 'digitalocean' ? `digitalocean.${what}` : `runtime.${runtime}.${what}`
+  return `runtime.${runtime}.${what}`
 }
 
 /** A CPU count as a person reads it: `2`, `0.5`. */
@@ -183,14 +179,13 @@ function cpus(cpu: number): string {
 
 /**
  * What a session gets on `r`, as the pickers show it: `4 CPU · 8 GB · 40 GB disk`,
- * `at least 8 GB` where the sandbox is sized to fit, `no limits of its own`, or
- * `limits unknown` from an older build that says none.
+ * `no limits of its own`, or `limits unknown` from an older build that says none.
  */
 export function limitsLine(r: OfferedRuntime): string {
   if (!r.limits) return 'limits unknown'
   const parts: string[] = []
-  if (r.cpu) parts.push(`${r.sized_to_fit ? 'at least ' : ''}${cpus(r.cpu)} CPU`)
-  if (r.memory_bytes) parts.push(`${r.sized_to_fit && !r.cpu ? 'at least ' : ''}${memorySize(r.memory_bytes)}`)
+  if (r.cpu) parts.push(`${cpus(r.cpu)} CPU`)
+  if (r.memory_bytes) parts.push(memorySize(r.memory_bytes))
   if (r.disk_bytes) parts.push(`${memorySize(r.disk_bytes)} disk`)
   return parts.length ? parts.join(' · ') : 'no limits of its own'
 }
@@ -210,10 +205,10 @@ export function nodeLimits(node: NodeInfo | null | undefined): string {
 /**
  * Why a session on `r` would not get what the repository needs, naming the
  * figure, the need and the key that sets it, as the node refuses it; null
- * when it would, when the node said no figures, or when it is sized to fit.
+ * when it would, or when the node said no figures.
  */
 export function shortOf(r: OfferedRuntime, needs: RepoNeeds | null, nodeName: string, repoName: string): string | null {
-  if (!needs || !r.limits || r.sized_to_fit) return null
+  if (!needs || !r.limits) return null
   const on = `a session on ${nodeName} gets`
   if (needs.memory_bytes && r.memory_bytes && r.memory_bytes < needs.memory_bytes)
     return `${repoName} needs ${memorySize(needs.memory_bytes)}; ${on} ${memorySize(r.memory_bytes)} (${limitKey(r.runtime, 'memory')})`

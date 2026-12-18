@@ -4979,8 +4979,8 @@ async fn a_node_stopping_under_a_held_session_carries_it_on_once_answered() {
 }
 
 /// A session the operator did not start by hand gives its sandbox back once
-/// it has sat waiting on them: its harness is stopped and its sandbox removed
-/// (on DigitalOcean, the sandbox the provider bills for), the row says
+/// it has sat waiting on them: its harness is stopped and its sandbox removed,
+/// the row says
 /// `suspended` with what it waits on, and the answer carries it on as a new
 /// session on its workspace, told the answer and still the schedule's. One
 /// the operator started, or one on a channel bound to keep its sandbox, is
@@ -8679,7 +8679,7 @@ async fn a_fork_on_the_same_node_branches_from_the_sources_workspace_and_leaves_
         .call(
             "POST",
             &format!("/api/sessions/{source}/fork"),
-            Some(json!({ "execute_on": "digitalocean" })),
+            Some(json!({ "execute_on": "kubernetes" })),
         )
         .await;
     assert!(status.is_client_error(), "{status} {refused}");

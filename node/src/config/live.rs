@@ -401,7 +401,7 @@ mod tests {
             // survive the trip through its own serialization is caught here.
             "node_name = \"work\"\n[runtime]\nkind = \"kubernetes\"\napproved_images = [\"x:1\"]\n\
              [runtime.kubernetes]\nnamespace = \"tracon-node\"\ninternal_cidrs = [\"10.0.0.0/8\"]\n\
-             image_pull_secrets = [\"docr\"]\n\
+             image_pull_secrets = [\"registry\"]\n\
              [runtime.kubernetes.resources.session]\nmemory_request = \"512Mi\"\n\
              [gateway]\nharness_listen = \"0.0.0.0:7421\"\nallow_hosts = [\"example.com\"]\n\
              [session]\nworktree_root = \"/state/work\"\n\

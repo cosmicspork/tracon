@@ -116,7 +116,7 @@ the volume altogether.
   start, and a check's own timeout counts the wait. The `runtime` check refuses a pool
   whose selector or nodes name another architecture than the base's, and needs `list`
   on `events` (in the base's `role.yaml`) and the cluster-wide read below.
-- **Room and overflow.** With `[placement] digitalocean` on (or a requirement set), each
+- **Room.** With a requirement or a limit set under `[placement]`, each
   starting session asks the API how much room the node pod's machine has
   (`TRACON_NODE_NAME`; affinity keeps every sandbox there), or the roomiest node of the
   sandbox pool where one is set (a node still joining counted for what it will have):
@@ -127,12 +127,12 @@ the volume altogether.
   (`[runtime.kubernetes.resources.session]` plus `[...resources.command]`, as
   configured) do not fit together: that reserve keeps room for the session's checks.
   `[runtime.kubernetes] max_sessions` stays an extra cap, and whichever is reached first makes it
-  full, so `overflow` moves the session to DigitalOcean with no count to tune. The read
+  full, and a session that finds it full is refused with why. The read
   is kept for 3 seconds, so a burst of starts reads it once; two sessions that start
   together can both fit on paper, which the grace below catches. The placement event's
   `capacity` carries `free_cpu` and `needs_cpu` (millicores), `free_memory` and
-  `needs_memory` (bytes) and `fits`, and the session log says why ("runs on DigitalOcean
-  · the cluster has 630 Mi free, a session and its checks need 1.5 Gi"); Settings shows
+  `needs_memory` (bytes) and `fits`, and the session log says why ("the cluster has
+  630 Mi free, a session and its checks need 1.5 Gi"); Settings shows
   the same beside the runtime's capabilities. It needs read-only `get` and `list` on
   `nodes` and `pods` cluster-wide (`clusterrole.yaml` and `clusterrolebinding.yaml` in
   the base; an overlay that sets `namespace:` carries the binding's subject with it).
@@ -143,32 +143,17 @@ the volume altogether.
   cordon) for `[runtime.kubernetes] unschedulable_grace_secs` (60 by default; with a
   sandbox pool, `scale_up_grace_secs` unless the autoscaler will not place it) is given
   up: a session's pod, before its harness starts, is deleted and the session placed
-  again with this runtime counted full, so it moves to DigitalOcean under `overflow` or
-  `prefer` (or the operator is asked, as placement asks), and otherwise ends with the
-  scheduler's message (`client` work, a repository that forbids DigitalOcean,
-  `digitalocean = "off"`); the placement event records why. A check's or a
+  again with this runtime counted full, so it ends with the scheduler's message; the
+  placement event records why. A check's or a
   preparation's pod fails its run with "could not be scheduled: 0/1 nodes are
   available: 1 Insufficient memory ...", the check's result, instead of waiting until
-  its timeout, and the review's checks are placed again (below). A session's start is
+  its timeout, and the review's checks join the line (below). A session's start is
   bounded at 90 seconds, so a grace longer than that ends the start before it is placed
   again. A pod the kubelet itself refuses (`OutOfcpu`, ...) is refused at once
   (`out_of_cpu`, `out_of_memory`, ...).
-- **A review's checks.** They run on the node's own runtime while it has room. Once it
-  has none (a check's pod could not be scheduled, was refused or evicted, or other
-  checks already wait in the node's line), they are placed as a session is: with
-  `[placement] digitalocean` at `overflow` or `prefer`, a repository that is not
-  `client` work and does not forbid it has them run on DigitalOcean, and the rest wait
-  in the line. There they start from the template of the image they run in (the
-  repository's prepared snapshot, whose `/work` and `/cache` it holds), waiting up to
-  ten minutes for it to build, else running here after all; only the candidate's tree
-  is sent. `prepare` runs once in one sandbox with its egress grant, which is revoked
-  before one sandbox per check is forked from it (four to a fork call) with no
-  network of its own. Their evidence is recorded as derived from the image, and only
-  derived evidence is reused there; `review_status` says where they run, and the
-  session log records each placement. Nothing of a Podman node's cache volumes moves:
-  the template carries its own. Templates the node takes from a peer (`templates =
-  "peer"`) or one image of the operator's (`[digitalocean] image`) serve sessions alone,
-  so checks there stay on the node.
+- **A review's checks.** They run on the node's own runtime. When it has no room (a
+  check's pod could not be scheduled, was refused or evicted, or other checks already
+  wait in the node's line), they wait in the line until it has.
 - **Route.** A sandbox dials the node pod's address on `sandbox_port` (7426) over TLS
   pinned to the node's certificate. Its policy, `tracon-sandbox`, selects this node's
   sandboxes (`tracon.dev/role=sandbox`, `tracon.dev/node=<prefix>`) and allows that
@@ -220,20 +205,6 @@ the log, and can go. What the harness pods left is the operator's to remove: pod
 labelled `tracon.dev/role=harness`, any run Secret a node that died left without an
 owner (`kubectl delete secret -l tracon.dev/run`), the `tracon-harness` NetworkPolicy,
 and the layered `-claude`/`-native` session images in the builder's registry.
-
-**DigitalOcean from a Kubernetes node.** A pod-hosted node over the sandbox protocol can
-place its sessions on DigitalOcean's Harness Runtime and build templates for itself and
-its peers, as a Podman node does. Its trees are sent from the state claim and its
-gateways are the same tunnels its own sandboxes get. Set `[digitalocean] credential`,
-`registry` (equal to `[runtime.kubernetes.builder] registry`: BuildKit builds each
-template's source on the cluster and pushes it with the builder's credential), and reach
-the node through the hub relay: `relay = true`, `listen = "127.0.0.1:<port>"` on a port
-other than the sandbox port (7426), and `[mesh.sandbox_relay] target` the same address.
-The node pod's own egress is open, so it reaches `api.digitalocean.com` and the hub with
-no policy change. The node must run on amd64, which is all the runtime runs, and the
-release's browser bundle it fetches into `<state>/bundles` is what the templates hold.
-Prepared snapshots stay in the builder's registry; the store's ready ones keep their
-templates from the sweep.
 
 **Two nodes in one namespace.** Give the second its own `resource_prefix` (say
 `spike`) and its own Deployment, whose selector and pod template carry
@@ -312,13 +283,12 @@ What the node pod needs:
   pod, but it is not kept from the daemon: during a build, BuildKit's session auth
   answers the daemon's credential requests with this username and secret, so a daemon
   running a hostile Dockerfile can obtain it. Give it a credential scoped to the
-  registry and nothing else. DigitalOcean's `doctl registry docker-config --read-write`
-  is one: its token is refused by the rest of the DigitalOcean API (account, Droplets,
-  Kubernetes all answer 403) and accepted only for the registry.
+  registry and nothing else: one the registry accepts and the rest of its provider's
+  API refuses.
 - **Egress.** TCP to the daemon's port, and HTTPS to every registry a build pulls from
   or pushes to *and to their token services*, because the client fetches the tokens:
-  `ghcr.io` for the release's base and bundle, `registry.digitalocean.com` and
-  `api.digitalocean.com` for DigitalOcean's registry. This is the node pod's own
+  `ghcr.io` for the release's base and bundle, and your registry's host and its token
+  service's. This is the node pod's own
   traffic, not a sandbox's: it does not go through either of the node's proxies, so
   their refusal of private addresses and `internal_cidrs` does not apply to it, and the
   node pod's own egress policy has to allow it.
@@ -328,8 +298,8 @@ What the node pod needs:
   its own `/tmp` emptyDir.)
 - **Pull access for sandbox pods.** They pull the built images by digest with the
   namespace's pull secrets (`[runtime.kubernetes] image_pull_secrets`, else the
-  `default` service account's); DigitalOcean's cluster integration adds them to the
-  `default` service account.
+  `default` service account's); a managed cluster's registry integration may add them
+  to the `default` service account.
 
 The `runtime` check runs `buildctl debug workers` over mutual TLS, then asks the
 registry's token service for push on `<registry>/tracon-repo-probe` and presents the
@@ -350,13 +320,11 @@ triggers no rebuild.
 The node removes only what it pushed, `<registry>/tracon-repo-…` and
 `<registry>/<prefix>-snapshot-…`, never an image an entry pinned. A superseded image is kept for one more generation, because a pod
 already scheduled on it may not have pulled it yet: the build two back is removed when
-a new one finishes. Removal is by digest through the distribution API. DigitalOcean's
-registry routes that delete but may refuse it, so on that host the node falls back to
-the DigitalOcean API (`DELETE /v2/registries/<registry>/repositories/<repo>/digests/<digest>`)
-with `do_token_file`, or the credential's password. Deleting a manifest frees no space
-until the registry's garbage collection runs; schedule it with
-`doctl registry garbage-collection start --include-untagged-manifests`, so the
-untagged manifests a rebuild under the same tag leaves behind go too.
+a new one finishes. Removal is by digest through the distribution API; a registry that
+refuses that delete keeps the image, the refusal is logged, and the image is removed
+with the registry's own tools. Deleting a manifest frees no space until the registry's
+garbage collection runs; schedule it to include untagged manifests, so the ones a
+rebuild under the same tag leaves behind go too.
 
 ## On a Mac with Apple Containerization
 
@@ -498,7 +466,7 @@ rm -rf "$TRACON_STATE_DIR" "$TRACON_CONFIG_DIR"
 
 ## When a sandbox's connection drops
 
-A run over the sandbox protocol (Podman, Kubernetes, Apple, DigitalOcean) outlives a
+A run over the sandbox protocol (Podman, Kubernetes, Apple) outlives a
 dropped connection:
 
 - **The node's identity is kept.** The serving node keeps the certificate its sandboxes
@@ -539,8 +507,8 @@ On the next start the node carries each of those sessions on, on the same row: i
 reopens the session's own conversation (as **Ask** does), and the runner takes the
 sandbox back instead of making one. It knows the run again by the digest, sets the
 provider's carrier up again (Podman binds its socket again in the directory the
-container mounts, Apple connects in, Kubernetes expects the pod's address again,
-DigitalOcean's listener takes it as it is), waits for the sandbox to redial, and starts
+container mounts, Apple connects in, Kubernetes expects the pod's address again),
+waits for the sandbox to redial, and starts
 the harness in it, on the workspace and harness state the sandbox kept. A session that
 was in a turn is told the node restarted during it and to carry on.
 

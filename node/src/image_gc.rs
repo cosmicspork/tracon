@@ -24,14 +24,12 @@
 //! - **repository**: a repository image no current build, snapshot or open
 //!   session uses.
 //! - **snapshot**: a prepared snapshot that is no repository's current one.
-//! - **template**: a DigitalOcean template's source as this node built it
-//!   locally (`<registry>/<prefix>-do-sandbox:<tag>`) before pushing it,
-//!   unless it is the source of an image this node still runs from: the
-//!   registry holds what was pushed, so the local copy is only disk.
 //! - **dangling**: an image of this node's whose tag a later build took.
 //! - **legacy**: the harness images and the layered (`-claude`, `-native`)
-//!   and superseded `-src` repository images older nodes made, which nothing
-//!   runs any more; and every stock base tag of another release left on an
+//!   and superseded `-src` repository images older nodes made, and the
+//!   DigitalOcean template sources they built
+//!   (`<registry>/<prefix>-do-sandbox:<tag>`), which nothing runs any more;
+//!   and every stock base tag of another release left on an
 //!   image that stays (the pinned base under another release's tag, or a
 //!   base only other bases stand on), untagged rather than removed: one
 //!   verdict per tag, each with its reason, and a tag of an image an image
@@ -117,7 +115,6 @@ pub enum Class {
     Base,
     Repository,
     Snapshot,
-    Template,
     Dangling,
     Legacy,
     Unowned,
@@ -129,7 +126,6 @@ impl Class {
             Class::Base => "base",
             Class::Repository => "repository",
             Class::Snapshot => "snapshot",
-            Class::Template => "template",
             Class::Dangling => "dangling",
             Class::Legacy => "legacy",
             Class::Unowned => "unowned",
@@ -185,9 +181,9 @@ impl Knowledge {
         format!("localhost/{}-snapshot", self.prefix)
     }
 
-    /// Whether `repository` is where this node builds a DigitalOcean
+    /// Whether `repository` is where an older node built a DigitalOcean
     /// template's source, in whichever registry it was configured with.
-    fn is_template(&self, repository: &str) -> bool {
+    fn is_template_source(&self, repository: &str) -> bool {
         let name = format!("{}-do-sandbox", self.prefix);
         repository == name || repository.ends_with(&format!("/{name}"))
     }
@@ -248,8 +244,9 @@ enum Shape {
     Base,
     Harness,
     Snapshot,
-    /// A DigitalOcean template's local source.
-    Template,
+    /// A DigitalOcean template's local source, which an older node built
+    /// on a snapshot before pushing it.
+    TemplateSource,
     /// A repository image; `true` for a layer over one or the image under
     /// one (`-claude`, `-native`, `-src`).
     Repository(bool),
@@ -277,8 +274,8 @@ fn shape(image: &Image, k: &Knowledge, owner: Owner, leaf: bool) -> Option<Shape
     }
     // Before snapshots: a template's source is built on a snapshot, and
     // carries its labels.
-    if repositories.iter().any(|r| k.is_template(r)) {
-        return Some(Shape::Template);
+    if repositories.iter().any(|r| k.is_template_source(r)) {
+        return Some(Shape::TemplateSource);
     }
     let snapshot_stem = k.snapshot_stem();
     if repositories.iter().any(|r| r.starts_with(&snapshot_stem))
@@ -302,7 +299,7 @@ fn claims(name: &str, shape: Shape, k: &Knowledge) -> bool {
         Shape::Base => Some(repository) == k.base_repository.as_deref(),
         Shape::Harness => k.legacy_repositories.iter().any(|l| l == repository),
         Shape::Snapshot => repository.starts_with(&k.snapshot_stem()),
-        Shape::Template => k.is_template(repository),
+        Shape::TemplateSource => k.is_template_source(repository),
         Shape::Repository(_) => repository.starts_with(&k.repo_stem()),
         Shape::Dangling => false,
     }
@@ -572,7 +569,7 @@ fn judge(
         Shape::Base => Class::Base,
         Shape::Harness => Class::Legacy,
         Shape::Snapshot => Class::Snapshot,
-        Shape::Template => Class::Template,
+        Shape::TemplateSource => Class::Legacy,
         Shape::Repository(true) => Class::Legacy,
         Shape::Repository(false) => Class::Repository,
         Shape::Dangling => Class::Dangling,
@@ -580,7 +577,7 @@ fn judge(
     let keep = |class: Class, why: &str| (class, false, why.to_string());
     let labelled = matches!(
         shape,
-        Shape::Snapshot | Shape::Template | Shape::Repository(_) | Shape::Dangling
+        Shape::Snapshot | Shape::TemplateSource | Shape::Repository(_) | Shape::Dangling
     );
     if labelled && owner == Owner::Unlabelled && !k.adopt_unlabelled {
         return keep(
@@ -622,12 +619,16 @@ fn judge(
         ),
         Class::Base => remove("a superseded stock base"),
         Class::Snapshot => remove("a superseded prepared snapshot; no repository starts from it"),
-        Class::Template => remove(
-            "a DigitalOcean template's source, pushed already; no image this node runs \
-             from is its source",
-        ),
         Class::Repository => remove("no current build, snapshot or open session uses it"),
         Class::Dangling => remove("a later build of this node's took its tag"),
+        Class::Legacy if !k.legacy && shape == Shape::TemplateSource => keep(
+            class,
+            "a DigitalOcean template's source; nothing runs from it now DigitalOcean \
+             sandboxes are gone; removed only with --legacy",
+        ),
+        Class::Legacy if shape == Shape::TemplateSource => {
+            remove("a DigitalOcean template's source; nothing runs from it now")
+        }
         Class::Legacy if !k.legacy => keep(
             class,
             "unused now sessions run from the bundle; removed only with --legacy",
@@ -1849,13 +1850,14 @@ mod tests {
         assert!(podman::parse("").unwrap().is_empty());
     }
 
-    const DO: &str = "registry.digitalocean.com/acme/tracon-do-sandbox";
+    const DO: &str = "registry.example.com/acme/tracon-do-sandbox";
 
+    /// A DigitalOcean template's source an older node built stays until the
+    /// operator asks for legacy images, and then goes like the rest of them.
     #[test]
-    fn a_template_source_no_image_runs_from_goes_and_the_current_one_stays() {
-        let mut images = vec![
+    fn a_template_source_left_by_an_older_node_is_legacy() {
+        let images = vec![
             image("s1", None, &[&format!("{SNAP}:1")], snapshot_labels("x")),
-            image("s2", None, &[&format!("{SNAP}:2")], snapshot_labels("x")),
             // Built on a snapshot, so it carries the snapshot's labels too.
             image(
                 "t1",
@@ -1863,17 +1865,11 @@ mod tests {
                 &[&format!("{DO}:1111111111111111")],
                 snapshot_labels("x"),
             ),
-            image(
-                "t2",
-                Some("s2"),
-                &[&format!("{DO}:2222222222222222")],
-                snapshot_labels("x"),
-            ),
             // Another node's prefix: not this node's name.
             image(
                 "t3",
                 None,
-                &["registry.digitalocean.com/acme/other-do-sandbox:3333333333333333"],
+                &["registry.example.com/acme/other-do-sandbox:3333333333333333"],
                 ours(),
             ),
             // Unlabelled: listed, never removed without adopting.
@@ -1884,31 +1880,23 @@ mod tests {
                 BTreeMap::new(),
             ),
         ];
-        images[2].size = 300;
         let mut k = knowledge();
-        k.kept = vec![
-            Kept {
-                reference: format!("{SNAP}:2"),
-                why: "a repository's current prepared snapshot".into(),
-            },
-            Kept {
-                reference: format!("{DO}:2222222222222222"),
-                why: "the DigitalOcean template source of s2".into(),
-            },
-        ];
         let verdicts = classify(&images, &k);
         let t1 = verdict(&verdicts, &images, "t1");
-        assert_eq!((t1.class, t1.remove), (Class::Template, true));
-        assert_eq!(t1.reclaim, 200, "less the snapshot it stands on");
-        let t2 = verdict(&verdicts, &images, "t2");
-        assert_eq!((t2.class, t2.remove), (Class::Template, false));
-        assert!(t2.reason.contains("template source"), "{}", t2.reason);
+        assert_eq!((t1.class, t1.remove), (Class::Legacy, false));
+        assert!(t1.reason.contains("--legacy"), "{}", t1.reason);
         assert!(unlisted(&verdicts, &images, "t3"));
         let t4 = verdict(&verdicts, &images, "t4");
         assert_eq!((t4.class, t4.remove), (Class::Unowned, false));
-        // The superseded snapshot goes once its source does.
+        // The snapshot under it stays while it does.
+        assert!(!verdict(&verdicts, &images, "s1").remove);
+
+        k.legacy = true;
+        let verdicts = classify(&images, &k);
+        let t1 = verdict(&verdicts, &images, "t1");
+        assert_eq!((t1.class, t1.remove), (Class::Legacy, true));
+        assert!(t1.reason.contains("template's source"), "{}", t1.reason);
         assert!(verdict(&verdicts, &images, "s1").remove);
-        assert!(!verdict(&verdicts, &images, "s2").remove);
     }
 
     #[test]
@@ -1919,7 +1907,9 @@ mod tests {
         ];
         images[0].containers = 1;
         images[1].created_ms = NOW - 1000;
-        let verdicts = classify(&images, &knowledge());
+        let mut k = knowledge();
+        k.legacy = true;
+        let verdicts = classify(&images, &k);
         assert!(!verdict(&verdicts, &images, "t1").remove);
         assert!(!verdict(&verdicts, &images, "t2").remove);
     }

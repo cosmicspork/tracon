@@ -1037,7 +1037,6 @@ async fn submit(
             cancelled: None,
             prepared: None,
             no_room: None,
-            elsewhere: None,
             no_checks: None,
         };
         let recorded = submission.record(store, manager, ctx, checks).await?;
@@ -1094,87 +1093,8 @@ async fn submit(
             };
             let checking = manager.checking().clone();
             let mut ready = (!queued).then_some(slot);
-            // Why the node's own runtime is short of room for these checks:
-            // others' wait for room before them, or their last run here
-            // stopped short. A placement input: checks short of room here go
-            // to DigitalOcean where they may.
-            let mut short: Option<String> = queued.then(|| WAITING_FOR_ROOM.to_string());
-            // Set once DigitalOcean has not run them: the rest of this
-            // submission's runs are the node's own.
-            let mut stay_here = no_checks;
             let origin = review::checks::candidate_origin(&store, &submission.candidate);
             let report = loop {
-                if !stay_here {
-                    if let crate::session::placing::ChecksPlaced::DigitalOcean {
-                        runtime,
-                        requirements,
-                    } = manager
-                        .place_checks(
-                            Some(&session_id),
-                            &ctx.channel,
-                            origin.as_deref(),
-                            short.as_deref(),
-                        )
-                        .await
-                    {
-                        // Their place here, or in the line, is given up while
-                        // they run there. One queued until now has its
-                        // session told they started.
-                        let was_queued = entry.queued().is_some();
-                        drop(ready.take());
-                        checking.leave(&entry);
-                        if was_queued {
-                            begin_checks(
-                                &manager,
-                                &session_id,
-                                &submission.candidate,
-                                &entry.commands,
-                                rerun,
-                            );
-                        }
-                        entry.run_on(Some(crate::provider::ProviderKind::DigitalOcean));
-                        let ran = run_checks_on_digitalocean(
-                            &store,
-                            &manager,
-                            &session_id,
-                            &submission.candidate,
-                            &snapshot.root,
-                            rerun,
-                            &runtime,
-                            requirements,
-                        )
-                        .await;
-                        entry.run_on(None);
-                        match ran {
-                            Ok(report) => {
-                                manager.set_checking(&session_id, false);
-                                break report;
-                            }
-                            Err(why) => {
-                                tracing::warn!(%why, review = %entry.handle, "checks placed on DigitalOcean run on this node instead");
-                                manager.record_event(
-                                    &session_id,
-                                    ek::PLACEMENT,
-                                    json!({
-                                        "for": "checks",
-                                        "decision": "place",
-                                        "provider": crate::provider::ProviderKind::of_backend(
-                                            manager.backend().kind()
-                                        ),
-                                        "short": short,
-                                        "fell_back": why,
-                                    }),
-                                );
-                                stay_here = true;
-                                // Back in the node's line, or straight on.
-                                match checking.start(&entry) {
-                                    Some(slot) => ready = Some(Some(slot)),
-                                    None => queue_checks(&manager, &session_id, &entry, None),
-                                }
-                            }
-                        }
-                    }
-                }
                 let slot = match ready.take() {
                     Some(slot) => slot,
                     None => match checking
@@ -1212,14 +1132,10 @@ async fn submit(
                     },
                 };
                 // Not on a runtime the channel or repository rules out: they
-                // go back in the line, as checks short of room do, and
-                // DigitalOcean is asked again when their turn comes.
+                // go back in the line, as checks short of room do.
                 let checked = match manager.checks_unsuitable_here(&ctx.channel, origin.as_deref())
                 {
-                    Some(why) => {
-                        stay_here = no_checks;
-                        Checked::NoRoom(why)
-                    }
+                    Some(why) => Checked::NoRoom(why),
                     None => {
                         run_checks(
                             &store,
@@ -1235,9 +1151,8 @@ async fn submit(
                 drop(slot);
                 match checked {
                     Checked::NoRoom(why) => {
-                        let now = checking.stopped_short(&entry, why.clone());
+                        let now = checking.stopped_short(&entry, why);
                         queue_checks(&manager, &session_id, &entry, Some(&now));
-                        short = Some(why);
                         // Held, the session waits on the operator now, and
                         // is brought why as its next prompt.
                         if now.held.is_some() {
@@ -1481,7 +1396,6 @@ impl Submission {
                 "checks_reused": checks.reused,
                 "authorship": authorship,
             });
-            with_ran_on(&mut resubmitted, &checks);
             with_ships(&mut resubmitted, &ships);
             return Ok(resubmitted);
         }
@@ -1604,7 +1518,6 @@ impl Submission {
             "checks_reused": checks.reused,
             "authorship": authorship,
         });
-        with_ran_on(&mut submitted, &checks);
         with_ships(&mut submitted, &ships);
         Ok(submitted)
     }
@@ -1649,16 +1562,6 @@ fn with_after(store: &Store, review: &ReviewRow, view: &mut Value) {
     };
     if !after.is_empty() && view.is_object() {
         view["after"] = json!(after);
-    }
-}
-
-/// Where a submission's checks ran, when it was not the node's own runtime:
-/// the provider, and that its evidence is derived from the check image
-/// rather than that image exactly.
-fn with_ran_on(result: &mut Value, checks: &review::checks::CheckReport) {
-    if let Some(elsewhere) = &checks.elsewhere {
-        result["checks_ran_on"] = json!(elsewhere.provider);
-        result["checks_image_identity"] = json!(elsewhere.identity);
     }
 }
 
@@ -1717,18 +1620,6 @@ fn checking(manager: &Manager, entry: &crate::mcp::checking::Entry) -> Value {
                     until they pass. Call review_status with this review_id to wait for them: it \
                     returns the review once they pass, or what failed.",
     });
-    if let Some(provider) = entry.running_on() {
-        response["running_on"] = json!(provider);
-        response["message"] = json!(format!(
-            "The required checks are running on {}, because this node had no room for them: \
-             prepared once in one sandbox there, then one sandbox forked from it per check, with \
-             no network of their own. Nothing reaches the operator until they pass. Call \
-             review_status with this review_id to wait for them: it returns the review once they \
-             pass, or what failed.",
-            provider_name(provider)
-        ));
-        return response;
-    }
     let Some(queued) = entry.queued() else {
         return response;
     };
@@ -1765,13 +1656,6 @@ fn checking(manager: &Manager, entry: &crate::mcp::checking::Entry) -> Value {
 }
 
 /// A provider as an agent reads it.
-fn provider_name(provider: crate::provider::ProviderKind) -> &'static str {
-    match provider {
-        crate::provider::ProviderKind::DigitalOcean => "DigitalOcean",
-        other => other.as_str(),
-    }
-}
-
 /// What a review's checks are while they wait for room, as `review_status`
 /// and the session's log call it.
 pub const QUEUED: &str = "queued";
@@ -2388,46 +2272,22 @@ async fn check_kept_candidate(
         .line_entry(review_id, &candidate.id, commands);
     let (root, repo) = (&snapshot.root, repo.as_deref());
     let wants = &wants;
-    let report = run_placed(
-        manager,
-        &review.channel,
-        repo,
-        &entry,
-        wants,
-        || {
-            review::checks::run_required_for(
-                manager.backend().as_ref(),
-                manager.cfg(),
-                store,
-                candidate,
-                // The node's own run, for no session: whoever first captured
-                // this commit did not ask for it.
-                None,
-                repo,
-                root,
-                false,
-                wants,
-                None,
-            )
-        },
-        |runtime, requirements| async move {
-            review::forked::run_on_digitalocean(
-                manager.backend().as_ref(),
-                manager.cfg(),
-                store,
-                candidate,
-                None,
-                repo,
-                root,
-                false,
-                wants,
-                &runtime,
-                requirements,
-                None,
-            )
-            .await
-        },
-    )
+    let report = run_placed(manager, &review.channel, repo, &entry, wants, || {
+        review::checks::run_required_for(
+            manager.backend().as_ref(),
+            manager.cfg(),
+            store,
+            candidate,
+            // The node's own run, for no session: whoever first captured
+            // this commit did not ask for it.
+            None,
+            repo,
+            root,
+            false,
+            wants,
+            None,
+        )
+    })
     .await;
     let Some(report) = report else {
         tokio::task::spawn_blocking(move || drop(snapshot));
@@ -2481,69 +2341,31 @@ async fn check_kept_candidate(
 }
 
 /// Checks the node runs for no session, for a harness the operator runs:
-/// its review's required checks, or what `check_run` asked for. Placed and
-/// queued as a session's are (`submit`): on DigitalOcean first where
-/// placement prefers it; otherwise on the node's own runtime, in its line
-/// (`mcp::checking`) behind whatever waits for room there; and after the
-/// node's runtime stopped short of room, back in the line, or on
-/// DigitalOcean where placement allows it then. Checks that stopped short
-/// [`checking::MAX_SHORT`](crate::mcp::checking::MAX_SHORT) times are not
-/// tried again: that run's report, which says so, stands. Where the node's
-/// own runtime is one the channel or repository rules out, they do not run
-/// on it: each turn that DigitalOcean has not taken them counts as a stop
-/// short, and held, they could not be run, with why. `None` when `cancel`
-/// withdrew them while they waited their turn.
-pub(crate) async fn run_placed<Here, HereRan, There, ThereRan>(
+/// its review's required checks, or what `check_run` asked for. Queued as a
+/// session's are (`submit`): on the node's own runtime, in its line
+/// (`mcp::checking`) behind whatever waits for room there, and after the
+/// node's runtime stopped short of room, back in the line. Checks that
+/// stopped short [`checking::MAX_SHORT`](crate::mcp::checking::MAX_SHORT)
+/// times are not tried again: that run's report, which says so, stands.
+/// Where the node's own runtime is one the channel or repository rules out,
+/// they do not run on it: each turn counts as a stop short, and held, they
+/// could not be run, with why. `None` when `cancel` withdrew them while they
+/// waited their turn.
+pub(crate) async fn run_placed<Here, HereRan>(
     manager: &Manager,
     channel: &str,
     repo: Option<&std::path::Path>,
     entry: &Arc<crate::mcp::checking::Entry>,
     cancel: &dyn review::checks::Cancel,
     here: Here,
-    there: There,
 ) -> Option<Result<review::checks::CheckReport, String>>
 where
     Here: Fn() -> HereRan,
     HereRan: std::future::Future<Output = Result<review::checks::CheckReport, String>>,
-    There: Fn(
-        Arc<crate::provider::digitalocean::runtime::DoRuntime>,
-        crate::provider::Requirements,
-    ) -> ThereRan,
-    ThereRan: std::future::Future<Output = review::forked::Forked>,
 {
     let checking = manager.checking().clone();
     let mut slot = checking.start(entry);
-    // Why the node's own runtime is short of room for them: others wait for
-    // room before them, or their last run here stopped short.
-    let mut short = slot.is_none().then(|| WAITING_FOR_ROOM.to_string());
-    // Set once DigitalOcean has not run them: the rest are the node's own.
-    let mut stay_here = false;
     loop {
-        if !stay_here {
-            if let crate::session::placing::ChecksPlaced::DigitalOcean {
-                runtime,
-                requirements,
-            } = manager
-                .place_checks(None, channel, repo, short.as_deref())
-                .await
-            {
-                // Their place here, or in the line, is given up while they
-                // run there.
-                drop(slot.take());
-                checking.leave(entry);
-                entry.run_on(Some(crate::provider::ProviderKind::DigitalOcean));
-                let forked = there(runtime, requirements).await;
-                entry.run_on(None);
-                match forked {
-                    review::forked::Forked::Ran(report) => return Some(*report),
-                    review::forked::Forked::Unplaced(why) => {
-                        tracing::warn!(handle = %entry.handle, %why, "checks placed on DigitalOcean run on this node instead");
-                        stay_here = true;
-                        slot = checking.start(entry);
-                    }
-                }
-            }
-        }
         let running = match slot.take() {
             Some(slot) => slot,
             None => match checking.turn(entry, || cancel.cancelled()).await {
@@ -2552,17 +2374,15 @@ where
             },
         };
         // Not on a runtime the channel or repository rules out: they go
-        // back in the line, as checks short of room do, and DigitalOcean is
-        // asked again when their turn comes. Held, they could not be run.
+        // back in the line, as checks short of room do. Held, they could not
+        // be run.
         if let Some(why) = manager.checks_unsuitable_here(channel, repo) {
             drop(running);
-            stay_here = false;
             let now = checking.stopped_short(entry, why.clone());
             if now.held.is_some() {
                 checking.leave(entry);
                 return Some(Err(why));
             }
-            short = Some(why);
             continue;
         }
         let report = here().await;
@@ -2574,12 +2394,11 @@ where
         let Some(why) = why else {
             return Some(report);
         };
-        let now = checking.stopped_short(entry, why.clone());
+        let now = checking.stopped_short(entry, why);
         if now.held.is_some() {
             checking.leave(entry);
             return Some(report);
         }
-        short = Some(why);
     }
 }
 
@@ -3741,51 +3560,6 @@ async fn run_checks(
         manager, session_id, candidate, report,
     )))
 }
-
-/// [`run_checks`], placed on DigitalOcean: forked there from one prepared
-/// sandbox (`review::forked`). `Err` with why when nothing ran there, for
-/// the node's own runtime to run them instead.
-#[allow(clippy::too_many_arguments)]
-async fn run_checks_on_digitalocean(
-    store: &Arc<Store>,
-    manager: &Manager,
-    session_id: &str,
-    candidate: &CandidateRow,
-    snapshot: &std::path::Path,
-    force_rerun: bool,
-    runtime: &crate::provider::digitalocean::runtime::DoRuntime,
-    requirements: crate::provider::Requirements,
-) -> Result<Result<review::checks::CheckReport, String>, String> {
-    let repo = review::checks::candidate_origin(store, candidate);
-    let forked = review::forked::run_on_digitalocean(
-        manager.backend().as_ref(),
-        manager.cfg(),
-        store,
-        candidate,
-        candidate.owner_session_id.as_deref(),
-        repo.as_deref(),
-        snapshot,
-        force_rerun,
-        &SessionStillWants {
-            store: store.clone(),
-            session_id: session_id.to_string(),
-        },
-        runtime,
-        requirements,
-        None,
-    )
-    .await;
-    match forked {
-        review::forked::Forked::Ran(report) => {
-            Ok(judge_checks(manager, session_id, candidate, *report))
-        }
-        review::forked::Forked::Unplaced(why) => Err(why),
-    }
-}
-
-/// Why checks that join the line are short of room before any of theirs
-/// ran: others wait for room ahead of them.
-const WAITING_FOR_ROOM: &str = "other checks are waiting for room on this node";
 
 /// What a run of the checks that had room says of the candidate: the report
 /// when every required check passed, otherwise the refusal.

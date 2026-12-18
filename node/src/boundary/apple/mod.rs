@@ -751,22 +751,6 @@ impl Backend for AppleBackend {
         Some(self.files_store())
     }
 
-    async fn prepared_snapshots(&self) -> Vec<String> {
-        let ours = format!("{}-", crate::sandbox_images::snapshot_repo());
-        let mut pinned: Vec<String> = self
-            .references()
-            .await
-            .into_iter()
-            .filter(|(name, _)| name.starts_with(&ours))
-            // A commit not yet configured is a snapshot still being made.
-            .filter(|(name, _)| !image_name(name).ends_with("-commit"))
-            .map(|(name, digest)| format!("{}@{digest}", image_name(&name)))
-            .collect();
-        pinned.sort();
-        pinned.dedup();
-        pinned
-    }
-
     fn preparer(&self) -> Option<crate::sandbox_images::Preparer> {
         Some(crate::sandbox_images::Preparer {
             provider: Arc::new(self.provider(&self.cfg.harness.id)),

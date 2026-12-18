@@ -110,7 +110,6 @@ pub async fn run(options: ProbeOptions) -> Result<()> {
             Box::new(PodmanProvider::from_config(&cfg, spec))
         }
         ProviderKind::Kubernetes => Box::new(kubernetes(&cfg, &bundle).await?),
-        other => bail!("the probe does not support {} yet", other.as_str()),
     };
     let supervisor = bundle.join("bin/tracon-sandbox");
     if !supervisor.is_file() {

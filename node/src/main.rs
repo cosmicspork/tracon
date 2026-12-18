@@ -545,10 +545,10 @@ enum SessionCommand {
         #[arg(long)]
         node: Option<String>,
         /// The runtime the session executes on, of those its node offers
-        /// (podman, apple, kubernetes or digitalocean). Unset: the node's
+        /// (podman, apple or kubernetes). Unset: the node's
         /// placement rules decide. A runtime the node cannot use for it
         /// refuses the start, with why.
-        #[arg(long, value_name = "RUNTIME", value_parser = ["podman", "apple", "kubernetes", "digitalocean"])]
+        #[arg(long, value_name = "RUNTIME", value_parser = ["podman", "apple", "kubernetes"])]
         runs_on: Option<String>,
         /// Print the session as the node returned it.
         #[arg(long)]
@@ -640,10 +640,10 @@ enum SessionCommand {
         #[arg(long)]
         new_task: Option<String>,
         /// The runtime the fork executes on, of those its node offers
-        /// (podman, apple, kubernetes or digitalocean). Unset: the node's
+        /// (podman, apple or kubernetes). Unset: the node's
         /// placement rules decide. A runtime the node cannot use for it
         /// refuses the start, with why.
-        #[arg(long, value_name = "RUNTIME", value_parser = ["podman", "apple", "kubernetes", "digitalocean"])]
+        #[arg(long, value_name = "RUNTIME", value_parser = ["podman", "apple", "kubernetes"])]
         runs_on: Option<String>,
         /// For a fork on another node: send the source's whole log and its
         /// harness's record with its handoff, capped and redacted. Without
@@ -810,10 +810,10 @@ enum WorkCommand {
         #[arg(long)]
         node: Option<String>,
         /// The runtime the session executes on, of those its node offers
-        /// (podman, apple, kubernetes or digitalocean). Unset: the node's
+        /// (podman, apple or kubernetes). Unset: the node's
         /// placement rules decide. A runtime the node cannot use for it
         /// refuses the start, with why.
-        #[arg(long, value_name = "RUNTIME", value_parser = ["podman", "apple", "kubernetes", "digitalocean"])]
+        #[arg(long, value_name = "RUNTIME", value_parser = ["podman", "apple", "kubernetes"])]
         runs_on: Option<String>,
         /// Unset: the branch of the item's latest session, so execute
         /// carries on where the plan left off; with none, the node names a

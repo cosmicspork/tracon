@@ -43,18 +43,6 @@ fn unschedulable(error: &crate::adapter::AdapterError) -> Option<String> {
     }
 }
 
-/// Whether its harness did not launch because DigitalOcean no longer has the
-/// template its sandbox was to start from
-/// (`provider::digitalocean::TEMPLATE_GONE`): the node has forgotten it, so
-/// choosing the session's image again starts it elsewhere meanwhile.
-fn template_gone(error: &crate::adapter::AdapterError) -> bool {
-    matches!(
-        error,
-        crate::adapter::AdapterError::Runner(crate::runner::RunnerError::Refused { reason, .. })
-            if *reason == crate::provider::digitalocean::TEMPLATE_GONE
-    )
-}
-
 /// Startup is bounded separately from a turn: no model work has happened yet,
 /// so a stuck container or ACP handshake is a failed start, not a half-live
 /// session. Sending the prepared workspace into the sandbox is not counted:
@@ -236,8 +224,7 @@ pub struct NewSession {
     /// The runtime the session executes on, of those its node offers
     /// (`placing::offered`). Absent: the node's placement rules decide, as
     /// they always have. Named: that runtime, or a refusal that says why,
-    /// never another; DigitalOcean named here raises no card, since the
-    /// operator already chose it. Omitted from the wire when absent; a
+    /// never another. Omitted from the wire when absent; a
     /// create that names one is never sent to a peer too old to read it.
     #[serde(
         default,
@@ -1142,7 +1129,7 @@ pub struct Manager {
     /// Creates in flight by their request id; see [`RequestLocks`].
     requests: Arc<RequestLocks>,
     /// What counts against the runtime's `max_sessions` (`Config::local_max_sessions`): the live sessions
-    /// not placed on DigitalOcean, and the ones placed here still starting.
+    /// and the ones placed here still starting.
     slots: Arc<placing::Slots>,
     /// Sessions waiting for a new sign-in to their provider.
     sign_in_waits: Arc<sign_in::SignInWaits>,
@@ -3827,11 +3814,7 @@ impl Manager {
             None => self.resolve_harness(&spec)?,
         };
         if let Some(node) = self.store.get_node(&self.node_id)? {
-            // Where DigitalOcean may take sessions, a node whose own boundary
-            // is not verified asks the operator to run one there instead
-            // (`placing`), so the session is made.
-            if node.state != "ready" && !crate::provider::digitalocean::runtime::enabled(&self.cfg)
-            {
+            if node.state != "ready" {
                 return Err(SessionError::NodeRefused(
                     node.failed_detail
                         .or(node.failed_check)
@@ -4255,8 +4238,7 @@ impl Manager {
         self.slots.running_locally(&live, id)
     }
 
-    /// Decide where a starting session runs (`placing`), asking the
-    /// operator first when that is what the decision is, and record it.
+    /// Decide where a starting session runs (`placing`), and record it.
     /// Placed here, the session holds a slot of `local_limit` until its
     /// start returns; the count and the slot are taken under one lock, so
     /// starts at the same moment do not all see the same free slot.
@@ -4274,11 +4256,9 @@ impl Manager {
         started: Instant,
         unschedulable: Option<&str>,
         chosen: Option<crate::provider::ProviderKind>,
-    ) -> anyhow::Result<placing::Placed> {
-        use crate::provider::digitalocean::runtime as do_runtime;
+    ) -> anyhow::Result<()> {
         use crate::provider::{Placement, ProviderKind, Room};
         let resolved = placing::resolve(&self.cfg, channel, origin);
-        let runtime = do_runtime::global().filter(|_| do_runtime::enabled(&self.cfg));
         let local_kind = ProviderKind::of_backend(self.backend.kind());
         let runs_on = |kind: Option<ProviderKind>| {
             let Some(kind) = kind else { return };
@@ -4290,20 +4270,15 @@ impl Manager {
             }
         };
         // A limit of the node's own is held by placement: one more session
-        // is full, and is refused or overflows as placement decides.
+        // is full, and is refused.
         let local_limit = self.cfg.live().local_max_sessions();
-        if unschedulable.is_none()
-            && chosen.is_none()
-            && !placing::in_play(
-                placing::counts_locally(runtime.is_some(), local_limit),
-                &resolved,
-            )
+        if unschedulable.is_none() && chosen.is_none() && !placing::in_play(local_limit, &resolved)
         {
             self.slots.local(id);
             runs_on(local_kind);
-            return Ok(placing::Placed::Local);
+            return Ok(());
         }
-        let deciding = self.slots.deciding().await;
+        let _deciding = self.slots.deciding().await;
         let mut providers = Vec::new();
         if let Some(kind) = local_kind {
             let node = self.store.get_node(&self.node_id).ok().flatten();
@@ -4329,148 +4304,34 @@ impl Manager {
             };
             providers.push(local);
         }
-        if let Some(runtime) = &runtime {
-            providers.push(runtime.candidate(&self.cfg).await);
-        }
-        let mode = self.cfg.live().placement.digitalocean;
         let decision = match chosen {
-            Some(chosen) => crate::provider::place_on(
-                &providers,
-                &resolved.requirements,
-                chosen,
-                resolved.forbid_digitalocean,
-            ),
-            None => crate::provider::place(
-                &providers,
-                &resolved.requirements,
-                mode,
-                resolved.forbid_digitalocean,
-            ),
+            Some(chosen) => crate::provider::place_on(&providers, &resolved.requirements, chosen),
+            None => crate::provider::place(&providers, &resolved.requirements),
         };
-        let record = |payload: serde_json::Value| {
-            self.record(NewEvent {
-                session_id: id.to_string(),
-                work_item_id: None,
-                kind: ek::PLACEMENT.into(),
-                ref_id: None,
-                payload,
-                at_ms: now_ms(),
-                mono_ms: started.elapsed().as_millis() as i64,
-            })
-        };
-        record({
-            let mut payload = placing::event(&decision, &resolved, &providers);
-            if let Some(chosen) = chosen {
-                payload["chosen"] = json!(chosen);
-            }
-            payload
+        self.record(NewEvent {
+            session_id: id.to_string(),
+            work_item_id: None,
+            kind: ek::PLACEMENT.into(),
+            ref_id: None,
+            payload: {
+                let mut payload = placing::event(&decision, &resolved, &providers);
+                if let Some(chosen) = chosen {
+                    payload["chosen"] = json!(chosen);
+                }
+                payload
+            },
+            at_ms: now_ms(),
+            mono_ms: started.elapsed().as_millis() as i64,
         });
-        let elsewhere =
-            |runtime: Option<Arc<crate::provider::digitalocean::runtime::DoRuntime>>| {
-                let runtime = runtime.ok_or_else(|| {
-                    anyhow::anyhow!("DigitalOcean was chosen but is not running on this node")
-                })?;
-                self.slots.elsewhere(id);
-                runs_on(Some(ProviderKind::DigitalOcean));
-                Ok::<_, anyhow::Error>(placing::Placed::DigitalOcean {
-                    runtime,
-                    requirements: resolved.requirements.clone(),
-                })
-            };
         match decision {
-            Placement::Place {
-                provider: ProviderKind::DigitalOcean,
-            } => elsewhere(runtime),
             Placement::Place { provider } => {
                 self.slots.local(id);
                 runs_on(Some(provider));
-                Ok(placing::Placed::Local)
+                Ok(())
             }
             Placement::Refuse { reason } => {
                 anyhow::bail!("no sandbox provider can take this session: {reason}")
             }
-            Placement::Ask { reason, offer } => {
-                // The operator may take minutes: other starts decide meanwhile.
-                drop(deciding);
-                let card = placing::ask(
-                    &self.store,
-                    &self.node_id,
-                    channel,
-                    id,
-                    &reason,
-                    offer,
-                    self.cfg.live().session.approval_expiry_secs,
-                )?;
-                self.publish_queue().await;
-                loop {
-                    match placing::answer(&self.store, &card.id)? {
-                        placing::Answer::Waiting => {}
-                        placing::Answer::Allowed => {
-                            record(serde_json::json!({
-                                "decision": "place",
-                                "provider": offer,
-                                "approval_id": card.id,
-                            }));
-                            return elsewhere(runtime);
-                        }
-                        placing::Answer::Declined(why) => {
-                            anyhow::bail!("not run on {}: {why}", offer.as_str())
-                        }
-                    }
-                    if !self.startable(id)? {
-                        anyhow::bail!("the session was stopped while its placement was asked");
-                    }
-                    tokio::time::sleep(placing::ASK_POLL).await;
-                }
-            }
-        }
-    }
-
-    /// Decide where a review's required checks run (`placing::place_checks`):
-    /// on the node's own runtime, counted short of room when `short` says
-    /// why, or on DigitalOcean. Recorded on `session_id`, when there is one,
-    /// as a `placement` event `for` checks. Out of play, with nothing
-    /// recorded, where DigitalOcean is not on.
-    pub async fn place_checks(
-        &self,
-        session_id: Option<&str>,
-        channel: &str,
-        origin: Option<&std::path::Path>,
-        short: Option<&str>,
-    ) -> placing::ChecksPlaced {
-        use crate::provider::digitalocean::runtime as do_runtime;
-        use crate::provider::ProviderKind;
-        let Some(runtime) = do_runtime::global().filter(|_| do_runtime::enabled(&self.cfg)) else {
-            return placing::ChecksPlaced::Local;
-        };
-        let resolved = placing::resolve(&self.cfg, channel, origin);
-        let mut providers = Vec::new();
-        if let Some(kind) = ProviderKind::of_backend(self.backend.kind()) {
-            let node = self.store.get_node(&self.node_id).ok().flatten();
-            providers.push(placing::checks_candidate(
-                kind,
-                placing::node_health(node.as_ref()),
-                short,
-            ));
-        }
-        providers.push(runtime.candidate(&self.cfg).await);
-        let decision = placing::place_checks(
-            &providers,
-            &resolved,
-            self.cfg.live().placement.digitalocean,
-        );
-        if let Some(id) = session_id {
-            let mut payload = placing::event(&decision, &resolved, &providers);
-            payload["for"] = serde_json::json!("checks");
-            payload["short"] = serde_json::json!(short);
-            self.record_event(id, ek::PLACEMENT, payload);
-        }
-        match placing::checks_elsewhere(&decision) {
-            true => placing::ChecksPlaced::DigitalOcean {
-                runtime,
-                requirements: resolved.requirements,
-            },
-            false => placing::ChecksPlaced::Local,
         }
     }
 
@@ -4484,7 +4345,7 @@ impl Manager {
         let resolved = placing::resolve(&self.cfg, channel, origin);
         let kind = crate::provider::ProviderKind::of_backend(self.backend.kind())?;
         let node = self.store.get_node(&self.node_id).ok().flatten();
-        let here = placing::checks_candidate(kind, placing::node_health(node.as_ref()), None);
+        let here = placing::local_candidate(kind, placing::node_health(node.as_ref()), 0, None);
         placing::checks_unsuitable(&here, &resolved)
     }
 
@@ -4939,35 +4800,25 @@ impl Manager {
         let origin = crate::environment::origin_repo(&self.store, Some(id))
             .ok()
             .flatten();
-        let placed = self
-            .place(
-                id,
-                &spec.channel,
-                origin.as_deref(),
-                started,
-                None,
-                spec.execute_on,
-            )
-            .await?;
+        self.place(
+            id,
+            &spec.channel,
+            origin.as_deref(),
+            started,
+            None,
+            spec.execute_on,
+        )
+        .await?;
         // Carried on in the sandbox the node's previous process left running
         // (`runner::reattach`): the session runs in what that sandbox runs,
         // as its start chose it then. Chosen again it could be another image
         // (a snapshot not found before the base is pinned), which the session
         // would report and its probes would run in.
-        let kept = match placed.is_elsewhere() {
-            false => crate::runner::reattach::kept_image(&crate::config::resource_name(&format!(
-                "h-{slug}"
-            ))),
-            true => None,
-        };
+        let kept = crate::runner::reattach::kept_image(&crate::config::resource_name(&format!(
+            "h-{slug}"
+        )));
         let image = match origin.clone() {
             _ if kept.is_some() => kept.unwrap_or_default(),
-            // The repository's image is this node's runtime's; elsewhere the
-            // session runs in the provider's own.
-            Some(_) if placed.is_elsewhere() => crate::repo_image::SessionImage {
-                note: Some("the session runs on DigitalOcean, in its template's image".into()),
-                ..Default::default()
-            },
             Some(origin) => {
                 let announce = || {
                     self.record(NewEvent {
@@ -5174,12 +5025,7 @@ impl Manager {
         // constraints, the channel's policy and what is known, and then
         // whatever conventions fit under the cap. Recorded as an event so the
         // transcript shows what the agent was told — and what it was not.
-        // On DigitalOcean the harness's home is the stock base's, whatever
-        // this node's own runtime uses: its state is placed where it looks.
-        let harness_home = match placed.is_elsewhere() {
-            true => crate::sandbox_images::HOME.to_string(),
-            false => self.backend.harness_home(),
-        };
+        let harness_home = self.backend.harness_home();
         let scratchpad = saved::scratchpad_target(&harness_home);
         let (orientation, missing) = {
             let session_row = self.store.get_session(id)?;
@@ -5436,8 +5282,8 @@ impl Manager {
         mounts.extend(read_mounts.iter().cloned());
         // The repository's services' data, kept between its sessions where
         // its `[[repo]]` entry asks (`crate::service_volume`): a tree the
-        // node keeps, sent in over the files channel on every runtime,
-        // DigitalOcean's included, and taken back when the sandbox ends.
+        // node keeps, sent in over the files channel on every runtime, and
+        // taken back when the sandbox ends.
         if let Some(origin) = origin.as_deref() {
             let files = self
                 .backend
@@ -5450,76 +5296,16 @@ impl Manager {
                 origin,
             ));
         }
-        // A session whose pod this node's runtime cannot schedule is placed
-        // again with that runtime counted full, once: on to DigitalOcean
-        // where it may go (or the operator asked), else ended with the
-        // scheduler's words.
-        let mut placed = placed;
-        let mut template_retried = false;
-        let (runner, started_elsewhere, elsewhere_note, relaunch, handle, events) = loop {
-            // The image a session placed elsewhere started from: its
-            // template's there, which `image` (this node's runtime's) knows
-            // nothing of.
-            let mut started_elsewhere = None;
-            // Why that is not what its repository gets on this node's own
-            // runtime, when it is not.
-            let mut elsewhere_note = None;
-            let (runner, cache_env) = match &placed {
-                placing::Placed::DigitalOcean {
-                    runtime,
-                    requirements,
-                } => {
-                    // Its repository's prepared snapshot where that has a
-                    // template there (this node's, or a peer's by portable key).
-                    let image = runtime
-                        .session_image(
-                            self.backend.as_ref(),
-                            &self.cfg,
-                            &self.store,
-                            origin.as_deref(),
-                            &environment,
-                        )
-                        .await
-                        .ok_or_else(|| {
-                            anyhow::anyhow!("DigitalOcean has no image to run this session in yet")
-                        })?;
-                    if let Some(note) = &image.note {
-                        tracing::info!(session = %id, %note, "a session on DigitalOcean runs without its repository's own image");
-                    }
-                    elsewhere_note = image.note;
-                    let image = image.image;
-                    started_elsewhere = Some(image.clone());
-                    // Its trees are kept where this node's own sandboxes keep
-                    // theirs, which is where its workspace was made.
-                    let files = self
-                        .backend
-                        .sandbox_files_store()
-                        .unwrap_or_else(crate::runner::sandbox_files::FilesStore::for_node);
-                    (
-                        runtime.runner_with(
-                            &self.cfg,
-                            requirements.clone(),
-                            mounts.clone(),
-                            image,
-                            adapter.id(),
-                            files,
-                        ),
-                        Vec::new(),
-                    )
-                }
-                placing::Placed::Local => {
-                    // Kept with the sandbox if the node stops while it runs.
-                    crate::runner::reattach::note_image(&container, &image);
-                    session_runner(
-                        self.backend.as_ref(),
-                        adapter.id(),
-                        image.image.as_deref(),
-                        session_cache.clone(),
-                        mounts.clone(),
-                    )
-                }
-            };
-
+        // Kept with the sandbox if the node stops while it runs.
+        crate::runner::reattach::note_image(&container, &image);
+        let (runner, cache_env) = session_runner(
+            self.backend.as_ref(),
+            adapter.id(),
+            image.image.as_deref(),
+            session_cache.clone(),
+            mounts.clone(),
+        );
+        let (runner, relaunch, handle, events) = {
             // Record the container name before it exists: it is deterministic, and a
             // launch that fails after the container is created would otherwise leave
             // a credential-mounted harness with no name in the store for
@@ -5578,22 +5364,14 @@ impl Manager {
                 }
             }
             // Kept for a harness that can be started again on this session when
-            // its process dies, in a sandbox on this node's own runtime. One
-            // placed elsewhere is gone by the time its exit is known, and a
-            // relaunch would be a new paid sandbox of the same size that
-            // would likely die the same way: the session ends instead, to be
-            // carried on (`continue_interrupted`).
-            let relaunch =
-                (adapter.restorable() && !placed.is_elsewhere()).then(|| supervisor::Relaunch {
-                    adapter: adapter.clone(),
-                    spec: launch_spec.clone(),
-                });
+            // its process dies.
+            let relaunch = adapter.restorable().then(|| supervisor::Relaunch {
+                adapter: adapter.clone(),
+                spec: launch_spec.clone(),
+            });
             // A sandbox on this node's runtime may wait for a node to be
             // added for it first.
-            let within = match placed.is_elsewhere() {
-                true => STARTUP_TIMEOUT,
-                false => STARTUP_TIMEOUT + self.backend.start_allowance(),
-            };
+            let within = STARTUP_TIMEOUT + self.backend.start_allowance();
             // Sending the prepared workspace in has its own bound
             // (`send_clock::send_within`) and is not startup time.
             let launched = crate::runner::send_clock::within_sends(
@@ -5604,44 +5382,30 @@ impl Manager {
             .await
             .ok_or(());
             match launched {
-                Ok(Ok((handle, events))) => {
-                    break (
-                        runner,
-                        started_elsewhere,
-                        elsewhere_note,
-                        relaunch,
-                        handle,
-                        events,
-                    )
-                }
+                Ok(Ok((handle, events))) => (runner, relaunch, handle, events),
                 Ok(Err(e)) => {
                     let _ = tokio::time::timeout(CLEANUP_TIMEOUT, runner.kill(&container)).await;
-                    if placed.is_elsewhere() && !template_retried && template_gone(&e) {
-                        tracing::warn!(session = %id, error = %e, "the session's DigitalOcean template is gone; choosing its image again");
-                        template_retried = true;
-                        continue;
-                    }
-                    let Some(said) = unschedulable(&e).filter(|_| !placed.is_elsewhere()) else {
+                    // A session whose pod this node's runtime cannot schedule
+                    // is placed again with that runtime counted full, so the
+                    // decision is recorded and the session ends with the
+                    // scheduler's words.
+                    let Some(said) = unschedulable(&e) else {
                         return Err(e.into());
                     };
                     tracing::warn!(session = %id, %said, "the session's pod could not be scheduled; placing it again");
                     crate::runner::reattach::unnote_image(&container);
-                    placed = match self
-                        .place(
-                            id,
-                            &spec.channel,
-                            origin.as_deref(),
-                            started,
-                            Some(&said),
-                            spec.execute_on,
-                        )
-                        .await?
-                    {
-                        // Full here: placement never keeps it on this
-                        // runtime, but if it did, the pod still has no room.
-                        placing::Placed::Local => return Err(e.into()),
-                        elsewhere => elsewhere,
-                    };
+                    self.place(
+                        id,
+                        &spec.channel,
+                        origin.as_deref(),
+                        started,
+                        Some(&said),
+                        spec.execute_on,
+                    )
+                    .await?;
+                    // Full here: placement never keeps it on this runtime,
+                    // but if it did, the pod still has no room.
+                    return Err(e.into());
                 }
                 Err(_) => {
                     let _ = tokio::time::timeout(CLEANUP_TIMEOUT, runner.kill(&container)).await;
@@ -5689,17 +5453,10 @@ impl Manager {
                 "harness_version": compat.version,
                 "harness_expected": adapter.pinned_version(),
                 "harness_protocol": compat.protocol,
-                "image": started_elsewhere.clone().unwrap_or_else(|| image.reported(&self.cfg)),
-                "image_source": match &started_elsewhere {
-                    Some(started_in) => crate::repo_image::source_elsewhere(
-                        started_in,
-                        &crate::sandbox_images::base_image(&self.cfg),
-                        &environment.image,
-                    ),
-                    None => image.source(&self.cfg),
-                },
+                "image": image.reported(&self.cfg),
+                "image_source": image.source(&self.cfg),
                 "toolchain_image": image.toolchain_image,
-                "image_note": elsewhere_note.as_ref().or(image.note.as_ref()),
+                "image_note": image.note.as_ref(),
                 "resumed": reopened.is_some(),
             }),
             at_ms: now_ms(),

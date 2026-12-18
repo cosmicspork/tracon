@@ -262,7 +262,6 @@ pub const KEYS: &[KeySpec] = &[
     restart("runtime.kubernetes.builder.registry"),
     restart("runtime.kubernetes.builder.docker_config").path(PathKind::SecretDir),
     restart("runtime.kubernetes.builder.timeout_secs"),
-    restart("runtime.kubernetes.builder.do_token_file").path(PathKind::SecretFile),
     restart("runtime.kubernetes.builder.buildctl").exec(),
     restart("runtime.kubernetes.builder.no_cache"),
     restart("runtime.kubernetes.shm_size"),
@@ -458,10 +457,8 @@ pub const KEYS: &[KeySpec] = &[
     live("search.timeout_secs"),
     live("search.usd_per_search"),
     // [placement]: read where a session is placed.
-    live("placement.digitalocean"),
     live("placement.local_limit"),
     live("placement.channel.*.client"),
-    live("placement.channel.*.forbid_digitalocean"),
     live("placement.channel.*.require.tier"),
     live("placement.channel.*.require.route"),
     live("placement.channel.*.require.dns"),
@@ -472,7 +469,6 @@ pub const KEYS: &[KeySpec] = &[
     // [[placement.repo]]
     live("placement.repo.path"),
     live("placement.repo.client"),
-    live("placement.repo.forbid_digitalocean"),
     live("placement.repo.require.tier"),
     live("placement.repo.require.route"),
     live("placement.repo.require.dns"),
@@ -480,25 +476,6 @@ pub const KEYS: &[KeySpec] = &[
     live("placement.repo.require.runtime_socket"),
     live("placement.repo.require.image_identity"),
     live("placement.repo.require.memory"),
-    // [digitalocean]: the provider is built at start.
-    restart("digitalocean.credential"),
-    restart("digitalocean.region"),
-    restart("digitalocean.api_url").host_only(),
-    restart("digitalocean.image"),
-    restart("digitalocean.registry").host_only(),
-    restart("digitalocean.keep_sources"),
-    restart("digitalocean.size"),
-    restart("digitalocean.max_sessions"),
-    restart("digitalocean.memory"),
-    restart("digitalocean.cpu"),
-    restart("digitalocean.disk"),
-    restart("digitalocean.listen"),
-    restart("digitalocean.node_addr"),
-    restart("digitalocean.server_name"),
-    restart("digitalocean.relay"),
-    restart("digitalocean.templates.source"),
-    restart("digitalocean.templates.builder"),
-    restart("digitalocean.templates.base"),
     // [auth]
     restart("auth.public_origin"),
     restart("auth.trusted_proxies"),
@@ -594,9 +571,6 @@ pub fn host_only_reason(key: &str) -> &'static str {
         }
         "boundary.resource_prefix" => {
             "names every volume this node mounts, the shared harness state among them, so a node set to another's would run on that node's state; it is changed at the node, not from elsewhere"
-        }
-        "digitalocean.api_url" | "digitalocean.registry" => {
-            "is where the node sends its DigitalOcean token, so it is changed at the node, not from elsewhere"
         }
         "gateway.harness_listen" => {
             "is the harness socket's path, whose directory the node creates and every sandbox's tunnel leads to, so it is changed at the node, not from elsewhere"
@@ -1022,8 +996,6 @@ mod tests {
             lookup(&["placement", "channel", "acme", "require", "memory"]).key,
             "placement.channel.*.require.memory"
         );
-        // The node-wide size still takes a restart.
-        assert_eq!(lookup(&["digitalocean", "size"]).apply, Apply::Restart);
     }
 
     #[test]
@@ -1034,7 +1006,7 @@ mod tests {
         assert!(!lookup(&["publish", "forge_timeout_secs"]).exec_path);
         let builder = |key: &str| lookup(&["runtime", "kubernetes", "builder", key]);
         assert!(builder("buildctl").exec_path);
-        for key in ["tls_dir", "docker_config", "do_token_file"] {
+        for key in ["tls_dir", "docker_config"] {
             let spec = builder(key);
             assert!(spec.fs_path && !spec.secret && !spec.exec_path, "{key}");
         }
@@ -1054,6 +1026,9 @@ mod tests {
         // A key nobody reads is kept out of the log.
         let unknown = lookup(&["qa", "browser"]);
         assert!(unknown.secret && unknown.admin);
+        // So is one DigitalOcean's sandboxes read, now they are gone.
+        let retired = lookup(&["digitalocean", "credential"]);
+        assert!(retired.secret && retired.admin);
     }
 
     /// A key the path guard checks says so in both ways, and one that names
@@ -1083,8 +1058,6 @@ mod tests {
             host_only,
             [
                 "boundary.resource_prefix",
-                "digitalocean.api_url",
-                "digitalocean.registry",
                 "gateway.harness_listen",
                 "plugins.owners",
                 "runtime.kubernetes.state_mount",
@@ -1114,6 +1087,11 @@ mod tests {
         for key in [
             &[][..],
             &["qa"],
+            &["digitalocean"],
+            &["digitalocean", "region"],
+            &["placement", "digitalocean"],
+            &["placement", "repo", "forbid_digitalocean"],
+            &["runtime", "kubernetes", "builder", "do_token_file"],
             &["publish", "ghh"],
             &["publish", "gh", "deeper"],
             &["repo", "mystery"],

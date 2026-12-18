@@ -27,7 +27,7 @@ use std::sync::Arc;
 
 use tracon::config::{Config, HarnessListen};
 use tracon::provider::podman::PodmanProvider;
-use tracon::provider::{Bootstrap, ImageIdentity, Resources, SandboxProvider as _, SnapshotId};
+use tracon::provider::{Bootstrap, ImageIdentity, Resources, SandboxProvider as _};
 use tracon::runner::podman::RunSpec;
 use tracon::runner::{Mount, Runner, RunnerCommand};
 use tracon::sandbox_images::{Held, Lockfile, SnapshotInputs};
@@ -565,7 +565,7 @@ async fn a_repository_prepares_once_and_its_sessions_fork_from_the_snapshot() {
         Some(snapshot.as_str())
     );
 
-    // Two sessions fork from it, each with a cache volume of its own seeded
+    // Two sessions start from it, each with a cache volume of its own seeded
     // from the snapshot's, and each prepares its own workspace in it.
     let base_cache = rig.name("cache-base");
     tracon::sandbox_images::record_seed(&base_cache, &snapshot);
@@ -608,7 +608,8 @@ async fn a_repository_prepares_once_and_its_sessions_fork_from_the_snapshot() {
         );
     }
 
-    // A fork reads as derived from the image it was made from.
+    // A sandbox made from it reads as derived from the image it was made
+    // from.
     let provider = rig.provider();
     let server = tracon::runner::protocol::node_server().unwrap();
     let bootstrap = Bootstrap {
@@ -617,11 +618,15 @@ async fn a_repository_prepares_once_and_its_sessions_fork_from_the_snapshot() {
         token: server.tokens().issue("fork"),
     };
     let handle = provider
-        .fork(
-            &SnapshotId(snapshot.clone()),
-            &Resources::default(),
-            &bootstrap,
-        )
+        .create(&tracon::provider::CreateSpec {
+            name: None,
+            image: &snapshot,
+            resources: &Resources::default(),
+            mounts: &[],
+            bootstrap: &bootstrap,
+            labels: &tracon::runner::RunLabels::default(),
+            shape: tracon::provider::Shape::Session,
+        })
         .await
         .unwrap();
     let identity = provider.image_identity(&handle).await;
@@ -634,7 +639,7 @@ async fn a_repository_prepares_once_and_its_sessions_fork_from_the_snapshot() {
                 podman(&["image", "inspect", "--format", "{{.Digest}}", &snapshot]).unwrap();
             assert_eq!(actual, digest, "{snapshot}");
         }
-        exact => panic!("a fork read as {exact:?}"),
+        exact => panic!("a sandbox of the snapshot read as {exact:?}"),
     }
 
     // A lockfile change on the default branch: a new key, so the snapshot no

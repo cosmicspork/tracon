@@ -88,9 +88,10 @@ first.
 One configuration is what daily use runs on, and what a defect has to be in to come
 first: the desktop app, on Linux with rootless Podman or on macOS with Apple
 Containerization, Claude Code as the managed harness, a single node. Everything else
-(the native harness, the Kubernetes runtime, the DigitalOcean sandbox provider, the hub
-and mesh, the installed phone app, moving work between nodes) is built, tested and in
-daily use. The distinction orders defects; it is not a warning about the rest. The
+(the native harness, the Kubernetes runtime, the hub and mesh, the installed phone app,
+moving work between nodes) is built, tested and in daily use. A session runs on the
+node's own runtime (Podman, Apple Containerization or Kubernetes) or on a mesh peer's;
+there is no cloud sandbox provider. The distinction orders defects; it is not a warning about the rest. The
 homelab node keeps running the hub and serving the phone.
 
 ## Topology
@@ -423,7 +424,7 @@ runs. `config::path_guard` holds each such key to rules for what it names
   `gh attestation verify`. A node on a host runs whichever its service's `PATH` finds
   (Homebrew's, typically), at whatever version that is.
 - **Secret files and directories** (`embed.api_key_file`,
-  `runtime.kubernetes.builder.do_token_file`, `.tls_dir`, `.docker_config`): only inside
+  `runtime.kubernetes.builder.tls_dir`, `.docker_config`): only inside
   a directory set aside for the node's secrets, `<config dir>/secrets` (on macOS inside
   the directory that is both configuration and state, which counts as the node's own
   there) or `/etc/tracon` (where a pod mounts its Secrets); absolute; never inside a place an agent can write;
@@ -570,10 +571,7 @@ sandbox saw in its cgroup's `memory.events`, a pod's `OOMKilled`), and arrives a
 as the process is gone: the protocol runner takes the sandbox's files back and removes
 it behind the exit, and `kill` or a new spawn under the same name waits for that. The
 relaunch prompt names the death, its cause, the last tool call and that background
-commands are gone. Each restart is recorded as `harness_restarted`. A relaunch is given
-only to a sandbox on this node's own runtime; one on DigitalOcean is gone by the time its
-exit is known, and is not relaunched. A harness the OOM killer ended is not relaunched
-either, and after two restarts in one piece of work, or three in a session, the next
+commands are gone. Each restart is recorded as `harness_restarted`. A harness the OOM killer ended is not relaunched, and after two restarts in one piece of work, or three in a session, the next
 death is not. Each of those ends the session as `harness_died`, with the cause in its
 `last_error` and `error` event, and `tracon session continue` carries it on in a new
 session. A node restart still ends the session (`node_restart`).
@@ -1432,15 +1430,8 @@ Checks the machine had no room for (a pod the scheduler could not place, the kub
 refused, or evicted under memory pressure; `review::checks::no_room`) are no verdict
 and refuse nothing: the submission joins a line (`queued`, the session
 `queued_for_check`), and while anything is in it the node runs checks one at a time,
-the next only once none is running. Short of room is also a placement input
-(`session::placing::place_checks`): where `[placement] digitalocean` allows and the
-repository is not client work, checks short of room here run on DigitalOcean instead
-(`review::forked`), prepared once in a sandbox from the image's template with the
-preparation's egress grant, then forked per check with that grant revoked and no
-tunnel; their evidence is keyed as derived from the image's digest, never as exact.
-Anything that stops them there before a check runs (no template within ten minutes, a
-sandbox not isolated as required, a failed checkpoint or fork) sends them back to the
-line. Stopped short of room three times, they are held
+the next only once none is running. Checks run only on the node's own runtime. Stopped
+short of room three times, they are held
 rather than tried for ever: the agent is told why, the session waits on the operator,
 and submitting the same commit again puts them back in line. On Apple and Podman the
 machine is not measured (`provider::room`): a Mac compresses and swaps rather than
@@ -1452,7 +1443,7 @@ short of room. What a sandbox is made with comes from its repository: `[[repo]]
 memory` is one run of its own suite, so a check is given that figure and a session
 that plus `[runtime] harness_memory` (`provider::memory::limit`). On Kubernetes the same figure is a check
 pod's memory limit and, with the harness's, a session pod's, capped by the session pod's
-own; a DigitalOcean sandbox is sized at least that big. A
+own. A
 restart interrupts whatever was still `running` and closes the sessions that asked for
 it, like every other live session. Sandboxes run on the stock base on every runtime, so
 an entry gives root `build` steps: the node layers them on the pinned
@@ -1537,8 +1528,7 @@ it by name from the operator's `[[service]]` catalogue with `service_start`, whi
 waits, within a tool call's budget, for the entry's readiness probe; `service_status`
 keeps waiting. It never names a bundle or a command. The sandbox's supervisor runs the
 service from its bundle on every runtime (Podman and Apple mount the bundle, a
-Kubernetes session's pod copies it in from the node, DigitalOcean's templates hold
-it), so it is reached on the session's loopback and reaches the gateway and nothing of
+Kubernetes session's pod copies it in from the node), so it is reached on the session's loopback and reaches the gateway and nothing of
 its own, and the policy bundle decides each service by its name: the shipped bundle
 runs a headless browser unattended and asks about anything else. Loopback is only the
 session's if the service binds nothing wider, so the release's browser bundle starts
@@ -1997,6 +1987,11 @@ search meaningfully. The index is derived state — delete it and it rebuilds.
 
 ### Sandbox relay
 
+No runtime in this release makes a sandbox on a remote provider, so nothing uses the
+relay: the hub's relay, the node's `[mesh.sandbox_relay]` bridge and the sandbox's
+WebSocket carrier are kept, tested, for a remote driver to come. What follows is how
+they work.
+
 A sandbox on a remote provider can dial only what its egress allowlist admits, and a
 laptop node has no public address at all. When the hub runs the relay
 (`TRACON_HUB_RELAY_DOMAIN`) and a node turns on `[mesh.sandbox_relay]`, the sandbox
@@ -2013,19 +2008,16 @@ token; the hub holds no key for it, so it relays ciphertext it cannot read or an
 The sandbox reaches the hub by one of two carriers, which differ only outside that
 TLS:
 
-- **The hub's own URL**, which a DigitalOcean node uses when `[digitalocean] relay`
-  is on and `node_addr` is empty (`[mesh] hub_url`, or on a home node with none, the
+- **The hub's own URL** (`[mesh] hub_url`, or on a home node with none, the
   `home_url` members reach it at). The sandbox opens a WebSocket to
   `wss://<hub>/v0/relay/connect`, unauthenticated as a sandbox holds no member key,
   and sends its TLS as binary messages; an empty message is a half-close. This works
   wherever the hub's HTTPS does, including behind a proxy that terminates TLS and
   passes only HTTP and WebSockets (a Cloudflare tunnel). The relay domain is then a
-  routing name only and needs no DNS record. On DigitalOcean the sandbox goes out
-  through the runtime's HTTP proxy (`HTTPS_PROXY`, `CONNECT`), and the egress
-  allowlist names the hub's host (`allow_hosts`); that proxy refuses `CONNECT` to
-  anything else and direct connections go nowhere.
-- **The relay listener** (`TRACON_HUB_RELAY_ADDR`), which a DigitalOcean node uses
-  when `node_addr` names its address: raw TLS to 443 on a public
+  routing name only and needs no DNS record. Behind a provider's HTTP proxy the
+  sandbox goes out through it (`HTTPS_PROXY`, `CONNECT`), where the provider's egress
+  allowlist names the hub's host.
+- **The relay listener** (`TRACON_HUB_RELAY_ADDR`): raw TLS to 443 on a public
   address, with a wildcard record for the domain pointing at it. It needs a stable
   address and its own TCP port (a load balancer), and cannot sit behind a proxy that
   terminates TLS, but it is the route for a provider whose egress admits only
@@ -2034,15 +2026,15 @@ TLS:
 What the hub's-URL carrier cannot promise, stated plainly. A sandbox allowed to
 reach the hub's host reaches everything at that origin, not just the relay: the
 hub's other public routes (`/v0/info`, `POST /v0/enroll/{code}`, rate-limited) and
-anything else served there. And DigitalOcean's proxy checks only the host name in
+anything else served there. And a provider's proxy may check only the host name in
 `CONNECT`. A hub behind a shared front such as Cloudflare shares its addresses with
 every other site on that front, so the sandbox can send TLS naming any of those
 sites through the same tunnel (domain fronting). Both are ways out for data, not
 ways in: anything reaching
 the node still has to present the node's pinned certificate and the run's one-time
-token. DigitalOcean's resolver also answers any name, so names already carry data
-out regardless (`dns: provider-open`). For that reason a DigitalOcean sandbox reached
-this way reports its route as `unverified`, and work that requires `node-only` is not
+token. A provider whose resolver answers any name lets names carry data out
+regardless (`dns: provider-open`). For that reason a sandbox reached this way would
+report its route as `unverified`, and work that requires `node-only` would not be
 placed there.
 
 The mesh's own connection is signed requests and an SSE stream of pokes, which
@@ -2492,19 +2484,12 @@ anyway.
 
 Cost has two halves, kept apart. **Model cost** (inference) is gateway tokens at each
 provider's configured `price`, or what the harness reported (`session.cost_usd`).
-**Infra cost** is the time a sandbox on an elastic provider (DigitalOcean) existed:
-the provider notes each sandbox in `sandbox_usage` when it is made (with the hourly
-price its size has in the runtime's catalog then, the catalog's first size standing for
-an unset `[digitalocean] size`) and when it is destroyed or found lost; the upkeep's
-sweep ends any the runtime no longer lists. Sandboxes are kept warm, so the span is
-create to destroy, idle time included, and a running one is priced up to now. It is an
-estimate: checkpoint storage and template builds are not priced. The session API's
-`runtime`, the channel metrics' `infra_cost_usd` and `GET /api/usage/infra` (and its
-`.csv`) report it, on the node that ran the sandbox. `[spend] infra_usd_per_day`
-(live, unset by default) caps a local day's infra cost: once reached, placement
-treats DigitalOcean as closed, so new sessions go local or are refused with the
-reason, and running sandboxes are left alone. Inference is capped separately, by each
-channel's token ceiling.
+**Infra cost** is web searches, each at the `[search] usd_per_search` it was sent
+under. `[spend] infra_usd_per_day` (live, unset by default) caps a local day's: once
+reached, no search is sent until the day turns. Inference is capped separately, by
+each channel's token ceiling. The `sandbox_usage` table, where older nodes recorded
+the hours their DigitalOcean sandboxes ran, is kept and exported, and nothing writes
+it any more.
 
 That is the workflow's own record, served as JSON at `/api/metrics`. What the cluster
 needs to decide how big a node must be is a scrape target: `[metrics] listen` (unset by
@@ -2829,6 +2814,10 @@ Three surfaces, three answers, and the differences are the point.
 
 ## Current limitations
 
+- A session runs on the node's own runtime or on a mesh peer's, nowhere else. A node
+  whose boundary is not verified, or that is full, refuses the session with why; there
+  is no cloud runtime to take the overflow. DigitalOcean sandboxes were removed, and
+  the keys that configured them are ignored with a line in the log.
 - Sandboxes run on the stock base on every runtime, so a repository's toolchain is its
   `[[repo]]` `build` steps (or a Dockerfile `FROM ${TRACON_SANDBOX_BASE}`) on
   `tracon-sandbox-base`, and a repository with none runs on the base itself. Required

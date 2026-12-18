@@ -1,10 +1,8 @@
-//! Where a session runs once DigitalOcean is on: a node whose own boundary
-//! is not verified asks the operator (an approval card) rather than moving
-//! the session; a node at its local limit overflows to DigitalOcean on its
-//! own; client work is never sent there. The DigitalOcean runtime here is
-//! the provider around a stand-in for its API (`support::do_api`), and the
-//! harness is the fake adapter, so what is under test is the decision, the
-//! card and what the session records.
+//! Where a session runs: on the node's own runtime when its boundary is
+//! verified, has room and meets what the session's repository and channel
+//! require, and otherwise nowhere, with why. The harness is the fake
+//! adapter, so what is under test is the decision and what the session
+//! records.
 
 #![cfg(target_os = "linux")]
 
@@ -29,23 +27,14 @@ use tracon::boundary::{Backend, BoundaryError, BoundaryReport};
 use tracon::broker::Broker;
 use tracon::config::{Config, Provider, SHAPE_ANTHROPIC};
 use tracon::http::api::AppState;
-use tracon::provider::digitalocean::listener::DoListener;
-use tracon::provider::digitalocean::runtime::{self, DoRuntime};
-use tracon::provider::digitalocean::templates::{Source, TemplateState};
-use tracon::provider::digitalocean::{ClientSource, HubRelay, Owner, Settings};
-use tracon::provider::requirements::{DoMode, RepoPlacement};
+use tracon::provider::requirements::RepoPlacement;
 use tracon::runner::local::LocalBackend;
 use tracon::runner::{Mount, Runner};
-use tracon::session::{Manager, OperatorAnswer};
-use tracon::store::approvals::PLACE_TOOL;
+use tracon::session::Manager;
 use tracon::store::{now_ms, NodeRow, Store};
 use tracon::stream::Bus;
 
-use support::do_api::FakeDo;
 use support::fake::NamedFake;
-
-const IMAGE: &str =
-    "ghcr.io/example/tracon-do-sandbox@sha256:1111111111111111222222222222222222222222222222222222222222222222";
 
 const BROKER: &str = r#"
     [credentials.key]
@@ -177,7 +166,6 @@ fn node_row(ready: bool) -> NodeRow {
 struct Node {
     app: axum::Router,
     store: Arc<Store>,
-    tools: Arc<tracon::mcp::Tools>,
     manager: Manager,
 }
 
@@ -186,15 +174,15 @@ fn repo(owner: &str) -> String {
     format!("github.com/{owner}/repo")
 }
 
-async fn node(fake: &FakeDo, client_repo: &str, local_limit: u32) -> Node {
-    node_with(fake, client_repo, |cfg| {
+async fn node(client_repo: &str, local_limit: u32) -> Node {
+    node_with(client_repo, |cfg| {
         cfg.placement.local_limit = Some(local_limit);
     })
     .await
 }
 
 /// [`node`], with `adjust` applied to its configuration last.
-async fn node_with(fake: &FakeDo, client_repo: &str, adjust: impl FnOnce(&mut Config)) -> Node {
+async fn node_with(client_repo: &str, adjust: impl FnOnce(&mut Config)) -> Node {
     let store = Arc::new(Store::open_in_memory().unwrap());
     store.put_node(&node_row(false)).unwrap();
     let mut cfg = Config::default();
@@ -213,61 +201,13 @@ async fn node_with(fake: &FakeDo, client_repo: &str, adjust: impl FnOnce(&mut Co
             models_defaulted: false,
         },
     );
-    cfg.placement.digitalocean = DoMode::Overflow;
     cfg.placement.repo.push(RepoPlacement {
         path: client_repo.into(),
         client: true,
         ..RepoPlacement::default()
     });
-    cfg.digitalocean = Settings {
-        credential: "do".into(),
-        api_url: fake.url.clone(),
-        image: IMAGE.into(),
-        listen: "127.0.0.1:0".into(),
-        node_addr: "127.0.0.1:443".into(),
-        max_sessions: 16,
-        ..Settings::default()
-    };
     adjust(&mut cfg);
     let cfg = Arc::new(cfg);
-
-    let owner = Owner::new("tracon", "n1");
-    fake.api.lock().unwrap().put_template(
-        &format!("{}-1111111111111111", owner.template_stem()),
-        "TEMPLATE_STATUS_READY",
-    );
-    let listener = DoListener::bind(
-        "127.0.0.1:0".parse().unwrap(),
-        tracon::runner::protocol::node_server().unwrap(),
-    )
-    .await
-    .unwrap();
-    let client: ClientSource = {
-        let fake = fake.clone();
-        Arc::new(move || Ok(fake.client()))
-    };
-    let do_runtime = DoRuntime::with(
-        client,
-        cfg.digitalocean.clone(),
-        Source::Given(IMAGE.into()),
-        owner,
-        "tracon-gw".into(),
-        listener,
-        HubRelay::none(),
-    )
-    .unwrap();
-    assert!(matches!(
-        do_runtime.ensure_template(IMAGE).await,
-        TemplateState::Ready { .. }
-    ));
-    // The runtime is the process's: a second node here finds the first's,
-    // around the same stand-in.
-    runtime::install(do_runtime);
-    assert!(runtime::global().is_some());
-    assert_eq!(
-        runtime::enabled(&cfg),
-        cfg.placement.digitalocean != DoMode::Off
-    );
 
     let broker: Broker = toml::from_str(BROKER).unwrap();
     let tools = Arc::new(tracon::mcp::Tools {
@@ -299,7 +239,7 @@ async fn node_with(fake: &FakeDo, client_repo: &str, adjust: impl FnOnce(&mut Co
             held: Default::default(),
         }),
         node_id: "n1".into(),
-        tools: tools.clone(),
+        tools,
         mesh: None,
         auth: Arc::new(tracon::http::auth::AuthState::new("127.0.0.1".into(), None)),
         enroll: Default::default(),
@@ -307,7 +247,6 @@ async fn node_with(fake: &FakeDo, client_repo: &str, adjust: impl FnOnce(&mut Co
     Node {
         app,
         store,
-        tools,
         manager,
     }
 }
@@ -326,19 +265,21 @@ impl Node {
         for (key, value) in extra.as_object().cloned().unwrap_or_default() {
             body[key] = value;
         }
-        let response = self
-            .app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .method("POST")
-                    .uri("/api/sessions")
-                    .header("content-type", "application/json")
-                    .body(Body::from(body.to_string()))
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
+        self.call("POST", "/api/sessions", Some(body)).await
+    }
+
+    async fn call(&self, method: &str, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
+        let request = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("host", "127.0.0.1");
+        let request = match body {
+            Some(body) => request
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string())),
+            None => request.body(Body::empty()),
+        };
+        let response = self.app.clone().oneshot(request.unwrap()).await.unwrap();
         let status = response.status();
         let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
             .await
@@ -377,143 +318,29 @@ impl Node {
         }
         panic!("{id} never left starting");
     }
-
-    /// Every prompt the session's turns were given, in order.
-    fn prompts(&self, id: &str) -> Vec<String> {
-        self.store
-            .events_after(id, 0, 1000)
-            .unwrap()
-            .into_iter()
-            .filter(|e| e.kind == "user_prompt")
-            .map(|e| e.payload["text"].as_str().unwrap_or_default().to_string())
-            .collect()
-    }
-
-    async fn card(&self, id: &str) -> tracon::store::approvals::ApprovalRow {
-        for _ in 0..500 {
-            if let Some(card) = self
-                .store
-                .approvals_of_session(id)
-                .unwrap()
-                .into_iter()
-                .find(|a| a.tool == PLACE_TOOL)
-            {
-                return card;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        panic!("no placement card for {id}");
-    }
-
-    async fn answer(&self, card: &str, option: &str) {
-        self.tools
-            .answer_approval(
-                card,
-                OperatorAnswer {
-                    option_id: option.into(),
-                    arguments: None,
-                    reason: Some("not on DigitalOcean today".into()),
-                    notes: None,
-                    arguments_hash: None,
-                    preview_hash: None,
-                    by: Some("operator (test)".into()),
-                    statement: None,
-                },
-            )
-            .await
-            .unwrap();
-    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn placement_asks_overflows_and_keeps_client_work_home() {
+async fn a_session_runs_here_or_is_refused() {
     state::isolate();
-    let fake = FakeDo::start().await;
-    let client_repo = repo("placement-client");
+    repo("placement-client");
     let client_path =
         tracon::forge::managed_root(&Config::state_dir()).join("github.com/placement-client/repo");
-    let node = node(&fake, &client_path.to_string_lossy(), 1).await;
+    let node = node(&client_path.to_string_lossy(), 1).await;
 
-    // The node's boundary is not verified: the session is made, and its
-    // operator is asked whether to run it on DigitalOcean instead.
-    let asked = node.start(&repo("placement-ask")).await;
-    let event = node.event(&asked, "placement", 0).await;
-    assert_eq!(event["decision"], "ask", "{event}");
-    assert_eq!(event["offer"], "digitalocean");
-    assert!(
-        event["reason"]
-            .as_str()
-            .unwrap()
-            .contains("the gateway container is not running"),
-        "{event}"
-    );
-    let card = node.card(&asked).await;
-    assert_eq!(card.state, "pending");
-    let args: Value = serde_json::from_str(&card.arguments).unwrap();
-    assert_eq!(args["session"], asked.as_str());
-    assert_eq!(args["provider"], "digitalocean");
-    // An edit is refused: the card runs this session where it asked.
-    let edited = node
-        .tools
-        .answer_approval(
-            &card.id,
-            OperatorAnswer {
-                option_id: "allow_once".into(),
-                arguments: Some(json!({"session": "another"})),
-                reason: None,
-                notes: None,
-                arguments_hash: None,
-                preview_hash: None,
-                by: None,
-                statement: None,
-            },
-        )
+    // The node's boundary is not verified: the start is refused, with why.
+    let (status, body) = node
+        .start_with(&repo("placement-unverified"), json!({}))
         .await;
-    assert!(edited.is_err());
-    node.answer(&card.id, "allow_once").await;
-    let placed = node.event(&asked, "placement", 1).await;
-    assert_eq!(placed["decision"], "place", "{placed}");
-    assert_eq!(placed["provider"], "digitalocean");
-    assert_eq!(placed["approval_id"], card.id.as_str());
-    node.event(&asked, "session_started", 0).await;
-    let settled = node.store.get_approval(&card.id).unwrap().unwrap();
-    assert_eq!(settled.state, "succeeded");
-    // The card was the node's question, used by the start: once the
-    // session's turn ends, it is not brought back as a decision the agent
-    // was waiting on (#975), at that idle point or the backstop's next.
-    node.manager
-        .prompt(&asked, "do the work".into())
-        .await
-        .unwrap();
-    node.event(&asked, "turn_end", 0).await;
-    for _ in 0..30 {
-        tokio::time::sleep(Duration::from_millis(200)).await;
-        let prompts = node.prompts(&asked);
-        assert_eq!(prompts, ["do the work"], "{prompts:?}");
-        assert!(!prompts
-            .iter()
-            .any(|p| p.contains("The operator has decided") || p.contains(&card.id)));
-    }
-    let row = node.store.get_session(&asked).unwrap().unwrap();
-    assert_eq!(row.state, "running", "{row:?}");
-
-    // Refused: the session ends, and says why.
-    let declined = node.start(&repo("placement-decline")).await;
-    let card = node.card(&declined).await;
-    node.answer(&card.id, "reject_once").await;
-    let row = node.settled(&declined).await;
-    assert_ne!(row.state, "running");
+    assert!(!status.is_success(), "{status} {body}");
     assert!(
-        row.last_error
-            .as_deref()
-            .unwrap_or("")
-            .contains("not run on digitalocean"),
-        "{row:?}"
+        body.to_string()
+            .contains("the gateway container is not running"),
+        "{body}"
     );
 
-    // Verified again: the first session runs here, the one past
-    // `local_limit` overflows on the node's own say. The session on
-    // DigitalOcean does not count against the local limit.
+    // Verified: the first session runs here; the one past `local_limit` is
+    // refused, not sent anywhere.
     node.store.put_node(&node_row(true)).unwrap();
     let local = node.start(&repo("placement-local")).await;
     let here = node.event(&local, "placement", 0).await;
@@ -521,28 +348,11 @@ async fn placement_asks_overflows_and_keeps_client_work_home() {
     assert_eq!(here["provider"], "podman");
     node.event(&local, "session_started", 0).await;
     let over = node.start(&repo("placement-over")).await;
-    let there = node.event(&over, "placement", 0).await;
-    assert_eq!(there["decision"], "place", "{there}");
-    assert_eq!(there["provider"], "digitalocean");
+    let full = node.event(&over, "placement", 0).await;
+    assert_eq!(full["decision"], "refuse", "{full}");
     assert!(node.store.approvals_of_session(&over).unwrap().is_empty());
-    node.event(&over, "session_started", 0).await;
-
-    // Client work: with this node's boundary unverified again, it is
-    // refused rather than offered to DigitalOcean, whose resolver is open.
-    // (At its local limit it is refused the same way: `session::placing`.)
-    node.store.put_node(&node_row(false)).unwrap();
-    let client = node.start(&client_repo).await;
-    let refused = node.event(&client, "placement", 0).await;
-    assert_eq!(refused["decision"], "refuse", "{refused}");
-    assert_eq!(refused["client"], true);
-    let reason = refused["reason"].as_str().unwrap();
-    assert!(reason.contains("dns is provider-open"), "{refused}");
-    assert!(
-        reason.contains("the gateway container is not running"),
-        "{refused}"
-    );
-    assert!(node.store.approvals_of_session(&client).unwrap().is_empty());
-    let row = node.settled(&client).await;
+    let row = node.settled(&over).await;
+    assert_ne!(row.state, "running", "{row:?}");
     assert!(
         row.last_error
             .as_deref()
@@ -551,49 +361,27 @@ async fn placement_asks_overflows_and_keeps_client_work_home() {
         "{row:?}"
     );
 
-    // Settings' capability view: the node's own runtime, then DigitalOcean
-    // as placement sees it now.
-    let res = node
-        .app
-        .clone()
-        .oneshot(
-            Request::post("/api/boundary/check")
-                .header("host", "127.0.0.1")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(res.status(), StatusCode::OK);
-    let body = axum::body::to_bytes(res.into_body(), 1 << 20)
-        .await
-        .unwrap();
-    let checked: Value = serde_json::from_slice(&body).unwrap();
+    // Settings' capability view: the node's own runtime, and nothing else.
+    let (status, checked) = node.call("POST", "/api/boundary/check", None).await;
+    assert_eq!(status, StatusCode::OK, "{checked}");
     let providers = checked["providers"].as_array().unwrap();
+    assert_eq!(providers.len(), 1, "{checked}");
     assert_eq!(providers[0]["provider"], "podman", "{checked}");
-    let there = &providers[1];
-    assert_eq!(there["provider"], "digitalocean", "{checked}");
-    assert_eq!(there["elsewhere"]["placement"], "overflow");
-    assert_eq!(there["elsewhere"]["reach"], "address");
-    assert_eq!(there["elsewhere"]["healthy"], there["verified"]);
-    assert!(there["lines"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|l| l["capability"] == "dns" && l["value"] == "provider-open"));
 
-    chosen_runtimes(&fake, &client_path.to_string_lossy()).await;
-    held_to_what_the_repository_needs(&fake, &client_path.to_string_lossy()).await;
-    burst_at_the_local_limit(&fake, &client_path.to_string_lossy()).await;
-    full_without_digitalocean(&fake, &client_path.to_string_lossy()).await;
-    never_short_of_memory(&fake, &client_path.to_string_lossy()).await;
+    chosen_runtimes(&client_path.to_string_lossy()).await;
+    held_to_what_the_repository_needs(&client_path.to_string_lossy()).await;
+    burst_at_the_local_limit(&client_path.to_string_lossy()).await;
+    full_at_max_sessions(&client_path.to_string_lossy()).await;
+    never_short_of_memory(&client_path.to_string_lossy()).await;
+    client_work_runs_here(&client_path.to_string_lossy()).await;
+    a_session_an_older_node_ran_on_digitalocean_still_loads(&client_path.to_string_lossy()).await;
 }
 
 /// A start that names its runtime (`execute_on`, #1280) runs there or is
-/// refused with why: never another runtime, and never a card, since the
-/// operator already chose. Every session records where it runs.
-async fn chosen_runtimes(fake: &FakeDo, client_repo: &str) {
-    let node = node_with(fake, client_repo, |cfg| {
+/// refused with why: never another runtime. Every session records where it
+/// runs.
+async fn chosen_runtimes(client_repo: &str) {
+    let node = node_with(client_repo, |cfg| {
         cfg.placement.local_limit = None;
     })
     .await;
@@ -602,51 +390,16 @@ async fn chosen_runtimes(fake: &FakeDo, client_repo: &str) {
         .iter()
         .map(|r| (r.runtime.as_str(), r.tier.as_str(), r.default))
         .collect();
-    assert_eq!(
-        names,
-        [
-            ("podman", "container", true),
-            ("digitalocean", "microvm", false)
-        ]
-    );
+    assert_eq!(names, [("podman", "container", true)]);
 
-    // Unverified here: chosen DigitalOcean runs there with no card...
-    let (status, body) = node
-        .start_with(&repo("chosen-do"), json!({"execute_on": "digitalocean"}))
-        .await;
-    assert_eq!(status, StatusCode::CREATED, "{body}");
-    let sent = body["id"].as_str().unwrap().to_string();
-    let placed = node.event(&sent, "placement", 0).await;
-    assert_eq!(placed["decision"], "place", "{placed}");
-    assert_eq!(placed["provider"], "digitalocean");
-    assert_eq!(placed["chosen"], "digitalocean");
-    node.event(&sent, "session_started", 0).await;
-    assert!(node.store.approvals_of_session(&sent).unwrap().is_empty());
-    let row = node.store.get_session(&sent).unwrap().unwrap();
-    assert_eq!(row.runs_on.as_deref(), Some("digitalocean"));
-    assert_eq!(row.runs_on_tier.as_deref(), Some("microvm"));
-
-    // ...and chosen Podman is refused, not asked about or sent elsewhere.
+    // Unverified here: chosen Podman is refused.
     let (status, body) = node
         .start_with(
             &repo("chosen-podman-refused"),
             json!({"execute_on": "podman"}),
         )
         .await;
-    assert_eq!(status, StatusCode::CREATED, "{body}");
-    let refused = body["id"].as_str().unwrap().to_string();
-    let decision = node.event(&refused, "placement", 0).await;
-    assert_eq!(decision["decision"], "refuse", "{decision}");
-    let row = node.settled(&refused).await;
-    assert_ne!(row.state, "running");
-    let error = row.last_error.unwrap_or_default();
-    assert!(error.contains("podman was chosen"), "{error}");
-    assert!(error.contains("not verified"), "{error}");
-    assert!(node
-        .store
-        .approvals_of_session(&refused)
-        .unwrap()
-        .is_empty());
+    assert!(!status.is_success(), "{status} {body}");
 
     // Verified: chosen Podman runs here, and so does a start that names
     // nothing, both recorded.
@@ -656,6 +409,9 @@ async fn chosen_runtimes(fake: &FakeDo, client_repo: &str) {
         .await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
     let here = body["id"].as_str().unwrap().to_string();
+    let placed = node.event(&here, "placement", 0).await;
+    assert_eq!(placed["decision"], "place", "{placed}");
+    assert_eq!(placed["chosen"], "podman");
     node.event(&here, "session_started", 0).await;
     let row = node.store.get_session(&here).unwrap().unwrap();
     assert_eq!(row.runs_on.as_deref(), Some("podman"));
@@ -670,18 +426,25 @@ async fn chosen_runtimes(fake: &FakeDo, client_repo: &str) {
     assert_eq!(row.runs_on.as_deref(), Some("podman"));
 
     // A runtime this node does not offer, or none at all, is refused at
-    // the start, in words.
+    // the start, in words. DigitalOcean is no runtime at all now.
     let (status, body) = node
         .start_with(&repo("chosen-k8s"), json!({"execute_on": "kubernetes"}))
         .await;
     assert!(status.is_client_error(), "{status} {body}");
     let said = body["error"]["message"].as_str().unwrap_or_default();
     assert!(said.contains("does not offer kubernetes"), "{body}");
-    let (status, body) = node
-        .start_with(&repo("chosen-bogus"), json!({"execute_on": "lambda"}))
-        .await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
-    assert!(body.to_string().contains("no runtime is called"), "{body}");
+    for gone in ["digitalocean", "lambda"] {
+        let (status, body) = node
+            .start_with(&repo("chosen-gone"), json!({"execute_on": gone}))
+            .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert!(
+            body.to_string().contains(&format!(
+                "no runtime is called \\\"{gone}\\\"; name one of podman, apple or kubernetes"
+            )),
+            "{body}"
+        );
+    }
 
     // A peer is asked only for a runtime its hello advertised: one that
     // advertises none predates the choice and would not honour it.
@@ -689,7 +452,7 @@ async fn chosen_runtimes(fake: &FakeDo, client_repo: &str) {
     node.store.ensure_peer_node("n2").unwrap();
     let old = node
         .manager
-        .check_runtime_choice(Some("n2"), Some(ProviderKind::DigitalOcean))
+        .check_runtime_choice(Some("n2"), Some(ProviderKind::Apple))
         .unwrap_err()
         .to_string();
     assert!(
@@ -705,11 +468,11 @@ async fn chosen_runtimes(fake: &FakeDo, client_repo: &str) {
     node.store.put_node(&peer).unwrap();
     let unoffered = node
         .manager
-        .check_runtime_choice(Some("n2"), Some(ProviderKind::DigitalOcean))
+        .check_runtime_choice(Some("n2"), Some(ProviderKind::Apple))
         .unwrap_err()
         .to_string();
     assert!(
-        unoffered.contains("home does not offer digitalocean; it offers kubernetes"),
+        unoffered.contains("home does not offer apple; it offers kubernetes"),
         "{unoffered}"
     );
     node.manager
@@ -721,13 +484,23 @@ async fn chosen_runtimes(fake: &FakeDo, client_repo: &str) {
     assert_eq!(wire["runtimes"][0]["runtime"], "kubernetes", "{wire}");
     let read = NodeRow::from_json(&wire).unwrap();
     assert_eq!(read.runtimes(), peer.runtimes());
+    // A peer that still advertises DigitalOcean from an older build: the
+    // entry is read past, and the rest of its list stands.
+    peer.runtimes_json = Some(
+        r#"[{"runtime":"kubernetes","tier":"container","default":true},{"runtime":"digitalocean","tier":"microvm","default":false,"sized_to_fit":true}]"#
+            .into(),
+    );
+    node.store.put_node(&peer).unwrap();
+    node.manager
+        .check_runtime_choice(Some("n2"), Some(ProviderKind::Kubernetes))
+        .unwrap();
 }
 
 /// A repository whose entry says what it needs (#1281): a runtime that
-/// gives less is refused with the figure and its key, a start that chose
-/// nothing goes to one that fits, and a peer is held to what its hello said.
-async fn held_to_what_the_repository_needs(fake: &FakeDo, client_repo: &str) {
-    let node = node_with(fake, client_repo, |cfg| {
+/// gives less is refused with the figure and its key, whether it was chosen
+/// or not, and a peer is held to what its hello said.
+async fn held_to_what_the_repository_needs(client_repo: &str) {
+    let node = node_with(client_repo, |cfg| {
         cfg.placement.local_limit = None;
         cfg.runtime.podman.memory = "2G".into();
         cfg.runtime.podman.cpu = Some(2.0);
@@ -740,30 +513,22 @@ async fn held_to_what_the_repository_needs(fake: &FakeDo, client_repo: &str) {
     .await;
     node.store.put_node(&node_row(true)).unwrap();
     let offered = node.manager.offered_runtimes();
+    assert_eq!(offered.len(), 1);
     assert_eq!(offered[0].runtime, "podman");
     assert_eq!(offered[0].memory_bytes, Some(2 << 30));
     assert_eq!(offered[0].cpu, Some(2.0));
     assert!(offered[0].limits);
-    assert!(offered[1].sized_to_fit, "DigitalOcean sizes to the need");
 
-    let (status, body) = node
-        .start_with(&repo("needy"), json!({"execute_on": "podman"}))
-        .await;
-    assert!(status.is_client_error(), "{status} {body}");
-    let said = body["error"]["message"].as_str().unwrap_or_default();
-    assert!(said.contains("needs 6 GB (`needs_memory`)"), "{body}");
-    assert!(
-        said.contains("gets 2 GB (`runtime.podman.memory`)"),
-        "{body}"
-    );
-
-    // Choosing nothing: Podman is passed over for DigitalOcean.
-    let (status, body) = node.start_with(&repo("needy"), json!({})).await;
-    assert_eq!(status, StatusCode::CREATED, "{body}");
-    let sent = body["id"].as_str().unwrap().to_string();
-    let placed = node.event(&sent, "placement", 0).await;
-    assert_eq!(placed["provider"], "digitalocean", "{placed}");
-    assert_eq!(placed["chosen"], "digitalocean", "{placed}");
+    for chosen in [json!({"execute_on": "podman"}), json!({})] {
+        let (status, body) = node.start_with(&repo("needy"), chosen).await;
+        assert!(status.is_client_error(), "{status} {body}");
+        let said = body["error"]["message"].as_str().unwrap_or_default();
+        assert!(said.contains("needs 6 GB (`needs_memory`)"), "{body}");
+        assert!(
+            said.contains("gets 2 GB (`runtime.podman.memory`)"),
+            "{body}"
+        );
+    }
 
     // A repository that says nothing is not held.
     let (status, body) = node
@@ -772,21 +537,9 @@ async fn held_to_what_the_repository_needs(fake: &FakeDo, client_repo: &str) {
     assert_eq!(status, StatusCode::CREATED, "{body}");
 
     // What the composer reads.
-    let response = node
-        .app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .uri("/api/repos/needs?repo=github.com/needy/repo")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
-        .await
-        .unwrap();
-    let needs: Value = serde_json::from_slice(&bytes).unwrap();
+    let (_, needs) = node
+        .call("GET", "/api/repos/needs?repo=github.com/needy/repo", None)
+        .await;
     assert_eq!(needs["memory_bytes"], json!(6u64 << 30), "{needs}");
     assert_eq!(needs["cpu"], Value::Null, "{needs}");
 
@@ -819,12 +572,11 @@ async fn held_to_what_the_repository_needs(fake: &FakeDo, client_repo: &str) {
     );
 }
 
-/// A runtime's `max_sessions` holds with DigitalOcean off and no
-/// requirement in play, where `[placement] local_limit` was never read:
-/// one session more than it allows is refused, not started (#1282).
-async fn full_without_digitalocean(fake: &FakeDo, client_repo: &str) {
-    let node = node_with(fake, client_repo, |cfg| {
-        cfg.placement.digitalocean = DoMode::Off;
+/// A runtime's `max_sessions` holds with no requirement in play, where
+/// `[placement] local_limit` was never read: one session more than it
+/// allows is refused, not started (#1282).
+async fn full_at_max_sessions(client_repo: &str) {
+    let node = node_with(client_repo, |cfg| {
         cfg.placement.local_limit = None;
         cfg.runtime.podman.max_sessions = Some(1);
     })
@@ -840,11 +592,10 @@ async fn full_without_digitalocean(fake: &FakeDo, client_repo: &str) {
 }
 
 /// This node's own machine is never measured (#1581): with no
-/// `max_sessions` and no DigitalOcean, a session starts here however little
-/// memory the machine has, and placement is not asked.
-async fn never_short_of_memory(fake: &FakeDo, client_repo: &str) {
-    let node = node_with(fake, client_repo, |cfg| {
-        cfg.placement.digitalocean = DoMode::Off;
+/// `max_sessions`, a session starts here however little memory the machine
+/// has, and placement is not asked.
+async fn never_short_of_memory(client_repo: &str) {
+    let node = node_with(client_repo, |cfg| {
         cfg.placement.local_limit = None;
     })
     .await;
@@ -859,11 +610,10 @@ async fn never_short_of_memory(fake: &FakeDo, client_repo: &str) {
 }
 
 /// `local_limit` counts sessions placed here and still starting: a burst of
-/// starts takes exactly the free slots and overflows the rest, and a start
-/// that fails after its placement frees its slot. (Run inside the test
-/// above: the DigitalOcean runtime is the process's.)
-async fn burst_at_the_local_limit(fake: &FakeDo, client_repo: &str) {
-    let node = node(fake, client_repo, 2).await;
+/// starts takes exactly the free slots and the rest are refused, and a
+/// start that fails after its placement frees its slot.
+async fn burst_at_the_local_limit(client_repo: &str) {
+    let node = node(client_repo, 2).await;
     node.store.put_node(&node_row(true)).unwrap();
 
     // A launch manifest that fetches over the network is refused, after
@@ -897,19 +647,76 @@ async fn burst_at_the_local_limit(fake: &FakeDo, client_repo: &str) {
         node.start(&repos[3]),
     );
     let ids = [a, b, c, d];
-    let mut providers = Vec::new();
+    let mut decisions = Vec::new();
     for id in &ids {
         let placed = node.event(id, "placement", 0).await;
-        assert_eq!(placed["decision"], "place", "{placed}");
-        providers.push(placed["provider"].as_str().unwrap().to_string());
+        decisions.push(placed["decision"].as_str().unwrap().to_string());
     }
-    providers.sort();
+    decisions.sort();
     assert_eq!(
-        providers,
-        ["digitalocean", "digitalocean", "podman", "podman"],
-        "two run here, the rest overflow"
+        decisions,
+        ["place", "place", "refuse", "refuse"],
+        "two run here, the rest are refused"
     );
-    for id in &ids {
-        node.event(id, "session_started", 0).await;
-    }
+}
+
+/// Client work runs on the node's own runtime, which keeps its resolver to
+/// the node.
+async fn client_work_runs_here(client_repo: &str) {
+    let node = node_with(client_repo, |cfg| {
+        cfg.placement.local_limit = Some(4);
+    })
+    .await;
+    node.store.put_node(&node_row(true)).unwrap();
+    let client = node.start("github.com/placement-client/repo").await;
+    let placed = node.event(&client, "placement", 0).await;
+    assert_eq!(placed["decision"], "place", "{placed}");
+    assert_eq!(placed["provider"], "podman");
+    assert_eq!(placed["client"], true);
+}
+
+/// A session an older node ran on DigitalOcean is kept as it was recorded:
+/// its row and its placement event load and are shown, and a start that
+/// names DigitalOcean is refused, naming the runtimes there are.
+async fn a_session_an_older_node_ran_on_digitalocean_still_loads(client_repo: &str) {
+    let node = node_with(client_repo, |cfg| {
+        cfg.placement.local_limit = None;
+    })
+    .await;
+    node.store.put_node(&node_row(true)).unwrap();
+    let id = node.start(&repo("placement-older")).await;
+    node.event(&id, "session_started", 0).await;
+    node.store
+        .set_session_runs_on(&id, "digitalocean", "microvm")
+        .unwrap();
+    node.store
+        .append_event(&tracon::store::NewEvent {
+            session_id: id.clone(),
+            work_item_id: None,
+            kind: "placement".into(),
+            ref_id: None,
+            payload: json!({
+                "decision": "ask",
+                "offer": "digitalocean",
+                "reason": "the gateway container is not running",
+                "forbid_digitalocean": false,
+            }),
+            at_ms: now_ms(),
+            mono_ms: 0,
+        })
+        .unwrap();
+    let row = node.store.get_session(&id).unwrap().unwrap();
+    assert_eq!(row.runs_on.as_deref(), Some("digitalocean"));
+    assert_eq!(row.runs_on_tier.as_deref(), Some("microvm"));
+    let (status, shown) = node.call("GET", &format!("/api/sessions/{id}"), None).await;
+    assert_eq!(status, StatusCode::OK, "{shown}");
+    assert_eq!(shown["session"]["runs_on"], "digitalocean", "{shown}");
+    let (status, events) = node
+        .call("GET", &format!("/api/sessions/{id}/events"), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{events}");
+    assert!(
+        events.to_string().contains("\"offer\":\"digitalocean\""),
+        "{events}"
+    );
 }

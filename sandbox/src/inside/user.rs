@@ -3,7 +3,7 @@
 //! On Podman and Apple the container's own user is the sandbox's user, so
 //! the supervisor, the harness, its services and every file it writes are
 //! that user's. A provider that starts it under an init of its own, as root
-//! (DigitalOcean's s6), names the user in the bootstrap instead
+//! (an s6 in a VM), names the user in the bootstrap instead
 //! (`TRACON_SANDBOX_USER`). The supervisor reads what only root may (its
 //! token) and then gives root up for good, before it starts a thread or a
 //! process, so everything after is the same as on the other providers.

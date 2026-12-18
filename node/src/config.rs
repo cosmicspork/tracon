@@ -101,9 +101,6 @@ pub struct Config {
     pub metrics: Metrics,
     /// What every sandbox is given: the harness bundle.
     pub sandbox: Sandbox,
-    /// How this node reaches DigitalOcean's Harness Runtime, for sessions
-    /// `[placement] digitalocean` sends there.
-    pub digitalocean: crate::provider::digitalocean::Settings,
     /// What an older node's gateway and harness images were named, which an
     /// upgraded node removes. Not part of the file's current shape.
     #[serde(skip)]
@@ -199,17 +196,14 @@ pub struct Metrics {
 }
 
 /// `[spend]`: limits on what the node spends on infrastructure: the
-/// sandboxes an elastic provider (DigitalOcean) runs for it, by the hour,
-/// and the searches `web_search` sends its provider (`[search]`).
-/// Inference is held by each channel's token ceiling, not here.
+/// searches `web_search` sends its provider (`[search]`). Inference is held
+/// by each channel's token ceiling, not here.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Spend {
-    /// US dollars of infrastructure per local day: sandbox time and searches.
-    /// Once today's (ended sandboxes' plus running ones' so far, plus the
-    /// day's billed searches) reaches it, no new session is placed on
-    /// DigitalOcean and no search is sent until the day turns; running ones
-    /// are not stopped. Unset or 0: no limit.
+    /// US dollars of infrastructure per local day: searches. Once the day's
+    /// billed searches reach it, no search is sent until the day turns.
+    /// Unset or 0: no limit.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub infra_usd_per_day: Option<f64>,
 }
@@ -446,7 +440,7 @@ pub struct Service {
     /// which the node fetches and checks (`crate::service_bundle`).
     /// It is at `/opt/tracon-services/<name>`, read-only, in every sandbox
     /// (mounted on Podman and Apple, copied into every session's pod on
-    /// Kubernetes, baked into DigitalOcean's templates), and the service
+    /// Kubernetes), and the service
     /// runs there under the sandbox's supervisor. Required: `None` is
     /// refused at load.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2217,7 +2211,8 @@ pub struct Runtime {
     /// Whether this node runs sessions, checks and preparations in its own
     /// runtime. Off, it never sets that runtime up: no converge, no harness
     /// bundle fetched or packed, no boundary checks or their retries; its row
-    /// says `off` and placement sends work only to DigitalOcean and peers.
+    /// says `off`, it starts no session of its own, and its work goes to
+    /// mesh peers.
     /// On by default, as every node did before the key.
     pub local_sessions: bool,
     pub podman: PodmanRuntime,
@@ -2448,6 +2443,70 @@ fn refuse_kubernetes_without_protocol(text: &str, kind: RuntimeKind) -> Result<(
          `FROM ${TRACON_SANDBOX_BASE}`, moves to `build` steps (docs/guides/sessions.md, \"Repository recipes on the stock base\")"
             .into(),
     )
+}
+
+/// `text` without the keys DigitalOcean's sandboxes were configured by,
+/// which went with them: the `[digitalocean]` table, `[placement]
+/// digitalocean`, `forbid_digitalocean` under a `[placement.channel.<name>]`
+/// or `[[placement.repo]]` entry, and `[runtime.kubernetes.builder]
+/// do_token_file`. Each is ignored rather than refused, so a node that held
+/// them starts without an edit; the names are for one line each in the log.
+/// `None` when the text sets none of them, or does not parse (the ordinary
+/// load says why).
+fn strip_retired_digitalocean_keys(text: &str) -> Option<(String, Vec<String>)> {
+    let mut doc: toml_edit::DocumentMut = text.parse().ok()?;
+    let mut removed = Vec::new();
+    if doc.remove("digitalocean").is_some() {
+        removed.push("[digitalocean]".to_string());
+    }
+    if let Some(placement) = doc
+        .get_mut("placement")
+        .and_then(toml_edit::Item::as_table_like_mut)
+    {
+        if placement.remove("digitalocean").is_some() {
+            removed.push("[placement] digitalocean".to_string());
+        }
+        if let Some(channels) = placement
+            .get_mut("channel")
+            .and_then(toml_edit::Item::as_table_like_mut)
+        {
+            for (name, entry) in channels.iter_mut() {
+                let gone = entry
+                    .as_table_like_mut()
+                    .and_then(|entry| entry.remove("forbid_digitalocean"));
+                if gone.is_some() {
+                    removed.push(format!("[placement.channel.{name}] forbid_digitalocean"));
+                }
+            }
+        }
+        if let Some(repos) = placement.get_mut("repo") {
+            let mut strip = |entry: &mut dyn toml_edit::TableLike| {
+                if entry.remove("forbid_digitalocean").is_some() {
+                    removed.push("[[placement.repo]] forbid_digitalocean".to_string());
+                }
+            };
+            if let Some(array) = repos.as_array_of_tables_mut() {
+                for entry in array.iter_mut() {
+                    strip(entry);
+                }
+            } else if let Some(array) = repos.as_array_mut() {
+                for value in array.iter_mut() {
+                    if let Some(entry) = value.as_inline_table_mut() {
+                        strip(entry);
+                    }
+                }
+            }
+        }
+    }
+    let builder = doc
+        .get_mut("runtime")
+        .and_then(|runtime| runtime.get_mut("kubernetes"))
+        .and_then(|kube| kube.get_mut("builder"))
+        .and_then(toml_edit::Item::as_table_like_mut);
+    if builder.is_some_and(|builder| builder.remove("do_token_file").is_some()) {
+        removed.push("[runtime.kubernetes.builder] do_token_file".to_string());
+    }
+    (!removed.is_empty()).then(|| (doc.to_string(), removed))
 }
 
 /// The `[boundary]` and `[harness]` keys only the gateway container and the
@@ -3531,7 +3590,7 @@ pub struct KubeBuilder {
     /// cert-manager Secret mounts them.
     pub tls_dir: PathBuf,
     /// Where built images are pushed, as `host/namespace`:
-    /// `registry.digitalocean.com/<registry>`.
+    /// `registry.example.com/<namespace>`.
     pub registry: String,
     /// A directory holding a Docker `config.json` with a credential that may
     /// push to `registry`: what `DOCKER_CONFIG` names for `buildctl`, and what
@@ -3540,12 +3599,6 @@ pub struct KubeBuilder {
     /// The longest one build may take. Left out, the node's own limit.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub timeout_secs: Option<u64>,
-    /// A file holding a DigitalOcean API token, for removing an image when
-    /// the registry refuses a delete through the distribution API. Left out,
-    /// the registry credential's password is tried, which for a credential
-    /// DigitalOcean issued is an API token.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub do_token_file: Option<PathBuf>,
     /// The `buildctl` to run.
     pub buildctl: String,
     /// Build without BuildKit's cache (`--no-cache`). A daemon shared with
@@ -3565,7 +3618,6 @@ impl Default for KubeBuilder {
             registry: String::new(),
             docker_config: PathBuf::from("/etc/tracon/registry"),
             timeout_secs: None,
-            do_token_file: None,
             buildctl: "buildctl".into(),
             no_cache: false,
         }
@@ -4502,7 +4554,6 @@ impl Default for Config {
             search: Search::default(),
             metrics: Metrics::default(),
             sandbox: Sandbox::default(),
-            digitalocean: Default::default(),
             retired: RetiredNames::default(),
             harness: Harness {
                 id: crate::adapter::claude::ClaudeAdapter::ID.into(),
@@ -4913,6 +4964,20 @@ impl Config {
     /// with every check a load makes; `path` is only for the message. What
     /// `config::edit` holds a result to before it writes it.
     pub fn from_toml_with(text: &str, path: &Path, host: HostRules) -> Result<Self, String> {
+        let stripped = strip_retired_digitalocean_keys(text);
+        let text = match &stripped {
+            Some((stripped, removed)) => {
+                for key in removed {
+                    tracing::warn!(
+                        "{}: {key} is ignored; DigitalOcean sandboxes were removed, so the \
+                         line can go",
+                        path.display()
+                    );
+                }
+                stripped.as_str()
+            }
+            None => text,
+        };
         let mut config: Self =
             toml::from_str(text).map_err(|error| format!("{}: {error}", path.display()))?;
         // From the text, not the struct: a file with no
@@ -5033,12 +5098,6 @@ impl Config {
         validate_repos(&config.repo).map_err(|error| format!("{}: {error}", path.display()))?;
         crate::provider::requirements::validate(&config.placement)
             .map_err(|error| format!("{}: {error}", path.display()))?;
-        crate::provider::digitalocean::validate(
-            &config.digitalocean,
-            &config.mesh,
-            &crate::provider::digitalocean::SourceBuilder::of(&config),
-        )
-        .map_err(|error| format!("{}: {error}", path.display()))?;
         validate_services(&config.service)
             .map_err(|error| format!("{}: {error}", path.display()))?;
         validate_mcp_servers(&config.mcp_server)
@@ -5527,6 +5586,100 @@ mod tests {
         );
         assert_eq!(retired_qa_section("[qa]\n"), None);
         assert_eq!(retired_qa_section("[review]\nmax_files = 1\n"), None);
+    }
+
+    /// A node that ran DigitalOcean sandboxes keeps starting after they
+    /// were removed: every key they read is ignored, each named once, and
+    /// the node loads as it would without them.
+    #[test]
+    fn every_retired_digitalocean_key_loads_is_named_and_changes_nothing() {
+        let without = r#"
+[runtime]
+kind = "kubernetes"
+
+[runtime.kubernetes.builder]
+registry = "registry.example.com/acme"
+
+[placement]
+local_limit = 4
+
+[placement.channel.acme]
+client = true
+
+[[placement.repo]]
+path = "acme/site"
+[placement.repo.require]
+memory = "4Gi"
+"#;
+        let with = r#"
+[runtime]
+kind = "kubernetes"
+
+[runtime.kubernetes.builder]
+registry = "registry.example.com/acme"
+do_token_file = "/etc/tracon/do-token"
+
+[placement]
+local_limit = 4
+digitalocean = "overflow"
+
+[placement.channel.acme]
+client = true
+forbid_digitalocean = true
+
+[[placement.repo]]
+path = "acme/site"
+forbid_digitalocean = true
+[placement.repo.require]
+memory = "4Gi"
+
+[digitalocean]
+credential = "do"
+region = "sfo"
+limit = 5
+max_sessions = 3
+memory = "4G"
+registry = "registry.digitalocean.com/acme"
+
+[digitalocean.templates]
+source = "peer"
+builder = "amd64-box"
+base = "coding-base-2"
+"#;
+        let (_, removed) = strip_retired_digitalocean_keys(with).unwrap();
+        assert_eq!(
+            removed,
+            [
+                "[digitalocean]",
+                "[placement] digitalocean",
+                "[placement.channel.acme] forbid_digitalocean",
+                "[[placement.repo]] forbid_digitalocean",
+                "[runtime.kubernetes.builder] do_token_file",
+            ]
+        );
+        assert!(strip_retired_digitalocean_keys(without).is_none());
+        let path = Path::new("node.toml");
+        let old = Config::from_toml(with, path).expect("the retired keys must not stop the node");
+        let new = Config::from_toml(without, path).unwrap();
+        assert_eq!(
+            serde_json::to_value(&old).unwrap(),
+            serde_json::to_value(&new).unwrap()
+        );
+        // The old spellings of `[digitalocean]` keys load too.
+        let older = "[digitalocean]\nlimit = 5\ntemplates = \"peer\"\nbase_template = \"x\"\n";
+        Config::from_toml(older, path).unwrap();
+        // An inline repository entry and an inline channel entry as well.
+        let inline = "[placement]\nrepo = [{ path = \"a/b\", forbid_digitalocean = true }]\n\
+                      channel = { work = { forbid_digitalocean = true } }\n";
+        let (_, removed) = strip_retired_digitalocean_keys(inline).unwrap();
+        assert_eq!(
+            removed,
+            [
+                "[placement.channel.work] forbid_digitalocean",
+                "[[placement.repo]] forbid_digitalocean",
+            ]
+        );
+        Config::from_toml(inline, path).unwrap();
     }
 
     /// A Mac runs Apple Containerization and nothing else: a file that names
