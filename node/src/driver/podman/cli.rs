@@ -46,7 +46,7 @@ pub struct SystemCli {
 #[async_trait]
 impl PodmanCli for SystemCli {
     async fn run(&self, args: &[String], env: &[(String, String)]) -> Result<String, CliError> {
-        let bin = crate::config::path_guard::program("boundary.podman", &self.bin)
+        let bin = crate::config::path_guard::program("runtime.podman.podman", &self.bin)
             .map_err(CliError::Spawn)?;
         let mut command = tokio::process::Command::new(bin);
         outside_the_service(&mut command);
@@ -141,17 +141,24 @@ pub(crate) fn podman_candidates() -> [PathBuf; 3] {
 pub(crate) fn resolve_podman_env(cfg: &Config) -> String {
     let candidates = podman_candidates();
     let refs: Vec<&Path> = candidates.iter().map(PathBuf::as_path).collect();
-    match crate::config::path_guard::resolve("boundary.podman", &cfg.boundary.podman, &refs) {
+    match crate::config::path_guard::resolve(
+        "runtime.podman.podman",
+        &crate::driver::podman::table::settings(cfg).podman,
+        &refs,
+    ) {
         Some(Ok(path)) => path.to_string_lossy().into_owned(),
         Some(Err(refusal)) => {
             tracing::warn!(%refusal, "podman");
-            match cfg.boundary.podman.is_empty() {
+            match crate::driver::podman::table::settings(cfg)
+                .podman
+                .is_empty()
+            {
                 true => "podman".into(),
-                false => cfg.boundary.podman.clone(),
+                false => crate::driver::podman::table::settings(cfg).podman.clone(),
             }
         }
         None => resolve_podman(
-            &cfg.boundary.podman,
+            &crate::driver::podman::table::settings(cfg).podman,
             std::env::var_os("PATH").as_deref(),
             &refs,
         ),
@@ -168,7 +175,7 @@ pub(super) fn podman_at(bin: &str) -> tokio::process::Command {
 
 /// `bin` as the path guard finds it now, for the spawns of one operation.
 pub(super) fn guarded_podman(bin: &str) -> std::io::Result<String> {
-    crate::config::path_guard::program("boundary.podman", bin)
+    crate::config::path_guard::program("runtime.podman.podman", bin)
         .map(|path| path.to_string_lossy().into_owned())
 }
 

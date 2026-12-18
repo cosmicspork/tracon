@@ -912,8 +912,7 @@ mod tests {
     /// The probe as the provider renders it, before admission. Rendering
     /// reads nothing from the API; the client needs a runtime only to exist.
     fn probe() -> Pod {
-        let mut cfg = Config::default();
-        cfg.runtime.kind = crate::config::RuntimeKind::Kubernetes;
+        let cfg = Config::on("kubernetes");
         let spec = KubeSpec::from_config(
             &cfg,
             PodEnv {
@@ -1165,7 +1164,7 @@ mod tests {
     /// on Secrets and no attach; nothing is left of the harness pods'.
     #[test]
     fn the_shipped_manifests_give_a_sandbox_one_route() {
-        let port = crate::config::KUBE_SANDBOX_PORT;
+        let port = crate::driver::kubernetes::table::KUBE_SANDBOX_PORT;
         let file =
             |name: &str| String::from_utf8_lossy(&Manifests::get(name).unwrap().data).into_owned();
         let policy = file("networkpolicy-sandbox.yaml");

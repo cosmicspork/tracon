@@ -203,7 +203,6 @@ const CONFIG = {
   review: { max_diff_lines: 4000, max_files: 120 },
   gateway: { allow_hosts: [] },
   publish: { gh: '', glab: '', git: '' },
-  boundary: { podman: '' },
   external: { enabled: true },
   providers: {
     anthropic: {
@@ -1691,18 +1690,16 @@ export default [
       ],
     },
   }),
-  S('maintenance-local-off', '/settings#nodes', 'System: local sessions off by configuration', {
+  S('maintenance-no-runtime', '/settings#nodes', 'System: a node that declares no runtime', {
     since: '#1547',
-    note: '`[runtime] local_sessions = false`: no isolation failure and no critical banner; the Runtime boundary card says local sessions are off by configuration, and the peer runs its sessions.',
+    note: 'No `[runtime.<name>]` table: no isolation failure and no critical banner; the Runtime boundary card says the node runs no sandboxes, and the peer runs its sessions.',
     over: {
       '/api/nodes': [
         selfNode({
           state: 'off',
           failed_check: null,
-          failed_detail: 'local sessions are off by configuration ([runtime] local_sessions = false): this node does not set up its own runtime, and its work goes to mesh peers',
-          runtimes: [
-            { runtime: 'kubernetes', tier: 'container', default: true, ready: false, not_ready: 'local sessions are off by configuration ([runtime] local_sessions = false)', limits: true },
-          ],
+          failed_detail: 'no runtime: this node runs no sandboxes',
+          runtimes: [],
         }),
         peerNode(),
       ],

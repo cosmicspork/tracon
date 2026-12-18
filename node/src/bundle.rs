@@ -1214,8 +1214,7 @@ pub(crate) mod tests {
     #[test]
     fn a_node_fetches_its_bundle_unless_given_one() {
         assert!(managed(&Config::default()));
-        let mut kube = Config::default();
-        kube.runtime.kind = crate::config::RuntimeKind::Kubernetes;
+        let kube = Config::on("kubernetes");
         assert!(managed(&kube));
         let mut cfg = Config::default();
         cfg.sandbox.bundle = Some("/opt/bundle".into());

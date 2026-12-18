@@ -71,7 +71,7 @@ impl Rig {
             .tempdir_in("/tmp")
             .unwrap();
         let mut cfg = Config::default();
-        cfg.boundary.gateway_container = format!("{prefix}gw");
+        tracon::driver::podman::table::settings_mut(&mut cfg).gateway_name = format!("{prefix}gw");
         cfg.sandbox.base_image = Some(image.clone());
         cfg.gateway.harness_listen = HarnessListen::Unix(short.path().join("harness.sock"));
         cfg.sandbox.bundle = Some(bundle);
@@ -106,7 +106,8 @@ impl Rig {
     fn gateway(&self) -> String {
         format!(
             "http://{}:{}",
-            self.cfg.boundary.gateway_container, self.cfg.gateway.forward_port
+            tracon::driver::podman::table::settings(&self.cfg).gateway_name,
+            self.cfg.gateway.forward_port
         )
     }
 
@@ -659,11 +660,15 @@ async fn a_tracon_agent_session_resumes_after_its_sandbox_ended() {
         env: vec![
             (
                 "NO_PROXY".into(),
-                rig.cfg.boundary.gateway_container.clone(),
+                tracon::driver::podman::table::settings(&rig.cfg)
+                    .gateway_name
+                    .clone(),
             ),
             (
                 "no_proxy".into(),
-                rig.cfg.boundary.gateway_container.clone(),
+                tracon::driver::podman::table::settings(&rig.cfg)
+                    .gateway_name
+                    .clone(),
             ),
         ],
         system_prompt_file: None,
@@ -832,11 +837,15 @@ async fn a_claude_code_session_resumes_after_its_sandbox_ended() {
             ),
             (
                 "NO_PROXY".into(),
-                rig.cfg.boundary.gateway_container.clone(),
+                tracon::driver::podman::table::settings(&rig.cfg)
+                    .gateway_name
+                    .clone(),
             ),
             (
                 "no_proxy".into(),
-                rig.cfg.boundary.gateway_container.clone(),
+                tracon::driver::podman::table::settings(&rig.cfg)
+                    .gateway_name
+                    .clone(),
             ),
         ],
         system_prompt_file: None,

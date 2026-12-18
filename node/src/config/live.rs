@@ -233,7 +233,13 @@ pub fn pending_restart(boot: &str, now: &str) -> Vec<String> {
         Some(toml::Value::Table(table)) => table.is_empty(),
         Some(_) => false,
     };
-    let mut keys: Vec<String> = edit::diff(boot, now)
+    // No file reads as the runtime a start gives it, which is what the first
+    // edit writes down: that is no change.
+    let as_read = |text: &str| match text.trim().is_empty() {
+        true => super::runtimes_migration::migrate(text).map_or_else(String::new, |(t, _)| t),
+        false => text.to_string(),
+    };
+    let mut keys: Vec<String> = edit::diff(&as_read(boot), &as_read(now))
         .into_iter()
         .filter(|change| !(nothing(&change.before) && nothing(&change.after)))
         .filter(|change| config_schema::lookup(&change.key.schema_key()).apply == Apply::Restart)
@@ -399,8 +405,9 @@ mod tests {
              [github.dispatch]\n\"o/n\" = [\"ci.yml\"]\n",
             // Every section a pod-hosted node writes, so a type that does not
             // survive the trip through its own serialization is caught here.
-            "node_name = \"work\"\n[runtime]\nkind = \"kubernetes\"\napproved_images = [\"x:1\"]\n\
+            "node_name = \"work\"\n\
              [runtime.kubernetes]\nnamespace = \"tracon-node\"\ninternal_cidrs = [\"10.0.0.0/8\"]\n\
+             memory = \"2G\"\nmax_sessions = 3\n\
              image_pull_secrets = [\"registry\"]\n\
              [runtime.kubernetes.resources.session]\nmemory_request = \"512Mi\"\n\
              [gateway]\nharness_listen = \"0.0.0.0:7421\"\nallow_hosts = [\"example.com\"]\n\
@@ -410,7 +417,10 @@ mod tests {
              [embed]\nenabled = true\n\
              [mesh]\nhub_url = \"https://hub.example.com\"\n\
              [[service]]\nname = \"pg\"\nbundle = \"/srv/pg/amd64\"\nport = 5432\n\
-             [supervision]\ntimeout_secs = 120\n[supervision.dependency_inputs]\nlock = \"Cargo.lock\"\n",
+             [supervision]\ntimeout_secs = 120\n[supervision.dependency_inputs]\nlock = \"Cargo.lock\"\n\
+             [sandbox]\napproved_images = [\"x:1\"]\n",
+            "[runtime.podman]\nmax_checks = 1\npodman = \"/usr/bin/podman\"\n",
+            "[runtime]\n",
         ] {
             let cfg = load(text);
             let merged = overlay(&cfg, &cfg).unwrap();

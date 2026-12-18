@@ -12,9 +12,12 @@ pub mod last_good;
 pub mod limits;
 pub mod live;
 pub mod path_guard;
+pub mod runtimes;
+pub mod runtimes_migration;
 pub mod upstreams;
 pub use edit::{edit, snapshot, update, EditError, EditOutcome, KeyPath, Op, Snapshot};
 pub use live::{ConfigHandle, Live, PendingRestart};
+pub use runtimes::{Host, HostRules, Runtimes, NO_RUNTIME};
 pub use upstreams::{Attach, PreparationLending, Upstream, Upstreams};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -29,7 +32,9 @@ pub struct Config {
     /// What the GitHub tools may start on their own (`run_dispatch`).
     pub github: Github,
     pub mesh: Mesh,
-    pub runtime: Runtime,
+    /// The runtimes this node runs its sandboxes on, one `[runtime.<name>]`
+    /// table each; none, and it runs no sandboxes.
+    pub runtime: runtimes::Runtimes,
     /// Per-repository environment: image, checks, preparation and its egress.
     /// As the file had it when this was loaded; `repos()` is what a running
     /// node resolves against.
@@ -136,6 +141,17 @@ pub struct Sandbox {
     /// dropped connection ends the run. Unset, 120.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resume_within_secs: Option<u64>,
+    /// What a session's harness takes beside its repository's own figure
+    /// (`[[repo]] memory`): on a runtime that makes each sandbox to the
+    /// figure, a session on a repository that states one is given this plus
+    /// the figure, so its agent can run the whole suite inside it
+    /// (`provider::memory`). Empty: 1G.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub harness_memory: String,
+    /// Immutable project images the operator explicitly accepts in addition
+    /// to digest-addressed images from safe devcontainer metadata.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub approved_images: Vec<String>,
 }
 
 /// Where releases are downloaded from, unless `[sandbox] release_url` says.
@@ -338,12 +354,7 @@ fn node_ports(config: &Config) -> Vec<(&'static str, u16)> {
     if let HarnessListen::Tcp(addr) = &gateway.harness_listen {
         taken.push(("gateway.harness_listen", addr.port()));
     }
-    if config.runtime.kind == RuntimeKind::Kubernetes {
-        taken.push((
-            "runtime.kubernetes.sandbox_port",
-            config.runtime.kubernetes.sandbox_port,
-        ));
-    }
+    taken.extend(config.runtime.ports());
     taken
 }
 
@@ -2092,365 +2103,31 @@ impl ReviewLimits {
     }
 }
 
-/// Which boundary this node establishes. `podman` is a Linux host with
-/// rootless Podman; `kubernetes` is a node running as a pod that owns harness
-/// pods; `apple` is a Mac running each sandbox in a lightweight VM of its own
-/// with Apple's `container`, and the only kind a Mac runs.
-///
-/// The type's own default is `podman`, which is what a file that names no
-/// kind gets everywhere but a Mac: a load settles that by the host
-/// ([`RuntimeKind::for_host`]), so the defaults a test builds stay the same
-/// on every platform.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
-pub enum RuntimeKind {
-    #[default]
-    Podman,
-    Kubernetes,
-    Apple,
-}
-
-impl RuntimeKind {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Podman => "podman",
-            Self::Kubernetes => "kubernetes",
-            Self::Apple => "apple",
-        }
-    }
-
-    /// The kind a node runs when its `node.toml` names none: Apple
-    /// Containerization on a Mac, Podman elsewhere.
-    pub fn for_host() -> Self {
-        Self::for_host_on(HOST_IS_MAC)
-    }
-
-    fn for_host_on(mac: bool) -> Self {
-        match mac {
-            true => Self::Apple,
-            false => Self::Podman,
-        }
-    }
-}
-
-/// Whether this host is a Mac, for [`HostRules::here`].
-const HOST_IS_MAC: bool = cfg!(target_os = "macos");
-
-/// What the host a `node.toml` is read for decides about it, beyond what
-/// the file says: the kind a file that names none runs, and whether
-/// `kind = "podman"` is refused (a Mac's). Only a node's own load and its own
-/// edits apply this host's rules; another node's file, read here to check an
-/// edit before it goes there, is that node's to judge.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct HostRules {
-    /// The kind a file that names none runs; `None` leaves the type's
-    /// default.
-    pub default_kind: Option<RuntimeKind>,
-    /// Refuse `kind = "podman"`.
-    pub mac: bool,
-}
-
-impl HostRules {
-    /// No host's: what the file says, and nothing a host would add.
-    pub const NEUTRAL: Self = Self {
-        default_kind: None,
-        mac: false,
-    };
-
-    /// This host's, for this node's own `node.toml`.
-    pub fn here() -> Self {
-        Self::of_host(HOST_IS_MAC)
-    }
-
-    fn of_host(mac: bool) -> Self {
-        Self {
-            default_kind: Some(RuntimeKind::for_host_on(mac)),
-            mac,
-        }
-    }
-
-    /// Another node's `node.toml`, read here: the kind that node said it
-    /// runs where its file names none, and nothing refused that only its own
-    /// host would refuse, since it checks the edit again itself.
-    pub fn peer(runs: Option<RuntimeKind>) -> Self {
-        Self {
-            default_kind: runs,
-            mac: false,
-        }
-    }
-}
-
-/// What a Mac is told when its `node.toml` says `kind = "podman"`.
-pub const PODMAN_ON_MAC: &str = "runtime.kind = \"podman\" is not supported on macOS: a Mac \
-    runs its sandboxes with Apple Containerization. Set `kind = \"apple\"` under [runtime] \
-    (or delete the line), install Apple's container package, and run \
-    `container system start --enable-kernel-install` once (docs/guides/install.md, \"On a Mac with Apple \
-    Containerization\")";
-
-/// Refuse a runtime the host cannot run: Podman on a Mac, whose sandboxes
-/// are Apple Containerization VMs.
-fn validate_runtime_kind(kind: RuntimeKind, mac: bool) -> Result<(), String> {
-    match (kind, mac) {
-        (RuntimeKind::Podman, true) => Err(PODMAN_ON_MAC.into()),
-        _ => Ok(()),
-    }
-}
-
-/// Whether `text` names `[runtime] kind` itself.
-fn names_runtime_kind(text: &str) -> bool {
-    toml::from_str::<toml::Value>(text)
-        .ok()
-        .and_then(|value| value.get("runtime")?.get("kind").cloned())
-        .is_some()
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Runtime {
-    pub kind: RuntimeKind,
-    /// Whether this node runs sessions, checks and preparations in its own
-    /// runtime. Off, it never sets that runtime up: no converge, no harness
-    /// bundle fetched or packed, no boundary checks or their retries; its row
-    /// says `off`, it starts no session of its own, and its work goes to
-    /// mesh peers.
-    /// On by default, as every node did before the key.
-    pub local_sessions: bool,
-    pub podman: PodmanRuntime,
-    pub kubernetes: Kubernetes,
-    pub apple: AppleRuntime,
-    /// What a session's harness takes beside its repository's own figure
-    /// (`[[repo]] memory`): on Apple and Podman a session on a repository
-    /// that states one is given this plus the figure, so its agent can run
-    /// the whole suite inside it (`provider::memory`). Empty: 1G.
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub harness_memory: String,
-    /// Immutable project images the operator explicitly accepts in addition to
-    /// digest-addressed images from safe devcontainer metadata.
-    pub approved_images: Vec<String>,
-}
-
-impl Default for Runtime {
-    fn default() -> Self {
-        Self {
-            kind: RuntimeKind::default(),
-            local_sessions: true,
-            podman: PodmanRuntime::default(),
-            kubernetes: Kubernetes::default(),
-            apple: AppleRuntime::default(),
-            harness_memory: String::new(),
-            approved_images: Vec::new(),
-        }
-    }
-}
-
-/// `[runtime.podman]`: how the Podman boundary runs what it runs.
-///
-/// Every harness, check and preparation runs under `tracon-sandbox` from the
-/// harness bundle, over the sandbox protocol, on the stock base or a
-/// repository's image built on it: with no network of its own, its trees on
-/// its own disk and its routes to the node as tunnels. The `sandbox_*`
-/// switches that once chose this over the gateway container, harness images
-/// and mounted volumes are gone (`retired_podman_switches`).
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
-pub struct PodmanRuntime {
-    /// Start `tracon-sandbox` under Podman's `--init` rather than as the
-    /// container's PID 1.
-    pub sandbox_init: bool,
-    /// What each sandbox gets: memory (`"4G"`, `limits::parse_size`) and
-    /// CPUs (`--memory`, `--cpus`); empty or unset for Podman's own.
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub memory: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub cpu: Option<f64>,
-    /// Refused when set: Podman cannot hold a container to a disk size on
-    /// every storage driver (`limits::validate`).
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub disk: String,
-    /// The most sessions at once here; one more is full. Unset: no limit
-    /// of its own (`[placement] local_limit`, read for one release).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub max_sessions: Option<u32>,
-    /// The most check and preparation sandboxes at once on this machine;
-    /// one more waits in the check line (`mcp::checking`). Unset: 2.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub max_checks: Option<u32>,
-    /// The bounds of a repository's own figure (`[[repo]] memory`): one
-    /// below `min_memory` is raised to it, one above `max_memory` is refused
-    /// at load. Empty: no bound.
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub min_memory: String,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub max_memory: String,
-}
-
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl Config {
+    /// A node on `name`'s runtime, its table setting nothing: what a test
+    /// of that runtime starts from.
+    pub fn on(name: &str) -> Self {
+        Self {
+            runtime: runtimes::Runtimes::of(name),
+            ..Self::default()
+        }
+    }
+
     /// A pod-hosted node, whose sandboxes run on the stock base over the
     /// sandbox protocol as every runtime's do.
     pub fn pod_hosted() -> Self {
-        let mut config = Self::default();
-        config.runtime.kind = RuntimeKind::Kubernetes;
-        config
+        Self::on("kubernetes")
     }
-}
-
-/// The `[runtime.podman]` switches that chose the sandbox protocol and its
-/// parts over the paths it replaced, which are gone.
-const RETIRED_PODMAN_SWITCHES: [&str; 5] = [
-    "sandbox_protocol",
-    "sandbox_files",
-    "sandbox_tunnels",
-    "sandbox_images",
-    "sandbox_services",
-];
-
-/// The retired `[runtime.podman]` switches `text` sets, by name, with the
-/// value each is set to.
-fn retired_podman_switches(text: &str) -> Vec<(&'static str, bool)> {
-    let Ok(value) = toml::from_str::<toml::Value>(text) else {
-        return Vec::new();
-    };
-    let Some(podman) = value
-        .get("runtime")
-        .and_then(|runtime| runtime.get("podman"))
-    else {
-        return Vec::new();
-    };
-    RETIRED_PODMAN_SWITCHES
-        .into_iter()
-        .filter_map(|key| Some((key, podman.get(key)?.as_bool()?)))
-        .collect()
-}
-
-/// The retired switches `text` sets on a Podman node, which ask for what
-/// always happens there now: worth a line in the log. Another kind's node
-/// does not read `[runtime.podman]` at all.
-fn ignored_podman_switches(text: &str, kind: RuntimeKind) -> Vec<&'static str> {
-    match kind {
-        RuntimeKind::Podman => retired_podman_switches(text)
-            .into_iter()
-            .map(|(key, _)| key)
-            .collect(),
-        RuntimeKind::Kubernetes | RuntimeKind::Apple => Vec::new(),
-    }
-}
-
-/// Refuse a Podman node whose `text` turns a retired switch off: the path it
-/// kept is gone, and running the default instead would change what the
-/// operator asked for without saying so. One set `true` asks for what
-/// always happens, and is only worth a line in the log.
-fn refuse_retired_podman_switches(text: &str, kind: RuntimeKind) -> Result<(), String> {
-    if kind != RuntimeKind::Podman {
-        return Ok(());
-    }
-    let off: Vec<&str> = retired_podman_switches(text)
-        .into_iter()
-        .filter(|(_, on)| !on)
-        .map(|(key, _)| key)
-        .collect();
-    if off.is_empty() {
-        return Ok(());
-    }
-    Err(format!(
-        "[runtime.podman] {} = false is no longer supported: Podman runs every sandbox over \
-         the sandbox protocol, on the stock base with the harnesses from the bundle, with no \
-         network but tunnels to the node, and the gateway container, harness images and \
-         mounted volumes those switches kept are gone. Delete the line{} and run `tracon setup` \
-         (it removes the old gateway); a [[repo]] entry with `image =`, or a Dockerfile not on \
-         `FROM ${{TRACON_SANDBOX_BASE}}`, moves to `build` steps (docs/guides/sessions.md, \"Repository recipes on the stock base\"); \
-         `tracon gc --legacy` removes the old harness images",
-        off.join(" = false, "),
-        if off.len() > 1 { "s" } else { "" },
-    ))
-}
-
-/// The `[runtime.kubernetes]` keys only harness pods read: their image, the
-/// claim they mounted, and the uid and home a repository's image was
-/// layered for (every sandbox runs as the stock base's own user now).
-/// Ignored, and worth one line in the log rather than silence.
-const RETIRED_KUBERNETES_KEYS: [&str; 4] = ["harness_image", "state_claim", "uid", "harness_home"];
-
-/// `[runtime.kubernetes] sandbox_protocol` as `text` sets it, if it does.
-fn kubernetes_sandbox_protocol(text: &str) -> Option<bool> {
-    toml::from_str::<toml::Value>(text)
-        .ok()?
-        .get("runtime")?
-        .get("kubernetes")?
-        .get("sandbox_protocol")?
-        .as_bool()
-}
-
-/// The retired `[runtime.kubernetes]` keys `text` sets on a Kubernetes node,
-/// as `runtime.kubernetes.key`. Another kind's node does not read the table.
-fn retired_kubernetes_keys(text: &str, kind: RuntimeKind) -> Vec<String> {
-    if kind != RuntimeKind::Kubernetes {
-        return Vec::new();
-    }
-    let Ok(value) = toml::from_str::<toml::Value>(text) else {
-        return Vec::new();
-    };
-    let Some(kube) = value
-        .get("runtime")
-        .and_then(|runtime| runtime.get("kubernetes"))
-    else {
-        return Vec::new();
-    };
-    RETIRED_KUBERNETES_KEYS
-        .into_iter()
-        .filter(|key| kube.get(*key).is_some())
-        .map(|key| format!("runtime.kubernetes.{key}"))
-        .collect()
-}
-
-/// The `reserve_memory` keys `text` sets under `[runtime.apple]` and
-/// `[runtime.podman]`, as `[runtime.<table>] reserve_memory`: what was kept
-/// free for the machine when it was measured before each start (#1581).
-/// Ignored, with one line in the log.
-fn retired_reserve_memory(text: &str) -> Vec<String> {
-    let Ok(value) = toml::from_str::<toml::Value>(text) else {
-        return Vec::new();
-    };
-    ["apple", "podman"]
-        .into_iter()
-        .filter(|table| {
-            value
-                .get("runtime")
-                .and_then(|runtime| runtime.get(*table))
-                .and_then(|table| table.get("reserve_memory"))
-                .is_some()
-        })
-        .map(|table| format!("[runtime.{table}] reserve_memory"))
-        .collect()
-}
-
-/// Refuse a Kubernetes node whose `text` turns `sandbox_protocol` off: the
-/// harness pods it kept are gone, and running sandboxes instead would
-/// change what the operator asked for without saying so, against
-/// manifests that may not admit them.
-fn refuse_kubernetes_without_protocol(text: &str, kind: RuntimeKind) -> Result<(), String> {
-    if kind != RuntimeKind::Kubernetes || kubernetes_sandbox_protocol(text) != Some(false) {
-        return Ok(());
-    }
-    Err(
-        "[runtime.kubernetes] sandbox_protocol = false is no longer supported: Kubernetes runs \
-         every harness, check and preparation in a sandbox pod over the sandbox protocol, on \
-         the stock base with the harnesses from the bundle, and the harness pods, harness \
-         images and run Secrets that setting kept are gone. Apply the shipped manifests \
-         (deploy/kubernetes/base: the node's Role, its NetworkPolicies and the \
-         `tracon-sandbox` policy), delete the line, and run `tracon check-boundary --deep` in \
-         the node pod; a [[repo]] entry with `image =`, or a Dockerfile not on \
-         `FROM ${TRACON_SANDBOX_BASE}`, moves to `build` steps (docs/guides/sessions.md, \"Repository recipes on the stock base\")"
-            .into(),
-    )
 }
 
 /// `text` without the keys DigitalOcean's sandboxes were configured by,
 /// which went with them: the `[digitalocean]` table, `[placement]
-/// digitalocean`, `forbid_digitalocean` under a `[placement.channel.<name>]`
-/// or `[[placement.repo]]` entry, and `[runtime.kubernetes.builder]
-/// do_token_file`. Each is ignored rather than refused, so a node that held
-/// them starts without an edit; the names are for one line each in the log.
+/// digitalocean`, and `forbid_digitalocean` under a
+/// `[placement.channel.<name>]` or `[[placement.repo]]` entry (the token a
+/// cluster's builder read is its driver's to name, `runtimes::Retired`).
+/// Each is ignored rather than refused, so a node that held them starts
+/// without an edit; the names are for one line each in the log.
 /// `None` when the text sets none of them, or does not parse (the ordinary
 /// load says why).
 fn strip_retired_digitalocean_keys(text: &str) -> Option<(String, Vec<String>)> {
@@ -2497,14 +2174,6 @@ fn strip_retired_digitalocean_keys(text: &str) -> Option<(String, Vec<String>)> 
                 }
             }
         }
-    }
-    let builder = doc
-        .get_mut("runtime")
-        .and_then(|runtime| runtime.get_mut("kubernetes"))
-        .and_then(|kube| kube.get_mut("builder"))
-        .and_then(toml_edit::Item::as_table_like_mut);
-    if builder.is_some_and(|builder| builder.remove("do_token_file").is_some()) {
-        removed.push("[runtime.kubernetes.builder] do_token_file".to_string());
     }
     (!removed.is_empty()).then(|| (doc.to_string(), removed))
 }
@@ -2632,58 +2301,6 @@ impl RetiredNames {
             gateway_ip: named("gateway_ip").unwrap_or(defaults.gateway_ip),
             gateway_image: named("gateway_image").unwrap_or(defaults.gateway_image),
             harness_image: named("harness_image").unwrap_or(defaults.harness_image),
-        }
-    }
-}
-
-/// `[runtime.apple]`: a Mac node whose sandboxes are Apple Containerization
-/// VMs (`kind = "apple"`). Every sandbox runs over the sandbox protocol with
-/// no network of its own: its trees travel over the files channel, its
-/// routes to the node are tunnels, and its harness comes from the bundle on
-/// the stock base image (`[sandbox] base_image`) or the repository's image,
-/// which `container build` makes.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
-pub struct AppleRuntime {
-    /// The `container` CLI. Empty: `/usr/local/bin/container`, where Apple's
-    /// installer puts it.
-    pub container: String,
-    /// Most sandboxes at once; none for no limit of the provider's own.
-    pub max_sessions: Option<u32>,
-    /// CPUs (whole) and memory (`"4G"`, `limits::parse_size`) each
-    /// sandbox's VM gets; unset or empty for `container`'s defaults. `cpus`
-    /// before #1282 (`limits::migrate`).
-    pub cpu: Option<f64>,
-    pub memory: String,
-    /// Refused when set: a VM's disk is the image's.
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub disk: String,
-    /// How long one `container build` of a repository's image may take.
-    pub build_timeout_secs: u64,
-    /// The most check and preparation sandboxes at once on this Mac, as
-    /// `[runtime.podman]`'s. Unset: 2.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub max_checks: Option<u32>,
-    /// The bounds of a repository's own figure (`[[repo]] memory`), as
-    /// `[runtime.podman]`'s.
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub min_memory: String,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub max_memory: String,
-}
-
-impl Default for AppleRuntime {
-    fn default() -> Self {
-        Self {
-            container: String::new(),
-            max_sessions: None,
-            cpu: None,
-            memory: String::new(),
-            disk: String::new(),
-            build_timeout_secs: 30 * 60,
-            max_checks: None,
-            min_memory: String::new(),
-            max_memory: String::new(),
         }
     }
 }
@@ -2828,7 +2445,7 @@ pub struct Repo {
     pub needs_memory: String,
     /// The memory one run of this repository's own suite needs (`"2G"`):
     /// on Apple and Podman its checks get this, and its sessions this plus
-    /// `[runtime] harness_memory`, in place of the runtime's `memory`
+    /// `[sandbox] harness_memory`, in place of the runtime's `memory`
     /// (`provider::memory`). Held within the runtime's `min_memory` and
     /// `max_memory`. Empty: the runtime's `memory`, as before.
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -3079,346 +2696,6 @@ fn validate_build_steps(entry: &Repo) -> Result<(), String> {
     Ok(())
 }
 
-/// The pod-hosted boundary: one sandbox pod per harness, check and
-/// preparation, created by the node through the API and run over the sandbox
-/// protocol (`driver::kubernetes`), isolated by the NetworkPolicies the
-/// deployment carries (`deploy/kubernetes/base`). The node's state claim is
-/// its own: no sandbox mounts it.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Kubernetes {
-    /// Namespace for sandbox pods. Empty: the node pod's own.
-    pub namespace: String,
-    /// Where the node's own state claim is mounted in its pod: where it keeps
-    /// the volumes it sends its sandboxes over the files channel, and its
-    /// builder's scratch space.
-    pub state_mount: PathBuf,
-    /// The name a sandbox resolves to its own loopback, where its tunnels to
-    /// the node listen.
-    pub gateway_host: String,
-    /// What builds a repository's image here, `[runtime.kubernetes.builder]`.
-    /// Left out, the node builds nothing, so a `[[repo]]` entry with `build`
-    /// steps or a `prepare` has no image of its own.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub builder: Option<KubeBuilder>,
-    /// How long a sandbox pod may take to start (scheduling, pulling its
-    /// image, mounting) before the run is given up with the reason it was
-    /// still waiting. Only the start is bounded here: a started command runs
-    /// until it ends or its caller stops it, as it does under Podman.
-    pub start_timeout_secs: u64,
-    /// How long a sandbox pod may stay unschedulable (its `PodScheduled`
-    /// condition `False`, reason `Unschedulable`) before the node acts: a
-    /// session's pod is deleted and placed again with this runtime counted
-    /// full, and a check's or a preparation's fails with the scheduler's
-    /// message. Bounded by `start_timeout_secs`, which still applies.
-    pub unschedulable_grace_secs: u64,
-    /// Requests and limits for sandbox pods, `[runtime.kubernetes.resources]`.
-    pub resources: KubeResources,
-    /// Which of the cluster's nodes sandbox pods run on,
-    /// `[runtime.kubernetes.pool]`. Left out, every sandbox pod sits on the
-    /// node pod's own machine.
-    pub pool: KubePool,
-    /// Secrets a sandbox pod pulls its image with. Empty leaves the pod
-    /// without any, so the namespace's `default` service account supplies
-    /// its own (a registry integration that patches that account works
-    /// unchanged). Naming any replaces that account's list for these pods.
-    pub image_pull_secrets: Vec<String>,
-    /// Size of the memory-backed `/dev/shm` every sandbox pod gets. Chromium
-    /// keeps its renderers' shared memory there, and the 64 MiB a container
-    /// runtime gives by default crashes a browser test. It counts against
-    /// the pod's memory limit, so it must fit within both limits.
-    pub shm_size: String,
-    /// Address blocks the per-client egress proxy refuses besides the
-    /// private ones (RFC 1918, 100.64.0.0/10, fc00::/7), which it always
-    /// refuses here: a cluster whose pod or service range, or whose nodes'
-    /// network, is publicly routable names it, so a grant cannot reach it.
-    /// So does one whose network translates IPv6 to IPv4 (NAT64,
-    /// `64:ff9b::/96`; 6to4, `2002::/16`): an IPv4 address carried inside
-    /// such an IPv6 one is not decoded, so the block itself must be named.
-    pub internal_cidrs: Vec<String>,
-    /// The port the node listens on, on its pod address, for its sandboxes'
-    /// connections: `tracon-sandbox` from the harness bundle, copied in by an
-    /// init container that fetches it from the same port, dials it over TLS,
-    /// and the harness's process, stdio, files and its routes to the MCP
-    /// gateway, the model gateway and the proxies all travel over that one
-    /// connection. The `tracon-sandbox` NetworkPolicy allows nothing else.
-    pub sandbox_port: u16,
-    /// What a session's pod gets: its memory limit and CPU request, over
-    /// `resources.session`'s `memory_limit` and `cpu_request`, and its
-    /// ephemeral-storage limit (`disk`). Sizes as `limits::parse_size`
-    /// reads them.
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub memory: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub cpu: Option<f64>,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub disk: String,
-    /// The most sessions at once on this node's own runtime; one more is
-    /// full. `[placement] local_limit`, read for one release.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub max_sessions: Option<u32>,
-}
-
-/// The port a pod-hosted node takes its sandboxes' connections on by
-/// default.
-pub const KUBE_SANDBOX_PORT: u16 = 7426;
-
-/// The nodes every sandbox pod (a session's, a check's, a preparation's) is
-/// placed on, in place of the node pod's own machine: those carrying every
-/// `node_selector` label, whose taints `tolerations` let them onto. A pool
-/// the cluster's autoscaler grows from zero is waited for, not taken as full
-/// (`scale_up_grace_secs`). Left out (no `node_selector`), sandboxes keep
-/// to the node pod's machine by pod affinity, as before.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(default)]
-pub struct KubePool {
-    /// Labels a node must carry for a sandbox pod to run there (the pod's
-    /// `nodeSelector`): a node pool's own label, say `workload =
-    /// "tracon-sandbox"`. The node adds `kubernetes.io/arch` for the
-    /// architecture its sandbox base is pinned for.
-    pub node_selector: std::collections::BTreeMap<String, String>,
-    /// Taints a sandbox pod tolerates, as Kubernetes spells a toleration:
-    /// the pool's own `NoSchedule` taint, which keeps everything else off it.
-    pub tolerations: Vec<KubeToleration>,
-    /// How long a sandbox pod in the pool may stay unschedulable before the
-    /// node gives it up, in place of `unschedulable_grace_secs`, counted
-    /// from when it was first unschedulable: a new node takes minutes to
-    /// boot and join, and an autoscaler may say nothing of the pod for a
-    /// while. Only a `NotTriggerScaleUp` from the cluster autoscaler (no node
-    /// it could add would take the pod) gives it up after
-    /// `unschedulable_grace_secs` instead. Bounded by `start_timeout_secs`,
-    /// which still applies.
-    pub scale_up_grace_secs: u64,
-}
-
-impl Default for KubePool {
-    fn default() -> Self {
-        Self {
-            node_selector: Default::default(),
-            tolerations: Vec::new(),
-            scale_up_grace_secs: 10 * 60,
-        }
-    }
-}
-
-/// One taint a sandbox pod tolerates: `key`, `operator` (`Equal`, the
-/// default, or `Exists`), `value` and `effect` (`NoSchedule`,
-/// `PreferNoSchedule`, `NoExecute`; empty for any).
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(default)]
-pub struct KubeToleration {
-    pub key: String,
-    pub operator: String,
-    pub value: String,
-    pub effect: String,
-}
-
-impl KubeToleration {
-    /// Whether it tolerates the taint `key=value:effect`, as the scheduler
-    /// reads a toleration.
-    pub fn tolerates(&self, key: &str, value: &str, effect: &str) -> bool {
-        let effect_matches = self.effect.is_empty() || self.effect == effect;
-        let key_matches = match self.operator.as_str() {
-            "Exists" => self.key.is_empty() || self.key == key,
-            _ => self.key == key && self.value == value,
-        };
-        effect_matches && key_matches
-    }
-}
-
-/// A label's key as the API server checks it: an optional DNS-subdomain
-/// prefix and `/`, then a name.
-fn label_key(key: &str) -> bool {
-    let (prefix, name) = match key.rsplit_once('/') {
-        Some((prefix, name)) => (Some(prefix), name),
-        None => (None, key),
-    };
-    prefix.is_none_or(dns_subdomain) && label_name(name)
-}
-
-/// A label's name, or a non-empty value: at most 63 characters,
-/// alphanumeric at both ends, `-`, `_` and `.` between.
-fn label_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 63
-        && name.starts_with(|c: char| c.is_ascii_alphanumeric())
-        && name.ends_with(|c: char| c.is_ascii_alphanumeric())
-        && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
-}
-
-impl KubePool {
-    /// Whether sandbox pods go to a pool rather than the node pod's machine.
-    pub fn is_set(&self) -> bool {
-        !self.node_selector.is_empty()
-    }
-
-    /// Refuse what the API server would reject at every pod create, and
-    /// tolerations with no pool to keep them to, which would let sandboxes
-    /// onto any node.
-    fn validate(&self) -> Result<(), String> {
-        const KEY: &str = "runtime.kubernetes.pool";
-        if !self.tolerations.is_empty() && self.node_selector.is_empty() {
-            return Err(format!(
-                "{KEY}.tolerations without a node_selector would let sandbox pods onto any \
-                 node; name the pool's label in {KEY}.node_selector"
-            ));
-        }
-        for (key, value) in &self.node_selector {
-            if !label_key(key) {
-                return Err(format!("{KEY}.node_selector: {key:?} is not a label key"));
-            }
-            if !value.is_empty() && !label_name(value) {
-                return Err(format!(
-                    "{KEY}.node_selector: {value:?} ({key}) is not a label value"
-                ));
-            }
-        }
-        for toleration in &self.tolerations {
-            let operator = toleration.operator.as_str();
-            if !matches!(operator, "" | "Equal" | "Exists") {
-                return Err(format!(
-                    "{KEY}.tolerations: operator {operator:?} is neither Equal nor Exists"
-                ));
-            }
-            if !matches!(
-                toleration.effect.as_str(),
-                "" | "NoSchedule" | "PreferNoSchedule" | "NoExecute"
-            ) {
-                return Err(format!(
-                    "{KEY}.tolerations: effect {:?} is not NoSchedule, PreferNoSchedule or \
-                     NoExecute",
-                    toleration.effect
-                ));
-            }
-            if operator == "Exists" && !toleration.value.is_empty() {
-                return Err(format!(
-                    "{KEY}.tolerations: {:?} names a value with operator Exists",
-                    toleration.key
-                ));
-            }
-            if operator != "Exists" && !label_key(&toleration.key) {
-                return Err(format!(
-                    "{KEY}.tolerations: {:?} is not a taint key (only Exists may leave it \
-                     empty)",
-                    toleration.key
-                ));
-            }
-        }
-        if self.scale_up_grace_secs == 0 {
-            return Err(format!("{KEY}.scale_up_grace_secs must be at least 1"));
-        }
-        Ok(())
-    }
-}
-
-/// What a sandbox pod asks the scheduler for. Three kinds: a session (the
-/// harness and whatever it runs while the operator works), a command run to
-/// completion (a check, a preparation), which is where a test suite with a
-/// bundler and a browser lands, and a probe (a version, a `command -v`, a
-/// reachability check), which runs nothing a repository brings.
-///
-/// Every pod renders explicit requests and a memory limit. A namespace's
-/// LimitRange otherwise fills in its own, and a request above its default
-/// limit is refused at admission rather than defaulted.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(default)]
-pub struct KubeResources {
-    pub session: PodResources,
-    pub command: PodResources,
-    pub probe: PodResources,
-    /// A session pod's ephemeral-storage limit, from `[runtime.kubernetes]
-    /// disk` as a quantity (`limits::apply`).
-    #[serde(skip)]
-    pub session_disk: Option<String>,
-}
-
-/// One kind of sandbox pod's requests and limits, as Kubernetes quantities
-/// (`500m`, `2Gi`). An unset key takes the default for its kind
-/// (`KubeResources::session`, `KubeResources::command`,
-/// `KubeResources::probe`), so a table that changes one value keeps the rest.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(default)]
-pub struct PodResources {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub cpu_request: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub memory_request: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub memory_limit: Option<String>,
-    /// Unset by default: a CPU limit throttles a build or a test run on a
-    /// node that has idle cores, and buys nothing a request does not.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub cpu_limit: Option<String>,
-}
-
-/// A pod's resources with every default filled in: what is rendered.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PodSizing {
-    pub cpu_request: String,
-    pub memory_request: String,
-    pub memory_limit: String,
-    pub cpu_limit: Option<String>,
-    /// The ephemeral-storage limit, a session's only (`[runtime.kubernetes]
-    /// disk`).
-    pub disk_limit: Option<String>,
-}
-
-impl PodResources {
-    fn over(&self, base: PodSizing) -> PodSizing {
-        PodSizing {
-            cpu_request: self.cpu_request.clone().unwrap_or(base.cpu_request),
-            memory_request: self.memory_request.clone().unwrap_or(base.memory_request),
-            memory_limit: self.memory_limit.clone().unwrap_or(base.memory_limit),
-            cpu_limit: self.cpu_limit.clone().or(base.cpu_limit),
-            disk_limit: base.disk_limit,
-        }
-    }
-}
-
-impl KubeResources {
-    /// A session's pod. The defaults suit one shared 4 vCPU / 8 GiB node: a
-    /// harness idles near a few hundred MiB, but a session also runs the
-    /// project's tests, so the limit leaves room for a browser.
-    pub fn session(&self) -> PodSizing {
-        self.session.over(PodSizing {
-            cpu_request: "250m".into(),
-            memory_request: "1Gi".into(),
-            memory_limit: "4Gi".into(),
-            cpu_limit: None,
-            disk_limit: self.session_disk.clone(),
-        })
-    }
-
-    /// A check's or a preparation's pod. A Laravel suite with Vite and
-    /// Playwright peaks around 2 to 3 GiB, so that much is requested rather
-    /// than hoped for.
-    pub fn command(&self) -> PodSizing {
-        self.command.over(PodSizing {
-            cpu_request: "500m".into(),
-            memory_request: "2Gi".into(),
-            memory_limit: "4Gi".into(),
-            cpu_limit: None,
-            disk_limit: None,
-        })
-    }
-
-    /// A probe's pod. Captured pods are pinned to the node's own Kubernetes
-    /// node, so one the node cannot fit is refused outright rather than left
-    /// pending; a `--version` sized as a test suite was refused on a node
-    /// that still had room for a session.
-    pub fn probe(&self) -> PodSizing {
-        self.probe.over(PodSizing {
-            cpu_request: "100m".into(),
-            memory_request: "128Mi".into(),
-            memory_limit: "512Mi".into(),
-            cpu_limit: None,
-            disk_limit: None,
-        })
-    }
-}
-
 /// A Kubernetes resource quantity (`250m`, `1.5`, `2Gi`, `1e3`) in base
 /// units, or `None` for anything the API server would refuse. Negative values
 /// are refused too: no request or limit can be one.
@@ -3459,169 +2736,6 @@ pub fn kube_quantity(value: &str) -> Option<f64> {
         }
     };
     Some(number * scale)
-}
-
-/// A Secret's name: a DNS subdomain, as the API server checks it.
-fn dns_subdomain(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 253
-        && value.split('.').all(|label| {
-            !label.is_empty()
-                && !label.starts_with('-')
-                && !label.ends_with('-')
-                && label
-                    .bytes()
-                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
-        })
-}
-
-impl Kubernetes {
-    /// Refuse sizing the API server would reject at every pod create, or that
-    /// could never hold: a limit below its own request is refused by the
-    /// API, and found at load it points at the line rather than at a
-    /// session that will not start.
-    pub fn validate(&self) -> Result<(), String> {
-        for (kind, sizing, browser) in [
-            ("session", self.resources.session(), true),
-            ("command", self.resources.command(), true),
-            ("probe", self.resources.probe(), false),
-        ] {
-            let key = |name: &str| format!("runtime.kubernetes.resources.{kind}.{name}");
-            let parse = |name: &str, value: &str| {
-                kube_quantity(value)
-                    .ok_or_else(|| format!("{}: {value:?} is not a quantity", key(name)))
-            };
-            let cpu_request = parse("cpu_request", &sizing.cpu_request)?;
-            let memory_request = parse("memory_request", &sizing.memory_request)?;
-            let memory_limit = parse("memory_limit", &sizing.memory_limit)?;
-            if memory_limit < memory_request {
-                return Err(format!(
-                    "{} ({}) is below memory_request ({})",
-                    key("memory_limit"),
-                    sizing.memory_limit,
-                    sizing.memory_request
-                ));
-            }
-            if let Some(limit) = &sizing.cpu_limit {
-                if parse("cpu_limit", limit)? < cpu_request {
-                    return Err(format!(
-                        "{} ({limit}) is below cpu_request ({})",
-                        key("cpu_limit"),
-                        sizing.cpu_request
-                    ));
-                }
-            }
-            let shm = kube_quantity(&self.shm_size)
-                .filter(|size| *size > 0.0)
-                .ok_or_else(|| {
-                    format!(
-                        "runtime.kubernetes.shm_size: {:?} is not a positive quantity",
-                        self.shm_size
-                    )
-                })?;
-            // A probe's pod has no shared memory to hold.
-            if browser && shm > memory_limit {
-                return Err(format!(
-                    "runtime.kubernetes.shm_size ({}) is larger than {} ({}): shared memory \
-                     counts against the pod's memory limit",
-                    self.shm_size,
-                    key("memory_limit"),
-                    sizing.memory_limit
-                ));
-            }
-        }
-        if let Some(name) = self
-            .image_pull_secrets
-            .iter()
-            .find(|name| !dns_subdomain(name))
-        {
-            return Err(format!(
-                "runtime.kubernetes.image_pull_secrets: {name:?} is not a Secret name"
-            ));
-        }
-        // What the egress proxy refuses is part of the boundary, so a block
-        // that does not parse is refused here, at load, rather than found at
-        // the next boundary check with per-client egress already off.
-        for block in &self.internal_cidrs {
-            block
-                .parse::<crate::gateway::proxy::Cidr>()
-                .map_err(|error| format!("runtime.kubernetes.internal_cidrs: {error}"))?;
-        }
-        self.pool.validate()
-    }
-}
-
-impl Default for Kubernetes {
-    fn default() -> Self {
-        Self {
-            namespace: String::new(),
-            state_mount: PathBuf::from("/state"),
-            gateway_host: "tracon-gw".into(),
-            builder: None,
-            // A first pull of a repository image can be gigabytes.
-            start_timeout_secs: 15 * 60,
-            unschedulable_grace_secs: 60,
-            resources: KubeResources::default(),
-            pool: KubePool::default(),
-            image_pull_secrets: Vec::new(),
-            shm_size: "1Gi".into(),
-            internal_cidrs: Vec::new(),
-            sandbox_port: KUBE_SANDBOX_PORT,
-            memory: String::new(),
-            cpu: None,
-            disk: String::new(),
-            max_sessions: None,
-        }
-    }
-}
-
-/// A BuildKit daemon the node drives with `buildctl` over mutual TLS, and the
-/// registry it pushes what it builds to
-/// (`driver::kubernetes::build::BuildKitBuilder`). The push credential is
-/// mounted in the node's pod, not the daemon's, but BuildKit's session auth
-/// hands it to the daemon on request during a build, so it should be scoped
-/// to the registry alone.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(default)]
-pub struct KubeBuilder {
-    /// `tcp://buildkitd.tracon-build.svc:1234`.
-    pub addr: String,
-    /// The client certificate: `ca.crt`, `tls.crt` and `tls.key`, as a
-    /// cert-manager Secret mounts them.
-    pub tls_dir: PathBuf,
-    /// Where built images are pushed, as `host/namespace`:
-    /// `registry.example.com/<namespace>`.
-    pub registry: String,
-    /// A directory holding a Docker `config.json` with a credential that may
-    /// push to `registry`: what `DOCKER_CONFIG` names for `buildctl`, and what
-    /// the node reads to look images up and remove them.
-    pub docker_config: PathBuf,
-    /// The longest one build may take. Left out, the node's own limit.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub timeout_secs: Option<u64>,
-    /// The `buildctl` to run.
-    pub buildctl: String,
-    /// Build without BuildKit's cache (`--no-cache`). A daemon shared with
-    /// anything else reuses a `RUN` it ran before on the same base for the
-    /// same command, however that build reached the network, so a
-    /// repository's `build` steps are held to their `egress` on a cache hit
-    /// only when this node is the daemon's sole client, or with this on.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub no_cache: bool,
-}
-
-impl Default for KubeBuilder {
-    fn default() -> Self {
-        Self {
-            addr: "tcp://buildkitd.tracon-build.svc:1234".into(),
-            tls_dir: PathBuf::from("/etc/tracon/buildkit"),
-            registry: String::new(),
-            docker_config: PathBuf::from("/etc/tracon/registry"),
-            timeout_secs: None,
-            buildctl: "buildctl".into(),
-            no_cache: false,
-        }
-    }
 }
 
 /// The hub this node dials. Written by `tracon enroll`; absent until then,
@@ -3960,15 +3074,6 @@ pub struct Harness {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Boundary {
-    /// The podman binary. Empty: resolved from PATH, then well-known install
-    /// locations — a node launched from a desktop launcher inherits a minimal
-    /// PATH.
-    pub podman: String,
-    /// The name a harness reaches the node's gateways by: in a Podman
-    /// sandbox, a hosts entry for its own loopback, where the tunnels listen.
-    /// Once also the gateway container's name, which an upgraded node
-    /// removes under it (`driver::podman::setup::retire_gateway`).
-    pub gateway_container: String,
     /// Seconds between the SIGTERM a stopped harness container's init receives
     /// and the SIGKILL that follows. It bounds how long a stop can take, not
     /// how thorough it is: the container's PID namespace goes either way, and
@@ -4525,7 +3630,7 @@ impl Default for Config {
         Self {
             node_name: hostname(),
             mesh: Mesh::default(),
-            runtime: Runtime::default(),
+            runtime: runtimes::Runtimes::default(),
             repo: Vec::new(),
             live_repo: LiveRepos::default(),
             recorded: Default::default(),
@@ -4567,8 +3672,6 @@ impl Default for Config {
                 experimental: Vec::new(),
             },
             boundary: Boundary {
-                podman: String::new(),
-                gateway_container: "tracon-gw".into(),
                 stop_timeout_secs: 10,
                 auto_reconcile: true,
                 resource_prefix: DEFAULT_RESOURCE_PREFIX.into(),
@@ -4910,14 +4013,6 @@ impl Config {
         let _ = RESOURCE_PREFIX.set(self.boundary.resource_prefix.clone());
     }
 
-    /// The defaults a node on this host runs with no `node.toml`: those of
-    /// [`Config::default`], on this host's runtime kind.
-    pub fn for_host() -> Self {
-        let mut config = Self::default();
-        config.runtime.kind = RuntimeKind::for_host();
-        config
-    }
-
     /// Strict load for `serve`, `setup` and `check-boundary`: a file that
     /// exists but does not parse is an error, so a typo cannot silently drop
     /// the whole configuration, or have the boundary set up on defaults that
@@ -4943,13 +4038,18 @@ impl Config {
                     }
                     None => text,
                 };
+                let text = runtimes_migration::migrate_file(path, text);
                 let text = limits::migrate_file(path, text);
                 let text = crate::catalogue::strip_removed_keys_file(path, text);
                 Self::from_toml_with(&text, path, HostRules::here())
             }
-            // No file is a node on its defaults; one that is there and
-            // cannot be read is as wrong as one that does not parse.
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::for_host()),
+            // No file is a node on its defaults, as one from before runtimes
+            // were tables reads: on the runtime it ran then, until `tracon
+            // setup` writes the file. One that is there and cannot be read is
+            // as wrong as one that does not parse.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                Self::from_toml_with(&migrated_text(""), path, HostRules::here())
+            }
             Err(error) => Err(format!("{}: {error}", path.display())),
         }
     }
@@ -4978,16 +4078,26 @@ impl Config {
             }
             None => text,
         };
+        let value: toml::Value =
+            toml::from_str(text).map_err(|error| format!("{}: {error}", path.display()))?;
+        runtimes::refuse_retired(&value).map_err(|error| format!("{}: {error}", path.display()))?;
         let mut config: Self =
             toml::from_str(text).map_err(|error| format!("{}: {error}", path.display()))?;
         // From the text, not the struct: a file with no
         // `[providers]` at all deserializes to the defaults whole.
         config.declared_providers = declared_providers(text);
-        if let Some(kind) = host.default_kind.filter(|_| !names_runtime_kind(text)) {
-            config.runtime.kind = kind;
-        }
-        validate_runtime_kind(config.runtime.kind, host.mac)
+        let mut notes = Vec::new();
+        config
+            .runtime
+            .settle(
+                value.get("runtime").and_then(toml::Value::as_table),
+                host,
+                &mut notes,
+            )
             .map_err(|error| format!("{}: {error}", path.display()))?;
+        for note in notes {
+            tracing::warn!("{}: {note}", path.display());
+        }
         for (name, provider) in default_providers() {
             config.providers.entry(name).or_insert(provider);
         }
@@ -4996,44 +4106,11 @@ impl Config {
             tracing::warn!("{}: {warning}", path.display());
         }
         config.retired = RetiredNames::from_text(text);
-        refuse_retired_podman_switches(text, config.runtime.kind)
-            .map_err(|error| format!("{}: {error}", path.display()))?;
-        for key in ignored_podman_switches(text, config.runtime.kind) {
-            tracing::warn!(
-                "{}: [runtime.podman] {key} is ignored; Podman always runs that way now, so \
-                 the line can go",
-                path.display()
-            );
-        }
-        refuse_kubernetes_without_protocol(text, config.runtime.kind)
-            .map_err(|error| format!("{}: {error}", path.display()))?;
-        if config.runtime.kind == RuntimeKind::Kubernetes
-            && kubernetes_sandbox_protocol(text) == Some(true)
-        {
-            tracing::warn!(
-                "{}: [runtime.kubernetes] sandbox_protocol is ignored; Kubernetes always runs \
-                 that way now, so the line can go",
-                path.display()
-            );
-        }
-        for key in retired_kubernetes_keys(text, config.runtime.kind) {
-            tracing::warn!(
-                "{}: {key} configured the harness pods, which were removed; it is ignored, \
-                 and the line can go",
-                path.display()
-            );
-        }
         for key in retired_boundary_keys(text) {
             tracing::warn!(
                 "{}: {key} configured the gateway container or the harness images, which \
                  were removed; it only names what an upgraded node removes, and can go once \
                  `tracon setup` has run",
-                path.display()
-            );
-        }
-        for key in retired_reserve_memory(text) {
-            tracing::warn!(
-                "{}: {key} is ignored; this node's machine is no longer measured, and                  sandboxes on this runtime are bounded by max_sessions and max_checks, so                  the line can go",
                 path.display()
             );
         }
@@ -5122,11 +4199,6 @@ impl Config {
             .map_err(|error| format!("{}: {error}", path.display()))?;
         validate_models(&config.providers)
             .map_err(|error| format!("{}: {error}", path.display()))?;
-        config
-            .runtime
-            .kubernetes
-            .validate()
-            .map_err(|error| format!("{}: {error}", path.display()))?;
         if let Some(contact) = config.notify.contact.as_deref() {
             validate_contact(contact).map_err(|error| format!("{}: {error}", path.display()))?;
         }
@@ -5136,6 +4208,18 @@ impl Config {
             .map_err(|error| format!("{}: [harness] id: {error}", path.display()))?;
         Ok(config)
     }
+}
+
+/// `text` as a start reads it, without writing anything: the retired
+/// harness, the runtimes and the old limit spellings migrated in memory, as
+/// a start migrates the file itself.
+pub fn migrated_text(text: &str) -> String {
+    let text = match crate::legacy::migrate_config(text) {
+        Some(migration) => migration.text,
+        None => text.to_string(),
+    };
+    let text = runtimes_migration::migrate(&text).map_or(text, |(migrated, _)| migrated);
+    limits::migrate(&text).map_or(text, |(migrated, _)| migrated)
 }
 
 /// The table `value` serializes as, less every key whose value is what
@@ -5373,15 +4457,16 @@ mod tests {
         std::fs::write(&pem, crate::remote::public_key_pem(key.verifying_key())).unwrap();
         let node = |runtime: &str, remote: &str| {
             format!(
-                "[runtime]\nkind = \"{runtime}\"\n[remote]\nenabled = true\n{remote}\
+                "[runtime.{runtime}]\n[remote]\nenabled = true\n{remote}\
                  [[remote.gateway]]\nname = \"homelab\"\nissuer = \"gw\"\n\
                  audience = \"tracon-remote\"\npublic_key = \"{}\"\nchannels = [\"personal\"]\n",
                 pem.display()
             )
         };
 
+        use crate::driver::kubernetes::table::{settings, KUBE_SANDBOX_PORT};
         let cfg = load(&node("kubernetes", "")).unwrap();
-        assert_eq!(cfg.runtime.kubernetes.sandbox_port, KUBE_SANDBOX_PORT);
+        assert_eq!(settings(&cfg).sandbox_port, KUBE_SANDBOX_PORT);
         assert_ne!(cfg.remote.listen.port(), KUBE_SANDBOX_PORT);
 
         let error = load(&node("kubernetes", "listen = \"0.0.0.0:7426\"\n")).unwrap_err();
@@ -5389,16 +4474,16 @@ mod tests {
         assert!(error.contains("runtime.kubernetes.sandbox_port"), "{error}");
         assert!(error.contains("(7427 is free)"), "{error}");
 
-        let set = node("kubernetes", "listen = \"0.0.0.0:7500\"\n")
-            + "[runtime.kubernetes]\nsandbox_port = 7500\n";
+        let set = node("kubernetes", "listen = \"0.0.0.0:7500\"\n").replacen(
+            "[runtime.kubernetes]\n",
+            "[runtime.kubernetes]\nsandbox_port = 7500\n",
+            1,
+        );
         let error = load(&set).unwrap_err();
         assert!(error.contains("runtime.kubernetes.sandbox_port"), "{error}");
 
         let cfg = load(&node("podman", "listen = \"127.0.0.1:7426\"\n")).unwrap();
-        assert_eq!(
-            cfg.remote.listen.port(),
-            cfg.runtime.kubernetes.sandbox_port
-        );
+        assert_eq!(cfg.remote.listen.port(), KUBE_SANDBOX_PORT);
     }
 
     /// Plugin pages were once served on loopback ports of their own
@@ -5594,14 +4679,11 @@ mod tests {
     #[test]
     fn every_retired_digitalocean_key_loads_is_named_and_changes_nothing() {
         let without = r#"
-[runtime]
-kind = "kubernetes"
+[runtime.kubernetes]
+max_sessions = 4
 
 [runtime.kubernetes.builder]
 registry = "registry.example.com/acme"
-
-[placement]
-local_limit = 4
 
 [placement.channel.acme]
 client = true
@@ -5612,15 +4694,14 @@ path = "acme/site"
 memory = "4Gi"
 "#;
         let with = r#"
-[runtime]
-kind = "kubernetes"
+[runtime.kubernetes]
+max_sessions = 4
 
 [runtime.kubernetes.builder]
 registry = "registry.example.com/acme"
 do_token_file = "/etc/tracon/do-token"
 
 [placement]
-local_limit = 4
 digitalocean = "overflow"
 
 [placement.channel.acme]
@@ -5654,7 +4735,6 @@ base = "coding-base-2"
                 "[placement] digitalocean",
                 "[placement.channel.acme] forbid_digitalocean",
                 "[[placement.repo]] forbid_digitalocean",
-                "[runtime.kubernetes.builder] do_token_file",
             ]
         );
         assert!(strip_retired_digitalocean_keys(without).is_none());
@@ -5682,84 +4762,68 @@ base = "coding-base-2"
         Config::from_toml(inline, path).unwrap();
     }
 
-    /// A Mac runs Apple Containerization and nothing else: a file that names
-    /// no kind runs it there, and one that names Podman is refused with the
-    /// way over. Elsewhere Podman stays the default.
+    /// A runtime is what a table declares, and nothing else: a file with
+    /// none runs no sandboxes. A Mac refuses Podman with the way over; a
+    /// file read without a host's rules says only what it says. A node with
+    /// no file at all reads as one from before runtimes were tables: on
+    /// this machine's runtime.
     #[test]
-    fn a_mac_runs_apple_and_refuses_podman() {
-        assert_eq!(RuntimeKind::for_host_on(true), RuntimeKind::Apple);
-        assert_eq!(RuntimeKind::for_host_on(false), RuntimeKind::Podman);
-        let refused = validate_runtime_kind(RuntimeKind::Podman, true).unwrap_err();
-        assert!(refused.contains("kind = \"apple\""), "{refused}");
-        assert!(refused.contains("container system start"), "{refused}");
-        assert!(validate_runtime_kind(RuntimeKind::Apple, true).is_ok());
-        assert!(validate_runtime_kind(RuntimeKind::Kubernetes, true).is_ok());
-        assert!(validate_runtime_kind(RuntimeKind::Podman, false).is_ok());
-
-        assert!(names_runtime_kind("[runtime]\nkind = \"podman\"\n"));
-        assert!(!names_runtime_kind(
-            "[runtime.podman]\nsandbox_init = true\n"
-        ));
-        assert!(!names_runtime_kind(""));
-
+    fn a_runtime_is_declared_and_a_mac_refuses_podman() {
+        use crate::config::runtimes::Host;
+        use crate::provider::ProviderKind;
         let path = Path::new("node.toml");
-        let podman = "[runtime]\nkind = \"podman\"\n";
-        // A Mac's own file: no kind is Apple, Podman is refused.
-        let mac = HostRules::of_host(true);
-        assert_eq!(
-            Config::from_toml_with("", path, mac).unwrap().runtime.kind,
-            RuntimeKind::Apple
-        );
+        let podman = "[runtime.podman]\n";
+        let mac = HostRules::of(Host {
+            mac: true,
+            pod: false,
+        });
+        let linux = HostRules::of(Host {
+            mac: false,
+            pod: false,
+        });
         let refused = Config::from_toml_with(podman, path, mac).unwrap_err();
         assert!(refused.contains("not supported on macOS"), "{refused}");
-        // Anywhere else's own file: no kind is Podman.
-        let linux = HostRules::of_host(false);
+        assert!(refused.contains("[runtime.apple]"), "{refused}");
+        assert!(refused.contains("container system start"), "{refused}");
+        for text in ["[runtime.apple]\n", "[runtime.kubernetes]\n"] {
+            assert!(Config::from_toml_with(text, path, mac).is_ok(), "{text}");
+        }
         assert_eq!(
-            Config::from_toml_with("", path, linux)
+            Config::from_toml_with(podman, path, linux)
                 .unwrap()
                 .runtime
-                .kind,
-            RuntimeKind::Podman
-        );
-        assert!(Config::from_toml_with(podman, path, linux).is_ok());
-        // A file read without a host's rules says only what it says.
-        assert_eq!(
-            Config::from_toml("", path).unwrap().runtime.kind,
-            RuntimeKind::default()
+                .kind(),
+            Some(ProviderKind::Podman)
         );
         assert!(Config::from_toml(podman, path).is_ok());
-        // Another node's: the kind it runs where its file names none, and
-        // nothing refused for this host's sake.
-        let peer_mac = HostRules::peer(Some(RuntimeKind::Apple));
-        assert_eq!(
-            Config::from_toml_with("", path, peer_mac)
+        for host in [mac, linux, HostRules::NEUTRAL] {
+            let none = Config::from_toml_with("[runtime]\n", path, host).unwrap();
+            assert!(none.runtime.is_empty());
+            assert!(Config::from_toml_with("", path, host)
                 .unwrap()
                 .runtime
-                .kind,
-            RuntimeKind::Apple
-        );
-        assert_eq!(
-            Config::from_toml_with(podman, path, HostRules::peer(None))
-                .unwrap()
-                .runtime
-                .kind,
-            RuntimeKind::Podman
-        );
+                .is_empty());
+        }
 
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("node.toml");
         let missing = Config::try_load_from(&file).unwrap();
-        assert_eq!(missing.runtime.kind, RuntimeKind::for_host());
+        let here = match cfg!(target_os = "macos") {
+            true => ProviderKind::Apple,
+            false => ProviderKind::Podman,
+        };
+        assert_eq!(missing.runtime.kind(), Some(here));
+        assert!(!file.exists(), "a load writes no file that is not there");
         // This node's own file is held to this host's rules.
         std::fs::write(&file, podman).unwrap();
-        match HOST_IS_MAC {
+        match cfg!(target_os = "macos") {
             true => {
                 let refused = Config::try_load_from(&file).unwrap_err();
                 assert!(refused.contains("not supported on macOS"), "{refused}");
             }
             false => assert_eq!(
-                Config::try_load_from(&file).unwrap().runtime.kind,
-                RuntimeKind::Podman
+                Config::try_load_from(&file).unwrap().runtime.kind(),
+                Some(ProviderKind::Podman)
             ),
         }
     }
@@ -5782,107 +4846,19 @@ base = "coding-base-2"
         );
     }
 
-    /// A retired `[runtime.podman]` switch turned off is refused on a Podman
-    /// node, naming every one and the way over; turned on it only asks for
-    /// what always happens. Another kind's node is not refused for a table it
-    /// does not read.
-    #[test]
-    fn a_retired_podman_switch_turned_off_is_refused_with_the_way_over() {
-        let load = |text: &str| Config::from_toml(text, Path::new("node.toml"));
-        assert!(load("").is_ok());
-        let on = "[runtime.podman]\nsandbox_protocol = true\nsandbox_images = true\nsandbox_init = true\n";
-        assert!(load(on).unwrap().runtime.podman.sandbox_init);
-
-        let error = load("[runtime.podman]\nsandbox_tunnels = false\nsandbox_images = false\n")
-            .unwrap_err();
-        assert!(error.contains("node.toml"), "{error}");
-        assert!(
-            error
-                .contains("sandbox_tunnels = false, sandbox_images = false is no longer supported"),
-            "{error}"
-        );
-        assert!(error.contains("Delete the lines"), "{error}");
-        assert!(error.contains("tracon gc --legacy"), "{error}");
-        let one = load("[runtime.podman]\nsandbox_protocol = false\n").unwrap_err();
-        assert!(one.contains("Delete the line and"), "{one}");
-
-        let kube = "[runtime]\nkind = \"kubernetes\"\n[runtime.podman]\nsandbox_protocol = false\n";
-        assert!(refuse_retired_podman_switches(kube, RuntimeKind::Kubernetes).is_ok());
-        assert_eq!(
-            retired_podman_switches(on),
-            [("sandbox_protocol", true), ("sandbox_images", true)]
-        );
-        assert!(retired_podman_switches("[runtime.podman]\nsandbox_init = true\n").is_empty());
-        assert_eq!(
-            ignored_podman_switches(on, RuntimeKind::Podman),
-            ["sandbox_protocol", "sandbox_images"]
-        );
-        assert!(ignored_podman_switches(on, RuntimeKind::Kubernetes).is_empty());
-        assert!(ignored_podman_switches(on, RuntimeKind::Apple).is_empty());
-    }
-
-    /// `[runtime.kubernetes] sandbox_protocol = false` is refused on a
-    /// Kubernetes node with the way over; `true` asks for what always
-    /// happens. The keys only harness pods read still load, and are named.
-    /// Another kind's node does not read the table.
-    #[test]
-    fn kubernetes_without_the_protocol_is_refused_with_the_way_over() {
-        let load = |text: &str| Config::from_toml(text, Path::new("node.toml"));
-        let kube = "[runtime]\nkind = \"kubernetes\"\n[runtime.kubernetes]\n";
-        let error = load(&format!("{kube}sandbox_protocol = false\n")).unwrap_err();
-        assert!(error.contains("node.toml"), "{error}");
-        assert!(
-            error.contains("sandbox_protocol = false is no longer supported"),
-            "{error}"
-        );
-        assert!(error.contains("deploy/kubernetes/base"), "{error}");
-        assert!(error.contains("`build` steps"), "{error}");
-
-        let retired = format!(
-            "{kube}sandbox_protocol = true\nharness_image = \"ghcr.io/o/h:1\"\n\
-             state_claim = \"tracon-state\"\nuid = 1000\nharness_home = \"/home/agent\"\n"
-        );
-        let cfg = load(&retired).unwrap();
-        assert_eq!(cfg.runtime.kind, RuntimeKind::Kubernetes);
-        assert_eq!(kubernetes_sandbox_protocol(&retired), Some(true));
-        assert_eq!(
-            retired_kubernetes_keys(&retired, RuntimeKind::Kubernetes),
-            [
-                "runtime.kubernetes.harness_image",
-                "runtime.kubernetes.state_claim",
-                "runtime.kubernetes.uid",
-                "runtime.kubernetes.harness_home",
-            ]
-        );
-        assert!(retired_kubernetes_keys(&retired, RuntimeKind::Podman).is_empty());
-        let podman = "[runtime.kubernetes]\nsandbox_protocol = false\n";
-        assert!(refuse_kubernetes_without_protocol(podman, RuntimeKind::Podman).is_ok());
-        assert!(load(podman).is_ok());
-    }
-
-    /// #1581: `reserve_memory` under `[runtime.apple]` or `[runtime.podman]`
-    /// still loads, is named for the log line, and changes nothing;
-    /// `max_checks` is 2 on a machine when unset and none on a cluster.
+    /// #1581: `reserve_memory` under `[runtime.podman]` still loads and
+    /// changes nothing; `max_checks` is 2 on a machine when unset and none
+    /// on a cluster.
     #[test]
     fn a_retired_reserve_memory_loads_and_max_checks_defaults_to_two() {
-        let text = "[runtime]\nkind = \"podman\"\n[runtime.podman]\nreserve_memory = \"2G\"\n\
-                    [runtime.apple]\nreserve_memory = \"bogus\"\n";
+        let text = "[runtime.podman]\nreserve_memory = \"2G\"\n";
         let cfg = Config::from_toml(text, Path::new("node.toml")).unwrap();
-        assert_eq!(
-            retired_reserve_memory(text),
-            [
-                "[runtime.apple] reserve_memory",
-                "[runtime.podman] reserve_memory"
-            ]
-        );
         assert_eq!(cfg.local_max_checks(), Some(2));
-        let one = "[runtime]\nkind = \"podman\"\n[runtime.podman]\nmax_checks = 1\n";
+        let one = "[runtime.podman]\nmax_checks = 1\n";
         let cfg = Config::from_toml(one, Path::new("node.toml")).unwrap();
         assert_eq!(cfg.local_max_checks(), Some(1));
-        assert!(retired_reserve_memory(one).is_empty());
-        let mut kube = Config::default();
-        kube.runtime.kind = RuntimeKind::Kubernetes;
-        assert_eq!(kube.local_max_checks(), None);
+        assert_eq!(Config::pod_hosted().local_max_checks(), None);
+        assert_eq!(Config::default().local_max_checks(), None);
     }
 
     /// #1236: an old `node.toml` that still sets `[supervision] checks`
@@ -5906,7 +4882,7 @@ base = "coding-base-2"
     fn retired_boundary_keys_load_are_named_and_name_what_to_remove() {
         let text = "[boundary]\nnetwork = \"scratch-int\"\nsubnet = \"10.89.7.0/24\"\n\
                     harness_image = \"localhost/scratch-harness-claude\"\nstart_machine = true\n\
-                    gateway_container = \"scratch-gw\"\n[harness]\nnative_binary = \"/x\"\n";
+                    [harness]\nnative_binary = \"/x\"\n";
         let cfg = Config::from_toml(text, Path::new("node.toml")).unwrap();
         assert_eq!(
             retired_boundary_keys(text),
@@ -5927,7 +4903,6 @@ base = "coding-base-2"
                 harness_image: "localhost/scratch-harness-claude".into(),
             }
         );
-        assert_eq!(cfg.boundary.gateway_container, "scratch-gw");
         let fresh = Config::from_toml("", Path::new("node.toml")).unwrap();
         assert_eq!(fresh.retired, RetiredNames::default());
         assert!(retired_boundary_keys("").is_empty());
@@ -6423,10 +5398,6 @@ base = "coding-base-2"
         assert_eq!(parsed.embed.batch, d.embed.batch);
         assert_eq!(parsed.embed.context_tokens, d.embed.context_tokens);
         assert_eq!(
-            parsed.boundary.gateway_container,
-            d.boundary.gateway_container
-        );
-        assert_eq!(
             parsed.providers["anthropic"].upstream,
             d.providers["anthropic"].upstream
         );
@@ -6653,12 +5624,8 @@ base = "coding-base-2"
             format!("{runtime}\n[[repo]]\npath = \"/srv/code/app\"\nbuild = [\"apt-get update\"]\n")
         };
         Config::from_toml(&toml(""), Path::new("node.toml")).unwrap();
-        Config::from_toml(&toml("[runtime]\nkind = \"apple\""), Path::new("node.toml")).unwrap();
-        Config::from_toml(
-            &toml("[runtime]\nkind = \"kubernetes\""),
-            Path::new("node.toml"),
-        )
-        .unwrap();
+        Config::from_toml(&toml("[runtime.apple]"), Path::new("node.toml")).unwrap();
+        Config::from_toml(&toml("[runtime.kubernetes]"), Path::new("node.toml")).unwrap();
     }
 
     /// Credentials are lent only to the default branch's preparation, which
@@ -7163,202 +6130,6 @@ models = []
                 .contact
                 .as_deref(),
             Some("mailto:ops@example.org")
-        );
-    }
-
-    /// Every sandbox pod renders explicit requests and a memory limit, so a
-    /// namespace's LimitRange never fills in a default the node did not
-    /// choose; a check gets more than a session because a test suite with a
-    /// browser needs it.
-    #[test]
-    fn an_internal_block_that_does_not_parse_is_refused_at_load() {
-        let mut k = Config::default().runtime.kubernetes;
-        k.internal_cidrs = vec!["203.0.113.0/24".into(), "64:ff9b::/96".into()];
-        k.validate().unwrap();
-        k.internal_cidrs.push("10.0.0.0/33".into());
-        let why = k.validate().unwrap_err();
-        assert!(
-            why.starts_with("runtime.kubernetes.internal_cidrs:"),
-            "{why}"
-        );
-        assert!(why.contains("10.0.0.0/33"), "{why}");
-
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("node.toml");
-        std::fs::write(
-            &path,
-            "[runtime.kubernetes]\ninternal_cidrs = [\"public-pods\"]\n",
-        )
-        .unwrap();
-        let why = Config::try_load_from(&path).unwrap_err();
-        assert!(why.contains("internal_cidrs"), "{why}");
-    }
-
-    #[test]
-    fn kubernetes_pods_are_sized_by_default() {
-        let k = Config::default().runtime.kubernetes;
-        k.validate().unwrap();
-        let session = k.resources.session();
-        assert_eq!(session.cpu_request, "250m");
-        assert_eq!(session.memory_request, "1Gi");
-        assert_eq!(session.memory_limit, "4Gi");
-        assert_eq!(session.cpu_limit, None);
-        let command = k.resources.command();
-        assert_eq!(command.cpu_request, "500m");
-        assert_eq!(command.memory_request, "2Gi");
-        assert_eq!(command.memory_limit, "4Gi");
-        assert_eq!(command.cpu_limit, None);
-        let probe = k.resources.probe();
-        assert_eq!(probe.cpu_request, "100m");
-        assert_eq!(probe.memory_request, "128Mi");
-        assert_eq!(probe.memory_limit, "512Mi");
-        assert_eq!(probe.cpu_limit, None);
-        assert!(k.image_pull_secrets.is_empty());
-        assert_eq!(k.shm_size, "1Gi");
-    }
-
-    /// A table that changes one value keeps its own kind's defaults for the
-    /// rest, not the other kind's.
-    #[test]
-    fn a_partial_resources_table_keeps_its_kinds_defaults() {
-        let cfg: Config = toml::from_str(
-            r#"
-            [runtime.kubernetes]
-            image_pull_secrets = ["registry-tracon"]
-            shm_size = "512Mi"
-            [runtime.kubernetes.resources.command]
-            memory_limit = "6Gi"
-            cpu_limit = "3"
-            "#,
-        )
-        .unwrap();
-        let k = &cfg.runtime.kubernetes;
-        k.validate().unwrap();
-        let command = k.resources.command();
-        assert_eq!(command.memory_limit, "6Gi");
-        assert_eq!(command.memory_request, "2Gi");
-        assert_eq!(command.cpu_limit.as_deref(), Some("3"));
-        assert_eq!(
-            k.resources.session(),
-            Config::default().runtime.kubernetes.resources.session()
-        );
-        assert_eq!(k.image_pull_secrets, ["registry-tracon"]);
-        assert_eq!(k.shm_size, "512Mi");
-    }
-
-    #[test]
-    fn kubernetes_sizing_the_api_would_refuse_is_refused_at_load() {
-        let refused = |toml_text: &str, needle: &str| {
-            let dir = tempfile::tempdir().unwrap();
-            let path = dir.path().join("node.toml");
-            std::fs::write(&path, toml_text).unwrap();
-            let error = Config::try_load_from(&path).unwrap_err();
-            assert!(error.contains(needle), "{needle}: {error}");
-        };
-        refused(
-            "[runtime.kubernetes.resources.session]\nmemory_request = \"6Gi\"\n",
-            "runtime.kubernetes.resources.session.memory_limit (4Gi) is below memory_request (6Gi)",
-        );
-        refused(
-            "[runtime.kubernetes.resources.command]\ncpu_request = \"2\"\ncpu_limit = \"1500m\"\n",
-            "resources.command.cpu_limit (1500m) is below cpu_request (2)",
-        );
-        refused(
-            "[runtime.kubernetes.resources.command]\nmemory_limit = \"4 GB\"\n",
-            "resources.command.memory_limit: \"4 GB\" is not a quantity",
-        );
-        refused(
-            "[runtime.kubernetes]\nshm_size = \"8Gi\"\n",
-            "shm_size (8Gi) is larger than",
-        );
-        refused(
-            "[runtime.kubernetes]\nshm_size = \"0\"\n",
-            "not a positive quantity",
-        );
-        refused(
-            "[runtime.kubernetes]\nimage_pull_secrets = [\"Registry_Creds\"]\n",
-            "\"Registry_Creds\" is not a Secret name",
-        );
-        // Equal is allowed: a Guaranteed pod is a limit that meets its request.
-        let mut k = Config::default().runtime.kubernetes;
-        k.resources.command.memory_limit = Some("2048Mi".into());
-        k.resources.command.cpu_limit = Some("0.5".into());
-        k.validate().unwrap();
-    }
-
-    /// A pool is read as Kubernetes spells a node selector and its
-    /// tolerations, and what the API server would refuse at every pod
-    /// create is refused at load; left out, there is none.
-    #[test]
-    fn a_sandbox_pool_is_read_and_checked_at_load() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("node.toml");
-        std::fs::write(
-            &path,
-            "[runtime.kubernetes.pool]\n\
-             node_selector = { workload = \"tracon-sandbox\" }\n\
-             tolerations = [{ key = \"workload\", value = \"tracon-sandbox\", effect = \"NoSchedule\" }]\n",
-        )
-        .unwrap();
-        let pool = Config::try_load_from(&path)
-            .unwrap()
-            .runtime
-            .kubernetes
-            .pool;
-        assert!(pool.is_set());
-        assert_eq!(pool.node_selector["workload"], "tracon-sandbox");
-        assert_eq!(pool.scale_up_grace_secs, 600);
-        let toleration = &pool.tolerations[0];
-        assert!(toleration.tolerates("workload", "tracon-sandbox", "NoSchedule"));
-        assert!(!toleration.tolerates("workload", "minecraft", "NoSchedule"));
-        assert!(!toleration.tolerates("workload", "tracon-sandbox", "NoExecute"));
-        let any = KubeToleration {
-            operator: "Exists".into(),
-            ..Default::default()
-        };
-        assert!(any.tolerates("anything", "at-all", "NoExecute"));
-        assert!(!Config::default().runtime.kubernetes.pool.is_set());
-
-        let refused = |toml_text: &str, needle: &str| {
-            std::fs::write(&path, toml_text).unwrap();
-            let error = Config::try_load_from(&path).unwrap_err();
-            assert!(error.contains(needle), "{needle}: {error}");
-        };
-        refused(
-            "[runtime.kubernetes.pool]\ntolerations = [{ key = \"workload\", operator = \"Exists\" }]\n",
-            "tolerations without a node_selector",
-        );
-        refused(
-            "[runtime.kubernetes.pool]\nnode_selector = { \"a b\" = \"x\" }\n",
-            "\"a b\" is not a label key",
-        );
-        refused(
-            "[runtime.kubernetes.pool]\nnode_selector = { workload = \"-x\" }\n",
-            "\"-x\" (workload) is not a label value",
-        );
-        refused(
-            "[runtime.kubernetes.pool]\nnode_selector = { workload = \"x\" }\n\
-             tolerations = [{ key = \"workload\", operator = \"Is\" }]\n",
-            "operator \"Is\" is neither Equal nor Exists",
-        );
-        refused(
-            "[runtime.kubernetes.pool]\nnode_selector = { workload = \"x\" }\n\
-             tolerations = [{ key = \"workload\", effect = \"NoRun\" }]\n",
-            "effect \"NoRun\"",
-        );
-        refused(
-            "[runtime.kubernetes.pool]\nnode_selector = { workload = \"x\" }\n\
-             tolerations = [{ key = \"workload\", operator = \"Exists\", value = \"x\" }]\n",
-            "names a value with operator Exists",
-        );
-        refused(
-            "[runtime.kubernetes.pool]\nnode_selector = { workload = \"x\" }\n\
-             tolerations = [{ value = \"x\" }]\n",
-            "is not a taint key",
-        );
-        refused(
-            "[runtime.kubernetes.pool]\nnode_selector = { workload = \"x\" }\nscale_up_grace_secs = 0\n",
-            "scale_up_grace_secs must be at least 1",
         );
     }
 

@@ -2657,7 +2657,7 @@ mod tests {
             toml::from_str("[runtime.podman]\nsandbox_protocol = true\nsandbox_images = true\n")
                 .unwrap();
         let mut apple = Config::pod_hosted();
-        apple.runtime.kind = crate::config::RuntimeKind::Apple;
+        apple.runtime = crate::config::Runtimes::of("apple");
         sandboxed.sandbox.base_image = Some("ghcr.io/x/tracon-sandbox-base:1".into());
         let mut bundled = vec![apple, Config::pod_hosted()];
         if cfg!(target_os = "linux") {
@@ -2820,7 +2820,7 @@ mod tests {
              && git commit -qam scratch && git update-ref refs/remotes/origin/main HEAD",
         );
         let mut cfg = Config::pod_hosted();
-        cfg.runtime.kind = crate::config::RuntimeKind::Apple;
+        cfg.runtime = crate::config::Runtimes::of("apple");
         cfg.repo = vec![entry(tmp.path())];
         let cfg = Arc::new(cfg);
         let store = Arc::new(Store::open_in_memory().unwrap());

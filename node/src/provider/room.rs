@@ -145,7 +145,7 @@ pub(crate) mod tests {
     #[test]
     fn a_repositorys_figure_sizes_what_a_session_needs_here() {
         let mut cfg = Config::default();
-        cfg.runtime.apple.memory = "6G".into();
+        cfg.runtime.common_mut("apple").memory = "6G".into();
         let room = HostRoom::new(
             crate::provider::described::of(crate::provider::ProviderKind::Apple),
             &Arc::new(cfg),

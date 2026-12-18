@@ -97,7 +97,7 @@ pub fn limit(
     let described = described::of(runtime);
     let live = cfg.live();
     let figures = described.figures(&live);
-    let harness = match live.runtime.harness_memory.trim() {
+    let harness = match live.sandbox.harness_memory.trim() {
         "" => HARNESS_MEMORY,
         set => parse_size(set).unwrap_or(HARNESS_MEMORY),
     };
@@ -252,7 +252,7 @@ mod tests {
     #[test]
     fn the_figure_is_the_runtimes_unless_a_requirement_raises_it() {
         let mut cfg = Config::default();
-        cfg.runtime.podman.memory = "2G".into();
+        cfg.runtime.common_mut("podman").memory = "2G".into();
         let own = limit(&cfg, ProviderKind::Podman, None, None, false);
         assert_eq!(
             (own.bytes, own.key),
@@ -280,7 +280,7 @@ mod tests {
     fn a_repositorys_figure_sizes_its_checks_and_with_the_harness_its_sessions() {
         const GI: u64 = 1 << 30;
         let mut cfg = Config::default();
-        cfg.runtime.apple.memory = "6G".into();
+        cfg.runtime.common_mut("apple").memory = "6G".into();
         fn at(
             cfg: &Config,
             figure: Option<u64>,
@@ -318,9 +318,9 @@ mod tests {
             (Some(2), "repo.memory", 0)
         );
         // Raised to the floor; held to the ceiling.
-        cfg.runtime.apple.min_memory = "3G".into();
-        cfg.runtime.apple.max_memory = "8G".into();
-        cfg.runtime.harness_memory = "2G".into();
+        cfg.runtime.common_mut("apple").min_memory = "3G".into();
+        cfg.runtime.common_mut("apple").max_memory = "8G".into();
+        cfg.sandbox.harness_memory = "2G".into();
         assert_eq!(
             at(&cfg, Some(2 * GI), None, true),
             (Some(3), "runtime.apple.min_memory", 0)

@@ -58,29 +58,35 @@ use std::sync::OnceLock;
 use super::Config;
 use crate::config_schema::PathKind;
 
-/// Every key the guard checks, with the rules that hold it. A test holds
-/// this list to `config_schema::KEYS`.
-pub const GUARDED: &[(&str, PathKind)] = &[
-    ("boundary.podman", PathKind::Executable),
+/// Every key the guard checks outside the runtimes' tables, with the rules
+/// that hold it; each driver lists its own (`runtimes::Table::guarded`).
+const SHARED: &[(&str, PathKind)] = &[
     ("publish.gh", PathKind::Executable),
     ("publish.glab", PathKind::Executable),
     ("publish.git", PathKind::Executable),
-    ("runtime.kubernetes.builder.buildctl", PathKind::Executable),
-    ("runtime.apple.container", PathKind::Executable),
     ("provider_cli.binary", PathKind::Executable),
     ("mcp_server.command", PathKind::Executable),
-    ("runtime.kubernetes.builder.tls_dir", PathKind::SecretDir),
-    (
-        "runtime.kubernetes.builder.docker_config",
-        PathKind::SecretDir,
-    ),
-    ("runtime.kubernetes.state_mount", PathKind::Mount),
     ("embed.api_key_file", PathKind::SecretFile),
     ("remote.gateway.public_key", PathKind::SecretFile),
     ("docs.export_dir", PathKind::WriteDir),
     ("session.worktree_root", PathKind::Root),
     ("external.repo_roots", PathKind::Root),
 ];
+
+/// Every key the guard checks, with the rules that hold it. A test holds
+/// this list to `config_schema::KEYS`.
+pub static GUARDED: std::sync::LazyLock<Vec<(&'static str, PathKind)>> =
+    std::sync::LazyLock::new(|| {
+        let mut guarded = SHARED.to_vec();
+        guarded.extend(drivers_guarded().map(|spec| (spec.key, spec.kind)));
+        guarded
+    });
+
+fn drivers_guarded() -> impl Iterator<Item = &'static crate::config::runtimes::Guarded> {
+    crate::driver::registry::DRIVERS
+        .iter()
+        .flat_map(|def| def.table.guarded)
+}
 
 /// The keys whose reader expands a leading `~/` to the operator's home.
 const EXPANDS_HOME: &[&str] = &[
@@ -95,13 +101,12 @@ const EXPANDS_HOME: &[&str] = &[
 /// it in a directory, that an agent chose.
 fn program_names(key: &str) -> &'static [&'static str] {
     match key {
-        "boundary.podman" => &["podman", "podman-remote"],
         "publish.gh" => &["gh"],
         "publish.glab" => &["glab"],
         "publish.git" => &["git"],
-        "runtime.kubernetes.builder.buildctl" => &["buildctl"],
-        "runtime.apple.container" => &["container"],
-        _ => &[],
+        _ => drivers_guarded()
+            .find(|spec| spec.key == key)
+            .map_or(&[], |spec| spec.programs),
     }
 }
 
@@ -614,10 +619,15 @@ impl Guard {
             Origin::StateDir,
             layout.state_dir.clone(),
         )];
-        // Only a pod's claim, by the file as well as the environment.
-        let pod = configs
-            .iter()
-            .any(|cfg| cfg.runtime.kind == super::RuntimeKind::Kubernetes);
+        // Only a pod's claim, by the file as well as the environment: a
+        // node that declares a runtime whose sandboxes write the state
+        // volume.
+        let pod = configs.iter().any(|cfg| {
+            cfg.runtime
+                .all()
+                .iter()
+                .any(|runtime| runtime.def.table.mount.is_some())
+        });
         if let Some(volume) = layout.state_volume.as_ref().filter(|_| pod) {
             agent_roots.push(Place::of(
                 "the state volume",
@@ -630,13 +640,10 @@ impl Guard {
         }
         let mut worktree_roots = Vec::new();
         for cfg in configs {
-            let mount = &cfg.runtime.kubernetes.state_mount;
-            if mount.is_absolute() {
-                agent_roots.push(Place::of(
-                    "the state volume",
-                    Origin::StateVolume,
-                    mount.clone(),
-                ));
+            for mount in mounts(cfg) {
+                if mount.is_absolute() {
+                    agent_roots.push(Place::of("the state volume", Origin::StateVolume, mount));
+                }
             }
             let root = &cfg.session.worktree_root;
             if root.is_absolute() {
@@ -741,12 +748,15 @@ impl Guard {
 
     fn check_entry(&self, key: &'static str, value: &str) -> Result<(), Refusal> {
         match kind_of(key) {
-            Some(PathKind::Executable) if key == "boundary.podman" => {
-                let candidates = crate::driver::podman::cli::podman_candidates();
-                let refs: Vec<&Path> = candidates.iter().map(PathBuf::as_path).collect();
+            Some(PathKind::Executable) => {
+                let fallback = drivers_guarded()
+                    .find(|spec| spec.key == key)
+                    .and_then(|spec| spec.fallback)
+                    .map(|fallback| fallback())
+                    .unwrap_or_default();
+                let refs: Vec<&Path> = fallback.iter().map(PathBuf::as_path).collect();
                 self.program_with(key, value, &refs).map(drop)
             }
-            Some(PathKind::Executable) => self.program(key, value).map(drop),
             Some(_) => self.path(key, value, Stage::Edit),
             None => Ok(()),
         }
@@ -1491,38 +1501,29 @@ fn walk(path: &Path) -> Result<Walked, Problem> {
     })
 }
 
+/// Where each driver that has one mounts the state volume, by `cfg`, its
+/// runtime declared or not.
+fn mounts(cfg: &Config) -> Vec<PathBuf> {
+    crate::driver::registry::DRIVERS
+        .iter()
+        .filter_map(|def| Some((def.table.mount?.1)(&cfg.runtime.or_empty(def))))
+        .collect()
+}
+
 /// Every guarded key's value in `cfg`, as the file holds it. A key that is
 /// unset is not listed: it names nothing.
 fn values(cfg: &Config) -> Vec<(&'static str, String)> {
     let shown = |path: &Path| path.to_string_lossy().into_owned();
     let mut out = vec![
-        ("boundary.podman", cfg.boundary.podman.clone()),
         ("publish.gh", cfg.publish.gh.clone()),
         ("publish.glab", cfg.publish.glab.clone()),
         ("publish.git", cfg.publish.git.clone()),
-        (
-            "runtime.apple.container",
-            cfg.runtime.apple.container.clone(),
-        ),
         ("session.worktree_root", shown(&cfg.session.worktree_root)),
-        (
-            "runtime.kubernetes.state_mount",
-            shown(&cfg.runtime.kubernetes.state_mount),
-        ),
     ];
-    if let Some(builder) = &cfg.runtime.kubernetes.builder {
-        out.push((
-            "runtime.kubernetes.builder.buildctl",
-            builder.buildctl.clone(),
-        ));
-        out.push((
-            "runtime.kubernetes.builder.tls_dir",
-            shown(&builder.tls_dir),
-        ));
-        out.push((
-            "runtime.kubernetes.builder.docker_config",
-            shown(&builder.docker_config),
-        ));
+    // Every driver's, declared or not: a key the node would read once its
+    // runtime is declared is held to the same rules before.
+    for def in crate::driver::registry::DRIVERS {
+        out.extend((def.table.paths)(&cfg.runtime.or_empty(def)));
     }
     if let Some(file) = &cfg.embed.api_key_file {
         out.push(("embed.api_key_file", shown(file)));
@@ -1598,21 +1599,24 @@ fn new_refusals_with(
             &default
         }
     };
-    let (was, now) = (
-        &before.runtime.kubernetes.state_mount,
-        &after.runtime.kubernetes.state_mount,
-    );
-    if was != now {
-        return vec![Refusal {
-            key: "runtime.kubernetes.state_mount".into(),
-            value: now.display().to_string(),
-            reason: format!(
-                "{} (it would move from {})",
-                crate::config_schema::HOST_ONLY_REASON,
-                was.display()
-            ),
-            missing: false,
-        }];
+    for def in crate::driver::registry::DRIVERS {
+        let Some((key, mount)) = def.table.mount else {
+            continue;
+        };
+        let was = mount(&before.runtime.or_empty(def));
+        let now = mount(&after.runtime.or_empty(def));
+        if was != now {
+            return vec![Refusal {
+                key: key.into(),
+                value: now.display().to_string(),
+                reason: format!(
+                    "{} (it would move from {})",
+                    crate::config_schema::HOST_ONLY_REASON,
+                    was.display()
+                ),
+                missing: false,
+            }];
+        }
     }
     // What the old file already broke, by its own places only; what the new
     // one breaks, by the places either names, so moving a root away in the
@@ -1642,12 +1646,7 @@ fn quiet_load() -> Config {
     let Ok(text) = std::fs::read_to_string(&path) else {
         return Config::default();
     };
-    let text = match crate::legacy::migrate_config(&text) {
-        Some(migration) => migration.text,
-        None => text,
-    };
-    let text = super::limits::migrate(&text).map_or(text, |(migrated, _)| migrated);
-    Config::from_toml(&text, &path).unwrap_or_default()
+    Config::from_toml(&super::migrated_text(&text), &path).unwrap_or_default()
 }
 
 static INSTALLED: OnceLock<Guard> = OnceLock::new();
@@ -1996,7 +1995,8 @@ mod tests {
         fn config(&self) -> Config {
             let mut cfg = Config::default();
             cfg.session.worktree_root = self.at("work");
-            cfg.runtime.kubernetes.state_mount = self.at("volume");
+            crate::driver::kubernetes::table::settings_mut(&mut cfg).state_mount =
+                self.at("volume");
             cfg
         }
 
@@ -2699,8 +2699,13 @@ mod tests {
             .map(|(key, kind)| (*key, format!("{kind:?}")))
             .collect();
         assert_eq!(schema, guarded);
+        // Every driver's keys are checked whether or not its runtime is
+        // declared; the builder's only once it has a table.
         let mut cfg = Config::default();
-        cfg.runtime.kubernetes.builder = Some(Default::default());
+        assert!(values(&cfg)
+            .iter()
+            .all(|(key, _)| !key.starts_with("runtime.kubernetes.builder")));
+        crate::driver::kubernetes::table::settings_mut(&mut cfg).builder = Some(Default::default());
         cfg.embed.api_key_file = Some("/x".into());
         cfg.docs.export_dir = Some("/x".into());
         cfg.provider_cli.push(Default::default());
@@ -2827,13 +2832,15 @@ mod tests {
     fn two_edits_cannot_move_the_state_volume_and_then_use_it() {
         let node = Node::new();
         let mut running_cfg = node.config();
-        running_cfg.runtime.kind = super::super::RuntimeKind::Kubernetes;
-        running_cfg.runtime.kubernetes.state_mount = node.at("pvc");
+        running_cfg.runtime = crate::config::Runtimes::of("kubernetes");
+        crate::driver::kubernetes::table::settings_mut(&mut running_cfg).state_mount =
+            node.at("pvc");
         let planted = shown(&node.program("pvc/tracon-workspace-x/gh"));
 
         // Edit 1: the mount moves.
         let mut moved = running_cfg.clone();
-        moved.runtime.kubernetes.state_mount = node.at("elsewhere");
+        crate::driver::kubernetes::table::settings_mut(&mut moved).state_mount =
+            node.at("elsewhere");
         let error = refuse_new_with(pod(&node), None, Some(&running_cfg), &moved).unwrap_err();
         assert!(error.contains("state_mount"), "{error}");
 
@@ -2858,8 +2865,8 @@ mod tests {
     fn a_pods_secrets_directory_on_the_claim_is_allowed() {
         let node = Node::new();
         let mut cfg = node.config();
-        cfg.runtime.kind = super::super::RuntimeKind::Kubernetes;
-        cfg.runtime.kubernetes.state_mount = node.at("pvc");
+        cfg.runtime = crate::config::Runtimes::of("kubernetes");
+        crate::driver::kubernetes::table::settings_mut(&mut cfg).state_mount = node.at("pvc");
         let guard = node.guard_with(pod(&node), &cfg);
         let key = node.file("pvc/config/tracon/secrets/embed.key", "sk");
         guard
@@ -2956,8 +2963,8 @@ mod tests {
 
     fn workspace_link_into_secrets(node: Node) {
         let mut cfg = node.config();
-        cfg.runtime.kind = super::super::RuntimeKind::Kubernetes;
-        cfg.runtime.kubernetes.state_mount = node.at("pvc");
+        cfg.runtime = crate::config::Runtimes::of("kubernetes");
+        crate::driver::kubernetes::table::settings_mut(&mut cfg).state_mount = node.at("pvc");
         let guard = node.guard_with(pod(&node), &cfg);
         let secrets = node.at("pvc/config/tracon/secrets");
         node.file("pvc/config/tracon/secrets/embed.key", "real");
@@ -3070,11 +3077,12 @@ mod tests {
         let mut layout = node.layout();
         layout.state_volume = Some(node.at("pvc"));
         let planted = node.program("pvc/tracon-workspace-x/gh");
-        let podman = node.guard_with(layout.clone(), &node.config());
+        let mut podman_cfg = node.config();
+        podman_cfg.runtime = crate::config::Runtimes::of("podman");
+        let podman = node.guard_with(layout.clone(), &podman_cfg);
         let refusal = podman.program("publish.gh", &shown(&planted)).unwrap_err();
         assert!(!refusal.reason.contains("state volume"), "{refusal}");
-        let mut pod_cfg = node.config();
-        pod_cfg.runtime.kind = super::super::RuntimeKind::Kubernetes;
+        let pod_cfg = node.config();
         let pod_guard = node.guard_with(layout, &pod_cfg);
         let refusal = pod_guard
             .program("publish.gh", &shown(&planted))

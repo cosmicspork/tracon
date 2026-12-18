@@ -22,7 +22,7 @@ use std::time::Duration;
 use k8s_openapi::api::core::v1::Pod;
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
 use tracon::boundary::{BuildFailure, BuiltImage, ImageBuild, ImageBuilder};
-use tracon::config::{Config, RuntimeKind};
+use tracon::config::Config;
 use tracon::driver::kubernetes::pod::{KubeSpec, PodEnv, ROLE_LABEL};
 use tracon::driver::kubernetes::{
     KubeSandboxOptions, KubernetesDriver, Pods, Snapshots, SANDBOX_ROLE,
@@ -166,8 +166,7 @@ impl Kubelet {
 /// A provider whose bundles are under `bundle`: the node's own at `bundle`,
 /// the catalogue's `web` service's at `web`.
 fn provider(api: &KubeApi, bundle: &std::path::Path) -> Pods {
-    let mut cfg = Config::default();
-    cfg.runtime.kind = RuntimeKind::Kubernetes;
+    let cfg = Config::on("kubernetes");
     let spec = KubeSpec::from_config(
         &cfg,
         PodEnv {
@@ -191,8 +190,7 @@ fn provider(api: &KubeApi, bundle: &std::path::Path) -> Pods {
 
 /// The driver whose sandboxes are `pods`'.
 fn driver(pods: Pods) -> Arc<KubernetesDriver> {
-    let mut cfg = Config::default();
-    cfg.runtime.kind = RuntimeKind::Kubernetes;
+    let cfg = Config::on("kubernetes");
     Arc::new(KubernetesDriver::with_pods(&Arc::new(cfg), pods))
 }
 

@@ -115,13 +115,13 @@ export function nodeReadiness(node: NodeInfo): { canRun: boolean; label: string;
       detail: 'This node has not reported whether its isolated runtime is ready.',
     }
   }
-  // Off by configuration, its own runtime runs nothing: it can still take
+  // A node that declares no runtime runs nothing itself: it can still take
   // work while another runtime it advertises is ready.
   if (node.state === 'off' && !node.runtimes?.some((runtime) => runtime.ready === true)) {
     return {
       canRun: false,
-      label: 'Local sessions off',
-      detail: 'This node runs no sessions of its own ([runtime] local_sessions = false) and has no other runtime ready.',
+      label: 'No runtime',
+      detail: 'This node declares no runtime, so it runs no sandboxes of its own, and has no other runtime ready.',
     }
   }
   if (node.state === 'refused') {
@@ -245,10 +245,10 @@ export function servingBanner(nodes: NodeInfo[]): { detail: string; href: string
   if (!self || self.state === 'refused') return null
   const readiness = nodeReadiness(self)
   if (readiness.canRun) return null
-  if (readiness.label === 'No model offered' || readiness.label === 'Local sessions off') {
+  if (readiness.label === 'No model offered' || readiness.label === 'No runtime') {
     if (nodes.some((node) => !node.is_self && nodeReadiness(node).canRun)) return null
-    if (readiness.label === 'Local sessions off') {
-      return { detail: 'its local sessions are off by configuration, and no other runtime or node is ready.', href: '/settings#nodes', action: 'Review setup' }
+    if (readiness.label === 'No runtime') {
+      return { detail: 'it declares no runtime, and no other runtime or node is ready.', href: '/settings#nodes', action: 'Review setup' }
     }
     return { detail: 'no connected provider offers it a model.', href: '/settings#nodes', action: 'Connect a provider' }
   }

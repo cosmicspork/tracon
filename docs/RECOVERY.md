@@ -359,6 +359,31 @@ once, rotate that node's token.
 again: pair at the new home and add one there. The old home's passkeys, and any a
 node kept of its own, keep working on their own node until you remove them.
 
+## A node whose runtime moved to its own table
+
+A runtime is a `[runtime.<name>]` table now, and nothing is chosen from the host. A
+`node.toml` from an older release (one that sets `[runtime] kind`, `local_sessions`,
+`harness_memory` or `approved_images`, `[placement] local_limit`, `[boundary] podman` or
+`gateway_container`, or has no `[runtime]` at all) is rewritten when the node first loads
+it on this release, as text with its comments kept, and the original is kept beside it as
+`node.toml.pre-drivers` (written once, never overwritten). Each change is a warning in the
+log, starting `node.toml declared its runtime the old way`. A node that named no runtime is
+given the one it ran: `[runtime.apple]` on a Mac, `[runtime.podman]` elsewhere. A runtime's
+table the node did not run is commented out at the end of the file, never deleted.
+
+- **The node now runs no sandboxes, or the wrong runtime.** Its row in Settings › Nodes
+  says `no runtime: this node runs no sandboxes`, or names a runtime this machine does
+  not run. Compare `node.toml` with `node.toml.pre-drivers`, declare the runtime it should
+  run as one `[runtime.<name>]` table, and restart.
+- **The node refuses to load, naming a key it no longer reads.** The file holds both
+  shapes, so it was not rewritten: move each key the message names to where it says,
+  or delete it, and start again. Starting over from the older file also works:
+  `mv node.toml.pre-drivers node.toml`, then start, and it is rewritten.
+- **The file is replaced at every start** (a ConfigMap mounted read-only, or a seed
+  copied over it each boot). A file the node cannot write is read as rewritten at every
+  start, with a warning saying so; one copied over a writable file is rewritten again
+  each time. Either way, write the seed in the new shape.
+
 ## A node.toml that keeps the node from starting
 
 `node.toml` can be edited from elsewhere now (Settings on another device, the CLI),

@@ -1277,7 +1277,7 @@
         </div>
       {/if}
       {#if store.node?.state === 'off'}
-        <p class="why off"><b>Local sessions are off by configuration</b><i><code>[runtime] local_sessions = false</code>: this node sets up no runtime of its own and runs no boundary checks; its work goes to mesh peers.</i></p>
+        <p class="why off"><b>No runtime: this node runs no sandboxes</b><i>Its <code>node.toml</code> declares no <code>[runtime.&lt;name&gt;]</code> table, so it sets up no runtime and runs no boundary checks; its work goes to mesh peers.</i></p>
       {/if}
       {#if refused && store.node}
         <p class="why"><b>{store.node.failed_check}: {store.node.failed_detail}</b>{#if !store.node.reconciling}<i>{remedy(store.node.failed_check, store.node.remedy)}</i>{/if}</p>

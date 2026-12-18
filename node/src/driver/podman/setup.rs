@@ -66,9 +66,11 @@ pub const GATEWAY_UNIT: &str = "tracon-gateway.service";
 const DEFAULT_GATEWAY: &str = "tracon-gw";
 
 /// The unit an older node ran this node's gateway under: a second node on
-/// the machine (a scratch node with its own `gateway_container`) had its own.
+/// the machine (a scratch node with its own `gateway_name`) had its own.
 pub fn gateway_unit(cfg: &Config) -> String {
-    let name = cfg.boundary.gateway_container.as_str();
+    let name = crate::driver::podman::table::settings(cfg)
+        .gateway_name
+        .as_str();
     if name == DEFAULT_GATEWAY || name.is_empty() {
         return GATEWAY_UNIT.into();
     }
@@ -105,7 +107,12 @@ pub fn retired_gateway(cfg: &Config) -> RetiredGateway {
     };
     RetiredGateway {
         unit: ours(gateway_unit(cfg), GATEWAY_UNIT),
-        container: ours(cfg.boundary.gateway_container.clone(), DEFAULT_GATEWAY),
+        container: ours(
+            crate::driver::podman::table::settings(cfg)
+                .gateway_name
+                .clone(),
+            DEFAULT_GATEWAY,
+        ),
         network: ours(
             cfg.retired.network.clone(),
             crate::config::DEFAULT_GATEWAY_NETWORK,
@@ -310,8 +317,8 @@ mod tests {
 
     fn named(prefix: &str, gateway: &str, network: &str) -> Config {
         let text = format!(
-            "[boundary]\nresource_prefix = \"{prefix}\"\ngateway_container = \"{gateway}\"\n\
-             network = \"{network}\"\n"
+            "[boundary]\nresource_prefix = \"{prefix}\"\nnetwork = \"{network}\"\n\
+             [runtime.podman]\ngateway_name = \"{gateway}\"\n"
         );
         Config::from_toml(&text, std::path::Path::new("node.toml")).unwrap()
     }
@@ -406,9 +413,9 @@ mod tests {
     fn a_second_gateway_gets_a_unit_of_its_own() {
         let mut cfg = Config::default();
         assert_eq!(gateway_unit(&cfg), GATEWAY_UNIT);
-        cfg.boundary.gateway_container = "spike-u2-gw".into();
+        crate::driver::podman::table::settings_mut(&mut cfg).gateway_name = "spike-u2-gw".into();
         assert_eq!(gateway_unit(&cfg), "tracon-gateway-spike-u2-gw.service");
-        cfg.boundary.gateway_container = "odd name/x".into();
+        crate::driver::podman::table::settings_mut(&mut cfg).gateway_name = "odd name/x".into();
         assert_eq!(gateway_unit(&cfg), "tracon-gateway-odd_name_x.service");
     }
 

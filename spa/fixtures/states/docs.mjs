@@ -461,7 +461,6 @@ const settingsSupport = {
     review: { max_diff_lines: 4000, max_files: 120 },
     gateway: { allow_hosts: [] },
     publish: { gh: '', glab: '', git: '' },
-    boundary: { podman: '' },
     external: { enabled: true },
     providers: {},
     readonly: { hub_url: 'https://hub.example.net', runtime: 'podman', config_path: '/home/op/.config/tracon/node.toml' },

@@ -16,7 +16,7 @@
 //! Each driver is one module here and one line in [`registry::DRIVERS`].
 
 pub mod apple;
-mod boundary;
+pub(crate) mod boundary;
 pub mod kubernetes;
 pub mod podman;
 pub mod registry;

@@ -104,7 +104,7 @@ impl PodmanOptions {
             spec,
             bundle: crate::bundle::effective(cfg).unwrap_or_default(),
             socket_dir: cfg.sandbox_socket_dir(),
-            init: cfg.runtime.podman.sandbox_init,
+            init: super::table::settings(cfg).sandbox_init,
             limit: None,
             connect_timeout: crate::runner::protocol::CONNECT_WITHIN,
             user: Some(crate::sandbox_images::USER.to_string()),
@@ -116,7 +116,7 @@ impl PodmanOptions {
                 .chain(crate::sandbox_images::sandbox_env())
                 .collect(),
             service_bundles: service_bundles(cfg),
-            resources: cfg.podman_resources(),
+            resources: super::table::resources(cfg),
         }
     }
 }

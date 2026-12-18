@@ -10,7 +10,8 @@ use k8s_openapi::api::core::v1::{
 };
 use k8s_openapi::apimachinery::pkg::api::resource::Quantity;
 
-use crate::config::{Config, KubePool, KubeResources, PodSizing};
+use crate::config::Config;
+use crate::driver::kubernetes::table::{KubePool, KubeResources, PodSizing};
 use crate::runner::{label_value, Mount, RunLabels, RunnerError};
 
 pub const ROLE_LABEL: &str = "tracon.dev/role";
@@ -72,7 +73,10 @@ impl PodEnv {
 
     pub fn detect(cfg: &Config) -> Result<Self, String> {
         let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
-        let namespace = if cfg.runtime.kubernetes.namespace.is_empty() {
+        let namespace = if crate::driver::kubernetes::table::settings(cfg)
+            .namespace
+            .is_empty()
+        {
             var("TRACON_NAMESPACE")
                 .or_else(|| {
                     std::fs::read_to_string(
@@ -85,7 +89,9 @@ impl PodEnv {
                     "namespace unknown: set TRACON_NAMESPACE or [runtime.kubernetes] namespace",
                 )?
         } else {
-            cfg.runtime.kubernetes.namespace.clone()
+            crate::driver::kubernetes::table::settings(cfg)
+                .namespace
+                .clone()
         };
         Ok(Self {
             namespace,
@@ -466,7 +472,7 @@ impl KubeSpec {
     /// The spec for a named harness: the stock base, which the bundle
     /// completes with every harness, and the harness's layout.
     pub fn for_harness(cfg: &Config, harness_id: &str, env: PodEnv) -> Self {
-        let k = &cfg.runtime.kubernetes;
+        let k = crate::driver::kubernetes::table::settings(cfg);
         let layout = crate::adapter::layout(harness_id);
         Self {
             image: crate::sandbox_images::base_image(cfg),

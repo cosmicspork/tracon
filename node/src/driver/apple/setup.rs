@@ -63,7 +63,7 @@ impl AppleDriver {
     /// Why `container` cannot run anything right now, or `None`.
     pub async fn unavailable(&self) -> Option<String> {
         if !cfg!(target_os = "macos") {
-            return Some("runtime.kind = \"apple\" needs a Mac".into());
+            return Some("[runtime.apple] needs a Mac".into());
         }
         match self.container(&["system", "status"]).await {
             Ok(_) => None,

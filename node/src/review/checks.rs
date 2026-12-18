@@ -1623,7 +1623,7 @@ pub(crate) fn immutable_image_identity(image: &str) -> Option<String> {
 /// a node with none keeps the identity its existing evidence was keyed on.
 pub(crate) fn check_inputs(cfg: &Config, environment: &RepoEnvironment) -> serde_json::Value {
     let mut inputs = json!({
-        "runtime": cfg.runtime.kind.as_str(),
+        "runtime": cfg.runtime.kind().map_or("none", crate::provider::ProviderKind::as_str),
         "timeout_secs": environment.timeout_secs,
         "dependency_inputs": cfg.live().supervision.dependency_inputs,
     });
@@ -1679,7 +1679,6 @@ pub(crate) fn tail_of(text: &str, bytes: usize) -> String {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::config::RuntimeKind;
 
     #[test]
     fn only_digest_images_can_form_a_reuse_identity() {
@@ -1801,7 +1800,10 @@ pub(crate) mod tests {
         use std::os::unix::process::ExitStatusExt as _;
         let store = Store::open_in_memory().unwrap();
         let mut cfg = crate::config::Config::default();
-        cfg.runtime.kubernetes.resources.command.memory_limit = Some("2Gi".into());
+        crate::driver::kubernetes::table::settings_mut(&mut cfg)
+            .resources
+            .command
+            .memory_limit = Some("2Gi".into());
         let output = |code: i32, stderr: &str| std::process::Output {
             status: std::process::ExitStatus::from_raw(code << 8),
             stdout: Vec::new(),
@@ -2076,7 +2078,7 @@ pub(crate) mod tests {
         std::fs::create_dir_all(&snapshot).unwrap();
 
         let mut cfg = Config::pod_hosted();
-        cfg.runtime.kind = RuntimeKind::Podman;
+        cfg.runtime = crate::config::Runtimes::of("podman");
         // Deliberately a mutable tag, never pinnable on its own: the backend's
         // confirmed identity is what must grant reuse, not this string.
         cfg.sandbox.base_image = Some("registry/example:latest".into());
@@ -2323,7 +2325,7 @@ pub(crate) mod tests {
         std::fs::create_dir_all(&snapshot).unwrap();
 
         let mut cfg = Config::pod_hosted();
-        cfg.runtime.kind = RuntimeKind::Podman;
+        cfg.runtime = crate::config::Runtimes::of("podman");
         // A digest-shaped string in config, but this backend never runs any
         // image at all — it must not borrow that string's pinning.
         cfg.sandbox.base_image = Some(

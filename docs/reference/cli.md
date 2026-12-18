@@ -5,7 +5,7 @@ Every `tracon` command. `--help` on any of them says more.
 | | |
 |---|---|
 | `tracon serve [--listen]` | run the node |
-| `tracon setup`, `check-boundary [--deep]` | the boundary: the base image and harness bundle, and an older release's gateway removed |
+| `tracon setup [--no-runtime]`, `check-boundary [--deep]` | the boundary: the base image and harness bundle, and an older release's gateway removed. On a machine with no `node.toml`, `setup` first writes one declaring the machine's runtime (`[runtime.podman]`, `[runtime.apple]` in a Mac, `[runtime.kubernetes]` in a pod), or with `--no-runtime` one that declares none; `--no-runtime` on a file with no `[runtime]` adds an empty one. A node with no runtime has nothing to set up |
 | `tracon service install\|uninstall\|status\|restart` | the platform supervisor (the desktop app runs these for you) |
 | `tracon update [--check] [--json]` | move a standalone node onto the latest release: fetch this host's binary, verify it against `checksums.txt` and its build provenance (as `install.sh` does; needs `gh`), fetch the new release's harness bundle and sandbox base, replace this binary, and restart the service once no turn, check or review is running. Says the installed version and whether a restart is still pending. `--check` only says whether a newer release is out. A node the desktop app or a container deployment runs is pointed at that update path instead |
 | `tracon auth issue [--public-url] [--yes]\|revoke [--yes]\|sessions` | off-machine access; `--public-url` prints the login QR; issue and revoke say which node they change and ask first |

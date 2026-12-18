@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use sha2::{Digest as _, Sha256};
-use tracon::config::{Config, RuntimeKind, Service};
+use tracon::config::{Config, Service};
 use tracon::service_bundle::{self, CHROME_VERSION};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -105,7 +105,7 @@ fn node(release_url: &str) -> Config {
         }],
         ..Config::default()
     };
-    cfg.runtime.kind = RuntimeKind::Apple;
+    cfg.runtime = tracon::config::Runtimes::of("apple");
     cfg.sandbox.release_url = Some(release_url.into());
     tracon::config::validate_services(&cfg.service).unwrap();
     cfg
@@ -184,7 +184,7 @@ async fn a_node_whose_catalogue_names_no_release_bundle_fetches_nothing() {
     support::state::isolate();
     let (url, asked) = serve(tempfile::tempdir().unwrap().path().to_path_buf()).await;
     let mut cfg = node(&url);
-    cfg.runtime.kind = RuntimeKind::Kubernetes;
+    cfg.runtime = tracon::config::Runtimes::of("kubernetes");
     assert!(service_bundle::wanted(&cfg));
     cfg.service.clear();
     assert!(!service_bundle::wanted(&cfg));

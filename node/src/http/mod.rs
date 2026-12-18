@@ -1153,10 +1153,7 @@ pub async fn serve(listen: SocketAddr) -> Result<()> {
     }
     // Sandboxes with no network reach the allowlist proxy through a tunnel,
     // so the node serves it where the gateway container's tinyproxy would.
-    if crate::provider::described::for_config(&cfg)
-        .facts
-        .no_network
-    {
+    if crate::provider::described::facts(&cfg).no_network {
         let allow = crate::gateway::proxy::Allowlist::new(&cfg.gateway.allow_hosts)
             .map_err(|e| anyhow::anyhow!("allowlist: {e}"))?;
         let path = cfg.allow_proxy_socket();
@@ -1261,8 +1258,12 @@ pub async fn serve(listen: SocketAddr) -> Result<()> {
 
     // The scrape target, only when configured: its own router, so nothing of
     // the operator's is reachable through it.
-    crate::telemetry::telemetry()
-        .set_build_info(env!("CARGO_PKG_VERSION"), cfg.runtime.kind.as_str());
+    crate::telemetry::telemetry().set_build_info(
+        env!("CARGO_PKG_VERSION"),
+        cfg.runtime
+            .kind()
+            .map_or("none", crate::provider::ProviderKind::as_str),
+    );
     crate::telemetry::telemetry().set_catalogue(&cfg);
     if let Some(metrics_listen) = cfg.metrics.listen {
         if metrics_listen.port() == listen.port() {
@@ -1709,14 +1710,8 @@ async fn harness_states(
 /// Whether this node sets its boundary up itself, and so pins the sandbox
 /// base in its own process.
 pub(crate) fn self_reconciles(cfg: &Config) -> bool {
-    cfg.runtime.local_sessions && cfg.boundary.auto_reconcile
+    !cfg.runtime.is_empty() && cfg.boundary.auto_reconcile
 }
-
-/// What a node whose `[runtime] local_sessions` is off records instead of a
-/// boundary verdict.
-pub(crate) const LOCAL_SESSIONS_OFF: &str = "local sessions are off by configuration \
-     ([runtime] local_sessions = false): this node does not set up its own runtime, and \
-     its work goes to mesh peers";
 
 /// One verification at a time. A re-check that began while the node was
 /// setting up its boundary must not land after the check that followed the
@@ -1741,7 +1736,7 @@ pub(crate) async fn verify_node(
     identity: Option<&proto::keys::Identity>,
 ) -> Result<NodeRow> {
     let _one = VERIFY.lock().await;
-    let local = cfg.runtime.local_sessions;
+    let local = !cfg.runtime.is_empty();
     let mut failed = None;
     if local {
         let mut report = backend.check_all(cfg, false).await;
@@ -1751,7 +1746,7 @@ pub(crate) async fn verify_node(
             f.detail = format!("{}; {note}", f.detail);
         }
     } else {
-        tracing::info!("local sessions are off by configuration; not checking this node's runtime");
+        tracing::info!("{}", crate::config::NO_RUNTIME);
     }
     let ready = local && failed.is_none();
     match &failed {
@@ -1810,7 +1805,7 @@ pub(crate) async fn verify_node(
             ready,
             match local {
                 true => failed.as_ref().map(|f| f.detail.clone()),
-                false => Some(LOCAL_SESSIONS_OFF.into()),
+                false => Some(crate::config::NO_RUNTIME.into()),
             },
         ))
         .ok(),
@@ -1824,7 +1819,7 @@ pub(crate) async fn verify_node(
         failed_check: failed.as_ref().map(|f| f.id.as_str().to_string()),
         failed_detail: match local {
             true => failed.as_ref().map(|f| f.detail.clone()),
-            false => Some(LOCAL_SESSIONS_OFF.into()),
+            false => Some(crate::config::NO_RUNTIME.into()),
         },
         harness_id: adapter.id().into(),
         harness_pinned: adapter.pinned_version().into(),
@@ -2239,8 +2234,7 @@ mod tests {
         }
 
         fn kubernetes(bundle: Option<std::path::PathBuf>) -> Arc<Config> {
-            let mut cfg = Config::default();
-            cfg.runtime.kind = crate::config::RuntimeKind::Kubernetes;
+            let mut cfg = Config::on("kubernetes");
             cfg.harness.id = ClaudeAdapter::ID.into();
             // Given, so the test does not depend on the node's state directory.
             cfg.sandbox.bundle =
@@ -2324,27 +2318,26 @@ mod tests {
             assert!(!native.mismatch(), "{native:?}");
         }
 
-        /// `[runtime] local_sessions = false`: no check runs (no probe pod),
-        /// the node does not set its runtime up, and its row says `off`
+        /// A node that declares no runtime: no check runs (no probe pod),
+        /// the node does not set a runtime up, and its row says `off`
         /// rather than refused, with placement's local runtime not ready.
         #[tokio::test]
-        async fn local_sessions_off_runs_no_check_and_records_off() {
+        async fn no_runtime_runs_no_check_and_records_off() {
             let mut cfg = (*kubernetes(None)).clone();
-            cfg.runtime.local_sessions = false;
+            cfg.runtime = crate::config::Runtimes::default();
             let cfg = Arc::new(cfg);
             let (row, _, pods) = verify(&cfg).await;
             assert!(pods.is_empty(), "{pods:?}");
             assert_eq!(row.state, "off", "{row:?}");
             assert_eq!(row.failed_check, None);
-            assert!(row
-                .failed_detail
-                .as_deref()
-                .is_some_and(|d| d.contains("local_sessions = false")));
+            assert_eq!(
+                row.failed_detail.as_deref(),
+                Some(crate::config::NO_RUNTIME)
+            );
             assert!(crate::session::placing::node_health(Some(&row)).is_err());
             assert!(row.runtimes().iter().all(|r| r.ready != Some(true)));
             assert!(!super::super::self_reconciles(&cfg));
-            // On, as every node is by default, it checks as before.
-            assert!(Config::default().runtime.local_sessions);
+            // Declared, it checks as before.
             let (row, _, pods) = verify(&kubernetes(None)).await;
             assert_eq!(pods, vec![gated_probe()]);
             assert_ne!(row.state, "off");

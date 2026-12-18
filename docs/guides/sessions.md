@@ -372,7 +372,7 @@ measured or pruned; bound its cache with `gckeepstorage` in its `buildkitd.toml`
 Dependency preparation runs first as its own credential-free command in an
 isolated cache: a `devcontainer.json` may name a digest-pinned image, but hooks,
 mounts, sockets, and privilege in it are refused rather than partly honoured, and
-`[runtime] approved_images` is the operator's list of anything else acceptable. A
+`[sandbox] approved_images` is the operator's list of anything else acceptable. A
 repository whose `devcontainer.json` names no image prepares in the image its `[[repo]]`
 entry names, so what preparation validates is what its checks run in, and reaches the
 registries that entry's `egress` names and nothing else.

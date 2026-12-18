@@ -210,7 +210,7 @@ async fn a_session_at_its_snapshots_commit_skips_prepare_and_another_prepares_on
         .prefix("b3")
         .tempdir_in("/tmp")
         .unwrap();
-    cfg.boundary.gateway_container = format!("{PREFIX}-gw");
+    tracon::driver::podman::table::settings_mut(&mut cfg).gateway_name = format!("{PREFIX}-gw");
     cfg.gateway.harness_listen = HarnessListen::Unix(short.path().join("harness.sock"));
     cfg.sandbox.base_image = Some(base.clone());
     cfg.sandbox.bundle = Some(PathBuf::from(

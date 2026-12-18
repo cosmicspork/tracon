@@ -32,6 +32,7 @@ pub mod images;
 pub mod oci_layout;
 pub mod sandbox;
 pub mod setup;
+pub mod table;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -72,6 +73,7 @@ pub const DEF: Def = Def {
     name: "apple",
     described: &DESCRIBED,
     build,
+    table: &table::TABLE,
 };
 
 fn build(cfg: &Arc<Config>, ctx: &Ctx) -> Arc<dyn Driver> {
@@ -112,10 +114,10 @@ pub static DESCRIBED: Described = Described::new(
 /// `[runtime.apple]`: one figure for every VM, a repository's own held
 /// between `min_memory` and `max_memory`.
 fn figures(cfg: &Config) -> Figures {
-    let apple = &cfg.runtime.apple;
+    let apple = cfg.runtime.common_of("apple");
     let memory = size(&apple.memory);
     Figures {
-        max_sessions: apple.max_sessions.or(cfg.placement.local_limit),
+        max_sessions: apple.max_sessions,
         max_checks: Some(
             apple
                 .max_checks
@@ -150,23 +152,23 @@ impl AppleDriver {
     /// The driver a node configured for it runs with.
     pub fn from_config(cfg: &Arc<Config>, ctx: &Ctx) -> Self {
         let cli = SystemCli {
-            bin: cfg.runtime.apple.container.clone(),
+            bin: table::settings(cfg).container.clone(),
         };
         Self::from_config_with_cli(cfg, ctx, Arc::new(cli))
     }
 
     /// As [`Self::from_config`], running `container` through `cli`.
     pub fn from_config_with_cli(cfg: &Arc<Config>, ctx: &Ctx, cli: Arc<dyn ContainerCli>) -> Self {
-        let apple = &cfg.runtime.apple;
+        let apple = cfg.runtime.common_of("apple");
         let options = AppleOptions {
-            bin: apple.container.clone(),
+            bin: table::settings(cfg).container.clone(),
             bundle: crate::bundle::effective(cfg).unwrap_or_default(),
             socket_dir: AppleOptions::default_socket_dir(),
             limit: apple.max_sessions,
             proxy_port: Some(cfg.gateway.proxy_port),
             env: Vec::new(),
             cpus: apple.cpu.map(|cpu| cpu as u32),
-            memory: cfg.apple_memory(),
+            memory: table::memory(cfg),
             service_bundles: crate::service_bundle::mounts(cfg),
             user: None,
         };

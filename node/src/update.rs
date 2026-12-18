@@ -448,7 +448,7 @@ pub async fn prepare_boundary(cfg: &Config, version: &str) -> Vec<Prepared> {
         return done;
     }
     let image = crate::config::release_base_image(version);
-    let pulled = match crate::driver::registry::find(cfg.runtime.kind.as_str()) {
+    let pulled = match cfg.runtime.declared().map(|runtime| runtime.def) {
         Some(def) => {
             let driver = (def.build)(&Arc::new(cfg.clone()), &Default::default());
             driver.pull_base(&image).await

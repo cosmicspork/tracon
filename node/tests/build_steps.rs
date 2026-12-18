@@ -132,7 +132,7 @@ async fn a_repository_built_from_steps_prepares_snapshots_and_starts() {
 
     let mut cfg = Config::default();
     cfg.boundary.resource_prefix = tracon::config::resource_prefix().to_string();
-    cfg.boundary.gateway_container = format!("{prefix}gw");
+    tracon::driver::podman::table::settings_mut(&mut cfg).gateway_name = format!("{prefix}gw");
     cfg.gateway.harness_listen = HarnessListen::Unix(short.path().join("harness.sock"));
     cfg.sandbox.base_image = Some(base.clone());
     cfg.sandbox.bundle = Some(bundle);

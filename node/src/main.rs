@@ -21,6 +21,11 @@ struct Cli {
     command: Command,
 }
 
+/// `--runs-on`'s values: the runtimes this build has a driver for.
+fn runtime_names() -> clap::builder::PossibleValuesParser {
+    clap::builder::PossibleValuesParser::new(tracon::driver::registry::names())
+}
+
 /// The peer `--node` names, as given; resolved to an id on first use.
 static PEER: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
@@ -39,6 +44,11 @@ enum Command {
         /// harness images with it, and the node builds none now.
         #[arg(long, hide = true)]
         rebuild: bool,
+        /// Declare no runtime: a node with no node.toml is given one that
+        /// runs no sandboxes, and one with no [runtime] table is kept so,
+        /// rather than given this machine's runtime.
+        #[arg(long)]
+        no_runtime: bool,
     },
     /// Verify the harness boundary and exit non-zero naming the first failed check.
     CheckBoundary {
@@ -352,7 +362,7 @@ enum RepoCommand {
         needs_memory: Option<String>,
         /// The memory one run of this repository's suite needs (`2G`): on
         /// Apple and Podman its checks get this, and its sessions this plus
-        /// `[runtime] harness_memory`. An empty value clears it.
+        /// `[sandbox] harness_memory`. An empty value clears it.
         #[arg(long)]
         memory: Option<String>,
         /// The CPUs a session on this repository needs (`2`, `0.5`). An
@@ -546,11 +556,11 @@ enum SessionCommand {
         /// node this command talks to.
         #[arg(long)]
         node: Option<String>,
-        /// The runtime the session executes on, of those its node offers
-        /// (podman, apple or kubernetes). Unset: the node's
+        /// The runtime the session executes on, of those its node offers.
+        /// Unset: the node's
         /// placement rules decide. A runtime the node cannot use for it
         /// refuses the start, with why.
-        #[arg(long, value_name = "RUNTIME", value_parser = ["podman", "apple", "kubernetes"])]
+        #[arg(long, value_name = "RUNTIME", value_parser = runtime_names())]
         runs_on: Option<String>,
         /// Print the session as the node returned it.
         #[arg(long)]
@@ -641,11 +651,11 @@ enum SessionCommand {
         /// Make a new task with this title for the fork.
         #[arg(long)]
         new_task: Option<String>,
-        /// The runtime the fork executes on, of those its node offers
-        /// (podman, apple or kubernetes). Unset: the node's
+        /// The runtime the fork executes on, of those its node offers.
+        /// Unset: the node's
         /// placement rules decide. A runtime the node cannot use for it
         /// refuses the start, with why.
-        #[arg(long, value_name = "RUNTIME", value_parser = ["podman", "apple", "kubernetes"])]
+        #[arg(long, value_name = "RUNTIME", value_parser = runtime_names())]
         runs_on: Option<String>,
         /// For a fork on another node: send the source's whole log and its
         /// harness's record with its handoff, capped and redacted. Without
@@ -811,11 +821,11 @@ enum WorkCommand {
         /// node this command talks to.
         #[arg(long)]
         node: Option<String>,
-        /// The runtime the session executes on, of those its node offers
-        /// (podman, apple or kubernetes). Unset: the node's
+        /// The runtime the session executes on, of those its node offers.
+        /// Unset: the node's
         /// placement rules decide. A runtime the node cannot use for it
         /// refuses the start, with why.
-        #[arg(long, value_name = "RUNTIME", value_parser = ["podman", "apple", "kubernetes"])]
+        #[arg(long, value_name = "RUNTIME", value_parser = runtime_names())]
         runs_on: Option<String>,
         /// Unset: the branch of the item's latest session, so execute
         /// carries on where the plan left off; with none, the node names a
@@ -1241,9 +1251,24 @@ async fn main() -> Result<()> {
             }
             Ok(())
         }
-        Command::Setup { rebuild } => {
+        Command::Setup {
+            rebuild,
+            no_runtime,
+        } => {
+            let declared = config::runtimes_migration::declare_for_setup(
+                &config::Config::config_path(),
+                no_runtime,
+                &config::Host::here(),
+            )
+            .map_err(|error| anyhow::anyhow!(error))?;
+            if let Some(declared) = declared {
+                println!("{declared}");
+            }
             let cfg = boundary_config()?;
             match running_node().await? {
+                _ if cfg.runtime.is_empty() => {
+                    println!("{}: nothing to set up", config::NO_RUNTIME);
+                }
                 // The node's own process is where the sandbox base is
                 // pinned: a setup run here would leave the files right and
                 // the running node still unpinned.

@@ -328,17 +328,20 @@ rebuild under the same tag leaves behind go too.
 
 ## On a Mac with Apple Containerization
 
-On Apple silicon with macOS 26, `[runtime] kind = "apple"` runs every harness, check and
+On Apple silicon with macOS 26, `[runtime.apple]` runs every harness, check and
 preparation in a lightweight VM of its own, made with Apple's
-[`container`](https://github.com/apple/container) CLI. It is a Mac's default and the only
-kind a Mac runs; Podman is not supported there, and `kind = "podman"` is refused at load.
+[`container`](https://github.com/apple/container) CLI. It is the only runtime a Mac runs,
+and the one `tracon setup` declares on a Mac with no `node.toml`; Podman is not supported
+there, and `[runtime.podman]` is refused at load.
 Install `container`'s signed package, then run
 `container system start --enable-kernel-install` once. Without that flag, starting it
 prompts for a kernel and fails when there is no TTY. The desktop app's setup page checks
 both, and installs the service only once `container system status` says its services run.
 
-A Mac that ran Podman before needs nothing in `node.toml` beyond removing any
-`kind = "podman"`: its next start runs on `container`. Sessions opened under Podman stay on
+A Mac whose `node.toml` named no runtime is given `[runtime.apple]` at its first start on
+this release, the original kept as `node.toml.pre-drivers`. One that ran Podman before
+replaces its `[runtime.podman]` table (or an older file's `kind = "podman"`) with
+`[runtime.apple]`: its next start runs on `container`. Sessions opened under Podman stay on
 the Podman machine's volumes, which the node no longer reads; finish or export them first.
 The Podman machine itself is left alone (`podman machine rm` when nothing else uses it).
 
@@ -438,6 +441,8 @@ of its own is all the boundary needs.
 export TRACON_STATE_DIR=$(mktemp -d -p ~/.cache) TRACON_CONFIG_DIR=$(mktemp -d -p ~/.cache)
 export TRACON_LISTEN=127.0.0.1:7520 TRACON_URL=http://127.0.0.1:7520  # serve, and the CLI's calls
 cat > "$TRACON_CONFIG_DIR/node.toml" <<TOML
+[runtime.podman]                   # or an empty [runtime], for a node that runs no sandboxes
+
 [boundary]
 resource_prefix = "scratch"        # volumes and containers: scratch-cache-r-…, scratch-h-…
 

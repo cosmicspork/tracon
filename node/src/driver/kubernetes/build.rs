@@ -54,7 +54,7 @@ use async_trait::async_trait;
 
 use crate::boundary::registry::{PushCheck, Reference, Registry};
 use crate::boundary::{BuildFailure, BuiltImage, ImageBuild, ImageBuilder};
-use crate::config::KubeBuilder;
+use crate::driver::kubernetes::table::KubeBuilder;
 
 const LOCAL: &str = "localhost/";
 
@@ -775,22 +775,21 @@ mod tests {
     /// without it has no builder; either way it survives a save.
     #[test]
     fn the_builder_table_is_read_with_its_defaults() {
+        use crate::driver::kubernetes::table::settings;
         let cfg: crate::config::Config = toml::from_str(
-            "[runtime]\nkind = \"kubernetes\"\n\
-             [runtime.kubernetes.builder]\nregistry = \"registry.example.com/cs\"\ntimeout_secs = 600\n",
+            "[runtime.kubernetes.builder]\nregistry = \"registry.example.com/cs\"\ntimeout_secs = 600\n",
         )
         .unwrap();
-        let builder = cfg.runtime.kubernetes.builder.clone().unwrap();
+        let builder = settings(&cfg).builder.clone().unwrap();
         assert_eq!(builder.addr, "tcp://buildkitd.tracon-build.svc:1234");
         assert_eq!(builder.registry, "registry.example.com/cs");
         assert_eq!(builder.timeout_secs, Some(600));
         let saved = toml::to_string(&cfg).unwrap();
         let back: crate::config::Config = toml::from_str(&saved).unwrap();
-        assert_eq!(back.runtime.kubernetes.builder, Some(builder));
+        assert_eq!(settings(&back).builder, Some(builder));
 
-        let none: crate::config::Config =
-            toml::from_str("[runtime]\nkind = \"kubernetes\"\n").unwrap();
-        assert_eq!(none.runtime.kubernetes.builder, None);
+        let none: crate::config::Config = toml::from_str("[runtime.kubernetes]\n").unwrap();
+        assert_eq!(settings(&none).builder, None);
         assert!(!toml::to_string(&none)
             .unwrap()
             .contains("[runtime.kubernetes.builder]"));

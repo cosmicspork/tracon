@@ -78,10 +78,6 @@ pub struct RepoPlacement {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Placement {
-    /// The most sessions this node runs on its own machine at once; one
-    /// more is full. Unset: no limit of the node's own.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub local_limit: Option<u32>,
     pub channel: std::collections::BTreeMap<String, ChannelPlacement>,
     pub repo: Vec<RepoPlacement>,
 }

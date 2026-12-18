@@ -91,7 +91,7 @@ pub struct KeySpec {
     pub host_only: bool,
 }
 
-const fn restart(key: &'static str) -> KeySpec {
+pub const fn restart(key: &'static str) -> KeySpec {
     KeySpec {
         key,
         apply: Apply::Restart,
@@ -104,7 +104,7 @@ const fn restart(key: &'static str) -> KeySpec {
     }
 }
 
-const fn live(key: &'static str) -> KeySpec {
+pub const fn live(key: &'static str) -> KeySpec {
     KeySpec {
         apply: Apply::Live,
         ..restart(key)
@@ -112,7 +112,7 @@ const fn live(key: &'static str) -> KeySpec {
 }
 
 impl KeySpec {
-    const fn exec(self) -> Self {
+    pub const fn exec(self) -> Self {
         KeySpec {
             exec_path: true,
             path: Some(PathKind::Executable),
@@ -120,7 +120,7 @@ impl KeySpec {
         }
     }
 
-    const fn path(self, kind: PathKind) -> Self {
+    pub const fn path(self, kind: PathKind) -> Self {
         KeySpec {
             fs_path: true,
             path: Some(kind),
@@ -129,14 +129,14 @@ impl KeySpec {
     }
 
     #[allow(dead_code)]
-    const fn secret(self) -> Self {
+    pub const fn secret(self) -> Self {
         KeySpec {
             secret: true,
             ..self
         }
     }
 
-    const fn host_only(self) -> Self {
+    pub const fn host_only(self) -> Self {
         KeySpec {
             host_only: true,
             ..self
@@ -144,8 +144,9 @@ impl KeySpec {
     }
 }
 
-/// Every key `node.toml` may hold.
-pub const KEYS: &[KeySpec] = &[
+/// Every key `node.toml` may hold outside the runtimes' tables, which each
+/// driver lists for its own (`runtimes::Table::keys`).
+const SHARED: &[KeySpec] = &[
     restart("node_name"),
     // [harness]
     restart("harness.id"),
@@ -158,8 +159,6 @@ pub const KEYS: &[KeySpec] = &[
     restart("harness.version"),
     restart("harness.experimental"),
     // [boundary]
-    restart("boundary.podman").exec(),
-    restart("boundary.gateway_container"),
     restart("boundary.stop_timeout_secs"),
     restart("boundary.auto_reconcile"),
     restart("boundary.resource_prefix").host_only(),
@@ -218,72 +217,6 @@ pub const KEYS: &[KeySpec] = &[
     restart("mesh.home_relay_listen"),
     restart("mesh.home_retain_days"),
     live("mesh.home_url"),
-    // [runtime]
-    restart("runtime.kind"),
-    restart("runtime.local_sessions"),
-    live("runtime.approved_images"),
-    live("runtime.harness_memory"),
-    // [runtime.podman]
-    restart("runtime.podman.sandbox_init"),
-    restart("runtime.podman.memory"),
-    restart("runtime.podman.cpu"),
-    restart("runtime.podman.disk"),
-    live("runtime.podman.max_sessions"),
-    live("runtime.podman.max_checks"),
-    live("runtime.podman.min_memory"),
-    live("runtime.podman.max_memory"),
-    // [runtime.apple]
-    restart("runtime.apple.container").exec(),
-    restart("runtime.apple.max_sessions"),
-    restart("runtime.apple.cpu"),
-    restart("runtime.apple.memory"),
-    restart("runtime.apple.disk"),
-    restart("runtime.apple.build_timeout_secs"),
-    live("runtime.apple.max_checks"),
-    live("runtime.apple.min_memory"),
-    live("runtime.apple.max_memory"),
-    restart("runtime.kubernetes.namespace"),
-    restart("runtime.kubernetes.state_mount")
-        .path(PathKind::Mount)
-        .host_only(),
-    restart("runtime.kubernetes.gateway_host"),
-    restart("runtime.kubernetes.start_timeout_secs"),
-    restart("runtime.kubernetes.unschedulable_grace_secs"),
-    restart("runtime.kubernetes.image_pull_secrets"),
-    restart("runtime.kubernetes.internal_cidrs"),
-    restart("runtime.kubernetes.sandbox_port"),
-    restart("runtime.kubernetes.memory"),
-    restart("runtime.kubernetes.cpu"),
-    restart("runtime.kubernetes.disk"),
-    live("runtime.kubernetes.max_sessions"),
-    // [runtime.kubernetes.builder]
-    restart("runtime.kubernetes.builder.addr"),
-    restart("runtime.kubernetes.builder.tls_dir").path(PathKind::SecretDir),
-    restart("runtime.kubernetes.builder.registry"),
-    restart("runtime.kubernetes.builder.docker_config").path(PathKind::SecretDir),
-    restart("runtime.kubernetes.builder.timeout_secs"),
-    restart("runtime.kubernetes.builder.buildctl").exec(),
-    restart("runtime.kubernetes.builder.no_cache"),
-    restart("runtime.kubernetes.shm_size"),
-    restart("runtime.kubernetes.resources.session.cpu_request"),
-    restart("runtime.kubernetes.resources.session.cpu_limit"),
-    restart("runtime.kubernetes.resources.session.memory_request"),
-    restart("runtime.kubernetes.resources.session.memory_limit"),
-    restart("runtime.kubernetes.resources.command.cpu_request"),
-    restart("runtime.kubernetes.resources.command.cpu_limit"),
-    restart("runtime.kubernetes.resources.command.memory_request"),
-    restart("runtime.kubernetes.resources.command.memory_limit"),
-    restart("runtime.kubernetes.resources.probe.cpu_request"),
-    restart("runtime.kubernetes.resources.probe.cpu_limit"),
-    restart("runtime.kubernetes.resources.probe.memory_request"),
-    restart("runtime.kubernetes.resources.probe.memory_limit"),
-    // [runtime.kubernetes.pool]
-    restart("runtime.kubernetes.pool.node_selector.*"),
-    restart("runtime.kubernetes.pool.tolerations.key"),
-    restart("runtime.kubernetes.pool.tolerations.operator"),
-    restart("runtime.kubernetes.pool.tolerations.value"),
-    restart("runtime.kubernetes.pool.tolerations.effect"),
-    restart("runtime.kubernetes.pool.scale_up_grace_secs"),
     // [[repo]]: replaced whole when saved (`Config::repos`).
     live("repo.path"),
     live("repo.image"),
@@ -431,6 +364,8 @@ pub const KEYS: &[KeySpec] = &[
     restart("sandbox.base_image").host_only(),
     restart("sandbox.release_url").host_only(),
     restart("sandbox.resume_within_secs"),
+    live("sandbox.harness_memory"),
+    live("sandbox.approved_images"),
     // [work]
     live("work.default_priority"),
     // [[work.priority]]
@@ -457,7 +392,6 @@ pub const KEYS: &[KeySpec] = &[
     live("search.timeout_secs"),
     live("search.usd_per_search"),
     // [placement]: read where a session is placed.
-    live("placement.local_limit"),
     live("placement.channel.*.client"),
     live("placement.channel.*.require.tier"),
     live("placement.channel.*.require.route"),
@@ -480,6 +414,27 @@ pub const KEYS: &[KeySpec] = &[
     restart("auth.public_origin"),
     restart("auth.trusted_proxies"),
 ];
+
+/// Every key `node.toml` may hold: those outside the runtimes' tables, and
+/// each driver's table's, with the `driver` every table may name.
+pub static KEYS: std::sync::LazyLock<Vec<KeySpec>> = std::sync::LazyLock::new(|| {
+    let mut runtimes = Vec::new();
+    for def in crate::driver::registry::DRIVERS {
+        let driver: &'static str =
+            Box::leak(format!("runtime.{}.driver", def.name).into_boxed_str());
+        runtimes.push(restart(driver));
+        runtimes.extend_from_slice(def.table.keys);
+    }
+    // Where `[runtime]` sits in the reference, so a form lists it there.
+    let at = SHARED
+        .iter()
+        .rposition(|spec| spec.key.starts_with("mesh."))
+        .map_or(SHARED.len(), |last| last + 1);
+    let mut keys = SHARED[..at].to_vec();
+    keys.extend(runtimes);
+    keys.extend_from_slice(&SHARED[at..]);
+    keys
+});
 
 /// What is assumed of a key the schema does not know: one the node ignores
 /// (a typo, a retired section). It is held to the strictest answer, so its
@@ -555,8 +510,10 @@ pub const HOST_ONLY_REASON: &str =
 /// Why a host-only key is not edited from elsewhere, in words for the
 /// operator. `key` is the schema's spelling (`KeySpec::key`).
 pub fn host_only_reason(key: &str) -> &'static str {
+    if let Some(spec) = driver_host_only(key) {
+        return spec.reason;
+    }
     match key {
-        "runtime.kubernetes.state_mount" => HOST_ONLY_REASON,
         "plugins.owners" => {
             "decides whose releases the node may install and run as plugins, so it is changed at the node, not from elsewhere"
         }
@@ -584,7 +541,15 @@ pub fn host_only_reason(key: &str) -> &'static str {
 /// Whether a host-only key may still be changed by an edit made at the
 /// node. The state mount may not: the path guard refuses any edit of it.
 pub fn editable_at_node(key: &str) -> bool {
-    key != "runtime.kubernetes.state_mount"
+    driver_host_only(key).is_none_or(|spec| spec.at_node)
+}
+
+/// A driver's word on its host-only key `key`.
+fn driver_host_only(key: &str) -> Option<&'static crate::config::runtimes::HostOnly> {
+    crate::driver::registry::DRIVERS
+        .iter()
+        .flat_map(|def| def.table.host_only)
+        .find(|spec| spec.key == key)
 }
 
 /// What kind of value a key holds, as the `Config` structs read it: what a
@@ -615,12 +580,46 @@ pub fn shape(key: &str) -> Option<&'static Shape> {
     static SHAPES: std::sync::OnceLock<std::collections::BTreeMap<String, Shape>> =
         std::sync::OnceLock::new();
     SHAPES
-        .get_or_init(|| {
-            trace::walk::<crate::config::Config>()
-                .map(|traced| traced.shapes)
-                .unwrap_or_default()
-        })
+        .get_or_init(|| traced().map(|traced| traced.shapes).unwrap_or_default())
         .get(key)
+}
+
+pub use trace::{walk, Traced};
+
+/// What the `Config` structs read, with each runtime's table traced from its
+/// driver's own type and the common keys it honours, in place of the
+/// `[runtime]` map the structs hold them in.
+fn traced() -> Result<Traced, String> {
+    use crate::config::runtimes::{honours, Common};
+    let table = || Shape {
+        kind: "table",
+        ..Shape::default()
+    };
+    let mut all = walk::<crate::config::Config>()?;
+    all.keys.retain(|key| !key.starts_with("runtime."));
+    all.shapes.retain(|key, _| !key.starts_with("runtime."));
+    all.shapes.insert("runtime".into(), table());
+    let common = walk::<Common>()?;
+    for def in crate::driver::registry::DRIVERS {
+        let name = format!("runtime.{}", def.name);
+        all.shapes.insert(name.clone(), table());
+        let own = (def.table.shapes)()?;
+        let honoured = |key: &String| honours(def, key.split('.').next().unwrap_or(key));
+        let keys = common
+            .keys
+            .iter()
+            .filter(|key| honoured(key))
+            .chain(&own.keys);
+        all.keys.extend(keys.map(|key| format!("{name}.{key}")));
+        let shapes = common
+            .shapes
+            .iter()
+            .filter(|(key, _)| honoured(key))
+            .chain(&own.shapes);
+        all.shapes
+            .extend(shapes.map(|(key, shape)| (format!("{name}.{key}"), shape.clone())));
+    }
+    Ok(all)
 }
 
 /// The array of tables a key is a field of, if it is one (`service` for
@@ -656,7 +655,6 @@ mod trace {
         /// The leaf keys: every field path, less those that are themselves
         /// tables. A map's entries are `*`; an array's elements share the
         /// array's path.
-        #[cfg_attr(not(test), allow(dead_code))]
         pub keys: BTreeSet<String>,
         /// What each key holds, tables and arrays of tables among them.
         pub shapes: BTreeMap<String, Shape>,
@@ -676,13 +674,6 @@ mod trace {
             keys,
             shapes: seen.shapes,
         })
-    }
-
-    #[cfg(test)]
-    pub fn keys<T: de::DeserializeOwned>() -> BTreeSet<String> {
-        walk::<T>()
-            .unwrap_or_else(|e| panic!("tracing Config failed: {e}"))
-            .keys
     }
 
     #[derive(Debug)]
@@ -949,7 +940,6 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::*;
-    use crate::config::Config;
 
     /// Every key the `Config` structs can read from the file has exactly one
     /// entry, and every entry is a key they read. The keys come from the
@@ -958,7 +948,7 @@ mod tests {
     /// the fields of an array or map entry nobody has written yet all count.
     #[test]
     fn every_config_key_has_a_schema_entry() {
-        let traced = trace::keys::<Config>();
+        let traced = traced().unwrap().keys;
         let listed: BTreeSet<String> = KEYS.iter().map(|spec| spec.key.to_string()).collect();
         assert_eq!(
             listed.len(),
@@ -1035,7 +1025,7 @@ mod tests {
     /// a path says which rules hold it.
     #[test]
     fn every_path_key_says_which_rules_hold_it() {
-        for spec in KEYS {
+        for spec in KEYS.iter() {
             match spec.path {
                 Some(PathKind::Executable) => {
                     assert!(spec.exec_path && !spec.fs_path, "{}", spec.key)
@@ -1081,6 +1071,9 @@ mod tests {
             &["providers", "anything", "models", "id"],
             &["providers", "anything"],
             &["github", "dispatch", "owner/name"],
+            &["runtime", "podman", "driver"],
+            &["runtime", "podman", "podman"],
+            &["runtime", "apple"],
         ] {
             assert!(known(key), "{key:?}");
         }
@@ -1092,6 +1085,10 @@ mod tests {
             &["placement", "digitalocean"],
             &["placement", "repo", "forbid_digitalocean"],
             &["runtime", "kubernetes", "builder", "do_token_file"],
+            &["runtime", "kind"],
+            &["runtime", "kubernetes", "max_checks"],
+            &["placement", "local_limit"],
+            &["boundary", "podman"],
             &["publish", "ghh"],
             &["publish", "gh", "deeper"],
             &["repo", "mystery"],
@@ -1103,7 +1100,7 @@ mod tests {
     /// Every key says what it holds, traced from the structs that read it.
     #[test]
     fn every_key_has_a_shape_a_form_can_offer() {
-        for spec in KEYS {
+        for spec in KEYS.iter() {
             let shape = shape(spec.key).unwrap_or_else(|| panic!("{} has no shape", spec.key));
             assert!(!shape.kind.is_empty(), "{}", spec.key);
             if shape.kind == "list" {
@@ -1115,9 +1112,12 @@ mod tests {
         assert!(!of("review.max_files").optional);
         assert_eq!(of("external.enabled").kind, "bool");
         assert_eq!(of("embed.min_similarity").kind, "float");
-        let kind = of("runtime.kind");
-        assert_eq!(kind.kind, "enum");
-        assert!(kind.choices.contains(&"podman") && kind.choices.contains(&"kubernetes"));
+        assert_eq!(of("runtime.podman").kind, "table");
+        assert_eq!(of("runtime.podman.max_sessions").kind, "integer");
+        assert!(of("runtime.podman.max_sessions").optional);
+        assert_eq!(of("runtime.kubernetes.driver").kind, "string");
+        assert_eq!(of("runtime.kubernetes.builder.buildctl").kind, "string");
+        assert_eq!(shape("runtime.kubernetes.max_checks"), None);
         let checks = of("repo.checks");
         assert_eq!(
             (checks.kind, checks.item, checks.optional),
