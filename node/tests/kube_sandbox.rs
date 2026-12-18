@@ -1,4 +1,4 @@
-//! Kubernetes sandboxes over the sandbox protocol (`provider::kubernetes`),
+//! Kubernetes sandboxes over the sandbox protocol (`driver::kubernetes`),
 //! against a fake API and `tracon-sandbox`'s own loop: the fake's "kubelet"
 //! runs each pod the node creates as the pod spec says. Its init containers'
 //! part: fetch each bundle from the node's sandbox port, check it against the
@@ -23,11 +23,10 @@ use k8s_openapi::api::core::v1::Pod;
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
 use tracon::boundary::{BuildFailure, BuiltImage, ImageBuild, ImageBuilder};
 use tracon::config::{Config, RuntimeKind};
-use tracon::provider::kubernetes::pod::{KubeSpec, PodEnv, ROLE_LABEL};
-use tracon::provider::kubernetes::{
-    KubeSandboxOptions, KubeSandboxProvider, Snapshots, SANDBOX_ROLE,
+use tracon::driver::kubernetes::pod::{KubeSpec, PodEnv, ROLE_LABEL};
+use tracon::driver::kubernetes::{
+    KubeSandboxOptions, KubernetesDriver, Pods, Snapshots, SANDBOX_ROLE,
 };
-use tracon::provider::SandboxProvider as _;
 use tracon::runner::protocol::ProtocolRunner;
 use tracon::runner::sandbox_files::FilesStore;
 use tracon::runner::{Mount, RunKind, RunLabels, Runner, RunnerCommand, SecretEnv};
@@ -166,7 +165,7 @@ impl Kubelet {
 
 /// A provider whose bundles are under `bundle`: the node's own at `bundle`,
 /// the catalogue's `web` service's at `web`.
-fn provider(api: &KubeApi, bundle: &std::path::Path) -> KubeSandboxProvider {
+fn provider(api: &KubeApi, bundle: &std::path::Path) -> Pods {
     let mut cfg = Config::default();
     cfg.runtime.kind = RuntimeKind::Kubernetes;
     let spec = KubeSpec::from_config(
@@ -177,7 +176,7 @@ fn provider(api: &KubeApi, bundle: &std::path::Path) -> KubeSandboxProvider {
             node_name: "general-1".into(),
         },
     );
-    KubeSandboxProvider::new(
+    Pods::new(
         api.client(),
         KubeSandboxOptions {
             listen: "127.0.0.1:0".parse().unwrap(),
@@ -188,6 +187,13 @@ fn provider(api: &KubeApi, bundle: &std::path::Path) -> KubeSandboxProvider {
             ..KubeSandboxOptions::from_config(&cfg, spec)
         },
     )
+}
+
+/// The driver whose sandboxes are `pods`'.
+fn driver(pods: Pods) -> Arc<KubernetesDriver> {
+    let mut cfg = Config::default();
+    cfg.runtime.kind = RuntimeKind::Kubernetes;
+    Arc::new(KubernetesDriver::with_pods(&Arc::new(cfg), pods))
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -227,7 +233,8 @@ async fn kubernetes_sandboxes_over_the_protocol() {
     std::fs::write(seed.join("a.txt"), "from the claim\n").unwrap();
     store.import("tracon-workspace-x", &seed).unwrap();
     let runner = ProtocolRunner::new(
-        Arc::new(provider(&api, disk.path())),
+        driver(provider(&api, disk.path())),
+        "claude",
         "registry.example/harness:1",
     )
     .with_server(server.clone())
@@ -459,7 +466,8 @@ async fn kubernetes_sandboxes_over_the_protocol() {
         )
     };
     let held = tracon::sandbox_images::Held::start(
-        Arc::new(provider.with_snapshots(snapshots)),
+        driver(provider.with_snapshots(snapshots)),
+        "claude",
         None,
         server.clone(),
         "tracon-w-1",
@@ -561,16 +569,16 @@ fn own_sandbox_policy(port: i32) -> k8s_openapi::api::networking::v1::NetworkPol
     };
     NetworkPolicy {
         metadata: ObjectMeta {
-            name: Some(tracon::provider::kubernetes::sandbox_policy()),
+            name: Some(tracon::driver::kubernetes::sandbox_policy()),
             ..Default::default()
         },
         spec: Some(NetworkPolicySpec {
-            pod_selector: Some(select(tracon::provider::kubernetes::sandbox_pod_labels())),
+            pod_selector: Some(select(tracon::driver::kubernetes::sandbox_pod_labels())),
             policy_types: Some(vec!["Ingress".into(), "Egress".into()]),
             ingress: Some(vec![]),
             egress: Some(vec![NetworkPolicyEgressRule {
                 to: Some(vec![NetworkPolicyPeer {
-                    pod_selector: Some(select(tracon::provider::kubernetes::node_pod_labels())),
+                    pod_selector: Some(select(tracon::driver::kubernetes::node_pod_labels())),
                     ..Default::default()
                 }]),
                 ports: Some(vec![NetworkPolicyPort {
@@ -639,12 +647,14 @@ impl ImageBuilder for Recording {
 }
 
 /// A sandbox pod as the provider renders it, for a read-back.
-fn session_pod(provider: &KubeSandboxProvider, name: &str) -> Pod {
-    use tracon::provider::{Bootstrap, CreateSpec, Resources, Shape};
+fn session_pod(provider: &Pods, name: &str) -> Pod {
+    use tracon::driver::CreateSpec;
+    use tracon::provider::{Bootstrap, Resources, Shape};
     provider
         .render(
             name,
             &CreateSpec {
+                harness: "claude",
                 name: Some(name),
                 image: "",
                 resources: &Resources::default(),
@@ -658,7 +668,7 @@ fn session_pod(provider: &KubeSandboxProvider, name: &str) -> Pod {
                 shape: Shape::Session,
             },
             "127.0.0.1:1",
-            &tracon::provider::kubernetes::BundleDigests::harness("ab".repeat(32)),
+            &tracon::driver::kubernetes::BundleDigests::harness("ab".repeat(32)),
             false,
         )
         .unwrap()

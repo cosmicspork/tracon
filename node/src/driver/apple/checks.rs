@@ -206,7 +206,7 @@ async fn look(
     let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
     let observed = b.observe(handle).await.map_err(|e| e.to_string())?;
     let caps = observed.isolation.map_err(|e| e.to_string())?;
-    let destinations = observed.network.destinations;
+    let destinations = observed.network.map_err(|e| e.to_string())?.destinations;
     let _ = conn.shutdown().await;
     Ok(Seen {
         uid: stdout.lines().next().unwrap_or_default().trim().to_string(),

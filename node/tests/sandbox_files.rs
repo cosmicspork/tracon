@@ -20,13 +20,9 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader, Lines};
-use tracon::provider::capabilities::{
-    Capabilities, Dns, ImageIdentityKind, Privilege, Route, RuntimeSocket, Tier,
-};
-use tracon::provider::{
-    Capacity, CreateSpec, Handle, ImageIdentity, Network, ProviderError, ProviderKind,
-    SandboxProvider, Status,
-};
+use tracon::driver::testing::Sandboxes;
+use tracon::driver::CreateSpec;
+use tracon::provider::{Handle, ProviderError, Status};
 use tracon::runner::protocol::ProtocolRunner;
 use tracon::runner::sandbox_files::{self, FilesStore};
 use tracon::runner::{Mount, RunKind, RunLabels, Runner, RunnerCommand};
@@ -96,11 +92,7 @@ impl Loopback {
 }
 
 #[async_trait]
-impl SandboxProvider for Loopback {
-    fn kind(&self) -> ProviderKind {
-        ProviderKind::Podman
-    }
-
+impl Sandboxes for Loopback {
     async fn create(&self, spec: &CreateSpec<'_>) -> Result<Handle, ProviderError> {
         let name = spec.name.unwrap().to_string();
         self.created.lock().unwrap().push(spec.mounts.to_vec());
@@ -161,36 +153,6 @@ impl SandboxProvider for Loopback {
         Ok(match self.gone.lock().unwrap().contains(&handle.0) {
             true => Status::Lost,
             false => Status::Running,
-        })
-    }
-
-    async fn image_identity(&self, _: &Handle) -> Result<ImageIdentity, ProviderError> {
-        Err(self.unsupported("image identity"))
-    }
-
-    async fn network(&self, _: &Handle) -> Result<Network, ProviderError> {
-        Err(self.unsupported("network"))
-    }
-
-    async fn verify_isolation(&self, _: &Handle) -> Result<Capabilities, ProviderError> {
-        Ok(self.capabilities())
-    }
-
-    fn capabilities(&self) -> Capabilities {
-        Capabilities {
-            tier: Tier::Container,
-            route: Route::NodeOnly,
-            dns: Dns::None,
-            privilege: Privilege::Unprivileged,
-            runtime_socket: RuntimeSocket::Absent,
-            image_identity: ImageIdentityKind::Exact,
-        }
-    }
-
-    async fn capacity(&self) -> Result<Capacity, ProviderError> {
-        Ok(Capacity {
-            running: 0,
-            limit: None,
         })
     }
 }
@@ -400,7 +362,7 @@ async fn a_sessions_trees_go_in_come_back_and_resume() {
     let l = layout();
     let provider = Loopback::new();
     let runner = || {
-        ProtocolRunner::new(provider.clone(), "img")
+        ProtocolRunner::new(provider.clone(), "claude", "img")
             .with_server(support::sandbox_server())
             .with_files(l.store.clone())
             .with_connect_within(Duration::from_secs(10))
@@ -630,7 +592,7 @@ async fn a_sessions_trees_go_in_come_back_and_resume() {
 async fn a_preparation_comes_back_whole_and_a_check_not_at_all() {
     let l = layout();
     let provider = Loopback::new();
-    let runner = ProtocolRunner::new(provider.clone(), "img")
+    let runner = ProtocolRunner::new(provider.clone(), "claude", "img")
         .with_server(support::sandbox_server())
         .with_files(l.store.clone())
         .with_connect_within(Duration::from_secs(10));
@@ -760,7 +722,7 @@ async fn a_snapshots_cache_is_read_and_only_what_was_added_comes_back() {
     const RUN_CACHE: &str = "tracon-prep-cache-p3loop";
     let l = layout();
     let provider = Loopback::new();
-    let runner = ProtocolRunner::new(provider.clone(), "img")
+    let runner = ProtocolRunner::new(provider.clone(), "claude", "img")
         .with_server(support::sandbox_server())
         .with_files(l.store.clone())
         .with_connect_within(Duration::from_secs(10));

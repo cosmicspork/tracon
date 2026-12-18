@@ -32,7 +32,8 @@ pub struct Def {
 
 pub const DRIVERS: &[Def] = &[
     super::podman::DEF,
-    super::apple::DEF, /* kubernetes arrives in the next slice */
+    super::apple::DEF,
+    super::kubernetes::DEF,
 ];
 
 /// The driver called `name`.

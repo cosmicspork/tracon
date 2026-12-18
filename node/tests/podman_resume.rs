@@ -24,9 +24,9 @@ use std::time::Duration;
 
 use tokio::io::AsyncReadExt as _;
 use tracon::config::{Config, HarnessListen};
-use tracon::driver::podman::RunSpec;
-use tracon::driver::AsProvider;
-use tracon::provider::{Bootstrap, CreateSpec, Handle, Resources, SandboxProvider, Shape};
+use tracon::driver::podman::{PodmanDriver, RunSpec};
+use tracon::driver::{CreateSpec, Driver as _};
+use tracon::provider::{Bootstrap, Handle, Resources, Shape};
 use tracon::runner::RunLabels;
 use tracon_sandbox::node::{SandboxConn, SandboxServer, ServerOptions};
 use tracon_sandbox::protocol::SpawnSpec;
@@ -78,17 +78,17 @@ impl Rig {
         })
     }
 
-    /// A provider as a node process makes one.
-    fn provider(&self) -> AsProvider {
+    /// A driver as a node process makes one.
+    fn provider(&self) -> PodmanDriver {
         let mut spec = RunSpec::from_config(&self.cfg);
         spec.image = self.image.clone();
-        tracon::driver::podman::provider(&self.cfg, spec)
+        tracon::driver::podman::driver(&self.cfg, spec)
     }
 
     /// A sandbox made and connected for `run`.
     async fn sandbox(
         &self,
-        provider: &AsProvider,
+        provider: &PodmanDriver,
         server: &SandboxServer,
         run: &str,
     ) -> (Handle, SandboxConn) {
@@ -99,6 +99,7 @@ impl Rig {
         };
         let handle = provider
             .create(&CreateSpec {
+                harness: &self.cfg.harness.id,
                 name: Some(&self.name),
                 image: &self.image,
                 resources: &Resources::default(),
@@ -117,7 +118,7 @@ impl Rig {
         (handle, conn)
     }
 
-    async fn finish(&self, provider: &AsProvider, handle: &Handle, conn: SandboxConn) {
+    async fn finish(&self, provider: &PodmanDriver, handle: &Handle, conn: SandboxConn) {
         let _ = tokio::time::timeout(Duration::from_secs(5), conn.shutdown()).await;
         drop(conn);
         provider.destroy(handle).await.unwrap();

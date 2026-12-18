@@ -36,7 +36,7 @@
 //! when the build ends.
 //!
 //! **Snapshots.** A prepared snapshot is built here too, from its sandbox's
-//! trees (`provider::kubernetes::snapshot_containerfile`), and pushed under
+//! trees (`driver::kubernetes::snapshot_containerfile`), and pushed under
 //! `<prefix>-snapshot-…` beside the repository images, which this node also
 //! removes when they are superseded.
 //!
@@ -44,7 +44,7 @@
 //! `TMPDIR`) goes under `<state_mount>/tmp` on the state volume, not the
 //! node container's `/tmp`: a repository's tree can be larger than a pod's
 //! ephemeral storage. A sandbox pod's `TMPDIR` is its own emptyDir instead
-//! (`provider::kubernetes::pod::SCRATCH_MOUNT`); this one is the node's.
+//! (`driver::kubernetes::pod::SCRATCH_MOUNT`); this one is the node's.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};

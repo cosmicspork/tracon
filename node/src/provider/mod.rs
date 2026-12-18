@@ -1,25 +1,20 @@
-//! Sandbox providers: what makes, runs and tears down the sandbox a session
-//! runs in (Podman, Apple Containerization, Kubernetes). Not to be confused
-//! with the model providers in `crate::providers`.
+//! What is shared about the sandboxes a session runs in, whatever runtime
+//! makes them (Podman, Apple Containerization, Kubernetes; each a driver,
+//! `crate::driver`). Not to be confused with the model providers in
+//! `crate::providers`.
 //!
-//! Every provider answers the same [`SandboxProvider`] interface and reports
-//! the same [`Capabilities`]; [`placement::place`] decides which one a
-//! session runs on from those reports and what the session's channel and
-//! repository require (`[placement]`, [`requirements`]).
-//!
-//! The boundary backends (`crate::boundary`) still run sessions; Podman's
-//! is a driver (`crate::driver`), which the protocol runner drives as a
-//! provider (`driver::AsProvider`). Podman's and
-//! Kubernetes's checks also read as capabilities
-//! ([`capabilities::from_checks`]), shown in the checks interface and acted
-//! on by nothing yet.
+//! Every runtime reports the same [`Capabilities`]; [`placement::place`]
+//! decides which one a session runs on from those reports and what the
+//! session's channel and repository require (`[placement]`,
+//! [`requirements`]). A runtime's checks also read as capabilities
+//! ([`capabilities::from_checks`]), shown in the checks interface.
 //!
 //! # How the node reaches a sandbox
 //!
-//! Every provider ends in one [`SandboxConn`]: the node is the TLS server,
-//! the sandbox proves its run's token, and HTTP/2 runs over that. Which side
-//! opens the carrier underneath is the provider's, so it is behind
-//! [`SandboxProvider::connect`]:
+//! Every runtime ends in one `SandboxConn`: the node is the TLS server, the
+//! sandbox proves its run's token, and HTTP/2 runs over that. Which side
+//! opens the carrier underneath is the driver's, so it is behind
+//! `Driver::connect`:
 //!
 //! - Podman: the node binds a socket in a directory mounted read-only into
 //!   the container, and the sandbox dials it.
@@ -32,25 +27,19 @@
 
 pub mod capabilities;
 pub mod described;
-pub mod kubernetes;
 pub mod memory;
 pub mod placement;
 pub mod probe;
 pub mod requirements;
 pub mod room;
 
-use std::time::Duration;
-
-use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
-use tracon_sandbox::node::{SandboxConn, SandboxServer};
 
 pub use capabilities::{Capabilities, CapabilityReport};
 pub use placement::{place, place_on, Candidate, Placement, Room};
 pub use requirements::Requirements;
 
 use crate::boundary::BoundaryReport;
-use crate::runner::{Mount, RunLabels};
 
 /// Which provider.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -181,7 +170,7 @@ pub struct Resources {
 /// What the in-sandbox supervisor proves itself with: it trusts only the
 /// certificate `cert_pin` names and presents `token`, which grants that one
 /// run's channels. Where it meets the node is the provider's (see
-/// [`SandboxProvider::connect`]).
+/// `Driver::connect`).
 #[derive(Clone, PartialEq, Eq)]
 pub struct Bootstrap {
     /// The run `token` was issued for, as the node's `SandboxConn::run`
@@ -223,26 +212,6 @@ impl Shape {
     }
 }
 
-/// One sandbox to make.
-#[derive(Debug, Clone, Copy)]
-pub struct CreateSpec<'a> {
-    /// The name the node knows the sandbox by, for a provider that can give
-    /// it one (Podman's container name, which a later `kill` and the
-    /// session's services address it by). `None`, or a provider that names
-    /// its own, leaves it to the provider; the handle says what it got.
-    pub name: Option<&'a str>,
-    /// By digest.
-    pub image: &'a str,
-    pub resources: &'a Resources,
-    /// The session's directories; the harness bundle is the provider's own.
-    pub mounts: &'a [Mount],
-    pub bootstrap: &'a Bootstrap,
-    /// What the run is for, for a provider that labels what it makes
-    /// (Kubernetes). Never a secret: see `RunLabels`.
-    pub labels: &'a RunLabels,
-    pub shape: Shape,
-}
-
 /// A sandbox's network, as the provider reports it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Network {
@@ -274,106 +243,6 @@ pub enum ProviderError {
     Failed(String),
 }
 
-/// One way of making sandboxes. Implemented by each provider; the protocol
-/// runner (`crate::runner::protocol`) drives one, and placement does not
-/// choose between them yet.
-///
-/// What a provider reports about a sandbox is read back from the provider,
-/// never from inside the sandbox: the harness may have changed anything in
-/// there, so nothing it says is evidence of isolation.
-#[async_trait]
-pub trait SandboxProvider: Send + Sync {
-    fn kind(&self) -> ProviderKind;
-
-    /// Make and start a sandbox, with the harness bundle mounted and its
-    /// supervisor told how to meet the node.
-    async fn create(&self, spec: &CreateSpec<'_>) -> Result<Handle, ProviderError>;
-
-    /// The sandbox's connection, handshake done, within `within` of being
-    /// asked: accepted from it or made to it, whichever way this provider's
-    /// carrier runs. Called once per sandbox, after `create`.
-    async fn connect(
-        &self,
-        handle: &Handle,
-        server: &SandboxServer,
-        within: Duration,
-    ) -> Result<SandboxConn, ProviderError>;
-
-    /// For a sandbox an earlier node process left running: set up again the
-    /// carrier [`Self::connect`] set up, so its supervisor can redial this
-    /// process with its run's resume secret. `conn` is the run restored
-    /// (`SandboxServer::restore`), waiting for that redial.
-    async fn reattach(
-        &self,
-        _handle: &Handle,
-        _server: &SandboxServer,
-        _conn: &SandboxConn,
-    ) -> Result<(), ProviderError> {
-        Err(self.unsupported("reattach"))
-    }
-
-    /// Stop it and remove everything the provider made for it. Idempotent.
-    async fn destroy(&self, handle: &Handle) -> Result<(), ProviderError>;
-
-    async fn status(&self, handle: &Handle) -> Result<Status, ProviderError>;
-
-    /// Why its machine put the sandbox out for lack of room (a kubelet's
-    /// eviction under memory pressure), in the provider's words, when it
-    /// did. `None` when it was not, or the provider cannot say: only a
-    /// provider whose machines evict has anything to answer.
-    async fn evicted(&self, _handle: &Handle) -> Option<String> {
-        None
-    }
-
-    /// The sandbox's filesystem as the image `reference`, labelled with
-    /// `labels` and configured as the image it was made from: what a
-    /// repository's prepared snapshot is.
-    async fn snapshot_as(
-        &self,
-        _handle: &Handle,
-        _reference: &str,
-        _labels: &[(String, String)],
-    ) -> Result<SnapshotId, ProviderError> {
-        Err(self.unsupported("snapshot_as"))
-    }
-
-    /// [`Self::snapshot_as`] for a sandbox made from `image` and still
-    /// connected as `conn`. A provider that can commit a sandbox does that;
-    /// one that cannot (a pod) reads what a preparation left back over the
-    /// connection instead, and builds the image from `image` and that.
-    async fn snapshot_from(
-        &self,
-        handle: &Handle,
-        conn: &SandboxConn,
-        image: &str,
-        reference: &str,
-        labels: &[(String, String)],
-    ) -> Result<SnapshotId, ProviderError> {
-        let _ = (conn, image);
-        self.snapshot_as(handle, reference, labels).await
-    }
-
-    async fn image_identity(&self, handle: &Handle) -> Result<ImageIdentity, ProviderError>;
-
-    async fn network(&self, handle: &Handle) -> Result<Network, ProviderError>;
-
-    /// The capabilities one sandbox actually has, as the provider reports
-    /// them: what placement promised is checked against this.
-    async fn verify_isolation(&self, handle: &Handle) -> Result<Capabilities, ProviderError>;
-
-    /// What this provider promises of every sandbox it makes.
-    fn capabilities(&self) -> Capabilities;
-
-    async fn capacity(&self) -> Result<Capacity, ProviderError>;
-
-    fn unsupported(&self, operation: &'static str) -> ProviderError {
-        ProviderError::Unsupported {
-            provider: self.kind().as_str(),
-            operation,
-        }
-    }
-}
-
 /// The capabilities a boundary backend's report shows, for a backend that
 /// is a runtime (`Backend::describe`).
 pub fn backend_report(
@@ -387,104 +256,12 @@ pub fn backend_report(
 mod tests {
     use super::*;
 
-    /// A provider that implements only what it must, to show the rest
-    /// refuses rather than pretends.
-    struct Minimal;
-
-    #[async_trait]
-    impl SandboxProvider for Minimal {
-        fn kind(&self) -> ProviderKind {
-            ProviderKind::Podman
-        }
-        async fn create(&self, _: &CreateSpec<'_>) -> Result<Handle, ProviderError> {
-            Ok(Handle("one".into()))
-        }
-        async fn connect(
-            &self,
-            h: &Handle,
-            _: &SandboxServer,
-            _: Duration,
-        ) -> Result<SandboxConn, ProviderError> {
-            Err(ProviderError::NotFound(h.0.clone()))
-        }
-        async fn destroy(&self, _: &Handle) -> Result<(), ProviderError> {
-            Ok(())
-        }
-        async fn status(&self, h: &Handle) -> Result<Status, ProviderError> {
-            match h.0.as_str() {
-                "one" => Ok(Status::Paused),
-                other => Err(ProviderError::NotFound(other.into())),
-            }
-        }
-        async fn image_identity(&self, _: &Handle) -> Result<ImageIdentity, ProviderError> {
-            Ok(ImageIdentity::Exact {
-                digest: "sha256:aa".into(),
-            })
-        }
-        async fn network(&self, _: &Handle) -> Result<Network, ProviderError> {
-            Ok(Network {
-                destinations: vec!["node".into()],
-                dns: capabilities::Dns::None,
-            })
-        }
-        async fn verify_isolation(&self, _: &Handle) -> Result<Capabilities, ProviderError> {
-            Ok(self.capabilities())
-        }
-        fn capabilities(&self) -> Capabilities {
-            Capabilities {
-                tier: capabilities::Tier::Container,
-                route: capabilities::Route::NodeOnly,
-                dns: capabilities::Dns::None,
-                privilege: capabilities::Privilege::Unprivileged,
-                runtime_socket: capabilities::RuntimeSocket::Absent,
-                image_identity: capabilities::ImageIdentityKind::Exact,
-            }
-        }
-        async fn capacity(&self) -> Result<Capacity, ProviderError> {
-            Ok(Capacity {
-                running: 0,
-                limit: None,
-            })
-        }
-    }
-
     fn bootstrap() -> Bootstrap {
         Bootstrap {
             run: "run-1".into(),
             cert_pin: "ab".repeat(32),
             token: "run-secret".into(),
         }
-    }
-
-    #[tokio::test]
-    async fn what_a_provider_does_not_implement_is_refused_by_name() {
-        let p = Minimal;
-        let h = p
-            .create(&CreateSpec {
-                name: None,
-                image: "img@sha256:aa",
-                resources: &Resources::default(),
-                mounts: &[],
-                bootstrap: &bootstrap(),
-                labels: &RunLabels::default(),
-                shape: Shape::Command,
-            })
-            .await
-            .unwrap();
-        assert_eq!(p.status(&h).await.unwrap(), Status::Paused);
-        let refused = p.snapshot_as(&h, "img:1", &[]).await.unwrap_err();
-        assert_eq!(refused.to_string(), "podman does not support snapshot_as");
-        assert!(p.evicted(&h).await.is_none());
-        assert!(matches!(
-            p.status(&Handle("gone".into())).await,
-            Err(ProviderError::NotFound(_))
-        ));
-        assert_eq!(p.verify_isolation(&h).await.unwrap(), p.capabilities());
-        assert_eq!(
-            p.image_identity(&h).await.unwrap().kind(),
-            capabilities::ImageIdentityKind::Exact
-        );
-        p.destroy(&h).await.unwrap();
     }
 
     #[test]

@@ -792,14 +792,14 @@ pub fn remove_superseded(state_dir: &Path, keep_version: &str) {
 
 /// Removes a bundle's version directory and, from `served`, the tar packed
 /// from each of its architectures' directories
-/// (`crate::provider::kubernetes::served_tar_name`), which nothing will serve
+/// (`crate::driver::kubernetes::served_tar_name`), which nothing will serve
 /// again either. Without this a Kubernetes node keeps every past release's
 /// tar until a `tracon gc` sweep.
 pub fn remove_with_served_tars(version_dir: &Path, served: &Path) -> std::io::Result<()> {
     let tars: Vec<PathBuf> = std::fs::read_dir(version_dir)?
         .flatten()
         .filter(|entry| entry.path().is_dir())
-        .map(|entry| served.join(crate::provider::kubernetes::served_tar_name(&entry.path())))
+        .map(|entry| served.join(crate::driver::kubernetes::served_tar_name(&entry.path())))
         .collect();
     std::fs::remove_dir_all(version_dir)?;
     for tar in tars {
@@ -1038,7 +1038,7 @@ pub(crate) mod tests {
         let new = managed_dir(state.path(), "1.1.0", "amd64");
         for dir in [&old, &new] {
             std::fs::create_dir_all(dir).unwrap();
-            let tar = served.join(crate::provider::kubernetes::served_tar_name(dir));
+            let tar = served.join(crate::driver::kubernetes::served_tar_name(dir));
             std::fs::write(tar, b"tar").unwrap();
         }
         remove_superseded(state.path(), "1.1.0");
@@ -1048,10 +1048,7 @@ pub(crate) mod tests {
             .map(|entry| entry.file_name().to_string_lossy().into_owned())
             .filter(|name| name.starts_with("served-"))
             .collect();
-        assert_eq!(
-            tars,
-            vec![crate::provider::kubernetes::served_tar_name(&new)]
-        );
+        assert_eq!(tars, vec![crate::driver::kubernetes::served_tar_name(&new)]);
         assert!(!old.exists());
         assert!(new.is_dir());
     }

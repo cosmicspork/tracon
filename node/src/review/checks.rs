@@ -69,7 +69,8 @@ impl Cancel for RunToCompletion {
 /// classification when it is. A quota is not one: it refuses the same pod
 /// however much room there is, until the operator changes its sizing.
 pub fn no_room(error: &RunnerError) -> Option<&'static str> {
-    use crate::provider::kubernetes::pod::{Refusal, EVICTED, UNSCHEDULABLE};
+    use crate::driver::kubernetes::pod::Refusal;
+    use crate::runner::{EVICTED, UNSCHEDULABLE};
     let RunnerError::Refused { reason, .. } = error else {
         return None;
     };
@@ -590,7 +591,7 @@ pub async fn run_required_for(
                     json!({
                         "execution_backend": backend.kind(),
                         "runner_error": message,
-                        "unschedulable": reason == crate::provider::kubernetes::pod::UNSCHEDULABLE,
+                        "unschedulable": reason == crate::runner::UNSCHEDULABLE,
                         "no_room": reason,
                     }),
                 )
@@ -2900,7 +2901,7 @@ pub(crate) mod tests {
     /// refusal that is not about room (a quota) is not counted as one.
     #[tokio::test]
     async fn a_run_the_machine_had_no_room_for_says_so() {
-        use crate::provider::kubernetes::pod::{EVICTED, UNSCHEDULABLE};
+        use crate::runner::{EVICTED, UNSCHEDULABLE};
         let snapshot = std::env::temp_dir();
         let (store, cfg, candidate) = prepared_repo("room1");
         let backend = RecordingBackend(std::sync::Arc::new(Recorded {

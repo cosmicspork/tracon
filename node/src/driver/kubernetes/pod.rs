@@ -1,5 +1,5 @@
 //! What every sandbox pod is made of besides its own rendering
-//! (`KubeSandboxProvider::render`): the labels it carries, the node pod's
+//! (`Pods::render`): the labels it carries, the node pod's
 //! own facts, its sizing, and how a pod that never started, or was refused,
 //! is read back.
 
@@ -306,10 +306,7 @@ pub(crate) fn refusal_error(
     }
 }
 
-/// What a refusal for a pod the scheduler found no room for is classified
-/// as (`RunnerError::Refused::reason`): a session's start is placed again on
-/// it, and a check reports it as its result.
-pub const UNSCHEDULABLE: &str = "unschedulable";
+pub use crate::runner::UNSCHEDULABLE;
 
 /// What a pod the scheduler kept unschedulable past its grace is reported
 /// as: the scheduler's own words first, then, where it names a resource this
@@ -377,10 +374,7 @@ pub(crate) fn unschedulable_error(
     }
 }
 
-/// What a run whose pod the kubelet evicted is classified as
-/// (`RunnerError::Refused::reason`): the machine ran short (of memory,
-/// usually) and put the pod out, which says nothing about its command.
-pub const EVICTED: &str = "evicted";
+pub use crate::runner::EVICTED;
 
 /// Why the kubelet put this pod out for lack of room on its machine, when it
 /// did: an `Evicted` pod, or one marked for termination by the kubelet
@@ -516,6 +510,17 @@ impl KubeSpec {
             image_pull_secrets: k.image_pull_secrets.clone(),
             shm_size: k.shm_size.clone(),
             pool: k.pool.clone(),
+        }
+    }
+
+    /// This spec for `harness_id`: its state layout in place of this one's,
+    /// as [`Self::for_harness`] would have it.
+    pub fn with_harness(&self, harness_id: &str) -> Self {
+        let layout = crate::adapter::layout(harness_id);
+        Self {
+            state_env: layout.env,
+            state_dir: layout.dir,
+            ..self.clone()
         }
     }
 

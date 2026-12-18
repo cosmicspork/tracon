@@ -8,7 +8,6 @@
 //! `[runtime] kind`.
 
 pub mod checks;
-pub mod kubernetes;
 pub mod reconcile;
 pub mod registry;
 
@@ -327,7 +326,7 @@ pub trait Backend: Send + Sync {
     /// double that runs on the host).
     fn describe(&self) -> Option<&'static crate::provider::described::Described>;
     /// How much room the runtime has for one more session (on a cluster, with
-    /// one check's pod), for placement (`provider::kubernetes::room`): `None` where it has no
+    /// one check's pod), for placement (`driver::kubernetes::room`): `None` where it has no
     /// such measure and counts sessions alone, `Err` with why where it could
     /// not be read.
     ///
@@ -473,12 +472,6 @@ pub trait Backend: Send + Sync {
     fn egress_grants(&self) -> Option<&crate::gateway::proxy::Grants> {
         None
     }
-    /// `http://host:port`, where a sandbox reaches the node's egress proxy
-    /// (`egress_grants`' listener). `Err`, saying why, when this backend
-    /// cannot issue a grant now.
-    fn egress_server(&self) -> Result<String, BoundaryError> {
-        Err(no_egress(self.kind()))
-    }
     /// Open a way out for one client, to exactly what `spec` names, until the
     /// returned grant is dropped. Each client is filtered by its own grant:
     /// there is no shared allow list to widen and nothing to wait for.
@@ -489,17 +482,8 @@ pub trait Backend: Send + Sync {
         &self,
         spec: crate::gateway::proxy::GrantSpec,
     ) -> Result<EgressGrant, BoundaryError> {
-        let server = self.egress_server()?;
-        let grants = self.egress_grants().ok_or_else(|| no_egress(self.kind()))?;
-        let username = spec.client.clone();
-        let token = grants
-            .issue(spec)
-            .map_err(|error| BoundaryError::Other(format!("egress grant: {error}")))?;
-        let grants = grants.clone();
-        let revoked = token.clone();
-        Ok(EgressGrant::new(server, username, token, move || {
-            grants.revoke(&revoked)
-        }))
+        let _ = spec;
+        Err(no_egress(self.kind()))
     }
     /// What the node's own proxies will not dial, whatever a grant or the
     /// allowlist names (`gateway::proxy::Refusal`): the per-client egress
@@ -889,13 +873,9 @@ pub async fn clone_directory_volume_with(
     clone_directory_volume(root, source, destination)
 }
 
-/// The backend `[runtime] kind` selects. Detection that needs the host (the
-/// SELinux probe) happens here, once, rather than per session.
+/// The backend `[runtime] kind` selects: its driver, from the registry.
 pub async fn backend_for(cfg: &Arc<Config>) -> Arc<dyn Backend> {
-    if let Some(boundary) = crate::driver::Boundary::for_config(cfg) {
-        return Arc::new(boundary);
-    }
-    Arc::new(kubernetes::KubeBackend::new(cfg))
+    Arc::new(crate::driver::Boundary::for_config(cfg).expect("every runtime is a driver"))
 }
 
 #[cfg(test)]

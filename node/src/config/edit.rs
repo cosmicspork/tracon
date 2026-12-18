@@ -788,7 +788,7 @@ fn check_builder(config: &Config, changes: &[Change]) -> Result<(), EditError> {
     let builder = KeyPath::keys(&["runtime", "kubernetes", "builder"]);
     if changes.iter().any(|c| c.key.0.starts_with(&builder.0)) {
         if let Some(settings) = &config.runtime.kubernetes.builder {
-            crate::boundary::kubernetes::build::validate_settings(settings).map_err(|why| {
+            crate::driver::kubernetes::build::validate_settings(settings).map_err(|why| {
                 EditError::Invalid(format!("[runtime.kubernetes.builder]: {why}"))
             })?;
         }

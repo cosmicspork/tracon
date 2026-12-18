@@ -2156,7 +2156,9 @@ mod tests {
                 "kubernetes"
             }
             fn describe(&self) -> Option<&'static crate::provider::described::Described> {
-                Some(&crate::provider::kubernetes::DESCRIBED)
+                Some(crate::provider::described::of(
+                    crate::provider::ProviderKind::Kubernetes,
+                ))
             }
             async fn setup(&self, _cfg: &Config, _rebuild: bool) -> Result<(), BoundaryError> {
                 Ok(())

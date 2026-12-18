@@ -14,11 +14,11 @@ use k8s_openapi::apimachinery::pkg::util::intstr::IntOrString;
 use kube::api::{DeleteParams, PostParams};
 use kube::Api;
 
-use super::KubeBackend;
+use super::KubernetesDriver;
 use crate::boundary::checks::{egress_script, egress_verdict, CheckId, CheckResult, Denial};
 use crate::boundary::BoundaryReport;
 use crate::config::{Config, HarnessListen};
-use crate::provider::kubernetes::pod::ROLE_LABEL;
+use crate::driver::kubernetes::pod::ROLE_LABEL;
 use crate::runner::RunnerCommand;
 
 fn probe() -> String {
@@ -296,9 +296,9 @@ fn selector_words(labels: &std::collections::BTreeMap<String, String>) -> String
 /// node's own pod on `port`. No rule for DNS, the node pod's other ports,
 /// another node's pod, the API server or anything else.
 pub fn sandbox_policy_shape(policy: &NetworkPolicy, port: i32) -> Result<(), String> {
-    let name = crate::provider::kubernetes::sandbox_policy();
-    let sandboxes = crate::provider::kubernetes::sandbox_pod_labels();
-    let node = crate::provider::kubernetes::node_pod_labels();
+    let name = crate::driver::kubernetes::sandbox_policy();
+    let sandboxes = crate::driver::kubernetes::sandbox_pod_labels();
+    let node = crate::driver::kubernetes::node_pod_labels();
     let spec = policy
         .spec
         .as_ref()
@@ -390,7 +390,7 @@ pub fn sandbox_policy_shape(policy: &NetworkPolicy, port: i32) -> Result<(), Str
 /// The five checks: the admitted pod (a gated probe the provider renders,
 /// never scheduled), the policies, the node's rights; `--deep` runs the
 /// egress script in a real sandbox, through the tunnels a session gets.
-pub async fn check_all(b: &KubeBackend, cfg: &Config, deep: bool) -> BoundaryReport {
+pub async fn check_all(b: &KubernetesDriver, cfg: &Config, deep: bool) -> BoundaryReport {
     let mut checks = Vec::new();
     let rest = |checks: &mut Vec<CheckResult>, why: &str| {
         for id in [
@@ -401,7 +401,7 @@ pub async fn check_all(b: &KubeBackend, cfg: &Config, deep: bool) -> BoundaryRep
             checks.push(CheckResult::fail(id, why.to_string()));
         }
     };
-    let provider = match b.sandbox_provider().await {
+    let provider = match b.sandbox_pods().await {
         Ok(provider) => provider,
         Err(e) => {
             checks.push(CheckResult::fail(CheckId::Runtime, e.clone()));
@@ -409,7 +409,7 @@ pub async fn check_all(b: &KubeBackend, cfg: &Config, deep: bool) -> BoundaryRep
             return BoundaryReport { checks };
         }
     };
-    let runtime = sandbox_runtime(b, &provider).await;
+    let runtime = sandbox_runtime(b, provider).await;
     if !runtime.ok {
         for id in [
             CheckId::HarnessUnprivileged,
@@ -422,11 +422,11 @@ pub async fn check_all(b: &KubeBackend, cfg: &Config, deep: bool) -> BoundaryRep
         return BoundaryReport { checks };
     }
     checks.push(runtime);
-    match create_sandbox_probe(&provider).await {
+    match create_sandbox_probe(provider, &cfg.harness.id).await {
         Ok(pod) => {
             checks.push(check_unprivileged(&pod));
-            checks.push(sandbox_storage(&pod, &provider));
-            checks.push(sandbox_network(&provider, &pod).await);
+            checks.push(sandbox_storage(&pod, provider));
+            checks.push(sandbox_network(provider, &pod).await);
             let _ = provider
                 .pods()
                 .delete(&probe(), &DeleteParams::default().grace_period(0))
@@ -435,15 +435,12 @@ pub async fn check_all(b: &KubeBackend, cfg: &Config, deep: bool) -> BoundaryRep
         Err(e) => rest(&mut checks, &format!("probe pod failed: {e}")),
     }
     if deep {
-        checks.push(sandbox_egress(b, cfg, &provider).await);
+        checks.push(sandbox_egress(b, cfg, provider).await);
     }
     BoundaryReport { checks }
 }
 
-async fn sandbox_runtime(
-    b: &KubeBackend,
-    provider: &crate::provider::kubernetes::KubeSandboxProvider,
-) -> CheckResult {
+async fn sandbox_runtime(b: &KubernetesDriver, provider: &super::Pods) -> CheckResult {
     let spec = &provider.options().spec;
     if let Some(error) = b.refusal_error() {
         return CheckResult::fail(CheckId::Runtime, error);
@@ -546,7 +543,7 @@ async fn sandbox_runtime(
             provider.options().bundle.display(),
             &bundle.sha256[..12],
             spec.env.node_name,
-            selector_words(&crate::provider::kubernetes::node_pod_labels()),
+            selector_words(&crate::driver::kubernetes::node_pod_labels()),
         ),
     )
 }
@@ -558,7 +555,7 @@ async fn sandbox_runtime(
 async fn sandbox_pool(
     client: &kube::Client,
     reviews: &Api<SelfSubjectAccessReview>,
-    spec: &crate::provider::kubernetes::pod::KubeSpec,
+    spec: &crate::driver::kubernetes::pod::KubeSpec,
 ) -> Result<String, String> {
     let pool = &spec.pool;
     if !pool.is_set() {
@@ -576,12 +573,12 @@ async fn sandbox_pool(
         }
         Err(e) => return Err(format!("access review: {e}")),
     }
-    let nodes = crate::provider::kubernetes::room::pool_nodes(client, pool).await?;
+    let nodes = crate::driver::kubernetes::room::pool_nodes(client, pool).await?;
     let arch = crate::boundary::registry::host_architecture();
-    if let Some(why) = crate::provider::kubernetes::pod::arch_refusal(pool, &nodes, arch) {
+    if let Some(why) = crate::driver::kubernetes::pod::arch_refusal(pool, &nodes, arch) {
         return Err(why);
     }
-    let selector = crate::provider::kubernetes::pod::pool_selector(pool, arch);
+    let selector = crate::driver::kubernetes::pod::pool_selector(pool, arch);
     Ok(format!(
         "sandboxes run on the pool {} ({}), waiting up to {} s for the cluster autoscaler to add \
          a node",
@@ -600,7 +597,7 @@ async fn sandbox_pool(
 /// until its start timed out; with another node's, it would be placed by
 /// that one.
 async fn own_pod_labelled(client: kube::Client, namespace: &str) -> Result<(), String> {
-    let name = crate::provider::kubernetes::pod::PodEnv::own_pod_name().ok_or(
+    let name = crate::driver::kubernetes::pod::PodEnv::own_pod_name().ok_or(
         "the node's own pod is unknown (set TRACON_POD_NAME from metadata.name), so the \
          labels its sandboxes find it by cannot be checked",
     )?;
@@ -610,8 +607,7 @@ async fn own_pod_labelled(client: kube::Client, namespace: &str) -> Result<(), S
         .await
         .map_err(|e| format!("read the node's own pod {name}: {e}"))?
         .ok_or_else(|| format!("the node's own pod {name} is not in {namespace}"))?;
-    match crate::provider::kubernetes::node_pod_unlabelled(&pod.metadata.labels.unwrap_or_default())
-    {
+    match crate::driver::kubernetes::node_pod_unlabelled(&pod.metadata.labels.unwrap_or_default()) {
         Some(why) => Err(why),
         None => Ok(()),
     }
@@ -619,10 +615,9 @@ async fn own_pod_labelled(client: kube::Client, namespace: &str) -> Result<(), S
 
 /// The provider's own rendering of a sandbox, gated so it is admitted and
 /// never scheduled, as admitted.
-async fn create_sandbox_probe(
-    provider: &crate::provider::kubernetes::KubeSandboxProvider,
-) -> Result<Pod, String> {
-    use crate::provider::{Bootstrap, CreateSpec, Resources, Shape};
+async fn create_sandbox_probe(provider: &super::Pods, harness: &str) -> Result<Pod, String> {
+    use crate::driver::CreateSpec;
+    use crate::provider::{Bootstrap, Resources, Shape};
     let pods = provider.pods();
     let _ = pods
         .delete(&probe(), &DeleteParams::default().grace_period(0))
@@ -642,6 +637,7 @@ async fn create_sandbox_probe(
         .render(
             &name,
             &CreateSpec {
+                harness,
                 name: Some(&name),
                 image: "",
                 resources: &Resources::default(),
@@ -665,15 +661,12 @@ async fn create_sandbox_probe(
     pods.get(&name).await.map_err(|e| e.to_string())
 }
 
-fn sandbox_storage(
-    pod: &Pod,
-    provider: &crate::provider::kubernetes::KubeSandboxProvider,
-) -> CheckResult {
+fn sandbox_storage(pod: &Pod, provider: &super::Pods) -> CheckResult {
     let base = check_no_runtime_socket(pod);
     if !base.ok {
         return base;
     }
-    let found = crate::provider::kubernetes::breaches(pod, &provider.options().spec.gateway_host);
+    let found = crate::driver::kubernetes::breaches(pod, &provider.options().spec.gateway_host);
     if !found.is_empty() {
         return CheckResult::fail(CheckId::NoRuntimeSocket, found.join("; "));
     }
@@ -684,10 +677,7 @@ fn sandbox_storage(
     )
 }
 
-async fn sandbox_network(
-    provider: &crate::provider::kubernetes::KubeSandboxProvider,
-    pod: &Pod,
-) -> CheckResult {
+async fn sandbox_network(provider: &super::Pods, pod: &Pod) -> CheckResult {
     let fail = |detail: String| CheckResult::fail(CheckId::NetworkIsolated, detail);
     let spec = &provider.options().spec;
     let Some(ps) = &pod.spec else {
@@ -723,7 +713,7 @@ async fn sandbox_network(
         Err(e) => return fail(e.to_string()),
     };
     let policies = provider.policies();
-    let name = crate::provider::kubernetes::sandbox_policy();
+    let name = crate::driver::kubernetes::sandbox_policy();
     let policy = match policies.get(&name).await {
         Ok(p) => p,
         Err(e) => {
@@ -742,8 +732,7 @@ async fn sandbox_network(
     match policies.list(&kube::api::ListParams::default()).await {
         Ok(listed) => {
             let labels = pod.metadata.labels.clone().unwrap_or_default();
-            let wider =
-                crate::provider::kubernetes::widening_policies(&listed.items, &name, &labels);
+            let wider = crate::driver::kubernetes::widening_policies(&listed.items, &name, &labels);
             if !wider.is_empty() {
                 return fail(format!(
                     "{} also select this node's sandboxes and allow them more than {name} \
@@ -751,7 +740,7 @@ async fn sandbox_network(
                      their selectors (an older {}=sandbox policy wants {}=<its prefix>)",
                     wider.join(", "),
                     ROLE_LABEL,
-                    crate::provider::kubernetes::pod::NODE_LABEL
+                    crate::driver::kubernetes::pod::NODE_LABEL
                 ));
             }
         }
@@ -776,8 +765,7 @@ async fn sandbox_network(
                 .as_ref()
                 .and_then(|s| s.policy_types.as_ref())
                 .is_none_or(|types| types.iter().any(|t| t == "Ingress"));
-            if governs
-                && !node_admits_role(ingress, crate::provider::kubernetes::SANDBOX_ROLE, port)
+            if governs && !node_admits_role(ingress, crate::driver::kubernetes::SANDBOX_ROLE, port)
             {
                 return fail(format!(
                     "{node} does not admit sandboxes on port {port}, so none could connect; \
@@ -838,11 +826,7 @@ fn sandbox_only_verdict(out: &str, egress_port: u16) -> CheckResult {
     }
 }
 
-async fn sandbox_egress(
-    b: &KubeBackend,
-    cfg: &Config,
-    provider: &crate::provider::kubernetes::KubeSandboxProvider,
-) -> CheckResult {
+async fn sandbox_egress(b: &KubernetesDriver, cfg: &Config, provider: &super::Pods) -> CheckResult {
     let spec = &provider.options().spec;
     let forward = match &cfg.gateway.harness_listen {
         HarnessListen::Tcp(a) => a.port(),
@@ -860,7 +844,14 @@ async fn sandbox_egress(
         labels: crate::runner::RunLabels::of(crate::runner::RunKind::Probe),
         ..Default::default()
     };
-    let runner = crate::boundary::Backend::runner(b, Vec::new());
+    let runner = crate::driver::protocol_runner(
+        &b.cfg,
+        std::sync::Arc::new(b.clone()),
+        &b.cfg.harness.id,
+        crate::sandbox_images::base_image(&b.cfg),
+        Vec::new(),
+        "/work".into(),
+    );
     match runner.run_probe(cmd).await {
         Ok(out) => sandbox_only_verdict(
             &String::from_utf8_lossy(&out.stdout),
@@ -912,9 +903,10 @@ fn anonymous_egress_verdict(out: &str, port: u16) -> Option<CheckResult> {
 mod tests {
     use super::super::Manifests;
     use super::*;
-    use crate::provider::kubernetes::pod::{KubeSpec, PodEnv};
-    use crate::provider::kubernetes::{KubeSandboxOptions, KubeSandboxProvider};
-    use crate::provider::{Bootstrap, CreateSpec, Resources, Shape};
+    use crate::driver::kubernetes::pod::{KubeSpec, PodEnv};
+    use crate::driver::kubernetes::{KubeSandboxOptions, Pods};
+    use crate::driver::CreateSpec;
+    use crate::provider::{Bootstrap, Resources, Shape};
     use k8s_openapi::api::networking::v1::NetworkPolicyEgressRule;
 
     /// The probe as the provider renders it, before admission. Rendering
@@ -931,13 +923,13 @@ mod tests {
             },
         );
         let client = kube::Client::new(axum::Router::new(), "ns");
-        let provider =
-            KubeSandboxProvider::new(client, KubeSandboxOptions::from_config(&cfg, spec));
+        let provider = Pods::new(client, KubeSandboxOptions::from_config(&cfg, spec));
         let labels = crate::runner::RunLabels::of(crate::runner::RunKind::Probe);
         provider
             .render(
                 "probe",
                 &CreateSpec {
+                    harness: "claude",
                     name: Some("probe"),
                     image: "",
                     resources: &Resources::default(),
@@ -951,7 +943,7 @@ mod tests {
                     shape: Shape::Session,
                 },
                 "10.0.0.5:7426",
-                &crate::provider::kubernetes::BundleDigests {
+                &crate::driver::kubernetes::BundleDigests {
                     harness: "cd".repeat(32),
                     services: vec![("browser".into(), "ef".repeat(32))],
                 },
@@ -973,7 +965,7 @@ mod tests {
             "{}",
             check_no_runtime_socket(&p).detail
         );
-        let found = crate::provider::kubernetes::breaches(&p, "tracon-gw");
+        let found = crate::driver::kubernetes::breaches(&p, "tracon-gw");
         assert!(found.is_empty(), "{found:?}");
     }
 
@@ -1039,7 +1031,7 @@ mod tests {
             spec: Some(k8s_openapi::api::networking::v1::NetworkPolicySpec {
                 pod_selector: Some(
                     k8s_openapi::apimachinery::pkg::apis::meta::v1::LabelSelector {
-                        match_labels: Some(crate::provider::kubernetes::sandbox_pod_labels()),
+                        match_labels: Some(crate::driver::kubernetes::sandbox_pod_labels()),
                         ..Default::default()
                     },
                 ),
@@ -1056,7 +1048,7 @@ mod tests {
             to: Some(vec![k8s_openapi::api::networking::v1::NetworkPolicyPeer {
                 pod_selector: Some(
                     k8s_openapi::apimachinery::pkg::apis::meta::v1::LabelSelector {
-                        match_labels: Some(crate::provider::kubernetes::node_pod_labels()),
+                        match_labels: Some(crate::driver::kubernetes::node_pod_labels()),
                         ..Default::default()
                     },
                 ),

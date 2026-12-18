@@ -1,8 +1,6 @@
 use super::*;
 use crate::config::Config;
-use crate::provider::kubernetes::pod::{
-    PodEnv, CHANNEL_LABEL, KIND_LABEL, REPO_LABEL, SIZING_LABEL,
-};
+use crate::driver::kubernetes::pod::{PodEnv, CHANNEL_LABEL, KIND_LABEL, REPO_LABEL, SIZING_LABEL};
 use crate::provider::{Bootstrap, Resources};
 use crate::runner::{Mount, RunKind, RunLabels};
 
@@ -25,9 +23,9 @@ fn options() -> KubeSandboxOptions {
 
 /// Rendering reads nothing from the API; the client needs a runtime only
 /// to exist.
-fn provider() -> KubeSandboxProvider {
+fn provider() -> Pods {
     let client = kube::Client::new(axum::Router::new(), "tracon-node");
-    KubeSandboxProvider::new(client, options())
+    Pods::new(client, options())
 }
 
 fn bootstrap() -> Bootstrap {
@@ -62,6 +60,7 @@ fn render_with(shape: Shape, labels: &RunLabels, gated: bool, bundles: &BundleDi
         .render(
             "tracon-h-1",
             &CreateSpec {
+                harness: "claude",
                 name: Some("tracon-h-1"),
                 image: "registry.example/app@sha256:aa",
                 resources: &Resources::default(),
@@ -183,13 +182,14 @@ async fn only_the_harness_state_directory_of_the_home_is_a_volume() {
     let mut options = options();
     options.spec.state_dir = "";
     options.spec.state_env = "";
-    let pod = KubeSandboxProvider::new(
+    let pod = Pods::new(
         kube::Client::new(axum::Router::new(), "tracon-node"),
         options,
     )
     .render(
         "tracon-h-1",
         &CreateSpec {
+            harness: "claude",
             name: Some("tracon-h-1"),
             image: "",
             resources: &Resources::default(),
@@ -413,7 +413,7 @@ async fn a_session_copies_in_each_service_bundle() {
 /// A harness the OOM killer ended says so in its status, not only its code.
 #[test]
 fn an_oom_killed_harness_keeps_its_reason() {
-    use crate::provider::kubernetes::pod::sandbox_status;
+    use crate::driver::kubernetes::pod::sandbox_status;
     use k8s_openapi::api::core::v1::{ContainerState, ContainerStateTerminated, ContainerStatus};
     let ended = |reason: &str, code: i32| PodStatus {
         phase: Some("Failed".into()),
@@ -504,7 +504,7 @@ async fn the_node_serves_service_bundles_to_sessions() {
     std::fs::write(browser.join("run"), "#!/bin/sh\n").unwrap();
     std::fs::write(browser.join("headless-shell/headless-shell"), "chrome").unwrap();
     let client = kube::Client::new(axum::Router::new(), "tracon-node");
-    let provider = KubeSandboxProvider::new(
+    let provider = Pods::new(
         client,
         KubeSandboxOptions {
             bundle,
@@ -552,7 +552,7 @@ async fn the_node_serves_service_bundles_to_sessions() {
     );
 
     // A service whose bundle is not here refuses the session's pod.
-    let missing = KubeSandboxProvider::new(
+    let missing = Pods::new(
         kube::Client::new(axum::Router::new(), "tracon-node"),
         KubeSandboxOptions {
             service_bundles: vec![("browser".into(), dir.path().join("gone"))],
@@ -781,7 +781,7 @@ async fn an_unschedulable_pod_is_given_up_after_its_grace() {
     let mut options = options();
     options.listen = "127.0.0.1:0".parse().unwrap();
     options.spec.unschedulable_grace = Duration::from_secs(60);
-    let provider = KubeSandboxProvider::new(kube::Client::new(router, "tracon-node"), options);
+    let provider = Pods::new(kube::Client::new(router, "tracon-node"), options);
     let identity = tracon_sandbox::tls::NodeIdentity::generate().unwrap();
     let server =
         SandboxServer::new(&identity, tracon_sandbox::node::ServerOptions::default()).unwrap();
@@ -830,7 +830,7 @@ fn pool() -> crate::config::KubePool {
 async fn a_pool_places_sandbox_pods_by_its_selector_and_tolerations() {
     let mut options = options();
     options.spec.pool = pool();
-    let provider = KubeSandboxProvider::new(
+    let provider = Pods::new(
         kube::Client::new(axum::Router::new(), "tracon-node"),
         options,
     );
@@ -844,6 +844,7 @@ async fn a_pool_places_sandbox_pods_by_its_selector_and_tolerations() {
             .render(
                 "tracon-c-1",
                 &CreateSpec {
+                    harness: "claude",
                     name: Some("tracon-c-1"),
                     image: "registry.example/app@sha256:aa",
                     resources: &Resources::default(),
@@ -967,7 +968,7 @@ async fn given_up(events: serde_json::Value) -> (Duration, String) {
     options.listen = "127.0.0.1:0".parse().unwrap();
     options.spec.unschedulable_grace = Duration::from_secs(60);
     options.spec.pool = pool();
-    let provider = KubeSandboxProvider::new(
+    let provider = Pods::new(
         kube::Client::new(pending_in_pool(events), "tracon-node"),
         options,
     );
@@ -1074,7 +1075,7 @@ async fn scheduled_late(scheduled: Duration, pooled: bool) -> (Duration, Provide
     if pooled {
         options.spec.pool = pool();
     }
-    let provider = KubeSandboxProvider::new(
+    let provider = Pods::new(
         kube::Client::new(
             scheduled_after(Some(scheduled), serde_json::json!([])),
             "tracon-node",
@@ -1275,9 +1276,7 @@ fn another_policy_selecting_a_sandbox_widens_its_route() {
 #[test]
 fn a_snapshot_layers_the_prepared_trees_onto_the_image_it_ran() {
     let snapshots = Snapshots::new(
-        Arc::new(crate::boundary::kubernetes::build::Unusable(
-            "unused".into(),
-        )),
+        Arc::new(crate::driver::kubernetes::build::Unusable("unused".into())),
         Duration::from_secs(60),
     );
     assert_eq!(
@@ -1309,7 +1308,7 @@ fn a_snapshot_is_staged_only_within_what_the_volume_can_spare() {
 fn pod_gaining_image_id(
     ready: usize,
     image_id: &'static str,
-) -> (KubeSandboxProvider, Arc<std::sync::atomic::AtomicUsize>) {
+) -> (Pods, Arc<std::sync::atomic::AtomicUsize>) {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let reads = Arc::new(AtomicUsize::new(0));
     let counter = reads.clone();
@@ -1338,7 +1337,7 @@ fn pod_gaining_image_id(
         }),
     );
     let client = kube::Client::new(router, "tracon-node");
-    (KubeSandboxProvider::new(client, options()), reads)
+    (Pods::new(client, options()), reads)
 }
 
 /// The kubelet posts the container's `imageID` a moment after the sandbox

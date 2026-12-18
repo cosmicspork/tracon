@@ -8,8 +8,8 @@
 use serde::Serialize;
 
 use super::capabilities::Capabilities;
-use super::kubernetes::room::Fit;
 use super::requirements::Requirements;
+use super::room::Fit;
 use super::{Capacity, ProviderKind};
 
 /// One enabled provider, as placement sees it.
@@ -32,7 +32,7 @@ pub struct Candidate {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(untagged)]
 pub enum Room {
-    /// Read from the API (`kubernetes::room`).
+    /// Read from the API (`driver::kubernetes::room`).
     Read(Fit),
     /// Not read: the session count alone decides, as before.
     Unread { unread: String },

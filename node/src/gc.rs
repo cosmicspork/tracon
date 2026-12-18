@@ -125,7 +125,7 @@ pub struct Owners {
     /// A managed clone whose entry was removed is one of them.
     pub retired_repositories: HashSet<String>,
     /// The file names under `bundles/` of the tars of the bundles this node
-    /// serves now (`crate::provider::kubernetes::served_tar_name`).
+    /// serves now (`crate::driver::kubernetes::served_tar_name`).
     pub served_tars: HashSet<String>,
     /// Each repository's service volumes (`crate::service_volume`), by
     /// volume name, with whether the node still builds for the repository:
@@ -773,7 +773,7 @@ fn is_served_tar(name: &str) -> bool {
 }
 
 /// The tars of the bundles this node serves now: its harness bundle and each
-/// catalogue service's, as `crate::provider::kubernetes` names them.
+/// catalogue service's, as `crate::driver::kubernetes` names them.
 fn served_tars(cfg: &Config) -> HashSet<String> {
     crate::bundle::effective(cfg)
         .into_iter()
@@ -782,7 +782,7 @@ fn served_tars(cfg: &Config) -> HashSet<String> {
                 .into_iter()
                 .map(|(_, dir)| dir),
         )
-        .map(|dir| crate::provider::kubernetes::served_tar_name(&dir))
+        .map(|dir| crate::driver::kubernetes::served_tar_name(&dir))
         .collect()
 }
 
@@ -1551,7 +1551,7 @@ mod tests {
     /// `.partial` goes once it is a day old.
     #[test]
     fn only_the_tars_of_bundles_served_now_stay() {
-        use crate::provider::kubernetes::served_tar_name;
+        use crate::driver::kubernetes::served_tar_name;
         let state = tempfile::tempdir().unwrap();
         let bundles = state.path().join(crate::bundle::DIR);
         let current = bundles.join("1.2.0").join("amd64");

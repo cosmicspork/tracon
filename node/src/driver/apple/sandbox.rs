@@ -846,8 +846,8 @@ impl AppleDriver {
         let image = self.image_of(inspected.configuration.image).await;
         Ok(Observed {
             isolation,
-            network,
-            image,
+            network: Ok(network),
+            image: Ok(image),
         })
     }
 
@@ -1130,11 +1130,11 @@ mod tests {
         }
 
         async fn network(&self, handle: &Handle) -> Result<Network, ProviderError> {
-            Ok(self.observe(handle).await?.network)
+            self.observe(handle).await?.network
         }
 
         async fn image_identity(&self, handle: &Handle) -> Result<ImageIdentity, ProviderError> {
-            Ok(self.observe(handle).await?.image)
+            self.observe(handle).await?.image
         }
 
         fn capabilities(&self) -> Capabilities {

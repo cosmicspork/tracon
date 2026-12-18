@@ -839,11 +839,11 @@ impl PodmanDriver {
         }
         Ok(Observed {
             isolation: self.isolation_of(handle, &c, &image),
-            network: Network {
+            network: Ok(Network {
                 destinations,
                 dns: Dns::None,
-            },
-            image,
+            }),
+            image: Ok(image),
         })
     }
 
@@ -1287,12 +1287,12 @@ mod tests {
         );
         assert_eq!(s.provider.status(&handle).await.unwrap(), Status::Running);
         assert_eq!(
-            s.provider.observe(&handle).await.unwrap().image,
+            s.provider.observe(&handle).await.unwrap().image.unwrap(),
             ImageIdentity::Exact {
                 digest: "sha256:29d3eabf".into()
             }
         );
-        let network = s.provider.observe(&handle).await.unwrap().network;
+        let network = s.provider.observe(&handle).await.unwrap().network.unwrap();
         assert_eq!(network.dns, Dns::None);
         assert!(network.destinations[0].starts_with("unix:"), "{network:?}");
 
@@ -1396,7 +1396,7 @@ mod tests {
             .isolation
             .unwrap();
         assert_eq!((caps.route, caps.dns), (Route::NodeOnly, Dns::None));
-        let network = s.provider.observe(&handle).await.unwrap().network;
+        let network = s.provider.observe(&handle).await.unwrap().network.unwrap();
         assert_eq!(network.destinations.len(), 1, "{:?}", network.destinations);
         assert!(network.destinations[0].starts_with("unix:"));
         assert!(!s
@@ -1638,7 +1638,12 @@ mod snapshot_tests {
             .tempdir_in("/tmp")
             .unwrap();
         let p = provider(&fake, dir.path());
-        let derived = p.observe(&Handle("fork-1".into())).await.unwrap().image;
+        let derived = p
+            .observe(&Handle("fork-1".into()))
+            .await
+            .unwrap()
+            .image
+            .unwrap();
         assert_eq!(
             derived,
             ImageIdentity::Derived {
@@ -1646,7 +1651,12 @@ mod snapshot_tests {
                 actual: "sha256:snap".into(),
             }
         );
-        let exact = p.observe(&Handle("prep".into())).await.unwrap().image;
+        let exact = p
+            .observe(&Handle("prep".into()))
+            .await
+            .unwrap()
+            .image
+            .unwrap();
         assert_eq!(
             exact,
             ImageIdentity::Exact {

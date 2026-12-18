@@ -26,9 +26,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use tracon::config::{Config, HarnessListen};
-use tracon::driver::podman::RunSpec;
-use tracon::driver::AsProvider;
-use tracon::provider::{Bootstrap, ImageIdentity, Resources, SandboxProvider as _};
+use tracon::driver::podman::{PodmanDriver, RunSpec};
+use tracon::driver::Driver as _;
+use tracon::provider::{Bootstrap, ImageIdentity, Resources};
 use tracon::runner::{Mount, Runner, RunnerCommand};
 use tracon::sandbox_images::{Held, Lockfile, SnapshotInputs};
 
@@ -110,8 +110,8 @@ impl Rig {
         tracon::driver::podman::protocol_runner(&std::sync::Arc::new(self.cfg.clone()), spec)
     }
 
-    fn provider(&self) -> Arc<AsProvider> {
-        Arc::new(tracon::driver::podman::provider(
+    fn provider(&self) -> Arc<PodmanDriver> {
+        Arc::new(tracon::driver::podman::driver(
             &self.cfg,
             RunSpec::from_config(&self.cfg),
         ))
@@ -119,7 +119,8 @@ impl Rig {
 
     fn preparer(&self) -> tracon::sandbox_images::Preparer {
         tracon::sandbox_images::Preparer {
-            provider: self.provider(),
+            driver: self.provider(),
+            harness: self.cfg.harness.id.clone(),
             files: None,
             tunnels: Vec::new(),
         }
@@ -617,7 +618,8 @@ async fn a_repository_prepares_once_and_its_sessions_fork_from_the_snapshot() {
         token: server.tokens().issue("fork"),
     };
     let handle = provider
-        .create(&tracon::provider::CreateSpec {
+        .create(&tracon::driver::CreateSpec {
+            harness: &rig.cfg.harness.id,
             name: None,
             image: &snapshot,
             resources: &Resources::default(),
@@ -628,7 +630,7 @@ async fn a_repository_prepares_once_and_its_sessions_fork_from_the_snapshot() {
         })
         .await
         .unwrap();
-    let identity = provider.image_identity(&handle).await;
+    let identity = provider.observe(&handle).await.and_then(|seen| seen.image);
     provider.destroy(&handle).await.unwrap();
     server.tokens().revoke("fork");
     match identity.unwrap() {

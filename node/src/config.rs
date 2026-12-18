@@ -3081,7 +3081,7 @@ fn validate_build_steps(entry: &Repo) -> Result<(), String> {
 
 /// The pod-hosted boundary: one sandbox pod per harness, check and
 /// preparation, created by the node through the API and run over the sandbox
-/// protocol (`provider::kubernetes`), isolated by the NetworkPolicies the
+/// protocol (`driver::kubernetes`), isolated by the NetworkPolicies the
 /// deployment carries (`deploy/kubernetes/base`). The node's state claim is
 /// its own: no sandbox mounts it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -3577,7 +3577,7 @@ impl Default for Kubernetes {
 
 /// A BuildKit daemon the node drives with `buildctl` over mutual TLS, and the
 /// registry it pushes what it builds to
-/// (`boundary::kubernetes::build::BuildKitBuilder`). The push credential is
+/// (`driver::kubernetes::build::BuildKitBuilder`). The push credential is
 /// mounted in the node's pod, not the daemon's, but BuildKit's session auth
 /// hands it to the daemon on request during a build, so it should be scoped
 /// to the registry alone.

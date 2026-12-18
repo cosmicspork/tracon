@@ -560,7 +560,7 @@ mod tests {
     /// and needed figures, or why they were not read.
     #[test]
     fn the_event_carries_the_clusters_room() {
-        use crate::provider::kubernetes::room::Fit;
+        use crate::provider::room::Fit;
         use crate::provider::Room;
         let resolved = placement("").resolve("personal", None);
         let mut kube = local_candidate(

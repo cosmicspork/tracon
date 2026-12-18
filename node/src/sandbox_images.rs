@@ -70,8 +70,9 @@ use tracon_sandbox::protocol::{ExitStatus, SpawnSpec};
 
 use crate::boundary::Backend;
 use crate::config::Config;
+use crate::driver::{CreateSpec, Driver};
 use crate::environment::RepoEnvironment;
-use crate::provider::{Bootstrap, CreateSpec, Handle, Resources, SandboxProvider};
+use crate::provider::{Bootstrap, Handle, ProviderError, Resources};
 use crate::runner::{Mount, Runner, RunnerCommand, RunnerError, Spawned};
 use crate::store::{RepoImageStart, Store};
 
@@ -585,11 +586,13 @@ pub fn record_seed(base_cache: &str, snapshot: &str) {
 }
 
 /// What a runtime prepares a repository in and snapshots
-/// ([`Backend::preparer`]): its provider, the store that sends the
-/// preparation's tree in where the runtime mounts none, and the tunnels to
-/// the gateways where its sandboxes have no network.
+/// ([`Backend::preparer`]): its driver and the harness its sandboxes are
+/// made for, the store that sends the preparation's tree in where the
+/// runtime mounts none, and the tunnels to the gateways where its sandboxes
+/// have no network.
 pub struct Preparer {
-    pub provider: Arc<dyn SandboxProvider>,
+    pub driver: Arc<dyn Driver>,
+    pub harness: String,
     pub files: Option<crate::runner::sandbox_files::FilesStore>,
     pub tunnels: Vec<crate::runner::tunnels::TunnelSpec>,
 }
@@ -1004,7 +1007,7 @@ fn issue(server: &SandboxServer, name: &str) -> (String, Bootstrap) {
 /// for the next and for the snapshot. Its mounts are fixed when it is made;
 /// a command's own are not mounted again.
 pub struct Held {
-    provider: Arc<dyn SandboxProvider>,
+    driver: Arc<dyn Driver>,
     server: Arc<SandboxServer>,
     handle: Handle,
     /// What it was made from, which a snapshot built rather than committed
@@ -1026,7 +1029,8 @@ pub struct Held {
 
 impl Held {
     pub async fn start(
-        provider: Arc<dyn SandboxProvider>,
+        driver: Arc<dyn Driver>,
+        harness: &str,
         files: Option<&crate::runner::sandbox_files::FilesStore>,
         server: Arc<SandboxServer>,
         name: &str,
@@ -1034,7 +1038,8 @@ impl Held {
         mounts: &[Mount],
     ) -> Result<Held, String> {
         Held::start_as(
-            provider,
+            driver,
+            harness,
             files,
             server,
             name,
@@ -1047,8 +1052,10 @@ impl Held {
 
     /// [`Held::start`], its trees taken back at the end as a run of `kind`
     /// takes them: a check's never, a preparation's whole.
+    #[allow(clippy::too_many_arguments)]
     pub async fn start_as(
-        provider: Arc<dyn SandboxProvider>,
+        driver: Arc<dyn Driver>,
+        harness: &str,
         files: Option<&crate::runner::sandbox_files::FilesStore>,
         server: Arc<SandboxServer>,
         name: &str,
@@ -1057,7 +1064,8 @@ impl Held {
         kind: crate::runner::RunKind,
     ) -> Result<Held, String> {
         Held::start_making(
-            provider,
+            driver,
+            harness,
             files,
             server,
             name,
@@ -1072,8 +1080,10 @@ impl Held {
     }
 
     /// [`Held::start_as`], made as `making` says.
+    #[allow(clippy::too_many_arguments)]
     pub async fn start_making(
-        provider: Arc<dyn SandboxProvider>,
+        driver: Arc<dyn Driver>,
+        harness: &str,
         files: Option<&crate::runner::sandbox_files::FilesStore>,
         server: Arc<SandboxServer>,
         name: &str,
@@ -1081,14 +1091,18 @@ impl Held {
         mounts: &[Mount],
         making: &Making,
     ) -> Result<Held, String> {
-        Held::start_making_until(provider, files, server, name, image, mounts, making, None).await
+        Held::start_making_until(
+            driver, harness, files, server, name, image, mounts, making, None,
+        )
+        .await
     }
 
     /// [`Held::start_making`], its last take-back given until `deadline`
     /// (the run's own time) where that is later than the store's cap.
     #[allow(clippy::too_many_arguments)]
     async fn start_making_until(
-        provider: Arc<dyn SandboxProvider>,
+        driver: Arc<dyn Driver>,
+        harness: &str,
         files: Option<&crate::runner::sandbox_files::FilesStore>,
         server: Arc<SandboxServer>,
         name: &str,
@@ -1115,8 +1129,9 @@ impl Held {
         let (run, bootstrap) = issue(&server, name);
         let created = {
             let _images = crate::boundary::reconcile::images_in_use().await;
-            provider
+            driver
                 .create(&CreateSpec {
+                    harness,
                     name: Some(name),
                     image,
                     resources: &Resources::default(),
@@ -1134,7 +1149,7 @@ impl Held {
                 return Err(format!("start sandbox {name}: {error}"));
             }
         };
-        let connected = provider
+        let connected = driver
             .connect(&handle, &server, crate::runner::protocol::CONNECT_WITHIN)
             .await
             .map_err(|error| format!("connect to sandbox {name}: {error}"));
@@ -1151,7 +1166,7 @@ impl Held {
         };
         match (connected, sent) {
             (Ok(conn), Ok(files)) => Ok(Held {
-                provider,
+                driver,
                 server,
                 handle,
                 image: image.to_string(),
@@ -1165,7 +1180,7 @@ impl Held {
             }),
             (Err(error), _) | (_, Err(error)) => {
                 server.tokens().revoke(&run);
-                let _ = provider.destroy(&handle).await;
+                let _ = driver.destroy(&handle).await;
                 Err(error)
             }
         }
@@ -1181,7 +1196,8 @@ impl Held {
     ) -> Result<Held, String> {
         let server = crate::runner::protocol::node_server().map_err(|e| e.to_string())?;
         Held::start(
-            preparer.provider.clone(),
+            preparer.driver.clone(),
+            &preparer.harness,
             preparer.files.as_ref(),
             server,
             name,
@@ -1206,7 +1222,8 @@ impl Held {
     ) -> Result<Held, String> {
         let server = crate::runner::protocol::node_server().map_err(|e| e.to_string())?;
         let held = Held::start_making_until(
-            preparer.provider.clone(),
+            preparer.driver.clone(),
+            &preparer.harness,
             preparer.files.as_ref(),
             server,
             name,
@@ -1338,7 +1355,15 @@ impl Held {
         reference: &str,
         labels: &[(String, String)],
     ) -> Result<String, String> {
-        self.provider
+        let snapshots = self
+            .driver
+            .snapshots()
+            .ok_or_else(|| ProviderError::Unsupported {
+                provider: self.driver.describe().kind.as_str(),
+                operation: "snapshot_as",
+            })
+            .map_err(|error| format!("snapshot {}: {error}", self.handle.0))?;
+        snapshots
             .snapshot_from(
                 &self.handle,
                 &self.conn,
@@ -1364,7 +1389,7 @@ impl Held {
             files.finish().await;
         }
         let _ = tokio::time::timeout(Duration::from_secs(5), self.conn.shutdown()).await;
-        if let Err(error) = self.provider.destroy(&self.handle).await {
+        if let Err(error) = self.driver.destroy(&self.handle).await {
             tracing::warn!(sandbox = %self.handle.0, %error, "could not remove a preparation sandbox");
         }
     }
@@ -1379,9 +1404,9 @@ impl Drop for Held {
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
             return;
         };
-        let (provider, handle) = (self.provider.clone(), self.handle.clone());
+        let (driver, handle) = (self.driver.clone(), self.handle.clone());
         runtime.spawn(async move {
-            let _ = provider.destroy(&handle).await;
+            let _ = driver.destroy(&handle).await;
         });
     }
 }
