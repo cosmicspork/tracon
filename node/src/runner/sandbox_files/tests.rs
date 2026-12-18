@@ -842,8 +842,19 @@ async fn a_clone_given_up_leaves_nothing() {
     let source = crate::config::resource_name("prep-a");
     let (_dir, store) = store_with(&source);
     let dest = crate::config::resource_name("warm-a");
-    let cloned = tokio::time::timeout(Duration::ZERO, store.clone_volume(&source, &dest)).await;
-    assert!(cloned.is_err(), "the clone did not time out");
+    // The copy runs on another thread, so on a machine that stalls this one
+    // it can finish before the first poll and there is nothing to give up.
+    // Such an attempt is made again rather than failing the test.
+    let mut gave_up = false;
+    for _ in 0..50 {
+        let cloned = tokio::time::timeout(Duration::ZERO, store.clone_volume(&source, &dest)).await;
+        if cloned.is_err() {
+            gave_up = true;
+            break;
+        }
+        store.remove(&dest).unwrap();
+    }
+    assert!(gave_up, "the clone never timed out");
     eventually("the staging copy goes", || {
         listing(store.root()) == [source.clone()]
     })
