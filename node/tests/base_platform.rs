@@ -83,10 +83,10 @@ async fn releases_with_the_same_base_pin_the_same_manifest_and_pull_only_this_ar
     };
     let (older, newer) = (format!("{BASE}:0.45.0"), format!("{BASE}:0.46.0"));
 
-    let (pinned_older, pulled_older) = tracon::sandbox_images::pin_base_podman(&older)
+    let (pinned_older, pulled_older) = tracon::driver::podman::base::pin_base(&older)
         .await
         .unwrap();
-    let (pinned_newer, pulled_newer) = tracon::sandbox_images::pin_base_podman(&newer)
+    let (pinned_newer, pulled_newer) = tracon::driver::podman::base::pin_base(&newer)
         .await
         .unwrap();
     let registry = Registry::new(None);

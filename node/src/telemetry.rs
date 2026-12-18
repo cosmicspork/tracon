@@ -22,8 +22,7 @@ use prometheus_client::metrics::histogram::Histogram;
 use prometheus_client::metrics::MetricType;
 use prometheus_client::registry::{Registry, Unit};
 
-use crate::driver::kubernetes::pod::label_value;
-use crate::runner::RunKind;
+use crate::runner::{label_value, RunKind};
 
 /// What a scrape is answered with.
 pub const CONTENT_TYPE: &str = "application/openmetrics-text; version=1.0.0; charset=utf-8";
@@ -42,8 +41,8 @@ const IMAGE_BUILD_BUCKETS: &[f64] = &[
     10.0, 30.0, 60.0, 120.0, 300.0, 600.0, 1200.0, 1800.0, 3600.0,
 ];
 
-/// A repository's or a channel's name as a label value: what the pod labels
-/// carry for it (`driver::kubernetes::pod::label_value`), empty (absent) when none.
+/// A repository's or a channel's name as a label value: what a sandbox's
+/// labels carry for it (`runner::label_value`), empty (absent) when none.
 pub fn name_label(name: Option<&str>) -> String {
     name.and_then(label_value).unwrap_or_default()
 }

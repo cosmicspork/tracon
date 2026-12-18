@@ -72,7 +72,7 @@ impl PodmanDriver {
         };
         // A failed build's layers carry no label and no name, so they are
         // removed as it fails or never (#1410).
-        let begun = crate::image_gc::podman::begin_build().await;
+        let begun = super::images::begin_build().await;
         let built = self.run_build(command, &build, failure).await;
         if built.is_err() {
             begun.failed(build.tag).await;

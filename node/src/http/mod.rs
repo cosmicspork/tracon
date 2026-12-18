@@ -1145,11 +1145,10 @@ pub async fn serve(listen: SocketAddr) -> Result<()> {
     }
     // Sandboxes with no network reach the allowlist proxy through a tunnel,
     // so the node serves it where the gateway container's tinyproxy would.
-    let tunnelled = match cfg.runtime.kind {
-        crate::config::RuntimeKind::Podman | crate::config::RuntimeKind::Apple => true,
-        crate::config::RuntimeKind::Kubernetes => false,
-    };
-    if tunnelled {
+    if crate::provider::described::for_config(&cfg)
+        .facts
+        .no_network
+    {
         let allow = crate::gateway::proxy::Allowlist::new(&cfg.gateway.allow_hosts)
             .map_err(|e| anyhow::anyhow!("allowlist: {e}"))?;
         let path = cfg.allow_proxy_socket();

@@ -24,7 +24,32 @@ pub struct Described {
     /// What fixes a failed `runtime` check here, where the general remedy
     /// would not do.
     pub runtime_remedy: Option<&'static str>,
+    pub facts: Facts,
     figures: fn(&Config) -> Figures,
+}
+
+/// What the node does differently for a runtime's sandboxes, and where it
+/// runs beside them, as facts shared code reads rather than the runtime's
+/// kind.
+#[derive(Debug, Clone, Copy)]
+pub struct Facts {
+    /// Its sandboxes have no network of their own, not even to the node:
+    /// the tunnel they reach the allowlist proxy through ends at a socket
+    /// the node serves (`Config::allow_proxy_socket`) rather than a port.
+    pub no_network: bool,
+    /// The node runs on a machine whose browser can reach its loopback, so
+    /// a sign-in's callback there can be offered to a caller on it.
+    pub local_browser: bool,
+    /// The node runs as a pod its deployment keeps up: always on to renew
+    /// the shared sign-ins it holds.
+    pub always_on: bool,
+    /// A session from before the node kept each session's harness state
+    /// had it in the runtime's own volumes, which its reopening takes it
+    /// out of.
+    pub state_in_runtime_volumes: bool,
+    /// Service units of its own that an older node installed beside the
+    /// node's, which uninstalling the node takes too.
+    pub units: &'static [&'static str],
 }
 
 /// The `node.toml` keys that size a sandbox on a runtime, as a message
@@ -88,6 +113,7 @@ impl Described {
         noun: &'static str,
         keys: Keys,
         runtime_remedy: Option<&'static str>,
+        facts: Facts,
         figures: fn(&Config) -> Figures,
     ) -> Self {
         Self {
@@ -96,6 +122,7 @@ impl Described {
             noun,
             keys,
             runtime_remedy,
+            facts,
             figures,
         }
     }

@@ -80,12 +80,16 @@ where
     let named: Option<String> = Option::deserialize(deserializer)?;
     match named.as_deref().map(str::trim) {
         None | Some("") => Ok(None),
-        Some(name) => ProviderKind::parse(name).map(Some).ok_or_else(|| {
-            serde::de::Error::custom(format!(
-                "execute_on: no runtime is called {name:?}; name one of podman, apple or \
-                 kubernetes, or leave it empty to let the node decide"
-            ))
-        }),
+        Some(name) => crate::driver::registry::find(name)
+            .map(|def| Some(def.described.kind))
+            .ok_or_else(|| {
+                use crate::driver::registry::{listed, names};
+                serde::de::Error::custom(format!(
+                    "execute_on: no runtime is called {name:?}; name one of {}, or leave it \
+                     empty to let the node decide",
+                    listed(&names(), "or")
+                ))
+            }),
     }
 }
 

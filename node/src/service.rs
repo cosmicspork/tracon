@@ -718,16 +718,21 @@ pub fn uninstall() -> Result<()> {
         );
     } else {
         let _ = run("systemctl", &["--user", "disable", "--now", LINUX_UNIT]);
-        // The gateway has its own unit so a node restart leaves it running;
-        // uninstalling the node takes it too.
-        let gateway = crate::driver::podman::setup::GATEWAY_UNIT;
-        let _ = run("systemctl", &["--user", "disable", "--now", gateway]);
-        if let Some(dir) = path.parent() {
-            let unit = dir.join(gateway);
-            if unit.exists() {
-                std::fs::remove_file(&unit)
-                    .with_context(|| format!("removing {}", unit.display()))?;
-                println!("removed {}", unit.display());
+        // Units a runtime's older nodes installed beside the node's (a
+        // gateway) keep running across a node restart; uninstalling the
+        // node takes them too.
+        let units = crate::driver::registry::DRIVERS
+            .iter()
+            .flat_map(|def| def.described.facts.units);
+        for unit in units {
+            let _ = run("systemctl", &["--user", "disable", "--now", unit]);
+            if let Some(dir) = path.parent() {
+                let unit = dir.join(unit);
+                if unit.exists() {
+                    std::fs::remove_file(&unit)
+                        .with_context(|| format!("removing {}", unit.display()))?;
+                    println!("removed {}", unit.display());
+                }
             }
         }
     }

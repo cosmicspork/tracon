@@ -8121,10 +8121,9 @@ pub async fn connect_provider(
 fn callback_allowed(s: &AppState, local: bool, requested: bool) -> bool {
     requested
         && local
-        && matches!(
-            s.cfg.runtime.kind,
-            crate::config::RuntimeKind::Podman | crate::config::RuntimeKind::Apple
-        )
+        && crate::provider::described::for_config(&s.cfg)
+            .facts
+            .local_browser
 }
 
 async fn connect_local(

@@ -1430,15 +1430,12 @@ async fn main() -> Result<()> {
                     name,
                 },
         } => {
-            let provider = match provider.as_str() {
-                "apple" => tracon::provider::ProviderKind::Apple,
-                "kubernetes" => tracon::provider::ProviderKind::Kubernetes,
-                "podman" => tracon::provider::ProviderKind::Podman,
-                other => {
-                    anyhow::bail!(
-                        "unknown provider {other:?}; the probe knows apple, kubernetes and podman"
-                    )
-                }
+            let provider = match tracon::driver::registry::find(&provider) {
+                Some(def) => def.described.kind,
+                None => anyhow::bail!(
+                    "unknown provider {provider:?}; the probe knows {}",
+                    probe_providers()
+                ),
             };
             tracon::provider::probe::run(tracon::provider::probe::ProbeOptions {
                 provider,
@@ -1547,15 +1544,21 @@ async fn local_boundary_check(cfg: &config::Config, deep: bool) -> serde_json::V
 }
 
 /// The sandbox port a serving node on this host holds, which this process
-/// can then not listen on to run the checks itself. Only Kubernetes listens
-/// on a fixed port: Podman's and Apple's sandboxes each get a socket of
-/// their own, which a serving node does not hold.
+/// can then not listen on to run the checks itself: only where the runtime
+/// listens for every sandbox on one fixed port (`Driver::sandbox_port`).
+/// Where each sandbox gets a socket of its own, a serving node holds none.
 fn sandbox_port_held(cfg: &config::Config) -> Option<u16> {
-    if cfg.runtime.kind != config::RuntimeKind::Kubernetes {
-        return None;
-    }
-    let port = cfg.runtime.kubernetes.sandbox_port;
+    let boundary = tracon::driver::Boundary::for_config(&std::sync::Arc::new(cfg.clone()))?;
+    let port = boundary.driver().sandbox_port()?;
     port_in_use(SocketAddr::from(([0, 0, 0, 0], port))).then_some(port)
+}
+
+/// The runtimes `tracon sandbox probe --provider` takes, as a sentence
+/// lists them: "apple, kubernetes and podman".
+fn probe_providers() -> String {
+    let mut names = tracon::driver::registry::names();
+    names.sort_unstable();
+    tracon::driver::registry::listed(&names, "and")
 }
 
 fn port_in_use(addr: SocketAddr) -> bool {
@@ -6957,6 +6960,13 @@ mod tests {
             ["WAIT runtime                fetching the 0.52.0 harness bundle"]
         );
         assert_eq!(failed.as_deref(), Some("runtime"));
+    }
+
+    /// The names the probe's refusal lists are every driver's, as it always
+    /// listed them.
+    #[test]
+    fn the_probe_names_every_runtime() {
+        assert_eq!(super::probe_providers(), "apple, kubernetes and podman");
     }
 
     /// A port something listens on is in use; a free one, or port 0, is not.

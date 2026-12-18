@@ -69,19 +69,21 @@ impl Cancel for RunToCompletion {
 /// classification when it is. A quota is not one: it refuses the same pod
 /// however much room there is, until the operator changes its sizing.
 pub fn no_room(error: &RunnerError) -> Option<&'static str> {
-    use crate::driver::kubernetes::pod::Refusal;
-    use crate::runner::{EVICTED, UNSCHEDULABLE};
+    use crate::runner::{
+        EVICTED, OUT_OF_CPU, OUT_OF_EPHEMERAL_STORAGE, OUT_OF_MEMORY, OUT_OF_OTHER, OUT_OF_PODS,
+        UNSCHEDULABLE,
+    };
     let RunnerError::Refused { reason, .. } = error else {
         return None;
     };
     let short = [
         UNSCHEDULABLE,
         EVICTED,
-        Refusal::OutOfCpu.as_str(),
-        Refusal::OutOfMemory.as_str(),
-        Refusal::OutOfPods.as_str(),
-        Refusal::OutOfEphemeralStorage.as_str(),
-        Refusal::OutOfOther.as_str(),
+        OUT_OF_CPU,
+        OUT_OF_MEMORY,
+        OUT_OF_PODS,
+        OUT_OF_EPHEMERAL_STORAGE,
+        OUT_OF_OTHER,
     ];
     short.contains(reason).then_some(*reason)
 }

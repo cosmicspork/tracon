@@ -400,6 +400,16 @@ pub trait Backend: Send + Sync {
     fn image_builder(&self) -> Option<&dyn ImageBuilder> {
         None
     }
+    /// The runtime's image store, which `tracon gc` sweeps. `None` where
+    /// the node keeps none on its machine.
+    fn images(&self) -> Option<&dyn crate::driver::Images> {
+        None
+    }
+    /// What the runtime's image builder keeps between builds, which
+    /// `tracon gc` lists.
+    fn build_cache(&self) -> Option<&dyn crate::driver::BuildCache> {
+        None
+    }
     /// What a repository's `prepare` runs in and is snapshotted from, on a
     /// runtime whose repositories start from prepared snapshots.
     fn preparer(&self) -> Option<crate::sandbox_images::Preparer> {

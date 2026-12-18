@@ -41,6 +41,21 @@ pub fn find(name: &str) -> Option<&'static Def> {
     DRIVERS.iter().find(|def| def.name == name)
 }
 
+/// Every driver's name, in the order they are registered.
+pub fn names() -> Vec<&'static str> {
+    DRIVERS.iter().map(|def| def.name).collect()
+}
+
+/// `names` as a sentence lists them, the last after `last`: "podman, apple
+/// or kubernetes".
+pub fn listed(names: &[&str], last: &str) -> String {
+    match names.split_last() {
+        Some((tail, [])) => tail.to_string(),
+        Some((tail, rest)) => format!("{} {last} {tail}", rest.join(", ")),
+        None => String::new(),
+    }
+}
+
 /// The driver whose runtime is `kind`.
 pub fn of(kind: crate::provider::ProviderKind) -> Option<&'static Def> {
     DRIVERS.iter().find(|def| def.described.kind == kind)
@@ -58,5 +73,12 @@ mod tests {
             assert_eq!(def.described.kind.as_str(), def.name);
         }
         assert!(find("nothing").is_none());
+    }
+
+    #[test]
+    fn names_are_listed_as_a_sentence() {
+        assert_eq!(listed(&names(), "or"), "podman, apple or kubernetes");
+        assert_eq!(listed(&["one"], "or"), "one");
+        assert_eq!(listed(&[], "or"), "");
     }
 }

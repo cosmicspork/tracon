@@ -39,15 +39,15 @@ use rust_embed::Embed;
 use tracon_sandbox::node::{SandboxConn, SandboxServer};
 
 use super::{
-    BoundaryError, BoundaryReport, CreateSpec, Ctx, Def, Described, Driver, ImageBuilder, ImageRef,
-    Observed, VolumeInfo, Volumes,
+    BoundaryError, BoundaryReport, BuildCache, CreateSpec, Ctx, Def, Described, Driver,
+    ImageBuilder, ImageRef, Observed, VolumeInfo, Volumes,
 };
 use crate::config::Config;
 use crate::gateway::proxy::{Grants, Refusal};
 use crate::provider::capabilities::{
     Capabilities, Dns, ImageIdentityKind, Privilege, Route, RuntimeSocket, Tier,
 };
-use crate::provider::described::{size, Figures, Fitting, Keys};
+use crate::provider::described::{size, Facts, Figures, Fitting, Keys};
 use crate::provider::{Capacity, Handle, ProviderError, ProviderKind, SnapshotId, Status};
 use crate::runner::protocol::ImageIdentity as _;
 use crate::runner::sandbox_files::FilesStore;
@@ -89,6 +89,13 @@ pub static DESCRIBED: Described = Described::new(
          service account and its sandbox pool are what this check reads; then Set up again \
          under Settings › Nodes",
     ),
+    Facts {
+        no_network: false,
+        local_browser: false,
+        always_on: true,
+        state_in_runtime_volumes: false,
+        units: &[],
+    },
     figures,
 );
 
@@ -677,6 +684,17 @@ impl Driver for KubernetesDriver {
         Some(self)
     }
 
+    /// The BuildKit daemon `[runtime.kubernetes.builder]` names, usable or
+    /// not: it is listed either way.
+    fn build_cache(&self) -> Option<&dyn BuildCache> {
+        self.cfg.runtime.kubernetes.builder.as_ref()?;
+        Some(self)
+    }
+
+    fn sandbox_port(&self) -> Option<u16> {
+        Some(self.cfg.runtime.kubernetes.sandbox_port)
+    }
+
     /// A runner that cannot be made says why on its first command: a node
     /// whose checks failed never reaches one.
     fn unavailable(&self, _harness: &str) -> Option<String> {
@@ -759,6 +777,21 @@ impl super::Snapshots for KubernetesDriver {
 // A volume here is a directory on the shared state claim. Nothing stops
 // removing one a pod still mounts, so the caller only removes volumes whose
 // owner is over.
+/// Listed and never reclaimed (`build::builder_item`).
+#[async_trait]
+impl BuildCache for KubernetesDriver {
+    async fn items(&self, _sweep: &crate::gc::Sweep) -> Vec<crate::gc::Item> {
+        self.cfg
+            .runtime
+            .kubernetes
+            .builder
+            .as_ref()
+            .map(build::builder_item)
+            .into_iter()
+            .collect()
+    }
+}
+
 #[async_trait]
 impl Volumes for KubernetesDriver {
     async fn list(&self) -> Result<Vec<VolumeInfo>, BoundaryError> {
