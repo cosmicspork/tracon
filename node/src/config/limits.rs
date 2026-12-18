@@ -99,27 +99,35 @@ pub const DEFAULT_MAX_CHECKS: u32 = 2;
 
 /// Refuse a limit nothing would hold: the harness's share, and each
 /// repository's figures, a repository's own `memory` above the ceiling the
-/// node's runtime sets for it (its `max_memory`) among them.
+/// node's runtimes set for it (each one's `max_memory`) among them.
 pub fn apply(config: &mut Config) -> Result<(), String> {
     memory("sandbox.harness_memory", &config.sandbox.harness_memory)?;
-    let ceiling = match config.runtime.declared() {
-        Some(runtime) if runtime.honours("max_memory") => parse_size(&runtime.common.max_memory)
-            .ok()
-            .map(|max| (runtime.key("max_memory"), max)),
-        _ => None,
-    };
+    // Each runtime's: a repository's sessions may be placed on any of them.
+    let ceilings: Vec<_> = config
+        .runtime
+        .all()
+        .iter()
+        .filter(|runtime| runtime.honours("max_memory"))
+        .filter_map(|runtime| {
+            parse_size(&runtime.common.max_memory)
+                .ok()
+                .map(|max| (runtime.key("max_memory"), max))
+        })
+        .collect();
     for repo in &config.repo {
         let key = format!("[[repo]] {} needs_memory", repo.path.display());
         memory(&key, &repo.needs_memory)?;
         let key = format!("[[repo]] {} memory", repo.path.display());
-        if let (Some(figure), Some((bound, max))) = (memory(&key, &repo.memory)?, &ceiling) {
-            if figure > *max {
-                return Err(format!(
-                    "{key} = {:?} is above {bound} ({}): raise {bound} or give the \
-                     repository less",
-                    repo.memory.trim(),
-                    spell(*max)
-                ));
+        if let Some(figure) = memory(&key, &repo.memory)? {
+            for (bound, max) in &ceilings {
+                if figure > *max {
+                    return Err(format!(
+                        "{key} = {:?} is above {bound} ({}): raise {bound} or give the \
+                         repository less",
+                        repo.memory.trim(),
+                        spell(*max)
+                    ));
+                }
             }
         }
         if let Some(cpu) = repo.needs_cpu {
@@ -130,8 +138,15 @@ pub fn apply(config: &mut Config) -> Result<(), String> {
 }
 
 impl Config {
-    /// The most sessions at once on this node's own runtime: its table's
-    /// `max_sessions`. Unset, or with no runtime: no limit of the node's own.
+    /// The runtime the node tries first: the first `[placement] order`
+    /// names, else the first table declared.
+    pub fn primary_runtime(&self) -> Option<&crate::config::runtimes::Declared> {
+        self.runtime.first_in(&self.placement.order)
+    }
+
+    /// The most sessions at once on this node's own runtime (the first it
+    /// tries, on a node with several): its table's `max_sessions`. Unset,
+    /// or with no runtime: no limit of the node's own.
     pub fn local_max_sessions(&self) -> Option<u32> {
         crate::provider::described::figures(self).and_then(|figures| figures.max_sessions)
     }

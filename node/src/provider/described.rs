@@ -155,11 +155,21 @@ pub fn of(kind: ProviderKind) -> &'static Described {
         .described
 }
 
-/// The runtime `cfg` runs its sessions on (its `[runtime.<name>]` table),
-/// for code that has a configuration and no backend; `None` on a node that
-/// runs no sandboxes.
+/// The runtime `cfg` runs its sessions on (its `[runtime.<name>]` table;
+/// the first it tries, on a node with several), for code that has a
+/// configuration and no backend; `None` on a node that runs no sandboxes.
 pub fn for_config(cfg: &Config) -> Option<&'static Described> {
-    cfg.runtime.declared().map(|runtime| runtime.def.described)
+    cfg.primary_runtime().map(|runtime| runtime.def.described)
+}
+
+/// Every runtime `cfg` declares, as its driver describes it, in the order
+/// the file declares them.
+pub fn all_for_config(cfg: &Config) -> Vec<&'static Described> {
+    cfg.runtime
+        .all()
+        .iter()
+        .map(|runtime| runtime.def.described)
+        .collect()
 }
 
 /// What is true of the node's runtime, or, on a node that declares none, of

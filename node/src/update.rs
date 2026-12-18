@@ -448,15 +448,14 @@ pub async fn prepare_boundary(cfg: &Config, version: &str) -> Vec<Prepared> {
         return done;
     }
     let image = crate::config::release_base_image(version);
-    let pulled = match cfg.runtime.declared().map(|runtime| runtime.def) {
-        Some(def) => {
-            let driver = (def.build)(&Arc::new(cfg.clone()), &Default::default());
-            driver.pull_base(&image).await
-        }
-        // Each sandbox pod pulls its own image.
-        None => None,
-    };
-    if let Some(pulled) = pulled {
+    // Into each runtime that keeps its own images; each sandbox pod pulls
+    // its own.
+    let shared = Arc::new(cfg.clone());
+    for runtime in cfg.runtime.all() {
+        let driver = (runtime.def.build)(&shared, &Default::default());
+        let Some(pulled) = driver.pull_base(&image).await else {
+            continue;
+        };
         done.push(match pulled {
             Ok((pinned, _)) => Prepared {
                 what: format!("sandbox base {image}"),

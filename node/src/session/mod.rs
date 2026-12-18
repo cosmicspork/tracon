@@ -1096,8 +1096,9 @@ pub struct Manager {
     /// The hub client, once one exists: commands for sessions other nodes own
     /// are forwarded through it.
     mesh: Arc<std::sync::OnceLock<Arc<crate::mesh::client::MeshClient>>>,
-    /// The boundary every harness runs behind.
-    backend: Arc<dyn crate::boundary::Backend>,
+    /// The runtimes the node runs its sandboxes on, each behind its own
+    /// boundary.
+    backends: Arc<crate::boundary::Backends>,
     /// Provider logins, once the node exists to run them.
     providers: Arc<std::sync::OnceLock<Arc<crate::providers::Providers>>>,
     /// Adapters registered by harness id. Startup registers the ones it
@@ -1179,7 +1180,7 @@ impl Manager {
             plugins,
             tools,
             policy,
-            backend,
+            backends: Arc::new(crate::boundary::Backends::one(backend)),
             store,
             bus,
             cfg,
@@ -1248,7 +1249,18 @@ impl Manager {
     /// ones came to: held to `max_checks` on this node's own machine, as
     /// the live config has it now.
     pub fn checking(&self) -> &Arc<crate::mcp::checking::Checking> {
-        self.checking.set_limit(self.cfg.live().local_max_checks());
+        let live = self.cfg.live();
+        self.checking.set_limit(live.local_max_checks());
+        // Each runtime's line is held to its own `max_checks`.
+        if self.backends.several() {
+            for backend in self.backends.in_order() {
+                if let Some(runtime) = backend.describe() {
+                    let figures = runtime.figures(&live);
+                    self.checking
+                        .set_limit_on(backend.kind(), figures.max_checks);
+                }
+            }
+        }
         &self.checking
     }
 
@@ -1267,8 +1279,55 @@ impl Manager {
         &self.external_checks
     }
 
+    /// Run on `backends` (the node's runtimes, `boundary::backends_for`)
+    /// rather than the one `new` was given.
+    pub fn with_backends(mut self, backends: crate::boundary::Backends) -> Self {
+        self.backends = Arc::new(backends);
+        self
+    }
+
+    /// The first runtime in the node's order (`Backends::primary`): what
+    /// runs whatever is tied to no session of another runtime.
     pub fn backend(&self) -> &Arc<dyn crate::boundary::Backend> {
-        &self.backend
+        self.backends.primary()
+    }
+
+    /// Every runtime the node runs.
+    pub fn backends(&self) -> &Arc<crate::boundary::Backends> {
+        &self.backends
+    }
+
+    /// The runtime session `id` runs on, as its placement recorded it; the
+    /// primary for one that recorded none, or is gone.
+    pub fn backend_of(&self, id: &str) -> &Arc<dyn crate::boundary::Backend> {
+        let runs_on = match self.backends.several() {
+            true => self
+                .store
+                .get_session(id)
+                .ok()
+                .flatten()
+                .and_then(|row| row.runs_on),
+            false => None,
+        };
+        self.backends.of(runs_on.as_deref())
+    }
+
+    /// The runtime a review's checks run on: its session's, else the one
+    /// the node would run checks for no session on now
+    /// ([`Self::checks_runtime`]).
+    pub fn review_backend(
+        &self,
+        review: &crate::store::ReviewRow,
+    ) -> Arc<dyn crate::boundary::Backend> {
+        if !self.backends.several() {
+            return self.backends.primary().clone();
+        }
+        match review.session_id.as_deref() {
+            Some(session) => self.backend_of(session).clone(),
+            None => self
+                .checks_runtime(&review.channel, None, None)
+                .unwrap_or_else(|_| self.backends.primary().clone()),
+        }
     }
 
     pub fn cfg(&self) -> &Arc<Config> {
@@ -1655,7 +1714,7 @@ impl Manager {
     pub(crate) async fn handoff_context(&self, old: &SessionRow) -> handoff::Context {
         handoff::Context::read(
             &self.store,
-            self.backend.as_ref(),
+            self.backends.of(old.runs_on.as_deref()).as_ref(),
             handoff::Kind::Continue,
             old,
         )
@@ -1689,7 +1748,7 @@ impl Manager {
         let adapter = self.adapter_by_id(&old.harness_id).ok();
         match handoff::for_transfer(
             &self.store,
-            self.backend.as_ref(),
+            self.backends.of(old.runs_on.as_deref()).as_ref(),
             adapter.as_deref(),
             kind,
             old,
@@ -1830,7 +1889,8 @@ impl Manager {
             ));
         }
         if !self
-            .backend
+            .backends
+            .of(row.runs_on.as_deref())
             .volume_exists(&crate::workspace::volume_name(&workspace))
             .await
         {
@@ -1860,7 +1920,8 @@ impl Manager {
         if recorded.is_some() {
             return recorded;
         }
-        let text = saved::scratch_file(self.backend.as_ref(), &row.id, log).await?;
+        let backend = self.backends.of(row.runs_on.as_deref());
+        let text = saved::scratch_file(backend.as_ref(), &row.id, log).await?;
         text.lines()
             .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
             .filter(|e| e["event"] == "update" && e["session_id"] == harness_session_id)
@@ -2306,7 +2367,7 @@ impl Manager {
         if row.node_id != self.node_id {
             return Err(SessionError::Remote(row.node_id, row.channel));
         }
-        saved::list(self.backend.as_ref(), id)
+        saved::list(self.backends.of(row.runs_on.as_deref()).as_ref(), id)
             .await
             .map_err(SessionError::Rejected)
     }
@@ -2323,10 +2384,15 @@ impl Manager {
         if row.node_id != self.node_id {
             return Err(SessionError::Remote(row.node_id, row.channel));
         }
-        saved::read(self.backend.as_ref(), id, index, with_contents)
-            .await
-            .map_err(SessionError::Rejected)?
-            .ok_or(SessionError::NotFound)
+        saved::read(
+            self.backends.of(row.runs_on.as_deref()).as_ref(),
+            id,
+            index,
+            with_contents,
+        )
+        .await
+        .map_err(SessionError::Rejected)?
+        .ok_or(SessionError::NotFound)
     }
 
     /// End the suspended session `old` as continued by `new`. One that ended
@@ -2493,14 +2559,14 @@ impl Manager {
                 ..Default::default()
             },
         )?;
-        if let Some(container) = row.container_name {
-            let runner = self.backend.runner(Vec::new());
+        if let Some(container) = row.container_name.as_deref() {
+            let runner = self.backends.of(row.runs_on.as_deref()).runner(Vec::new());
             let _ = tokio::time::timeout(
                 CLEANUP_TIMEOUT,
                 crate::sidecars::stop_all(runner.as_ref(), &self.store, id),
             )
             .await;
-            let _ = tokio::time::timeout(CLEANUP_TIMEOUT, runner.kill(&container)).await;
+            let _ = tokio::time::timeout(CLEANUP_TIMEOUT, runner.kill(container)).await;
         }
         self.record_event(
             id,
@@ -3353,7 +3419,8 @@ impl Manager {
             volume: crate::workspace::volume_name(workspace_id),
             snapshot: crate::workspace::snapshot_path(workspace_id),
         };
-        let snapshot = crate::workspace::export(self.backend.as_ref(), &workspace)
+        let backend = self.backends.holding(&workspace.volume).await;
+        let snapshot = crate::workspace::export(backend.as_ref(), &workspace)
             .await
             .map_err(|e| SessionError::Rejected(e.to_string()))?;
         // A coordinator's scratch files download as any workspace's do.
@@ -3384,7 +3451,8 @@ impl Manager {
             volume: crate::workspace::volume_name(id),
             snapshot: crate::workspace::snapshot_path(id),
         };
-        let snapshot = crate::workspace::export(self.backend.as_ref(), &workspace)
+        let backend = self.backends.holding(&workspace.volume).await;
+        let snapshot = crate::workspace::export(backend.as_ref(), &workspace)
             .await
             .map_err(|e| SessionError::Rejected(e.to_string()))?;
         crate::workspace::sanitize_git(&snapshot)
@@ -4239,32 +4307,63 @@ impl Manager {
             .is_some_and(|row| row.state == SessionState::Starting.as_str()))
     }
 
-    /// Sessions running on this node's own runtime now, or placed there and
-    /// still starting, besides `id`.
-    /// What runs on this node's own machine now, against its limits, on
-    /// Apple and Podman (`provider::room`); `None` on a cluster.
-    pub async fn local_load(&self) -> Option<crate::provider::capabilities::Load> {
+    /// What runs on the runtime `runtime` now, against its limits, where it
+    /// is this node's own machine (Apple and Podman, `provider::room`);
+    /// `None` on a cluster, or a runtime the node does not run.
+    pub async fn local_load(&self, runtime: &str) -> Option<crate::provider::capabilities::Load> {
         let live = self.cfg.live();
-        let max_checks = live.local_max_checks()?;
+        let figures = match self.backends.several() {
+            true => self.backends.on(runtime)?.describe()?.figures(&live),
+            // The node's one runtime, as its configuration describes it.
+            false => crate::provider::described::figures(&live)?,
+        };
+        let max_checks = figures.max_checks?;
         Some(crate::provider::capabilities::Load {
-            sessions: self.running_locally("").await,
-            max_sessions: live.local_max_sessions(),
-            checks: self.checking().running_now() as u32,
+            sessions: self.running_on(runtime, "").await,
+            max_sessions: figures.max_sessions,
+            checks: match self.backends.several() {
+                true => self.checking().running_on(runtime),
+                false => self.checking().running_now(),
+            } as u32,
             max_checks,
         })
     }
 
-    async fn running_locally(&self, id: &str) -> u32 {
+    /// Sessions on the runtime `runtime` now, or placed there and still
+    /// starting, besides `id`. On a node with one runtime, every session.
+    async fn running_on(&self, runtime: &str, id: &str) -> u32 {
         let live: Vec<String> = self.live.lock().await.keys().cloned().collect();
-        self.slots.running_locally(&live, id)
+        if !self.backends.several() {
+            return self.slots.running_locally(&live, id);
+        }
+        let primary = self.backends.primary().kind();
+        let here: Vec<String> = live
+            .into_iter()
+            .filter(|other| self.runs_on(other).as_deref().unwrap_or(primary) == runtime)
+            .collect();
+        self.slots.running_on(runtime, &here, id)
     }
 
-    /// Decide where a starting session runs (`placing`), and record it.
-    /// Placed here, the session holds a slot of `local_limit` until its
-    /// start returns; the count and the slot are taken under one lock, so
-    /// starts at the same moment do not all see the same free slot.
+    /// The runtime session `id` was placed on, as recorded.
+    fn runs_on(&self, id: &str) -> Option<String> {
+        self.store.get_session(id).ok().flatten()?.runs_on
+    }
+
+    /// Decide where a starting session runs (`placing`), and record it: the
+    /// name of the runtime it runs on, `None` on a node with none.
+    ///
+    /// The runtimes are tried in the order its repository, its channel or
+    /// the node gives (`[placement] order`), the first that is verified, has
+    /// room and meets what it requires taking it. Placed, the session holds
+    /// a slot of that runtime's `max_sessions` until its start returns; the
+    /// counts and the slot are taken under one lock, so starts at the same
+    /// moment do not all see the same free slot. Where every runtime that
+    /// could run it is full, it waits for the first of them
+    /// (`placing::waits_for`): a sandbox put away there is released to make
+    /// room where that lets it start.
+    ///
     /// `unschedulable` is the scheduler's refusal of the session's pod on
-    /// this node's own runtime, which then counts as full: the session is
+    /// the runtime it names, which then counts as full: the session is
     /// placed again, and the decision recorded, even where placement is
     /// otherwise not in play. `chosen` is the runtime the operator named
     /// for the session (`NewSession::execute_on`): placement then says only
@@ -4275,13 +4374,27 @@ impl Manager {
         channel: &str,
         origin: Option<&std::path::Path>,
         started: Instant,
-        unschedulable: Option<&str>,
+        unschedulable: Option<(&str, &str)>,
         chosen: Option<crate::provider::ProviderKind>,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<Option<String>> {
         use crate::provider::{Placement, ProviderKind, Room};
         let resolved = placing::resolve(&self.cfg, channel, origin);
-        let local = self.backend.describe();
-        let local_kind = local.map(|runtime| runtime.kind);
+        let live = self.cfg.live();
+        let order = live
+            .placement
+            .order_for(channel, origin, &self.backends.names());
+        // A backend that is no sandbox runtime (a test's, on the host) is
+        // offered to no one.
+        let runtimes: Vec<(
+            &Arc<dyn crate::boundary::Backend>,
+            &'static crate::provider::described::Described,
+        )> = self
+            .backends
+            .ordered_by(&order)
+            .into_iter()
+            .filter_map(|backend| Some((backend, backend.describe()?)))
+            .collect();
+        let several = runtimes.len() > 1;
         let runs_on = |kind: Option<ProviderKind>| {
             let Some(kind) = kind else { return };
             if let Err(error) =
@@ -4291,53 +4404,69 @@ impl Manager {
                 tracing::warn!(session = %id, %error, "could not record where the session runs");
             }
         };
-        // A limit of the node's own is held by placement: one more session
+        // A limit of the runtime's own is held by placement: one more session
         // is full, and is refused.
-        let local_limit = self.cfg.live().local_max_sessions();
-        if unschedulable.is_none() && chosen.is_none() && !placing::in_play(local_limit, &resolved)
+        let first = runtimes.first().map(|(_, runtime)| *runtime);
+        let first_limit = first.and_then(|runtime| runtime.figures(&live).max_sessions);
+        if unschedulable.is_none()
+            && chosen.is_none()
+            && !several
+            && !placing::in_play(first_limit, &resolved)
         {
-            self.slots.local(id);
-            runs_on(local_kind);
-            return Ok(());
+            let kind = first.map(|runtime| runtime.kind);
+            self.slots.placed(id, kind.map_or("", ProviderKind::as_str));
+            runs_on(kind);
+            return Ok(kind.map(|kind| kind.as_str().to_string()));
         }
         let _deciding = self.slots.deciding().await;
-        let mut providers = Vec::new();
-        if let Some(runtime) = local {
-            let node = self.store.get_node(&self.node_id).ok().flatten();
-            let mut local = placing::local_candidate(
-                runtime,
-                placing::node_health(node.as_ref()),
-                self.running_locally(id).await,
-                local_limit,
-            );
-            let read_room = || async {
-                self.backend
-                    .room(
-                        origin
-                            .and_then(|repo| crate::provider::memory::repo_figure(&self.cfg, repo)),
-                    )
-                    .await
-                    .map(|read| match read {
-                        Ok(fit) => Room::Read(fit),
-                        Err(unread) => Room::Unread { unread },
-                    })
-            };
-            local.room = match unschedulable {
-                Some(said) => Some(Room::unschedulable(said)),
-                None => {
-                    let room = read_room().await;
-                    match &room {
-                        Some(Room::Read(fit)) if self.make_room(id, fit).await => read_room().await,
-                        _ => room,
-                    }
-                }
-            };
-            providers.push(local);
-        }
-        let decision = match chosen {
-            Some(chosen) => crate::provider::place_on(&providers, &resolved.requirements, chosen),
-            None => crate::provider::place(&providers, &resolved.requirements),
+        let node = self.store.get_node(&self.node_id).ok().flatten();
+        let figure = origin.and_then(|repo| crate::provider::memory::repo_figure(&self.cfg, repo));
+        let read_room = |backend: &Arc<dyn crate::boundary::Backend>| {
+            let backend = backend.clone();
+            async move {
+                backend.room(figure).await.map(|read| match read {
+                    Ok(fit) => Room::Read(fit),
+                    Err(unread) => Room::Unread { unread },
+                })
+            }
         };
+        let mut providers = Vec::new();
+        for (backend, runtime) in &runtimes {
+            let name = runtime.kind.as_str();
+            let mut candidate = placing::local_candidate(
+                runtime,
+                placing::runtime_health(node.as_ref(), runtime.kind, several),
+                self.running_on(name, id).await,
+                runtime.figures(&live).max_sessions,
+            );
+            candidate.room = match unschedulable {
+                Some((on, said)) if on == name => Some(Room::unschedulable(said)),
+                _ => read_room(backend).await,
+            };
+            providers.push(candidate);
+        }
+        let decide = |providers: &[crate::provider::Candidate]| match chosen {
+            Some(chosen) => crate::provider::place_on(providers, &resolved.requirements, chosen),
+            None => crate::provider::place(providers, &resolved.requirements),
+        };
+        let mut decision = decide(&providers);
+        let waits_for = match decision {
+            Placement::Refuse { .. } => {
+                placing::waits_for(&providers, &resolved.requirements, chosen)
+            }
+            Placement::Place { .. } => None,
+        };
+        // Short of memory a sandbox put away there still holds: release it
+        // and look again.
+        if let Some(at) = waits_for.filter(|_| unschedulable.is_none()) {
+            if let Some(Room::Read(fit)) = providers[at].room.clone() {
+                let name = providers[at].kind.as_str();
+                if self.make_room(id, name, &fit).await {
+                    providers[at].room = read_room(runtimes[at].0).await;
+                    decision = decide(&providers);
+                }
+            }
+        }
         self.record(NewEvent {
             session_id: id.to_string(),
             work_item_id: None,
@@ -4348,6 +4477,12 @@ impl Manager {
                 if let Some(chosen) = chosen {
                     payload["chosen"] = json!(chosen);
                 }
+                if several {
+                    payload["order"] = json!(order);
+                    if let (Placement::Refuse { .. }, Some(at)) = (&decision, waits_for) {
+                        payload["waits_for"] = json!(providers[at].kind);
+                    }
+                }
                 payload
             },
             at_ms: now_ms(),
@@ -4355,9 +4490,9 @@ impl Manager {
         });
         match decision {
             Placement::Place { provider } => {
-                self.slots.local(id);
+                self.slots.placed(id, provider.as_str());
                 runs_on(Some(provider));
-                Ok(())
+                Ok(Some(provider.as_str().to_string()))
             }
             Placement::Refuse { reason } => {
                 anyhow::bail!("no sandbox provider can take this session: {reason}")
@@ -4366,22 +4501,24 @@ impl Manager {
     }
 
     /// The full-node rule (`placing::to_release`): where session `id` does
-    /// not fit for want of memory a sandbox put away still holds, release
-    /// the oldest put away for at least `[sandbox] paused_min_secs` whose
-    /// release lets it start. `true` when one was released, so the room is
-    /// read again. Only memory is weighed: a sandbox put away has already
-    /// given up its CPU.
-    async fn make_room(&self, id: &str, fit: &crate::provider::room::Fit) -> bool {
+    /// not fit on the runtime `runtime` for want of memory a sandbox put
+    /// away there still holds, release the oldest put away for at least
+    /// `[sandbox] paused_min_secs` whose release lets it start. `true` when
+    /// one was released, so the room is read again. Only memory is weighed:
+    /// a sandbox put away has already given up its CPU.
+    async fn make_room(&self, id: &str, runtime: &str, fit: &crate::provider::room::Fit) -> bool {
         if fit.fits || fit.needs_memory <= fit.free_memory {
             return false;
         }
         let floor = self.cfg.live().sandbox.paused_min();
-        let Some(victim) = placing::to_release(
-            &self.slots.put_away_now(),
-            now_ms(),
-            floor,
-            fit.needs_memory - fit.free_memory,
-        ) else {
+        let mut away = self.slots.put_away_now();
+        if self.backends.several() {
+            let primary = self.backends.primary().kind();
+            away.retain(|p| self.runs_on(&p.session_id).as_deref().unwrap_or(primary) == runtime);
+        }
+        let Some(victim) =
+            placing::to_release(&away, now_ms(), floor, fit.needs_memory - fit.free_memory)
+        else {
             return false;
         };
         let (ack, released) = oneshot::channel();
@@ -4409,18 +4546,59 @@ impl Manager {
         true
     }
 
-    /// Why a review's checks may not run on this node's own runtime
-    /// (`placing::checks_unsuitable`), if they may not.
-    pub fn checks_unsuitable_here(
+    /// Where a review's checks run: on the runtime `session` ran on, where
+    /// they are a session's, else on the first in the order the channel,
+    /// the repository or the node gives that is verified and gives what the
+    /// channel and repository require of a sandbox provider, which holds for
+    /// checks as it does for the session they are for (`placing::
+    /// checks_unsuitable`). `Err` with why where none does: such checks wait
+    /// in the node's line; they do not run where a session would be refused.
+    pub fn checks_runtime(
         &self,
         channel: &str,
         origin: Option<&std::path::Path>,
-    ) -> Option<String> {
+        session: Option<&str>,
+    ) -> Result<Arc<dyn crate::boundary::Backend>, String> {
         let resolved = placing::resolve(&self.cfg, channel, origin);
-        let runtime = self.backend.describe()?;
         let node = self.store.get_node(&self.node_id).ok().flatten();
-        let here = placing::local_candidate(runtime, placing::node_health(node.as_ref()), 0, None);
-        placing::checks_unsuitable(&here, &resolved)
+        let several = self.backends.several();
+        let ran_on = session.and_then(|id| self.runs_on(id));
+        let order = self
+            .cfg
+            .live()
+            .placement
+            .order_for(channel, origin, &self.backends.names());
+        let mut candidates = self.backends.ordered_by(&order);
+        if let Some(on) = ran_on.as_deref().and_then(|name| self.backends.on(name)) {
+            candidates.retain(|backend| Arc::ptr_eq(backend, on));
+        }
+        let mut first_why = None;
+        for backend in candidates {
+            // A backend that is no sandbox runtime has nothing to rule out.
+            let Some(runtime) = backend.describe() else {
+                return Ok(backend.clone());
+            };
+            let health = match several {
+                true => placing::runtime_health(node.as_ref(), runtime.kind, true),
+                false => placing::node_health(node.as_ref()),
+            };
+            let here = placing::local_candidate(runtime, health.clone(), 0, None);
+            match placing::checks_unsuitable(&here, &resolved) {
+                None if health.is_ok() || !several => return Ok(backend.clone()),
+                None => first_why.get_or_insert_with(|| {
+                    format!(
+                        "{} is not verified: {}",
+                        runtime.kind.as_str(),
+                        health.unwrap_err()
+                    )
+                }),
+                Some(why) => first_why.get_or_insert(why),
+            };
+        }
+        match first_why {
+            Some(why) => Err(why),
+            None => Ok(self.backends.primary().clone()),
+        }
     }
 
     /// Prepare a starting session's workspace (`prepare_session_workspace`)
@@ -4428,6 +4606,7 @@ impl Manager {
     #[allow(clippy::too_many_arguments)]
     async fn prepare_workspace(
         &self,
+        backend: &dyn crate::boundary::Backend,
         id: &str,
         slug: &str,
         workspace: &crate::workspace::Workspace,
@@ -4452,7 +4631,7 @@ impl Manager {
             },
             _ => {
                 prepare_session_workspace(
-                    self.backend.as_ref(),
+                    backend,
                     environment,
                     (&workspace.volume, cache),
                     &crate::config::resource_name(&format!("s-{slug}")),
@@ -4496,6 +4675,7 @@ impl Manager {
     /// The commit each copy was made at is kept with the session.
     async fn seed_also_read(
         &self,
+        backend: &dyn crate::boundary::Backend,
         id: &str,
         channel: &str,
         started: Instant,
@@ -4572,7 +4752,7 @@ impl Manager {
                 volume: also_read_volume(id, n),
                 ..workspace
             };
-            crate::workspace::import(self.backend.as_ref(), &workspace, &stage).await?;
+            crate::workspace::import(backend, &workspace, &stage).await?;
             mounts.push(workspace.mount(format!("{ALSO_READ_ROOT}/{}", row.name), true));
         }
         self.store.put_also_read(id, &rows)?;
@@ -4607,18 +4787,43 @@ impl Manager {
             .await
             .insert(id.to_string(), (token.clone(), spec.channel.clone()));
 
+        // Where it runs is decided before anything is made for it: its
+        // workspace and the copies it reads beside it are made on the
+        // runtime that runs it. Placed from the repository the work came
+        // from, which a resumed session's `workspace://` path only leads
+        // back to.
+        let origin = crate::environment::origin_repo(&self.store, Some(id))
+            .ok()
+            .flatten();
+        let placed = self
+            .place(
+                id,
+                &spec.channel,
+                origin.as_deref(),
+                started,
+                None,
+                spec.execute_on,
+            )
+            .await?;
+        let backend = self.backends.of(placed.as_deref()).clone();
+
         let repo = PathBuf::from(&spec.repo_path);
         let git = self.cfg.live().publish.git.clone();
         let mut synced = None;
         let (workspace, base) = match spec.workspace_id.as_deref() {
-            Some(existing) => (
-                crate::workspace::Workspace {
+            Some(existing) => {
+                let workspace = crate::workspace::Workspace {
                     id: existing.to_string(),
                     volume: crate::workspace::volume_name(existing),
                     snapshot: crate::workspace::snapshot_path(existing),
-                },
-                None,
-            ),
+                };
+                // Made on another of the node's runtimes, it is carried here.
+                self.backends
+                    .bring(&workspace.volume, &backend)
+                    .await
+                    .map_err(anyhow::Error::msg)?;
+                (workspace, None)
+            }
             // A coordinator's scratch workspace: an empty directory, with no
             // repository in it and no `origin` to fetch from.
             None if spec.phase == Phase::Coordinator => {
@@ -4630,7 +4835,7 @@ impl Manager {
                     volume: crate::workspace::volume_name(id),
                     snapshot: crate::workspace::snapshot_path(id),
                 };
-                crate::workspace::import(self.backend.as_ref(), &workspace, &stage).await?;
+                crate::workspace::import(backend.as_ref(), &workspace, &stage).await?;
                 (workspace, None)
             }
             None => {
@@ -4725,7 +4930,7 @@ impl Manager {
                 if let Some(url) = crate::gateway::git::origin_for(
                     &Config::state_dir(),
                     &repo,
-                    &self.backend.harness_host(),
+                    &backend.harness_host(),
                     self.cfg.gateway.forward_port,
                     &spec.channel,
                 ) {
@@ -4735,14 +4940,16 @@ impl Manager {
                     true => None,
                     false => Some(crate::workspace::head_of(&git, &stage).await?),
                 };
-                crate::workspace::import(self.backend.as_ref(), &workspace, &stage).await?;
+                crate::workspace::import(backend.as_ref(), &workspace, &stage).await?;
                 (workspace, base)
             }
         };
         // The repositories it reads beside its own, each a copy of its own,
         // mounted read-only.
-        let read_mounts = self.seed_also_read(id, &spec.channel, started).await?;
-        let snapshot = crate::workspace::export(self.backend.as_ref(), &workspace).await?;
+        let read_mounts = self
+            .seed_also_read(backend.as_ref(), id, &spec.channel, started)
+            .await?;
+        let snapshot = crate::workspace::export(backend.as_ref(), &workspace).await?;
         match spec.phase {
             Phase::Coordinator => crate::workspace::sanitize_scratch(&snapshot)?,
             _ => crate::workspace::sanitize_git(&snapshot)?,
@@ -4822,7 +5029,7 @@ impl Manager {
             let broker = self.tools.broker.read().unwrap();
             crate::gateway::model::harness_wiring(
                 &self.cfg.live(),
-                &self.backend.harness_host(),
+                &backend.harness_host(),
                 &token,
                 |name, provider| {
                     let bound = bindings["providers"].as_array().is_none_or(|allowed| {
@@ -4868,21 +5075,7 @@ impl Manager {
             )
         };
         // The repository's own image (or its prepared snapshot), so the
-        // session has the tools its checks will run with. Resolved from the
-        // repository the work came from, which a resumed session's
-        // `workspace://` path only leads back to.
-        let origin = crate::environment::origin_repo(&self.store, Some(id))
-            .ok()
-            .flatten();
-        self.place(
-            id,
-            &spec.channel,
-            origin.as_deref(),
-            started,
-            None,
-            spec.execute_on,
-        )
-        .await?;
+        // session has the tools its checks will run with.
         // Carried on in the sandbox the node's previous process left running
         // (`runner::reattach`): the session runs in what that sandbox runs,
         // as its start chose it then. Chosen again it could be another image
@@ -4906,7 +5099,7 @@ impl Manager {
                     mono_ms: started.elapsed().as_millis() as i64,
                 });
             }
-            crate::tools_image::ensure(self.backend.as_ref(), &self.cfg, &self.store, false)
+            crate::tools_image::ensure(backend.as_ref(), &self.cfg, &self.store, false)
                 .await
                 .map_err(anyhow::Error::msg)?;
         }
@@ -4925,7 +5118,7 @@ impl Manager {
                     })
                 };
                 crate::repo_image::session_image(
-                    &self.backend,
+                    &backend,
                     &self.cfg,
                     &self.store,
                     &origin,
@@ -4989,8 +5182,7 @@ impl Manager {
             grant.hosts.clear();
             grant.patterns.clear();
         }
-        let egress = self
-            .backend
+        let egress = backend
             .egress_grant(grant)
             .map_err(|error| {
                 tracing::info!(session = %id, %error, "the session keeps the harness proxy");
@@ -5008,13 +5200,11 @@ impl Manager {
                     &environment.cache_volume,
                     &spec.channel,
                 );
-                let seeded = self
-                    .backend
+                let seeded = backend
                     .seeds_cache(&environment.cache_volume, image.from_snapshot(&self.cfg))
                     .await;
-                if seeded && !self.backend.volume_exists(&cache).await {
-                    if let Err(error) = self
-                        .backend
+                if seeded && !backend.volume_exists(&cache).await {
+                    if let Err(error) = backend
                         .clone_volume(&environment.cache_volume, &cache)
                         .await
                     {
@@ -5047,6 +5237,7 @@ impl Manager {
         };
         let prepared = self
             .prepare_workspace(
+                backend.as_ref(),
                 id,
                 &slug,
                 &workspace,
@@ -5086,7 +5277,7 @@ impl Manager {
                 crate::gateway::git::origin_for(
                     &crate::config::Config::state_dir(),
                     repo,
-                    &self.backend.harness_host(),
+                    &backend.harness_host(),
                     self.cfg.gateway.forward_port,
                     &spec.channel,
                 )
@@ -5193,7 +5384,7 @@ impl Manager {
                     also_read: &also_read_rows,
                     node_name: node.as_ref().map(|n| n.name.as_str()).unwrap_or(""),
                     node_id: &self.node_id,
-                    backend: self.backend.kind(),
+                    backend: backend.kind(),
                     harness: adapter.id(),
                     harness_version: adapter.pinned_version(),
                     channel: &spec.channel,
@@ -5269,7 +5460,7 @@ impl Manager {
                 "name": "tracon",
                 "url": format!(
                     "http://{}:{}/mcp/{id}",
-                    self.backend.harness_host(),
+                    backend.harness_host(),
                     self.cfg.gateway.forward_port
                 ),
                 "headers": [{ "name": "Authorization", "value": format!("Bearer {token}") }],
@@ -5294,12 +5485,17 @@ impl Manager {
         )?;
         // A session from before its state was its own (an upgraded node's)
         // takes what its resume needs out of the runtime's volumes.
-        if let Some(reopened) = reopened
-            .as_ref()
-            .filter(|_| crate::provider::described::facts(&self.cfg).state_in_runtime_volumes)
-        {
+        if let Some(reopened) = reopened.as_ref().filter(|_| {
+            backend
+                .describe()
+                .map_or_else(
+                    || crate::provider::described::facts(&self.cfg),
+                    |runtime| runtime.facts,
+                )
+                .state_in_runtime_volumes
+        }) {
             materialize::carry_from_runtime_volumes(
-                self.backend.as_ref(),
+                backend.as_ref(),
                 &scratch,
                 &reopened.resume.harness_session_id,
             )
@@ -5331,7 +5527,7 @@ impl Manager {
                 let old_adapter = self.adapter_by_id(&old.harness_id).ok();
                 match handoff::deliver(
                     &self.store,
-                    self.backend.as_ref(),
+                    self.backends.of(old.runs_on.as_deref()).as_ref(),
                     old_adapter.as_deref(),
                     kind,
                     &old,
@@ -5356,7 +5552,7 @@ impl Manager {
             }
             None => arrived,
         };
-        self.backend
+        backend
             .import_volume(&scratch.volume, &scratch.dir)
             .await
             .map_err(anyhow::Error::msg)?;
@@ -5378,8 +5574,7 @@ impl Manager {
         // node keeps, sent in over the files channel on every runtime, and
         // taken back when the sandbox ends.
         if let Some(origin) = origin.as_deref() {
-            let files = self
-                .backend
+            let files = backend
                 .sandbox_files_store()
                 .unwrap_or_else(crate::runner::sandbox_files::FilesStore::for_node);
             mounts.extend(crate::service_volume::session_mounts(
@@ -5392,7 +5587,7 @@ impl Manager {
         // Kept with the sandbox if the node stops while it runs.
         crate::runner::reattach::note_image(&container, &image);
         let (runner, cache_env) = session_runner(
-            self.backend.as_ref(),
+            backend.as_ref(),
             adapter.id(),
             image.image.as_deref(),
             session_cache.clone(),
@@ -5464,7 +5659,7 @@ impl Manager {
             });
             // A sandbox on this node's runtime may wait for a node to be
             // added for it first.
-            let within = STARTUP_TIMEOUT + self.backend.start_allowance();
+            let within = STARTUP_TIMEOUT + backend.start_allowance();
             // Sending the prepared workspace in has its own bound
             // (`send_clock::send_within`) and is not startup time.
             let launched = crate::runner::send_clock::within_sends(
@@ -5492,7 +5687,7 @@ impl Manager {
                         &spec.channel,
                         origin.as_deref(),
                         started,
-                        Some(&said),
+                        Some((backend.kind(), &said)),
                         spec.execute_on,
                     )
                     .await?;
@@ -5633,10 +5828,10 @@ impl Manager {
         .with_waits(self.waits())
         .with_kickoff(kickoff)
         .with_series(series)
-        .with_saver(saved::Saver::new(self.backend.clone(), adapter.clone(), id))
+        .with_saver(saved::Saver::new(backend.clone(), adapter.clone(), id))
         .with_put_away(put_away::Away {
             slots: self.slots.clone(),
-            grants: self.backend.egress_grants().cloned(),
+            grants: backend.egress_grants().cloned(),
         });
         let live = self.live.clone();
         let tokens = self.tokens.clone();
@@ -5844,11 +6039,12 @@ impl Manager {
         };
         let since = record.paused_ms.unwrap_or_default();
         let handle = crate::provider::Handle(record.handle.clone());
-        let back = match self.backend.put_away() {
+        let backend = self.backends.of(row.runs_on.as_deref());
+        let back = match backend.put_away() {
             Some(put) => put.bring_back(&handle).await.map_err(|e| e.to_string()),
             None => Err(format!(
                 "the {} runtime cannot bring a sandbox back",
-                self.backend.kind()
+                backend.kind()
             )),
         };
         match back {
@@ -5897,7 +6093,10 @@ impl Manager {
     /// since, so it is removed as it is.
     async fn release_left_away(&self, id: &str, name: &str, since: i64, why: &put_away::Released) {
         crate::runner::reattach::forget(name);
-        self.backend.reconcile(&[name.to_string()]).await;
+        self.backends
+            .of(self.runs_on(id).as_deref())
+            .reconcile(&[name.to_string()])
+            .await;
         let _ = self.store.update_session(
             id,
             SessionPatch {
@@ -5972,11 +6171,13 @@ impl Manager {
                     self.release_left_away(&row.id, &record.name, since, &why)
                         .await
                 }
+                // Whichever runtime it was left on: only the one that
+                // holds it has anything to remove.
                 None => {
                     crate::runner::reattach::forget(&record.name);
-                    self.backend
-                        .reconcile(std::slice::from_ref(&record.name))
-                        .await;
+                    for backend in self.backends.in_order() {
+                        backend.reconcile(std::slice::from_ref(&record.name)).await;
+                    }
                 }
             }
         }
@@ -6029,7 +6230,7 @@ impl Manager {
             ));
         }
         let volume = crate::workspace::volume_name(&workspace_of(&row));
-        let place = attachments::place(self.backend().as_ref(), &volume)
+        let place = attachments::place(self.backends.of(row.runs_on.as_deref()).as_ref(), &volume)
             .map_err(SessionError::Attachment)?;
         let prompt_id = uuid::Uuid::now_v7().simple().to_string();
         let stage = crate::workspace::staging_path(&format!("attach-{prompt_id}"));
@@ -6079,7 +6280,7 @@ impl Manager {
             return Err("an external agent works in its own checkout".into());
         }
         let volume = crate::workspace::volume_name(&workspace_of(&row));
-        let place = attachments::place(self.backend().as_ref(), &volume)?;
+        let place = attachments::place(self.backends.of(row.runs_on.as_deref()).as_ref(), &volume)?;
         attachments::write_within(place, stage, limits, what).await
     }
 
@@ -6580,8 +6781,10 @@ impl Manager {
         });
     }
 
+    /// Every runtime's sandboxes are granted from the same set
+    /// (`boundary::backends_for`), so watching the primary's watches all.
     pub fn record_egress_refusals(&self) {
-        if let Some(grants) = self.backend.egress_grants() {
+        if let Some(grants) = self.backend().egress_grants() {
             self.watch_egress(grants);
         }
     }
@@ -6937,9 +7140,20 @@ impl Manager {
         placing::fit(chosen, &offered, &needs, &name).map_err(SessionError::Rejected)
     }
 
-    /// The runtimes this node offers a session (`placing::offered`).
+    /// The runtimes this node offers a session (`placing::offered`), in
+    /// the node's order.
     pub fn offered_runtimes(&self) -> Vec<crate::store::OfferedRuntime> {
-        placing::offered(&self.cfg, self.backend.describe())
+        placing::offered(&self.cfg, &self.described_runtimes())
+    }
+
+    /// Each of the node's backends that is a sandbox runtime, as it
+    /// describes itself, in the node's order.
+    pub fn described_runtimes(&self) -> Vec<&'static crate::provider::described::Described> {
+        self.backends
+            .in_order()
+            .into_iter()
+            .filter_map(|backend| backend.describe())
+            .collect()
     }
 
     /// Refuse to ask `node` to run a session on `chosen` when it would not
@@ -7549,14 +7763,14 @@ impl Manager {
                         ..Default::default()
                     },
                 )?;
-                if let Some(container) = row.container_name {
-                    let runner = self.backend.runner(Vec::new());
+                if let Some(container) = row.container_name.as_deref() {
+                    let runner = self.backends.of(row.runs_on.as_deref()).runner(Vec::new());
                     let _ = tokio::time::timeout(
                         CLEANUP_TIMEOUT,
                         crate::sidecars::stop_all(runner.as_ref(), &self.store, id),
                     )
                     .await;
-                    let _ = tokio::time::timeout(CLEANUP_TIMEOUT, runner.kill(&container)).await;
+                    let _ = tokio::time::timeout(CLEANUP_TIMEOUT, runner.kill(container)).await;
                 }
                 self.record(NewEvent {
                     session_id: id.to_string(),
@@ -7617,9 +7831,13 @@ impl Manager {
                 Err(error) => {
                     tracing::warn!(sandbox = %record.name, %error, "not carrying on in a sandbox the node left running; it is removed");
                     crate::runner::reattach::forget(&record.name);
-                    self.backend
-                        .reconcile(std::slice::from_ref(&record.name))
-                        .await;
+                    let on: Vec<_> = match row {
+                        Some(row) => vec![self.backends.of(row.runs_on.as_deref())],
+                        None => self.backends.in_order(),
+                    };
+                    for backend in on {
+                        backend.reconcile(std::slice::from_ref(&record.name)).await;
+                    }
                 }
             }
         }
@@ -7656,6 +7874,17 @@ pub async fn reconcile_after_restart(
     store: &Store,
     self_node_id: &str,
     backend: &dyn crate::boundary::Backend,
+) -> Vec<String> {
+    reconcile_after_restart_on(store, self_node_id, |_| backend).await
+}
+
+/// [`reconcile_after_restart`] on a node with several runtimes: each
+/// session's container is removed by the runtime it ran on, `backend_of`
+/// its recorded `runs_on`.
+pub async fn reconcile_after_restart_on<'a>(
+    store: &Store,
+    self_node_id: &str,
+    backend_of: impl Fn(Option<&str>) -> &'a dyn crate::boundary::Backend,
 ) -> Vec<String> {
     let mut cleaned = Vec::new();
     let Ok(sessions) = store.list_sessions(None) else {
@@ -7767,7 +7996,9 @@ pub async fn reconcile_after_restart(
             continue;
         }
         if let Some(container) = &s.container_name {
-            backend.reconcile(std::slice::from_ref(container)).await;
+            backend_of(s.runs_on.as_deref())
+                .reconcile(std::slice::from_ref(container))
+                .await;
         }
         // Between turns, waiting only on the operator: nothing of it was
         // running to be lost. It is put away with what it waits on, and

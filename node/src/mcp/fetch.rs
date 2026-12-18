@@ -529,7 +529,7 @@ pub async fn run(
             ))
         }
     };
-    let refusal = access.manager.backend().egress_refusal();
+    let refusal = access.manager.backends().egress_refusal();
     let admit = |next: &url::Url| {
         let decision = decide_now(next.as_str());
         match decision.verdict {

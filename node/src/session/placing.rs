@@ -1,16 +1,21 @@
-//! Where a starting session runs: the node's own runtime, held to what the
-//! session's channel and repository require of it (`[placement]`,
-//! `crate::provider::placement`).
+//! Where a starting session runs: one of the node's own runtimes, tried in
+//! the order `[placement] order` gives (a channel's or a repository's own
+//! order first), held to what the session's channel and repository require
+//! of it (`[placement]`, `crate::provider::placement`).
 //!
-//! Placement is in play only where it can change something: the runtime has
-//! a `max_sessions` of its own, or the session's channel or repository
-//! requires more of a provider than any verified one gives. Otherwise a
-//! session starts where every session started before, and nothing is
-//! recorded.
+//! Placement is in play only where it can change something: the node runs
+//! more than one runtime, the runtime has a `max_sessions` of its own, or the
+//! session's channel or repository requires more of a provider than any
+//! verified one gives. Otherwise a session starts where every session
+//! started before, and nothing is recorded.
 //!
 //! What the decision means:
-//! - **Place**: run there.
-//! - **Refuse**: nowhere can take it; the session ends with why.
+//! - **Place**: run there: the first runtime in the order that is verified,
+//!   has room and meets what the session requires. The ones after it are its
+//!   overflow.
+//! - **Refuse**: nowhere can take it; the session ends with why. Where every
+//!   runtime that could run it is full, it waits for the first of them
+//!   ([`waits_for`]), not for whichever frees first.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -51,31 +56,36 @@ pub fn local_candidate(
 }
 
 /// The runtimes this node offers a session, as its hello advertises them
-/// and a start's `execute_on` may name: its own (`runtime`, when its
-/// backend is one), marked `default` as what placement picks for a session
-/// that names none.
+/// and a start's `execute_on` may name: its own (`runtimes`, those of its
+/// backends that are sandbox runtimes), in the node's order, the first
+/// marked `default` as what placement tries first for a session that names
+/// none.
 pub fn offered(
     cfg: &crate::config::Config,
-    runtime: Option<&Described>,
+    runtimes: &[&Described],
 ) -> Vec<crate::store::OfferedRuntime> {
-    let Some(runtime) = runtime else {
-        return Vec::new();
-    };
-    let figures = runtime.figures(&cfg.live());
-    vec![crate::store::OfferedRuntime {
-        runtime: runtime.kind.as_str().to_string(),
-        tier: runtime.capabilities.tier.as_str().to_string(),
-        default: true,
-        title: Some(runtime.title.to_string()),
-        about: Some(runtime.about.to_string()),
-        memory_bytes: crate::provider::memory::limit(cfg, runtime.kind, None, None, false).bytes,
-        cpu: figures.cpu,
-        disk_bytes: figures.disk_bytes,
-        max_sessions: figures.max_sessions,
-        ready: None,
-        not_ready: None,
-        limits: true,
-    }]
+    runtimes
+        .iter()
+        .enumerate()
+        .map(|(at, runtime)| {
+            let figures = runtime.figures(&cfg.live());
+            crate::store::OfferedRuntime {
+                runtime: runtime.kind.as_str().to_string(),
+                tier: runtime.capabilities.tier.as_str().to_string(),
+                default: at == 0,
+                title: Some(runtime.title.to_string()),
+                about: Some(runtime.about.to_string()),
+                memory_bytes: crate::provider::memory::limit(cfg, runtime.kind, None, None, false)
+                    .bytes,
+                cpu: figures.cpu,
+                disk_bytes: figures.disk_bytes,
+                max_sessions: figures.max_sessions,
+                ready: None,
+                not_ready: None,
+                limits: true,
+            }
+        })
+        .collect()
 }
 
 /// What a repository's `[[repo]]` entry says its sessions need: memory in
@@ -219,6 +229,46 @@ pub fn node_health(node: Option<&NodeRow>) -> Result<(), String> {
     }
 }
 
+/// Whether the runtime `kind` is verified, as the node's last checks found:
+/// on a node with several, by its own checks (the node's row records each
+/// runtime's, `OfferedRuntime::ready`), so one that fails is passed over
+/// while the others run; on a node with one, the node's verdict.
+pub fn runtime_health(
+    node: Option<&NodeRow>,
+    kind: ProviderKind,
+    several: bool,
+) -> Result<(), String> {
+    if !several {
+        return node_health(node);
+    }
+    let recorded = node
+        .and_then(|node| node.runtimes_json.as_deref())
+        .and_then(|json| serde_json::from_str::<Vec<crate::store::OfferedRuntime>>(json).ok())
+        .and_then(|runtimes| runtimes.into_iter().find(|r| r.runtime == kind.as_str()));
+    match recorded {
+        Some(runtime) if runtime.ready == Some(true) => Ok(()),
+        Some(runtime) if runtime.ready == Some(false) => Err(runtime
+            .not_ready
+            .unwrap_or_else(|| "a boundary check failed".into())),
+        _ => node_health(node),
+    }
+}
+
+/// Which of `providers` (in the order they are tried) a session refused
+/// for want of room waits for: the first that meets `requirements`, or the
+/// one `chosen` when that one does. `None` where none meets them, or one
+/// that does is not full (refused for its health, which room does not mend).
+pub fn waits_for(
+    providers: &[Candidate],
+    requirements: &crate::provider::Requirements,
+    chosen: Option<ProviderKind>,
+) -> Option<usize> {
+    let at = providers.iter().position(|c| {
+        chosen.is_none_or(|chosen| c.kind == chosen) && requirements.check(&c.capabilities).is_ok()
+    })?;
+    providers[at].is_full().then_some(at)
+}
+
 /// What a `placement` event says: the decision, and what it was held to.
 pub fn event(decision: &Placement, resolved: &Resolved, providers: &[Candidate]) -> Value {
     let mut payload = serde_json::to_value(decision).unwrap_or_else(|_| json!({}));
@@ -282,8 +332,8 @@ pub struct Slots {
 
 #[derive(Default)]
 struct Held {
-    /// Sessions in `start`: `true` once placed on the node's own runtime.
-    starting: HashMap<String, bool>,
+    /// Sessions in `start`: the runtime each is placed on, once it is.
+    starting: HashMap<String, Option<String>>,
     /// Live sessions whose sandbox is put away (`session::put_away`): not
     /// counted against `max_sessions`, so that putting one away lets
     /// waiting work start. When, and the memory it keeps.
@@ -337,7 +387,7 @@ impl Drop for Starting {
 impl Slots {
     /// `id` is starting, until the guard is dropped.
     pub fn starting(self: &Arc<Self>, id: &str) -> Starting {
-        self.held.lock().starting.insert(id.to_string(), false);
+        self.held.lock().starting.insert(id.to_string(), None);
         Starting {
             slots: self.clone(),
             id: id.to_string(),
@@ -351,15 +401,31 @@ impl Slots {
 
     /// `id` runs on the node's own runtime: it holds a slot from now on.
     pub fn local(&self, id: &str) {
-        if let Some(local) = self.held.lock().starting.get_mut(id) {
-            *local = true;
+        self.placed(id, "");
+    }
+
+    /// `id` runs on the runtime `runtime`: it holds a slot there from now
+    /// on.
+    pub fn placed(&self, id: &str, runtime: &str) {
+        if let Some(placed) = self.held.lock().starting.get_mut(id) {
+            *placed = Some(runtime.to_string());
         }
     }
 
-    /// Sessions on the node's own runtime now, besides `id`: the `live`
-    /// ones whose sandbox is not put away, and the ones placed here still
+    /// Sessions on the node's own runtimes now, besides `id`: the `live`
+    /// ones whose sandbox is not put away, and the ones placed still
     /// starting.
     pub fn running_locally(&self, live: &[String], id: &str) -> u32 {
+        self.running_where(live, id, |_| true)
+    }
+
+    /// [`Self::running_locally`] on the runtime `runtime` alone: `live` are
+    /// the live sessions there.
+    pub fn running_on(&self, runtime: &str, live: &[String], id: &str) -> u32 {
+        self.running_where(live, id, |placed| placed == runtime)
+    }
+
+    fn running_where(&self, live: &[String], id: &str, on: impl Fn(&str) -> bool) -> u32 {
         let held = self.held.lock();
         let starting = &held.starting;
         let mut here: HashSet<&String> = live
@@ -369,7 +435,7 @@ impl Slots {
         here.extend(
             starting
                 .iter()
-                .filter(|(_, local)| **local)
+                .filter(|(_, placed)| placed.as_deref().is_some_and(&on))
                 .map(|(other, _)| other),
         );
         here.into_iter().filter(|other| *other != id).count() as u32
@@ -495,7 +561,11 @@ mod tests {
     }
 
     fn offered_of(cfg: &crate::config::Config, kind: &str) -> Vec<crate::store::OfferedRuntime> {
-        super::offered(cfg, ProviderKind::parse(kind).map(described::of))
+        let runtimes: Vec<&Described> = ProviderKind::parse(kind)
+            .map(described::of)
+            .into_iter()
+            .collect();
+        super::offered(cfg, &runtimes)
     }
 
     fn placement(text: &str) -> crate::provider::requirements::Placement {
@@ -747,6 +817,185 @@ mod tests {
             Some("recent")
         );
         assert_eq!(to_release(&[], now, floor, 1), None);
+    }
+
+    fn candidate(
+        kind: ProviderKind,
+        running: u32,
+        limit: Option<u32>,
+        health: Result<(), String>,
+    ) -> Candidate {
+        local_candidate(described::of(kind), health, running, limit)
+    }
+
+    /// Every runtime that could run it full: it waits for the first of them
+    /// in the order, not whichever frees first; one that could never run it
+    /// is passed over, and one only unhealthy is no wait for room.
+    #[test]
+    fn a_session_every_runtime_is_full_for_waits_for_the_first_that_could_run_it() {
+        use crate::provider::capabilities::Tier;
+        let any = Requirements::any();
+        let full = |kind| candidate(kind, 3, Some(3), Ok(()));
+        let both = [full(ProviderKind::Podman), full(ProviderKind::Kubernetes)];
+        assert!(matches!(
+            crate::provider::place(&both, &any),
+            Placement::Refuse { .. }
+        ));
+        assert_eq!(waits_for(&both, &any, None), Some(0));
+        let backwards = [full(ProviderKind::Kubernetes), full(ProviderKind::Podman)];
+        assert_eq!(waits_for(&backwards, &any, None), Some(0));
+        // A VM is required: only Apple's could run it.
+        let mut vm = Requirements::any();
+        vm.tier = Some(vec![Tier::Microvm]);
+        let mixed = [full(ProviderKind::Podman), full(ProviderKind::Apple)];
+        assert_eq!(waits_for(&mixed, &vm, None), Some(1));
+        // Chosen: that one or nothing.
+        assert_eq!(
+            waits_for(&both, &any, Some(ProviderKind::Kubernetes)),
+            Some(1)
+        );
+        // The first that could run it is unhealthy, not full.
+        let sick = [
+            candidate(ProviderKind::Podman, 0, Some(3), Err("down".into())),
+            full(ProviderKind::Kubernetes),
+        ];
+        assert_eq!(waits_for(&sick, &any, None), None);
+        assert_eq!(waits_for(&[], &any, None), None);
+    }
+
+    /// With several runtimes, each is as healthy as its own checks found,
+    /// recorded on the node's row; with one, the node's verdict stands.
+    #[test]
+    fn each_runtime_is_as_healthy_as_its_own_checks() {
+        let mut row: NodeRow = serde_json::from_value(json!({
+            "id": "n1", "name": "n", "state": "ready", "failed_check": null,
+            "failed_detail": null, "harness_id": "claude", "harness_pinned": "1",
+            "harness_found": null, "models_json": null, "checked_at_ms": null,
+            "transfer_version": null,
+        }))
+        .unwrap();
+        let mut podman = offered("podman", true, 2, 1.0);
+        podman.ready = Some(true);
+        let mut kube = offered("kubernetes", false, 2, 1.0);
+        kube.ready = Some(false);
+        kube.not_ready = Some("runtime: the cluster does not answer".into());
+        row.runtimes_json = Some(serde_json::to_string(&[podman, kube]).unwrap());
+        assert_eq!(
+            runtime_health(Some(&row), ProviderKind::Podman, true),
+            Ok(())
+        );
+        assert_eq!(
+            runtime_health(Some(&row), ProviderKind::Kubernetes, true),
+            Err("runtime: the cluster does not answer".into())
+        );
+        // Not recorded: the node's own verdict.
+        assert_eq!(
+            runtime_health(Some(&row), ProviderKind::Apple, true),
+            Ok(())
+        );
+        assert_eq!(
+            runtime_health(Some(&row), ProviderKind::Kubernetes, false),
+            Ok(())
+        );
+        assert_eq!(runtime_health(None, ProviderKind::Kubernetes, true), Ok(()));
+    }
+
+    /// The order the node tries its runtimes in is the walk's: the first
+    /// that can take it does, and the next takes what it cannot.
+    #[test]
+    fn the_walk_follows_the_order_and_overflows_past_full_unhealthy_and_unsuitable() {
+        use crate::provider::capabilities::Tier;
+        let any = Requirements::any();
+        let declared: Vec<String> = vec!["podman".into(), "kubernetes".into()];
+        let walk = |order: &[String], states: &[(ProviderKind, Candidate)], req: &Requirements| {
+            let list: Vec<Candidate> = order
+                .iter()
+                .filter_map(|name| states.iter().find(|(k, _)| k.as_str() == name))
+                .map(|(_, c)| c.clone())
+                .collect();
+            match crate::provider::place(&list, req) {
+                Placement::Place { provider } => Some(provider),
+                Placement::Refuse { .. } => None,
+            }
+        };
+        let free = |kind| (kind, candidate(kind, 0, Some(3), Ok(())));
+        let states = [free(ProviderKind::Podman), free(ProviderKind::Kubernetes)];
+        // Order unset: declared order.
+        let unset = crate::provider::requirements::Placement::default();
+        let order = unset.order_for("personal", None, &declared);
+        assert_eq!(walk(&order, &states, &any), Some(ProviderKind::Podman));
+        // Explicit.
+        let explicit = placement("order = [\"kubernetes\", \"podman\"]\n");
+        let order = explicit.order_for("personal", None, &declared);
+        assert_eq!(walk(&order, &states, &any), Some(ProviderKind::Kubernetes));
+        // A channel's own.
+        let channel = placement("[channel.work]\norder = [\"kubernetes\", \"podman\"]\n");
+        assert_eq!(
+            walk(&channel.order_for("work", None, &declared), &states, &any),
+            Some(ProviderKind::Kubernetes)
+        );
+        assert_eq!(
+            walk(
+                &channel.order_for("personal", None, &declared),
+                &states,
+                &any
+            ),
+            Some(ProviderKind::Podman)
+        );
+        // Overflow: full, unhealthy, or short of what is required.
+        let order = unset.order_for("personal", None, &declared);
+        for first in [
+            candidate(ProviderKind::Podman, 3, Some(3), Ok(())),
+            candidate(ProviderKind::Podman, 0, None, Err("down".into())),
+        ] {
+            let states = [
+                (ProviderKind::Podman, first),
+                free(ProviderKind::Kubernetes),
+            ];
+            assert_eq!(walk(&order, &states, &any), Some(ProviderKind::Kubernetes));
+        }
+        let mut container = Requirements::any();
+        container.tier = Some(vec![Tier::Container]);
+        let apple_first = [
+            (
+                ProviderKind::Apple,
+                candidate(ProviderKind::Apple, 0, None, Ok(())),
+            ),
+            free(ProviderKind::Podman),
+        ];
+        let order: Vec<String> = vec!["apple".into(), "podman".into()];
+        assert_eq!(
+            walk(&order, &apple_first, &container),
+            Some(ProviderKind::Podman)
+        );
+    }
+
+    /// Each runtime counts only the sessions placed on it.
+    #[test]
+    fn a_runtime_counts_only_its_own_sessions() {
+        let slots = Arc::new(Slots::default());
+        let _a = slots.starting("a");
+        let _b = slots.starting("b");
+        slots.placed("a", "podman");
+        slots.placed("b", "kubernetes");
+        assert_eq!(slots.running_on("podman", &[], "c"), 1);
+        assert_eq!(slots.running_on("kubernetes", &["k".to_string()], "c"), 2);
+        assert_eq!(slots.running_locally(&[], "c"), 2);
+    }
+
+    #[test]
+    fn a_node_offers_each_runtime_in_its_order_the_first_the_default() {
+        let cfg = crate::config::Config::default();
+        let runtimes = [
+            described::of(ProviderKind::Kubernetes),
+            described::of(ProviderKind::Podman),
+        ];
+        let offered = super::offered(&cfg, &runtimes);
+        let names: Vec<(&str, bool)> = offered
+            .iter()
+            .map(|r| (r.runtime.as_str(), r.default))
+            .collect();
+        assert_eq!(names, [("kubernetes", true), ("podman", false)]);
     }
 
     #[test]

@@ -132,11 +132,12 @@ unattended_idle_secs = 300          # a session nobody started by hand, waiting 
 auth_wait_secs = 86400              # a session refused by an expired sign-in waits this long for a new one; 0 always
 # worktree_root = "/private/tmp"    # on macOS; the system temp directory elsewhere
 
-[runtime.podman]                    # the runtime this node runs its sandboxes on: one table, named
+[runtime.podman]                    # a runtime this node runs its sandboxes on: a table each, named
 driver = "podman"                   # after its driver (podman, apple or kubernetes), which driver
                                     # may say or leave out. None: the node runs no sandboxes (see
-                                    # "Runtimes" below the block). One runtime per node: a second
-                                    # table is refused at load. Every runtime's table says what a
+                                    # "Runtimes" below the block). Several: sessions try them in
+                                    # the order [placement] order gives, else the order the tables
+                                    # are declared in; one per driver. Every runtime's table says what a
                                     # sandbox gets with the same keys, read by the node whatever the
                                     # driver: memory and disk as sizes ("512M", "2G", binary units),
                                     # cpu as a number of CPUs, max_sessions as sessions at once,
@@ -402,25 +403,36 @@ driver = "podman"                   # after its driver (podman, apple or kuberne
 # sessions = false                  # attach it for sessions too, in channels the credential is bound to
 
 # [placement]                       # what each channel and repository requires of the node's own
-                                    # runtime. Decided as each session starts once a requirement or
-                                    # a limit is set; the session's log says where it runs and why.
-                                    # A session the runtime cannot take (unverified, full, or short
-                                    # of what is required) is refused with why; nothing moves it
-                                    # elsewhere. A start that names its runtime (`execute_on`,
-                                    # `--runs-on`) runs there or is refused the same way. Checks
-                                    # never run on a runtime their channel or repository's
-                                    # `require` rules out: they wait in the node's check queue, and
-                                    # are held after three tries.
-                                    # Sessions on this node's own runtime at once are its table's
-                                    # max_sessions; one more is full, and is refused.
+                                    # runtimes, and the order they are tried in. Decided as each
+                                    # session starts once a requirement or a limit is set, or the
+                                    # node declares several runtimes; the session's log says where
+                                    # it runs and why. A session no runtime can take (unverified,
+                                    # full, or short of what is required) is refused with why,
+                                    # naming the runtime it waits for. A start that names its
+                                    # runtime (`execute_on`, `--runs-on`) runs there or is refused
+                                    # the same way. Checks never run on a runtime their channel or
+                                    # repository's `require` rules out: they wait in the node's
+                                    # check queue, and are held after three tries.
+                                    # Sessions on each runtime at once are its table's
+                                    # max_sessions; one more is full there.
+# order = ["podman", "kubernetes"]  # the node's runtimes, first first: a session runs on the first
+                                    # that is verified, has room and meets what it requires, and
+                                    # overflows to the next. Every session one could run finding
+                                    # each full, it waits for the first of those. Left out, the
+                                    # order the [runtime.*] tables are declared in. Refused at load:
+                                    # a name no table declares, a declared runtime left out, a
+                                    # name twice. A channel's or a repository's own order (the same
+                                    # key under it, held to the same rules) is tried in its place
                                     # `digitalocean` here and `forbid_digitalocean` under a channel
                                     # or repository, from when DigitalOcean sandboxes could take a
                                     # session, are ignored with a line in the log
 # [placement.channel.acme]          # one channel's requirements
 # client = true                     # client work: route must be node-only, and no open resolver
+# order = ["kubernetes", "podman"]  # its sessions' order, in place of the node's
 # [[placement.repo]]                # one repository's, matched as a [[repo]] path is
 # path = "github.com/acme/site"
 # client = true
+# order = ["podman", "kubernetes"]  # its sessions' order, before its channel's and the node's
 # [placement.repo.require]          # each capability's accepted values; left out, any. Where a
                                     # channel, a repository and client work all speak, the
                                     # stricter wins
@@ -802,9 +814,40 @@ that runs as a pod). `driver = "<name>"` may say so or be left out. In this rele
 table must be named after its driver: a session records the runtime it ran on by that
 name (`runs_on`), a schedule names one with `execute_on`, peers advertise them, and check
 evidence is keyed on them, so `[runtime.laptop]` with `driver = "podman"` is refused at
-load, naming `[runtime.podman]`. A node runs one runtime: a second table is refused at
-load, naming the tables. Whether this machine can run the runtime is the driver's to say:
-`[runtime.podman]` on a Mac is refused with the way over to `[runtime.apple]`.
+load, naming `[runtime.podman]`. Whether this machine can run the runtime is the driver's
+to say: `[runtime.podman]` on a Mac is refused with the way over to `[runtime.apple]`.
+
+**Several runtimes.** A node may declare more than one table, one per driver: Podman for
+the machine's own sandboxes and Kubernetes for a cluster's, say. Each keeps its own
+`max_sessions`, `max_checks` and memory figures. A session tries them in the order
+`[placement] order` gives (a repository's own `order` first, then its channel's), or, left
+out, the order the tables are declared in, so a node with one table writes nothing:
+
+```toml
+[runtime.podman]
+max_sessions = 3
+
+[runtime.kubernetes]
+max_sessions = 6
+
+[placement]
+order = ["podman", "kubernetes"]   # Podman first, then overflow
+```
+
+It runs on the first that is verified, has room and meets what its channel and repository
+require, and overflows to the next where one is full, short of measured room, unverified
+or short of a requirement. Where every runtime that could run it is full, it is refused and
+its `placement` event names the first of them (`waits_for`), not whichever frees first.
+`--runs-on` and a schedule's `execute_on` name one runtime and skip the order. Each
+runtime's boundary is checked, set up and swept on its own: the node runs sessions while
+any of its runtimes passes, Settings › Nodes and the node's hello show each runtime ready or
+not with why, and `tracon check-boundary` prints each check under the runtime it checked
+and fails while any runtime fails. A session's workspace, snapshots and follow-up work stay
+on the runtime it ran on (`runs_on`); a session carried on on another runtime takes its
+workspace with it. A review's checks run on its session's runtime; checks for no session
+run on the first in the order that is verified and meets the requirements, and wait in that
+runtime's own line, held to its `max_checks`. A repository's `memory` is held to every
+runtime's `max_memory`, since its sessions may be placed on any of them.
 
 **A node with no runtime.** A file whose `[runtime]` holds no table (an empty `[runtime]`
 is how it says so) runs no sandboxes. It starts and serves everything else: its interface,

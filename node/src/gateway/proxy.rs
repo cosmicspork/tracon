@@ -652,6 +652,19 @@ impl Refusal {
         })
     }
 
+    /// What either refuses: one listener serving the sandboxes of several
+    /// runtimes refuses what each of them would.
+    pub fn union(mut self, other: Self) -> Self {
+        self.this_machine |= other.this_machine;
+        self.cluster_names |= other.cluster_names;
+        for block in other.blocks {
+            if !self.blocks.contains(&block) {
+                self.blocks.push(block);
+            }
+        }
+        self
+    }
+
     /// Nothing refused. For tests, whose upstreams can only be on loopback.
     #[doc(hidden)]
     pub fn nothing() -> Self {

@@ -7,9 +7,10 @@ use crate::config::Config;
 use super::cli::{image_identity, podman};
 
 /// Whether this node's own Podman converges and runs the stock base and the
-/// bundle: a Podman node's, whose every sandbox runs on them.
+/// bundle: a node that declares Podman, whose every sandbox there runs on
+/// them.
 pub fn enabled(cfg: &Config) -> bool {
-    cfg.runtime.kind() == Some(crate::provider::ProviderKind::Podman)
+    cfg.runtime.declares(crate::provider::ProviderKind::Podman)
 }
 
 /// What a Podman boundary's converge brings in: the bundle for this

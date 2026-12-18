@@ -229,12 +229,44 @@ pub async fn converge(backend: &dyn Backend, cfg: &Config) -> Result<bool, Bound
     result
 }
 
+/// [`converge`] for each of the node's runtimes, in turn, recorded as one:
+/// `Ok(true)` when any changed something, else the first failure, once
+/// every runtime has had its turn. A runtime that cannot be set up does not
+/// keep the others from being so.
+pub async fn converge_each(backends: &[&dyn Backend], cfg: &Config) -> Result<bool, BoundaryError> {
+    set(Status::Running);
+    let mut changed = Ok(false);
+    for backend in backends {
+        let result = exclusive(backend.converge(cfg)).await.and_then(|r| r);
+        if let (Err(error), true) = (&result, backends.len() > 1) {
+            tracing::warn!(runtime = backend.kind(), %error, "could not set up this runtime");
+        }
+        changed = match (changed, result) {
+            (Err(first), _) => Err(first),
+            (Ok(_), Err(error)) => Err(error),
+            (Ok(before), Ok(now)) => Ok(before || now),
+        };
+    }
+    record(&changed);
+    changed
+}
+
 /// A setup the operator asked the node for (`POST /api/boundary/setup`,
 /// which `tracon setup` asks a running node): exclusive like the node's own,
 /// and recorded the same way, as the first of a fresh count. One cut short
 /// (its caller gave up waiting) counts as failed.
 pub async fn operator_setup(
     backend: &dyn Backend,
+    cfg: &Config,
+    rebuild: bool,
+) -> Result<(), BoundaryError> {
+    operator_setup_each(&[backend], cfg, rebuild).await
+}
+
+/// [`operator_setup`] for each of the node's runtimes, in turn: the first
+/// failure is its outcome once every one has had its turn.
+pub async fn operator_setup_each(
+    backends: &[&dyn Backend],
     cfg: &Config,
     rebuild: bool,
 ) -> Result<(), BoundaryError> {
@@ -252,7 +284,16 @@ pub async fn operator_setup(
     reset_retries();
     set(Status::Running);
     let mut guard = CutShort(true);
-    let result = exclusive(backend.setup(cfg, rebuild)).await.and_then(|r| r);
+    let mut result = Ok(());
+    for backend in backends {
+        let set_up = exclusive(backend.setup(cfg, rebuild)).await.and_then(|r| r);
+        if let (Err(error), true) = (&set_up, backends.len() > 1) {
+            tracing::warn!(runtime = backend.kind(), %error, "could not set up this runtime");
+        }
+        if result.is_ok() {
+            result = set_up;
+        }
+    }
     guard.0 = false;
     record(&result);
     result

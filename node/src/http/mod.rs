@@ -905,13 +905,19 @@ pub async fn serve(listen: SocketAddr) -> Result<()> {
         upstream: Default::default(),
     });
 
-    let backend = boundary::backend_for(&cfg).await;
-    tracing::info!(runtime = backend.kind(), "boundary backend");
+    let backends = boundary::backends_for(&cfg);
+    let backend = backends.primary().clone();
+    tracing::info!(runtimes = ?backends.names(), "boundary backends");
     // Before anything syncs: no import, clone or sync outlives the process
     // that began it, so every staging copy beside the volumes kept for
     // sandboxes is left over, and a volume a swap was cut short in is put back.
-    if let Some(files) = backend.sandbox_files_store() {
-        let root = files.root().to_path_buf();
+    let mut roots: Vec<std::path::PathBuf> = backends
+        .in_order()
+        .into_iter()
+        .filter_map(|backend| Some(backend.sandbox_files_store()?.root().to_path_buf()))
+        .collect();
+    roots.dedup();
+    for root in roots {
         match tokio::task::spawn_blocking(move || boundary::sweep_staging(&root)).await {
             Ok(Ok(swept)) => {
                 if !swept.removed.is_empty() {
@@ -928,9 +934,11 @@ pub async fn serve(listen: SocketAddr) -> Result<()> {
     // Once, from a node that kept it in a runtime volume; beside serving,
     // since a reopening that needs it first carries it itself.
     tokio::spawn({
-        let backend = backend.clone();
+        let backends = backends.clone();
         async move {
-            crate::session::materialize::carry_shared_state(backend.as_ref()).await;
+            for backend in backends.in_order() {
+                crate::session::materialize::carry_shared_state(backend.as_ref()).await;
+            }
         }
     });
     let self_reconciles = self_reconciles(&cfg);
@@ -941,9 +949,12 @@ pub async fn serve(listen: SocketAddr) -> Result<()> {
     if self_reconciles {
         boundary::reconcile::mark_pending();
     }
-    let (node_id, identity) = init_node(&store, &cfg, adapter.as_ref(), backend.as_ref()).await?;
+    let (node_id, identity) = init_node(&store, &cfg, adapter.as_ref(), &backends).await?;
     crate::broker::lend_to_preparation(broker.clone(), &node_id);
-    let cleaned = crate::session::reconcile_after_restart(&store, &node_id, backend.as_ref()).await;
+    let cleaned = crate::session::reconcile_after_restart_on(&store, &node_id, |runs_on| {
+        backends.of(runs_on).as_ref()
+    })
+    .await;
     match store.reconcile_operator_issue_publications() {
         Ok(0) => {}
         Ok(count) => tracing::warn!(
@@ -997,7 +1008,8 @@ pub async fn serve(listen: SocketAddr) -> Result<()> {
         tools.clone(),
         policy.clone(),
         backend.clone(),
-    );
+    )
+    .with_backends(backends.clone());
     let _ = tools.session.set(crate::mcp::SessionAccess {
         store: store.clone(),
         manager: manager.clone(),
@@ -1140,7 +1152,14 @@ pub async fn serve(listen: SocketAddr) -> Result<()> {
     // The harness listener is separate from the operator's: it carries only the
     // MCP surface, and the gateway forwards to it from the internal network.
     // Where no gateway container carries the allowlist proxy, the node does.
-    if let Some(port) = backend.proxy_port() {
+    // Each listener serves every runtime's sandboxes, so it refuses what
+    // any of them would (`Backends::egress_refusal`).
+    let refusal = backends.egress_refusal();
+    if let Some(port) = backends
+        .in_order()
+        .iter()
+        .find_map(|backend| backend.proxy_port())
+    {
         let allow = crate::gateway::proxy::Allowlist::new(&cfg.gateway.allow_hosts)
             .map_err(|e| anyhow::anyhow!("allowlist: {e}"))?;
         // Only a pod-hosted node serves it, beside the cluster's services:
@@ -1148,13 +1167,16 @@ pub async fn serve(listen: SocketAddr) -> Result<()> {
         tokio::spawn(crate::gateway::proxy::serve_refusing(
             port,
             allow,
-            backend.egress_refusal(),
+            refusal.clone(),
         ));
         tracing::info!(port, "connect proxy listening");
     }
     // Sandboxes with no network reach the allowlist proxy through a tunnel,
     // so the node serves it where the gateway container's tinyproxy would.
-    if crate::provider::described::facts(&cfg).no_network {
+    if crate::provider::described::all_for_config(&cfg)
+        .iter()
+        .any(|runtime| runtime.facts.no_network)
+    {
         let allow = crate::gateway::proxy::Allowlist::new(&cfg.gateway.allow_hosts)
             .map_err(|e| anyhow::anyhow!("allowlist: {e}"))?;
         let path = cfg.allow_proxy_socket();
@@ -1162,7 +1184,7 @@ pub async fn serve(listen: SocketAddr) -> Result<()> {
         tokio::spawn(crate::gateway::proxy::run_unix_refusing(
             l,
             allow,
-            backend.egress_refusal(),
+            refusal.clone(),
         ));
         tracing::info!(socket = %path.display(), "allowlist proxy listening for sandbox tunnels");
     }
@@ -1172,8 +1194,7 @@ pub async fn serve(listen: SocketAddr) -> Result<()> {
     // reaches it directly, on the pod network, and what it may never dial
     // there is wider (`Backend::egress_refusal`).
     if let Some(grants) = backend.egress_grants() {
-        let granted =
-            crate::gateway::proxy::Granted::refusing(grants.clone(), backend.egress_refusal());
+        let granted = crate::gateway::proxy::Granted::refusing(grants.clone(), refusal.clone());
         let listen = cfg.egress_listen();
         tracing::info!(%listen, "egress listener");
         match listen {
@@ -1238,7 +1259,7 @@ pub async fn serve(listen: SocketAddr) -> Result<()> {
     // With the harness listener up, so the checks that follow can reach it
     // through the gateway.
     if self_reconciles {
-        tokio::spawn(boundary_upkeep(state.clone(), backend.clone()));
+        tokio::spawn(boundary_upkeep(state.clone(), backends.clone()));
     }
     tokio::spawn(runtimes_upkeep(state.clone()));
     let preview_listen = cfg.docs.preview_listen;
@@ -1615,7 +1636,7 @@ async fn init_node(
     store: &Arc<Store>,
     cfg: &Arc<Config>,
     adapter: &dyn HarnessAdapter,
-    backend: &dyn boundary::Backend,
+    backends: &boundary::Backends,
 ) -> Result<(String, proto::keys::Identity)> {
     let (identity, fresh) = crate::mesh::identity::load_or_generate().context("node identity")?;
     let id = identity.node_id();
@@ -1636,7 +1657,7 @@ async fn init_node(
             "a credential store was on the harness volume; set aside — models are brokered through the gateway now"
         );
     }
-    verify_node(store, cfg, adapter, backend, &id, Some(&identity)).await?;
+    verify_node(store, cfg, adapter, backends, &id, Some(&identity)).await?;
     // This node is always bound to the channels it holds keys for.
     for c in store.channel_list()? {
         store.node_channel_add(&id, &c.name)?;
@@ -1737,24 +1758,53 @@ pub(crate) async fn verify_node(
     store: &Arc<Store>,
     cfg: &Arc<Config>,
     adapter: &dyn HarnessAdapter,
-    backend: &dyn boundary::Backend,
+    backends: &boundary::Backends,
     id: &str,
     identity: Option<&proto::keys::Identity>,
 ) -> Result<NodeRow> {
     let _one = VERIFY.lock().await;
     let local = !cfg.runtime.is_empty();
-    let mut failed = None;
+    // Each runtime's first failing check, in the node's order.
+    let mut verdicts = Vec::new();
     if local {
-        let mut report = backend.check_all(cfg, false).await;
-        boundary::reconcile::hold_unpinned(&mut report, self_reconciles(cfg), cfg);
-        failed = report.first_failure().cloned();
-        if let (Some(f), Some(note)) = (failed.as_mut(), boundary::reconcile::note()) {
-            f.detail = format!("{}; {note}", f.detail);
+        for backend in backends.in_order() {
+            let mut report = backend.check_all(cfg, false).await;
+            boundary::reconcile::hold_unpinned(&mut report, self_reconciles(cfg), cfg);
+            let mut failed = report.first_failure().cloned();
+            if let (Some(f), Some(note)) = (failed.as_mut(), boundary::reconcile::note()) {
+                f.detail = format!("{}; {note}", f.detail);
+            }
+            if let (Some(f), true) = (&failed, backends.several()) {
+                tracing::warn!(
+                    runtime = backend.kind(),
+                    check = f.id.as_str(),
+                    detail = %f.detail,
+                    "not placing sessions on this runtime"
+                );
+            }
+            verdicts.push((backend, failed));
         }
     } else {
         tracing::info!("{}", crate::config::NO_RUNTIME);
     }
+    // The node runs sessions while any of its runtimes passes; with none
+    // passing it is refused, for the first runtime's failure.
+    let failed = match verdicts.iter().any(|(_, failed)| failed.is_none()) {
+        true => None,
+        false => verdicts.first().and_then(|(_, failed)| failed.clone()),
+    };
     let ready = local && failed.is_none();
+    let runtimes: Vec<_> = verdicts
+        .iter()
+        .filter_map(|(backend, failed)| {
+            let health = match failed {
+                None => Ok(()),
+                Some(f) => Err(f.detail.clone()),
+            };
+            Some((backend.describe()?, health))
+        })
+        .collect();
+    let backend = backends.primary().as_ref();
     match &failed {
         Some(f) if f.pending => tracing::info!(
             check = f.id.as_str(),
@@ -1805,16 +1855,7 @@ pub(crate) async fn verify_node(
         holds_operator_key: Some(crate::policy::bundle::holds_key()),
         transfer_version: Some(crate::transfers::TRANSFER_VERSION_HANDOFF),
         harnesses_json: serde_json::to_string(&harnesses).ok(),
-        runtimes_json: serde_json::to_string(&offered_now(
-            cfg,
-            backend.describe(),
-            ready,
-            match local {
-                true => failed.as_ref().map(|f| f.detail.clone()),
-                false => Some(crate::config::NO_RUNTIME.into()),
-            },
-        ))
-        .ok(),
+        runtimes_json: serde_json::to_string(&offered_now(cfg, &runtimes)).ok(),
         name: cfg.node_name.clone(),
         state: match (local, ready) {
             (false, _) => "off",
@@ -1837,24 +1878,17 @@ pub(crate) async fn verify_node(
     Ok(row)
 }
 
-/// The runtimes this node offers, each with whether a session can start
-/// there now, as its boundary checks found.
+/// The runtimes this node offers, in its order, each with whether a
+/// session can start there now, as its boundary checks found.
 fn offered_now(
     cfg: &Config,
-    runtime: Option<&crate::provider::described::Described>,
-    ready: bool,
-    failed: Option<String>,
+    runtimes: &[(&crate::provider::described::Described, Result<(), String>)],
 ) -> Vec<crate::store::OfferedRuntime> {
-    let mut offered = crate::session::placing::offered(cfg, runtime);
-    for runtime in &mut offered {
-        let health = match ready {
-            true => Ok(()),
-            false => Err(failed
-                .clone()
-                .unwrap_or_else(|| "a boundary check failed".into())),
-        };
+    let described: Vec<_> = runtimes.iter().map(|(runtime, _)| *runtime).collect();
+    let mut offered = crate::session::placing::offered(cfg, &described);
+    for (runtime, (_, health)) in offered.iter_mut().zip(runtimes) {
         runtime.ready = Some(health.is_ok());
-        runtime.not_ready = health.err();
+        runtime.not_ready = health.clone().err();
     }
     offered
 }
@@ -1868,16 +1902,48 @@ const RUNTIMES_REFRESH: std::time::Duration = std::time::Duration::from_secs(30)
 /// `checked_at_ms` keeps meaning "the boundary checks ran". The boundary verdict on the row stands. Returns the
 /// row when anything changed; the next hello carries it, and a hello whose
 /// node is unchanged is not sent.
-pub(crate) fn refresh_runtimes(
+///
+/// On a node with several runtimes each keeps the verdict its own checks
+/// gave; on one with one, the node's verdict is its runtime's.
+pub(crate) fn refresh_runtimes<'a>(
     store: &Store,
     cfg: &Config,
-    runtime: Option<&crate::provider::described::Described>,
+    runtimes: impl IntoIterator<Item = &'a crate::provider::described::Described>,
     id: &str,
 ) -> Option<NodeRow> {
     let mut row = store.get_node(id).ok().flatten()?;
-    let ready = row.state == "ready";
-    let now =
-        serde_json::to_string(&offered_now(cfg, runtime, ready, row.failed_detail.clone())).ok()?;
+    let node = match row.state == "ready" {
+        true => Ok(()),
+        false => Err(row
+            .failed_detail
+            .clone()
+            .unwrap_or_else(|| "a boundary check failed".into())),
+    };
+    let runtimes: Vec<_> = runtimes.into_iter().collect();
+    let before: Vec<crate::store::OfferedRuntime> = row
+        .runtimes_json
+        .as_deref()
+        .and_then(|json| serde_json::from_str(json).ok())
+        .unwrap_or_default();
+    let several = runtimes.len() > 1;
+    let runtimes: Vec<_> = runtimes
+        .into_iter()
+        .map(|runtime| {
+            let was = before
+                .iter()
+                .find(|was| was.runtime == runtime.kind.as_str())
+                .and_then(|was| match was.ready? {
+                    true => Some(Ok(())),
+                    false => Some(Err(was.not_ready.clone().unwrap_or_default())),
+                });
+            let health = match (several, was) {
+                (true, Some(was)) => was,
+                _ => node.clone(),
+            };
+            (runtime, health)
+        })
+        .collect();
+    let now = serde_json::to_string(&offered_now(cfg, &runtimes)).ok()?;
     if row.runtimes_json.as_deref() == Some(now.as_str()) {
         return None;
     }
@@ -1896,8 +1962,8 @@ async fn runtimes_upkeep(s: AppState) {
     every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         every.tick().await;
-        let runtime = s.manager.backend().describe();
-        if refresh_runtimes(s.store(), &s.cfg, runtime, &s.node_id).is_some() {
+        let runtimes = s.manager.described_runtimes();
+        if refresh_runtimes(s.store(), &s.cfg, runtimes, &s.node_id).is_some() {
             if let Ok(v) = api::node_json(&s) {
                 s.manager.bus().publish(crate::stream::Frame::Node(v));
             }
@@ -1914,24 +1980,37 @@ const DEFINITIONS_POLL: std::time::Duration = std::time::Duration::from_secs(300
 /// (`reconcile::upkeep`). A converge that changed something, or that leaves
 /// the node still refused, is followed by the checks, which are what anyone
 /// sees.
-async fn boundary_upkeep(s: AppState, backend: Arc<dyn boundary::Backend>) {
+///
+/// Every runtime the node declares is set up in the same pass, in the
+/// node's order, and its definitions are watched together.
+async fn boundary_upkeep(s: AppState, backends: boundary::Backends) {
     boundary::reconcile::upkeep(
         DEFINITIONS_POLL,
-        || backend.definitions(&s.cfg),
-        || converge_and_check(&s, backend.as_ref()),
+        || {
+            let each: Vec<String> = backends
+                .in_order()
+                .into_iter()
+                .filter_map(|backend| backend.definitions(&s.cfg))
+                .collect();
+            (!each.is_empty()).then(|| each.join("\n"))
+        },
+        || converge_and_check(&s, &backends),
     )
     .await
 }
 
-async fn converge_and_check(s: &AppState, backend: &dyn boundary::Backend) {
-    let changed = boundary::reconcile::converge(backend, &s.cfg).await;
+async fn converge_and_check(s: &AppState, backends: &boundary::Backends) {
+    let each = backends.each();
+    let changed = boundary::reconcile::converge_each(&each, &s.cfg).await;
     match &changed {
         Ok(true) => tracing::info!("boundary brought in step with this build"),
         Ok(false) => tracing::info!("boundary already in step with this build"),
         Err(error) => tracing::warn!(%error, "could not set up the boundary"),
     }
     // Only said, never acted on: removing images is the operator's `tracon gc`.
-    crate::gc::note_reclaimable_images(backend, &s.cfg, s.store(), &s.node_id).await;
+    for backend in each {
+        crate::gc::note_reclaimable_images(backend, &s.cfg, s.store(), &s.node_id).await;
+    }
     let ready = s
         .store()
         .get_node(&s.node_id)
@@ -2262,10 +2341,16 @@ mod tests {
             let pods: Pods = Arc::default();
             let backend = EmptyPool { pods: pods.clone() };
             let adapter = crate::adapter::adapter_for_id(cfg, ClaudeAdapter::ID).unwrap();
-            let row =
-                super::super::verify_node(&store, cfg, adapter.as_ref(), &backend, "n1", None)
-                    .await
-                    .unwrap();
+            let row = super::super::verify_node(
+                &store,
+                cfg,
+                adapter.as_ref(),
+                &crate::boundary::Backends::one(Arc::new(backend)),
+                "n1",
+                None,
+            )
+            .await
+            .unwrap();
             let harnesses = row.harnesses();
             let pods = pods.lock().unwrap().clone();
             (row, harnesses, pods)

@@ -1296,10 +1296,13 @@ async fn main() -> Result<()> {
                     }
                 }
                 None => {
-                    let backend = boundary::backend_for(&std::sync::Arc::new(cfg.clone())).await;
-                    // Never beside the node's own setup of the same boundary.
-                    boundary::reconcile::exclusive(backend.setup(&cfg, rebuild)).await??;
-                    println!("{} boundary is in place", backend.kind());
+                    // Each runtime the node declares, in its order.
+                    let backends = boundary::backends_for(&std::sync::Arc::new(cfg.clone()));
+                    for backend in backends.in_order() {
+                        // Never beside the node's own setup of the same boundary.
+                        boundary::reconcile::exclusive(backend.setup(&cfg, rebuild)).await??;
+                        println!("{} boundary is in place", backend.kind());
+                    }
                 }
             }
             // A credential with no client left is a credential nobody is
@@ -1566,12 +1569,26 @@ async fn check_boundary(deep: bool) -> Result<()> {
 
 /// The checks run in this process, shaped as `POST /api/boundary/check`
 /// answers them.
+///
+/// Each runtime the node declares, in its order; on a node with several,
+/// each check names the runtime it checked.
 async fn local_boundary_check(cfg: &config::Config, deep: bool) -> serde_json::Value {
-    let backend = boundary::backend_for(&std::sync::Arc::new(cfg.clone())).await;
-    let report = backend.check_all(cfg, deep).await;
-    let providers: Vec<_> = tracon::provider::backend_report(backend.describe(), &report)
-        .into_iter()
-        .collect();
+    let backends = boundary::backends_for(&std::sync::Arc::new(cfg.clone()));
+    let mut checks = Vec::new();
+    let mut providers = Vec::new();
+    for backend in backends.in_order() {
+        let report = backend.check_all(cfg, deep).await;
+        providers.extend(tracon::provider::backend_report(
+            backend.describe(),
+            &report,
+        ));
+        let report = match backends.several() {
+            true => report.of_runtime(backend.kind()),
+            false => report,
+        };
+        checks.extend(report.checks);
+    }
+    let report = boundary::BoundaryReport { checks };
     serde_json::json!({ "checks": report, "providers": providers })
 }
 
@@ -1580,9 +1597,11 @@ async fn local_boundary_check(cfg: &config::Config, deep: bool) -> serde_json::V
 /// listens for every sandbox on one fixed port (`Driver::sandbox_port`).
 /// Where each sandbox gets a socket of its own, a serving node holds none.
 fn sandbox_port_held(cfg: &config::Config) -> Option<u16> {
-    let boundary = tracon::driver::Boundary::for_config(&std::sync::Arc::new(cfg.clone()))?;
-    let port = boundary.driver().sandbox_port()?;
-    port_in_use(SocketAddr::from(([0, 0, 0, 0], port))).then_some(port)
+    let shared = std::sync::Arc::new(cfg.clone());
+    cfg.runtime.all().iter().find_map(|runtime| {
+        let port = (runtime.def.build)(&shared, &Default::default()).sandbox_port()?;
+        port_in_use(SocketAddr::from(([0, 0, 0, 0], port))).then_some(port)
+    })
 }
 
 /// The runtimes `tracon sandbox probe --provider` takes, as a sentence
@@ -1609,9 +1628,13 @@ fn boundary_lines(checked: &serde_json::Value) -> (Vec<String>, Option<String>) 
     for c in checked["checks"]["checks"].as_array().into_iter().flatten() {
         let ok = c["ok"].as_bool().unwrap_or(false);
         let pending = c["pending"].as_bool().unwrap_or(false);
-        let id = c["id"].as_str().unwrap_or("?");
+        // Named on a node with several runtimes: "kubernetes runtime".
+        let id = match c["runtime"].as_str() {
+            Some(runtime) => format!("{runtime} {}", c["id"].as_str().unwrap_or("?")),
+            None => c["id"].as_str().unwrap_or("?").to_string(),
+        };
         if !ok && failed.is_none() {
-            failed = Some(id.to_string());
+            failed = Some(id.clone());
         }
         lines.push(format!(
             "{} {:<22} {}",

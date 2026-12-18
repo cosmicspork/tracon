@@ -337,7 +337,7 @@ pub async fn call(
     };
     let host = normalize_host(args.get("host").and_then(Value::as_str).unwrap_or(""))?;
     // A host no grant could ever reach here is not put to the operator.
-    if let Some(why) = manager.backend().egress_refusal().name(&host) {
+    if let Some(why) = manager.backends().egress_refusal().name(&host) {
         return Err(format!("{host} {why}"));
     }
     let grants = manager

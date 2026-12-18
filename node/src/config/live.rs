@@ -307,6 +307,8 @@ pub fn overlay(boot: &Config, newer: &Config) -> Result<Config, String> {
         .map_err(|e: toml::de::Error| e.to_string())?;
     // What is not in the file stays as the node started.
     merged.declared_providers = boot.declared_providers.clone();
+    // A table's keys come back sorted; the runtimes keep the file's order.
+    merged.runtime.reorder(&boot.runtime.names());
     merged.recorded = boot.recorded.clone();
     Ok(merged)
 }

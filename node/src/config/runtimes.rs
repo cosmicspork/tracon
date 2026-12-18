@@ -8,8 +8,9 @@
 //! (`driver::registry::Def::table`). A node with no table runs no sandboxes:
 //! it serves everything else, and its work goes to mesh peers.
 //!
-//! One runtime per node, for now: a second table is refused at load. The
-//! tables are held as a list, so placement over several can come later.
+//! A node may declare several, one per driver. They are held in the order
+//! the file declares them, which is the order a session tries them unless
+//! `[placement] order` gives another (`provider::requirements`).
 
 use std::any::Any;
 use std::path::PathBuf;
@@ -361,13 +362,26 @@ impl Runtimes {
             .expect("declared above")
     }
 
+    /// The common keys of the runtime called `name`, declared after the
+    /// others if it is not: what a test of a node with several sets each
+    /// one's keys through.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn also_mut(&mut self, name: &str) -> &mut Common {
+        if self.named(name).is_none() {
+            let def = registry::find(name).unwrap_or_else(|| panic!("no driver is called {name}"));
+            self.declared.push(Declared::empty(def));
+        }
+        &mut self.table_mut(name).common
+    }
+
     /// The common keys of the runtime called `name`, declared if it is not.
     #[cfg(any(test, feature = "test-support"))]
     pub fn common_mut(&mut self, name: &str) -> &mut Common {
         &mut self.table_mut(name).common
     }
 
-    /// The runtime this node runs its sandboxes on, if it declares one.
+    /// The first runtime the node declares, if it declares one: on a node
+    /// with one, the runtime it runs its sandboxes on.
     pub fn declared(&self) -> Option<&Declared> {
         self.declared.first()
     }
@@ -376,13 +390,48 @@ impl Runtimes {
         self.declared.first_mut()
     }
 
-    /// Every runtime declared.
+    /// Every runtime declared, in the order the file declares them.
     pub fn all(&self) -> &[Declared] {
         &self.declared
     }
 
+    /// Every table's name, in the order the file declares them.
+    pub fn names(&self) -> Vec<String> {
+        self.declared
+            .iter()
+            .map(|runtime| runtime.name.clone())
+            .collect()
+    }
+
+    /// Put the tables in `order` (table names, as [`declared_order`] reads
+    /// them); one it does not name keeps its place after those it does.
+    pub fn reorder(&mut self, order: &[String]) {
+        self.declared.sort_by_key(|runtime| {
+            order
+                .iter()
+                .position(|name| *name == runtime.name)
+                .unwrap_or(order.len())
+        });
+    }
+
     pub fn is_empty(&self) -> bool {
         self.declared.is_empty()
+    }
+
+    /// The first of the runtimes `order` names that is declared, else the
+    /// first declared: the one a node tries first.
+    pub fn first_in(&self, order: &[String]) -> Option<&Declared> {
+        order
+            .iter()
+            .find_map(|name| self.declared.iter().find(|runtime| runtime.name == *name))
+            .or_else(|| self.declared())
+    }
+
+    /// Whether the node declares a runtime of `kind`.
+    pub fn declares(&self, kind: crate::provider::ProviderKind) -> bool {
+        self.declared
+            .iter()
+            .any(|runtime| runtime.def.described.kind == kind)
     }
 
     /// The driver the node's runtime runs on, as stored data and the wire
@@ -440,21 +489,6 @@ impl Runtimes {
         host: HostRules,
         notes: &mut Vec<String>,
     ) -> Result<(), String> {
-        if self.declared.len() > 1 {
-            let tables: Vec<String> = self
-                .declared
-                .iter()
-                .map(|runtime| format!("[runtime.{}]", runtime.name))
-                .collect();
-            return Err(format!(
-                "node.toml declares {}: this release runs one runtime per node, so keep one \
-                 table and delete or comment out the others",
-                registry::listed(
-                    &tables.iter().map(String::as_str).collect::<Vec<_>>(),
-                    "and"
-                )
-            ));
-        }
         for runtime in &mut self.declared {
             let table = runtime.def.table;
             if let Some(host) = host.host {
@@ -607,6 +641,35 @@ fn declare(name: &str, value: toml::Value) -> Result<Declared, String> {
     })
 }
 
+/// The `[runtime.<name>]` tables `text` declares, by name, in the order it
+/// writes them: what a session tries them in when `[placement] order` is
+/// left out. Read from the text because a parsed table keeps its keys
+/// sorted. Empty for a file that does not parse, whose load says why.
+pub fn declared_order(text: &str) -> Vec<String> {
+    let Ok(doc) = text.parse::<toml_edit::DocumentMut>() else {
+        return Vec::new();
+    };
+    let Some(runtime) = doc.get("runtime").and_then(toml_edit::Item::as_table_like) else {
+        return Vec::new();
+    };
+    // A table written as a header carries its place in the file; a dotted
+    // or inline one sits where its parent does.
+    let mut named: Vec<(isize, usize, String)> = runtime
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, item))| item.is_table_like())
+        .map(|(at, (name, item))| {
+            let position = item
+                .as_table()
+                .and_then(toml_edit::Table::position)
+                .unwrap_or(0);
+            (position, at, name.to_string())
+        })
+        .collect();
+    named.sort();
+    named.into_iter().map(|(_, _, name)| name).collect()
+}
+
 /// The keys of `[runtime]` itself an older file set, and what each became.
 const RETIRED_RUNTIME_KEYS: [(&str, &str); 4] = [
     (
@@ -716,17 +779,53 @@ mod tests {
         assert!(nothing.contains("none this build carries"), "{nothing}");
     }
 
+    /// Each table is a runtime of its own, with its own keys, settled as
+    /// one alone is.
     #[test]
-    fn a_second_runtime_is_refused_at_settle() {
-        let mut two = parse("[runtime.podman]\n[runtime.kubernetes]\n").unwrap();
-        let error = two
+    fn several_runtimes_are_declared_each_with_its_own_keys() {
+        let mut two =
+            parse("[runtime.podman]\nmax_sessions = 3\n\n[runtime.kubernetes]\nmax_sessions = 6\n")
+                .unwrap();
+        two.settle(None, HostRules::NEUTRAL, &mut Vec::new())
+            .unwrap();
+        assert_eq!(two.all().len(), 2);
+        assert_eq!(two.common_of("podman").max_sessions, Some(3));
+        assert_eq!(two.common_of("kubernetes").max_sessions, Some(6));
+        let bad = parse("[runtime.podman]\n[runtime.kubernetes]\nmax_sessions = 0\n")
+            .unwrap()
             .settle(None, HostRules::NEUTRAL, &mut Vec::new())
             .unwrap_err();
         assert!(
-            error.contains("[runtime.kubernetes] and [runtime.podman]"),
-            "{error}"
+            bad.contains("runtime.kubernetes.max_sessions is 0"),
+            "{bad}"
         );
-        assert!(error.contains("one runtime per node"), "{error}");
+    }
+
+    /// The file's order, not the parser's: `[placement] order` left out
+    /// means the order the tables are written in.
+    #[test]
+    fn the_tables_are_held_in_the_order_the_file_declares_them() {
+        let text = "[runtime.podman]\n\n[runtime.kubernetes]\nmax_sessions = 2\n";
+        assert_eq!(declared_order(text), ["podman", "kubernetes"]);
+        let mut runtimes = parse(text).unwrap();
+        runtimes.reorder(&declared_order(text));
+        assert_eq!(runtimes.names(), ["podman", "kubernetes"]);
+        let backwards = "[runtime.kubernetes]\n[runtime.podman]\n";
+        let mut runtimes = parse(backwards).unwrap();
+        runtimes.reorder(&declared_order(backwards));
+        assert_eq!(runtimes.names(), ["kubernetes", "podman"]);
+        assert_eq!(runtimes.declared().unwrap().name, "kubernetes");
+        // Dotted and inline spellings declare in place too.
+        assert_eq!(
+            declared_order("runtime.kubernetes.max_sessions = 1\n[runtime.apple]\n"),
+            ["kubernetes", "apple"]
+        );
+        assert_eq!(
+            declared_order("runtime = { podman = {}, apple = {} }\n"),
+            ["podman", "apple"]
+        );
+        assert!(declared_order("").is_empty());
+        assert!(declared_order("not toml [").is_empty());
     }
 
     #[test]

@@ -4150,6 +4150,7 @@ impl Config {
         // From the text, not the struct: a file with no
         // `[providers]` at all deserializes to the defaults whole.
         config.declared_providers = declared_providers(text);
+        config.runtime.reorder(&runtimes::declared_order(text));
         let mut notes = Vec::new();
         config
             .runtime
@@ -4238,6 +4239,8 @@ impl Config {
             .map_err(|error| format!("{}: {error}", path.display()))?;
         validate_repos(&config.repo).map_err(|error| format!("{}: {error}", path.display()))?;
         crate::provider::requirements::validate(&config.placement)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        crate::provider::requirements::validate_order(&config.placement, &config.runtime.names())
             .map_err(|error| format!("{}: {error}", path.display()))?;
         validate_services(&config.service)
             .map_err(|error| format!("{}: {error}", path.display()))?;
@@ -4352,6 +4355,50 @@ mod tests {
         let off = cfg("[sandbox]\npaused_secs = 0\n");
         assert!(off.sandbox.paused().is_zero());
         assert!(off.sandbox.paused_min().is_zero());
+    }
+
+    /// Two runtime tables load, tried in the file's order unless
+    /// `[placement] order` says otherwise; an order that names a runtime
+    /// no table declares, leaves one out or names one twice is refused at
+    /// load, naming the key.
+    #[test]
+    fn several_runtimes_load_and_their_order_is_held_to_what_is_declared() {
+        let load = |text: &str| Config::from_toml(text, Path::new("node.toml"));
+        let tables = "[runtime.kubernetes]\n[runtime.podman]\nmax_sessions = 3\n";
+        let cfg = load(tables).unwrap();
+        assert_eq!(cfg.runtime.names(), ["kubernetes", "podman"]);
+        assert_eq!(cfg.primary_runtime().unwrap().name, "kubernetes");
+        let ordered = load(&format!(
+            "{tables}[placement]\norder = [\"podman\", \"kubernetes\"]\n"
+        ))
+        .unwrap();
+        assert_eq!(ordered.runtime.names(), ["kubernetes", "podman"]);
+        assert_eq!(ordered.primary_runtime().unwrap().name, "podman");
+        assert_eq!(ordered.local_max_sessions(), Some(3));
+        for (order, says) in [
+            (
+                r#"["podman", "apple", "kubernetes"]"#,
+                "which no [runtime.apple] table declares",
+            ),
+            (r#"["podman"]"#, "leaves out [runtime.kubernetes]"),
+            (
+                r#"["podman", "kubernetes", "podman"]"#,
+                "names \"podman\" twice",
+            ),
+        ] {
+            let error = load(&format!("{tables}[placement]\norder = {order}\n")).unwrap_err();
+            assert!(error.contains("node.toml"), "{error}");
+            assert!(error.contains("[placement] order"), "{error}");
+            assert!(error.contains(says), "{error}");
+        }
+        let error = load(&format!(
+            "{tables}[placement.channel.work]\norder = [\"podman\"]\n"
+        ))
+        .unwrap_err();
+        assert!(error.contains("[placement.channel.work] order"), "{error}");
+        // One table: nothing to write, and an order of one is that one.
+        let one = load("[runtime.podman]\n[placement]\norder = [\"podman\"]\n").unwrap();
+        assert_eq!(one.runtime.names(), ["podman"]);
     }
 
     #[test]
