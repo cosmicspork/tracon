@@ -290,8 +290,13 @@ impl Driver for PodmanDriver {
         crate::runner::tunnels::gateway_tunnels(&self.cfg)
     }
 
+    /// Every tree a sandbox is sent but a dependency cache, which stays a
+    /// Podman volume (`sandbox_files::backs`); the harness state every
+    /// session once shared is kept and never sent (a session gets its own,
+    /// `materialize::own_state`).
     fn files(&self) -> crate::runner::sandbox_files::FilesStore {
         crate::runner::sandbox_files::FilesStore::for_node()
+            .withholding(crate::session::materialize::harness_state_volume())
     }
 
     fn snapshots(&self) -> Option<&dyn Snapshots> {

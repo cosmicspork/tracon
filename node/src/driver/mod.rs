@@ -429,8 +429,8 @@ pub trait Volumes: Send + Sync {
     async fn clone_volume(&self, source: &str, destination: &str) -> Result<(), BoundaryError>;
     /// One a running sandbox still mounts is refused, never forced.
     async fn remove(&self, volume: &str) -> Result<(), BoundaryError>;
-    /// The containers this node's copies in and out of volumes made that
-    /// are still here.
+    /// The containers an older node's copies in and out of volumes left
+    /// (this node copies without one), still here.
     async fn transfers(&self) -> Result<Vec<TransferInfo>, BoundaryError>;
     /// One still running is refused, never forced.
     async fn remove_transfer(&self, name: &str) -> Result<(), BoundaryError>;

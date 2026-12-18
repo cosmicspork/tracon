@@ -172,7 +172,9 @@ enum Command {
         /// Include the images older nodes made that nothing runs any more:
         /// harness images, and layered (`-claude`, `-native`) and superseded
         /// `-src` repository images; and untag other releases'
-        /// `tracon-sandbox-base` tags on a base that stays.
+        /// `tracon-sandbox-base` tags on a base that stays. And the Podman
+        /// volumes an older node kept a tree in that the node keeps itself
+        /// now.
         #[arg(long)]
         legacy: bool,
         /// Take images named as this node's that carry no owner label (made

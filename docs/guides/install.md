@@ -439,7 +439,7 @@ export TRACON_STATE_DIR=$(mktemp -d -p ~/.cache) TRACON_CONFIG_DIR=$(mktemp -d -
 export TRACON_LISTEN=127.0.0.1:7520 TRACON_URL=http://127.0.0.1:7520  # serve, and the CLI's calls
 cat > "$TRACON_CONFIG_DIR/node.toml" <<TOML
 [boundary]
-resource_prefix = "scratch"        # volumes and containers: scratch-harness-state, scratch-h-…
+resource_prefix = "scratch"        # volumes and containers: scratch-cache-r-…, scratch-h-…
 
 [gateway]
 harness_listen = "$XDG_RUNTIME_DIR/tracon-scratch/harness.sock"

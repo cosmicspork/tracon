@@ -1351,8 +1351,8 @@ impl HarnessAdapter for ClaudeAdapter {
     }
 
     /// The CLI records each conversation under its state directory, which is
-    /// the node-wide harness state volume rather than the session's scratch
-    /// (`materialize::state_mounts`), so the record outlives the container.
+    /// the session's own state in its scratch volume (`materialize::own_state`),
+    /// taken back to the node, so the record outlives the container.
     /// `--resume <id>` in stream-json mode carries it on under the same id
     /// (seen from 2.1.311).
     fn reopens(&self) -> bool {

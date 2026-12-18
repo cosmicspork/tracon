@@ -544,11 +544,21 @@ pub trait Backend: Send + Sync {
             self.kind()
         )))
     }
-    /// The containers this node's copies into and out of runtime volumes
-    /// made (`tracon-transfer-…`) that are still here. A copy removes its
-    /// own when it ends, so one listed long after outlived a node that
-    /// stopped mid-copy, and holds its image and its volume as in use. A
-    /// backend that makes none has none to list.
+    /// Remove the runtime's own copy of a volume the node keeps in its files
+    /// store now ([`VolumeInfo::superseded`]), never the node's. One a
+    /// running harness still mounts is refused, never forced.
+    async fn remove_superseded_volume(&self, volume: &str) -> Result<(), BoundaryError> {
+        Err(BoundaryError::Other(format!(
+            "the {} backend holds no runtime volume {volume} of its own",
+            self.kind()
+        )))
+    }
+    /// The containers copies into and out of runtime volumes made
+    /// (`tracon-transfer-…`) that are still here: an older node's, since
+    /// this one copies without them. A copy removed its own when it ended,
+    /// so one listed outlived a node that stopped mid-copy, and holds its
+    /// image and its volume as in use. A backend that never made one has
+    /// none to list.
     async fn list_transfers(&self) -> Result<Vec<TransferInfo>, BoundaryError> {
         Ok(Vec::new())
     }
@@ -594,6 +604,11 @@ pub struct VolumeInfo {
     pub name: String,
     /// When the backend can say.
     pub created_ms: Option<i64>,
+    /// The runtime's own copy of a tree the node now keeps under the same
+    /// name in its files store, which is what everything reads: an older
+    /// node's, left for `tracon gc --legacy`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub superseded: bool,
 }
 
 /// This node's volumes kept as directories under `root`, as the Kubernetes
@@ -617,7 +632,11 @@ pub fn directory_volumes(root: &std::path::Path) -> Result<Vec<VolumeInfo>, Boun
             .ok()
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .map(|d| d.as_millis() as i64);
-        volumes.push(VolumeInfo { name, created_ms });
+        volumes.push(VolumeInfo {
+            name,
+            created_ms,
+            superseded: false,
+        });
     }
     volumes.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(volumes)

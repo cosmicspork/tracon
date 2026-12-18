@@ -9,9 +9,13 @@
 //! changed. Which volumes (named, as every runtime resource, with the node's
 //! `[boundary] resource_prefix`): a session's workspace (`<prefix>-workspace-…`)
 //! and scratch (`<prefix>-scratch-…`: its configuration, orientation,
-//! gitconfig and its own harness state), and a check's or a preparation's
-//! tree (`<prefix>-check-…`, `<prefix>-prep-…`). Caches and everything else
-//! stay volumes.
+//! gitconfig and its own harness state), a check's or a preparation's tree
+//! (`<prefix>-check-…`, `<prefix>-prep-…`), and the other trees the node
+//! stages for a run (a model probe's configuration, a setup trial's tree, a
+//! fetched bundle). Beside a runtime with volumes of its own (Podman), a
+//! dependency cache stays the runtime's volume ([`backs`]), so what a
+//! session builds there outlives its sandbox; the harness state every
+//! session once shared is kept but never sent (`FilesStore::withholding`).
 //!
 //! **What comes back, and when.** Only a session's or a preparation's
 //! writable trees, never a check's or a probe's, and never a read-only one:
@@ -136,21 +140,23 @@ fn own(volume: &str) -> Option<&str> {
         .strip_prefix('-')
 }
 
-/// Whether, with files over the protocol, a volume of this name is one the
-/// node keeps rather than the runtime.
+/// Whether, beside a runtime's own volumes, a volume of this name is one the
+/// node keeps rather than the runtime: every one of this node's but a
+/// dependency cache ([`is_runtime_cache`]).
 pub fn backs(volume: &str) -> bool {
+    own(volume).is_some() && !is_runtime_cache(volume)
+}
+
+/// Whether a volume is a dependency cache that a runtime with volumes of its
+/// own keeps as one, mounted rather than sent: a repository's base cache
+/// (`cache-…`), its sessions' (`cache-r-…`), and a preparation's or a setup
+/// trial's run cache (`prep-cache-…`, `try-cache-…`). Mounted, what a session
+/// builds there outlives its sandbox, and a copy of one can share extents.
+pub fn is_runtime_cache(volume: &str) -> bool {
     own(volume).is_some_and(|rest| {
-        [
-            "workspace-",
-            "scratch-",
-            "check-",
-            "prep-",
-            "svcdata-",
-            "reads-",
-        ]
-        .iter()
-        .any(|kind| rest.starts_with(kind))
-            && !rest.starts_with("prep-cache-")
+        ["cache-", "prep-cache-", "try-cache-"]
+            .iter()
+            .any(|kind| rest.starts_with(kind))
     })
 }
 
@@ -283,9 +289,9 @@ impl FilesStore {
     }
 
     /// Never send `volume` into a sandbox, even where a run mounts it: the
-    /// provider gives the run empty storage of its own there instead. For a
-    /// volume shared between runs (the harness state every session once
-    /// shared), whose every other run's files a sandbox must not be handed.
+    /// run is given empty storage of its own there instead. For a volume
+    /// shared between runs (the harness state every session once shared),
+    /// whose every other run's files a sandbox must not be handed.
     pub fn withholding(mut self, volume: impl Into<String>) -> Self {
         self.withheld.push(volume.into());
         self
@@ -625,12 +631,13 @@ impl FilesStore {
         let image_holds_caches = from_snapshot && kind == Some(RunKind::Session);
         let mut provided = Vec::new();
         let mut placed = Vec::new();
+        let mut withheld = Vec::new();
         for mount in mounts {
             if image_holds_caches && is_cache(&mount.volume) && self.tree(&mount.volume).is_some() {
                 continue;
             }
             if self.withheld.contains(&mount.volume) {
-                provided.push(mount.clone());
+                withheld.push(mount.target.clone());
                 continue;
             }
             if self.every_volume && !mount.is_local() && self.tree(&mount.volume).is_none() {
@@ -651,14 +658,16 @@ impl FilesStore {
                 file,
             });
         }
-        if placed.is_empty() {
+        if placed.is_empty() && withheld.is_empty() {
             return Ok((provided, None));
         }
         placed.sort_by_key(|p| Path::new(&p.target).components().count());
         // A file lands in the directory that holds it, which the image may
         // not have, or not have given the sandbox's user: Podman makes a
         // missing parent of a mountpoint as root. That directory is made the
-        // sandbox's own too, unless it already is.
+        // sandbox's own too, unless it already is. A withheld volume's place
+        // is the sandbox's own and starts empty, and what is sent inside it
+        // lands there.
         let wanted: Vec<String> = placed
             .iter()
             .filter_map(|p| match p.file {
@@ -668,6 +677,7 @@ impl FilesStore {
                     .filter(|parent| *parent != Path::new("/"))
                     .map(|parent| parent.to_string_lossy().into_owned()),
             })
+            .chain(withheld)
             .collect();
         let mut local: Vec<String> = Vec::new();
         for target in &wanted {
@@ -690,6 +700,9 @@ impl FilesStore {
             });
         }
         provided.extend(local.into_iter().map(Mount::local));
+        if placed.is_empty() {
+            return Ok((provided, None));
+        }
         Ok((
             provided,
             Some(Plan {

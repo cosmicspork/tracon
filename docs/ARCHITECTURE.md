@@ -491,8 +491,8 @@ onto a program's directory is refused. A value that names nothing yet, somewhere
 root or the operator could put it, is allowed. A start (`serve`) does not refuse a file
 that breaks a rule, because a node that cannot start cannot be reconfigured remotely
 either; it warns about each key, and about each `PATH` entry the guard refuses. And at
-use: every spawn of a guarded program (each of Podman's multi-step volume transfers, as
-one) checks it again just before it runs and runs the path the check returned, so a
+use: every spawn of a guarded program (each of Podman's volume imports, exports and
+copies) checks it again just before it runs and runs the path the check returned, so a
 binary swapped or a directory loosened after the edit is refused there; the embedding
 key file, the builder's token file and the registry's `config.json` are opened, then
 checked, then compared by identity with what the check's own walk found, and read from
@@ -562,7 +562,7 @@ expire, a turn it died in is settled as interrupted at what the gateway counted,
 node sends one prompt of its own (`user_prompt` with `origin: node`) to carry the work
 on. The agent answers each call it was running with "outcome unknown" and each it had not
 started with "not run", so nothing runs twice unasked. Claude Code is restorable the same
-way, by `--resume` of its own conversation record on the harness state volume. A death
+way, by `--resume` of its own conversation record in its own harness state. A death
 is a typed signal (`AdapterError::HarnessDied`): the turn it cut fails with it, the dead
 handle refuses every later turn at once, and the supervisor dispatches nothing (no
 decision brought back, no queued message) until the exit is in, or 10 s have passed
@@ -2346,8 +2346,12 @@ to it instead: the same session row is reopened (no `continued_from`, nothing ad
 the lineage), its harness starts again on its workspace with `--resume` of the
 conversation it recorded, and the message is its next turn, through the usual prompt
 path with the budget and policy applied (`conversation_resumed`). Claude Code keeps
-conversations under its state directory, which is the node-wide harness state volume,
-so the record outlives the container. When it cannot be restored (the harness kept no
+conversations under its state directory, which is the session's own state, taken back
+to the node with its scratch, so the record outlives the container. A session from
+before its state was its own (an upgraded Podman node's) is reopened with its old
+scratch volume and its own transcript out of the state every session once shared, which
+the node carried out of Podman's `<prefix>-harness-state` into its files store once, at
+its first start; the volume is left for `tracon gc --legacy`. When it cannot be restored (the harness kept no
 record, the workspace was removed, another session is on that workspace or task, the
 harness cannot resume) the page says which and offers Continue. Compact runs the
 harness's own compaction (`/compact` for Claude Code, `_tracon/compact` for

@@ -23,10 +23,14 @@
 //! `tracon-cache-<hash>` — a repository's base cache, or as
 //! `tracon-cache-r-<hash>` its sessions' build cache — to nobody (it is
 //! rebuilt on demand, so it goes only when asked for). The
-//! node-wide volumes are never candidates, and neither is a name this node
-//! does not recognize. A publication's working repository under
-//! `publishers/`, and its bundle beside it, belong to that publication until
-//! it is settled.
+//! node-wide volumes (the harness state every session once shared, the model
+//! probe's configuration) are never candidates, and neither is a name this
+//! node does not recognize. Where a runtime keeps volumes of its own
+//! (Podman), one whose tree the node now keeps under the same name in its
+//! files store is an older node's that nothing reads: listed beside the
+//! node's copy, and removed, never the copy, only with `--legacy`. A
+//! publication's working repository under `publishers/`, and its bundle
+//! beside it, belong to that publication until it is settled.
 //!
 //! Where sandboxes run from the bundle: a harness bundle under
 //! `bundles/` belongs to the node's version, and one of any other version is
@@ -40,12 +44,13 @@
 //! to the repository while it is the latest one prepared, and is otherwise
 //! superseded.
 //!
-//! A container a copy into or out of a volume made (`tracon-transfer-…`)
-//! belongs to that copy, which removes it when it ends; one a day old was
-//! left by a copy that never finished, and goes first, so the image and the
-//! volume it holds as in use go in the same sweep. A workspace's directory
-//! goes only with its volume: when the volume could not be removed, the
-//! directory stays beside it.
+//! A container an older node's copy into or out of a volume made
+//! (`tracon-transfer-…`; this node copies without one) belonged to that
+//! copy, which removed it when it ended; one a day old was left by a copy
+//! that never finished, and goes first, so the image and the volume it holds
+//! as in use go in the same sweep. A workspace's directory goes only with
+//! its volume: when the volume could not be removed, the directory stays
+//! beside it.
 //!
 //! A staging copy beside the volumes the node keeps for its sandboxes
 //! (`<volume>.staging-<id>`) belongs to the import, clone or sync writing
@@ -79,8 +84,9 @@ pub const WORKSPACE_GRACE_MS: i64 = 24 * 60 * 60 * 1000;
 /// gives up after minutes.
 pub const STAGING_GRACE_MS: i64 = 60 * 60 * 1000;
 
-/// What `session::materialize` names the volumes every session shares,
-/// after the prefix.
+/// What `session::materialize` names the node-wide volumes, after the
+/// prefix: the harness state every session once shared, and the model
+/// probe's configuration.
 const NODE_WIDE: [&str; 2] = ["harness-state", "probe-scratch"];
 
 /// A volume name less this node's prefix and its `-`, or `None` when the
@@ -113,6 +119,9 @@ pub struct Owners {
     pub now_ms: i64,
     /// Dependency caches are candidates too.
     pub caches: bool,
+    /// What older nodes left that nothing reads any more is a candidate too
+    /// (`Sweep::legacy`).
+    pub legacy: bool,
     /// The snapshot each repository runs now (`name@sha256:…`).
     pub snapshots: HashSet<String>,
     /// The version whose harness bundle this node mounts.
@@ -158,6 +167,7 @@ impl Default for Owners {
             unsettled_publications: HashSet::new(),
             now_ms: 0,
             caches: false,
+            legacy: false,
             snapshots: HashSet::new(),
             version: String::new(),
             kept_images: Vec::new(),
@@ -396,7 +406,16 @@ pub fn classify_volume(name: &str, created_ms: Option<i64>, owners: &Owners) -> 
         return verdict(false, "not named for this node; another node may own it");
     };
     if NODE_WIDE.contains(&name) {
-        return verdict(false, "node-wide; every session uses it");
+        return verdict(
+            false,
+            match name {
+                "harness-state" => {
+                    "the harness state every session once shared; a session reopened from before \
+                     its state was its own takes its conversation from it"
+                }
+                _ => "node-wide; every model probe uses it",
+            },
+        );
     }
     if let Some(session) = name.strip_prefix("scratch-") {
         return session_verdict(
@@ -498,6 +517,24 @@ pub fn classify_volume(name: &str, created_ms: Option<i64>, owners: &Owners) -> 
         );
     }
     verdict(false, "not a volume this node recognizes")
+}
+
+/// Whether the runtime's own copy of a volume the node now keeps in its
+/// files store may go (`VolumeInfo::superseded`): nothing reads it, but it is
+/// an older node's, so only when legacy items are asked for.
+pub fn classify_superseded(name: &str, owners: &Owners) -> (bool, String) {
+    if own_rest(name, &owners.prefix).is_none() {
+        return verdict(false, "not named for this node; another node may own it");
+    }
+    const WHY: &str = "the runtime's copy of a tree the node keeps in its files store now; \
+                       nothing reads it";
+    match owners.legacy {
+        true => verdict(true, WHY),
+        false => verdict(
+            false,
+            format!("{WHY}; included only when legacy items are asked for"),
+        ),
+    }
 }
 
 /// Whether a transfer's container is over: one still copying (running, or
@@ -1001,14 +1038,25 @@ pub async fn sweep(
     let mut owners =
         Owners::read(store, node_id, caches, &cfg.repos()).map_err(|e| e.to_string())?;
     owners.served_tars = served_tars(cfg);
+    owners.legacy = sweep.legacy;
     // Transfers first: one left behind holds its volume and its image.
     let (mut items, departing) = sweep_transfers(backend, &owners, apply).await;
     let volumes = backend.list_volumes().await.map_err(|e| e.to_string())?;
     let mut failed_volumes = HashSet::new();
     for volume in volumes {
-        let (remove, reason) = classify_volume(&volume.name, volume.created_ms, &owners);
+        let (remove, reason) = match volume.superseded {
+            true => classify_superseded(&volume.name, &owners),
+            false => classify_volume(&volume.name, volume.created_ms, &owners),
+        };
         let mut item = item("volume", volume.name, remove, reason);
-        if apply && remove {
+        if apply && remove && volume.superseded {
+            let lock = crate::workspace::volume_lock(&item.name);
+            let _guard = lock.lock().await;
+            match backend.remove_superseded_volume(&item.name).await {
+                Ok(()) => item.removed = true,
+                Err(error) => item.error = Some(error.to_string()),
+            }
+        } else if apply && remove {
             let lock = crate::workspace::volume_lock(&item.name);
             let _guard = lock.lock().await;
             match backend.remove_volume(&item.name).await {
@@ -1400,6 +1448,24 @@ mod tests {
         assert!(classify_volume("tracon-cache-abc", None, &o).0);
         assert!(classify_volume("tracon-cache-r-abc", None, &o).0);
         assert!(classify_volume("tracon-provider-anthropic", None, &o).0);
+    }
+
+    /// The runtime's copy of a tree the node keeps under the same name now
+    /// (the harness state carried out of Podman's volume) goes only when
+    /// legacy items are asked for, only this node's, and never the node's
+    /// own copy beside it.
+    #[test]
+    fn a_superseded_runtime_volume_goes_only_as_legacy() {
+        let mut o = owners();
+        let (remove, reason) = classify_superseded("tracon-harness-state", &o);
+        assert!(!remove, "{reason}");
+        assert!(reason.contains("legacy items are asked for"), "{reason}");
+        o.legacy = true;
+        assert!(classify_superseded("tracon-harness-state", &o).0);
+        assert!(classify_superseded("tracon-probe-scratch", &o).0);
+        assert!(classify_superseded("tracon-scratch-open", &o).0);
+        assert!(!classify_superseded("spike-s-harness-state", &o).0);
+        assert!(!classify_volume("tracon-harness-state", None, &o).0);
     }
 
     /// A repository's service data stays while the repository has an entry,

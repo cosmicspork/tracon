@@ -307,11 +307,14 @@ unless `[gc]` sets a schedule (below).
 `tracon gc` (or **Settings → Nodes → Runtime storage**) lists the volumes
 and state directories whose owner is over (an archived or vanished session, a
 workspace no open session uses and older than a day, a finished check run, a
-copy's `tracon-transfer-…` container a day old) and removes them with `--apply`,
+`tracon-transfer-…` container an older release's copy left a day ago) and removes them with `--apply`,
 the leftover containers first so what they held goes in the same run; a workspace's
 directory goes only with its volume; dependency caches only with `--caches`, and the
 node-wide volumes, any name it does not recognize, and another node's volumes (named with
-that node's `[boundary] resource_prefix`) never.
+that node's `[boundary] resource_prefix`) never. On Podman, a volume an older release kept
+a tree in that the node now keeps itself under the same name (the harness state every
+session once shared, carried into the node's files store at its first start) is listed
+beside the node's copy and goes only with `--legacy`.
 
 With `[gc] every_secs` set, the node runs that same sweep with `--apply` on its own
 timer (at least an hour apart; never beside a sweep asked for by hand, which is told
