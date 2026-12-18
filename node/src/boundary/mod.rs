@@ -7,7 +7,6 @@
 //! same `Runner`. `Backend` is that seam; `backend_for` picks one from
 //! `[runtime] kind`.
 
-pub mod apple;
 pub mod checks;
 pub mod kubernetes;
 pub mod reconcile;
@@ -19,7 +18,7 @@ use async_trait::async_trait;
 
 pub use checks::{BoundaryReport, CheckId, CheckResult};
 
-use crate::config::{Config, RuntimeKind};
+use crate::config::Config;
 use crate::runner::{Mount, Runner};
 
 #[derive(Debug, thiserror::Error)]
@@ -896,10 +895,7 @@ pub async fn backend_for(cfg: &Arc<Config>) -> Arc<dyn Backend> {
     if let Some(boundary) = crate::driver::Boundary::for_config(cfg) {
         return Arc::new(boundary);
     }
-    match cfg.runtime.kind {
-        RuntimeKind::Apple => Arc::new(apple::AppleBackend::new(cfg)),
-        _ => Arc::new(kubernetes::KubeBackend::new(cfg)),
-    }
+    Arc::new(kubernetes::KubeBackend::new(cfg))
 }
 
 #[cfg(test)]
@@ -1060,10 +1056,7 @@ mod tests {
             );
             let cfg =
                 Arc::new(Config::from_toml(&text, std::path::Path::new("node.toml")).unwrap());
-            let backend: Arc<dyn Backend> = match table {
-                "apple" => Arc::new(apple::AppleBackend::new(&cfg)),
-                _ => backend_for(&cfg).await,
-            };
+            let backend = backend_for(&cfg).await;
             assert!(backend.room(Some(2 << 30)).await.is_none(), "{table}");
         }
     }

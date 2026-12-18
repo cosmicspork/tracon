@@ -146,7 +146,10 @@ pub(crate) mod tests {
     fn a_repositorys_figure_sizes_what_a_session_needs_here() {
         let mut cfg = Config::default();
         cfg.runtime.apple.memory = "6G".into();
-        let room = HostRoom::new(&crate::provider::apple::DESCRIBED, &Arc::new(cfg));
+        let room = HostRoom::new(
+            crate::provider::described::of(crate::provider::ProviderKind::Apple),
+            &Arc::new(cfg),
+        );
         assert_eq!(room.needs(true, None).bytes, Some(6 * GI));
         assert_eq!(room.needs(false, None).bytes, Some(6 * GI));
         assert_eq!(room.sandbox_memory(true, None), None);

@@ -1,6 +1,9 @@
 use std::sync::Mutex;
 
+use super::setup::image_name;
 use super::*;
+use crate::boundary::{Backend as _, ImageBuild, Presence};
+use crate::driver::Boundary;
 
 /// `container` from a script: images it holds by reference, a build that
 /// fails or tags, and every call recorded.
@@ -70,15 +73,25 @@ impl ContainerCli for Fake {
     }
 }
 
-fn backend(fake: Fake) -> (AppleBackend, Arc<Fake>) {
+fn backend(fake: Fake) -> (AppleDriver, Arc<Fake>) {
     let mut cfg = Config::default();
     cfg.runtime.kind = crate::config::RuntimeKind::Apple;
     cfg.gateway.qa_proxy_port = 7423;
     let fake = Arc::new(fake);
     (
-        AppleBackend::with_cli(&std::sync::Arc::new(cfg.clone()), fake.clone()),
+        AppleDriver::from_config_with_cli(
+            &std::sync::Arc::new(cfg.clone()),
+            &Ctx::default(),
+            fake.clone(),
+        ),
         fake,
     )
+}
+
+/// The node's boundary over `driver`, as `boundary::backend_for` makes it.
+fn boundary(driver: &AppleDriver) -> Boundary {
+    let ctx = Ctx::default();
+    Boundary::new(&driver.cfg, Arc::new(driver.clone()), &ctx)
 }
 
 #[tokio::test]
@@ -193,7 +206,7 @@ fn every_route_to_the_node_is_the_sandboxs_loopback() {
     if !layout.env.is_empty() {
         assert_eq!(get(layout.env), format!("/home/harness/{}", layout.dir));
     }
-    let grant = b
+    let grant = boundary(&b)
         .egress_grant(crate::gateway::proxy::GrantSpec {
             client: "s-1".into(),
             ..Default::default()
@@ -211,7 +224,8 @@ fn every_route_to_the_node_is_the_sandboxs_loopback() {
 /// removed without any runtime.
 #[tokio::test]
 async fn volumes_are_trees_in_the_files_store() {
-    let (b, fake) = backend(Fake::default());
+    let (driver, fake) = backend(Fake::default());
+    let b = boundary(&driver);
     let volume =
         crate::config::resource_name(&format!("ws-apple-{}", uuid::Uuid::now_v7().simple()));
     let source = tempfile::tempdir().unwrap();
@@ -283,7 +297,8 @@ async fn a_repository_is_prepared_once_and_its_sessions_start_from_the_snapshot(
     cfg.runtime.kind = crate::config::RuntimeKind::Apple;
     cfg.sandbox.bundle = Some(bundle.into());
     cfg.sandbox.base_image = Some(base);
-    let b = AppleBackend::new(&std::sync::Arc::new(cfg.clone()));
+    let b = AppleDriver::from_config(&std::sync::Arc::new(cfg.clone()), &Ctx::default());
+    let backend = boundary(&b);
     b.converge_images().await.unwrap();
 
     let repo = tempfile::tempdir().unwrap();
@@ -330,7 +345,7 @@ async fn a_repository_is_prepared_once_and_its_sessions_start_from_the_snapshot(
     };
     let secrets = crate::environment::PrepareSecrets::default();
     let warm =
-        || crate::sandbox_images::warm(&b, &cfg, &store, repo.path(), &environment, &secrets);
+        || crate::sandbox_images::warm(&backend, &cfg, &store, repo.path(), &environment, &secrets);
     let snapshot = warm().await.unwrap().unwrap();
     assert!(snapshot.contains("@sha256:"), "{snapshot}");
     assert_eq!(warm().await.unwrap().unwrap(), snapshot, "made once");
@@ -346,7 +361,7 @@ async fn a_repository_is_prepared_once_and_its_sessions_start_from_the_snapshot(
         labels: crate::runner::RunLabels::of(crate::runner::RunKind::Probe),
         ..Default::default()
     };
-    let out = crate::boundary::Backend::runner(&b, Vec::new())
+    let out = crate::boundary::Backend::runner(&backend, Vec::new())
         .run_capture(cmd)
         .await;
     let inspected = b
@@ -453,12 +468,13 @@ async fn build_steps_reach_only_their_egress_and_end_as_the_bases_user() {
         ..Default::default()
     }];
     crate::config::validate_repos(&cfg.repo).unwrap();
-    let b = AppleBackend::new(&std::sync::Arc::new(cfg.clone()));
+    let b = AppleDriver::from_config(&std::sync::Arc::new(cfg.clone()), &Ctx::default());
+    let backend = boundary(&b);
     b.converge_images().await.unwrap();
     let store = crate::store::Store::open_in_memory().unwrap();
 
     let began = std::time::Instant::now();
-    let ensured = crate::repo_image::ensure_base(&b, &cfg, &store, &repo, false).await;
+    let ensured = crate::repo_image::ensure_base(&backend, &cfg, &store, &repo, false).await;
     let built_in = began.elapsed();
     let row = store
         .latest_repo_image(&repo.to_string_lossy(), crate::repo_image::BASE)
@@ -470,7 +486,8 @@ async fn build_steps_reach_only_their_egress_and_end_as_the_bases_user() {
     let log = row.map(|row| row.log_tail).unwrap_or_default();
     let environment = crate::environment::environment_for(&cfg, &store, Some(&repo));
     let snapshot =
-        crate::sandbox_images::snapshot_for(&b, &cfg, &store, &repo, &environment, false).await;
+        crate::sandbox_images::snapshot_for(&backend, &cfg, &store, &repo, &environment, false)
+            .await;
     eprintln!("built in {built_in:?}: {image} -> {snapshot:?}\n{log}");
     let inspected = b
         .container(&["image", "inspect", &image])
@@ -489,7 +506,7 @@ async fn build_steps_reach_only_their_egress_and_end_as_the_bases_user() {
             labels: crate::runner::RunLabels::of(crate::runner::RunKind::Probe),
             ..Default::default()
         };
-        let runner = crate::boundary::Backend::runner(&b, Vec::new());
+        let runner = crate::boundary::Backend::runner(&backend, Vec::new());
         async move { runner.run_capture(cmd).await }
     };
     let out = match &snapshot {
@@ -543,7 +560,8 @@ async fn build_steps_reach_only_their_egress_and_end_as_the_bases_user() {
 /// no base cache held has nothing to copy: neither looks for a cache volume.
 #[tokio::test]
 async fn a_session_cache_is_not_copied_from_a_base_cache_the_snapshot_holds() {
-    let (b, fake) = backend(Fake::default());
+    let (driver, fake) = backend(Fake::default());
+    let b = boundary(&driver);
     let base = crate::environment::base_cache_volume(
         Some(std::path::Path::new("/src/no-such-app")),
         "localhost/tracon-repo-x@sha256:0",
@@ -562,7 +580,7 @@ async fn a_session_cache_is_not_copied_from_a_base_cache_the_snapshot_holds() {
 async fn a_sweep_removes_only_this_nodes_superseded_images() {
     use crate::image_gc::{Kept, Knowledge, NODE_LABEL, PREFIX_LABEL};
 
-    async fn status(cli: &crate::provider::apple::SystemCli) -> String {
+    async fn status(cli: &SystemCli) -> String {
         let args = ["builder", "status", "--format", "json"].map(String::from);
         let text = cli.run(&args).await.unwrap_or_default();
         serde_json::from_str::<serde_json::Value>(&text).unwrap_or_default()[0]["status"]["state"]
@@ -570,11 +588,11 @@ async fn a_sweep_removes_only_this_nodes_superseded_images() {
             .unwrap_or("none")
             .to_string()
     }
-    let cli = crate::provider::apple::SystemCli::default();
+    let cli = SystemCli::default();
     let mut cfg = Config::default();
     cfg.runtime.kind = crate::config::RuntimeKind::Apple;
-    let b = AppleBackend::new(&std::sync::Arc::new(cfg.clone()));
-    if let Some(why) = AppleBackend::unavailable(&b).await {
+    let b = AppleDriver::from_config(&std::sync::Arc::new(cfg.clone()), &Ctx::default());
+    if let Some(why) = AppleDriver::unavailable(&b).await {
         panic!("{why}");
     }
     let builder_before = status(&cli).await;
@@ -713,7 +731,11 @@ async fn while_the_node_fetches_its_bundles_the_check_is_pending_not_fetching() 
     };
     assert!(!bundle.exists(), "{}", bundle.display());
     let fake = Arc::new(Fake::default());
-    let backend = AppleBackend::with_cli(&std::sync::Arc::new(cfg.clone()), fake.clone());
+    let backend = AppleDriver::from_config_with_cli(
+        &std::sync::Arc::new(cfg.clone()),
+        &Ctx::default(),
+        fake.clone(),
+    );
 
     let report = tokio::time::timeout(
         std::time::Duration::from_secs(5),
@@ -791,7 +813,8 @@ impl ContainerCli for Saving {
 
 #[test]
 fn the_shared_cli_saves_through_the_one_it_wraps() {
-    let shared = Shared(Arc::new(Saving));
+    let driver = AppleDriver::with_cli(AppleOptions::default(), Box::new(Saving));
+    let shared = driver.build_driver().cli;
     let mut archive = String::new();
     std::io::Read::read_to_string(&mut shared.save("snap").unwrap(), &mut archive).unwrap();
     assert_eq!(archive, "archive of snap");

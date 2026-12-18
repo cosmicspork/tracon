@@ -74,6 +74,21 @@ impl Boundary {
         }
     }
 
+    /// A failure of the node's store with `volume`, worded as each runtime's
+    /// volumes always have been: where the store keeps every volume the
+    /// error names it, and beside the driver's own volumes it says `prefix`.
+    fn store_error(
+        &self,
+        prefix: &str,
+        volume: &str,
+        error: impl std::fmt::Display,
+    ) -> BoundaryError {
+        match self.driver.volumes() {
+            None => BoundaryError::Other(format!("{volume}: {error}")),
+            Some(_) => BoundaryError::Other(format!("{prefix}{error}")),
+        }
+    }
+
     /// The driver's volumes, for one the node does not keep.
     fn volumes(&self, volume: &str) -> Result<&dyn super::Volumes, BoundaryError> {
         self.driver.volumes().ok_or_else(|| {
@@ -313,7 +328,7 @@ impl Backend for Boundary {
             Some(store) if self.driver.volumes().is_none() || store.holds(source) => store
                 .clone_volume(source, destination)
                 .await
-                .map_err(|e| BoundaryError::Other(format!("copy {source}: {e}"))),
+                .map_err(|e| self.store_error(&format!("copy {source}: "), source, e)),
             _ => {
                 self.volumes(source)?
                     .clone_volume(source, destination)
@@ -339,7 +354,7 @@ impl Backend for Boundary {
             crate::boundary::refuse_live(volume)?;
             return store
                 .remove(volume)
-                .map_err(|e| BoundaryError::Other(e.to_string()));
+                .map_err(|e| self.store_error("", volume, e));
         }
         self.volumes(volume)?.remove(volume).await
     }

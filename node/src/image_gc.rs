@@ -1073,7 +1073,7 @@ fn pass(images: &[Image], k: &Knowledge, failed: &HashMap<String, String>) -> Ve
 /// an image's size, and what removing it frees, is its arm64 manifests'.
 pub mod apple {
     use super::*;
-    use crate::provider::apple::{CliError, ContainerCli};
+    use crate::driver::apple::{CliError, ContainerCli};
 
     /// One image, and its arm64 manifests with their sizes: what removing
     /// it frees is the manifests no image that stays also holds.
@@ -1136,7 +1136,7 @@ pub mod apple {
                 .flatten()
                 .filter(|v| {
                     v["platform"]["os"] == "linux"
-                        && v["platform"]["architecture"] == crate::boundary::apple::VM_ARCH
+                        && v["platform"]["architecture"] == crate::driver::apple::VM_ARCH
                 })
                 .collect();
             let manifests: Vec<(String, u64)> = variants
@@ -2003,7 +2003,7 @@ mod tests {
         use async_trait::async_trait;
 
         use super::*;
-        use crate::provider::apple::{CliError, ContainerCli};
+        use crate::driver::apple::{CliError, ContainerCli};
 
         /// One entry of `container image list`: a name, the image it names,
         /// that image's arm64 manifest and its labels.

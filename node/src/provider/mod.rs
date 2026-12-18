@@ -30,12 +30,10 @@
 //!   hands each connection to the handle whose [`Bootstrap::run`] the token
 //!   was issued for.
 
-pub mod apple;
 pub mod capabilities;
 pub mod described;
 pub mod kubernetes;
 pub mod memory;
-pub mod oci_layout;
 pub mod placement;
 pub mod probe;
 pub mod requirements;

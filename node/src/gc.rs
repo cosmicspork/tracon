@@ -906,7 +906,7 @@ async fn sweep_images(
 ) -> Result<Vec<crate::image_gc::Swept>, String> {
     match backend.kind() {
         "apple" => {
-            let cli = crate::provider::apple::SystemCli {
+            let cli = crate::driver::apple::SystemCli {
                 bin: cfg.runtime.apple.container.clone(),
             };
             crate::image_gc::apple::sweep(&cli, knowledge, apply).await
@@ -974,10 +974,10 @@ fn log_reclaimable(swept: &[crate::image_gc::Swept], applied: bool) {
 async fn builder_items(backend: &dyn Backend, cfg: &Config, sweep: &Sweep) -> Vec<Item> {
     match backend.kind() {
         "apple" => {
-            let cli = crate::provider::apple::SystemCli {
+            let cli = crate::driver::apple::SystemCli {
                 bin: cfg.runtime.apple.container.clone(),
             };
-            vec![apple_builder(&cli, &crate::provider::apple::builder_disk(), sweep).await]
+            vec![apple_builder(&cli, &crate::driver::apple::builder_disk(), sweep).await]
         }
         "podman" => {
             let mut items = Vec::new();
@@ -1106,13 +1106,13 @@ pub fn kubernetes_builder(builder: &crate::config::KubeBuilder) -> Item {
 
 /// `container`'s builder VM as one item: its disk's allocated size, and
 /// with `builder` and `apply`, deleted while it is stopped
-/// (`provider::apple::reclaim_builder`).
+/// (`driver::apple::reclaim_builder`).
 pub async fn apple_builder(
-    cli: &dyn crate::provider::apple::ContainerCli,
+    cli: &dyn crate::driver::apple::ContainerCli,
     disk: &Path,
     sweep: &Sweep,
 ) -> Item {
-    use crate::provider::apple::{self as apple, BuilderStatus};
+    use crate::driver::apple::{self as apple, BuilderStatus};
     let measured = apple::measure_builder(cli, disk).await;
     let size = match (&measured.on_disk, measured.state) {
         (Some(bytes), _) => format!("{} on this Mac's disk", crate::gc_schedule::bytes(*bytes)),
@@ -1285,8 +1285,8 @@ mod tests {
     }
 
     #[async_trait::async_trait]
-    impl crate::provider::apple::ContainerCli for AppleBuilder {
-        async fn run(&self, args: &[String]) -> Result<String, crate::provider::apple::CliError> {
+    impl crate::driver::apple::ContainerCli for AppleBuilder {
+        async fn run(&self, args: &[String]) -> Result<String, crate::driver::apple::CliError> {
             match args[1].as_str() {
                 "status" => Ok(serde_json::json!([
                     {"id": "buildkit", "status": {"state": *self.state.lock().unwrap()}}

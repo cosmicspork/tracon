@@ -19,12 +19,12 @@ use tracon_sandbox::node::{SandboxServer, ServerOptions};
 use tracon_sandbox::protocol::SpawnSpec;
 use tracon_sandbox::tls::NodeIdentity;
 
-use super::apple::{AppleOptions, AppleProvider, BUNDLE_TARGET};
 use super::capabilities::{Dns, Route};
 use super::kubernetes::{KubeSandboxOptions, KubeSandboxProvider};
 use super::{
     Bootstrap, Capabilities, CreateSpec, Handle, ProviderKind, Resources, SandboxProvider,
 };
+use crate::driver::BUNDLE_TARGET;
 
 /// How long the sandbox has to start and take the node's connection.
 const CONNECT_WITHIN: Duration = Duration::from_secs(60);
@@ -94,15 +94,10 @@ pub async fn run(options: ProbeOptions) -> Result<()> {
         _ => options.name.clone(),
     };
     let provider: Box<dyn SandboxProvider> = match options.provider {
-        ProviderKind::Apple => Box::new(AppleProvider::new(AppleOptions {
-            bundle: bundle.clone(),
-            socket_dir: AppleOptions::default_socket_dir(),
-            limit: None,
-            ..AppleOptions::default()
-        })),
+        ProviderKind::Kubernetes => Box::new(kubernetes(&cfg, &bundle).await?),
         // The boundary this node's configuration describes: its network,
         // gateway and proxy, as a session's sandbox gets them.
-        kind @ ProviderKind::Podman => {
+        kind => {
             let mut cfg = cfg.clone();
             cfg.sandbox.bundle = Some(bundle.clone());
             let cfg = std::sync::Arc::new(cfg);
@@ -111,7 +106,6 @@ pub async fn run(options: ProbeOptions) -> Result<()> {
             let driver = (def.build)(&cfg, &Default::default());
             Box::new(crate::driver::AsProvider::new(driver, &cfg.harness.id))
         }
-        ProviderKind::Kubernetes => Box::new(kubernetes(&cfg, &bundle).await?),
     };
     let supervisor = bundle.join("bin/tracon-sandbox");
     if !supervisor.is_file() {

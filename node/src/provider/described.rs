@@ -2,12 +2,12 @@
 //! keys that size its sandboxes and the figures `node.toml` gives them, and
 //! the words the node uses for it. Shared code asks this rather than
 //! deciding by the runtime's kind; each runtime's own module holds its
-//! answer (a driver's, as `driver::registry` lists it; `apple::DESCRIBED`,
+//! answer (a driver's, as `driver::registry` lists it;
 //! `kubernetes::DESCRIBED`).
 
 use super::capabilities::Capabilities;
 use super::ProviderKind;
-use crate::config::{Config, RuntimeKind};
+use crate::config::Config;
 
 /// One runtime, as it describes itself whatever its configuration.
 #[derive(Debug)]
@@ -113,10 +113,7 @@ pub fn of(kind: ProviderKind) -> &'static Described {
     if let Some(def) = crate::driver::registry::of(kind) {
         return def.described;
     }
-    match kind {
-        ProviderKind::Apple => &super::apple::DESCRIBED,
-        _ => &super::kubernetes::DESCRIBED,
-    }
+    &super::kubernetes::DESCRIBED
 }
 
 /// The runtime `cfg` runs its sessions on (`[runtime] kind`), for code that
@@ -125,10 +122,7 @@ pub fn for_config(cfg: &Config) -> &'static Described {
     if let Some(def) = crate::driver::registry::find(cfg.runtime.kind.as_str()) {
         return def.described;
     }
-    match cfg.runtime.kind {
-        RuntimeKind::Apple => &super::apple::DESCRIBED,
-        _ => &super::kubernetes::DESCRIBED,
-    }
+    &super::kubernetes::DESCRIBED
 }
 
 /// What `cfg` gives the sandboxes of the runtime it names.
@@ -145,6 +139,7 @@ pub(crate) fn size(value: &str) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::RuntimeKind;
 
     #[test]
     fn each_kind_describes_itself() {
