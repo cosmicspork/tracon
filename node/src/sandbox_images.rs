@@ -420,10 +420,10 @@ pub async fn inputs(
     repo: &Path,
     environment: &RepoEnvironment,
 ) -> Result<SnapshotInputs, String> {
-    let builder = backend
-        .image_builder()
+    let images = backend
+        .image_store()
         .ok_or_else(|| format!("the {} runtime keeps no images", backend.kind()))?;
-    let image = builder
+    let image = images
         .identity(&environment.image)
         .await
         .ok_or_else(|| format!("the image {} is not here", environment.image))?;
@@ -487,7 +487,7 @@ pub async fn current(
         .flatten()
         .filter(|row| row.recipe_hash == key)?;
     backend
-        .image_builder()?
+        .image_store()?
         .exists(&row.image)
         .await
         .then_some(row.image)
@@ -817,14 +817,14 @@ async fn make_snapshot(
             // Apple's provider names the snapshot by digest itself.
             let pinned = match reference.contains("@sha256:") {
                 true => reference,
-                false => match backend.image_builder() {
-                    Some(builder) => builder.identity(&reference).await.unwrap_or(reference),
+                false => match backend.image_store() {
+                    Some(images) => images.identity(&reference).await.unwrap_or(reference),
                     None => reference,
                 },
             };
             let _ = store.finish_repo_image(&row, Ok(&pinned), "", &[]);
-            if let Some(builder) = backend.image_builder() {
-                crate::repo_image::supersede(builder, store, repo, SNAPSHOT).await;
+            if let Some(images) = backend.image_store() {
+                crate::repo_image::supersede(images, store, repo, SNAPSHOT).await;
             }
             record_seed(&environment.cache_volume, &pinned);
             tracing::info!(repo = %repo.display(), snapshot = %pinned, "prepared the repository and snapshotted it");

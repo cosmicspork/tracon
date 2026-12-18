@@ -15,7 +15,9 @@ use std::time::Duration;
 use sha2::{Digest, Sha256};
 use tokio::sync::Mutex as AsyncMutex;
 
-use crate::boundary::{Backend, BuildFailure, BuiltImage, ImageBuild, ImageBuilder, Presence};
+use crate::boundary::{
+    Backend, BuildFailure, BuiltImage, ImageBuild, ImageBuilder, ImageStore, Presence, StepsBuilder,
+};
 use crate::config::{Config, Repo};
 use crate::runner::{Runner, RunnerCommand};
 use crate::store::{RepoImageStart, Store};
@@ -881,10 +883,10 @@ pub async fn session_image(
     if let Some(refused) = refusal(repo, entry).await {
         return Err(refused);
     }
-    let toolchain = match (&entry.image, &entry.dockerfile, backend.image_builder()) {
+    let toolchain = match (&entry.image, &entry.dockerfile, backend.image_store()) {
         (None, None, _) if entry.build.is_empty() => crate::environment::harness_image(cfg),
-        (_, _, Some(builder)) => {
-            match repository_base(backend, cfg, store, repo, entry, builder, building).await {
+        (_, _, Some(images)) => {
+            match repository_base(backend, cfg, store, repo, entry, images, building).await {
                 Ok(base) => base,
                 Err(aside) => return Ok(aside),
             }
@@ -930,7 +932,7 @@ async fn repository_base(
     store: &Arc<Store>,
     repo: &Path,
     entry: &Repo,
-    builder: &dyn ImageBuilder,
+    images: &dyn ImageStore,
     building: &(dyn Fn() + Send + Sync),
 ) -> Result<String, SessionImage> {
     Ok(match &entry.image {
@@ -939,7 +941,7 @@ async fn repository_base(
             let repo_path = repo.to_string_lossy();
             // A registry that cannot be asked keeps what is standing.
             let standing = match store.ready_repo_image(&repo_path, BASE).ok().flatten() {
-                Some(row) if builder.presence(&row.image).await != Presence::Absent => Some(row),
+                Some(row) if images.presence(&row.image).await != Presence::Absent => Some(row),
                 _ => None,
             };
             match standing {
@@ -969,6 +971,43 @@ async fn repository_base(
             }
         }
     })
+}
+
+/// What a runtime keeps a repository's images in and makes them with.
+pub struct Makers<'a> {
+    kind: &'static str,
+    pub store: &'a dyn ImageStore,
+    /// What builds a Dockerfile, where the runtime has one.
+    pub builder: Option<&'a dyn ImageBuilder>,
+    /// What makes `build` steps into an image, or what the runtime lacks
+    /// for them.
+    pub steps: Result<&'a dyn StepsBuilder, String>,
+}
+
+impl<'a> Makers<'a> {
+    /// `backend`'s, where it keeps repository images at all.
+    pub fn of(backend: &'a dyn Backend) -> Option<Self> {
+        Some(Self {
+            kind: backend.kind(),
+            store: backend.image_store()?,
+            builder: backend.image_builder(),
+            steps: backend.steps_builder(),
+        })
+    }
+
+    /// Why `recipe` cannot be built on this runtime at all, said before
+    /// anything is staged or recorded against it.
+    fn lacking(&self, recipe: &Recipe) -> Option<String> {
+        match recipe.steps.is_empty() {
+            false => self.steps.as_ref().err().cloned(),
+            true => self.builder.is_none().then(|| {
+                format!(
+                    "the {} runtime cannot build a Dockerfile: it has no image builder",
+                    self.kind
+                )
+            }),
+        }
+    }
 }
 
 /// What a build is counted as in `tracon_image_builds_total`.
@@ -1027,7 +1066,7 @@ async fn resolve_base(
     if let Some(reason) = refusal(repo, &entry).await {
         return Ensured::Unavailable { reason };
     }
-    let Some(builder) = backend.image_builder() else {
+    let Some(makers) = Makers::of(backend) else {
         return Ensured::Unavailable {
             reason: format!("the {} runtime cannot build images", backend.kind()),
         };
@@ -1040,7 +1079,7 @@ async fn resolve_base(
         .chain(commands.prepare)
         .collect();
     ensure_with(
-        builder,
+        &makers,
         runner.as_ref(),
         cfg,
         store,
@@ -1180,7 +1219,7 @@ pub async fn environment(
 /// were given.
 #[allow(clippy::too_many_arguments)]
 async fn ensure_with(
-    builder: &dyn ImageBuilder,
+    makers: &Makers<'_>,
     runner: &dyn Runner,
     cfg: &Config,
     store: &Store,
@@ -1205,7 +1244,7 @@ async fn ensure_with(
     // An image the runtime pruned is not one a run can use. One a registry
     // could not be asked about is used as it stands.
     let presence = match &ready {
-        Some(row) => builder.presence(&row.image).await,
+        Some(row) => makers.store.presence(&row.image).await,
         None => Presence::Absent,
     };
     let standing = ready.filter(|_| presence != Presence::Absent);
@@ -1243,7 +1282,7 @@ async fn ensure_with(
                     .into(),
             );
         }
-        tried = built_for_trial(builder, store, repo, &recipe.hash).await;
+        tried = built_for_trial(makers.store, store, repo, &recipe.hash).await;
         let latest = store.latest_repo_image(&repo_path, BASE).ok().flatten();
         if let Some(failed) = latest.filter(|row| {
             tried.is_none() && row.status == "failed" && row.recipe_hash == recipe.hash
@@ -1261,7 +1300,10 @@ async fn ensure_with(
                 return fallback(why);
             }
         }
-        if let Some(why) = builder.unavailable().await {
+        if let Some(why) = makers.lacking(&recipe) {
+            return fallback(why);
+        }
+        if let Some(why) = makers.store.unavailable().await {
             return fallback(cool(repo, &recipe.hash, &why));
         }
     }
@@ -1281,7 +1323,7 @@ async fn ensure_with(
         Some(tried) => Ok(tried),
         None => {
             tracing::info!(repo = %repo.display(), recipe = %recipe.hash, "building repository image");
-            build(builder, cfg, store, repo, &recipe, &id).await
+            build(makers, cfg, store, repo, &recipe, &id).await
         }
     };
     match built {
@@ -1295,7 +1337,7 @@ async fn ensure_with(
             );
             let _ = store.set_repo_image_parent(&id, &built.source);
             warm(repo, &recipe.hash);
-            supersede(builder, store, repo, BASE).await;
+            supersede(makers.store, store, repo, BASE).await;
             if let Some(backend) = warm_in {
                 let _settling = Settling::start(repo, &recipe.hash);
                 warm_base_cache(backend, cfg, store, repo).await;
@@ -1335,8 +1377,8 @@ fn settle_failure(store: &Store, id: &str, failure: &BuildFailure) {
 /// stands on, and nothing this node did not build: a snapshot's image is
 /// removed with it only when it is a repository image of this node's, never
 /// the stock base.
-pub(crate) async fn supersede(builder: &dyn ImageBuilder, store: &Store, repo: &Path, kind: &str) {
-    let depth = match builder.retains_previous() {
+pub(crate) async fn supersede(images: &dyn ImageStore, store: &Store, repo: &Path, kind: &str) {
+    let depth = match images.retains_previous() {
         true => 2,
         false => 1,
     };
@@ -1379,7 +1421,7 @@ pub(crate) async fn supersede(builder: &dyn ImageBuilder, store: &Store, repo: &
     }
     for image in doomed {
         if !image.is_empty() && !kept.contains(image.as_str()) {
-            builder.remove(&image).await;
+            images.remove(&image).await;
         }
     }
 }
@@ -1402,7 +1444,7 @@ fn source_of(
 
 /// The image a trial built from `recipe_hash`, if the runtime still holds it.
 async fn built_for_trial(
-    builder: &dyn ImageBuilder,
+    images: &dyn ImageStore,
     store: &Store,
     repo: &Path,
     recipe_hash: &str,
@@ -1412,7 +1454,7 @@ async fn built_for_trial(
         .ok()
         .flatten()
         .filter(|row| row.recipe_hash == recipe_hash)?;
-    (builder.presence(&row.image).await != Presence::Absent).then_some(Built {
+    (images.presence(&row.image).await != Presence::Absent).then_some(Built {
         image: BuiltImage {
             image: row.image,
             log_tail: row.log_tail,
@@ -1425,7 +1467,7 @@ async fn built_for_trial(
 /// same Dockerfile and context runs in without building anything: the
 /// repository's own, or one an earlier trial built.
 pub async fn already_built(
-    builder: &dyn ImageBuilder,
+    images: &dyn ImageStore,
     store: &Store,
     repo: &Path,
     recipe_hash: &str,
@@ -1436,11 +1478,11 @@ pub async fn already_built(
         .flatten()
         .filter(|row| row.recipe_hash == recipe_hash);
     if let Some(row) = base {
-        if builder.presence(&row.image).await != Presence::Absent {
+        if images.presence(&row.image).await != Presence::Absent {
             return Some(row.image);
         }
     }
-    built_for_trial(builder, store, repo, recipe_hash)
+    built_for_trial(images, store, repo, recipe_hash)
         .await
         .map(|built| built.image.image)
 }
@@ -1453,7 +1495,7 @@ pub async fn already_built(
 /// A build runs with the network, outside the boundary, so only a trial the
 /// operator allowed calls this. Only the newest trial image is kept.
 pub async fn build_for_trial(
-    builder: &dyn ImageBuilder,
+    makers: &Makers<'_>,
     cfg: &Config,
     store: &Store,
     repo: &Path,
@@ -1468,13 +1510,16 @@ pub async fn build_for_trial(
     let _building = lock.lock().await;
     // Built while this waited for the lock: by an earlier trial, or by the
     // repository's own entry.
-    if let Some(image) = already_built(builder, store, repo, &recipe.hash).await {
+    if let Some(image) = already_built(makers.store, store, repo, &recipe.hash).await {
         return Ok(BuiltImage {
             image,
             log_tail: String::new(),
         });
     }
-    if let Some(why) = builder.unavailable().await {
+    if let Some(why) = makers.lacking(recipe) {
+        return Err(failed(why));
+    }
+    if let Some(why) = makers.store.unavailable().await {
         return Err(BuildFailure::transient(why));
     }
     let repo_path = repo.to_string_lossy();
@@ -1490,14 +1535,14 @@ pub async fn build_for_trial(
         .start_repo_image(&started)
         .map_err(|error| failed(error.to_string()))?;
     tracing::info!(repo = %repo.display(), recipe = %recipe.hash, "building repository image for a trial");
-    match build(builder, cfg, store, repo, recipe, &id).await {
+    match build(makers, cfg, store, repo, recipe, &id).await {
         Ok(built) => {
             let _ =
                 store.finish_repo_image(&id, Ok(&built.image.image), &built.image.log_tail, &[]);
             let _ = store.set_repo_image_parent(&id, &built.source);
             // The trial image this replaces, unless the repository's own
             // entry has since adopted it: an adopted image is a kept build's.
-            supersede(builder, store, repo, TRIAL).await;
+            supersede(makers.store, store, repo, TRIAL).await;
             Ok(built.image)
         }
         Err(failure) => {
@@ -1509,8 +1554,8 @@ pub async fn build_for_trial(
 }
 
 /// A directory to stage one build in, where the builder wants it.
-fn stage_dir(builder: &dyn ImageBuilder) -> std::io::Result<tempfile::TempDir> {
-    match builder.scratch_dir() {
+fn stage_dir(images: &dyn ImageStore) -> std::io::Result<tempfile::TempDir> {
+    match images.scratch_dir() {
         Some(scratch) => {
             std::fs::create_dir_all(&scratch)?;
             tempfile::tempdir_in(scratch)
@@ -1548,7 +1593,7 @@ struct Built {
 /// is the row the build is recorded as, which its tags carry
 /// ([`build_tag`]).
 async fn build(
-    builder: &dyn ImageBuilder,
+    makers: &Makers<'_>,
     cfg: &Config,
     store: &Store,
     repo: &Path,
@@ -1556,15 +1601,23 @@ async fn build(
     id: &str,
 ) -> Result<Built, BuildFailure> {
     let begun = std::time::Instant::now();
-    let built = match recipe.steps.is_empty() {
-        true => build_base(builder, cfg, store, repo, recipe, id).await,
-        false => build_steps(builder, repo, recipe, id).await,
+    let lacking = |why: String| BuildFailure {
+        error: why,
+        ..Default::default()
+    };
+    let built = match (recipe.steps.is_empty(), makers.builder, &makers.steps) {
+        (true, Some(builder), _) => {
+            build_base(makers.store, builder, cfg, store, repo, recipe, id).await
+        }
+        (false, _, Ok(steps)) => build_steps(makers.store, *steps, repo, recipe, id).await,
+        _ => Err(lacking(makers.lacking(recipe).unwrap_or_default())),
     };
     count_build(BASE, repo, built.as_ref().err(), begun);
     built.map_err(crate::gc::with_disk_full_hint)
 }
 
 async fn build_base(
+    images: &dyn ImageStore,
     builder: &dyn ImageBuilder,
     cfg: &Config,
     store: &Store,
@@ -1578,7 +1631,7 @@ async fn build_base(
         ..Default::default()
     };
     let dir = repo.to_string_lossy();
-    let stage = stage_dir(builder).map_err(|e| staged(e.to_string()))?;
+    let stage = stage_dir(images).map_err(|e| staged(e.to_string()))?;
     let dockerfile = crate::review::blob(
         &dir,
         &format!("{}:{}", recipe.source_commit, recipe.dockerfile),
@@ -1591,7 +1644,7 @@ async fn build_base(
         None => dockerfile,
     };
     std::fs::write(&containerfile, dockerfile).map_err(|e| staged(e.to_string()))?;
-    let scratch = builder.scratch_dir().unwrap_or_else(std::env::temp_dir);
+    let scratch = images.scratch_dir().unwrap_or_else(std::env::temp_dir);
     let context = crate::review::snapshot_candidate_in(
         &scratch,
         &dir,
@@ -1635,7 +1688,7 @@ async fn build_base(
                 .map(|rows| rows.iter().any(|row| row.parent_image == source.image))
                 .unwrap_or(true);
             if !stands {
-                builder.remove(&source.image).await;
+                images.remove(&source.image).await;
             }
             return Err(failure);
         }
@@ -1728,12 +1781,14 @@ async fn steps_recipe(repo: &Path, entry: &Repo, base: &str) -> Result<Recipe, S
     })
 }
 
-/// The Containerfile `steps` are built from: each a `RUN` of its own as
-/// root, so a failure names the step, in exec form so a step's quotes and
-/// newlines reach the shell as written; then back to the base's own user,
-/// home and directory, as every sandbox runs. The steps run with root's own
-/// home, so a tool that writes under `$HOME` (`uv`'s cache, say) leaves
-/// nothing root owns in the harness's.
+/// The Containerfile `steps` are built from where a builder builds them
+/// (a runtime whose builder does not runs them in a sandbox as this has
+/// them, `driver::build_steps`): each a `RUN` of its own as root, so a
+/// failure names the step, in exec form so a step's quotes and newlines
+/// reach the shell as written; then back to the base's own user, home and
+/// directory, as every sandbox runs. The steps run with root's own home, so
+/// a tool that writes under `$HOME` (`uv`'s cache, say) leaves nothing root
+/// owns in the harness's.
 pub(crate) fn steps_containerfile(base: &str, steps: &[String]) -> String {
     let mut out = format!("FROM {base}\nUSER 0:0\nENV HOME=/root\n");
     for step in steps {
@@ -1750,9 +1805,10 @@ pub(crate) fn steps_containerfile(base: &str, steps: &[String]) -> String {
 
 /// Build the repository's image from its `build` steps: one image, the base
 /// and the steps, with nothing layered over it. The steps reach only the
-/// recipe's hosts, where the builder can hold them to that.
+/// recipe's hosts, where the runtime can hold them to that.
 async fn build_steps(
-    builder: &dyn ImageBuilder,
+    images: &dyn ImageStore,
+    builder: &dyn StepsBuilder,
     repo: &Path,
     recipe: &Recipe,
     id: &str,
@@ -1762,7 +1818,7 @@ async fn build_steps(
         log_tail: String::new(),
         ..Default::default()
     };
-    let stage = stage_dir(builder).map_err(|e| staged(e.to_string()))?;
+    let stage = stage_dir(images).map_err(|e| staged(e.to_string()))?;
     let containerfile = stage.path().join("Steps.Containerfile");
     std::fs::write(
         &containerfile,
@@ -1968,6 +2024,21 @@ mod tests {
                 log_tail: "built".into(),
             })
         }
+    }
+
+    #[async_trait]
+    impl StepsBuilder for FakeBuilder {
+        async fn build_steps(
+            &self,
+            build: ImageBuild<'_>,
+            steps: &crate::boundary::StepsBuild<'_>,
+        ) -> Result<BuiltImage, BuildFailure> {
+            ImageBuilder::build_steps(self, build, steps).await
+        }
+    }
+
+    #[async_trait]
+    impl ImageStore for FakeBuilder {
         async fn exists(&self, image: &str) -> bool {
             !*self.pruned.lock().unwrap() && (!self.tagged || self.resolves(image))
         }
@@ -2033,9 +2104,19 @@ mod tests {
         }
     }
 
+    /// `builder` as everything a runtime makes images with.
+    fn makers(builder: &FakeBuilder) -> Makers<'_> {
+        Makers {
+            kind: "fake",
+            store: builder,
+            builder: Some(builder),
+            steps: Ok(builder),
+        }
+    }
+
     async fn ensure(builder: &FakeBuilder, store: &Store, repo: &Path, force: bool) -> Ensured {
         ensure_with(
-            builder,
+            &makers(builder),
             &LocalRunner,
             &Config::pod_hosted(),
             store,
@@ -2444,7 +2525,7 @@ mod tests {
             already_built(&builder, &store, repo, &first.hash).await,
             None
         );
-        let tried = build_for_trial(&builder, &cfg, &store, repo, &first)
+        let tried = build_for_trial(&makers(&builder), &cfg, &store, repo, &first)
             .await
             .unwrap();
         assert_eq!(builder.builds.lock().unwrap().len(), 2);
@@ -2455,7 +2536,7 @@ mod tests {
         // Tried, not taken: nothing runs the repository's work in it yet.
         assert!(store.ready_repo_image(&repo_path, BASE).unwrap().is_none());
         // Asked again, it is not built twice.
-        build_for_trial(&builder, &cfg, &store, repo, &first)
+        build_for_trial(&makers(&builder), &cfg, &store, repo, &first)
             .await
             .unwrap();
         assert_eq!(builder.builds.lock().unwrap().len(), 2);
@@ -2487,7 +2568,7 @@ mod tests {
             let next = recipe(repo, &entry(repo), &pod()).await.unwrap();
             assert_ne!(next.hash, first.hash);
             images.push(
-                build_for_trial(&builder, &cfg, &store, repo, &next)
+                build_for_trial(&makers(&builder), &cfg, &store, repo, &next)
                     .await
                     .unwrap()
                     .image,
@@ -2553,7 +2634,7 @@ mod tests {
             ..entry(repo)
         };
         let unavailable = ensure_with(
-            &builder,
+            &makers(&builder),
             &LocalRunner,
             &Config::pod_hosted(),
             &store,
@@ -2713,11 +2794,20 @@ mod tests {
         fn runner_for(&self, _id: &str, _extra: Vec<crate::runner::Mount>) -> Arc<dyn Runner> {
             Arc::new(ProbeRunner::saying("1 (Claude Code)", 0))
         }
+        fn image_store(&self) -> Option<&dyn ImageStore> {
+            match *self.builder.absent.lock().unwrap() {
+                true => None,
+                false => Some(&self.builder),
+            }
+        }
         fn image_builder(&self) -> Option<&dyn ImageBuilder> {
             match *self.builder.absent.lock().unwrap() {
                 true => None,
                 false => Some(&self.builder),
             }
+        }
+        fn steps_builder(&self) -> Result<&dyn StepsBuilder, String> {
+            Ok(&self.builder)
         }
         async fn import_volume(
             &self,
@@ -3055,7 +3145,9 @@ WORKDIR /work
             .unwrap();
         let builder = FakeBuilder::default();
         let id = uuid::Uuid::now_v7().to_string();
-        let built = build_steps(&builder, &repo, &recipe, &id).await.unwrap();
+        let built = build_steps(&builder, &builder, &repo, &recipe, &id)
+            .await
+            .unwrap();
         assert!(built.source.is_empty(), "no source image to remove with it");
         let builds = builder.builds.lock().unwrap();
         assert_eq!(builds.len(), 1, "one image, nothing layered over it");

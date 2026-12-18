@@ -5,24 +5,32 @@
 //! any driver.
 //!
 //! A driver assumes neither a local container store nor a builder: what only
-//! some runtimes have (committing a sandbox as an image, building one, named
-//! volumes of their own, an image store and a builder's cache for `tracon
-//! gc` to sweep) is an optional part ([`Driver::snapshots`],
-//! [`Driver::builder`], [`Driver::volumes`], [`Driver::images`],
-//! [`Driver::build_cache`]). Nothing runs a command through
-//! a driver: a command runs over the sandbox protocol, on the
-//! [`SandboxConn`] the driver hands back.
+//! some runtimes have (committing a sandbox as an image, a sandbox run as
+//! root to commit, a store of the images the node makes, building an image,
+//! named volumes of their own, an image store and a builder's cache for
+//! `tracon gc` to sweep) is an optional part ([`Driver::snapshots`],
+//! [`Driver::as_root`], [`Driver::image_store`], [`Driver::builder`],
+//! [`Driver::volumes`], [`Driver::images`], [`Driver::build_cache`]).
+//! Nothing runs a command through a driver: a command runs over the sandbox
+//! protocol, on the [`SandboxConn`] the driver hands back.
+//!
+//! A repository's `build` steps are built by the runtime's builder where it
+//! builds them itself, and otherwise run in a root sandbox that is then
+//! snapshotted, as a `prepare` is; [`build_steps`] decides which from what
+//! the driver declares. A builder is what a Dockerfile needs.
 //!
 //! Each driver is one module here and one line in [`registry::DRIVERS`].
 
 pub mod apple;
 pub(crate) mod boundary;
+pub(crate) mod build_steps;
 pub mod kubernetes;
 pub mod podman;
 pub mod registry;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -31,7 +39,9 @@ use tracon_sandbox::node::{SandboxConn, SandboxServer};
 pub use boundary::{protocol_runner, Boundary};
 pub use registry::{Ctx, Def};
 
-pub use crate::boundary::{BoundaryError, BoundaryReport, HarnessImage, ImageBuilder};
+pub use crate::boundary::{
+    BoundaryError, BoundaryReport, HarnessImage, ImageBuilder, ImageStore, StepsBuilder,
+};
 pub use crate::boundary::{TransferInfo, VolumeInfo};
 pub use crate::provider::described::Described;
 pub use crate::provider::{
@@ -270,8 +280,23 @@ pub trait Driver: Send + Sync {
         None
     }
 
-    /// Building an image where the node's runs will find it, for a
-    /// repository's own (`[[repo]] dockerfile`, `build`).
+    /// A driver like this one whose sandboxes run as root, with none of the
+    /// node's environment, service bundles or limits: what a repository's
+    /// `build` steps run in before [`Self::snapshots`] saves the sandbox,
+    /// where the runtime's builder does not build them ([`build_steps`]).
+    fn as_root(&self) -> Option<Arc<dyn Driver>> {
+        None
+    }
+
+    /// Where the runtime keeps the images the node builds or snapshots
+    /// there, asked after by every repository image and snapshot.
+    fn image_store(&self) -> Option<&dyn ImageStore> {
+        None
+    }
+
+    /// Building an image from a Containerfile where the node's runs will
+    /// find it: a repository's own (`[[repo]] dockerfile`), and its `build`
+    /// steps where [`ImageBuilder::builds_steps`] says it builds them.
     fn builder(&self) -> Option<&dyn ImageBuilder> {
         None
     }

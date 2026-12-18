@@ -39,7 +39,7 @@ use tracon_sandbox::node::{SandboxConn, SandboxServer};
 
 use super::{
     BoundaryError, BoundaryReport, BuildCache, CreateSpec, Ctx, Def, Described, Driver,
-    HarnessImage, ImageBuilder, ImageRef, Images, Observed, Snapshots, Volumes,
+    HarnessImage, ImageBuilder, ImageRef, ImageStore, Images, Observed, Snapshots, Volumes,
 };
 use crate::config::Config;
 use crate::provider::capabilities::{
@@ -308,6 +308,10 @@ impl Driver for PodmanDriver {
     }
 
     fn snapshots(&self) -> Option<&dyn Snapshots> {
+        Some(self)
+    }
+
+    fn image_store(&self) -> Option<&dyn ImageStore> {
         Some(self)
     }
 

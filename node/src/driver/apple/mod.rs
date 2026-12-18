@@ -42,10 +42,9 @@ use tracon_sandbox::node::{SandboxConn, SandboxServer};
 
 use super::{
     BoundaryError, BoundaryReport, BuildCache, CreateSpec, Ctx, Def, Described, Driver,
-    HarnessImage, ImageBuilder, ImageRef, Images, Observed, Snapshots,
+    HarnessImage, ImageBuilder, ImageRef, ImageStore, Images, Observed, Snapshots,
 };
 use crate::config::Config;
-use crate::gateway::proxy::Grants;
 use crate::provider::capabilities::{
     Capabilities, Dns, ImageIdentityKind, Privilege, Route, RuntimeSocket, Tier,
 };
@@ -147,9 +146,6 @@ pub struct AppleDriver {
     /// One `container`, shared with every driver this one makes.
     cli: Arc<dyn ContainerCli>,
     options: AppleOptions,
-    /// Every live per-client grant, served by the node on its egress
-    /// listener and reached through each sandbox's egress tunnel.
-    grants: Grants,
 }
 
 impl AppleDriver {
@@ -162,7 +158,7 @@ impl AppleDriver {
     }
 
     /// As [`Self::from_config`], running `container` through `cli`.
-    pub fn from_config_with_cli(cfg: &Arc<Config>, ctx: &Ctx, cli: Arc<dyn ContainerCli>) -> Self {
+    pub fn from_config_with_cli(cfg: &Arc<Config>, _ctx: &Ctx, cli: Arc<dyn ContainerCli>) -> Self {
         let apple = cfg.runtime.common_of("apple");
         let options = AppleOptions {
             bin: table::settings(cfg).container.clone(),
@@ -180,7 +176,6 @@ impl AppleDriver {
             cfg: cfg.clone(),
             cli,
             options,
-            grants: ctx.grants.clone(),
         }
     }
 
@@ -190,7 +185,6 @@ impl AppleDriver {
             cfg: Arc::new(Config::default()),
             cli: Arc::from(cli),
             options,
-            grants: Default::default(),
         }
     }
 
@@ -305,6 +299,14 @@ impl Driver for AppleDriver {
     }
 
     fn snapshots(&self) -> Option<&dyn Snapshots> {
+        Some(self)
+    }
+
+    fn as_root(&self) -> Option<Arc<dyn Driver>> {
+        Some(Arc::new(self.build_driver()))
+    }
+
+    fn image_store(&self) -> Option<&dyn ImageStore> {
         Some(self)
     }
 

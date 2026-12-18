@@ -275,7 +275,7 @@ async fn a_repository_built_from_steps_prepares_snapshots_and_starts() {
             "FROM {pinned}\nUSER 0:0\n\
              RUN if curl -fsS --max-time 10 https://example.com >/dev/null; then echo reached-$((1+1)); fi\n\
              RUN if curl -fsS --noproxy '*' --max-time 10 https://1.1.1.1 >/dev/null; then echo direct-$((1+1)); fi\n\
-             RUN curl -sS --max-time 10 -o /dev/null -w 'mirror %{{http_code}}\\n' https://archive.ubuntu.com/ubuntu/\n"
+             RUN curl -sS --max-time 10 -o /dev/null -w 'mirror %{{http_code}}\\n' https://archive.ubuntu.com/ubuntu/dists/noble/InRelease\n"
         ),
     )
     .unwrap();

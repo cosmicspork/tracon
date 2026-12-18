@@ -21,7 +21,7 @@ use std::time::Duration;
 
 use k8s_openapi::api::core::v1::Pod;
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
-use tracon::boundary::{BuildFailure, BuiltImage, ImageBuild, ImageBuilder};
+use tracon::boundary::{BuildFailure, BuiltImage, ImageBuild, ImageBuilder, ImageStore};
 use tracon::config::Config;
 use tracon::driver::kubernetes::pod::{KubeSpec, PodEnv, ROLE_LABEL};
 use tracon::driver::kubernetes::{
@@ -635,6 +635,10 @@ impl ImageBuilder for Recording {
             log_tail: String::new(),
         })
     }
+}
+
+#[async_trait::async_trait]
+impl ImageStore for Recording {
     async fn exists(&self, _image: &str) -> bool {
         true
     }

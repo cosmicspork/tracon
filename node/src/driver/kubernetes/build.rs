@@ -22,6 +22,10 @@
 //! **Build steps.** A `[[repo]]` entry's root `build` steps are a
 //! Containerfile the node writes on the pinned stock base
 //! (`repo_image::steps_containerfile`), built and pushed here like any other.
+//! A runtime whose builder does not build them runs them in a root sandbox
+//! and snapshots it (`driver::build_steps`); that would not do here, where a
+//! snapshot carries only a pod's `/cache` and `/work` and would lose what the
+//! steps installed.
 //! Rootless BuildKit runs a step with the daemon's own network, which
 //! nothing here can narrow, so a step is sent through the node instead: each
 //! build gets a grant of the node's per-client egress proxy for exactly the
@@ -53,7 +57,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 
 use crate::boundary::registry::{PushCheck, Reference, Registry};
-use crate::boundary::{BuildFailure, BuiltImage, ImageBuild, ImageBuilder};
+use crate::boundary::{BuildFailure, BuiltImage, ImageBuild, ImageBuilder, ImageStore};
 use crate::driver::kubernetes::table::KubeBuilder;
 
 const LOCAL: &str = "localhost/";
@@ -192,6 +196,10 @@ impl ImageBuilder for Unusable {
     async fn build(&self, _build: ImageBuild<'_>) -> Result<BuiltImage, BuildFailure> {
         Err(BuildFailure::transient(unusable(&self.0)))
     }
+}
+
+#[async_trait]
+impl ImageStore for Unusable {
     /// Said before anything is staged, so a repository's tree is never
     /// materialised for a build that cannot happen.
     async fn unavailable(&self) -> Option<String> {
@@ -573,7 +581,10 @@ impl ImageBuilder for BuildKitBuilder {
         drop(grant);
         built
     }
+}
 
+#[async_trait]
+impl ImageStore for BuildKitBuilder {
     async fn exists(&self, image: &str) -> bool {
         self.registry.exists(&self.resolve(image)).await
     }

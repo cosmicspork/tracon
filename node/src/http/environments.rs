@@ -77,7 +77,7 @@ pub async fn list(State(s): State<AppState>) -> ApiResult<Json<Value>> {
         }));
     }
     Ok(Json(json!({
-        "can_build": s.manager.backend().image_builder().is_some(),
+        "can_build": s.manager.backend().image_store().is_some(),
         "presets": crate::config::egress_presets(),
         "entries": entries,
         "hash": hash,
@@ -352,7 +352,7 @@ pub async fn build(
             repo.display()
         ))
     })?;
-    let Some(builder) = s.manager.backend().image_builder() else {
+    let Some(images) = s.manager.backend().image_store() else {
         return Err(unprocessable(format!(
             "the {} runtime cannot build images",
             s.manager.backend().kind()
@@ -361,7 +361,7 @@ pub async fn build(
     };
     // A builder that cannot build now would build nothing and record
     // nothing, leaving the caller to poll for a build that never starts.
-    if let Some(why) = builder.unavailable().await {
+    if let Some(why) = images.unavailable().await {
         tracing::warn!(repo = %repo.display(), reason = %why, "repository image build refused: the image builder is unavailable");
         return Err(ApiError::new(
             StatusCode::SERVICE_UNAVAILABLE,
