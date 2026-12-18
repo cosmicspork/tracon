@@ -24,6 +24,7 @@
 pub mod apple;
 pub(crate) mod boundary;
 pub(crate) mod build_steps;
+pub mod carrier;
 pub mod kubernetes;
 pub mod podman;
 pub mod registry;
