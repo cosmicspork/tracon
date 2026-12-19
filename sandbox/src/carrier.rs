@@ -37,8 +37,10 @@ pub enum Dial {
     /// `host:port`.
     Tcp(String),
     Unix(PathBuf),
-    /// Listen on this unix socket and take the first connection; after a
-    /// dropped connection, listen there again.
+    /// Listen on this unix socket for the node to connect in. The
+    /// supervisor keeps listening for the whole run: a connection that
+    /// proves to be the node takes over from the one before, and anything
+    /// else is dropped.
     Listen(PathBuf),
     /// A WebSocket to the hub's relay URL, dialled afresh each time.
     WebSocket(RelayUrl),
@@ -76,6 +78,17 @@ impl std::fmt::Display for Dial {
 /// can connect in afterwards. A socket file left by an earlier run of this
 /// sandbox is replaced; anything else at `path` is an error.
 async fn accept_once(path: &Path) -> io::Result<BoxedIo> {
+    let listener = bind_listen(path)?;
+    let accepted = listener.accept().await;
+    drop(listener);
+    let _ = std::fs::remove_file(path);
+    Ok(Box::new(accepted?.0))
+}
+
+/// Listen at `path` for the node to connect in ([`Dial::Listen`]). A socket
+/// file left by an earlier run of this sandbox is replaced; anything else at
+/// `path` is an error. Must be called inside a Tokio runtime.
+pub fn bind_listen(path: &Path) -> io::Result<UnixListener> {
     use std::os::unix::fs::FileTypeExt as _;
     match std::fs::symlink_metadata(path) {
         Ok(meta) if meta.file_type().is_socket() => std::fs::remove_file(path)?,
@@ -91,11 +104,7 @@ async fn accept_once(path: &Path) -> io::Result<BoxedIo> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let listener = UnixListener::bind(path)?;
-    let accepted = listener.accept().await;
-    drop(listener);
-    let _ = std::fs::remove_file(path);
-    Ok(Box::new(accepted?.0))
+    UnixListener::bind(path)
 }
 
 /// The node's end: whichever listener the provider's carrier needs.

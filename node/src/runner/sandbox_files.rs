@@ -1228,24 +1228,34 @@ impl Inner {
                 progress.streamed = Some(streamed.clone());
             }
             let opening = Instant::now();
-            let reader = self
-                .conn
-                .export_reader(&sync.target, sync.mode.exclusions())
-                .await?;
-            let opened = opening.elapsed();
+            let opened = Mutex::new(None);
+            // Each attempt's receive holds both locks until its blocking work
+            // ends; one cut off by a dropped connection is asked for again
+            // once the sandbox is back, into a staging directory of its own.
+            let guard = Arc::new(guard);
+            let store = &self.store;
             let (got, took) = self
-                .store
-                .receive_holding(
-                    &sync.volume,
-                    &sync.sub_path,
-                    &sync.target,
-                    Watched::new(reader, streamed.clone()),
-                    sync.mode,
-                    sync.limits,
-                    &sync.nested,
-                    vec![Box::new(one.clone()), Box::new(guard)],
-                )
+                .conn
+                .export_with(&sync.target, sync.mode.exclusions(), |reader| {
+                    opened
+                        .lock()
+                        .unwrap()
+                        .get_or_insert_with(|| opening.elapsed());
+                    let held: Vec<Box<dyn Send>> =
+                        vec![Box::new(one.clone()), Box::new(guard.clone())];
+                    store.receive_holding(
+                        &sync.volume,
+                        &sync.sub_path,
+                        &sync.target,
+                        Watched::new(reader, streamed.clone()),
+                        sync.mode,
+                        sync.limits,
+                        &sync.nested,
+                        held,
+                    )
+                })
                 .await?;
+            let opened = opened.into_inner().unwrap().unwrap_or_default();
             // Waiting on the sandbox's stream, unpacking what came, and
             // committing it: which of them a slow take-back spent its time
             // on.

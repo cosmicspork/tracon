@@ -7,9 +7,12 @@
 //! inside the VM to a socket file on the host. The relay runs only that way
 //! round, so `tracon-sandbox` listens (`TRACON_SANDBOX_LISTEN`) and the
 //! node connects in at [`AppleDriver::node_socket`];
-//! TLS, the pin and the token are as on every other provider. When the
-//! connection drops, the supervisor listens again and the node connects in
-//! again with nothing new: the sandbox proves its run's resume secret. A node listening on the host's vmnet
+//! TLS, the pin and the token are as on every other provider. The
+//! supervisor listens for the whole run, and when the connection drops the
+//! node connects in again with nothing new: the sandbox proves its run's
+//! resume secret. A process in the VM that connects to the socket is not the
+//! node (its certificate does not match the pin) and is dropped without
+//! ending the run. A node listening on the host's vmnet
 //! address is no alternative: the application firewall or an endpoint
 //! agent's network extension may hold an unsigned binary's traffic there,
 //! and an `--internal` network exposes every host service listening on all
@@ -758,15 +761,15 @@ impl AppleDriver {
             .connect_to(&socket, within)
             .await
             .map_err(|e| ProviderError::Failed(format!("connect to {}: {e}", handle.0)))?;
-        // Its supervisor listens again when the connection drops, and the
-        // relay carries only node-to-VM connections, so the node connects in
-        // again until the run ends.
+        // Its supervisor listens for the whole run, and the relay carries
+        // only node-to-VM connections, so the node connects in again
+        // whenever the connection drops, until the run ends.
         server.keep_connecting(socket, &conn);
         Ok(conn)
     }
 
-    /// Its supervisor is listening again by now (it did when its
-    /// connection dropped), so connecting in is all there is.
+    /// Its supervisor is still listening, so connecting in is all there
+    /// is.
     pub(super) fn reattach_sandbox(
         &self,
         handle: &Handle,

@@ -1081,8 +1081,8 @@ async fn a_listening_sandbox_takes_the_node_connecting_in() {
         .unwrap();
     assert_eq!(output.stdout, b"connected in\n");
     assert!(
-        !socket.exists(),
-        "nothing else can connect once the node has"
+        socket.exists(),
+        "it listens on, for the node to connect in again"
     );
     conn.shutdown().await.unwrap();
     assert!(child.wait().await.unwrap().success());

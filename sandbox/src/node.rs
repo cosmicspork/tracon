@@ -337,6 +337,36 @@ pub trait Opener: Send + Sync + 'static {
     fn handshake_within(&self) -> Option<Duration> {
         None
     }
+
+    /// A connection it opened has ended: an attempt that did not become the
+    /// run's connection, or (for [`SandboxServer::keep_connecting_with`])
+    /// the run's connection dropping; what was opened is not used again. An
+    /// opener whose connection is a session somewhere else that
+    /// dropping it does not end (a command run through an exec API, whose
+    /// remote end outlives the local one) ends that session here. Must not
+    /// block: spawn what takes time. Nothing by default.
+    fn ended(&self) {}
+}
+
+/// Tells its opener, when dropped still holding it, that what it opened
+/// has ended.
+struct Ended<'a>(Option<&'a dyn Opener>);
+
+impl Drop for Ended<'_> {
+    fn drop(&mut self) {
+        if let Some(opener) = self.0 {
+            opener.ended();
+        }
+    }
+}
+
+/// Resolves once the run is held.
+async fn until_held(held: &mut watch::Receiver<bool>) {
+    while !*held.borrow_and_update() {
+        if held.changed().await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    }
 }
 
 /// Connects to a unix socket.
@@ -455,10 +485,13 @@ impl SandboxServer {
         let mut delay = first;
         loop {
             let attempt = tokio::time::timeout_at(deadline, async {
-                match opener.open().await {
-                    Ok(io) => self.accept_bound_within(io, bound, handshake).await,
-                    Err(error) => Err(SandboxError::Io(error)),
-                }
+                let io = opener.open().await.map_err(SandboxError::Io)?;
+                // Told unless it became the run's connection: failed, timed
+                // out, or given up with this future.
+                let mut told = Ended(Some(opener));
+                let accepted = self.accept_bound_within(io, bound, handshake).await?;
+                told.0 = None;
+                Ok(accepted)
             })
             .await
             .unwrap_or(Err(SandboxError::Timeout));
@@ -544,7 +577,7 @@ impl SandboxServer {
             ended: CancellationToken::new(),
             connections: AtomicU64::new(0),
             closing: AtomicBool::new(false),
-            held: AtomicBool::new(false),
+            held: watch::channel(false).0,
             driver: Mutex::new(None),
             tokens: self.tokens.clone(),
             runs: Arc::downgrade(&self.runs),
@@ -719,8 +752,11 @@ impl SandboxServer {
     /// whenever `conn`'s connection drops, until its run ends. Attempts are
     /// paced by [`Opener::pacing`] for up to [`ServerOptions::resume_within`];
     /// a round of them that fails rests the longer of the opener's longest
-    /// wait and a second before the next. `None` for a run that cannot
-    /// resume.
+    /// wait and a second before the next. While the run is held
+    /// ([`SandboxConn::hold`]) nothing is opened, and an attempt under way
+    /// stops; let go, the next attempt is at once. The opener is told
+    /// ([`Opener::ended`]) each time the run's connection drops. `None` for
+    /// a run that cannot resume.
     pub fn keep_connecting_with(
         &self,
         opener: Arc<dyn Opener>,
@@ -733,31 +769,50 @@ impl SandboxServer {
         let run = conn.run().to_string();
         let ended = conn.inner.ended.clone();
         let mut link = conn.inner.link.subscribe();
+        let mut held = conn.inner.held.subscribe();
         // A round of attempts that failed rests at least a second, as a
         // unix socket's always has, before the next.
         let rest = opener.pacing().1.max(Duration::from_secs(1));
         Some(tokio::spawn(async move {
             loop {
+                let mut was_up = false;
                 loop {
                     if !matches!(*link.borrow_and_update(), Link::Up(_)) {
                         break;
                     }
+                    was_up = true;
                     tokio::select! {
                         changed = link.changed() => if changed.is_err() { return },
                         _ = ended.cancelled() => return,
                     }
                 }
-                let within = server.options.resume_within;
-                let attempt = tokio::select! {
-                    attempt = server.connect_bound(&*opener, within, Some(&run)) => attempt,
-                    _ = ended.cancelled() => return,
-                };
-                if let Err(error) = attempt {
-                    tracing::debug!(%run, %error, "the sandbox is not listening again yet");
+                if was_up {
+                    opener.ended();
+                }
+                // Held: opening a connection may wake what was put away on
+                // purpose, so nothing is opened until it is let go.
+                while *held.borrow_and_update() {
                     tokio::select! {
-                        _ = tokio::time::sleep(rest) => {}
+                        changed = held.changed() => if changed.is_err() { return },
                         _ = ended.cancelled() => return,
                     }
+                }
+                let within = server.options.resume_within;
+                let attempt = tokio::select! {
+                    attempt = server.connect_bound(&*opener, within, Some(&run)) => Some(attempt),
+                    _ = until_held(&mut held) => None,
+                    _ = ended.cancelled() => return,
+                };
+                let Some(Err(error)) = attempt else {
+                    continue;
+                };
+                tracing::debug!(%run, %error, "the sandbox is not listening again yet");
+                // Held or let go meanwhile, the rest is over: the loop
+                // waits while it is held and tries at once when it is not.
+                tokio::select! {
+                    _ = tokio::time::sleep(rest) => {}
+                    changed = held.changed() => if changed.is_err() { return },
+                    _ = ended.cancelled() => return,
                 }
             }
         }))
@@ -793,8 +848,9 @@ struct Inner {
     /// next ends the run, and nothing waits for it to redial.
     closing: AtomicBool,
     /// The node froze the sandbox on purpose ([`SandboxConn::hold`]): a
-    /// connection that drops meanwhile waits for it however long it takes.
-    held: AtomicBool,
+    /// connection that drops meanwhile waits for it however long it takes,
+    /// and nothing connects in to it until it is let go.
+    held: watch::Sender<bool>,
     driver: Mutex<Option<JoinHandle<()>>>,
     tokens: TokenRegistry,
     runs: Weak<Mutex<HashMap<String, Weak<Inner>>>>,
@@ -900,7 +956,7 @@ impl Inner {
     /// The window for the connection of `generation` to come back has
     /// passed.
     fn expire(&self, generation: u64) {
-        if self.held.load(Ordering::SeqCst) {
+        if *self.held.borrow() {
             return;
         }
         let lost = self.link.send_if_modified(|link| match link {
@@ -1057,6 +1113,86 @@ async fn json_body<T: DeserializeOwned>(body: RecvStream) -> Result<T, SandboxEr
     serde_json::from_slice(&bytes).map_err(|e| SandboxError::Protocol(e.to_string()))
 }
 
+/// Unpack one export into a staging directory beside `dest`, then swap it
+/// in for `dest`; on any failure the staging directory goes and `dest` is
+/// as it was.
+async fn export_into(
+    reader: ExportStream,
+    dir: PathBuf,
+    parent: &Path,
+    dest: &Path,
+    limits: Limits,
+) -> Result<TreeSummary, SandboxError> {
+    // Owned by a `Staging` rather than the `TempDir`: a caller that gives
+    // up stops the unpack and its transfer, and the directory goes once
+    // the unpack has stopped writing it.
+    let staging = files::Staging::own(
+        tempfile::Builder::new()
+            .prefix(".sandbox-export-")
+            .tempdir_in(parent)?
+            .keep(),
+    );
+    let summary = match files::unpack_staged(reader, &staging, Some(dir), limits).await {
+        Ok(summary) => summary,
+        Err(error) => {
+            staging.discard().await;
+            return Err(error.into());
+        }
+    };
+    // The swap in one blocking step, so a caller that gives up cannot
+    // leave `dest` removed and the tree that replaces it still staged.
+    let (staged, dest_owned, stopped) = (
+        staging.path().to_path_buf(),
+        dest.to_path_buf(),
+        staging.stopped(),
+    );
+    let swapped = staging
+        .blocking(move || {
+            if stopped.is_cancelled() {
+                return Err(io::Error::other("the export was abandoned"));
+            }
+            if std::fs::symlink_metadata(&dest_owned).is_ok() {
+                std::fs::remove_dir_all(&dest_owned)?;
+            }
+            std::fs::rename(&staged, &dest_owned)
+        })
+        .await;
+    match swapped {
+        Ok(()) => {
+            staging.keep();
+            Ok(summary)
+        }
+        Err(error) => {
+            staging.discard().await;
+            Err(error.into())
+        }
+    }
+}
+
+/// An export's archive as [`SandboxConn::export_with`] hands it over: an
+/// [`H2Reader`] that remembers whether a read failed the way a dropped
+/// connection fails it.
+pub struct ExportStream {
+    reader: H2Reader,
+    cut: Arc<AtomicBool>,
+}
+
+impl AsyncRead for ExportStream {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        let read = Pin::new(&mut self.reader).poll_read(cx, buf);
+        if let Poll::Ready(Err(error)) = &read {
+            if io_of_connection(error) {
+                self.cut.store(true, Ordering::SeqCst);
+            }
+        }
+        read
+    }
+}
+
 impl SandboxConn {
     /// The run whose token this sandbox presented.
     pub fn run(&self) -> &str {
@@ -1100,8 +1236,19 @@ impl SandboxConn {
     /// again. Held, a connection that drops (its pings go unanswered) does
     /// not lose the run however long the sandbox is away; let go, one that
     /// is still down has the usual resume window from then.
+    ///
+    /// Held, a sandbox that listens is not connected in to
+    /// ([`SandboxServer::keep_connecting_with`]): where opening a connection
+    /// wakes it, that would undo what holding it is for. Let go, it is
+    /// connected in to at once.
     pub fn hold(&self, held: bool) {
-        self.inner.held.store(held, Ordering::SeqCst);
+        // Only a change is told, so letting go of a run that was not held
+        // does not cut a redial's rest short.
+        self.inner.held.send_if_modified(|was| {
+            let changed = *was != held;
+            *was = held;
+            changed
+        });
         if held {
             return;
         }
@@ -1379,11 +1526,64 @@ impl SandboxConn {
         self.open_read(path::EXPORT, args).await
     }
 
+    /// Ask the sandbox for the archive of `dir` and hand it to `receive`,
+    /// asking again over the new connection when the one carrying it dropped
+    /// and the sandbox came back (as [`Self::import_dir`] sends its tree
+    /// again). `receive` is given a fresh archive each time, from its start,
+    /// and must leave nothing of one it failed on where a whole tree is
+    /// expected. A transfer cut short fails `receive`'s reads; it never ends
+    /// as a shorter archive.
+    pub async fn export_with<T, E, F, Fut>(
+        &self,
+        dir: impl Into<PathBuf>,
+        exclusions: Exclusions,
+        mut receive: F,
+    ) -> Result<T, E>
+    where
+        F: FnMut(ExportStream) -> Fut,
+        Fut: Future<Output = Result<T, E>>,
+        E: From<SandboxError>,
+    {
+        let args = protocol::encode_args(&ExportRequest {
+            dir: dir.into(),
+            exclusions,
+        });
+        loop {
+            let live = self.live().await?;
+            let reader = match self.open_read_on(&live, path::EXPORT, args.clone()).await {
+                Ok(reader) => reader,
+                Err(error) => {
+                    if self.worth_retrying(&live, error.of_connection()).await {
+                        continue;
+                    }
+                    return Err(error.into());
+                }
+            };
+            let cut = Arc::new(AtomicBool::new(false));
+            let error = match receive(ExportStream {
+                reader,
+                cut: cut.clone(),
+            })
+            .await
+            {
+                Ok(done) => return Ok(done),
+                Err(error) => error,
+            };
+            // Only a read the connection failed is worth asking again for:
+            // a tree refused as it was unpacked would be refused again.
+            if !self.worth_retrying(&live, cut.load(Ordering::SeqCst)).await {
+                return Err(error);
+            }
+            tracing::info!(run = %self.inner.run, "the sandbox came back; asking for the tree again");
+        }
+    }
+
     /// Export `dir` from the sandbox into `dest` on the node, validated as it
     /// is unpacked (see [`files::unpack`]). The archive lands in a staging
     /// directory beside `dest` and replaces `dest` only when every entry has
     /// passed, so a refused export never leaves a partial tree where a
-    /// snapshot is expected.
+    /// snapshot is expected. One cut off by a dropped connection is asked
+    /// for again, into a fresh staging directory, once the sandbox is back.
     pub async fn export_tar(
         &self,
         dir: impl Into<PathBuf>,
@@ -1392,59 +1592,14 @@ impl SandboxConn {
         limits: Limits,
     ) -> Result<TreeSummary, SandboxError> {
         let dir = dir.into();
-        let args = protocol::encode_args(&ExportRequest {
-            dir: dir.clone(),
-            exclusions,
-        });
-        let reader = self.open_read(path::EXPORT, args).await?;
         let parent = dest
             .parent()
             .ok_or_else(|| SandboxError::Protocol("export destination has no parent".into()))?;
         tokio::fs::create_dir_all(parent).await?;
-        // Owned by a `Staging` rather than the `TempDir`: a caller that gives
-        // up stops the unpack and its transfer, and the directory goes once
-        // the unpack has stopped writing it.
-        let staging = files::Staging::own(
-            tempfile::Builder::new()
-                .prefix(".sandbox-export-")
-                .tempdir_in(parent)?
-                .keep(),
-        );
-        let summary = match files::unpack_staged(reader, &staging, Some(dir), limits).await {
-            Ok(summary) => summary,
-            Err(error) => {
-                staging.discard().await;
-                return Err(error.into());
-            }
-        };
-        // The swap in one blocking step, so a caller that gives up cannot
-        // leave `dest` removed and the tree that replaces it still staged.
-        let (staged, dest_owned, stopped) = (
-            staging.path().to_path_buf(),
-            dest.to_path_buf(),
-            staging.stopped(),
-        );
-        let swapped = staging
-            .blocking(move || {
-                if stopped.is_cancelled() {
-                    return Err(io::Error::other("the export was abandoned"));
-                }
-                if std::fs::symlink_metadata(&dest_owned).is_ok() {
-                    std::fs::remove_dir_all(&dest_owned)?;
-                }
-                std::fs::rename(&staged, &dest_owned)
-            })
-            .await;
-        match swapped {
-            Ok(()) => {
-                staging.keep();
-                Ok(summary)
-            }
-            Err(error) => {
-                staging.discard().await;
-                Err(error.into())
-            }
-        }
+        self.export_with(dir.clone(), exclusions, |reader| {
+            export_into(reader, dir.clone(), parent, dest, limits)
+        })
+        .await
     }
 
     /// Listen on `listen` inside the sandbox and join each connection to
@@ -2286,6 +2441,23 @@ mod tests {
 
     struct Refusing {
         opened: Arc<AtomicU64>,
+        pacing: (Duration, Duration),
+    }
+
+    impl Refusing {
+        fn new(opened: &Arc<AtomicU64>) -> Arc<Self> {
+            Self::paced(
+                opened,
+                (Duration::from_millis(100), Duration::from_millis(100)),
+            )
+        }
+
+        fn paced(opened: &Arc<AtomicU64>, pacing: (Duration, Duration)) -> Arc<Self> {
+            Arc::new(Refusing {
+                opened: opened.clone(),
+                pacing,
+            })
+        }
     }
 
     #[async_trait::async_trait]
@@ -2296,7 +2468,7 @@ mod tests {
         }
 
         fn pacing(&self) -> (Duration, Duration) {
-            (Duration::from_millis(100), Duration::from_millis(100))
+            self.pacing
         }
 
         fn label(&self) -> String {
@@ -2396,9 +2568,7 @@ mod tests {
         let server = SandboxServer::new(&identity, options).unwrap();
         let conn = server.restore("run", [7; 32]);
         let opened = Arc::new(AtomicU64::new(0));
-        let opener = Arc::new(Refusing {
-            opened: opened.clone(),
-        });
+        let opener = Refusing::new(&opened);
         let redialling = server.keep_connecting_with(opener, &conn).unwrap();
 
         tokio::time::sleep(Duration::from_secs(1)).await;
@@ -2413,5 +2583,146 @@ mod tests {
         let ended_at = opened.load(Ordering::SeqCst);
         tokio::time::sleep(Duration::from_secs(5)).await;
         assert_eq!(opened.load(Ordering::SeqCst), ended_at);
+    }
+
+    fn server_waiting_an_hour() -> SandboxServer {
+        let identity = NodeIdentity::generate().unwrap();
+        let options = ServerOptions {
+            resume_within: Duration::from_secs(3600),
+            ..ServerOptions::default()
+        };
+        SandboxServer::new(&identity, options).unwrap()
+    }
+
+    /// Opening a connection to a sandbox put away may wake it: while its run
+    /// is held nothing is opened, and once it is let go the next open is at
+    /// once, not after what was left of a rest.
+    #[tokio::test(start_paused = true)]
+    async fn keep_connecting_with_opens_nothing_while_held() {
+        let server = server_waiting_an_hour();
+        let conn = server.restore("run", [7; 32]);
+        let opened = Arc::new(AtomicU64::new(0));
+        // Slow pacing, so a pending retry would be seen.
+        let opener = Refusing::paced(&opened, (Duration::from_secs(5), Duration::from_secs(10)));
+        conn.hold(true);
+        let _redialling = server.keep_connecting_with(opener, &conn).unwrap();
+        tokio::time::sleep(Duration::from_secs(600)).await;
+        assert_eq!(opened.load(Ordering::SeqCst), 0, "opened while held");
+
+        conn.hold(false);
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        assert_eq!(opened.load(Ordering::SeqCst), 1, "not opened at once");
+
+        // Held mid-attempt: the attempt stops, its backoff with it.
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        conn.hold(true);
+        let at_hold = opened.load(Ordering::SeqCst);
+        tokio::time::sleep(Duration::from_secs(600)).await;
+        assert_eq!(opened.load(Ordering::SeqCst), at_hold, "opened while held");
+        conn.hold(false);
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        assert_eq!(opened.load(Ordering::SeqCst), at_hold + 1);
+
+        // Letting go of a run that is not held cuts nothing short.
+        let before = opened.load(Ordering::SeqCst);
+        conn.hold(false);
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        assert_eq!(opened.load(Ordering::SeqCst), before);
+    }
+
+    /// A round of attempts that failed rests before the next. Held during
+    /// the rest and let go, the next attempt is at once, not when the rest
+    /// would have ended.
+    #[tokio::test(start_paused = true)]
+    async fn letting_go_cuts_a_rest_short() {
+        let identity = NodeIdentity::generate().unwrap();
+        let options = ServerOptions {
+            resume_within: Duration::from_secs(10),
+            ..ServerOptions::default()
+        };
+        let server = SandboxServer::new(&identity, options).unwrap();
+        let conn = server.restore("run", [7; 32]);
+        let opened = Arc::new(AtomicU64::new(0));
+        let opener = Refusing::paced(&opened, (Duration::from_secs(1), Duration::from_secs(30)));
+        let _redialling = server.keep_connecting_with(opener, &conn).unwrap();
+        // Attempts at 0, 1, 3 and 7 s; the next would be past the window,
+        // so the round ends and rests for 30 s.
+        tokio::time::sleep(Duration::from_secs(8)).await;
+        assert_eq!(opened.load(Ordering::SeqCst), 4);
+        conn.hold(true);
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        assert_eq!(opened.load(Ordering::SeqCst), 4, "opened while held");
+        assert!(!conn.is_closed(), "a held run is not lost");
+        conn.hold(false);
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        assert_eq!(opened.load(Ordering::SeqCst), 5, "the rest went on");
+    }
+
+    /// Opens streams that close at once, and counts what it is told.
+    struct Closing {
+        ended: AtomicU64,
+    }
+
+    #[async_trait::async_trait]
+    impl Opener for Closing {
+        async fn open(&self) -> io::Result<BoxedIo> {
+            let (ours, _) = tokio::io::duplex(1024);
+            Ok(Box::new(ours))
+        }
+
+        fn label(&self) -> String {
+            "closing".into()
+        }
+
+        fn ended(&self) {
+            self.ended.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_opener_is_told_of_each_attempt_that_failed_after_opening() {
+        let server = server_waiting_an_hour();
+        let closing = Arc::new(Closing {
+            ended: AtomicU64::new(0),
+        });
+        assert!(server
+            .connect_with(closing.clone(), Duration::from_millis(100))
+            .await
+            .is_err());
+        let told = closing.ended.load(Ordering::SeqCst);
+        assert!(told >= 2, "told {told} times");
+
+        // Nothing opened, nothing told; and one given up mid-handshake is.
+        let opened = Arc::new(AtomicU64::new(0));
+        let refusing = Refusing::new(&opened);
+        assert!(server
+            .connect_with(refusing, Duration::from_millis(250))
+            .await
+            .is_err());
+        let silent = Silent::new(Some(Duration::from_secs(30)), false);
+        struct Counting(Arc<Silent>, AtomicU64);
+        #[async_trait::async_trait]
+        impl Opener for Counting {
+            async fn open(&self) -> io::Result<BoxedIo> {
+                self.0.open().await
+            }
+            fn label(&self) -> String {
+                "counting".into()
+            }
+            fn handshake_within(&self) -> Option<Duration> {
+                self.0.handshake_within()
+            }
+            fn ended(&self) {
+                self.1.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+        let counting = Arc::new(Counting(silent, AtomicU64::new(0)));
+        assert!(matches!(
+            server
+                .connect_with(counting.clone(), Duration::from_secs(2))
+                .await,
+            Err(SandboxError::Timeout)
+        ));
+        assert_eq!(counting.1.load(Ordering::SeqCst), 1);
     }
 }
