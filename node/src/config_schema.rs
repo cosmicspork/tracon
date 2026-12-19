@@ -397,7 +397,6 @@ const SHARED: &[KeySpec] = &[
     live("search.usd_per_search"),
     // [placement]: read where a session is placed.
     live("placement.order"),
-    live("placement.channel.*.client"),
     live("placement.channel.*.order"),
     live("placement.channel.*.require.tier"),
     live("placement.channel.*.require.route"),
@@ -408,7 +407,6 @@ const SHARED: &[KeySpec] = &[
     live("placement.channel.*.require.memory"),
     // [[placement.repo]]
     live("placement.repo.path"),
-    live("placement.repo.client"),
     live("placement.repo.order"),
     live("placement.repo.require.tier"),
     live("placement.repo.require.route"),
@@ -1091,6 +1089,8 @@ mod tests {
             &["digitalocean", "region"],
             &["placement", "digitalocean"],
             &["placement", "repo", "forbid_digitalocean"],
+            &["placement", "repo", "client"],
+            &["placement", "channel", "acme", "client"],
             &["runtime", "kubernetes", "builder", "do_token_file"],
             &["runtime", "kind"],
             &["runtime", "kubernetes", "max_checks"],

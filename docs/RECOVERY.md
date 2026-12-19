@@ -384,6 +384,24 @@ table the node did not run is commented out at the end of the file, never delete
   start, with a warning saying so; one copied over a writable file is rewritten again
   each time. Either way, write the seed in the new shape.
 
+## A node that refuses `client` under a placement entry
+
+`client = true` under `[placement.channel.<name>]` or `[[placement.repo]]` was shorthand
+for a `require` table, and the node now refuses to load a file that sets it, true or
+false, naming each entry. It is not ignored, because ignoring `true` would let that work
+run somewhere the operator had ruled out. Replace each `client = true` with the entry's
+own table, and delete each `client = false`:
+
+```toml
+[[placement.repo]]
+path = "github.com/acme/site"
+[placement.repo.require]
+route = ["node-only"]
+dns = ["none", "node"]
+```
+
+A channel's is `[placement.channel.<name>.require]` with the same two keys.
+
 ## A node.toml that keeps the node from starting
 
 `node.toml` can be edited from elsewhere now (Settings on another device, the CLI),

@@ -4990,22 +4990,6 @@
       "editable_by_peer": true,
       "exec_path": false,
       "fs_path": false,
-      "key": "placement.channel.*.client",
-      "path": null,
-      "secret": false,
-      "shape": {
-        "kind": "bool",
-        "optional": false
-      }
-    },
-    {
-      "admin": true,
-      "apply": "live",
-      "editable": true,
-      "editable_at_node": true,
-      "editable_by_peer": true,
-      "exec_path": false,
-      "fs_path": false,
       "key": "placement.channel.*.order",
       "path": null,
       "secret": false,
@@ -5147,23 +5131,6 @@
       "secret": false,
       "shape": {
         "kind": "string",
-        "optional": false
-      }
-    },
-    {
-      "admin": true,
-      "apply": "live",
-      "array": "placement.repo",
-      "editable": true,
-      "editable_at_node": true,
-      "editable_by_peer": true,
-      "exec_path": false,
-      "fs_path": false,
-      "key": "placement.repo.client",
-      "path": null,
-      "secret": false,
-      "shape": {
-        "kind": "bool",
         "optional": false
       }
     },
