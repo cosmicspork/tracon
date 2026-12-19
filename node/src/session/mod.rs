@@ -4436,6 +4436,7 @@ impl Manager {
             let name = runtime.kind.as_str();
             let mut candidate = placing::local_candidate(
                 runtime,
+                &live,
                 placing::runtime_health(node.as_ref(), runtime.kind, several),
                 self.running_on(name, id).await,
                 runtime.figures(&live).max_sessions,
@@ -4598,7 +4599,7 @@ impl Manager {
                 true => placing::runtime_health(node.as_ref(), runtime.kind, true),
                 false => placing::node_health(node.as_ref()),
             };
-            let here = placing::local_candidate(runtime, health.clone(), 0, None);
+            let here = placing::local_candidate(runtime, &self.cfg, health.clone(), 0, None);
             if let Err(spent) = self.spend_allows(runtime) {
                 first_why.get_or_insert_with(|| {
                     format!("{} is billed and {spent}", runtime.kind.as_str())
@@ -5748,6 +5749,11 @@ impl Manager {
                 ..Default::default()
             },
         )?;
+        // A runtime that runs its own image whatever it is given says so,
+        // rather than the image the node resolved for it.
+        let (image_reported, image_source) = backend
+            .own_image()
+            .unwrap_or_else(|| (image.reported(&self.cfg), image.source(&self.cfg)));
         self.record(NewEvent {
             session_id: id.to_string(),
             work_item_id: None,
@@ -5763,8 +5769,8 @@ impl Manager {
                 "harness_version": compat.version,
                 "harness_expected": adapter.pinned_version(),
                 "harness_protocol": compat.protocol,
-                "image": image.reported(&self.cfg),
-                "image_source": image.source(&self.cfg),
+                "image": image_reported,
+                "image_source": image_source,
                 "toolchain_image": image.toolchain_image,
                 "image_note": image.note.as_ref(),
                 "resumed": reopened.is_some(),

@@ -207,9 +207,9 @@ enum SandboxCommand {
     /// Make one sandbox, connect to it, run a command in it, read its
     /// isolation back from the provider, and remove it.
     Probe {
-        /// The provider to probe (apple, kubernetes, podman). Kubernetes is
-        /// probed from inside the node's pod, before the node serves there.
-        #[arg(long)]
+        /// The runtime to probe. Kubernetes is probed from inside the node's
+        /// pod, before the node serves there.
+        #[arg(long, value_parser = clap::builder::PossibleValuesParser::new(tracon::driver::registry::names()))]
         provider: String,
         /// The harness bundle for the sandbox's architecture, with
         /// bin/tracon-sandbox in it. Left out, this release's for this host,
@@ -1532,27 +1532,31 @@ async fn main() -> Result<()> {
 }
 
 /// `tracon check-boundary`: the checks run here, or, where this host's
-/// serving node holds what they need (a Kubernetes node's sandbox port), by
-/// that node, which is asked over its loopback API. Either way the same
-/// lines and the same exit status.
+/// serving node holds what they need (a Kubernetes node's sandbox port, a
+/// hub relay stream), by that node, which is asked over its loopback API.
+/// Either way the same lines and the same exit status.
 async fn check_boundary(deep: bool) -> Result<()> {
     let cfg = boundary_config()?;
-    let checked = match sandbox_port_held(&cfg) {
-        Some(port) => match running_node().await? {
+    let checked = match serving_node_holds(&cfg) {
+        Some(Held::Port(port)) => match running_node().await? {
             Some(url) => {
                 eprintln!(
                     "port {port} is taken by the node serving its sandboxes here: \
                      asking it ({url}) to run the checks"
                 );
-                node_call(
-                    reqwest::Method::POST,
-                    "/api/boundary/check",
-                    Some(serde_json::json!({ "deep": deep })),
-                    None,
-                )
-                .await?
+                serving_node_check(deep).await?
             }
             None => local_boundary_check(&cfg, deep).await,
+        },
+        Some(Held::Stream(why)) => match running_node().await? {
+            Some(url) => {
+                eprintln!("{why}: asking it ({url}) to run the checks");
+                serving_node_check(deep).await?
+            }
+            None => anyhow::bail!(
+                "{why}, so that node runs these checks: start it (`tracon serve`, or its \
+                 service) and run `tracon check-boundary` again, which asks it"
+            ),
         },
         None => local_boundary_check(&cfg, deep).await,
     };
@@ -1565,6 +1569,17 @@ async fn check_boundary(deep: bool) -> Result<()> {
         // Refusal is the honest state: name the check and exit non-zero.
         Some(id) => anyhow::bail!("boundary check failed: {id}"),
     }
+}
+
+/// The checks as the node serving on this host runs them.
+async fn serving_node_check(deep: bool) -> Result<serde_json::Value> {
+    node_call(
+        reqwest::Method::POST,
+        "/api/boundary/check",
+        Some(serde_json::json!({ "deep": deep })),
+        None,
+    )
+    .await
 }
 
 /// The checks run in this process, shaped as `POST /api/boundary/check`
@@ -1580,6 +1595,7 @@ async fn local_boundary_check(cfg: &config::Config, deep: bool) -> serde_json::V
         let report = backend.check_all(cfg, deep).await;
         providers.extend(tracon::provider::backend_report(
             backend.describe(),
+            cfg,
             &report,
         ));
         let report = match backends.several() {
@@ -1592,16 +1608,39 @@ async fn local_boundary_check(cfg: &config::Config, deep: bool) -> serde_json::V
     serde_json::json!({ "checks": report, "providers": providers })
 }
 
-/// The sandbox port a serving node on this host holds, which this process
-/// can then not listen on to run the checks itself: only where the runtime
-/// listens for every sandbox on one fixed port (`Driver::sandbox_port`).
-/// Where each sandbox gets a socket of its own, a serving node holds none.
-fn sandbox_port_held(cfg: &config::Config) -> Option<u16> {
+/// What only the node serving on this host holds of what the checks need.
+#[derive(Debug, PartialEq)]
+enum Held {
+    /// The one port the runtime listens on for every sandbox, taken by the
+    /// serving node, so this process cannot listen there to run the checks.
+    Port(u16),
+    /// A stream to the hub only `tracon serve` holds, whatever is running
+    /// (`Driver::checked_by_serving_node`): why, as it says it.
+    Stream(String),
+}
+
+/// Whether a runtime `cfg` declares needs the serving node for its checks:
+/// one whose sandboxes reach the node only through what that process holds,
+/// or one whose fixed sandbox port (`Driver::sandbox_port`) a serving node
+/// has taken. Where each sandbox gets a socket of its own, a serving node
+/// holds none.
+fn serving_node_holds(cfg: &config::Config) -> Option<Held> {
     let shared = std::sync::Arc::new(cfg.clone());
-    cfg.runtime.all().iter().find_map(|runtime| {
-        let port = (runtime.def.build)(&shared, &Default::default()).sandbox_port()?;
-        port_in_use(SocketAddr::from(([0, 0, 0, 0], port))).then_some(port)
-    })
+    let drivers: Vec<_> = cfg
+        .runtime
+        .all()
+        .iter()
+        .map(|runtime| (runtime.def.build)(&shared, &Default::default()))
+        .collect();
+    drivers
+        .iter()
+        .find_map(|driver| driver.checked_by_serving_node().map(Held::Stream))
+        .or_else(|| {
+            drivers.iter().find_map(|driver| {
+                let port = driver.sandbox_port()?;
+                port_in_use(SocketAddr::from(([0, 0, 0, 0], port))).then_some(Held::Port(port))
+            })
+        })
 }
 
 /// The runtimes `tracon sandbox probe --provider` takes, as a sentence
@@ -7104,6 +7143,58 @@ mod tests {
         drop(held);
         assert!(!super::port_in_use(addr));
         assert!(!super::port_in_use("127.0.0.1:0".parse().unwrap()));
+    }
+
+    /// Sprites reached through the hub relay are checked by the serving
+    /// node, which alone holds the relay stream; reached at an address of
+    /// their own, here as any runtime with nothing held.
+    #[test]
+    fn a_relay_reached_runtime_is_checked_by_the_serving_node() {
+        let load = |text: &str| {
+            tracon::config::Config::from_toml(text, std::path::Path::new("node.toml")).unwrap()
+        };
+        let relayed = load(
+            "[runtime.sprites]\ncredential = \"sprites\"\nrelay = true\nlisten = \"127.0.0.1:0\"\n\
+             [mesh.sandbox_relay]\nenabled = true\ntarget = \"127.0.0.1:0\"\n",
+        );
+        match super::serving_node_holds(&relayed) {
+            Some(super::Held::Stream(why)) => {
+                assert!(why.contains("runtime.sprites.relay"), "{why}")
+            }
+            other => panic!("{other:?}"),
+        }
+        let direct = load(
+            "[runtime.sprites]\ncredential = \"sprites\"\nnode_address = \"1.1.1.1:7443\"\n\
+             listen = \"127.0.0.1:0\"\n",
+        );
+        assert_eq!(super::serving_node_holds(&direct), None);
+    }
+
+    /// `sandbox probe --provider` takes, and its help lists, every driver.
+    #[test]
+    fn the_probe_takes_every_runtime() {
+        use clap::{CommandFactory as _, Parser as _};
+        let mut cli = super::Cli::command();
+        let probe = cli
+            .find_subcommand_mut("sandbox")
+            .and_then(|c| c.find_subcommand_mut("probe"))
+            .unwrap();
+        let help = probe.render_long_help().to_string();
+        for name in tracon::driver::registry::names() {
+            assert!(help.contains(name), "{name}: {help}");
+        }
+        assert!(super::Cli::try_parse_from([
+            "tracon",
+            "sandbox",
+            "probe",
+            "--provider",
+            "sprites"
+        ])
+        .is_ok());
+        assert!(
+            super::Cli::try_parse_from(["tracon", "sandbox", "probe", "--provider", "nope"])
+                .is_err()
+        );
     }
 
     const IDS: [&str; 3] = ["45abb223aa", "45abc001bb", "0f80343ccc"];

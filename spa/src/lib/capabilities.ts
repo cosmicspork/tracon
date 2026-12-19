@@ -15,11 +15,12 @@ export function capabilityName(capability: string): string {
 /**
  * The chip a line wears: `off` for one its check did not establish, `warn`
  * for a value that is itself a caution (a route nobody verified, an open
- * resolver, a reachable runtime socket), plain otherwise.
+ * resolver, a reachable runtime socket, an image the node did not name),
+ * plain otherwise.
  */
 export function capabilityTone(line: CapabilityLine): 'off' | 'warn' | '' {
   if (line.value === null) return 'off'
-  if (['unverified', 'provider-open', 'present'].includes(line.value)) return 'warn'
+  if (['unverified', 'provider-open', 'present', 'provider'].includes(line.value)) return 'warn'
   return ''
 }
 

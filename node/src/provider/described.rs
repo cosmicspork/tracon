@@ -30,6 +30,9 @@ pub struct Described {
     pub runtime_remedy: Option<&'static str>,
     pub facts: Facts,
     figures: fn(&Config) -> Figures,
+    /// What `node.toml` makes of `capabilities`, where its configuration
+    /// decides some of them (`Self::capabilities_in`).
+    configured: Option<fn(&Config, Capabilities) -> Capabilities>,
 }
 
 /// What the node does differently for a runtime's sandboxes, and where it
@@ -143,6 +146,28 @@ impl Described {
             runtime_remedy,
             facts,
             figures,
+            configured: None,
+        }
+    }
+
+    /// As [`Self::new`], with what `configured` makes of its capabilities
+    /// under a `node.toml`.
+    pub(crate) const fn configured_by(
+        mut self,
+        configured: fn(&Config, Capabilities) -> Capabilities,
+    ) -> Self {
+        self.configured = Some(configured);
+        self
+    }
+
+    /// What it promises of every sandbox it makes as `cfg` configures it:
+    /// `capabilities`, as `cfg` changes them where that is its
+    /// configuration's to say (Sprites' own image, a route through a hub's
+    /// shared addresses).
+    pub fn capabilities_in(&self, cfg: &Config) -> Capabilities {
+        match self.configured {
+            Some(configured) => configured(cfg, self.capabilities),
+            None => self.capabilities,
         }
     }
 

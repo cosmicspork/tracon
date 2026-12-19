@@ -132,6 +132,8 @@ pub enum ImageIdentity {
     Exact { digest: String },
     /// A digest the provider made from the one the node named.
     Derived { from: String, actual: String },
+    /// The provider's own image, named as its configuration names it.
+    Provider { image: String },
 }
 
 impl ImageIdentity {
@@ -139,6 +141,7 @@ impl ImageIdentity {
         match self {
             Self::Exact { .. } => capabilities::ImageIdentityKind::Exact,
             Self::Derived { .. } => capabilities::ImageIdentityKind::Derived,
+            Self::Provider { .. } => capabilities::ImageIdentityKind::Provider,
         }
     }
 }
@@ -254,9 +257,10 @@ pub enum ProviderError {
 /// is a runtime (`Backend::describe`).
 pub fn backend_report(
     runtime: Option<&described::Described>,
+    cfg: &crate::config::Config,
     report: &BoundaryReport,
 ) -> Option<CapabilityReport> {
-    runtime.map(|runtime| capabilities::from_checks(runtime, report))
+    runtime.map(|runtime| capabilities::from_checks(runtime, cfg, report))
 }
 
 #[cfg(test)]
@@ -321,18 +325,26 @@ mod tests {
         let report = BoundaryReport { checks: vec![] };
         let of = |kind| Some(described::of(kind));
         assert_eq!(
-            backend_report(of(ProviderKind::Podman), &report)
-                .unwrap()
-                .provider,
+            backend_report(
+                of(ProviderKind::Podman),
+                &crate::config::Config::default(),
+                &report
+            )
+            .unwrap()
+            .provider,
             ProviderKind::Podman
         );
         assert_eq!(
-            backend_report(of(ProviderKind::Kubernetes), &report)
-                .unwrap()
-                .provider,
+            backend_report(
+                of(ProviderKind::Kubernetes),
+                &crate::config::Config::default(),
+                &report
+            )
+            .unwrap()
+            .provider,
             ProviderKind::Kubernetes
         );
-        assert!(backend_report(None, &report).is_none());
+        assert!(backend_report(None, &crate::config::Config::default(), &report).is_none());
     }
 }
 

@@ -38,17 +38,19 @@ pub fn in_play(local_limit: Option<u32>, resolved: &Resolved) -> bool {
 }
 
 /// The node's own runtime as placement sees it: what it promises of every
-/// sandbox (`Described::capabilities`), healthy while the node's checks
-/// pass, full at the runtime's `max_sessions` (`Config::local_max_sessions`).
+/// sandbox as `cfg` configures it (`Described::capabilities_in`), healthy
+/// while the node's checks pass, full at the runtime's `max_sessions`
+/// (`Config::local_max_sessions`).
 pub fn local_candidate(
     runtime: &Described,
+    cfg: &crate::config::Config,
     health: Result<(), String>,
     running: u32,
     limit: Option<u32>,
 ) -> Candidate {
     Candidate {
         kind: runtime.kind,
-        capabilities: runtime.capabilities,
+        capabilities: runtime.capabilities_in(cfg),
         capacity: Capacity { running, limit },
         health,
         room: None,
@@ -603,6 +605,7 @@ mod tests {
     fn checks_do_not_run_on_a_runtime_their_channel_rules_out() {
         let here = local_candidate(
             described::of(ProviderKind::Kubernetes),
+            &crate::config::Config::default(),
             node("ready"),
             0,
             None,
@@ -629,6 +632,7 @@ mod tests {
         let any = Requirements::any();
         let full = local_candidate(
             described::of(ProviderKind::Podman),
+            &crate::config::Config::default(),
             node("ready"),
             2,
             Some(2),
@@ -637,6 +641,7 @@ mod tests {
         assert!(matches!(p, Placement::Refuse { .. }), "{p:?}");
         let free = local_candidate(
             described::of(ProviderKind::Podman),
+            &crate::config::Config::default(),
             node("ready"),
             1,
             Some(2),
@@ -654,6 +659,7 @@ mod tests {
     fn an_unverified_node_is_refused_with_why() {
         let sick = local_candidate(
             described::of(ProviderKind::Podman),
+            &crate::config::Config::default(),
             node("refused"),
             0,
             None,
@@ -671,7 +677,13 @@ mod tests {
     fn a_mac_takes_work_that_requires_a_vm() {
         let mut vm = Requirements::any();
         vm.tier = Some(vec![crate::provider::capabilities::Tier::Microvm]);
-        let mac = local_candidate(described::of(ProviderKind::Apple), node("ready"), 0, None);
+        let mac = local_candidate(
+            described::of(ProviderKind::Apple),
+            &crate::config::Config::default(),
+            node("ready"),
+            0,
+            None,
+        );
         assert_eq!(
             mac.capabilities.tier,
             crate::provider::capabilities::Tier::Microvm
@@ -683,7 +695,13 @@ mod tests {
                 provider: ProviderKind::Apple
             }
         );
-        let linux = local_candidate(described::of(ProviderKind::Podman), node("ready"), 0, None);
+        let linux = local_candidate(
+            described::of(ProviderKind::Podman),
+            &crate::config::Config::default(),
+            node("ready"),
+            0,
+            None,
+        );
         let p = crate::provider::place(&[linux], &vm);
         assert!(matches!(p, Placement::Refuse { .. }), "{p:?}");
     }
@@ -693,6 +711,7 @@ mod tests {
         let resolved = placement("").resolve("personal", None);
         let providers = [local_candidate(
             described::of(ProviderKind::Podman),
+            &crate::config::Config::default(),
             node("ready"),
             1,
             Some(4),
@@ -716,6 +735,7 @@ mod tests {
         let resolved = placement("").resolve("personal", None);
         let mut kube = local_candidate(
             described::of(ProviderKind::Kubernetes),
+            &crate::config::Config::default(),
             node("ready"),
             4,
             None,
@@ -832,7 +852,13 @@ mod tests {
         limit: Option<u32>,
         health: Result<(), String>,
     ) -> Candidate {
-        local_candidate(described::of(kind), health, running, limit)
+        local_candidate(
+            described::of(kind),
+            &crate::config::Config::default(),
+            health,
+            running,
+            limit,
+        )
     }
 
     /// Every runtime that could run it full: it waits for the first of them
