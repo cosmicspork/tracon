@@ -800,7 +800,10 @@ fn a_route_through_the_hubs_addresses_is_unverified() {
     .unwrap();
     assert!(through_shared_addresses(table::settings(&relayed)));
     assert_eq!(DESCRIBED.capabilities_in(&relayed).route, Route::Unverified);
-    let required = crate::provider::requirements::Requirements::client_work();
+    let required = crate::provider::requirements::Requirements {
+        route: Some(vec![Route::NodeOnly]),
+        ..Default::default()
+    };
     assert!(required
         .check(&DESCRIBED.capabilities_in(&relayed))
         .is_err());

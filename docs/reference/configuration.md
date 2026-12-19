@@ -916,7 +916,7 @@ or alone. What it needs:
   the runtime is not verified and its check names `runtime.sprites.node_address`. Through
   the relay alone a sprite's policy allows the hub's addresses, which a hub behind a CDN
   shares with every other site there, so its `route` is `unverified`: personal work still
-  runs there, but `client = true` or `require.route = ["node-only"]` passes it over; with a
+  runs there, but `require.route = ["node-only"]` passes it over; with a
   `node_address` of the node's own it is `node-only`. Through
   the relay only the serving node holds the stream, so `tracon check-boundary` asks it;
   `tracon sandbox probe` does not make sprites (`check-boundary --deep` makes a probe
