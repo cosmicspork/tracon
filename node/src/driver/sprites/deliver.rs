@@ -1,6 +1,10 @@
 //! How a sprite the node connects in to (`dial = "in"`) gets its harness
-//! bundle: from the node, since its network reaches nothing, release
-//! downloads included.
+//! bundle from the node, since once it is closed its network reaches
+//! nothing, release downloads included: where `[sandbox] bundle` is set,
+//! where this build is not the published release its version names, or
+//! where the sprite could not fetch the release's archive itself before it
+//! was closed (`bootstrap::FETCH`), or what it fetched did not match the
+//! release's digest once it was.
 //!
 //! The node holds a linux/amd64 bundle whatever it runs on: `[sandbox]
 //! bundle` where that is one (checked against its manifest), else this
@@ -45,8 +49,9 @@ pub const PART: usize = 8 << 20;
 pub const AT_ONCE: usize = 6;
 
 /// Join the parts, check them against the node's digest, and unpack them
-/// to `/opt/tracon`. Its environment: `TRACON_BUNDLE_SHA256`,
-/// `TRACON_BUNDLE_PARTS` (how many).
+/// to `/opt/tracon`; whatever a fetch that did not check out left goes too.
+/// Its environment: `TRACON_BUNDLE_SHA256`, `TRACON_BUNDLE_PARTS` (how
+/// many).
 pub const INSTALL: &str = r#"set -eu
 d=/var/tmp/tracon-bundle
 n=$(ls "$d" | grep -c '^part-')
@@ -57,7 +62,7 @@ echo "$TRACON_BUNDLE_SHA256  $d/bundle.tar.gz" | sha256sum -c - >/dev/null
 rm -rf /opt/tracon.new
 mkdir -p /opt/tracon.new
 tar -xzf "$d/bundle.tar.gz" -C /opt/tracon.new --no-same-owner
-rm -rf "$d" /opt/tracon
+rm -rf "$d" /var/tmp/tracon-fetch /opt/tracon
 mv /opt/tracon.new /opt/tracon
 chown -R 0:0 /opt/tracon
 chmod -R go-w,a+rX /opt/tracon

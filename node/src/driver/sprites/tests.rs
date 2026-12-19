@@ -26,13 +26,25 @@ fn config(extra: &str) -> Arc<Config> {
 }
 
 fn driver_with(stub: &Stub, cfg: &Arc<Config>, token: &str) -> SpritesDriver {
+    driver_of(stub, cfg, token, "0.80.0", false)
+}
+
+/// A driver whose build is release `version` as published, or not.
+fn driver_of(
+    stub: &Stub,
+    cfg: &Arc<Config>,
+    token: &str,
+    version: &str,
+    published: bool,
+) -> SpritesDriver {
     SpritesDriver::with(
         cfg,
         Options {
             token: Arc::new(FixedToken(Token::new(token))),
             api: stub.url.clone(),
             release_url: format!("{}/releases", stub.url),
-            version: "0.80.0".into(),
+            version: version.into(),
+            published,
             node_id: Some(NODE.into()),
             backoff: Duration::from_millis(5),
             meter: Some(Arc::new(crate::store::Store::open_in_memory().unwrap())),
@@ -87,6 +99,7 @@ fn a_sprite_is_named_for_the_node_and_the_run() {
             api: "http://127.0.0.1:1".into(),
             release_url: "http://127.0.0.1:1".into(),
             version: "0.80.0".into(),
+            published: true,
             node_id: Some(NODE.into()),
             backoff: Duration::from_millis(1),
             meter: None,
@@ -1372,4 +1385,308 @@ async fn connecting_in_the_route_is_the_nodes_while_the_deny_rule_holds() {
         json!({"rules": [{"domain": "*", "action": "deny"}]})
     );
     assert_eq!(stub.names(), [own("h-i6")]);
+}
+
+// ---- Dialling in with this release's own bundle: the sprite fetches it ----
+
+/// A node that connects in to its sprites and gives them this release's
+/// bundle (no `[sandbox] bundle`).
+fn config_release(extra: &str) -> Arc<Config> {
+    let text = format!("[runtime.sprites]\ncredential = \"sprites\"\n{extra}\n");
+    Arc::new(Config::from_toml(&text, std::path::Path::new("node.toml")).unwrap())
+}
+
+/// Release `version`'s linux/amd64 archive, as a release publishes it,
+/// served by the stand-in with its `.sha256`: its digest.
+fn publish(stub: &Stub, version: &str) -> String {
+    let dir = tempfile::tempdir().unwrap();
+    let (tarball, _) =
+        crate::bundle::tests::tarball(dir.path(), version, "amd64", crate::bundle::tests::FILES);
+    let bytes = std::fs::read(&tarball).unwrap();
+    let digest = crate::bundle::sha256_file(&tarball).unwrap();
+    let name = tarball.file_name().unwrap().to_string_lossy().to_string();
+    stub.with(|inner| {
+        inner.release_files.insert(name, bytes);
+        inner.bundle_sha256 = digest.clone();
+    });
+    digest
+}
+
+fn order_of(stub: &Stub, sprite: &str) -> Vec<String> {
+    stub.seen()
+        .iter()
+        .map(|s| format!("{} {}", s.method, s.path.replace(sprite, "S")))
+        .collect()
+}
+
+/// The script each exec ran, by the name `bundle_execs` gives it, or its
+/// first line.
+fn scripts(stub: &Stub) -> Vec<String> {
+    stub.calls("/exec")
+        .iter()
+        .filter(|s| s.method == "POST")
+        .map(|s| match s.body["argv"][2].as_str().unwrap_or_default() {
+            bootstrap::FETCH => "FETCH".to_string(),
+            bootstrap::UNPACK => "UNPACK".to_string(),
+            deliver::INSTALL => "WRITE-IN".to_string(),
+            bootstrap::WHO => "WHO".to_string(),
+            bootstrap::SOCKETS => "SOCKETS".to_string(),
+            bootstrap::PREPARE => "PREPARE".to_string(),
+            other => other.lines().next().unwrap_or_default().to_string(),
+        })
+        .collect()
+}
+
+/// What `f` logged.
+async fn logged<T>(f: impl std::future::Future<Output = T>) -> (T, String) {
+    let log = Captured::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::INFO)
+        .with_ansi(false)
+        .with_writer(log.clone())
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+    let out = f.await;
+    let text = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+    (out, text)
+}
+
+/// Running this release's own bundle, the sprite fetches the release's
+/// archive itself while its network is still open, with nothing of the
+/// node's in it; the deny rule is set and read back; and only then is the
+/// archive checked against the release's digest (read by the node, not the
+/// sprite) and unpacked, and the token sent. Nothing is written in.
+#[tokio::test]
+async fn a_sprite_fetches_this_releases_bundle_before_it_is_closed() {
+    let stub = Stub::start().await;
+    let digest = publish(&stub, "0.81.1");
+    let cfg = config_release("");
+    let d = driver_of(&stub, &cfg, STUB_TOKEN, "0.81.1", true);
+    let (made, log) = logged(create(&d, "tracon-h-f1", &bootstrap("run-token-f"))).await;
+    made.unwrap();
+    assert_eq!(
+        order_of(&stub, &own("h-f1")),
+        [
+            "DELETE /v1/sprites/S",
+            "POST /v1/sprites",
+            "POST /v1/sprites/S/exec",
+            "POST /v1/sprites/S/policy/network",
+            "GET /v1/sprites/S/policy/network",
+            "POST /v1/sprites/S/start",
+            "POST /v1/sprites/S/exec",
+            "POST /v1/sprites/S/exec",
+            "POST /v1/sprites/S/exec",
+            "POST /v1/sprites/S/exec",
+            "PUT /v1/sprites/S/services/tracon-sandbox",
+        ]
+    );
+    assert_eq!(
+        scripts(&stub),
+        ["FETCH", "WHO", "SOCKETS", "UNPACK", "PREPARE"]
+    );
+    let seen = stub.seen();
+    // Nothing of the node's before the deny rule reads back: the fetch is
+    // given the release's URL and digest, as root, and nothing else.
+    for before in &seen[..5] {
+        assert!(!before.body.to_string().contains("run-token-f"));
+    }
+    let fetch = &seen[2].body;
+    assert_eq!(fetch["user"], "root");
+    let env = fetch["env"].as_object().unwrap();
+    let mut keys: Vec<&String> = env.keys().collect();
+    keys.sort();
+    assert_eq!(keys, ["TRACON_BUNDLE_SHA256", "TRACON_BUNDLE_URL"]);
+    assert_eq!(
+        env["TRACON_BUNDLE_URL"],
+        format!(
+            "{}/releases/v0.81.1/tracon-bundle-0.81.1-amd64.tar.gz",
+            stub.url
+        )
+    );
+    assert_eq!(env["TRACON_BUNDLE_SHA256"], digest);
+    assert_eq!(
+        seen[3].body,
+        json!({"rules": [{"domain": "*", "action": "deny"}]})
+    );
+    let unpack = &seen[8].body;
+    assert_eq!(unpack["user"], "root");
+    assert_eq!(unpack["env"]["TRACON_BUNDLE_SHA256"], digest);
+    assert_eq!(unpack["env"]["TRACON_BUNDLE_VERSION"], "0.81.1");
+    assert!(unpack["env"].get("TRACON_TOKEN").is_none());
+    assert_eq!(seen[9].body["env"]["TRACON_TOKEN"], "run-token-f");
+
+    let sprite = stub.sprite(&own("h-f1")).unwrap();
+    assert_eq!(sprite.bundle_execs, ["fetch open", "unpack closed"]);
+    assert_eq!(sprite.installed.as_deref(), Some(digest.as_str()));
+    assert!(sprite.files.is_empty(), "{:?}", sprite.files.keys());
+    assert!(stub.calls("/fs/write").is_empty());
+    assert!(!log.contains("writes"), "{log}");
+}
+
+/// Fetched before it was closed, a sprite whose policy then reads back
+/// otherwise is removed: nothing from the archive ran, and nothing secret
+/// went in.
+#[tokio::test]
+async fn a_fetched_bundle_never_runs_in_a_sprite_whose_policy_reads_back_otherwise() {
+    let stub = Stub::start().await;
+    publish(&stub, "0.81.2");
+    stub.with(|inner| {
+        inner.extra_rule = Some(json!({"domain": "*.github.com", "action": "allow"}))
+    });
+    let cfg = config_release("");
+    let d = driver_of(&stub, &cfg, STUB_TOKEN, "0.81.2", true);
+    let error = create(&d, "tracon-h-f2", &bootstrap("secret-f"))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("network policy read back as"), "{error}");
+    assert!(stub.names().is_empty());
+    assert_eq!(scripts(&stub), ["FETCH"]);
+    assert!(stub.calls("/services/").is_empty());
+    assert!(!stub
+        .seen()
+        .iter()
+        .any(|s| s.body.to_string().contains("secret-f")));
+}
+
+/// Where the sprite cannot fetch the release's archive, the node writes its
+/// own in once the sprite is closed, saying why.
+#[tokio::test]
+async fn a_fetch_that_fails_falls_back_to_writing_the_bundle_in() {
+    let stub = Stub::start().await;
+    publish(&stub, "0.81.3");
+    stub.with(|inner| {
+        inner.exec_fails.push((
+            "echo fetched".into(),
+            6,
+            "curl: (6) Could not resolve host".into(),
+        ))
+    });
+    let cfg = config_release("");
+    let d = driver_of(&stub, &cfg, STUB_TOKEN, "0.81.3", true);
+    let (made, log) = logged(create(&d, "tracon-h-f3", &bootstrap("t-f3"))).await;
+    made.unwrap();
+    assert_eq!(
+        scripts(&stub),
+        ["FETCH", "WHO", "SOCKETS", "WRITE-IN", "PREPARE"]
+    );
+    let sprite = stub.sprite(&own("h-f3")).unwrap();
+    assert_eq!(sprite.bundle_execs, ["fetch open", "write-in closed"]);
+    let packed = d.packed().await.unwrap();
+    assert_eq!(sprite.installed.as_deref(), Some(packed.sha256.as_str()));
+    assert!(
+        log.contains("the sprite could not fetch this release's harness bundle")
+            && log.contains("Could not resolve host"),
+        "{log}"
+    );
+}
+
+/// An archive that reaches the sprite otherwise than the release published
+/// it fails its digest there and is removed unopened; the node writes its
+/// own in.
+#[tokio::test]
+async fn a_fetched_bundle_that_does_not_match_is_never_unpacked() {
+    let stub = Stub::start().await;
+    let digest = publish(&stub, "0.81.4");
+    stub.with(|inner| inner.fetch_corrupt = true);
+    let cfg = config_release("");
+    let d = driver_of(&stub, &cfg, STUB_TOKEN, "0.81.4", true);
+    let (made, log) = logged(create(&d, "tracon-h-f4", &bootstrap("t-f4"))).await;
+    made.unwrap();
+    assert_eq!(
+        scripts(&stub),
+        ["FETCH", "WHO", "SOCKETS", "WRITE-IN", "PREPARE"]
+    );
+    let sprite = stub.sprite(&own("h-f4")).unwrap();
+    let packed = d.packed().await.unwrap();
+    assert_ne!(packed.sha256, digest);
+    assert_eq!(sprite.installed.as_deref(), Some(packed.sha256.as_str()));
+    assert!(sprite.files.is_empty());
+    assert!(log.contains("does not match its digest"), "{log}");
+}
+
+/// What the sprite fetched is checked again once it is closed: an archive
+/// changed since its fetch is not unpacked, and the node writes its own in.
+#[tokio::test]
+async fn a_fetched_bundle_changed_before_it_is_unpacked_is_not_unpacked() {
+    let stub = Stub::start().await;
+    publish(&stub, "0.81.5");
+    stub.with(|inner| inner.fetch_tamper = true);
+    let cfg = config_release("");
+    let d = driver_of(&stub, &cfg, STUB_TOKEN, "0.81.5", true);
+    let (made, log) = logged(create(&d, "tracon-h-f5", &bootstrap("t-f5"))).await;
+    made.unwrap();
+    assert_eq!(
+        scripts(&stub),
+        ["FETCH", "WHO", "SOCKETS", "UNPACK", "WRITE-IN", "PREPARE"]
+    );
+    let sprite = stub.sprite(&own("h-f5")).unwrap();
+    assert_eq!(
+        sprite.bundle_execs,
+        ["fetch open", "unpack closed", "write-in closed"]
+    );
+    let packed = d.packed().await.unwrap();
+    assert_eq!(sprite.installed.as_deref(), Some(packed.sha256.as_str()));
+    assert!(
+        log.contains("did not check out once it was closed") && log.contains("FAILED"),
+        "{log}"
+    );
+}
+
+/// No fetch at all, each with a line saying why: `[sandbox] bundle` names
+/// the bundle sprites run; an unreleased build carries the version of a
+/// release whose bundle need not be its own; and a release with no digest
+/// to check against.
+#[tokio::test]
+async fn the_node_writes_its_bundle_in_where_the_release_is_not_its_own() {
+    // `[sandbox] bundle`, on a published build.
+    let stub = Stub::start().await;
+    publish(&stub, "0.80.0");
+    let bundle = bundle_dir();
+    let cfg = config_in(bundle.path(), "");
+    let d = driver_of(&stub, &cfg, STUB_TOKEN, "0.80.0", true);
+    let (made, log) = logged(create(&d, "tracon-h-n1", &bootstrap("t-n1"))).await;
+    made.unwrap();
+    assert_eq!(scripts(&stub), ["WHO", "SOCKETS", "WRITE-IN", "PREPARE"]);
+    assert!(log.contains("[sandbox] bundle is set"), "{log}");
+    assert_eq!(log.matches("writes the harness bundle").count(), 1, "{log}");
+
+    // An unreleased build, its release published.
+    let stub = Stub::start().await;
+    publish(&stub, "0.81.6");
+    let cfg = config_release("");
+    let d = driver_of(&stub, &cfg, STUB_TOKEN, "0.81.6", false);
+    assert!(d
+        .not_fetched()
+        .unwrap()
+        .contains("not the published 0.81.6 build"));
+    let (made, log) = logged(create(&d, "tracon-h-n2", &bootstrap("t-n2"))).await;
+    made.unwrap();
+    assert_eq!(scripts(&stub), ["WHO", "SOCKETS", "WRITE-IN", "PREPARE"]);
+    assert!(log.contains("not the published 0.81.6 build"), "{log}");
+    // The policy is still set and read back before anything goes in.
+    assert_eq!(
+        order_of(&stub, &own("h-n2"))[2..5],
+        [
+            "POST /v1/sprites/S/policy/network",
+            "GET /v1/sprites/S/policy/network",
+            "POST /v1/sprites/S/start",
+        ]
+    );
+
+    // A release with no `.sha256`: the node's own bundle, already fetched
+    // and checked, is written in.
+    let stub = Stub::start().await;
+    publish(&stub, "0.81.7");
+    let cfg = config_release("");
+    driver_of(&stub, &cfg, STUB_TOKEN, "0.81.7", true)
+        .given()
+        .await
+        .unwrap();
+    stub.with(|inner| inner.unpublished = true);
+    let d = driver_of(&stub, &cfg, STUB_TOKEN, "0.81.7", true);
+    let (made, log) = logged(create(&d, "tracon-h-n3", &bootstrap("t-n3"))).await;
+    made.unwrap();
+    assert_eq!(scripts(&stub), ["WHO", "SOCKETS", "WRITE-IN", "PREPARE"]);
+    assert!(log.contains("has no digest to check"), "{log}");
 }

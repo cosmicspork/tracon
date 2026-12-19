@@ -934,17 +934,27 @@ or alone. What it needs:
   check-boundary` asks it and `tracon sandbox probe` does not make sprites
   (`check-boundary --deep` makes a probe sprite and removes it). Dialling in, both run
   from the CLI as on any runtime.
-- **The harness bundle.** Dialling in, a sprite reaches nothing, the release included, so
-  the node writes its own linux/amd64 bundle in through the API's file writes, in parts,
-  as root; an install script run as root joins them, checks them against the digest the
-  node took as it packed them, and only then unpacks them to `/opt/tracon`, owned by root
-  and read-only to the sprite's user. Nothing from the bundle runs before that check.
-  The bundle is `[sandbox] bundle` when it names a linux/amd64 one (another architecture
-  is refused, naming it), else this release's, fetched into the node's state directory
-  and checked as the node checks its own, whatever this machine runs on. With `dial =
-  "out"` a sprite fetches the release's bundle from `[sandbox] release_url` itself and
-  checks it against the digest the node read from the release's `.sha256`, and `[sandbox]
-  bundle` is refused.
+- **The harness bundle.** Dialling in, a sprite closed to everything reaches nothing,
+  the release included. Where the node gives its sprites this release's own bundle (no
+  `[sandbox] bundle`, and the node is a published release's build, not an unreleased one
+  carrying the last release's version), a new sprite fetches the release's linux/amd64
+  archive from `[sandbox] release_url` itself, as root, just before its policy is set,
+  while nothing of the node's is in it: that fetch is all that runs then, and it keeps the
+  archive only if it matches the digest the node read from the release's `.sha256`. Once
+  the deny rule reads back, a root script checks the archive against that digest again and
+  only then unpacks it to `/opt/tracon`, owned by root and read-only to the sprite's user.
+  Otherwise, or where the fetch fails or the archive does not match, the node writes its
+  own linux/amd64 bundle in through the API's file writes, in parts, as root, after the
+  deny rule reads back, and logs a line saying why; an install script run as root joins
+  the parts, checks them against the digest the node took as it packed them, and only then
+  unpacks them. Either way nothing from the bundle runs before its digest is checked in the
+  closed sprite. The node's bundle is `[sandbox] bundle` when it names a linux/amd64 one
+  (another architecture is refused, naming it), else this release's, fetched into the
+  node's state directory and checked as the node checks its own, whatever this machine
+  runs on. Fetched by the sprite, a cold start takes about as long as dialling out; written
+  in, the upload from this machine adds to it. With `dial = "out"` a sprite fetches the
+  release's bundle from `[sandbox] release_url` itself and checks it against the digest the
+  node read from the release's `.sha256`, and `[sandbox] bundle` is refused.
 
 - **What it may cost.** Sprites bill your Fly organization. Each sprite the node makes is
   recorded from its start until it is removed (or found gone) at `usd_per_hour`, by default
@@ -961,8 +971,9 @@ Each sprite is made with auto-idle off (the node decides when it sleeps), sized 
 and read back, and it is checked for a container runtime's socket, before the run's
 one-time token is written into it and `tracon-sandbox` is started as a sprite service.
 Dialling in, the policy is one rule denying every domain (a sprite whose list of rules is
-empty reaches everything, so the node never sets one), set before the bundle goes in;
-dialling out, it is address rules allowing the node's address (or the hub's) and nothing
+empty reaches everything, so the node never sets one), set once the sprite has fetched
+this release's archive (or at once, where the node writes its bundle in) and before
+anything from the bundle is unpacked or anything secret goes in; dialling out, it is address rules allowing the node's address (or the hub's) and nothing
 else, set once the sprite has fetched its bundle. A sprite whose policy reads back
 otherwise, or that has a socket, is removed. Never a domain rule that allows: Fly's proxy
 would end TLS for it, which the supervisor's pinned connection to the node refuses, and

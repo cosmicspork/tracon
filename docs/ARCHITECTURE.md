@@ -971,15 +971,23 @@ the Sprites REST API, with the API token read from the node's credential store f
 call. Nothing is mounted and nothing of the node's machine is used. Which way the
 sandbox's connection goes is `[runtime.sprites] dial`.
 
-Dialling in (the default), the node opens every connection. A new sprite's network policy
-is set to one rule denying every domain and read back as exactly that before anything
-else goes in (an empty list of rules is an open network, so none is ever set); it is
-checked for a container runtime's socket; the node's own linux/amd64 bundle
-(`sprites::deliver`, packed once per process with its digest taken as it is written) goes
-in through the API's file writes, in parts, as root, and a root script joins them, checks
-the digest and only then unpacks them to a root-owned `/opt/tracon`; then the run's
-one-time token goes in and `tracon-sandbox` starts as a sprite service listening on a
-socket in the sprite. The node connects through the API's WebSocket exec
+Dialling in (the default), the node opens every connection. Where the node gives its
+sprites this release's own bundle (no `[sandbox] bundle`, and `build_info::build()` says
+this binary is the release its version names), a new sprite first fetches the release's
+linux/amd64 archive itself (`sprites::bootstrap::FETCH`, as root, kept only if it matches
+the digest the node read from the release's `.sha256`) while its network is still Fly's
+default: nothing of the node's is in it, and nothing from the archive is unpacked or run.
+Then its network policy is set to one rule denying every domain and read back as exactly
+that (an empty list of rules is an open network, so none is ever set); it is checked for a
+container runtime's socket; and a root script (`UNPACK`) checks the archive against the
+node's digest again, relying on nothing the open phase did, and only then unpacks it to a
+root-owned `/opt/tracon`. Otherwise (an unreleased build, `[sandbox] bundle`, a release
+with no digest to read, a fetch that failed or an archive that did not match) the node's
+own linux/amd64 bundle (`sprites::deliver`, packed once per process with its digest taken
+as it is written) goes in through the API's file writes once the deny rule reads back, in
+parts, as root, and a root script joins them, checks the digest and only then unpacks
+them; the node logs why. Then the run's one-time token goes in and `tracon-sandbox` starts
+as a sprite service listening on a socket in the sprite. The node connects through the API's WebSocket exec
 (`sprites::opener`, an `Opener` for `SandboxServer::connect_with` and
 `keep_connecting_with`): the exec runs `tracon-sandbox relay` to that socket, the
 exec's stdin and stdout carry the sandbox protocol's TLS, and the token is in the

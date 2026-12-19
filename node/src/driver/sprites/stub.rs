@@ -3,8 +3,9 @@
 //! 2026-12-01), with every request recorded. It runs nothing: an exec is
 //! answered from what its script asks for.
 //!
-//! It also serves a release's `.sha256` under `/releases`, for the bundle
-//! digest the driver reads before it makes a sprite.
+//! It also serves a release under `/releases`: the bundle's `.sha256`, for
+//! the digest the driver reads before it makes a sprite, and the archives a
+//! test publishes there, which a sprite's fetch is answered from.
 //!
 //! A file write keeps the file's bytes in the sprite, and the exec that
 //! installs a bundle written in parts joins them and checks their digest as
@@ -52,6 +53,9 @@ pub struct StubSprite {
     pub files: BTreeMap<String, Vec<u8>>,
     /// The digest of the bundle an install exec checked and unpacked.
     pub installed: Option<String>,
+    /// Each bundle exec as it ran: `fetch`, `unpack` or `write-in`, then
+    /// `open` where the sprite had no policy yet, else `closed`.
+    pub bundle_execs: Vec<String>,
 }
 
 /// One exec over a WebSocket.
@@ -92,6 +96,14 @@ pub struct Inner {
     pub extra_rule: Option<Value>,
     /// The `.sha256` a release serves.
     pub bundle_sha256: String,
+    /// The release serves no `.sha256`: a version never published.
+    pub unpublished: bool,
+    /// What the release serves besides, by file name.
+    pub release_files: BTreeMap<String, Vec<u8>>,
+    /// A sprite's fetch gets other bytes than the release serves.
+    pub fetch_corrupt: bool,
+    /// What a sprite fetched changes after its fetch checked it.
+    pub fetch_tamper: bool,
     pub token: String,
     /// Every exec over a WebSocket, in order.
     pub ws_execs: Vec<WsExec>,
@@ -195,12 +207,16 @@ impl Stub {
 }
 
 async fn release(State(inner): State<Arc<Mutex<Inner>>>, Path(rest): Path<String>) -> Response {
-    let sha = inner.lock().unwrap().bundle_sha256.clone();
+    let inner = inner.lock().unwrap();
     match rest.rsplit_once('/') {
-        Some((_, file)) if file.ends_with(".sha256") => {
+        Some((_, file)) if file.ends_with(".sha256") && !inner.unpublished => {
             let name = file.trim_end_matches(".sha256");
-            (StatusCode::OK, format!("{sha}  {name}\n")).into_response()
+            (StatusCode::OK, format!("{}  {name}\n", inner.bundle_sha256)).into_response()
         }
+        Some((_, file)) => match inner.release_files.get(file) {
+            Some(bytes) => (StatusCode::OK, bytes.clone()).into_response(),
+            None => StatusCode::NOT_FOUND.into_response(),
+        },
         _ => StatusCode::NOT_FOUND.into_response(),
     }
 }
@@ -369,6 +385,8 @@ async fn api(
             let fails = inner.exec_fails.clone();
             let suspend_reason = inner.suspend_reason.clone();
             let extra = inner.extra_rule.clone();
+            let release = inner.release_files.clone();
+            let (corrupt, tamper) = (inner.fetch_corrupt, inner.fetch_tamper);
             let Some(sprite) = inner.sprites.get_mut(&name) else {
                 return error(StatusCode::NOT_FOUND, "sprite not found", "not_found");
             };
@@ -425,6 +443,20 @@ async fn api(
                                 .join(" ")
                         })
                         .unwrap_or_default();
+                    let state = match sprite.policy.is_empty() {
+                        true => "open",
+                        false => "closed",
+                    };
+                    let run = body["argv"][2].as_str().unwrap_or_default();
+                    let kind = match run {
+                        super::bootstrap::FETCH => Some("fetch"),
+                        super::bootstrap::UNPACK => Some("unpack"),
+                        super::deliver::INSTALL => Some("write-in"),
+                        _ => None,
+                    };
+                    if let Some(kind) = kind {
+                        sprite.bundle_execs.push(format!("{kind} {state}"));
+                    }
                     if let Some((_, code, stderr)) = fails
                         .iter()
                         .find(|(key, _, _)| script.contains(key.as_str()))
@@ -435,6 +467,12 @@ async fn api(
                     }
                     if script.contains("TRACON_BUNDLE_PARTS") {
                         return install_parts(sprite, &body["env"]);
+                    }
+                    if run == super::bootstrap::FETCH {
+                        return fetch(sprite, &body["env"], &release, corrupt, tamper);
+                    }
+                    if run == super::bootstrap::UNPACK {
+                        return unpack(sprite, &body["env"]);
                     }
                     let stdout = if script.contains("id -u") {
                         format!("{}\n{}\n", uid.0, uid.1)
@@ -503,9 +541,9 @@ fn install_parts(sprite: &mut StubSprite, env: &Value) -> Response {
         hash.update(&sprite.files[*key]);
     }
     let got = hex::encode(hash.finalize());
-    sprite
-        .files
-        .retain(|k, _| !k.starts_with("/var/tmp/tracon-bundle/"));
+    sprite.files.retain(|k, _| {
+        !k.starts_with("/var/tmp/tracon-bundle/") && !k.starts_with(super::bootstrap::FETCHED)
+    });
     if got != want {
         return fail(1, "/var/tmp/tracon-bundle/bundle.tar.gz: FAILED\n".into());
     }
@@ -514,6 +552,77 @@ fn install_parts(sprite: &mut StubSprite, env: &Value) -> Response {
         json!({"type": "exec_status", "status": "started"}),
         json!({"type": "exec", "exit_status": 0, "stdout": "installed\n", "stderr": ""}),
     ])
+}
+
+fn exited(code: i32, stdout: &str, stderr: &str) -> Response {
+    ndjson(&[
+        json!({"type": "exec_status", "status": "started"}),
+        json!({"type": "exec", "exit_status": code, "stdout": stdout, "stderr": stderr}),
+    ])
+}
+
+fn fetched_path() -> String {
+    format!("{}/bundle.tar.gz", super::bootstrap::FETCHED)
+}
+
+/// `bootstrap::FETCH` as the sprite runs it: the release's file its URL
+/// names, checked against the digest it was given, kept only if it matches.
+fn fetch(
+    sprite: &mut StubSprite,
+    env: &Value,
+    release: &BTreeMap<String, Vec<u8>>,
+    corrupt: bool,
+    tamper: bool,
+) -> Response {
+    use sha2::Digest as _;
+    let url = env["TRACON_BUNDLE_URL"].as_str().unwrap_or_default();
+    let want = env["TRACON_BUNDLE_SHA256"].as_str().unwrap_or_default();
+    sprite
+        .files
+        .retain(|k, _| !k.starts_with(super::bootstrap::FETCHED));
+    let file = url.rsplit('/').next().unwrap_or_default();
+    let Some(mut bytes) = release.get(file).cloned() else {
+        return exited(22, "", "curl: (22) The requested URL returned error: 404");
+    };
+    if corrupt {
+        bytes.push(0);
+    }
+    if hex::encode(sha2::Sha256::digest(&bytes)) != want {
+        return exited(
+            5,
+            "",
+            &format!("the bundle fetched from {url} does not match its digest"),
+        );
+    }
+    if tamper {
+        bytes.push(0);
+    }
+    sprite.files.insert(fetched_path(), bytes);
+    exited(0, "fetched\n", "")
+}
+
+/// `bootstrap::UNPACK` as the sprite runs it: what the fetch left, checked
+/// again, and installed only if it matches.
+fn unpack(sprite: &mut StubSprite, env: &Value) -> Response {
+    use sha2::Digest as _;
+    let want = env["TRACON_BUNDLE_SHA256"].as_str().unwrap_or_default();
+    let fetched = sprite.files.remove(&fetched_path());
+    sprite
+        .files
+        .retain(|k, _| !k.starts_with(super::bootstrap::FETCHED));
+    let Some(bytes) = fetched else {
+        return exited(
+            1,
+            "",
+            "mv: cannot stat '/var/tmp/tracon-fetch/bundle.tar.gz'",
+        );
+    };
+    let got = hex::encode(sha2::Sha256::digest(&bytes));
+    if got != want {
+        return exited(1, "", "/var/tmp/tracon-bundle.x/bundle.tar.gz: FAILED");
+    }
+    sprite.installed = Some(got);
+    exited(0, "installed\n", "")
 }
 
 /// An exec over a WebSocket: recorded, then echoed.

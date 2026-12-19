@@ -12,12 +12,20 @@
 //!   with a command running in it throughout, and removed. Needs a
 //!   linux/amd64 harness bundle whose supervisor has `relay`
 //!   (`TRACON_SPRITES_BUNDLE`).
+//! - Connecting in, running a published release's own bundle: one sprite
+//!   that fetches the release's archive itself before its network is
+//!   closed, and unpacks it only once the deny rule reads back, checked
+//!   against the release's digest; nothing written in. The release is
+//!   `TRACON_SPRITES_RELEASE` (default this crate's version), whose
+//!   supervisor may predate connecting in, so the test stops at the
+//!   installed bundle and does not connect.
 //!
 //! Runs only when asked for:
 //!
 //! ```sh
 //! TRACON_SPRITES_TOKEN_FILE=<file holding a Sprites API token> \
 //!   [TRACON_SPRITES_BUNDLE=<an unpacked linux/amd64 harness bundle>] \
+//!   [TRACON_SPRITES_RELEASE=<a published release; default this crate's version>] \
 //!   [TRACON_SPRITES_PREFIX=<resource prefix the token may name; default scrd13b>] \
 //!   [TRACON_SPRITES_IMAGE=<runtime.sprites.image; default "sprites">] \
 //!   [TRACON_SPRITES_AWAY_SECS=<how long the sprite connected in to is put away; default 20>] \
@@ -77,6 +85,7 @@ async fn a_sprite_is_made_suspended_resumed_and_removed() {
             api: "https://api.sprites.dev".into(),
             release_url: cfg.sandbox.release_url(),
             version: env!("CARGO_PKG_VERSION").into(),
+            published: false,
             node_id: Some(NODE.into()),
             backoff: Duration::from_secs(1),
             meter: Some(Arc::new(tracon::store::Store::open_in_memory().unwrap())),
@@ -232,6 +241,7 @@ async fn a_sprite_connected_in_to_is_taken_back_put_away_and_brought_back() {
             api: "https://api.sprites.dev".into(),
             release_url: cfg.sandbox.release_url(),
             version: env!("CARGO_PKG_VERSION").into(),
+            published: false,
             node_id: Some(NODE.into()),
             backoff: Duration::from_secs(1),
             meter: Some(Arc::new(tracon::store::Store::open_in_memory().unwrap())),
@@ -450,4 +460,161 @@ async fn connected_in(
     d.destroy(&handle).await.unwrap();
     d.destroy(&handle).await.unwrap();
     assert_eq!(d.status(&handle).await.unwrap(), Status::Lost);
+}
+
+/// A shared buffer the driver's log is written into.
+#[derive(Clone, Default)]
+struct Captured(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Captured {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Captured {
+    type Writer = Captured;
+    fn make_writer(&'a self) -> Self::Writer {
+        self.clone()
+    }
+}
+
+#[tokio::test]
+#[ignore = "billed; needs a Sprites token: run with TRACON_SPRITES_TOKEN_FILE"]
+async fn a_sprite_connected_in_to_fetches_the_release_bundle_before_it_is_closed() {
+    let Some(token) = token() else {
+        eprintln!("TRACON_SPRITES_TOKEN_FILE is not set; skipped");
+        return;
+    };
+    let prefix = std::env::var("TRACON_SPRITES_PREFIX").unwrap_or_else(|_| "scrd13b".into());
+    let image = std::env::var("TRACON_SPRITES_IMAGE").unwrap_or_else(|_| "sprites".into());
+    let release = std::env::var("TRACON_SPRITES_RELEASE")
+        .unwrap_or_else(|_| env!("CARGO_PKG_VERSION").into());
+    support::state::isolate_dirs();
+    let config = std::path::PathBuf::from(std::env::var_os("TRACON_CONFIG_DIR").unwrap());
+    std::fs::write(
+        config.join("node.toml"),
+        format!(
+            "[boundary]\nresource_prefix = \"{prefix}\"\n\n[runtime.sprites]\n\
+             credential = \"sprites\"\nimage = \"{image}\"\nmemory = \"1G\"\ncpu = 1\n"
+        ),
+    )
+    .unwrap();
+    let cfg = Arc::new(Config::try_load().unwrap());
+    let d = SpritesDriver::with(
+        &cfg,
+        Options {
+            token: Arc::new(FixedToken(token)),
+            api: "https://api.sprites.dev".into(),
+            release_url: cfg.sandbox.release_url(),
+            version: release.clone(),
+            published: true,
+            node_id: Some(NODE.into()),
+            backoff: Duration::from_secs(1),
+            meter: Some(Arc::new(tracon::store::Store::open_in_memory().unwrap())),
+        },
+    );
+    let log = Captured::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::INFO)
+        .with_ansi(false)
+        .with_writer(log.clone())
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+
+    let server = tracon::runner::protocol::node_server().unwrap();
+    let run = format!("{prefix}-h-fetch:run");
+    let boot = Bootstrap {
+        run: run.clone(),
+        cert_pin: server.pin().to_string(),
+        token: server.tokens().issue(run.clone()),
+    };
+    let name = format!(
+        "{prefix}-h-fe{}",
+        &uuid::Uuid::new_v4().simple().to_string()[..6]
+    );
+    let begun = Instant::now();
+    let made = d
+        .create(&CreateSpec {
+            harness: "claude",
+            name: Some(&name),
+            image: &cfg.sandbox.base_image_ref(),
+            resources: &Resources::default(),
+            mounts: &[],
+            bootstrap: &boot,
+            labels: &RunLabels::of(RunKind::Session),
+            shape: Shape::Session,
+        })
+        .await;
+    let took = begun.elapsed();
+    let handle = Handle(d.sprite_name(&name).unwrap());
+    let checked = fetched_in(&d, &handle, made, took, &release, &log).await;
+    d.destroy(&handle).await.unwrap();
+    server.tokens().revoke(&run);
+    if let Err(error) = checked {
+        panic!("{error}");
+    }
+}
+
+async fn fetched_in(
+    d: &SpritesDriver,
+    handle: &Handle,
+    made: Result<Handle, tracon::provider::ProviderError>,
+    took: Duration,
+    release: &str,
+    log: &Captured,
+) -> Result<(), String> {
+    let logged = || String::from_utf8_lossy(&log.0.lock().unwrap()).to_string();
+    let made = made.map_err(|e| format!("{e}\nlog:\n{}", logged()))?;
+    if &made != handle {
+        return Err(format!("made {made:?}, not {handle:?}"));
+    }
+    eprintln!(
+        "made {} in {took:?} (cold start, the release's bundle fetched by the sprite)",
+        handle.0
+    );
+    let logged = logged();
+    eprintln!("log:\n{logged}");
+    if logged.contains("writes") {
+        return Err(format!("the node wrote its bundle in:\n{logged}"));
+    }
+    let inside = root(
+        d,
+        handle,
+        "grep -o '\"version\": *\"[^\"]*\"' /opt/tracon/manifest.json | head -1; \
+         stat -c '%U %a' /opt/tracon /opt/tracon/bin/tracon-sandbox; \
+         ls -A /var/tmp | grep tracon || echo no-leftovers; \
+         getent hosts example.com && echo RESOLVED || echo no-resolve; \
+         curl -s -m 5 -o /dev/null https://1.1.1.1/ && echo TLS-OK || echo no-tls",
+    )
+    .await;
+    eprintln!("inside:\n{inside}");
+    let want = [
+        format!("\"{release}\""),
+        "root 755".to_string(),
+        "no-leftovers".into(),
+        "no-resolve".into(),
+        "no-tls".into(),
+    ];
+    for want in want {
+        if !inside.contains(&want) {
+            return Err(format!("{want} is not in:\n{inside}"));
+        }
+    }
+    let observed = d.observe(handle).await.map_err(|e| e.to_string())?;
+    let caps = observed.isolation.map_err(|e| e.to_string())?;
+    let destinations = observed.network.map_err(|e| e.to_string())?.destinations;
+    eprintln!(
+        "route {}, dns {}, policy {destinations:?}",
+        caps.route.as_str(),
+        caps.dns.as_str()
+    );
+    if caps.route != tracon::provider::capabilities::Route::NodeOnly || !destinations.is_empty() {
+        return Err("the sprite is not closed to everything".into());
+    }
+    Ok(())
 }

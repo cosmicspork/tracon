@@ -2,11 +2,16 @@
 //! the node's but what is sent.
 //!
 //! A sprite the node connects in to (`dial = "in"`, `SpritesDriver::make_in`)
-//! is closed first: its policy denies every domain, read back as exactly
-//! that, before anything else goes in. Then [`SOCKETS`], the node's bundle
-//! (`deliver`), [`PREPARE`], and the supervisor as a service listening on
-//! a socket ([`listening_service`]), which the node connects in to
-//! (`opener`).
+//! is closed before anything secret goes in: its policy denies every
+//! domain, read back as exactly that. Where the node gives its sprites this
+//! release's own bundle, the sprite first fetches the release's archive
+//! itself ([`FETCH`], [`INSTALL`]'s first half), while its network is still
+//! Fly's default and nothing of the node's is in it; nothing in the archive
+//! is unpacked or run until the policy reads back. Then [`SOCKETS`], the
+//! archive checked against the node's digest again and unpacked
+//! ([`UNPACK`]), or else the node's bundle written in (`deliver`),
+//! [`PREPARE`], and the supervisor as a service listening on a socket
+//! ([`listening_service`]), which the node connects in to (`opener`).
 //!
 //! A sprite that dials the node (`dial = "out"`):
 //!
@@ -47,16 +52,40 @@ pub const ARCH: &str = "amd64";
 /// The home the harness's environment names (`sandbox_images::HOME`).
 const HOME: &str = crate::sandbox_images::HOME;
 
-/// Fetch, check and unpack the bundle. Its environment:
-/// `TRACON_BUNDLE_URL`, `TRACON_BUNDLE_SHA256`, `TRACON_BUNDLE_VERSION`.
-pub const INSTALL: &str = r#"set -eu
-d=$(mktemp -d /var/tmp/tracon-bundle.XXXXXX)
-trap 'rm -rf "$d"' EXIT
+/// Where [`FETCH`] leaves the release's archive for [`UNPACK`]: a
+/// directory only root reads.
+pub const FETCHED: &str = "/var/tmp/tracon-fetch";
+
+/// The release's archive fetched into [`FETCHED`] and checked against the
+/// node's digest; removed if it does not match. Nothing in it is unpacked
+/// or run.
+macro_rules! fetch {
+    () => {
+        r#"f=/var/tmp/tracon-fetch
+rm -rf "$f"
+mkdir -m 700 "$f"
+trap 'rm -rf "$f"' EXIT
 if command -v curl >/dev/null 2>&1; then
-  curl -fsSL --retry 3 -o "$d/bundle.tar.gz" "$TRACON_BUNDLE_URL"
+  curl -fsSL --retry 3 -o "$f/bundle.tar.gz" "$TRACON_BUNDLE_URL"
 else
-  wget -q -O "$d/bundle.tar.gz" "$TRACON_BUNDLE_URL"
+  wget -q -O "$f/bundle.tar.gz" "$TRACON_BUNDLE_URL"
 fi
+if ! echo "$TRACON_BUNDLE_SHA256  $f/bundle.tar.gz" | sha256sum -c - >/dev/null 2>&1; then
+  echo "the bundle fetched from $TRACON_BUNDLE_URL does not match its digest" >&2
+  exit 5
+fi
+"#
+    };
+}
+
+/// The archive [`FETCHED`] holds moved into a directory of this script's
+/// own, checked against the node's digest again, and only then unpacked to
+/// `/opt/tracon`, owned by root and read-only to everyone else.
+macro_rules! unpack {
+    () => {
+        r#"d=$(mktemp -d /var/tmp/tracon-bundle.XXXXXX)
+trap 'rm -rf "$d" /var/tmp/tracon-fetch' EXIT
+mv /var/tmp/tracon-fetch/bundle.tar.gz "$d/bundle.tar.gz"
 echo "$TRACON_BUNDLE_SHA256  $d/bundle.tar.gz" | sha256sum -c - >/dev/null
 mkdir "$d/x"
 tar -xzf "$d/bundle.tar.gz" -C "$d/x"
@@ -66,7 +95,25 @@ mv "$d/x/$TRACON_BUNDLE_VERSION/amd64" /opt/tracon
 chown -R 0:0 /opt/tracon
 chmod -R go-w,a+rX /opt/tracon
 test -x /opt/tracon/bin/tracon-sandbox
-echo installed"#;
+"#
+    };
+}
+
+/// Fetch, check and unpack the bundle, in one exec: a sprite that dials
+/// the node, before its policy is set. Its environment:
+/// `TRACON_BUNDLE_URL`, `TRACON_BUNDLE_SHA256`, `TRACON_BUNDLE_VERSION`.
+pub const INSTALL: &str = concat!("set -eu\n", fetch!(), unpack!(), "echo installed");
+
+/// [`INSTALL`]'s first half alone: a sprite the node connects in to fetches
+/// the release's archive while its network is still Fly's default, and
+/// nothing secret is in it. Its environment: `TRACON_BUNDLE_URL`,
+/// `TRACON_BUNDLE_SHA256`. Exits 5 on a digest that does not match.
+pub const FETCH: &str = concat!("set -eu\n", fetch!(), "trap - EXIT\necho fetched");
+
+/// [`INSTALL`]'s second half alone, run once the sprite's network is closed
+/// and read back. Its environment: `TRACON_BUNDLE_SHA256`,
+/// `TRACON_BUNDLE_VERSION`.
+pub const UNPACK: &str = concat!("set -eu\n", unpack!(), "echo installed");
 
 /// Fail where a container runtime's socket is in the sprite: what a harness
 /// could reach the sprite's own machine through.
@@ -407,11 +454,116 @@ mod tests {
     #[test]
     fn the_scripts_parse() {
         sh_n(INSTALL);
+        sh_n(FETCH);
+        sh_n(UNPACK);
         sh_n(SOCKETS);
         sh_n(super::super::deliver::INSTALL);
         sh_n(PREPARE);
         sh_n(WHO);
         sh_n(super::super::checks::EGRESS);
+    }
+
+    /// While the sprite's network is open the fetch only fetches: nothing
+    /// in the archive is unpacked or run, and it reads nothing secret.
+    #[test]
+    fn the_fetch_runs_nothing_it_fetched() {
+        for unrun in [
+            "tar ",
+            "/opt/tracon",
+            "TRACON_TOKEN",
+            "TRACON_BUNDLE_VERSION",
+        ] {
+            assert!(!FETCH.contains(unrun), "{unrun}");
+        }
+        assert!(FETCH.contains(FETCHED) && UNPACK.contains(FETCHED));
+        assert!(!UNPACK.contains("TRACON_BUNDLE_URL") && !UNPACK.contains("curl"));
+        // Dialling out, the same two halves in one exec.
+        assert!(INSTALL.contains("curl -fsSL") && INSTALL.contains("tar -xzf"));
+    }
+
+    /// [`FETCH`] and [`UNPACK`] as a shell runs them, in a scratch directory
+    /// rather than the sprite's `/var/tmp` and `/opt`, and as this user
+    /// rather than root: an archive that matches the digest is kept and
+    /// installed; one that does not is removed, and one changed after the
+    /// fetch is never unpacked.
+    #[test]
+    fn a_fetched_archive_is_unpacked_only_while_it_matches() {
+        use sha2::Digest as _;
+        if std::process::Command::new("curl")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            eprintln!("no curl here; skipped");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let release = root.join("release");
+        let bundle = release.join("0.80.0/amd64/bin");
+        std::fs::create_dir_all(&bundle).unwrap();
+        std::fs::write(bundle.join("tracon-sandbox"), "#!/bin/sh\n").unwrap();
+        let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+        std::fs::set_permissions(bundle.join("tracon-sandbox"), mode).unwrap();
+        let archive = root.join("bundle.tar.gz");
+        let made = std::process::Command::new("tar")
+            .args(["-czf", archive.to_str().unwrap(), "-C"])
+            .arg(&release)
+            .arg("0.80.0")
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let digest = hex::encode(sha2::Sha256::digest(std::fs::read(&archive).unwrap()));
+        let local = |script: &str| {
+            script
+                .replace(FETCHED, &root.join("fetch").display().to_string())
+                .replace("/var/tmp/", &format!("{}/", root.display()))
+                .replace(
+                    "/opt/tracon",
+                    &root.join("opt/tracon").display().to_string(),
+                )
+                .replace(
+                    "mkdir -p /opt\n",
+                    &format!("mkdir -p {}/opt\n", root.display()),
+                )
+                .replace("chown -R 0:0", "true")
+        };
+        let run = |script: &str, sha: &str| {
+            std::process::Command::new("sh")
+                .args(["-c", &local(script)])
+                .env("TRACON_BUNDLE_URL", format!("file://{}", archive.display()))
+                .env("TRACON_BUNDLE_SHA256", sha)
+                .env("TRACON_BUNDLE_VERSION", "0.80.0")
+                .output()
+                .unwrap()
+        };
+        let fetched = root.join("fetch/bundle.tar.gz");
+        let installed = root.join("opt/tracon/bin/tracon-sandbox");
+
+        // Fetched against another digest: exit 5, and nothing left.
+        let out = run(FETCH, &"ab".repeat(32));
+        assert_eq!(out.status.code(), Some(5), "{out:?}");
+        assert!(!root.join("fetch").exists());
+
+        // Fetched, then changed before it is unpacked: never unpacked.
+        let out = run(FETCH, &digest);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "fetched");
+        assert!(fetched.is_file() && !installed.exists());
+        std::fs::write(&fetched, b"something else").unwrap();
+        let out = run(UNPACK, &digest);
+        assert!(!out.status.success(), "{out:?}");
+        assert!(!installed.exists() && !root.join("fetch").exists());
+
+        // Fetched and unpacked as it was published.
+        assert!(run(FETCH, &digest).status.success());
+        let out = run(UNPACK, &digest);
+        assert!(out.status.success(), "{out:?}");
+        assert!(installed.is_file() && !root.join("fetch").exists());
+        // Dialling out, both at once.
+        std::fs::remove_dir_all(root.join("opt")).unwrap();
+        assert!(run(INSTALL, &digest).status.success());
+        assert!(installed.is_file());
     }
 
     /// The token reaches the sprite through `PREPARE`'s environment only:

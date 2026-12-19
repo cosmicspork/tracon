@@ -47,9 +47,10 @@ pub async fn check_all(d: &SpritesDriver, cfg: &Config, deep: bool) -> BoundaryR
     ));
     let isolated = match table::settings(cfg).dials_in() {
         true => "each sprite's network policy is one rule denying every domain, read back as \
-                 exactly that before anything else goes into the sprite (one whose policy reads \
-                 otherwise is removed): it reaches nothing, the node included, and has no \
-                 resolver; the node connects in to it through the Sprites API"
+                 exactly that before anything secret goes into the sprite or anything from its \
+                 bundle runs (one whose policy reads otherwise is removed): it reaches nothing, \
+                 the node included, and has no resolver; the node connects in to it through the \
+                 Sprites API"
             .to_string(),
         false => {
             let shared = match super::through_shared_addresses(table::settings(cfg)) {
@@ -100,6 +101,18 @@ async fn check_runtime(d: &SpritesDriver, cfg: &Config) -> (CheckResult, String)
             Some(_) => format!("[sandbox] bundle {}", dir.display()),
             None => "this release's, fetched and checked".to_string(),
         };
+        let given = match d.not_fetched() {
+            None => format!(
+                "each sprite fetches this release's archive itself just before it is closed, \
+                 and unpacks it only once it is, checked against the release's .sha256; where \
+                 that fails the node writes in its {} harness bundle {version} ({from})",
+                super::deliver::ARCH
+            ),
+            Some(why) => format!(
+                "the node writes in its {} harness bundle {version} ({from}), since {why}",
+                super::deliver::ARCH
+            ),
+        };
         let prefix = d.own_prefix().unwrap_or_default();
         return (
             CheckResult::ok(
@@ -107,9 +120,8 @@ async fn check_runtime(d: &SpritesDriver, cfg: &Config) -> (CheckResult, String)
                 format!(
                     "the Sprites API answers for credential {} ({sprites} of this node's \
                      sprites, named {prefix}…); the node connects in to each sprite through the \
-                     API and writes in its {} harness bundle {version} ({from})",
+                     API; {given}",
                     own.credential,
-                    super::deliver::ARCH,
                 ),
             ),
             "nothing".into(),
