@@ -212,8 +212,9 @@ runtime" is a single pick.
 A session placed on `sprites` runs in a microVM in your Fly organization, not on this
 machine, and Fly can read what is in it. Sent there for the session: the files the
 session works on (the workspace and what the files channel sends of the session's state,
-as for any sandbox), the harness bundle (written in by the node, or with `dial = "out"`
-fetched there from the release), the run's one-time token, and anything the session's own commands
+as for any sandbox), the harness bundle (fetched there from the release, checked against
+its published digest, or written in by the node where the sprite cannot fetch it or the
+node runs a bundle of its own), the run's one-time token, and anything the session's own commands
 write. What stays on the node: the model and forge credentials and every brokered
 credential, which the sandbox reaches only through the node's gateway over its one
 connection; a credential a session is lent as environment (`env` credentials bound to its
@@ -221,8 +222,11 @@ channel) is sent with each command, as on any runtime. The Sprites API token its
 on the node and is sent only to Fly's API.
 
 By default (`[runtime.sprites] dial = "in"`) the sprite's network is a Fly network policy
-of one rule denying every domain, read back before anything else goes in: it has no
-resolver and reaches nothing, this machine included. The node connects in to it through
+of one rule denying every domain, read back before anything secret goes in: it has no
+resolver and reaches nothing, this machine included. Before that a new sprite fetches the
+release's harness bundle with Fly's default network, when the node runs that release's
+own bundle; nothing of yours is in it yet, and nothing from the bundle runs until the
+policy reads back. The node connects in to it through
 Fly's API, which runs a relay in the sprite to the sandbox's socket there; nothing on this
 machine is reachable from outside for it. With `dial = "out"` the policy is address rules
 allowing the node's address (or the hub relay's) and nothing else, and the sandbox dials

@@ -6,8 +6,11 @@
 //! run's token goes in. Which way their connection goes is `[runtime.sprites]
 //! dial`:
 //!
-//! - `in` (the default): the policy denies everything. The node writes its
-//!   own harness bundle in through the API (`deliver`), the supervisor
+//! - `in` (the default): the policy denies everything. Running this
+//!   release's own bundle, the sprite fetches the release's archive itself
+//!   just before it is closed, and unpacks it only after, checked against
+//!   the release's digest; otherwise, or where that fails, the node writes
+//!   its own harness bundle in through the API (`deliver`). The supervisor
 //!   listens on a socket in the sprite, and the node connects in through
 //!   the API's WebSocket exec, which runs `tracon-sandbox relay` there
 //!   (`opener`). Nothing of the node's is reachable from the sprite, and
@@ -76,6 +79,9 @@ pub const DEFAULT_RAM_GB: u32 = 4;
 
 /// The longest a bundle's fetch and unpack may take, as an exec allows.
 const INSTALL_WITHIN: Duration = Duration::from_secs(600);
+/// The longest a sprite the node connects in to may take to fetch the
+/// release's bundle before the node writes its own in instead.
+const FETCH_WITHIN: Duration = Duration::from_secs(180);
 const EXEC_WITHIN: Duration = Duration::from_secs(60);
 
 pub const DEF: Def = Def {
@@ -186,6 +192,11 @@ pub struct Options {
     pub release_url: String,
     /// The release whose bundle a sprite fetches.
     pub version: String,
+    /// This build is the published release `version` names, so that
+    /// release's bundle is the one the node would give a sprite it connects
+    /// in to, which the sprite may then fetch itself. An unreleased build
+    /// carries the version of the release before it (`build_info`).
+    pub published: bool,
     /// The node's id, which names its sprites; `None` reads it when needed.
     pub node_id: Option<String>,
     /// The first wait before a request is sent again.
@@ -205,6 +216,7 @@ struct State {
     http: reqwest::Client,
     release_url: String,
     version: String,
+    published: bool,
     node_id: Option<String>,
     listener: OnceCell<Arc<Listener>>,
     /// The digest of this release's linux/amd64 bundle, read once.
@@ -243,6 +255,7 @@ impl SpritesDriver {
                 api: own.api(),
                 release_url: cfg.sandbox.release_url(),
                 version: env!("CARGO_PKG_VERSION").into(),
+                published: crate::build_info::build().is_none(),
                 node_id: None,
                 backoff: Duration::from_secs(1),
                 meter: None,
@@ -262,6 +275,7 @@ impl SpritesDriver {
             http,
             release_url: options.release_url.trim_end_matches('/').to_string(),
             version: options.version,
+            published: options.published,
             node_id: options.node_id,
             listener: OnceCell::new(),
             digest: OnceCell::new(),
@@ -672,26 +686,44 @@ impl SpritesDriver {
         }
     }
 
-    /// A sprite the node connects in to: closed to everything before
-    /// anything else goes in, given the node's bundle, checked inside, and
-    /// only then its token and its supervisor, listening.
-    async fn make_in(&self, spec: &CreateSpec<'_>, name: &str) -> Result<Made, ProviderError> {
-        let cfg = &self.0.cfg;
-        let image = self.image(spec.image)?;
+    /// Why a sprite the node connects in to is not to fetch this release's
+    /// bundle itself, from the configuration and the build alone: the node
+    /// gives its sprites another bundle, or this build is not the release
+    /// whose version it carries. `None` where it may.
+    pub(crate) fn not_fetched(&self) -> Option<String> {
+        if self.0.cfg.sandbox.bundle.is_some() {
+            return Some("[sandbox] bundle is set, and that bundle is the one sprites run".into());
+        }
+        if !self.0.published {
+            return Some(format!(
+                "this is not the published {} build (an unreleased build carries the version of \
+                 the release before it), so that release's bundle need not be this build's",
+                self.0.version
+            ));
+        }
+        None
+    }
+
+    /// Where a sprite the node connects in to gets its bundle: the
+    /// release's archive, fetched by the sprite and checked against the
+    /// digest the node read from the release's `.sha256`, where it may; else
+    /// the node's own, written in, with a line saying why.
+    async fn source(&self, name: &str) -> Option<(String, String)> {
+        let why = match self.not_fetched() {
+            Some(why) => why,
+            None => match self.bundle().await {
+                Ok(release) => return Some(release),
+                Err(error) => format!("this release's bundle has no digest to check: {error}"),
+            },
+        };
+        tracing::info!(sprite = %name, reason = %why, "the node writes the harness bundle into the sprite");
+        None
+    }
+
+    /// Write the node's bundle into sprite `name` and install it, its
+    /// digest checked inside before anything from it runs.
+    async fn write_in(&self, name: &str) -> Result<(), ProviderError> {
         let packed = self.packed().await?;
-        self.create_sprite(spec, name, &image).await?;
-        let rules = vec![PolicyRule::DenyAll];
-        self.close(name, &rules).await?;
-        let (uid, gid) = self.who(name).await?;
-        self.run(
-            name,
-            bootstrap::SOCKETS,
-            "root",
-            Vec::new(),
-            EXEC_WITHIN,
-            "checking it for a container runtime's socket",
-        )
-        .await?;
         deliver::send(&self.0.api, name, &packed)
             .await
             .map_err(|e| {
@@ -710,7 +742,85 @@ impl SpritesDriver {
             INSTALL_WITHIN,
             "checking and installing the harness bundle",
         )
+        .await
+        .map(drop)
+    }
+
+    /// A sprite the node connects in to: closed to everything before
+    /// anything secret goes in, and only then its bundle installed, checked
+    /// inside, its token, and its supervisor, listening.
+    ///
+    /// Where it may (`source`), the sprite fetches the release's archive
+    /// while its network is still Fly's default: the fetch alone runs then,
+    /// as root, and nothing in the archive is unpacked or run. Once the deny
+    /// rule reads back, the archive is checked against the node's digest
+    /// again, so nothing the open network could have left running is relied
+    /// on, and unpacked. A fetch that fails, or an archive that does not
+    /// match then, is never unpacked: the node writes its own in instead.
+    async fn make_in(&self, spec: &CreateSpec<'_>, name: &str) -> Result<Made, ProviderError> {
+        let cfg = &self.0.cfg;
+        let image = self.image(spec.image)?;
+        let release = self.source(name).await;
+        if release.is_none() {
+            self.packed().await?;
+        }
+        self.create_sprite(spec, name, &image).await?;
+        let fetched = match release {
+            Some((url, digest)) => self
+                .run(
+                    name,
+                    bootstrap::FETCH,
+                    "root",
+                    vec![
+                        ("TRACON_BUNDLE_URL".into(), url),
+                        ("TRACON_BUNDLE_SHA256".into(), digest.clone()),
+                    ],
+                    FETCH_WITHIN,
+                    "fetching this release's harness bundle",
+                )
+                .await
+                .inspect_err(|error| {
+                    tracing::warn!(sprite = %name, %error, "the sprite could not fetch this release's harness bundle; the node writes its own in");
+                })
+                .ok()
+                .map(|_| digest),
+            None => None,
+        };
+        let rules = vec![PolicyRule::DenyAll];
+        self.close(name, &rules).await?;
+        let (uid, gid) = self.who(name).await?;
+        self.run(
+            name,
+            bootstrap::SOCKETS,
+            "root",
+            Vec::new(),
+            EXEC_WITHIN,
+            "checking it for a container runtime's socket",
+        )
         .await?;
+        let unpacked = match fetched {
+            Some(digest) => self
+                .run(
+                    name,
+                    bootstrap::UNPACK,
+                    "root",
+                    vec![
+                        ("TRACON_BUNDLE_SHA256".into(), digest),
+                        ("TRACON_BUNDLE_VERSION".into(), self.0.version.clone()),
+                    ],
+                    INSTALL_WITHIN,
+                    "checking and installing the release's harness bundle",
+                )
+                .await
+                .inspect_err(|error| {
+                    tracing::warn!(sprite = %name, %error, "the release's harness bundle the sprite fetched did not check out once it was closed; the node writes its own in");
+                })
+                .is_ok(),
+            None => false,
+        };
+        if !unpacked {
+            self.write_in(name).await?;
+        }
         self.run(
             name,
             bootstrap::PREPARE,
