@@ -54,6 +54,11 @@ pub struct Facts {
     /// Service units of its own that an older node installed beside the
     /// node's, which uninstalling the node takes too.
     pub units: &'static [&'static str],
+    /// Its sandboxes are billed to the operator while they run: placement
+    /// passes it over once the day's infrastructure spend reaches `[spend]
+    /// infra_usd_per_day`, and each sandbox's life is metered
+    /// (`metrics::meter`).
+    pub billed: bool,
 }
 
 /// The words a runtime is named by.
@@ -186,6 +191,7 @@ pub fn facts(cfg: &Config) -> Facts {
                 always_on: pod,
                 state_in_runtime_volumes: false,
                 units: &[],
+                billed: false,
             }
         }
     }

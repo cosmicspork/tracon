@@ -26,6 +26,11 @@ pub struct Candidate {
     /// the scheduler has just refused this session's pod. `None` where the
     /// runtime has no such measure.
     pub room: Option<Room>,
+    /// `Err` with the reason when it bills the operator for its sandboxes
+    /// (`Facts::billed`) and the day's infrastructure spend has reached
+    /// `[spend] infra_usd_per_day`: it is passed over, and the order goes
+    /// on to the next.
+    pub spend: Result<(), String>,
 }
 
 /// A cluster's room for one more session, as placement holds it.
@@ -111,6 +116,7 @@ enum Local<'a> {
     Free(&'a Candidate),
     Full(&'a Candidate),
     Unhealthy(&'a Candidate, &'a str),
+    OverBudget(&'a Candidate, &'a str),
     Unsuitable(&'a Candidate, String),
 }
 
@@ -120,6 +126,9 @@ fn local<'a>(c: &'a Candidate, requirements: &Requirements) -> Local<'a> {
     }
     if let Err(why) = &c.health {
         return Local::Unhealthy(c, why);
+    }
+    if let Err(why) = &c.spend {
+        return Local::OverBudget(c, why);
     }
     if c.is_full() {
         return Local::Full(c);
@@ -155,6 +164,18 @@ pub fn place(providers: &[Candidate], requirements: &Requirements) -> Placement 
         };
     }
 
+    let over_budget: Vec<String> = locals
+        .iter()
+        .filter_map(|l| match l {
+            Local::OverBudget(c, why) => Some(format!("{} is billed and {why}", c.kind.as_str())),
+            _ => None,
+        })
+        .collect();
+    if !over_budget.is_empty() {
+        return Placement::Refuse {
+            reason: over_budget.join("; "),
+        };
+    }
     let unhealthy: Vec<String> = locals
         .iter()
         .filter_map(|l| match l {
@@ -203,6 +224,7 @@ pub fn place_on(
         Local::Free(c) => Placement::Place { provider: c.kind },
         Local::Full(c) => refuse(c.full()),
         Local::Unhealthy(_, why) => refuse(format!("its boundary is not verified: {why}")),
+        Local::OverBudget(_, why) => refuse(format!("it is billed and {why}")),
         Local::Unsuitable(_, why) => refuse(format!("it does not meet the requirements: {why}")),
     }
 }
@@ -235,6 +257,7 @@ mod tests {
             },
             health: Ok(()),
             room: None,
+            spend: Ok(()),
         }
     }
 
@@ -445,6 +468,53 @@ mod tests {
             })),
             ..free(Kubernetes)
         }
+    }
+
+    /// A billed runtime past the day's spend is passed over: the order
+    /// goes on to the next, and with nowhere else the session is refused
+    /// with the spend's reason; chosen, it refuses in the same words.
+    #[test]
+    fn a_billed_runtime_past_the_days_spend_is_passed_over() {
+        use ProviderKind::Sprites;
+        let any = Requirements::any();
+        let spent = "today's infrastructure spend $5.10 reached [spend] infra_usd_per_day $5.00";
+        let over = Candidate {
+            spend: Err(spent.into()),
+            ..free(Sprites)
+        };
+        assert_eq!(
+            placed(&place(&[over.clone(), free(Podman)], &any)),
+            Some(Podman)
+        );
+        // Podman full first, Sprites over budget: the full one is what it
+        // waits for, and says so.
+        let p = place(&[full(Podman), over.clone()], &any);
+        let Placement::Refuse { reason } = p else {
+            panic!("{p:?}")
+        };
+        assert_eq!(reason, "podman is full (4 of 4)");
+        let p = place(std::slice::from_ref(&over), &any);
+        let Placement::Refuse { reason } = p else {
+            panic!("{p:?}")
+        };
+        assert_eq!(reason, format!("sprites is billed and {spent}"));
+        let p = place_on(&[free(Podman), over], &any, Sprites);
+        let Placement::Refuse { reason } = p else {
+            panic!("{p:?}")
+        };
+        assert_eq!(
+            reason,
+            format!("sprites was chosen and cannot take it: it is billed and {spent}")
+        );
+        // Under the limit it is a runtime like another: overflow reaches it.
+        assert_eq!(
+            placed(&place(&[full(Podman), free(Sprites)], &any)),
+            Some(Sprites)
+        );
+        assert_eq!(
+            placed(&place_on(&[free(Podman), free(Sprites)], &any, Sprites)),
+            Some(Sprites)
+        );
     }
 
     /// A cluster without room for a session and one check is full with no

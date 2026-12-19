@@ -769,7 +769,10 @@ mod tests {
         let custom = parse("[runtime.fast]\ndriver = \"podman\"\n").unwrap_err();
         assert!(custom.contains("call it [runtime.podman]"), "{custom}");
         let unknown = parse("[runtime.qemu]\n").unwrap_err();
-        assert!(unknown.contains("podman, apple or kubernetes"), "{unknown}");
+        assert!(
+            unknown.contains("podman, apple, kubernetes or sprites"),
+            "{unknown}"
+        );
         let mismatched = parse("[runtime.podman]\ndriver = \"apple\"\n").unwrap_err();
         assert!(
             mismatched.contains("call it [runtime.apple]"),

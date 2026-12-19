@@ -259,6 +259,10 @@ impl Backend for Boundary {
         self.driver.build_cache()
     }
 
+    fn leftovers(&self) -> Option<&dyn super::Leftovers> {
+        self.driver.leftovers()
+    }
+
     fn put_away(&self) -> Option<&dyn super::PutAway> {
         self.driver.put_away()
     }

@@ -133,7 +133,7 @@ auth_wait_secs = 86400              # a session refused by an expired sign-in wa
 # worktree_root = "/private/tmp"    # on macOS; the system temp directory elsewhere
 
 [runtime.podman]                    # a runtime this node runs its sandboxes on: a table each, named
-driver = "podman"                   # after its driver (podman, apple or kubernetes), which driver
+driver = "podman"                   # after its driver (podman, apple, kubernetes or sprites), which driver
                                     # may say or leave out. None: the node runs no sandboxes (see
                                     # "Runtimes" below the block). Several: sessions try them in
                                     # the order [placement] order gives, else the order the tables
@@ -284,6 +284,33 @@ driver = "podman"                   # after its driver (podman, apple or kuberne
 # no_cache = false                  # true: build without BuildKit's cache, for a daemon shared with others
                                     # do_token_file, which DigitalOcean's registry took for removing
                                     # old images, is ignored with a line in the log
+# [runtime.sprites]                 # Fly Sprites: each sandbox a Fly microVM, billed to your Fly
+                                    # organization ("Fly Sprites" below the block)
+# credential = "sprites"            # the node credential (kind env) whose TOKEN is the Sprites API
+                                    # token; never the token itself. Resolved node-wide
+# node_address = "203.0.113.7:7443" # what a sprite dials: a public IPv4 ip:port that reaches listen
+                                    # (or, with relay, the hub relay listener's). Its network policy
+                                    # allows this address alone, so an address, never a name
+# listen = "127.0.0.1:7443"         # where the node takes its sprites' connections
+# relay = false                     # true: reach the node through the hub relay ([mesh.sandbox_relay]
+                                    # on, with target = listen); with no node_address, the hub's own
+                                    # URL (wss://<hub>/v0/relay/connect)
+# server_name = ""                  # SNI a sprite sends; empty: the relay's name for this node with
+                                    # relay, else "tracon-node"
+# image = ""                        # empty: the node's stock base ([sandbox] base_image); "sprites":
+                                    # Sprites' own image (a token limited to a name prefix may not
+                                    # choose one); or a public image by tag or digest, never :latest
+# spend_limit_usd = 5.0             # each sprite's monthly limit, set as it is made; a token that may
+                                    # not set it (only an org admin's or an unrestricted one may)
+                                    # fails every start. Unset: none of the node's own
+# usd_per_hour = 0.1645             # what each sprite counts toward [spend] infra_usd_per_day an
+                                    # hour, while it exists. Unset: its size at Fly's listed rates
+                                    # ($0.0385 a CPU, $0.021875 a GB), the most it can cost running
+# api = "https://api.sprites.dev"   # the API's base URL, for a stand-in
+# memory = "4G"                     # (under [runtime.sprites]) a sprite's memory, in whole GB (rounded
+                                    # up); Sprites bill it while the sprite runs. Unset: 4G
+# cpu = 2                           # (under [runtime.sprites]) whole vCPUs, 1 to 16. Unset: 2
+# max_sessions = 2                  # (under [runtime.sprites]) sessions at once there
 # approved_images = []              # (under [sandbox]) digest-pinned project images preparation may
                                     # use besides the stock base
 # harness_memory = "1G"             # (under [sandbox]) what a session's harness takes beside its
@@ -698,9 +725,11 @@ default_priority = 2                # what a new item gets when nobody says
 # value = 4
 
 # [spend]                           # what infrastructure may cost: searches (`web_search`, each
-                                    # at [search] usd_per_search)
-# infra_usd_per_day = 10.0          # US dollars of searches per local day; once reached, no
-                                    # search is sent until the day turns. Unset or 0: no limit
+                                    # at [search] usd_per_search) and sandboxes on billed runtimes
+                                    # (Fly Sprites, each at runtime.sprites.usd_per_hour)
+# infra_usd_per_day = 10.0          # US dollars per local day; once reached, no search is sent and
+                                    # no session is placed on a billed runtime until the day turns.
+                                    # Unset or 0: no limit
 
 # [search]                          # web_search; unset or no provider: the tool is not offered.
                                     # One provider, never a fallback: a failed search fails and says why.
@@ -848,6 +877,64 @@ workspace with it. A review's checks run on its session's runtime; checks for no
 run on the first in the order that is verified and meets the requirements, and wait in that
 runtime's own line, held to its `max_checks`. A repository's `memory` is held to every
 runtime's `max_memory`, since its sessions may be placed on any of them.
+
+**Fly Sprites.** `[runtime.sprites]` runs each sandbox as a sprite: a Firecracker microVM
+of Fly's, made through the Sprites API and billed to your Fly organization. It runs nothing
+on this machine, so it is never the machine's own runtime and `tracon setup` never declares
+it; declare it beside a local runtime to overflow there (`order = ["podman", "sprites"]`),
+or alone. What it needs:
+
+- **The API token, as a node credential.** Never in `node.toml`. Make a token in Fly
+  (one limited to a name prefix is enough: the node names its sprites
+  `<resource_prefix>-<first 8 of node id>-…`, so with the default prefix limit it to
+  `tracon-`), then import it in a file like this, `chmod 600`, and set `credential` to its
+  name:
+
+  ```
+  [credentials.sprites]
+  [credentials.sprites.env]
+  TOKEN = "…"
+  ```
+
+  `tracon credential import <file>`. The node reads it from its store for each call and
+  sends it to the API's host only; it is in no log, error or event. A token limited to a
+  name prefix may not choose an image or set a spend limit (Fly refuses both): set
+  `image = "sprites"` to run Sprites' own Ubuntu image, and leave `spend_limit_usd` out.
+- **A way back to the node.** A sprite dials the node: at `node_address`, a public IPv4
+  address forwarded to `listen`, or through the hub relay with `relay = true`. Neither set,
+  the runtime is not verified and its check names `runtime.sprites.node_address`.
+- **The release's bundle.** A sprite fetches the release's linux/amd64 harness bundle from
+  `[sandbox] release_url` itself and checks it against the digest the node read from the
+  release's `.sha256`; `[sandbox] bundle` (a directory on this machine) is refused there.
+
+- **What it may cost.** Sprites bill your Fly organization. Each sprite the node makes is
+  recorded from its start until it is removed (or found gone) at `usd_per_hour`, by default
+  its size at Fly's listed rates, which is the most it can cost while it runs (Fly bills
+  what is used, and a suspended sprite's compute nothing). That counts toward `[spend]
+  infra_usd_per_day` with the day's searches: once the day reaches it, placement passes
+  Sprites over (the next runtime in the order takes the session, or it waits for room
+  there), a session started with `--runs-on sprites` is refused with the spend's reason,
+  and checks do not start there, until the day turns. The deep check's probe sprite is not
+  counted.
+
+Each sprite is made with auto-idle off (the node decides when it sleeps), sized from
+`memory` and `cpu`, given the bundle, then closed: its network policy is set to address
+rules allowing the node's address (or the hub's) and nothing else, and read back, and it
+is checked for a container runtime's socket, before the run's one-time token is written
+into it and `tracon-sandbox` is started as a sprite service. A sprite whose policy reads
+back otherwise, or that has a socket, is removed. Never a domain rule: Fly's proxy would
+end TLS for it, which the supervisor's pinned connection to the node refuses, and would see
+the traffic. The gateway, the allowlist proxy and a session's egress grant reach the
+sprite as tunnels over that one connection, as on Apple, so the policy needs nothing else;
+such a policy leaves a sprite no resolver. A session put away is suspended (memory and disk
+kept) and resumed when it is brought back. There are no snapshots: a repository's
+`prepare` runs in each session's sprite. `tracon check-boundary` reads the API, the way
+back and the bundle without making a sprite; `--deep` makes one under the node's policy,
+tries the way out from inside it, and removes it. Sprites a node left behind are its own by
+name, and only those are listed or removed: `tracon gc` lists each of this node's sprites as
+a `sandbox`, keeps one an open session runs in or made in the last day, and with `--apply`
+removes the rest (so does the `[gc]` schedule). A sprite whose session the node restarted
+around is carried on, not removed.
 
 **A node with no runtime.** A file whose `[runtime]` holds no table (an empty `[runtime]`
 is how it says so) runs no sandboxes. It starts and serves everything else: its interface,

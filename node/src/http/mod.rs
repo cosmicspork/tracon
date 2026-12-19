@@ -1641,6 +1641,7 @@ async fn init_node(
     let (identity, fresh) = crate::mesh::identity::load_or_generate().context("node identity")?;
     let id = identity.node_id();
     crate::image_gc::set_node_id(&id);
+    crate::metrics::meter::set_store(store.clone());
     if fresh {
         tracing::info!(node_id = %id, "generated this node's identity");
     }

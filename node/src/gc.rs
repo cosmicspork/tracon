@@ -108,6 +108,9 @@ pub struct Owners {
     pub prefix: String,
     /// Sessions on this node that are not archived.
     pub open_sessions: HashSet<String>,
+    /// Their container names: a sandbox a remote runtime keeps
+    /// (`driver::Leftovers`) is theirs by it.
+    pub open_containers: HashSet<String>,
     /// Every session this node has run.
     pub known_sessions: HashSet<String>,
     /// Workspace ids, as their volume names carry them, that an open session
@@ -160,6 +163,7 @@ impl Default for Owners {
         Owners {
             prefix: crate::config::DEFAULT_RESOURCE_PREFIX.into(),
             open_sessions: HashSet::new(),
+            open_containers: HashSet::new(),
             used_repositories: HashSet::new(),
             known_sessions: HashSet::new(),
             used_workspaces: HashSet::new(),
@@ -201,6 +205,9 @@ impl Owners {
                 continue;
             }
             owners.open_sessions.insert(session.id.clone());
+            if let Some(container) = session.container_name.as_deref() {
+                owners.open_containers.insert(container.to_string());
+            }
             if !session.repo_path.starts_with("workspace://") {
                 owners.used_repositories.insert(session.repo_path.clone());
             }
@@ -357,7 +364,8 @@ fn workspace_key(id: &str) -> String {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Item {
     /// `container` (a transfer's), `volume`, `directory`, `file` (a
-    /// publication's bundle), or `image`.
+    /// publication's bundle), `image`, `builder`, or `sandbox` (one a
+    /// remote runtime keeps, `driver::Leftovers`).
     pub kind: &'static str,
     /// The volume name, or the directory relative to the node's state dir.
     pub name: String,
@@ -405,6 +413,50 @@ fn session_verdict(id: &str, owners: &Owners, what: &str) -> (bool, String) {
     } else {
         verdict(true, format!("no session {id} on this node"))
     }
+}
+
+/// Whether a sandbox a runtime keeps away from this machine is over: one
+/// an open session runs in stays, as does one made in the last day (a check
+/// or a session's start may be about to claim it).
+pub fn classify_sandbox(held: &crate::driver::HeldSandbox, owners: &Owners) -> (bool, String) {
+    if let Some(container) = &held.for_session {
+        return verdict(false, format!("an open session runs in it ({container})"));
+    }
+    if held
+        .created_ms
+        .is_some_and(|created| owners.now_ms - created < WORKSPACE_GRACE_MS)
+    {
+        return verdict(false, "made in the last day; a run may be about to use it");
+    }
+    verdict(true, "no open session of this node runs in it")
+}
+
+/// What a runtime keeps away from this machine (`driver::Leftovers`), and
+/// with `apply` the ones that are over removed.
+async fn leftover_items(backend: &dyn Backend, owners: &Owners, apply: bool) -> Vec<Item> {
+    let Some(leftovers) = backend.leftovers() else {
+        return Vec::new();
+    };
+    let held = match leftovers.held(&owners.open_containers).await {
+        Ok(held) => held,
+        Err(error) => {
+            tracing::warn!(runtime = backend.kind(), %error, "could not list this runtime's sandboxes");
+            return Vec::new();
+        }
+    };
+    let mut items = Vec::new();
+    for sandbox in held {
+        let (remove, reason) = classify_sandbox(&sandbox, owners);
+        let mut item = item("sandbox", sandbox.name, remove, reason);
+        if apply && remove {
+            match leftovers.remove(&item.name).await {
+                Ok(()) => item.removed = true,
+                Err(error) => item.error = Some(error),
+            }
+        }
+        items.push(item);
+    }
+    items
 }
 
 /// Whether a runtime volume's owner is over.
@@ -1068,6 +1120,9 @@ pub async fn sweep_each(
     let mut items = Vec::new();
     let mut failed_volumes = HashSet::new();
     let mut staging_roots: Vec<std::path::PathBuf> = Vec::new();
+    // Runtimes that keep their trees in the node's own files store (Podman
+    // and Sprites on one node) list the same volumes: each is named once.
+    let mut listed_volumes = HashSet::new();
     for backend in backends {
         let backend = *backend;
         // Transfers first: one left behind holds its volume and its image.
@@ -1084,6 +1139,9 @@ pub async fn sweep_each(
             Err(error) => return Err(error.to_string()),
         };
         for volume in volumes {
+            if !listed_volumes.insert((volume.name.clone(), volume.superseded)) {
+                continue;
+            }
             let (remove, reason) = match volume.superseded {
                 true => classify_superseded(&volume.name, &owners),
                 false => classify_volume(&volume.name, volume.created_ms, &owners),
@@ -1131,6 +1189,7 @@ pub async fn sweep_each(
             }
         }
         items.extend(builder_items(backend, &sweep).await);
+        items.extend(leftover_items(backend, &owners, apply).await);
         if let Some(files) = backend.sandbox_files_store() {
             if !staging_roots.iter().any(|root| root == files.root()) {
                 staging_roots.push(files.root().to_path_buf());
@@ -1500,6 +1559,23 @@ mod tests {
     /// (the harness state carried out of Podman's volume) goes only when
     /// legacy items are asked for, only this node's, and never the node's
     /// own copy beside it.
+    #[test]
+    fn a_remote_sandbox_goes_once_no_open_session_runs_in_it_and_it_is_a_day_old() {
+        let owners = owners();
+        let held = |for_session: Option<&str>, created_ms| crate::driver::HeldSandbox {
+            name: "tracon-1234abcd-h-x".into(),
+            for_session: for_session.map(str::to_string),
+            created_ms,
+        };
+        let old = Some(owners.now_ms - 2 * WORKSPACE_GRACE_MS);
+        assert!(!classify_sandbox(&held(Some("tracon-h-x"), old), &owners).0);
+        assert!(!classify_sandbox(&held(None, Some(owners.now_ms - 1_000)), &owners).0);
+        let (remove, reason) = classify_sandbox(&held(None, old), &owners);
+        assert!(remove, "{reason}");
+        // One whose age is not known goes as well: nothing claims it.
+        assert!(classify_sandbox(&held(None, None), &owners).0);
+    }
+
     #[test]
     fn a_superseded_runtime_volume_goes_only_as_legacy() {
         let mut o = owners();

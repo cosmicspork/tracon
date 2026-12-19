@@ -77,18 +77,29 @@ pub fn ceiling(store: &Store, bindings: &Value, channel: &str) -> CeilingInfo {
     }
 }
 
-// ---- infrastructure: searches by the day ---------------------------------
+// ---- infrastructure: searches and billed sandboxes by the day -------------
 
 /// Today's infrastructure spend against `[spend] infra_usd_per_day`: what
-/// the node's searches cost.
+/// the node's searches cost, and its billed runtimes' sandboxes
+/// (`Facts::billed`, recorded through [`meter`]).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct InfraSpend {
-    /// What today's searches cost (`web_search`, each at the `[search]
-    /// usd_per_search` it was sent under).
+    /// Today's searches and sandboxes together.
     pub today_usd: f64,
+    /// Of `today_usd`, what today's searches cost (`web_search`, each at
+    /// the `[search] usd_per_search` it was sent under).
+    #[serde(default)]
+    pub search_usd: f64,
     /// How many searches were sent today.
     #[serde(default)]
     pub searches: i64,
+    /// Of `today_usd`, what sandboxes on billed runtimes cost today, a
+    /// running one's counted up to now.
+    #[serde(default)]
+    pub sandbox_usd: f64,
+    /// Sandboxes on billed runtimes still running.
+    #[serde(default)]
+    pub running: i64,
     pub limit_usd: Option<f64>,
     /// `under`, `near`, `at`, or `none` when no limit is set.
     pub state: String,
@@ -107,16 +118,37 @@ impl InfraSpend {
     }
 }
 
-/// Today's spend on node `node`'s searches against the node's limit.
+/// Today's spend on node `node`'s searches and on its billed sandboxes
+/// against the node's limit.
 pub fn infra_spend_for(store: &Store, cfg: &Config, node: &str) -> InfraSpend {
     let since = crate::corpus::promote::chrono_free::day_start_ms();
-    infra_spend_since(store, node, cfg.live().spend.infra_limit(), since)
+    infra_spend_since(
+        store,
+        node,
+        cfg.live().spend.infra_limit(),
+        since,
+        crate::store::now_ms(),
+    )
 }
 
-fn infra_spend_since(store: &Store, node: &str, limit: Option<f64>, since: i64) -> InfraSpend {
-    let (searches, today_usd) = store
+fn infra_spend_since(
+    store: &Store,
+    node: &str,
+    limit: Option<f64>,
+    since: i64,
+    now: i64,
+) -> InfraSpend {
+    let (searches, search_usd) = store
         .web_search_spend_since(node, since)
         .unwrap_or_default();
+    let rows = store
+        .sandboxes_between(since, None, None)
+        .unwrap_or_default();
+    let sandbox_usd: f64 = rows
+        .iter()
+        .filter_map(|r| r.cost_between(since, None, now))
+        .sum();
+    let today_usd = search_usd + sandbox_usd;
     let state = match limit {
         None => "none",
         Some(l) if today_usd >= l => "at",
@@ -125,9 +157,32 @@ fn infra_spend_since(store: &Store, node: &str, limit: Option<f64>, since: i64) 
     };
     InfraSpend {
         today_usd,
+        search_usd,
         searches,
+        sandbox_usd,
+        running: rows.iter().filter(|r| r.ended_ms.is_none()).count() as i64,
         limit_usd: limit,
         state: state.into(),
+    }
+}
+
+/// Where a billed runtime's driver records each sandbox's life
+/// (`store::SandboxUsage`): the node's store, once it is open. A driver has
+/// no store of its own, so this is set once as the node starts; until it
+/// is (a command that serves nothing), nothing is recorded.
+pub mod meter {
+    use std::sync::{Arc, OnceLock};
+
+    use crate::store::Store;
+
+    static STORE: OnceLock<Arc<Store>> = OnceLock::new();
+
+    pub fn set_store(store: Arc<Store>) {
+        let _ = STORE.set(store);
+    }
+
+    pub fn store() -> Option<Arc<Store>> {
+        STORE.get().cloned()
     }
 }
 
@@ -620,13 +675,45 @@ mod tests {
     #[test]
     fn infra_spend_is_the_days_searches_against_the_limit() {
         let store = Store::open_in_memory().unwrap();
-        let s = infra_spend_since(&store, "n1", None, 0);
+        let s = infra_spend_since(&store, "n1", None, 0, 0);
         assert_eq!((s.today_usd, s.searches), (0.0, 0));
         assert_eq!(s.state, "none");
-        assert_eq!(infra_spend_since(&store, "n1", Some(5.0), 0).state, "under");
-        let at = infra_spend_since(&store, "n1", Some(0.0), 0);
+        assert_eq!(
+            infra_spend_since(&store, "n1", Some(5.0), 0, 0).state,
+            "under"
+        );
+        let at = infra_spend_since(&store, "n1", Some(0.0), 0, 0);
         assert!(at.at(), "{at:?}");
         assert!(at.reason().contains("$0.00"), "{}", at.reason());
+    }
+
+    #[test]
+    fn billed_sandboxes_count_toward_the_day_ended_and_running() {
+        const H: i64 = 3_600_000;
+        let store = Store::open_in_memory().unwrap();
+        let row = |id: &str, started, ended| crate::store::SandboxUsage {
+            sandbox_id: id.into(),
+            provider: "sprites".into(),
+            kind: "session".into(),
+            price_per_hour_usd: Some(1.0),
+            started_ms: started,
+            ended_ms: ended,
+            ..Default::default()
+        };
+        // Yesterday's hour counts nothing today; today's ended two hours
+        // and the running one's hour so far do.
+        store.sandbox_started(&row("old", 0, Some(H))).unwrap();
+        store
+            .sandbox_started(&row("done", 10 * H, Some(12 * H)))
+            .unwrap();
+        store.sandbox_started(&row("up", 12 * H, None)).unwrap();
+        let s = infra_spend_since(&store, "n1", Some(3.0), 10 * H, 13 * H);
+        assert_eq!(s.sandbox_usd, 3.0);
+        assert_eq!(s.today_usd, 3.0);
+        assert_eq!(s.running, 1);
+        assert!(s.at(), "{s:?}");
+        let s = infra_spend_since(&store, "n1", Some(10.0), 10 * H, 13 * H);
+        assert_eq!(s.state, "under");
     }
 
     #[test]

@@ -35,6 +35,7 @@ pub const DRIVERS: &[Def] = &[
     super::podman::DEF,
     super::apple::DEF,
     super::kubernetes::DEF,
+    super::sprites::DEF,
 ];
 
 /// The driver called `name`.
@@ -81,7 +82,7 @@ mod tests {
     /// is a driver's, and every driver's is one it parses.
     #[test]
     fn every_stored_runtime_name_is_a_drivers() {
-        for name in ["podman", "apple", "kubernetes"] {
+        for name in ["podman", "apple", "kubernetes", "sprites"] {
             let kind = crate::provider::ProviderKind::parse(name).unwrap();
             assert_eq!(of(kind).map(|def| def.name), Some(name));
         }
@@ -95,7 +96,10 @@ mod tests {
 
     #[test]
     fn names_are_listed_as_a_sentence() {
-        assert_eq!(listed(&names(), "or"), "podman, apple or kubernetes");
+        assert_eq!(
+            listed(&names(), "or"),
+            "podman, apple, kubernetes or sprites"
+        );
         assert_eq!(listed(&["one"], "or"), "one");
         assert_eq!(listed(&[], "or"), "");
     }
