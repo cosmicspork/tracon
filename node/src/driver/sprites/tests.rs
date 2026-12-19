@@ -1121,10 +1121,10 @@ async fn a_deny_rule_read_back_otherwise_removes_the_sprite_and_none_is_ever_emp
         .any(|s| s.body.to_string().contains("secret-in")));
 
     // A deny rule with anything more is not the deny rule.
-    assert!(matches!(
-        api::PolicyRule::read(json!({"domain": "*", "action": "deny", "methods": ["GET"]})),
-        Err(_)
-    ));
+    assert!(
+        api::PolicyRule::read(json!({"domain": "*", "action": "deny", "methods": ["GET"]}))
+            .is_err()
+    );
     assert_eq!(
         api::PolicyRule::read(json!({"action": "deny", "domain": "*"})),
         Ok(api::PolicyRule::DenyAll)
@@ -1365,8 +1365,7 @@ async fn connecting_in_the_route_is_the_nodes_while_the_deny_rule_holds() {
     let probe = stub
         .seen()
         .into_iter()
-        .filter(|s| s.method == "POST" && s.path.ends_with("/policy/network"))
-        .last()
+        .rfind(|s| s.method == "POST" && s.path.ends_with("/policy/network"))
         .unwrap();
     assert_eq!(
         probe.body,
