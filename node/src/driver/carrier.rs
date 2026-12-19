@@ -213,21 +213,53 @@ mod tests {
     use super::*;
     use crate::mcp::provider_cli::REDACTED;
 
-    /// The `tracon-sandbox` binary a workspace build put beside this test's
-    /// own: another package's binary is not built for this one's tests.
+    /// The `tracon-sandbox` binary beside this test's own. A workspace
+    /// build (CI's, `just check`) has put it there; another package's
+    /// binary is not built for this one's tests alone, so it is built here
+    /// then, once, into the same target directory and profile.
     fn sandbox_binary() -> PathBuf {
-        let exe = std::env::current_exe().unwrap();
-        let built = exe
-            .parent()
-            .and_then(Path::parent)
-            .unwrap()
-            .join("tracon-sandbox");
-        assert!(
-            built.is_file(),
-            "{} is missing: build it with `cargo build -p tracon-sandbox`",
-            built.display()
-        );
-        built
+        static BUILT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+        BUILT
+            .get_or_init(|| {
+                // target/[<triple>/]<profile>/deps/<test>
+                let exe = std::env::current_exe().unwrap();
+                let profile_dir = exe.parent().and_then(Path::parent).unwrap();
+                let built = profile_dir.join("tracon-sandbox");
+                if built.is_file() {
+                    return built;
+                }
+                let profile = match profile_dir.file_name().and_then(|n| n.to_str()) {
+                    Some("debug") => "dev",
+                    Some(name) => name,
+                    None => panic!("no profile in {}", exe.display()),
+                };
+                let mut cargo = std::process::Command::new(env!("CARGO"));
+                cargo.args([
+                    "build",
+                    "-p",
+                    "tracon-sandbox",
+                    "--bin",
+                    "tracon-sandbox",
+                    "--profile",
+                    profile,
+                ]);
+                let mut target_dir = profile_dir.parent().unwrap();
+                // A cross build's profile directory sits under its triple.
+                if !target_dir.join("CACHEDIR.TAG").is_file() {
+                    let triple = target_dir.file_name().unwrap().to_owned();
+                    cargo.arg("--target").arg(triple);
+                    target_dir = target_dir.parent().unwrap();
+                }
+                cargo.arg("--target-dir").arg(target_dir);
+                let status = cargo
+                    .current_dir(env!("CARGO_MANIFEST_DIR"))
+                    .status()
+                    .expect("run cargo to build tracon-sandbox");
+                assert!(status.success(), "building tracon-sandbox failed");
+                assert!(built.is_file(), "{} was not built", built.display());
+                built
+            })
+            .clone()
     }
 
     struct Carried {
