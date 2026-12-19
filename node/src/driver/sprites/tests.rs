@@ -17,19 +17,10 @@ use crate::runner::{Mount, RunKind, RunLabels};
 
 const NODE: &str = "1234abcdef00112233";
 
-fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
-}
-
 fn config(extra: &str) -> Arc<Config> {
     let text = format!(
         "[runtime.sprites]\ncredential = \"sprites\"\nnode_address = \"1.1.1.1:7443\"\n\
-         listen = \"127.0.0.1:{}\"\n{extra}\n",
-        free_port()
+         listen = \"127.0.0.1:0\"\n{extra}\n"
     );
     Arc::new(Config::from_toml(&text, std::path::Path::new("node.toml")).unwrap())
 }
@@ -230,7 +221,7 @@ async fn the_sprite_that_dials_back_is_the_run_and_the_user_is_held() {
     let handle = create(&d, "tracon-h-s2", &boot).await.unwrap();
     // The sprite's supervisor, as its service would run it, dialling the
     // node's listener.
-    let listen: std::net::SocketAddr = table::settings(&cfg).listen_addr().unwrap();
+    let listen = d.listening_on().unwrap();
     let pin = CertPin::parse(&boot.cert_pin).unwrap();
     let supervisor = std::thread::spawn(move || {
         let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -612,11 +603,8 @@ async fn a_refused_token_is_named_by_its_credential_and_never_shown() {
 #[tokio::test]
 async fn the_check_names_what_to_set() {
     let stub = Stub::start().await;
-    let text = format!(
-        "[runtime.sprites]\ncredential = \"sprites\"\nlisten = \"127.0.0.1:{}\"\n",
-        free_port()
-    );
-    let cfg = Arc::new(Config::from_toml(&text, std::path::Path::new("node.toml")).unwrap());
+    let text = "[runtime.sprites]\ncredential = \"sprites\"\nlisten = \"127.0.0.1:0\"\n";
+    let cfg = Arc::new(Config::from_toml(text, std::path::Path::new("node.toml")).unwrap());
     let d = driver(&stub, &cfg);
     let report = d.check(&cfg, false).await;
     assert!(!report.checks[0].ok);

@@ -216,6 +216,12 @@ impl SpritesDriver {
         &self.0.api
     }
 
+    /// Where the node's sprite listener is bound, once it is.
+    #[cfg(test)]
+    pub(crate) fn listening_on(&self) -> Option<std::net::SocketAddr> {
+        self.0.listener.get().map(|listener| listener.local_addr())
+    }
+
     /// Where this driver records each sprite's life.
     pub fn meter(&self) -> Option<Arc<crate::store::Store>> {
         self.0.meter.clone().or_else(crate::metrics::meter::store)
@@ -910,9 +916,37 @@ impl Driver for SpritesDriver {
     }
 
     /// Nothing to set up on this machine: what the runtime needs (a token,
-    /// a way back to the node) its check reads.
+    /// a way back to the node) its check reads. What it does is pin the
+    /// stock base, by its linux/amd64 digest, where no other runtime of the
+    /// node has: the node holds every runtime's sessions until the base is
+    /// pinned, and a node whose only runtime is this one would otherwise
+    /// never be.
     async fn converge(&self, _cfg: &Config, _rebuild: bool) -> Result<bool, BoundaryError> {
-        Ok(false)
+        if crate::sandbox_images::active_base().is_some() {
+            return Ok(false);
+        }
+        let configured = self.0.cfg.sandbox.base_image_ref();
+        let registry = crate::boundary::registry::Registry::new(None);
+        let resolved = crate::sandbox_images::resolve_base(&registry, &configured, bootstrap::ARCH)
+            .await
+            .map_err(|error| format!("pin the sandbox base {configured}: {error}"));
+        let pinned = match (resolved, self.own().image_for(&self.0.cfg)) {
+            (Ok(Some(pinned)), _) => pinned,
+            // A sprite runs Sprites' own image, so the base is only what
+            // the node keys its sessions on: named as configured.
+            (_, None) => configured.clone(),
+            (Ok(None), Some(_)) => {
+                return Err(BoundaryError::Other(format!(
+                    "the sandbox base {configured} is only in a local image store, which no \
+                     sprite pulls from: set [sandbox] base_image to an image in a registry, or \
+                     runtime.sprites.image = \"sprites\""
+                )))
+            }
+            (Err(error), Some(_)) => return Err(BoundaryError::Other(error)),
+        };
+        tracing::info!(image = %pinned, "pinned the sandbox base for linux/amd64");
+        crate::sandbox_images::pin(&configured, &pinned);
+        Ok(true)
     }
 
     /// No harness bundle of this machine's is used: a sprite fetches its
