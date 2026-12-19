@@ -25,6 +25,13 @@
 //! SIGTERM, SIGINT and SIGQUIT into an orderly teardown. Under another init
 //! it makes itself the subreaper of everything it starts and behaves the
 //! same way.
+//!
+//! `tracon-sandbox relay <socket>` is a separate mode: it copies its stdin and
+//! stdout to the unix socket at `<socket>`, so a command a parent can start
+//! becomes a connection to a listener inside the sandbox. It exits once the
+//! socket closes; when stdin ends first it shuts down its side of the socket
+//! and waits for the listener to close. It reads no `TRACON_SANDBOX_*`
+//! variable.
 
 use std::process::ExitCode;
 use std::time::Duration;
@@ -139,10 +146,46 @@ fn assume(identity: &Identity) -> Result<(), String> {
     inside::user::no_new_privileges().map_err(|e| e.to_string())
 }
 
+fn run_relay(path: &str) -> ExitCode {
+    let runtime = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            eprintln!("tracon-sandbox: start runtime: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let result = runtime.block_on(tracon_sandbox::relay::relay(
+        std::path::Path::new(path),
+        tokio::io::stdin(),
+        tokio::io::stdout(),
+    ));
+    // A blocked stdin read cannot be cancelled and must not hold the exit.
+    runtime.shutdown_background();
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("tracon-sandbox: relay {path}: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn main() -> ExitCode {
     if std::env::args().nth(1).as_deref() == Some("--version") {
         println!("tracon-sandbox {}", env!("CARGO_PKG_VERSION"));
         return ExitCode::SUCCESS;
+    }
+    if std::env::args().nth(1).as_deref() == Some("relay") {
+        return match (std::env::args().nth(2), std::env::args().nth(3)) {
+            (Some(path), None) => run_relay(&path),
+            _ => {
+                eprintln!("usage: tracon-sandbox relay <socket>");
+                ExitCode::from(USAGE_ERROR)
+            }
+        };
     }
     let filter = var("TRACON_SANDBOX_LOG").unwrap_or_else(|| "info".into());
     let identity = identity_from_env();

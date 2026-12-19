@@ -73,6 +73,7 @@
 //!   unpacking.
 //! - [`node`]: the node's API — [`node::SandboxServer`] and
 //!   [`node::SandboxConn`].
+//! - [`relay`]: a unix socket as the stdio of `tracon-sandbox relay`.
 //! - [`inside`]: what runs in the sandbox: the client, the process table, the
 //!   reaper, tunnels and the service supervisor.
 
@@ -82,6 +83,7 @@ pub mod inside;
 mod io;
 pub mod node;
 pub mod protocol;
+pub mod relay;
 pub mod tls;
 
 pub use io::{H2Reader, H2Writer};

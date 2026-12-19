@@ -314,6 +314,44 @@ pub struct SandboxServer {
     runs: Runs,
 }
 
+/// Opens a stream to a sandbox that listens, for the node to connect in
+/// over. Dropping what it opened must close the connection, and anything
+/// the opener started for it.
+#[async_trait::async_trait]
+pub trait Opener: Send + Sync + 'static {
+    async fn open(&self) -> io::Result<BoxedIo>;
+
+    /// First and longest wait between attempts.
+    fn pacing(&self) -> (Duration, Duration) {
+        (Duration::from_millis(20), Duration::from_millis(500))
+    }
+
+    /// What it opens, for a log line: never a secret.
+    fn label(&self) -> String;
+
+    /// How long the handshake on what it opened may take, when that is more
+    /// than [`ServerOptions::handshake_timeout`]: an opener that returns
+    /// before its transport is up spends part of it getting there. `None`
+    /// keeps the server's.
+    fn handshake_within(&self) -> Option<Duration> {
+        None
+    }
+}
+
+/// Connects to a unix socket.
+pub struct UnixOpener(pub PathBuf);
+
+#[async_trait::async_trait]
+impl Opener for UnixOpener {
+    async fn open(&self) -> io::Result<BoxedIo> {
+        Ok(Box::new(tokio::net::UnixStream::connect(&self.0).await?))
+    }
+
+    fn label(&self) -> String {
+        self.0.display().to_string()
+    }
+}
+
 /// A connection that passed its handshake.
 pub enum Accepted {
     /// A run's first connection.
@@ -375,31 +413,47 @@ impl SandboxServer {
     /// Connect to a sandbox listening on the unix socket at `path` (the
     /// sandbox's [`crate::carrier::Dial::Listen`], relayed out to the host)
     /// and run the handshake, trying again until `within` has passed.
-    ///
-    /// A relay may accept the connection before anything inside listens and
-    /// then close it, so a connection that ends before TLS completes is
-    /// tried again too. A refused token or a protocol error is not.
     pub async fn connect_to(
         &self,
         path: &Path,
         within: Duration,
     ) -> Result<SandboxConn, SandboxError> {
-        self.connect_to_bound(path, within, None)
+        self.connect_with(Arc::new(UnixOpener(path.to_path_buf())), within)
+            .await
+    }
+
+    /// Connect to a listening sandbox through whatever `opener` opens, and
+    /// run the handshake, trying again at the opener's pace until `within`
+    /// has passed.
+    ///
+    /// A relay may accept the connection before anything inside listens and
+    /// then close it, so a connection that ends before TLS completes is
+    /// tried again too. A refused token or a protocol error is not.
+    pub async fn connect_with(
+        &self,
+        opener: Arc<dyn Opener>,
+        within: Duration,
+    ) -> Result<SandboxConn, SandboxError> {
+        self.connect_bound(&*opener, within, None)
             .await
             .map(Accepted::into_conn)
     }
 
-    async fn connect_to_bound(
+    async fn connect_bound(
         &self,
-        path: &Path,
+        opener: &dyn Opener,
         within: Duration,
         bound: Option<&str>,
     ) -> Result<Accepted, SandboxError> {
         let deadline = tokio::time::Instant::now() + within;
-        let mut delay = Duration::from_millis(20);
+        let (first, longest) = opener.pacing();
+        let handshake = opener
+            .handshake_within()
+            .unwrap_or(self.options.handshake_timeout);
+        let mut delay = first;
         loop {
-            let attempt = match tokio::net::UnixStream::connect(path).await {
-                Ok(stream) => self.accept_bound(Box::new(stream), bound).await,
+            let attempt = match opener.open().await {
+                Ok(io) => self.accept_bound_within(io, bound, handshake).await,
                 Err(error) => Err(SandboxError::Io(error)),
             };
             match attempt {
@@ -407,9 +461,9 @@ impl SandboxServer {
                 Err(
                     error @ (SandboxError::Io(_) | SandboxError::Tls(_) | SandboxError::Timeout),
                 ) if tokio::time::Instant::now() + delay < deadline => {
-                    tracing::debug!(%error, path = %path.display(), "sandbox not listening yet");
+                    tracing::debug!(%error, via = %opener.label(), "sandbox not listening yet");
                     tokio::time::sleep(delay).await;
-                    delay = (delay * 2).min(Duration::from_millis(500));
+                    delay = (delay * 2).min(longest);
                 }
                 Err(error) => return Err(error),
             }
@@ -440,10 +494,19 @@ impl SandboxServer {
         io: BoxedIo,
         bound: Option<&str>,
     ) -> Result<Accepted, SandboxError> {
-        let handshaken =
-            tokio::time::timeout(self.options.handshake_timeout, self.handshake(io, bound))
-                .await
-                .map_err(|_| SandboxError::Timeout)??;
+        self.accept_bound_within(io, bound, self.options.handshake_timeout)
+            .await
+    }
+
+    async fn accept_bound_within(
+        &self,
+        io: BoxedIo,
+        bound: Option<&str>,
+        handshake: Duration,
+    ) -> Result<Accepted, SandboxError> {
+        let handshaken = tokio::time::timeout(handshake, self.handshake(io, bound))
+            .await
+            .map_err(|_| SandboxError::Timeout)??;
         let Handshaken {
             run,
             info,
@@ -643,6 +706,20 @@ impl SandboxServer {
     /// again whenever `conn`'s connection drops, until its run ends. `None`
     /// for a run that cannot resume.
     pub fn keep_connecting(&self, path: PathBuf, conn: &SandboxConn) -> Option<JoinHandle<()>> {
+        self.keep_connecting_with(Arc::new(UnixOpener(path)), conn)
+    }
+
+    /// For a sandbox that listens: connect in again through `opener`
+    /// whenever `conn`'s connection drops, until its run ends. Attempts are
+    /// paced by [`Opener::pacing`] for up to [`ServerOptions::resume_within`];
+    /// a round of them that fails rests the longer of the opener's longest
+    /// wait and a second before the next. `None` for a run that cannot
+    /// resume.
+    pub fn keep_connecting_with(
+        &self,
+        opener: Arc<dyn Opener>,
+        conn: &SandboxConn,
+    ) -> Option<JoinHandle<()>> {
         if !conn.is_resumable() {
             return None;
         }
@@ -650,6 +727,9 @@ impl SandboxServer {
         let run = conn.run().to_string();
         let ended = conn.inner.ended.clone();
         let mut link = conn.inner.link.subscribe();
+        // A round of attempts that failed rests at least a second, as a
+        // unix socket's always has, before the next.
+        let rest = opener.pacing().1.max(Duration::from_secs(1));
         Some(tokio::spawn(async move {
             loop {
                 loop {
@@ -663,13 +743,13 @@ impl SandboxServer {
                 }
                 let within = server.options.resume_within;
                 let attempt = tokio::select! {
-                    attempt = server.connect_to_bound(&path, within, Some(&run)) => attempt,
+                    attempt = server.connect_bound(&*opener, within, Some(&run)) => attempt,
                     _ = ended.cancelled() => return,
                 };
                 if let Err(error) = attempt {
                     tracing::debug!(%run, %error, "the sandbox is not listening again yet");
                     tokio::select! {
-                        _ = tokio::time::sleep(Duration::from_secs(1)) => {}
+                        _ = tokio::time::sleep(rest) => {}
                         _ = ended.cancelled() => return,
                     }
                 }
@@ -2196,5 +2276,97 @@ mod tests {
         assert_eq!(kept.base, 10);
         assert_eq!(kept.bytes.len(), INPUT_KEPT);
         assert_eq!(kept.bytes.back(), Some(&2));
+    }
+
+    struct Refusing {
+        opened: Arc<AtomicU64>,
+    }
+
+    #[async_trait::async_trait]
+    impl Opener for Refusing {
+        async fn open(&self) -> io::Result<BoxedIo> {
+            self.opened.fetch_add(1, Ordering::SeqCst);
+            Err(io::Error::from(io::ErrorKind::ConnectionRefused))
+        }
+
+        fn pacing(&self) -> (Duration, Duration) {
+            (Duration::from_millis(100), Duration::from_millis(100))
+        }
+
+        fn label(&self) -> String {
+            "refusing".into()
+        }
+    }
+
+    /// Opens streams nothing ever answers on.
+    struct Silent {
+        within: Option<Duration>,
+        held: Mutex<Vec<tokio::io::DuplexStream>>,
+    }
+
+    #[async_trait::async_trait]
+    impl Opener for Silent {
+        async fn open(&self) -> io::Result<BoxedIo> {
+            let (ours, theirs) = tokio::io::duplex(1024);
+            self.held.lock().unwrap().push(theirs);
+            Ok(Box::new(ours))
+        }
+
+        fn label(&self) -> String {
+            "silent".into()
+        }
+
+        fn handshake_within(&self) -> Option<Duration> {
+            self.within
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_openers_handshake_allowance_replaces_the_servers() {
+        let identity = NodeIdentity::generate().unwrap();
+        let server = SandboxServer::new(&identity, ServerOptions::default()).unwrap();
+        assert_eq!(server.options().handshake_timeout, Duration::from_secs(10));
+        for (within, waited) in [
+            (None, Duration::from_secs(10)),
+            (Some(Duration::from_secs(30)), Duration::from_secs(30)),
+        ] {
+            let opener = Arc::new(Silent {
+                within,
+                held: Mutex::default(),
+            });
+            let started = tokio::time::Instant::now();
+            let refused = server.connect_with(opener, Duration::ZERO).await;
+            assert!(matches!(refused, Err(SandboxError::Timeout)), "{within:?}");
+            assert_eq!(started.elapsed(), waited, "{within:?}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn keep_connecting_with_paces_failed_opens() {
+        let identity = NodeIdentity::generate().unwrap();
+        let options = ServerOptions {
+            resume_within: Duration::from_secs(3600),
+            ..ServerOptions::default()
+        };
+        let server = SandboxServer::new(&identity, options).unwrap();
+        let conn = server.restore("run", [7; 32]);
+        let opened = Arc::new(AtomicU64::new(0));
+        let opener = Arc::new(Refusing {
+            opened: opened.clone(),
+        });
+        let redialling = server.keep_connecting_with(opener, &conn).unwrap();
+
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let calls = opened.load(Ordering::SeqCst);
+        assert!((2..=11).contains(&calls), "{calls} opens in a second");
+
+        drop(conn);
+        tokio::time::timeout(Duration::from_secs(1), redialling)
+            .await
+            .expect("redialling stops when the run ends")
+            .unwrap();
+        let ended_at = opened.load(Ordering::SeqCst);
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        assert_eq!(opened.load(Ordering::SeqCst), ended_at);
     }
 }
