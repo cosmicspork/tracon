@@ -12,10 +12,12 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use tokio::io::{AsyncBufReadExt as _, AsyncRead, AsyncWrite, BufReader, ReadBuf};
+use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, ReadBuf};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tracon_sandbox::carrier::BoxedIo;
 use tracon_sandbox::node::Opener;
+
+use crate::mcp::provider_cli::Redactor;
 
 /// Reads secrets for a child's environment: called on each open, so a
 /// rotated secret is picked up by the next connection.
@@ -89,11 +91,10 @@ impl Opener for CommandOpener {
             .collect();
         if let Some(stderr) = child.stderr.take() {
             tokio::spawn(async move {
-                let mut lines = BufReader::new(stderr).split(b'\n');
-                while let Ok(Some(line)) = lines.next_segment().await {
-                    let line = redact(&String::from_utf8_lossy(&line), &hidden);
+                scrubbed_lines(stderr, &hidden, |line| {
                     tracing::debug!(%program, %line, "sandbox carrier");
-                }
+                })
+                .await;
             });
         }
         let stdin = child.stdin.take().expect("piped stdin");
@@ -118,15 +119,41 @@ impl Opener for CommandOpener {
     }
 }
 
-/// `line` with every non-empty secret replaced by `***`: a command may echo
-/// its environment when it fails.
-fn redact(line: &str, secrets: &[String]) -> String {
-    secrets
-        .iter()
-        .filter(|secret| !secret.is_empty())
-        .fold(line.to_string(), |line, secret| {
-            line.replace(secret.as_str(), "***")
-        })
+/// The longest line logged whole: a child that never ends one is logged in
+/// pieces of this size.
+const LONGEST_LINE: usize = 16 * 1024;
+
+/// Each line `from` writes, with every secret in it, as written or in
+/// base64, replaced: also one split over two reads or broken over lines,
+/// since a command may echo its environment or a header it sent when it
+/// fails.
+async fn scrubbed_lines(
+    mut from: impl AsyncRead + Unpin,
+    secrets: &[String],
+    mut line: impl FnMut(String),
+) {
+    let secrets: Vec<&str> = secrets.iter().map(String::as_str).collect();
+    let mut redactor = Redactor::with_encodings(&secrets);
+    let mut pending = Vec::new();
+    let mut emit = |pending: &mut Vec<u8>, out: Vec<u8>, ended: bool| {
+        pending.extend(out);
+        while let Some(at) = pending.iter().position(|b| *b == b'\n') {
+            let rest = pending.split_off(at + 1);
+            pending.pop();
+            line(String::from_utf8_lossy(pending).into_owned());
+            *pending = rest;
+        }
+        if (ended && !pending.is_empty()) || pending.len() >= LONGEST_LINE {
+            line(String::from_utf8_lossy(&std::mem::take(pending)).into_owned());
+        }
+    };
+    let mut buf = vec![0u8; 8 * 1024];
+    while let Ok(n @ 1..) = from.read(&mut buf).await {
+        let out = redactor.feed(&buf[..n]);
+        emit(&mut pending, out, false);
+    }
+    let out = redactor.finish();
+    emit(&mut pending, out, true);
 }
 
 /// A child's stdout and stdin as one stream, which kills the child when
@@ -184,6 +211,7 @@ mod tests {
     use tracon_sandbox::tls::NodeIdentity;
 
     use super::*;
+    use crate::mcp::provider_cli::REDACTED;
 
     /// The `tracon-sandbox` binary a workspace build put beside this test's
     /// own: another package's binary is not built for this one's tests.
@@ -299,14 +327,100 @@ mod tests {
         }
     }
 
-    #[test]
-    fn redact_hides_secret_values_only() {
-        let secrets = vec!["s3cret".to_string(), String::new()];
+    /// A reader that hands out at most `chunk` bytes a read.
+    fn chunked(bytes: &[u8], chunk: usize) -> impl AsyncRead + Unpin {
+        struct Chunked(std::io::Cursor<Vec<u8>>, usize);
+        impl AsyncRead for Chunked {
+            fn poll_read(
+                mut self: Pin<&mut Self>,
+                cx: &mut Context<'_>,
+                buf: &mut ReadBuf<'_>,
+            ) -> Poll<io::Result<()>> {
+                let room = buf.remaining().min(self.1);
+                let mut part = buf.take(room);
+                std::task::ready!(Pin::new(&mut self.0).poll_read(cx, &mut part))?;
+                let filled = part.filled().len();
+                buf.advance(filled);
+                Poll::Ready(Ok(()))
+            }
+        }
+        Chunked(std::io::Cursor::new(bytes.to_vec()), chunk)
+    }
+
+    async fn scrubbed(text: &str, secrets: &[&str], chunk: usize) -> Vec<String> {
+        let secrets: Vec<String> = secrets.iter().map(|s| s.to_string()).collect();
+        let mut lines = Vec::new();
+        scrubbed_lines(chunked(text.as_bytes(), chunk), &secrets, |l| lines.push(l)).await;
+        lines
+    }
+
+    #[tokio::test]
+    async fn stderr_is_scrubbed_of_secret_values_only() {
+        let lines = scrubbed(
+            "token s3cret-value, plain /usr/bin\nlast",
+            &["s3cret-value", ""],
+            64,
+        )
+        .await;
         assert_eq!(
-            redact("token s3cret, plain /usr/bin, again s3cret", &secrets),
-            "token ***, plain /usr/bin, again ***"
+            lines,
+            [
+                format!("token {REDACTED}, plain /usr/bin"),
+                "last".to_string()
+            ]
         );
-        assert_eq!(redact("nothing here", &secrets), "nothing here");
+    }
+
+    #[tokio::test]
+    async fn a_secret_split_over_reads_or_lines_is_scrubbed() {
+        let secret = "ghp_0123456789abcdefSECRET";
+        let text = format!("a {secret} b\nwrapped ghp_0123456789\nabcdefSECRET end\n");
+        // A byte a read, so every boundary falls inside the secret once.
+        for chunk in [1, 3, 7, 4096] {
+            let lines = scrubbed(&text, &[secret], chunk).await;
+            let all = lines.join("\n");
+            assert!(!all.contains("0123456789"), "chunk {chunk}: {all}");
+            assert!(!all.contains("abcdef"), "chunk {chunk}: {all}");
+            assert_eq!(
+                lines,
+                [format!("a {REDACTED} b"), format!("wrapped {REDACTED} end")],
+                "chunk {chunk}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn an_encoded_secret_is_scrubbed() {
+        use base64::engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD};
+        use base64::Engine as _;
+        // Bytes that differ between the two alphabets, and a length that pads.
+        let secret = "tok>>>en??-1";
+        // What is printed, and how many bytes come before the secret in what
+        // was encoded: at each of the three places in a group it can start.
+        let cases = [
+            (STANDARD.encode(secret), 0usize),
+            (URL_SAFE_NO_PAD.encode(secret), 0),
+            (STANDARD.encode(format!("x:{secret}")), 2),
+            (URL_SAFE.encode(format!("user:{secret}")), 5),
+            (STANDARD.encode(format!("x-access:{secret}")), 9),
+        ];
+        for (encoded, before) in cases {
+            // The characters that carry the secret's bits alone.
+            let carried = &encoded[(8 * before).div_ceil(6)..8 * (before + secret.len()) / 6];
+            let printed = format!("Authorization: Basic {encoded}\n");
+            for chunk in [1, 5, 4096] {
+                let lines = scrubbed(&printed, &[secret], chunk).await;
+                let line = &lines[0];
+                assert!(line.contains(REDACTED), "{encoded} by {chunk}: {line}");
+                for window in carried.as_bytes().windows(4) {
+                    let window = std::str::from_utf8(window).unwrap();
+                    assert!(
+                        !line.contains(window),
+                        "{encoded} by {chunk}: {line} has {window}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

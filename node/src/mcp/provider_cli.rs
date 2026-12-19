@@ -236,26 +236,53 @@ pub fn decide(cli: &ProviderCli, argv: &[String], policy_decision: Decision) -> 
 }
 
 /// Replaces every credential value in a stream as it passes, also one split
-/// over two reads: it holds back the longest value's length less one until
-/// it knows no value starts there.
+/// over two reads or broken over lines (a program that wraps what it prints):
+/// it holds back from where a value may be starting until it knows whether
+/// one does.
 pub struct Redactor {
     secrets: Vec<Vec<u8>>,
     held: Vec<u8>,
 }
 
+/// Where one value stands against the stream at a position.
+enum Matched {
+    /// It is there, over this many bytes of the stream.
+    Over(usize),
+    No,
+    /// What is here so far could be its start.
+    Maybe,
+}
+
+/// Values shorter than this are searched for as written only: a short
+/// value's encodings are a few characters that turn up in any encoded text.
+const MIN_ENCODED_LEN: usize = 6;
+
 impl Redactor {
     pub fn new(secrets: &[&str]) -> Self {
-        let mut secrets: Vec<Vec<u8>> = secrets.iter().map(|s| s.as_bytes().to_vec()).collect();
-        secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
+        Self::of(secrets.iter().map(|s| s.as_bytes().to_vec()).collect())
+    }
+
+    /// As [`Self::new`], and each value as base64 too (see [`base64_forms`]).
+    pub fn with_encodings(secrets: &[&str]) -> Self {
+        let mut all = Vec::new();
+        for secret in secrets {
+            all.push(secret.as_bytes().to_vec());
+            if secret.len() >= MIN_ENCODED_LEN {
+                all.extend(base64_forms(secret.as_bytes()));
+            }
+        }
+        Self::of(all)
+    }
+
+    fn of(mut secrets: Vec<Vec<u8>>) -> Self {
+        // A value that is nothing but line breaks would match everywhere.
+        secrets.retain(|s| s.iter().any(|b| !is_break(*b)));
+        secrets.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
         secrets.dedup();
         Redactor {
             secrets,
             held: Vec::new(),
         }
-    }
-
-    fn longest(&self) -> usize {
-        self.secrets.first().map_or(0, Vec::len)
     }
 
     /// `chunk` read, and what may be written of it (and of what was held).
@@ -271,28 +298,105 @@ impl Redactor {
 
     fn drain(&mut self, all: bool) -> Vec<u8> {
         let buf = std::mem::take(&mut self.held);
-        // A value can start only where it would end inside what is here.
-        let safe = match all {
-            true => buf.len(),
-            false => buf.len().saturating_sub(self.longest().saturating_sub(1)),
-        };
         let mut out = Vec::with_capacity(buf.len());
         let mut at = 0;
-        while at < safe {
-            match self.secrets.iter().find(|s| buf[at..].starts_with(s)) {
-                Some(secret) => {
-                    out.extend_from_slice(REDACTED.as_bytes());
-                    at += secret.len();
-                }
-                None => {
-                    out.push(buf[at]);
-                    at += 1;
+        'scan: while at < buf.len() {
+            let mut waiting = false;
+            // Longest first, so a value inside another is not replaced alone.
+            for secret in &self.secrets {
+                match matched(secret, &buf[at..], all) {
+                    // A longer value may still be here: wait to know.
+                    Matched::Over(_) if waiting => break 'scan,
+                    Matched::Over(n) => {
+                        out.extend_from_slice(REDACTED.as_bytes());
+                        at += n;
+                        continue 'scan;
+                    }
+                    Matched::Maybe => waiting = true,
+                    Matched::No => {}
                 }
             }
+            if waiting {
+                break;
+            }
+            out.push(buf[at]);
+            at += 1;
         }
-        self.held = buf[at.min(buf.len())..].to_vec();
+        self.held = buf[at..].to_vec();
         out
     }
+}
+
+fn is_break(b: u8) -> bool {
+    b == b'\n' || b == b'\r'
+}
+
+/// The most line-break bytes in a row a value may be broken by (`\r\n`), so
+/// a run of empty lines after a value's first bytes is not held back.
+const MOST_BREAKS: usize = 2;
+
+/// Whether `secret` starts `here`, line breaks on either side aside: the
+/// first of its bytes must match where it starts, and a break that follows
+/// it is left for the text. `ended` is that nothing more will come.
+fn matched(secret: &[u8], here: &[u8], ended: bool) -> Matched {
+    let mut want = secret
+        .iter()
+        .copied()
+        .skip_while(|b| is_break(*b))
+        .peekable();
+    let mut at = 0;
+    let mut breaks = 0;
+    loop {
+        while want.peek().is_some_and(|b| is_break(*b)) {
+            want.next();
+        }
+        let Some(next) = want.peek().copied() else {
+            return Matched::Over(at);
+        };
+        match here.get(at) {
+            None if ended => return Matched::No,
+            None => return Matched::Maybe,
+            Some(&b) if b == next => {
+                want.next();
+                at += 1;
+                breaks = 0;
+            }
+            Some(&b) if at > 0 && is_break(b) && breaks < MOST_BREAKS => {
+                at += 1;
+                breaks += 1;
+            }
+            Some(_) => return Matched::No,
+        }
+    }
+}
+
+/// How `secret` looks in base64, standard and URL-safe, so a program that
+/// prints it encoded (an `Authorization: Basic` header, a config file it
+/// dumps) is redacted too: the whole encoding with and without padding, and
+/// for each of the three places it can start in a longer encoded text
+/// (`user:` before a token) the characters that come from it alone.
+pub fn base64_forms(secret: &[u8]) -> Vec<Vec<u8>> {
+    use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD};
+    use base64::Engine as _;
+    let mut forms = Vec::new();
+    for (padded, bare) in [(STANDARD, STANDARD_NO_PAD), (URL_SAFE, URL_SAFE_NO_PAD)] {
+        forms.push(padded.encode(secret).into_bytes());
+        for offset in 0..3usize {
+            let mut shifted = vec![0u8; offset];
+            shifted.extend_from_slice(secret);
+            let encoded = bare.encode(&shifted).into_bytes();
+            // Characters wholly inside the secret's bits.
+            let start = (8 * offset).div_ceil(6);
+            let end = 8 * (offset + secret.len()) / 6;
+            if offset == 0 {
+                forms.push(encoded.clone());
+            }
+            if start < end {
+                forms.push(encoded[start..end].to_vec());
+            }
+        }
+    }
+    forms
 }
 
 /// One stream of a run, as it was read.
@@ -964,6 +1068,60 @@ mod tests {
         }
         out.extend(redactor.finish());
         assert_eq!(String::from_utf8(out).unwrap(), format!("a {REDACTED} b"));
+    }
+
+    /// `text` through a redactor of `secrets`, a byte a read.
+    fn bytewise(redactor: &mut Redactor, text: &str) -> String {
+        let mut out = Vec::new();
+        for b in text.bytes() {
+            out.extend(redactor.feed(&[b]));
+        }
+        out.extend(redactor.finish());
+        String::from_utf8(out).unwrap()
+    }
+
+    #[test]
+    fn a_value_inside_a_longer_one_waits_for_it() {
+        let mut redactor = Redactor::new(&["tok", "tok-and-more"]);
+        assert_eq!(
+            bytewise(&mut redactor, "a tok-and-more b tok-and c tok"),
+            format!("a {REDACTED} b {REDACTED}-and c {REDACTED}")
+        );
+    }
+
+    #[test]
+    fn a_value_broken_over_lines_is_redacted_and_the_lines_kept() {
+        let mut redactor = Redactor::new(&["AKIASECRETVALUE", "\n"]);
+        assert_eq!(
+            bytewise(&mut redactor, "a AKIASECRET\r\nVALUE\nb AKIA\nc\n"),
+            format!("a {REDACTED}\nb AKIA\nc\n")
+        );
+        // Paragraphs apart are two texts, not one value.
+        assert_eq!(
+            bytewise(&mut redactor, "AKIASECRET\n\n\nVALUE"),
+            "AKIASECRET\n\n\nVALUE"
+        );
+    }
+
+    #[test]
+    fn base64_forms_cover_each_alignment() {
+        use base64::engine::general_purpose::STANDARD;
+        use base64::Engine as _;
+        let secret = b"0123456789";
+        let forms = base64_forms(secret);
+        let mut redactor = Redactor::with_encodings(&["0123456789"]);
+        for before in ["", "a", "ab", "abc"] {
+            let encoded = STANDARD.encode([before.as_bytes(), secret].concat());
+            let shown = bytewise(&mut redactor, &encoded);
+            assert!(shown.contains(REDACTED), "{before:?}: {shown}");
+            // What is left is the prefix's group and a partial last group.
+            let left = shown.replace(REDACTED, "");
+            assert!(left.len() <= 8, "{before:?}: {encoded} left {left}");
+        }
+        assert!(forms.contains(&STANDARD.encode(secret).into_bytes()));
+        // Too short to search for encoded.
+        let mut short = Redactor::with_encodings(&["abc"]);
+        assert_eq!(bytewise(&mut short, "YWJj abc"), format!("YWJj {REDACTED}"));
     }
 
     /// A reader that hands out at most `chunk` bytes a read.
