@@ -2254,6 +2254,26 @@
       "editable_by_peer": true,
       "exec_path": false,
       "fs_path": false,
+      "key": "runtime.sprites.dial",
+      "path": null,
+      "secret": false,
+      "shape": {
+        "choices": [
+          "in",
+          "out"
+        ],
+        "kind": "enum",
+        "optional": false
+      }
+    },
+    {
+      "admin": true,
+      "apply": "restart",
+      "editable": true,
+      "editable_at_node": true,
+      "editable_by_peer": true,
+      "exec_path": false,
+      "fs_path": false,
       "key": "runtime.sprites.listen",
       "path": null,
       "secret": false,

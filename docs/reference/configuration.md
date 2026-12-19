@@ -288,15 +288,19 @@ driver = "podman"                   # after its driver (podman, apple, kubernete
                                     # organization ("Fly Sprites" below the block)
 # credential = "sprites"            # the node credential (kind env) whose TOKEN is the Sprites API
                                     # token; never the token itself. Resolved node-wide
-# node_address = "203.0.113.7:7443" # what a sprite dials: a public IPv4 ip:port that reaches listen
-                                    # (or, with relay, the hub relay listener's). Its network policy
-                                    # allows this address alone, so an address, never a name
-# listen = "127.0.0.1:7443"         # where the node takes its sprites' connections
-# relay = false                     # true: reach the node through the hub relay ([mesh.sandbox_relay]
-                                    # on, with target = listen); with no node_address, the hub's own
-                                    # URL (wss://<hub>/v0/relay/connect)
-# server_name = ""                  # SNI a sprite sends; empty: the relay's name for this node with
-                                    # relay, else "tracon-node"
+# dial = "in"                       # "in": the node connects in to each sprite through the Sprites
+                                    # API, and a sprite's network denies everything; "out": each
+                                    # sprite dials the node at node_address or through the hub relay.
+                                    # The four keys below are dial = "out"'s alone, refused with "in"
+# node_address = "203.0.113.7:7443" # (dial = "out") what a sprite dials: a public IPv4 ip:port that
+                                    # reaches listen (or, with relay, the hub relay listener's). Its
+                                    # network policy allows this address alone, so never a name
+# listen = "127.0.0.1:7443"         # (dial = "out") where the node takes its sprites' connections
+# relay = false                     # (dial = "out") true: reach the node through the hub relay
+                                    # ([mesh.sandbox_relay] on, with target = listen); with no
+                                    # node_address, the hub's own URL (wss://<hub>/v0/relay/connect)
+# server_name = ""                  # (dial = "out") SNI a sprite sends; empty: the relay's name for
+                                    # this node with relay, else "tracon-node"
 # image = ""                        # empty: the node's stock base ([sandbox] base_image); "sprites":
                                     # Sprites' own image (a token limited to a name prefix may not
                                     # choose one), whose image_identity is "provider" and which a
@@ -911,19 +915,36 @@ or alone. What it needs:
   Its sessions then report that image, its `image_identity` is `provider`, so a
   requirement of `image_identity = ["exact"]` passes it over, and the node pins the
   sandbox base without asking a registry for it.
-- **A way back to the node.** A sprite dials the node: at `node_address`, a public IPv4
-  address forwarded to `listen`, or through the hub relay with `relay = true`. Neither set,
-  the runtime is not verified and its check names `runtime.sprites.node_address`. Through
-  the relay alone a sprite's policy allows the hub's addresses, which a hub behind a CDN
-  shares with every other site there, so its `route` is `unverified`: personal work still
-  runs there, but `require.route = ["node-only"]` passes it over; with a
-  `node_address` of the node's own it is `node-only`. Through
-  the relay only the serving node holds the stream, so `tracon check-boundary` asks it;
-  `tracon sandbox probe` does not make sprites (`check-boundary --deep` makes a probe
-  sprite and removes it).
-- **The release's bundle.** A sprite fetches the release's linux/amd64 harness bundle from
-  `[sandbox] release_url` itself and checks it against the digest the node read from the
-  release's `.sha256`; `[sandbox] bundle` (a directory on this machine) is refused there.
+- **Which way the connection goes: `dial`.** With `dial = "in"`, the default, the node
+  opens every connection: it runs `tracon-sandbox relay` in the sprite through the API's
+  WebSocket exec, with the token in that request's header and nowhere else, and the
+  supervisor listens on a socket in the sprite. Nothing is forwarded to this machine and
+  it listens for nothing, so `listen`, `node_address`, `server_name` and `relay` are
+  refused at load beside it, and no `/etc/hosts` line is written. `[mesh.sandbox_relay]`
+  is the mesh's own setting and is left alone; dialling in, sprites do not use it. Each
+  open connection holds one of a sprite's exec slots and keeps it awake, and one the node
+  loses is killed through the API rather than left running. With `dial = "out"` a sprite
+  dials the node: at `node_address`, a public IPv4 address forwarded to `listen`, or
+  through the hub relay with `relay = true`. Neither set, the runtime is not verified and
+  its check names `runtime.sprites.node_address`. Through the relay alone a sprite's
+  policy allows the hub's addresses, which a hub behind a CDN shares with every other site
+  there, so its `route` is `unverified`: personal work still runs there, but
+  `require.route = ["node-only"]` passes it over; with a `node_address` of the node's own
+  it is `node-only`. Through the relay only the serving node holds the stream, so `tracon
+  check-boundary` asks it and `tracon sandbox probe` does not make sprites
+  (`check-boundary --deep` makes a probe sprite and removes it). Dialling in, both run
+  from the CLI as on any runtime.
+- **The harness bundle.** Dialling in, a sprite reaches nothing, the release included, so
+  the node writes its own linux/amd64 bundle in through the API's file writes, in parts,
+  as root; an install script run as root joins them, checks them against the digest the
+  node took as it packed them, and only then unpacks them to `/opt/tracon`, owned by root
+  and read-only to the sprite's user. Nothing from the bundle runs before that check.
+  The bundle is `[sandbox] bundle` when it names a linux/amd64 one (another architecture
+  is refused, naming it), else this release's, fetched into the node's state directory
+  and checked as the node checks its own, whatever this machine runs on. With `dial =
+  "out"` a sprite fetches the release's bundle from `[sandbox] release_url` itself and
+  checks it against the digest the node read from the release's `.sha256`, and `[sandbox]
+  bundle` is refused.
 
 - **What it may cost.** Sprites bill your Fly organization. Each sprite the node makes is
   recorded from its start until it is removed (or found gone) at `usd_per_hour`, by default
@@ -936,23 +957,33 @@ or alone. What it needs:
   counted.
 
 Each sprite is made with auto-idle off (the node decides when it sleeps), sized from
-`memory` and `cpu`, given the bundle, then closed: its network policy is set to address
-rules allowing the node's address (or the hub's) and nothing else, and read back, and it
-is checked for a container runtime's socket, before the run's one-time token is written
-into it and `tracon-sandbox` is started as a sprite service. A sprite whose policy reads
-back otherwise, or that has a socket, is removed. Never a domain rule: Fly's proxy would
-end TLS for it, which the supervisor's pinned connection to the node refuses, and would see
-the traffic. The gateway, the allowlist proxy and a session's egress grant reach the
-sprite as tunnels over that one connection, as on Apple, so the policy needs nothing else;
-such a policy leaves a sprite no resolver. A session put away is suspended (memory and disk
-kept) and resumed when it is brought back. There are no snapshots: a repository's
-`prepare` runs in each session's sprite. `tracon check-boundary` reads the API, the way
-back and the bundle without making a sprite; `--deep` makes one under the node's policy,
-tries the way out from inside it, and removes it. Sprites a node left behind are its own by
-name, and only those are listed or removed: `tracon gc` lists each of this node's sprites as
-a `sandbox`, keeps one an open session runs in or made in the last day, and with `--apply`
+`memory` and `cpu`, and closed before anything secret goes in: its network policy is set
+and read back, and it is checked for a container runtime's socket, before the run's
+one-time token is written into it and `tracon-sandbox` is started as a sprite service.
+Dialling in, the policy is one rule denying every domain (a sprite whose list of rules is
+empty reaches everything, so the node never sets one), set before the bundle goes in;
+dialling out, it is address rules allowing the node's address (or the hub's) and nothing
+else, set once the sprite has fetched its bundle. A sprite whose policy reads back
+otherwise, or that has a socket, is removed. Never a domain rule that allows: Fly's proxy
+would end TLS for it, which the supervisor's pinned connection to the node refuses, and
+would see the traffic. The gateway, the allowlist proxy and a session's egress grant reach
+the sprite as tunnels over that one connection, as on Apple, so the policy needs nothing
+else; either policy leaves a sprite no resolver, and dialling in its `route` is
+`node-only` while the deny rule reads back as written. A session put away is suspended
+(memory and disk kept), with the node opening nothing to it meanwhile, since an exec would
+start it; brought back, it is resumed and the node connects in again at once (dialling
+out, the supervisor redials). There are no snapshots: a repository's `prepare` runs in
+each session's sprite. `tracon check-boundary` reads the API, and the bundle each sprite
+is given or the way back and the release's bundle, without making a sprite; `--deep`
+makes one under the node's policy, tries the way out from inside it, and removes it.
+Sprites a node left behind are its own by name, and only those are listed or removed: a
+sprite whose session is over goes as soon as the node sees it is, as the session ends or
+as the node starts, unless the node keeps it to carry that session on after a restart;
+`tracon gc` lists each of this node's sprites as a `sandbox`, keeps one an open session
+runs in or, if no session explains it, one made in the last day, and with `--apply`
 removes the rest (so does the `[gc]` schedule). A sprite whose session the node restarted
-around is carried on, not removed.
+around is carried on, not removed: dialling in, the node connects in again and its run's
+resume secret takes the sprite back.
 
 **A node with no runtime.** A file whose `[runtime]` holds no table (an empty `[runtime]`
 is how it says so) runs no sandboxes. It starts and serves everything else: its interface,

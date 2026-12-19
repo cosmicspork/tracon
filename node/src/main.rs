@@ -7147,15 +7147,16 @@ mod tests {
 
     /// Sprites reached through the hub relay are checked by the serving
     /// node, which alone holds the relay stream; reached at an address of
-    /// their own, here as any runtime with nothing held.
+    /// their own, or connected in to, here as any runtime with nothing held.
     #[test]
     fn a_relay_reached_runtime_is_checked_by_the_serving_node() {
         let load = |text: &str| {
             tracon::config::Config::from_toml(text, std::path::Path::new("node.toml")).unwrap()
         };
         let relayed = load(
-            "[runtime.sprites]\ncredential = \"sprites\"\nrelay = true\nlisten = \"127.0.0.1:0\"\n\
-             [mesh.sandbox_relay]\nenabled = true\ntarget = \"127.0.0.1:0\"\n",
+            "[runtime.sprites]\ncredential = \"sprites\"\ndial = \"out\"\nrelay = true\n\
+             listen = \"127.0.0.1:0\"\n[mesh.sandbox_relay]\nenabled = true\n\
+             target = \"127.0.0.1:0\"\n",
         );
         match super::serving_node_holds(&relayed) {
             Some(super::Held::Stream(why)) => {
@@ -7164,10 +7165,15 @@ mod tests {
             other => panic!("{other:?}"),
         }
         let direct = load(
-            "[runtime.sprites]\ncredential = \"sprites\"\nnode_address = \"1.1.1.1:7443\"\n\
-             listen = \"127.0.0.1:0\"\n",
+            "[runtime.sprites]\ncredential = \"sprites\"\ndial = \"out\"\n\
+             node_address = \"1.1.1.1:7443\"\nlisten = \"127.0.0.1:0\"\n",
         );
         assert_eq!(super::serving_node_holds(&direct), None);
+        let dialled_in = load(
+            "[runtime.sprites]\ncredential = \"sprites\"\n[mesh.sandbox_relay]\n\
+             enabled = true\ntarget = \"127.0.0.1:0\"\n",
+        );
+        assert_eq!(super::serving_node_holds(&dialled_in), None);
     }
 
     /// `sandbox probe --provider` takes, and its help lists, every driver.

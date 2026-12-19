@@ -505,10 +505,12 @@ pub trait BuildCache: Send + Sync {
 pub trait Leftovers: Send + Sync {
     /// Every sandbox this node made there, each with the container name of
     /// the open session it is for, where `open` (the open sessions'
-    /// container names) holds it.
+    /// container names) holds it, or of the session that is over, where
+    /// `closed` does.
     async fn held(
         &self,
         open: &std::collections::HashSet<String>,
+        closed: &std::collections::HashSet<String>,
     ) -> Result<Vec<HeldSandbox>, String>;
     /// Remove one, by the name [`Self::held`] gave; one already gone is
     /// removed.
@@ -521,6 +523,8 @@ pub struct HeldSandbox {
     pub name: String,
     /// The open session's container name it is for.
     pub for_session: Option<String>,
+    /// The container name of the session it was for, which is over.
+    pub closed_session: Option<String>,
     pub created_ms: Option<i64>,
 }
 

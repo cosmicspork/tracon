@@ -1372,8 +1372,16 @@ pub async fn serve(listen: SocketAddr) -> Result<()> {
     }
     {
         // Before their sandboxes give up redialling.
+        // Then what the sessions the last process closed left billed on a
+        // remote runtime goes, and from now on what each session that ends
+        // leaves there.
         let manager = state.manager.clone();
-        tokio::spawn(async move { manager.carry_on_after_restart().await });
+        let ended = manager.bus().subscribe();
+        tokio::spawn(async move {
+            manager.carry_on_after_restart().await;
+            crate::gc::remove_closed_leftovers(&manager).await;
+            crate::gc::watch_closed(manager, ended).await;
+        });
     }
     {
         // A task an older release left open after its change merged, waiting

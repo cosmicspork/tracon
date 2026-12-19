@@ -2109,6 +2109,11 @@ impl Manager {
                 return;
             };
             tracing::warn!(session = %id, error = %e, "the session could not be asked again");
+            // A sandbox the node left running for it is not taken back now,
+            // and goes as the session's leftovers do (`gc::watch_closed`).
+            if let Some(container) = was.container_name.as_deref() {
+                crate::runner::reattach::forget(container);
+            }
             materialize::release_state(&id);
             this.tokens.lock().await.remove(&id);
             // Back to how it ended: a reopening that never started changed
@@ -7822,10 +7827,16 @@ impl Manager {
     /// running (`runner::reattach`): each is reopened on its own
     /// conversation, in the sandbox it ran in, and one that was in a turn
     /// is told to carry on with it. A sandbox no session can be carried on
-    /// in is removed. Once, at start.
+    /// in is removed. Once, at start, once the node's checks pass: a session
+    /// reopened before then is refused a runtime, while its sandbox waits
+    /// out its resume window.
     pub async fn carry_on_after_restart(&self) {
+        let records = crate::runner::reattach::all();
+        if !records.is_empty() {
+            self.ready_within(self.cfg.sandbox.resume_within()).await;
+        }
         let rows = self.store.list_sessions(None).unwrap_or_default();
-        for record in crate::runner::reattach::all() {
+        for record in records {
             let row = rows.iter().find(|s| {
                 s.node_id == self.node_id && s.container_name.as_deref() == Some(&record.name)
             });
@@ -7868,6 +7879,31 @@ impl Manager {
                     }
                 }
             }
+        }
+    }
+
+    /// Wait up to `within` for this node's checks to pass, as its startup
+    /// and the boundary setup after it record them.
+    async fn ready_within(&self, within: Duration) {
+        let deadline = Instant::now() + within;
+        loop {
+            let ready = self
+                .store
+                .get_node(&self.node_id)
+                .ok()
+                .flatten()
+                .is_some_and(|node| node.state == "ready");
+            if ready {
+                return;
+            }
+            if Instant::now() >= deadline {
+                tracing::warn!(
+                    within_s = within.as_secs(),
+                    "carrying sessions on though the node's checks have not passed"
+                );
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
         }
     }
 

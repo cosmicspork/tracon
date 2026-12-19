@@ -19,8 +19,8 @@ const NODE: &str = "1234abcdef00112233";
 
 fn config(extra: &str) -> Arc<Config> {
     let text = format!(
-        "[runtime.sprites]\ncredential = \"sprites\"\nnode_address = \"1.1.1.1:7443\"\n\
-         listen = \"127.0.0.1:0\"\n{extra}\n"
+        "[runtime.sprites]\ncredential = \"sprites\"\ndial = \"out\"\n\
+         node_address = \"1.1.1.1:7443\"\nlisten = \"127.0.0.1:0\"\n{extra}\n"
     );
     Arc::new(Config::from_toml(&text, std::path::Path::new("node.toml")).unwrap())
 }
@@ -715,7 +715,8 @@ async fn a_refused_token_is_named_by_its_credential_and_never_shown() {
 #[tokio::test]
 async fn the_check_names_what_to_set() {
     let stub = Stub::start().await;
-    let text = "[runtime.sprites]\ncredential = \"sprites\"\nlisten = \"127.0.0.1:0\"\n";
+    let text = "[runtime.sprites]\ncredential = \"sprites\"\ndial = \"out\"\n\
+                listen = \"127.0.0.1:0\"\n";
     let cfg = Arc::new(Config::from_toml(text, std::path::Path::new("node.toml")).unwrap());
     let d = driver(&stub, &cfg);
     let report = d.check(&cfg, false).await;
@@ -793,8 +794,8 @@ async fn the_deep_check_probes_a_sprite_and_removes_it() {
 #[test]
 fn a_route_through_the_hubs_addresses_is_unverified() {
     let relayed = Config::from_toml(
-        "[runtime.sprites]\ncredential = \"sprites\"\nrelay = true\nlisten = \"127.0.0.1:0\"\n\
-         [mesh.sandbox_relay]\nenabled = true\ntarget = \"127.0.0.1:0\"\n",
+        "[runtime.sprites]\ncredential = \"sprites\"\ndial = \"out\"\nrelay = true\n\
+         listen = \"127.0.0.1:0\"\n[mesh.sandbox_relay]\nenabled = true\ntarget = \"127.0.0.1:0\"\n",
         std::path::Path::new("node.toml"),
     )
     .unwrap();
@@ -892,11 +893,13 @@ async fn gc_is_offered_this_nodes_sprites_with_the_session_each_is_for() {
     let d = driver(&stub, &cfg);
     stub.add(&own("h-open"), "running", 5);
     stub.add(&own("h-gone"), "suspended", 6);
+    stub.add(&own("h-over"), "running", 8);
     stub.add("tracon-ffffffff-h-other", "running", 7);
     let open = ["tracon-h-open".to_string(), "tracon-h-never".to_string()]
         .into_iter()
         .collect();
-    let mut held = d.held(&open).await.unwrap();
+    let closed = ["tracon-h-over".to_string()].into_iter().collect();
+    let mut held = d.held(&open, &closed).await.unwrap();
     held.sort_by(|a, b| a.name.cmp(&b.name));
     assert_eq!(
         held,
@@ -904,19 +907,469 @@ async fn gc_is_offered_this_nodes_sprites_with_the_session_each_is_for() {
             crate::driver::HeldSandbox {
                 name: own("h-gone"),
                 for_session: None,
+                closed_session: None,
                 created_ms: Some(6),
             },
             crate::driver::HeldSandbox {
                 name: own("h-open"),
                 for_session: Some("tracon-h-open".into()),
+                closed_session: None,
                 created_ms: Some(5),
+            },
+            crate::driver::HeldSandbox {
+                name: own("h-over"),
+                for_session: None,
+                closed_session: Some("tracon-h-over".into()),
+                created_ms: Some(8),
             },
         ]
     );
+    d.remove(&own("h-over")).await.unwrap();
     d.remove(&own("h-gone")).await.unwrap();
     d.remove(&own("h-gone")).await.unwrap();
     assert_eq!(
         stub.names(),
         [own("h-open"), "tracon-ffffffff-h-other".to_string()]
     );
+}
+
+// ---- Dialling in (`dial = "in"`, the default) ----
+
+/// A linux/amd64 bundle as a release unpacks one, in a directory the test
+/// keeps.
+fn bundle_dir() -> tempfile::TempDir {
+    use sha2::Digest as _;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("bin")).unwrap();
+    let supervisor = b"#!/bin/sh\necho the supervisor\n".repeat(1000);
+    std::fs::write(dir.path().join("bin/tracon-sandbox"), &supervisor).unwrap();
+    let manifest = json!({
+        "schema": 1,
+        "version": "0.80.0",
+        "arch": "amd64",
+        "components": {
+            "tracon-sandbox": {
+                "path": "bin/tracon-sandbox",
+                "version": "0.80.0",
+                "sha256": hex::encode(sha2::Sha256::digest(&supervisor)),
+            }
+        }
+    });
+    std::fs::write(dir.path().join("manifest.json"), manifest.to_string()).unwrap();
+    dir
+}
+
+/// A node that connects in to its sprites, giving them the bundle at
+/// `bundle`.
+fn config_in(bundle: &std::path::Path, extra: &str) -> Arc<Config> {
+    let text = format!(
+        "[sandbox]\nbundle = {:?}\n[runtime.sprites]\ncredential = \"sprites\"\n{extra}\n",
+        bundle.display().to_string()
+    );
+    Arc::new(Config::from_toml(&text, std::path::Path::new("node.toml")).unwrap())
+}
+
+/// The whole start, connecting in: the network closed to everything and
+/// read back before anything else goes in, the bundle written in and its
+/// digest checked inside before anything from it runs, and only then the
+/// token and the supervisor, listening, with nothing of the node's to
+/// dial.
+#[tokio::test]
+async fn a_sprite_connected_in_to_is_closed_before_anything_goes_in() {
+    let stub = Stub::start().await;
+    let bundle = bundle_dir();
+    let cfg = config_in(bundle.path(), "");
+    let d = driver(&stub, &cfg);
+    let handle = create(&d, "tracon-h-i1", &bootstrap("run-token-in"))
+        .await
+        .unwrap();
+    assert_eq!(handle.0, own("h-i1"));
+    let seen = stub.seen();
+    let order: Vec<String> = seen
+        .iter()
+        .map(|s| format!("{} {}", s.method, s.path.replace(&own("h-i1"), "S")))
+        .collect();
+    assert_eq!(
+        order,
+        [
+            "DELETE /v1/sprites/S",
+            "POST /v1/sprites",
+            "POST /v1/sprites/S/policy/network",
+            "GET /v1/sprites/S/policy/network",
+            "POST /v1/sprites/S/start",
+            "POST /v1/sprites/S/exec",
+            "POST /v1/sprites/S/exec",
+            "PUT /v1/sprites/S/fs/write",
+            "POST /v1/sprites/S/exec",
+            "POST /v1/sprites/S/exec",
+            "PUT /v1/sprites/S/services/tracon-sandbox",
+        ]
+    );
+    assert_eq!(
+        seen[2].body,
+        json!({"rules": [{"domain": "*", "action": "deny"}]})
+    );
+    // Nothing secret before the policy was read back.
+    for before in &seen[..4] {
+        assert!(!before.body.to_string().contains("run-token-in"));
+    }
+    assert!(seen[6].body["argv"][2]
+        .as_str()
+        .unwrap()
+        .contains("docker.sock"));
+    assert!(seen[7].query.contains("part-00000"), "{}", seen[7].query);
+
+    // The digest the install checked is the packed bundle's, which the
+    // stand-in joined from what was written.
+    let packed = d.packed().await.unwrap();
+    let install = &seen[8].body;
+    assert_eq!(install["user"], "root");
+    assert_eq!(install["env"]["TRACON_BUNDLE_SHA256"], packed.sha256);
+    assert_eq!(install["env"]["TRACON_BUNDLE_PARTS"], "1");
+    assert!(install["env"].get("TRACON_TOKEN").is_none());
+    let sprite = stub.sprite(&own("h-i1")).unwrap();
+    assert_eq!(sprite.installed.as_deref(), Some(packed.sha256.as_str()));
+
+    let prepare = &seen[9].body;
+    assert_eq!(prepare["env"]["TRACON_TOKEN"], "run-token-in");
+    assert_eq!(prepare["env"]["TRACON_HOSTS"], "");
+
+    let service = &sprite.services["tracon-sandbox"];
+    let env = &service["process"]["env"];
+    assert_eq!(env["TRACON_SANDBOX_LISTEN"], opener::SOCKET);
+    assert_eq!(env["TRACON_SANDBOX_TOKEN_FILE"], "/run/tracon/token");
+    for dial in [
+        "TRACON_SANDBOX_ADDR",
+        "TRACON_SANDBOX_RELAY",
+        "TRACON_SANDBOX_SERVER_NAME",
+        "TRACON_SANDBOX_NO_PROXY",
+    ] {
+        assert!(env.get(dial).is_none(), "{dial}: {env}");
+    }
+    assert!(!service.to_string().contains("run-token-in"));
+    // The node listens for nothing.
+    assert!(d.listening_on().is_none());
+}
+
+/// A bundle that arrives otherwise than it was sent is never unpacked, and
+/// the sprite goes before the run's token is sent.
+#[tokio::test]
+async fn a_bundle_that_arrives_otherwise_is_never_run() {
+    let stub = Stub::start().await;
+    let bundle = bundle_dir();
+    let cfg = config_in(bundle.path(), "");
+    let d = driver(&stub, &cfg);
+    stub.queue("/fs/write", 200, None, "{}");
+    // The queued answer stands for a write that did not land: the install
+    // finds a part missing.
+    let error = create(&d, "tracon-h-i2", &bootstrap("secret-in"))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("0 of 1 parts arrived"), "{error}");
+    assert!(stub.names().is_empty(), "{:?}", stub.names());
+    assert!(stub.calls("/services/").is_empty());
+    assert!(!stub
+        .seen()
+        .iter()
+        .any(|s| s.body.to_string().contains("secret-in")));
+
+    // One whose bytes changed on the way fails its digest.
+    let bundle = bundle_dir();
+    let cfg = config_in(bundle.path(), "");
+    let d = driver(&stub, &cfg);
+    let packed = d.packed().await.unwrap();
+    stub.with(|inner| {
+        inner.exec_fails.push((
+            "TRACON_BUNDLE_PARTS".into(),
+            1,
+            "bundle.tar.gz: FAILED".into(),
+        ))
+    });
+    let error = create(&d, "tracon-h-i3", &bootstrap("secret-in"))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("FAILED"), "{error}");
+    assert!(stub.names().is_empty());
+    assert!(!packed.sha256.is_empty());
+}
+
+/// Dialling in, a policy that reads back as anything but the one deny rule
+/// removes the sprite before the bundle or the token goes in; and no
+/// policy is ever set empty, which would open the sprite's network.
+#[tokio::test]
+async fn a_deny_rule_read_back_otherwise_removes_the_sprite_and_none_is_ever_empty() {
+    let stub = Stub::start().await;
+    let bundle = bundle_dir();
+    let cfg = config_in(bundle.path(), "");
+    let d = driver(&stub, &cfg);
+    stub.with(|inner| {
+        inner.extra_rule = Some(json!({"domain": "*.github.com", "action": "allow"}))
+    });
+    let error = create(&d, "tracon-h-i4", &bootstrap("secret-in"))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("network policy read back as"), "{error}");
+    assert!(error.contains("deny every domain"), "{error}");
+    assert!(stub.names().is_empty());
+    assert!(stub.calls("/fs/write").is_empty());
+    assert!(!stub
+        .seen()
+        .iter()
+        .any(|s| s.body.to_string().contains("secret-in")));
+
+    // A deny rule with anything more is not the deny rule.
+    assert!(
+        api::PolicyRule::read(json!({"domain": "*", "action": "deny", "methods": ["GET"]}))
+            .is_err()
+    );
+    assert_eq!(
+        api::PolicyRule::read(json!({"action": "deny", "domain": "*"})),
+        Ok(api::PolicyRule::DenyAll)
+    );
+
+    stub.add(&own("h-e"), "running", 1);
+    let before = stub.calls("/policy/network").len();
+    let error = d.api().set_policy(&own("h-e"), &[]).await.unwrap_err();
+    assert!(error.to_string().contains("never set"), "{error}");
+    assert_eq!(stub.calls("/policy/network").len(), before);
+}
+
+/// The opener: its stream is the exec's stdin and stdout; a connection
+/// that ends without the command's exit has its session killed; and while
+/// the sprite is put away nothing is opened, since an exec would start it.
+#[tokio::test]
+async fn the_opener_kills_what_it_leaves_and_opens_nothing_while_put_away() {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    use tracon_sandbox::node::Opener as _;
+    let stub = Stub::start().await;
+    let d = driver(&stub, &config(""));
+    stub.add(&own("h-o"), "running", 1);
+    let opener = opener::SpritesOpener::new(d.api().clone(), &own("h-o"), bootstrap::SUPERVISOR);
+    let mut stream = opener.open().await.unwrap();
+    stream.write_all(b"hello").await.unwrap();
+    let mut back = [0u8; 5];
+    stream.read_exact(&mut back).await.unwrap();
+    assert_eq!(&back, b"hello");
+    let execs = stub.with(|inner| inner.ws_execs.clone());
+    assert_eq!(
+        execs[0].argv,
+        ["/opt/tracon/bin/tracon-sandbox", "relay", opener::SOCKET]
+    );
+    let query = &stub.calls("/exec")[0];
+    assert_eq!(query.method, "GET");
+    assert!(query.authorized);
+    assert!(!query.query.contains(STUB_TOKEN));
+
+    // The node's side ends it without the command's exit: the session is
+    // killed rather than left holding a slot and keeping the sprite awake.
+    opener.ended();
+    let killed = async {
+        loop {
+            if !stub.with(|inner| inner.killed.is_empty()) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), killed)
+        .await
+        .expect("the session was killed");
+    assert_eq!(
+        stub.with(|inner| inner.killed.clone()),
+        [format!("{}/{}", own("h-o"), execs[0].id)]
+    );
+    drop(stream);
+
+    // One whose stdin ends and that exits by itself is not killed.
+    let mut stream = opener.open().await.unwrap();
+    stream.shutdown().await.unwrap();
+    let mut rest = Vec::new();
+    let _ = tokio::time::timeout(Duration::from_secs(5), stream.read_to_end(&mut rest)).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(stub.with(|inner| inner.killed.len()), 1);
+
+    // Put away: what is open is killed at once, and nothing opens.
+    let _held = opener.open().await.unwrap();
+    opener.suspend().await;
+    assert_eq!(stub.with(|inner| inner.killed.len()), 2);
+    let opened = stub.with(|inner| inner.ws_execs.len());
+    let Err(refused) = opener.open().await else {
+        panic!("opened while put away");
+    };
+    assert!(refused.to_string().contains("put away"), "{refused}");
+    assert_eq!(stub.with(|inner| inner.ws_execs.len()), opened);
+    opener.resume();
+    let _again = opener.open().await.unwrap();
+    assert_eq!(stub.with(|inner| inner.ws_execs.len()), opened + 1);
+    opener.close().await;
+    assert_eq!(stub.with(|inner| inner.killed.len()), 3);
+    assert!(opener.open().await.is_err());
+}
+
+/// The node connects in, through the exec's relay, to the supervisor
+/// listening in the sprite: the run is its own, a connection the node
+/// loses is replaced at once, put away opens nothing until it is brought
+/// back, and removal kills what is open.
+#[tokio::test]
+async fn the_node_connects_in_and_takes_the_sprite_back() {
+    let stub = Stub::start().await;
+    let me = std::fs::metadata("/proc/self").map(|m| {
+        use std::os::unix::fs::MetadataExt as _;
+        (m.uid(), m.gid())
+    });
+    let (uid, gid) = me.unwrap();
+    let socket_dir = tempfile::tempdir().unwrap();
+    let socket = socket_dir.path().join("sb.sock");
+    stub.with(|inner| {
+        inner.uid = (uid, gid);
+        inner.relay_to = Some(socket.clone());
+    });
+    let bundle = bundle_dir();
+    let cfg = config_in(bundle.path(), "");
+    let d = driver(&stub, &cfg);
+    let server = crate::runner::protocol::node_server().unwrap();
+    let run = "tracon-h-i5:run";
+    let token = server.tokens().issue(run.to_string());
+    let boot = Bootstrap {
+        run: run.into(),
+        cert_pin: server.pin().to_string(),
+        token: token.clone(),
+    };
+    let handle = create(&d, "tracon-h-i5", &boot).await.unwrap();
+    // The sprite's supervisor, as its service runs it: listening.
+    let pin = CertPin::parse(&boot.cert_pin).unwrap();
+    let listen = socket.clone();
+    let stop = tokio_util::sync::CancellationToken::new();
+    let stopping = stop.clone();
+    let supervisor = std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async move {
+            tokio::select! {
+                _ = inside::run(inside::Config::new(Dial::Listen(listen), pin, token)) => {}
+                _ = stopping.cancelled() => {}
+            }
+        });
+        runtime.shutdown_timeout(Duration::from_secs(1));
+    });
+    let conn = d
+        .connect(&handle, &server, Duration::from_secs(20))
+        .await
+        .unwrap();
+    assert_eq!(conn.run(), run);
+    assert!(d
+        .connect(&handle, &server, Duration::from_secs(1))
+        .await
+        .is_err());
+    let opened = |stub: &Stub| stub.with(|inner| inner.ws_execs.len());
+    let first = opened(&stub);
+
+    // The exec carrying it is killed: the node connects in again.
+    let id = stub.with(|inner| inner.ws_execs.last().unwrap().id.clone());
+    d.api().kill_exec(&handle.0, &id).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            if opened(&stub) > first && conn.is_connected() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the node connected in again");
+    assert!(conn.connected().await);
+
+    // Put away as the runner does: held, then suspended.
+    let away = Driver::put_away(&d).unwrap();
+    conn.hold(true);
+    away.put_away(&handle).await.unwrap();
+    assert_eq!(d.status(&handle).await.unwrap(), Status::Paused);
+    let while_away = opened(&stub);
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(opened(&stub), while_away, "nothing opened while put away");
+    assert_eq!(
+        stub.sprite(&handle.0).unwrap().status,
+        "suspended",
+        "nothing woke it"
+    );
+    away.bring_back(&handle).await.unwrap();
+    conn.hold(false);
+    let back = tokio::time::timeout(Duration::from_secs(20), conn.connected())
+        .await
+        .expect("brought back in time");
+    assert!(back);
+    assert!(opened(&stub) > while_away);
+    let execs = stub.with(|inner| inner.ws_execs.clone());
+    assert!(execs.iter().all(|e| e.found == "running"), "{execs:?}");
+
+    d.destroy(&handle).await.unwrap();
+    assert!(stub.names().is_empty());
+    assert!(stub.with(|inner| inner.ws_execs.iter().all(|e| !e.open)));
+    drop(conn);
+    server.tokens().revoke(run);
+    stop.cancel();
+    let _ = supervisor.join();
+}
+
+/// What a node that connects in says of its sprites: the route is the
+/// node's alone, with no resolver, and observe says so only while the one
+/// deny rule reads back.
+#[tokio::test]
+async fn connecting_in_the_route_is_the_nodes_while_the_deny_rule_holds() {
+    let stub = Stub::start().await;
+    let bundle = bundle_dir();
+    let cfg = config_in(bundle.path(), "");
+    let caps = DESCRIBED.capabilities_in(&cfg);
+    assert_eq!((caps.route, caps.dns), (Route::NodeOnly, Dns::None));
+    let d = driver(&stub, &cfg);
+    assert!(d.probe_refused().is_none());
+    assert!(d.checked_by_serving_node().is_none());
+    let handle = create(&d, "tracon-h-i6", &bootstrap("t6")).await.unwrap();
+    let observed = d.observe(&handle).await.unwrap();
+    let caps = observed.isolation.unwrap();
+    assert_eq!((caps.route, caps.dns), (Route::NodeOnly, Dns::None));
+    assert!(observed.network.unwrap().destinations.is_empty());
+
+    stub.with(|inner| inner.extra_rule = Some(json!({"domain": "example.com", "action": "allow"})));
+    let caps = d.observe(&handle).await.unwrap().isolation.unwrap();
+    assert_eq!(caps.route, Route::Unverified);
+
+    // The check names the bundle each sprite is given; the deep check
+    // probes a sprite under the deny rule and removes it.
+    stub.with(|inner| inner.extra_rule = None);
+    let report = d.check(&cfg, true).await;
+    assert!(report.checks.iter().all(|c| c.ok), "{report:?}");
+    assert!(
+        report.checks[0]
+            .detail
+            .contains("connects in to each sprite"),
+        "{}",
+        report.checks[0].detail
+    );
+    let isolated = report
+        .checks
+        .iter()
+        .find(|c| c.id == CheckId::NetworkIsolated)
+        .unwrap();
+    assert!(
+        isolated.detail.contains("denying every domain"),
+        "{}",
+        isolated.detail
+    );
+    let probe = stub
+        .seen()
+        .into_iter()
+        .rfind(|s| s.method == "POST" && s.path.ends_with("/policy/network"))
+        .unwrap();
+    assert_eq!(
+        probe.body,
+        json!({"rules": [{"domain": "*", "action": "deny"}]})
+    );
+    assert_eq!(stub.names(), [own("h-i6")]);
 }

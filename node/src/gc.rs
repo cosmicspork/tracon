@@ -111,6 +111,11 @@ pub struct Owners {
     /// Their container names: a sandbox a remote runtime keeps
     /// (`driver::Leftovers`) is theirs by it.
     pub open_containers: HashSet<String>,
+    /// The container names of this node's sessions that are over (ended, or
+    /// archived) and that no record keeps for the next node process to carry
+    /// on: a sandbox a remote runtime keeps for one of them is removed at
+    /// once.
+    pub closed_containers: HashSet<String>,
     /// Every session this node has run.
     pub known_sessions: HashSet<String>,
     /// Workspace ids, as their volume names carry them, that an open session
@@ -164,6 +169,7 @@ impl Default for Owners {
             prefix: crate::config::DEFAULT_RESOURCE_PREFIX.into(),
             open_sessions: HashSet::new(),
             open_containers: HashSet::new(),
+            closed_containers: HashSet::new(),
             used_repositories: HashSet::new(),
             known_sessions: HashSet::new(),
             used_workspaces: HashSet::new(),
@@ -201,6 +207,13 @@ impl Owners {
                 continue;
             }
             owners.known_sessions.insert(session.id.clone());
+            let over = session.archived_ms.is_some()
+                || crate::session::state::SessionState::TERMINAL.contains(&session.state.as_str());
+            if let Some(container) = session.container_name.as_deref() {
+                if over && !crate::runner::reattach::is_kept(container) {
+                    owners.closed_containers.insert(container.to_string());
+                }
+            }
             if session.archived_ms.is_some() {
                 continue;
             }
@@ -422,6 +435,12 @@ pub fn classify_sandbox(held: &crate::driver::HeldSandbox, owners: &Owners) -> (
     if let Some(container) = &held.for_session {
         return verdict(false, format!("an open session runs in it ({container})"));
     }
+    if let Some(container) = &held.closed_session {
+        return verdict(
+            true,
+            format!("its session ({container}) is over, and nothing will carry it on"),
+        );
+    }
     if held
         .created_ms
         .is_some_and(|created| owners.now_ms - created < WORKSPACE_GRACE_MS)
@@ -434,10 +453,25 @@ pub fn classify_sandbox(held: &crate::driver::HeldSandbox, owners: &Owners) -> (
 /// What a runtime keeps away from this machine (`driver::Leftovers`), and
 /// with `apply` the ones that are over removed.
 async fn leftover_items(backend: &dyn Backend, owners: &Owners, apply: bool) -> Vec<Item> {
+    leftovers_where(backend, owners, apply, |_| true).await
+}
+
+/// [`leftover_items`], of the sandboxes `which` picks.
+async fn leftovers_where(
+    backend: &dyn Backend,
+    owners: &Owners,
+    apply: bool,
+    which: impl Fn(&crate::driver::HeldSandbox) -> bool,
+) -> Vec<Item> {
     let Some(leftovers) = backend.leftovers() else {
         return Vec::new();
     };
-    let held = match leftovers.held(&owners.open_containers).await {
+    let live: HashSet<String> = owners
+        .open_containers
+        .difference(&owners.closed_containers)
+        .cloned()
+        .collect();
+    let held = match leftovers.held(&live, &owners.closed_containers).await {
         Ok(held) => held,
         Err(error) => {
             tracing::warn!(runtime = backend.kind(), %error, "could not list this runtime's sandboxes");
@@ -445,7 +479,7 @@ async fn leftover_items(backend: &dyn Backend, owners: &Owners, apply: bool) -> 
         }
     };
     let mut items = Vec::new();
-    for sandbox in held {
+    for sandbox in held.into_iter().filter(|s| which(s)) {
         let (remove, reason) = classify_sandbox(&sandbox, owners);
         let mut item = item("sandbox", sandbox.name, remove, reason);
         if apply && remove {
@@ -457,6 +491,91 @@ async fn leftover_items(backend: &dyn Backend, owners: &Owners, apply: bool) -> 
         items.push(item);
     }
     items
+}
+
+/// Remove each sandbox a remote runtime keeps for a session of this node's
+/// that is over: what a session leaves billed there when its own teardown
+/// did not finish (the node stopped under it, or the runtime would not
+/// answer) goes now, not with the next sweep a day on. A sandbox no session
+/// row explains keeps its grace for the sweep.
+pub async fn remove_closed_leftovers(manager: &crate::session::Manager) {
+    let backends = manager.backends().in_order();
+    if !backends.iter().any(|b| b.leftovers().is_some()) {
+        return;
+    }
+    let owners = match Owners::read(manager.store(), manager.node_id(), false, &[]) {
+        Ok(owners) => owners,
+        Err(error) => {
+            tracing::warn!(%error, "could not read this node's sessions for their leftover sandboxes");
+            return;
+        }
+    };
+    for backend in backends {
+        let items = leftovers_where(backend.as_ref(), &owners, true, |s| {
+            s.closed_session.is_some()
+        })
+        .await;
+        for item in items {
+            match &item.error {
+                Some(error) => tracing::warn!(
+                    runtime = backend.kind(),
+                    sandbox = %item.name,
+                    %error,
+                    "could not remove a closed session's sandbox"
+                ),
+                None if item.removed => tracing::info!(
+                    runtime = backend.kind(),
+                    sandbox = %item.name,
+                    reason = %item.reason,
+                    "removed a closed session's sandbox"
+                ),
+                None => {}
+            }
+        }
+    }
+}
+
+/// How long [`watch_closed`] lets sessions ending together settle.
+const CLOSED_SETTLE: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Run [`remove_closed_leftovers`] whenever one of this node's sessions
+/// ends, from the frames on `rx` (subscribed before the node carried its
+/// sessions on, so none is missed), for as long as the node runs. Not
+/// while it shuts down: the sessions it ends then keep their sandboxes for
+/// the next process.
+pub async fn watch_closed(
+    manager: crate::session::Manager,
+    mut rx: tokio::sync::broadcast::Receiver<crate::stream::Frame>,
+) {
+    use tokio::sync::broadcast::error::RecvError;
+    let stopping = manager.bus().shutdown_token();
+    if !manager
+        .backends()
+        .in_order()
+        .iter()
+        .any(|b| b.leftovers().is_some())
+    {
+        return;
+    }
+    loop {
+        match rx.recv().await {
+            Ok(crate::stream::Frame::Session(row))
+                if row.node_id == manager.node_id()
+                    && crate::session::state::SessionState::TERMINAL
+                        .contains(&row.state.as_str()) => {}
+            Ok(_) => continue,
+            Err(RecvError::Lagged(_)) => {}
+            Err(RecvError::Closed) => return,
+        }
+        tokio::time::sleep(CLOSED_SETTLE).await;
+        while let Ok(_) | Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) =
+            rx.try_recv()
+        {}
+        if stopping.is_cancelled() {
+            return;
+        }
+        remove_closed_leftovers(&manager).await;
+    }
 }
 
 /// Whether a runtime volume's owner is over.
@@ -1565,6 +1684,7 @@ mod tests {
         let held = |for_session: Option<&str>, created_ms| crate::driver::HeldSandbox {
             name: "tracon-1234abcd-h-x".into(),
             for_session: for_session.map(str::to_string),
+            closed_session: None,
             created_ms,
         };
         let old = Some(owners.now_ms - 2 * WORKSPACE_GRACE_MS);
@@ -1574,6 +1694,13 @@ mod tests {
         assert!(remove, "{reason}");
         // One whose age is not known goes as well: nothing claims it.
         assert!(classify_sandbox(&held(None, None), &owners).0);
+        // One whose session is over goes at once, however young.
+        let closed = crate::driver::HeldSandbox {
+            closed_session: Some("tracon-h-x".into()),
+            ..held(None, Some(owners.now_ms - 1_000))
+        };
+        let (remove, reason) = classify_sandbox(&closed, &owners);
+        assert!(remove && reason.contains("is over"), "{reason}");
     }
 
     #[test]

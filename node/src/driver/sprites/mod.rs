@@ -1,13 +1,24 @@
 //! Fly Sprites: each sandbox a Firecracker microVM of Fly's, made through
 //! the Sprites REST API, billed to the operator's Fly organization.
 //!
-//! Nothing is mounted. A sprite fetches the release's harness bundle itself
-//! and runs `tracon-sandbox` as a sprite service, which dials the node
-//! (`bootstrap`): directly at `[runtime.sprites] node_address`, or through
-//! the hub relay. Its network is a Fly network policy of address rules
-//! allowing that one address, read back before the run's token goes in;
-//! everything else (the gateway, the allowlist proxy, a session's egress
-//! grant) reaches it as tunnels over that one connection, as on Apple.
+//! Nothing is mounted. Each sprite runs `tracon-sandbox` as a sprite
+//! service, and its network is a Fly network policy read back before the
+//! run's token goes in. Which way their connection goes is `[runtime.sprites]
+//! dial`:
+//!
+//! - `in` (the default): the policy denies everything. The node writes its
+//!   own harness bundle in through the API (`deliver`), the supervisor
+//!   listens on a socket in the sprite, and the node connects in through
+//!   the API's WebSocket exec, which runs `tracon-sandbox relay` there
+//!   (`opener`). Nothing of the node's is reachable from the sprite, and
+//!   the node listens for nothing.
+//! - `out`: the sprite fetches the release's bundle itself, then its
+//!   policy allows one address, and the supervisor dials the node there
+//!   (`bootstrap`): directly at `node_address`, or through the hub relay.
+//!
+//! Either way everything else (the gateway, the allowlist proxy, a
+//! session's egress grant) reaches the sprite as tunnels over that one
+//! connection, as on Apple.
 //!
 //! The node owns, there, only the sprites named with its resource prefix
 //! and its own id (`<prefix>-<node8>-…`), which it lists through the API:
@@ -15,12 +26,15 @@
 //! repository's `prepare` runs in each session's sprite.
 //!
 //! A session put away is suspended (memory and disk kept, CPU and memory
-//! freed); the supervisor redials once it is resumed.
+//! freed): connecting in waits until it is resumed, and a supervisor that
+//! dials redials once it is.
 
 pub mod api;
 pub mod bootstrap;
 pub mod checks;
+pub mod deliver;
 pub mod listener;
+pub mod opener;
 #[cfg(any(test, feature = "test-support"))]
 pub mod stub;
 pub mod table;
@@ -47,9 +61,10 @@ use crate::provider::{
     Capacity, Handle, ImageIdentity, Network, ProviderError, ProviderKind, Status,
 };
 use crate::runner::sandbox_files::FilesStore;
-use api::{AddressRule, Api, Create, Exec, TokenSource};
+use api::{Api, Create, Exec, PolicyRule, TokenSource};
 use bootstrap::Reach;
 use listener::Listener;
+use opener::SpritesOpener;
 
 /// Where the tunnels to the node listen in a sprite.
 pub const GATEWAY_HOST: &str = "127.0.0.1";
@@ -87,7 +102,7 @@ pub static DESCRIBED: Described = Described::new(
     Words {
         title: "Fly Sprites",
         about: "Fly.io's microVMs, billed to your Fly organization: each sandbox a sprite of its \
-                own whose network reaches this node alone.",
+                own, closed to everything but its one connection with this node.",
         noun: "Fly Sprites runtime",
     },
     Keys {
@@ -97,8 +112,9 @@ pub static DESCRIBED: Described = Described::new(
     },
     Some(
         "run `tracon check-boundary` at the node for detail: the Sprites API token \
-         (runtime.sprites.credential), and how sprites reach the node \
-         (runtime.sprites.node_address, or relay) are what this check reads",
+         (runtime.sprites.credential), the harness bundle the node gives its sprites, and \
+         with dial = \"out\" how sprites reach the node (runtime.sprites.node_address, or \
+         relay) are what this check reads",
     ),
     Facts {
         no_network: false,
@@ -114,10 +130,10 @@ pub static DESCRIBED: Described = Described::new(
 
 /// What `[runtime.sprites]` makes of the promise. A sprite runs the image
 /// the node pinned, unless `image` names Sprites' own. Its route is the
-/// node's alone where its policy names only the node's address; through
-/// the hub relay with no `node_address`, the policy allows the hub's
-/// addresses, which a hub behind a CDN shares with every other site there,
-/// so what else a sprite reaches is not shown.
+/// node's alone where its policy denies everything (`dial = "in"`) or names
+/// only the node's address; through the hub relay with no `node_address`,
+/// the policy allows the hub's addresses, which a hub behind a CDN shares
+/// with every other site there, so what else a sprite reaches is not shown.
 fn configured(cfg: &Config, promised: Capabilities) -> Capabilities {
     let own = table::settings(cfg);
     Capabilities {
@@ -134,9 +150,10 @@ fn configured(cfg: &Config, promised: Capabilities) -> Capabilities {
 }
 
 /// Whether a sprite's policy allows the hub's addresses rather than the
-/// node's own: through the relay, with no `node_address` of the node's.
+/// node's own: dialling out through the relay, with no `node_address` of
+/// the node's.
 pub(crate) fn through_shared_addresses(own: &table::SpritesRuntime) -> bool {
-    own.relay && own.node_address.trim().is_empty()
+    !own.dials_in() && own.relay && own.node_address.trim().is_empty()
 }
 
 /// What a session reports it runs in on a node whose sprites run Sprites'
@@ -192,16 +209,25 @@ struct State {
     listener: OnceCell<Arc<Listener>>,
     /// The digest of this release's linux/amd64 bundle, read once.
     digest: OnceCell<String>,
+    /// The bundle written into each sprite the node connects in to, and
+    /// its version, checked once.
+    given: OnceCell<(std::path::PathBuf, String)>,
+    /// That bundle packed, once.
+    packed: OnceCell<Arc<deliver::Packed>>,
     /// Each sprite made in this process and not yet connected or removed.
     made: Mutex<HashMap<String, Made>>,
+    /// How the node connects in to each sprite it does, by its name.
+    openers: Mutex<HashMap<String, SpritesOpener>>,
     meter: Option<Arc<crate::store::Store>>,
 }
 
 struct Made {
     run: String,
+    /// Its supervisor's connection, for a sprite that dials the node; `None`
+    /// once taken, or for one the node connects in to.
     arrival: Option<oneshot::Receiver<SandboxConn>>,
     uid: u32,
-    rules: Vec<AddressRule>,
+    rules: Vec<PolicyRule>,
     image: Option<String>,
 }
 
@@ -239,7 +265,10 @@ impl SpritesDriver {
             node_id: options.node_id,
             listener: OnceCell::new(),
             digest: OnceCell::new(),
+            given: OnceCell::new(),
+            packed: OnceCell::new(),
             made: Mutex::new(HashMap::new()),
+            openers: Mutex::new(HashMap::new()),
             meter: options.meter,
         }))
     }
@@ -528,23 +557,40 @@ impl SpritesDriver {
         Ok(ran.stdout)
     }
 
-    /// Make and start a sprite for `spec`, up to its supervisor's service.
-    async fn make(&self, spec: &CreateSpec<'_>, name: &str) -> Result<Made, ProviderError> {
-        let cfg = &self.0.cfg;
-        if cfg.sandbox.bundle.is_some() {
-            return Err(failed(
-                "[sandbox] bundle names a directory on this machine; a sprite fetches the \
-                 release's linux/amd64 bundle itself, so leave it out on a node that runs Sprites",
-            ));
-        }
-        let reach = Reach::of(cfg, self.own()).map_err(|message| ProviderError::Refused {
-            reason: "unhealthy",
-            message,
-        })?;
-        let (rules, hosts) = reach.resolve().await.map_err(failed)?;
-        let image = self.image(spec.image)?;
-        let (bundle_url, digest) = self.bundle().await?;
-        let listener = self.listener().await?;
+    /// The bundle written into each sprite the node connects in to, with
+    /// its version: fetched if it has to be, and checked, once.
+    async fn given(&self) -> Result<(std::path::PathBuf, String), ProviderError> {
+        self.0
+            .given
+            .get_or_try_init(|| async {
+                deliver::bundle_dir(&self.0.cfg, &self.0.release_url, &self.0.version)
+                    .await
+                    .map_err(failed)
+            })
+            .await
+            .cloned()
+    }
+
+    /// That bundle packed, once.
+    async fn packed(&self) -> Result<Arc<deliver::Packed>, ProviderError> {
+        self.0
+            .packed
+            .get_or_try_init(|| async {
+                let (dir, _) = self.given().await?;
+                deliver::packed(&dir).await.map_err(failed)
+            })
+            .await
+            .cloned()
+    }
+
+    /// Make sprite `name` for `spec`, started, with the node's spend limit
+    /// on it.
+    async fn create_sprite(
+        &self,
+        spec: &CreateSpec<'_>,
+        name: &str,
+        image: &Option<String>,
+    ) -> Result<(), ProviderError> {
         let api = &self.0.api;
         let (cpus, ram_gb) = self.size(spec);
         api.create(&Create {
@@ -572,6 +618,11 @@ impl SpritesDriver {
                 ))
             })?;
         }
+        Ok(())
+    }
+
+    /// The sprite's user, as `(uid, gid)`.
+    async fn who(&self, name: &str) -> Result<(u32, u32), ProviderError> {
         let who = self
             .run(
                 name,
@@ -583,11 +634,147 @@ impl SpritesDriver {
             )
             .await?;
         let mut ids = who.lines().map(|l| l.trim().parse::<u32>());
-        let (Some(Ok(uid)), Some(Ok(gid))) = (ids.next(), ids.next()) else {
-            return Err(failed(format!(
+        match (ids.next(), ids.next()) {
+            (Some(Ok(uid)), Some(Ok(gid))) => Ok((uid, gid)),
+            _ => Err(failed(format!(
                 "sprite {name}'s user could not be read: {who:?}"
+            ))),
+        }
+    }
+
+    /// Close the sprite's network to `rules` and read it back: as written,
+    /// or the sprite is not used. Then start it, which the first rules
+    /// restart cold (a start is idempotent).
+    async fn close(&self, name: &str, rules: &[PolicyRule]) -> Result<(), ProviderError> {
+        let api = &self.0.api;
+        api.set_policy(name, rules).await.map_err(failed)?;
+        let back = api.policy(name).await.map_err(failed)?;
+        let held: Vec<PolicyRule> = back.iter().filter_map(|r| r.clone().ok()).collect();
+        if back.iter().any(Result::is_err) || !same_rules(&held, rules) {
+            return Err(failed(format!(
+                "sprite {name}'s network policy read back as {}, not {}",
+                describe_policy(&back),
+                rules
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ")
             )));
-        };
+        }
+        api.start(name).await.map_err(failed)
+    }
+
+    /// Make and start a sprite for `spec`, up to its supervisor's service.
+    async fn make(&self, spec: &CreateSpec<'_>, name: &str) -> Result<Made, ProviderError> {
+        match self.own().dials_in() {
+            true => self.make_in(spec, name).await,
+            false => self.make_out(spec, name).await,
+        }
+    }
+
+    /// A sprite the node connects in to: closed to everything before
+    /// anything else goes in, given the node's bundle, checked inside, and
+    /// only then its token and its supervisor, listening.
+    async fn make_in(&self, spec: &CreateSpec<'_>, name: &str) -> Result<Made, ProviderError> {
+        let cfg = &self.0.cfg;
+        let image = self.image(spec.image)?;
+        let packed = self.packed().await?;
+        self.create_sprite(spec, name, &image).await?;
+        let rules = vec![PolicyRule::DenyAll];
+        self.close(name, &rules).await?;
+        let (uid, gid) = self.who(name).await?;
+        self.run(
+            name,
+            bootstrap::SOCKETS,
+            "root",
+            Vec::new(),
+            EXEC_WITHIN,
+            "checking it for a container runtime's socket",
+        )
+        .await?;
+        deliver::send(&self.0.api, name, &packed)
+            .await
+            .map_err(|e| {
+                failed(format!(
+                    "writing the harness bundle into sprite {name}: {e}"
+                ))
+            })?;
+        self.run(
+            name,
+            deliver::INSTALL,
+            "root",
+            vec![
+                ("TRACON_BUNDLE_SHA256".into(), packed.sha256.clone()),
+                ("TRACON_BUNDLE_PARTS".into(), packed.parts().to_string()),
+            ],
+            INSTALL_WITHIN,
+            "checking and installing the harness bundle",
+        )
+        .await?;
+        self.run(
+            name,
+            bootstrap::PREPARE,
+            "root",
+            vec![
+                ("TRACON_UID".into(), uid.to_string()),
+                ("TRACON_GID".into(), gid.to_string()),
+                (
+                    "TRACON_DIRS".into(),
+                    bootstrap::dirs(spec.mounts, "/work").join("\n"),
+                ),
+                ("TRACON_HOSTS".into(), String::new()),
+                ("TRACON_TOKEN".into(), spec.bootstrap.token.clone()),
+            ],
+            EXEC_WITHIN,
+            "preparing it",
+        )
+        .await?;
+        self.0
+            .api
+            .put_service(
+                name,
+                bootstrap::SERVICE,
+                bootstrap::listening_service(
+                    &spec.bootstrap.cert_pin,
+                    &crate::sandbox_images::harness_env(
+                        GATEWAY_HOST,
+                        cfg.gateway.proxy_port,
+                        spec.harness,
+                    ),
+                ),
+            )
+            .await
+            .map_err(failed)?;
+        Ok(Made {
+            run: spec.bootstrap.run.clone(),
+            arrival: None,
+            uid,
+            rules,
+            image,
+        })
+    }
+
+    /// A sprite that dials the node.
+    async fn make_out(&self, spec: &CreateSpec<'_>, name: &str) -> Result<Made, ProviderError> {
+        let cfg = &self.0.cfg;
+        if cfg.sandbox.bundle.is_some() {
+            return Err(failed(
+                "[sandbox] bundle names a directory on this machine; a sprite that dials the \
+                 node fetches the release's linux/amd64 bundle itself, so leave it out, or set \
+                 runtime.sprites.dial = \"in\" to have the node write it in",
+            ));
+        }
+        let reach = Reach::of(cfg, self.own()).map_err(|message| ProviderError::Refused {
+            reason: "unhealthy",
+            message,
+        })?;
+        let (addresses, hosts) = reach.resolve().await.map_err(failed)?;
+        let rules: Vec<PolicyRule> = addresses.into_iter().map(PolicyRule::Allow).collect();
+        let image = self.image(spec.image)?;
+        let (bundle_url, digest) = self.bundle().await?;
+        let listener = self.listener().await?;
+        self.create_sprite(spec, name, &image).await?;
+        let (uid, gid) = self.who(name).await?;
         self.run(
             name,
             bootstrap::INSTALL,
@@ -603,22 +790,7 @@ impl SpritesDriver {
         .await?;
         // The network closes before anything secret goes in, and is read
         // back as written: an address rule for the node and nothing else.
-        api.set_policy(name, &rules).await.map_err(failed)?;
-        let back = api.policy(name).await.map_err(failed)?;
-        let held: Vec<AddressRule> = back.iter().filter_map(|r| r.clone().ok()).collect();
-        if back.iter().any(Result::is_err) || !same_rules(&held, &rules) {
-            return Err(failed(format!(
-                "sprite {name}'s network policy read back as {}, not {}",
-                describe_policy(&back),
-                rules
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )));
-        }
-        // The first rules restart it cold; a start is idempotent.
-        api.start(name).await.map_err(failed)?;
+        self.close(name, &rules).await?;
         let dirs = bootstrap::dirs(spec.mounts, "/work").join("\n");
         let arrival = listener.expect(&spec.bootstrap.run);
         let prepared = self
@@ -641,7 +813,9 @@ impl SpritesDriver {
             listener.forget(&spec.bootstrap.run);
             return Err(error);
         }
-        if let Err(error) = api
+        if let Err(error) = self
+            .0
+            .api
             .put_service(
                 name,
                 bootstrap::SERVICE,
@@ -669,6 +843,72 @@ impl SpritesDriver {
         })
     }
 
+    /// How the node connects in to `handle`'s sprite, while it does.
+    pub fn opener(&self, handle: &Handle) -> Option<SpritesOpener> {
+        let name = self.named(handle).ok()?;
+        self.0.openers.lock().unwrap().get(&name).cloned()
+    }
+
+    /// A fresh way in to sprite `name`, which the driver keeps to hold it
+    /// shut while the sprite is put away.
+    fn opener_for(&self, name: &str) -> SpritesOpener {
+        let opener = SpritesOpener::new(self.0.api.clone(), name, bootstrap::SUPERVISOR);
+        if let Some(old) = self
+            .0
+            .openers
+            .lock()
+            .unwrap()
+            .insert(name.to_string(), opener.clone())
+        {
+            // A connection it carried is no run's any more.
+            tokio::spawn(async move { old.close().await });
+        }
+        opener
+    }
+
+    /// Connect in to `handle`'s sprite, whose supervisor listens, and keep
+    /// connecting in whenever the connection drops until the run ends.
+    async fn connect_in(
+        &self,
+        handle: &Handle,
+        server: &SandboxServer,
+        within: Duration,
+    ) -> Result<SandboxConn, ProviderError> {
+        let uid = {
+            let made = self.0.made.lock().unwrap();
+            let entry = made
+                .get(&handle.0)
+                .ok_or_else(|| ProviderError::NotFound(handle.0.clone()))?;
+            entry.uid
+        };
+        if self.0.openers.lock().unwrap().contains_key(&handle.0) {
+            return Err(failed(format!("{} has connected already", handle.0)));
+        }
+        let opener = self.opener_for(&handle.0);
+        let conn = server
+            .connect_with(Arc::new(opener.clone()), within)
+            .await
+            .map_err(|e| {
+                failed(format!(
+                    "could not connect in to sprite {} within {} s: {e}",
+                    handle.0,
+                    within.as_secs()
+                ))
+            })?;
+        let info = conn.info();
+        if info.uid != Some(uid) {
+            server.end_run(conn.run());
+            return Err(failed(format!(
+                "sprite {}'s supervisor runs as {}, not the image's user (uid {uid})",
+                handle.0,
+                info.uid
+                    .map_or("a user it did not say".to_string(), |u| format!("uid {u}"))
+            )));
+        }
+        server.keep_connecting_with(Arc::new(opener), &conn);
+        Ok(conn)
+    }
+
     /// Every sprite of this node's the API lists.
     pub async fn list_own(&self) -> Result<Vec<api::Sprite>, ProviderError> {
         let prefix = self.own_prefix()?;
@@ -680,16 +920,16 @@ fn failed(error: impl ToString) -> ProviderError {
     ProviderError::Failed(error.to_string())
 }
 
-fn same_rules(a: &[AddressRule], b: &[AddressRule]) -> bool {
-    let mut a = a.to_vec();
-    let mut b = b.to_vec();
-    let key = |r: &AddressRule| (r.address.clone(), r.protocol.clone(), r.port);
-    a.sort_by_key(key);
-    b.sort_by_key(key);
-    a == b
+fn same_rules(a: &[PolicyRule], b: &[PolicyRule]) -> bool {
+    let sorted = |rules: &[PolicyRule]| {
+        let mut out: Vec<String> = rules.iter().map(ToString::to_string).collect();
+        out.sort();
+        out
+    };
+    sorted(a) == sorted(b)
 }
 
-fn describe_policy(rules: &[Result<AddressRule, serde_json::Value>]) -> String {
+fn describe_policy(rules: &[Result<PolicyRule, serde_json::Value>]) -> String {
     match rules.is_empty() {
         true => "no rules (open egress)".into(),
         false => rules
@@ -758,6 +998,9 @@ impl Driver for SpritesDriver {
         server: &SandboxServer,
         within: Duration,
     ) -> Result<SandboxConn, ProviderError> {
+        if self.own().dials_in() {
+            return self.connect_in(handle, server, within).await;
+        }
         let listener = self.listener().await?;
         if server.pin() != listener.pin() {
             return Err(failed(
@@ -806,12 +1049,21 @@ impl Driver for SpritesDriver {
         }
     }
 
+    /// Dialling in, the node connects in again, and its run's resume
+    /// secret takes the sprite back; dialled, it listens again for the
+    /// sprite's redial.
     async fn reattach(
         &self,
-        _handle: &Handle,
+        handle: &Handle,
         server: &SandboxServer,
-        _conn: &SandboxConn,
+        conn: &SandboxConn,
     ) -> Result<(), ProviderError> {
+        if self.own().dials_in() {
+            let name = self.named(handle)?;
+            let opener = self.opener_for(&name);
+            server.keep_connecting_with(Arc::new(opener), conn);
+            return Ok(());
+        }
         let listener = self.listener().await?;
         if server.pin() != listener.pin() {
             return Err(failed(
@@ -851,6 +1103,10 @@ impl Driver for SpritesDriver {
                 listener.forget(&made.run);
             }
         }
+        let opener = self.0.openers.lock().unwrap().remove(&name);
+        if let Some(opener) = opener {
+            opener.close().await;
+        }
         self.0.api.delete(&name).await.map_err(failed)?;
         self.unmetered(&name, "destroyed");
         Ok(())
@@ -871,7 +1127,14 @@ impl Driver for SpritesDriver {
             .lock()
             .unwrap()
             .get(&name)
-            .map(|m| (m.rules.clone(), m.image.clone()));
+            .map(|m| (Some(m.rules.clone()), m.image.clone()))
+            // Dialling in, every sprite's policy is the one rule, whichever
+            // process made it.
+            .or_else(|| {
+                self.own()
+                    .dials_in()
+                    .then(|| (Some(vec![PolicyRule::DenyAll]), None))
+            });
         let policy = self.0.api.policy(&name).await.map_err(failed);
         let network = policy
             .as_ref()
@@ -879,9 +1142,10 @@ impl Driver for SpritesDriver {
             .map(|rules| {
                 let open = rules.is_empty() || rules.iter().any(Result::is_err);
                 Network {
-                    destinations: match rules.is_empty() {
-                        true => vec!["anywhere: no network policy".into()],
-                        false => rules
+                    destinations: match rules.as_slice() {
+                        [] => vec!["anywhere: no network policy".into()],
+                        [Ok(PolicyRule::DenyAll)] => Vec::new(),
+                        rules => rules
                             .iter()
                             .map(|r| match r {
                                 Ok(rule) => rule.to_string(),
@@ -897,12 +1161,13 @@ impl Driver for SpritesDriver {
             });
         let promised = DESCRIBED.capabilities_in(&self.0.cfg);
         let isolation = policy.map(|rules| {
-            let held: Vec<AddressRule> = rules.iter().filter_map(|r| r.clone().ok()).collect();
+            let held: Vec<PolicyRule> = rules.iter().filter_map(|r| r.clone().ok()).collect();
             let as_written = !rules.is_empty()
                 && rules.iter().all(Result::is_ok)
                 && expected
                     .as_ref()
-                    .is_none_or(|(want, _)| same_rules(&held, want));
+                    .and_then(|(want, _)| want.as_ref())
+                    .is_none_or(|want| same_rules(&held, want));
             Capabilities {
                 // As written is no more than the configuration promises:
                 // the hub's shared addresses are no route to the node alone.
@@ -970,6 +1235,20 @@ impl Driver for SpritesDriver {
     /// only what the node keys its sessions on, so it is pinned as
     /// configured, without asking its registry for an image no sprite runs.
     async fn converge(&self, _cfg: &Config, _rebuild: bool) -> Result<bool, BoundaryError> {
+        if self.own().dials_in() {
+            // What every sprite is given: fetched and checked now, and packed
+            // meanwhile, so the first sprite need not wait for it and the
+            // node's checks do not.
+            self.given()
+                .await
+                .map_err(|e| BoundaryError::Other(e.to_string()))?;
+            let packing = self.clone();
+            tokio::spawn(async move {
+                if let Err(error) = packing.packed().await {
+                    tracing::warn!(%error, "could not pack the harness bundle for sprites");
+                }
+            });
+        }
         if crate::sandbox_images::active_base().is_some() {
             return Ok(false);
         }
@@ -1000,10 +1279,12 @@ impl Driver for SpritesDriver {
         Ok(true)
     }
 
-    /// No harness bundle of this machine's is used: a sprite fetches its
-    /// own.
-    fn definitions(&self, _cfg: &Config) -> Option<String> {
-        None
+    /// Dialling in, the node's own linux/amd64 bundle is what every sprite
+    /// is given; dialled, a sprite fetches its own.
+    fn definitions(&self, cfg: &Config) -> Option<String> {
+        self.own()
+            .dials_in()
+            .then(|| crate::boundary::release_definitions(cfg))
     }
 
     async fn check(&self, cfg: &Config, deep: bool) -> BoundaryReport {
@@ -1015,21 +1296,25 @@ impl Driver for SpritesDriver {
     }
 
     fn checked_by_serving_node(&self) -> Option<String> {
-        self.own().relay.then(|| {
+        let own = self.own();
+        (!own.dials_in() && own.relay).then(|| {
             "runtime.sprites.relay: sprites dial this node through its hub relay stream \
              ([mesh.sandbox_relay]), which only the serving node (`tracon serve`) holds"
                 .to_string()
         })
     }
 
+    /// Dialling in, the probe connects in as the node would, with the
+    /// bundle it is given; a sprite that dials can reach only the serving
+    /// node.
     fn probe_refused(&self) -> Option<String> {
-        Some(
-            "a sprite fetches this release's harness bundle itself and dials the serving \
-             node (runtime.sprites.listen, or its hub relay stream), which a probe cannot \
-             stand in for: `tracon check-boundary --deep` asks the running node to check \
-             Sprites, starting a probe sprite and removing it"
-                .to_string(),
-        )
+        (!self.own().dials_in()).then(|| {
+            "with dial = \"out\" a sprite fetches this release's harness bundle itself and \
+             dials the serving node (runtime.sprites.listen, or its hub relay stream), which a \
+             probe cannot stand in for: `tracon check-boundary --deep` asks the running node \
+             to check Sprites, starting a probe sprite and removing it"
+                .to_string()
+        })
     }
 
     fn own_image(&self) -> Option<(String, &'static str)> {
@@ -1073,9 +1358,14 @@ impl Driver for SpritesDriver {
         Some(self)
     }
 
-    /// A sprite starts in about half a minute, and fetches its bundle.
+    /// A sprite starts in about half a minute, and fetches its bundle, or
+    /// is written the node's (a few hundred megabytes up from this
+    /// machine).
     fn start_allowance(&self) -> Duration {
-        Duration::from_secs(120)
+        match self.own().dials_in() {
+            true => Duration::from_secs(300),
+            false => Duration::from_secs(120),
+        }
     }
 }
 
@@ -1088,9 +1378,16 @@ impl PutAway for SpritesDriver {
     }
 
     /// Suspend: memory and disk kept. A sprite Fly stopped without keeping
-    /// its memory is not put away, and the session releases it.
+    /// its memory is not put away, and the session releases it. Connecting
+    /// in, nothing is opened to it from now until it is brought back (an
+    /// exec would start it), and the session carrying its connection is
+    /// ended first.
     async fn put_away(&self, handle: &Handle) -> Result<(), ProviderError> {
         let name = self.named(handle)?;
+        let opener = self.0.openers.lock().unwrap().get(&name).cloned();
+        if let Some(opener) = &opener {
+            opener.suspend().await;
+        }
         let stopped = self.0.api.suspend(&name).await.map_err(failed)?;
         match (stopped.mode.as_deref(), stopped.reason.as_deref()) {
             (Some("suspend"), None) => Ok(()),
@@ -1104,9 +1401,18 @@ impl PutAway for SpritesDriver {
 
     async fn bring_back(&self, handle: &Handle) -> Result<(), ProviderError> {
         let name = self.named(handle)?;
-        // Its supervisor redials as soon as it runs again.
-        self.listener().await?;
-        self.0.api.start(&name).await.map_err(failed)
+        if !self.own().dials_in() {
+            // Its supervisor redials as soon as it runs again.
+            self.listener().await?;
+        }
+        self.0.api.start(&name).await.map_err(failed)?;
+        // Opens go ahead again; the run's hold, let go next, starts one at
+        // once.
+        let opener = self.0.openers.lock().unwrap().get(&name).cloned();
+        if let Some(opener) = opener {
+            opener.resume();
+        }
+        Ok(())
     }
 }
 
@@ -1120,17 +1426,28 @@ impl super::Leftovers for SpritesDriver {
     async fn held(
         &self,
         open: &std::collections::HashSet<String>,
+        closed: &std::collections::HashSet<String>,
     ) -> Result<Vec<super::HeldSandbox>, String> {
         let listed = self.list_own().await.map_err(|e| e.to_string())?;
-        let mine: HashMap<String, String> = open
-            .iter()
-            .filter_map(|container| Some((self.sprite_name(container).ok()?, container.clone())))
-            .collect();
+        let by_sprite =
+            |containers: &std::collections::HashSet<String>| -> HashMap<String, String> {
+                containers
+                    .iter()
+                    .filter_map(|container| {
+                        Some((self.sprite_name(container).ok()?, container.clone()))
+                    })
+                    .collect()
+            };
+        let (open, closed) = (by_sprite(open), by_sprite(closed));
         Ok(listed
             .into_iter()
             .filter(|sprite| sprite.status != "deleting")
             .map(|sprite| super::HeldSandbox {
-                for_session: mine.get(&sprite.name).cloned(),
+                for_session: open.get(&sprite.name).cloned(),
+                closed_session: match open.contains_key(&sprite.name) {
+                    true => None,
+                    false => closed.get(&sprite.name).cloned(),
+                },
                 created_ms: sprite.created_at_ms,
                 name: sprite.name,
             })

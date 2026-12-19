@@ -1,5 +1,14 @@
-//! How a sprite comes to run `tracon-sandbox` and dial the node, with no
-//! mount and nothing of the node's but what is sent:
+//! How a sprite comes to run `tracon-sandbox`, with no mount and nothing of
+//! the node's but what is sent.
+//!
+//! A sprite the node connects in to (`dial = "in"`, `SpritesDriver::make_in`)
+//! is closed first: its policy denies every domain, read back as exactly
+//! that, before anything else goes in. Then [`SOCKETS`], the node's bundle
+//! (`deliver`), [`PREPARE`], and the supervisor as a service listening on
+//! a socket ([`listening_service`]), which the node connects in to
+//! (`opener`).
+//!
+//! A sprite that dials the node (`dial = "out"`):
 //!
 //! 1. [`INSTALL`], as root while the sprite's network is still Fly's
 //!    default: the release's linux/amd64 harness bundle fetched from the
@@ -58,6 +67,14 @@ chown -R 0:0 /opt/tracon
 chmod -R go-w,a+rX /opt/tracon
 test -x /opt/tracon/bin/tracon-sandbox
 echo installed"#;
+
+/// Fail where a container runtime's socket is in the sprite: what a harness
+/// could reach the sprite's own machine through.
+pub const SOCKETS: &str = r#"set -eu
+for s in /var/run/docker.sock /run/docker.sock /run/podman/podman.sock /run/containerd/containerd.sock; do
+  if [ -S "$s" ]; then echo "a container runtime's socket is at $s" >&2; exit 3; fi
+done
+echo none"#;
 
 /// Make the harness's directories, check for runtime sockets, pin the
 /// hub's name, and write the token. Its environment: `TRACON_UID`,
@@ -150,12 +167,13 @@ impl Reach {
                     .into(),
             );
         }
-        if relay.target.trim() != own.listen.trim() {
+        if relay.target.trim() != own.listen() {
             return Err(format!(
                 "runtime.sprites.relay: [mesh.sandbox_relay] target ({:?}) is not \
                  runtime.sprites.listen ({:?}), so what the hub relays would not reach the \
                  sprites' listener",
-                relay.target, own.listen
+                relay.target,
+                own.listen()
             ));
         }
         let hub = cfg.mesh.public_hub().ok_or(
@@ -336,6 +354,40 @@ pub fn service(reach: &Reach, pin: &str, sandbox_env: &[(String, String)]) -> Va
     })
 }
 
+/// The service definition for a sprite the node connects in to: the
+/// supervisor listening on `opener::SOCKET` for the whole run, its pin and
+/// the token's path, and `sandbox_env` as [`service`] has it. Nothing for a
+/// proxy: a listening supervisor dials nothing, so the proxy variables the
+/// harness's environment sets (tunnels over its own connection) are never
+/// its way out.
+pub fn listening_service(pin: &str, sandbox_env: &[(String, String)]) -> Value {
+    let mut env = serde_json::Map::new();
+    for (key, value) in sandbox_env {
+        env.insert(key.clone(), Value::String(value.clone()));
+    }
+    env.insert(
+        "TRACON_SANDBOX_LISTEN".into(),
+        Value::String(super::opener::SOCKET.into()),
+    );
+    // Long enough for the node's first open after the service starts, and
+    // its retries; a run that resumes is given its own window by the node.
+    env.insert(
+        "TRACON_SANDBOX_CONNECT_TIMEOUT_MS".into(),
+        Value::String("120000".into()),
+    );
+    env.insert("TRACON_SANDBOX_PIN".into(), Value::String(pin.into()));
+    env.insert(
+        "TRACON_SANDBOX_TOKEN_FILE".into(),
+        Value::String(TOKEN_FILE.into()),
+    );
+    json!({
+        "description": "tracon-sandbox: the Tracon node's supervisor for this sprite",
+        "process": { "argv": [SUPERVISOR], "env": env, "cwd": "/" },
+        "restart": "never",
+        "desired_state": "running",
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -355,6 +407,8 @@ mod tests {
     #[test]
     fn the_scripts_parse() {
         sh_n(INSTALL);
+        sh_n(SOCKETS);
+        sh_n(super::super::deliver::INSTALL);
         sh_n(PREPARE);
         sh_n(WHO);
         sh_n(super::super::checks::EGRESS);
