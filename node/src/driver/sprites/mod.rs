@@ -613,7 +613,15 @@ impl SpritesDriver {
             .put_service(
                 name,
                 bootstrap::SERVICE,
-                bootstrap::service(&reach, &spec.bootstrap.cert_pin),
+                bootstrap::service(
+                    &reach,
+                    &spec.bootstrap.cert_pin,
+                    &crate::sandbox_images::harness_env(
+                        GATEWAY_HOST,
+                        cfg.gateway.proxy_port,
+                        spec.harness,
+                    ),
+                ),
             )
             .await
         {
