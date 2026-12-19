@@ -275,7 +275,6 @@ pub fn waits_for(
 /// What a `placement` event says: the decision, and what it was held to.
 pub fn event(decision: &Placement, resolved: &Resolved, providers: &[Candidate]) -> Value {
     let mut payload = serde_json::to_value(decision).unwrap_or_else(|_| json!({}));
-    payload["client"] = json!(resolved.client);
     payload["requirements"] = serde_json::to_value(&resolved.requirements).unwrap_or_default();
     payload["providers"] = providers
         .iter()
@@ -586,9 +585,10 @@ mod tests {
         let resolved = placement("").resolve("personal", Some(Path::new("/src/blog")));
         assert!(!in_play(None, &resolved));
         assert!(in_play(Some(4), &resolved));
-        let client = placement("[[repo]]\npath = \"/src/hounddogreading\"\nclient = true\n")
-            .resolve("personal", Some(Path::new("/src/hounddogreading")));
-        assert!(in_play(None, &client));
+        let held =
+            placement("[[repo]]\npath = \"/src/site\"\n[repo.require]\nroute = [\"node-only\"]\n")
+                .resolve("personal", Some(Path::new("/src/site")));
+        assert!(in_play(None, &held));
         // A memory floor alone changes nothing here.
         let floor = placement("[[repo]]\npath = \"/src/big\"\n[repo.require]\nmemory = \"4Gi\"\n")
             .resolve("personal", Some(Path::new("/src/big")));

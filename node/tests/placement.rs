@@ -27,7 +27,8 @@ use tracon::boundary::{Backend, BoundaryError, BoundaryReport};
 use tracon::broker::Broker;
 use tracon::config::{Config, Provider, SHAPE_ANTHROPIC};
 use tracon::http::api::AppState;
-use tracon::provider::requirements::RepoPlacement;
+use tracon::provider::capabilities::{Dns, Route};
+use tracon::provider::requirements::{RepoPlacement, Requirements};
 use tracon::runner::local::LocalBackend;
 use tracon::runner::{Mount, Runner};
 use tracon::session::Manager;
@@ -213,7 +214,11 @@ async fn node_on(
     );
     cfg.placement.repo.push(RepoPlacement {
         path: client_repo.into(),
-        client: true,
+        require: Requirements {
+            route: Some(vec![Route::NodeOnly]),
+            dns: Some(vec![Dns::None, Dns::Node]),
+            ..Requirements::default()
+        },
         ..RepoPlacement::default()
     });
     adjust(&mut cfg);
@@ -674,8 +679,8 @@ async fn burst_at_the_local_limit(client_repo: &str) {
     );
 }
 
-/// Client work runs on the node's own runtime, which keeps its resolver to
-/// the node.
+/// Work held to the node (route node-only, no open resolver) runs on the
+/// node's own runtime, which keeps its resolver to the node.
 async fn client_work_runs_here(client_repo: &str) {
     let node = node_with(client_repo, |cfg| {
         cfg.runtime.common_mut("podman").max_sessions = Some(4);
@@ -686,7 +691,9 @@ async fn client_work_runs_here(client_repo: &str) {
     let placed = node.event(&client, "placement", 0).await;
     assert_eq!(placed["decision"], "place", "{placed}");
     assert_eq!(placed["provider"], "podman");
-    assert_eq!(placed["client"], true);
+    assert_eq!(placed["requirements"]["route"], json!(["node-only"]));
+    assert_eq!(placed["requirements"]["dns"], json!(["none", "node"]));
+    assert!(placed.get("client").is_none(), "{placed}");
 }
 
 /// A session an older node ran on DigitalOcean is kept as it was recorded:

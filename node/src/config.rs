@@ -4145,6 +4145,8 @@ impl Config {
         let value: toml::Value =
             toml::from_str(text).map_err(|error| format!("{}: {error}", path.display()))?;
         runtimes::refuse_retired(&value).map_err(|error| format!("{}: {error}", path.display()))?;
+        crate::provider::requirements::refuse_retired(&value)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
         let mut config: Self =
             toml::from_str(text).map_err(|error| format!("{}: {error}", path.display()))?;
         // From the text, not the struct: a file with no
@@ -4816,8 +4818,8 @@ max_sessions = 4
 [runtime.kubernetes.builder]
 registry = "registry.example.com/acme"
 
-[placement.channel.acme]
-client = true
+[placement.channel.acme.require]
+route = ["node-only"]
 
 [[placement.repo]]
 path = "acme/site"
@@ -4836,8 +4838,9 @@ do_token_file = "/etc/tracon/do-token"
 digitalocean = "overflow"
 
 [placement.channel.acme]
-client = true
 forbid_digitalocean = true
+[placement.channel.acme.require]
+route = ["node-only"]
 
 [[placement.repo]]
 path = "acme/site"
@@ -4891,6 +4894,56 @@ base = "coding-base-2"
             ]
         );
         Config::from_toml(inline, path).unwrap();
+    }
+
+    /// `client` under a placement entry is refused at load, true or false,
+    /// naming the key and the `require` table that replaced it; the
+    /// replacement loads.
+    #[test]
+    fn a_retired_placement_client_key_is_refused_at_load() {
+        let path = Path::new("node.toml");
+        for (text, key, table) in [
+            (
+                "[[placement.repo]]\npath = \"github.com/x/y\"\nclient = true\n",
+                "placement.repo.client (github.com/x/y) is retired",
+                "[placement.repo.require]",
+            ),
+            (
+                "[[placement.repo]]\npath = \"github.com/x/y\"\nclient = false\n",
+                "placement.repo.client (github.com/x/y) is retired",
+                "[placement.repo.require]",
+            ),
+            (
+                "[placement.channel.acme]\nclient = true\n",
+                "placement.channel.acme.client is retired",
+                "[placement.channel.acme.require]",
+            ),
+            (
+                "[placement.channel.acme]\nclient = false\n",
+                "placement.channel.acme.client is retired",
+                "[placement.channel.acme.require]",
+            ),
+        ] {
+            let error = Config::from_toml(text, path).unwrap_err();
+            assert!(error.starts_with("node.toml: "), "{error}");
+            assert!(error.contains(key), "{error}");
+            assert!(
+                error.contains(&format!(
+                    "use {table} route = [\"node-only\"] and dns = [\"none\", \"node\"]"
+                )),
+                "{error}"
+            );
+        }
+        let now = "[[placement.repo]]\npath = \"github.com/x/y\"\n[placement.repo.require]\n\
+                   route = [\"node-only\"]\ndns = [\"none\", \"node\"]\n";
+        let cfg = Config::from_toml(now, path).unwrap();
+        let held = cfg
+            .placement
+            .resolve("personal", Some(Path::new("/src/github.com/x/y")));
+        assert_eq!(
+            held.requirements.route,
+            Some(vec![crate::provider::capabilities::Route::NodeOnly])
+        );
     }
 
     /// A runtime is what a table declares, and nothing else: a file with
