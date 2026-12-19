@@ -14,8 +14,9 @@
 //!    runtime's socket, and this run's token written where only that user
 //!    reads it.
 //! 4. The `tracon-sandbox` service: the supervisor with its dial, pin and
-//!    the token's path, none of them secret. A service, not an exec: an exec
-//!    ends after ten minutes.
+//!    the token's path, and the environment every process it starts
+//!    inherits (the harness's home, its proxies and `NO_PROXY`), none of
+//!    them secret. A service, not an exec: an exec ends after ten minutes.
 
 use std::net::{Ipv4Addr, SocketAddrV4};
 
@@ -301,9 +302,24 @@ pub fn relay_url(hub_url: &str) -> Result<(String, String, u16), String> {
     Ok((url.to_string(), host, port))
 }
 
-/// The service definition: the supervisor and its dial, none of it secret.
-pub fn service(reach: &Reach, pin: &str) -> Value {
+/// The service definition: the supervisor and its dial, and `sandbox_env`,
+/// the environment every process in the sandbox inherits from it (the
+/// harness's home and proxies, `sandbox_images::harness_env`); none of it
+/// secret.
+///
+/// A sprite sets no environment of the node's own, so without
+/// `sandbox_env` the harness ran in Sprites' (`HOME=/home/sprite`, no
+/// `NO_PROXY`), and a session's egress grant, which sets only the proxy
+/// variables, sent its calls to the gateway at loopback through the egress
+/// proxy, which refuses them. The supervisor itself always dials directly
+/// (`TRACON_SANDBOX_NO_PROXY`): the proxy those variables name is a tunnel
+/// over the connection it is making.
+pub fn service(reach: &Reach, pin: &str, sandbox_env: &[(String, String)]) -> Value {
     let mut env = serde_json::Map::new();
+    for (key, value) in sandbox_env {
+        env.insert(key.clone(), Value::String(value.clone()));
+    }
+    env.insert("TRACON_SANDBOX_NO_PROXY".into(), Value::String("*".into()));
     for (key, value) in reach.env() {
         env.insert(key.into(), Value::String(value));
     }
@@ -352,7 +368,7 @@ mod tests {
             addr: "203.0.113.7:7443".parse().unwrap(),
             server_name: "tracon-node".into(),
         };
-        let service = service(&reach, "sha256:abc");
+        let service = service(&reach, "sha256:abc", &[]);
         let env = &service["process"]["env"];
         assert_eq!(env["TRACON_SANDBOX_ADDR"], "203.0.113.7:7443");
         assert_eq!(env["TRACON_SANDBOX_TOKEN_FILE"], TOKEN_FILE);

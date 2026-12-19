@@ -199,6 +199,63 @@ async fn a_start_makes_the_sprite_the_way_the_api_takes_it() {
     assert!(!service.to_string().contains("run-token-1"));
 }
 
+/// Every process in a sprite inherits its supervisor's environment, the
+/// service's, and a sprite has none of the node's own: the harness's home
+/// and proxies are there, and its `NO_PROXY` keeps the gateway at loopback
+/// direct under a session's egress grant, which sets only the proxy
+/// variables. The supervisor dials the hub directly all the same.
+#[tokio::test]
+async fn the_harness_in_a_sprite_reaches_the_gateway_directly() {
+    let stub = Stub::start().await;
+    let cfg = config("");
+    let d = driver(&stub, &cfg);
+    create(&d, "tracon-h-s1", &bootstrap("run-token-1"))
+        .await
+        .unwrap();
+    let service = &stub.sprite(&own("h-s1")).unwrap().services["tracon-sandbox"];
+    let env: std::collections::BTreeMap<String, String> = service["process"]["env"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .map(|(k, v)| (k.clone(), v.as_str().unwrap().to_string()))
+        .collect();
+    let gateway = cfg.gateway.forward_port;
+    assert_eq!(env["HOME"], crate::sandbox_images::HOME);
+    assert_eq!(
+        env["CLAUDE_CONFIG_DIR"],
+        format!("{}/.claude", crate::sandbox_images::HOME)
+    );
+    assert_eq!(
+        env["HTTPS_PROXY"],
+        format!("http://{GATEWAY_HOST}:{}", cfg.gateway.proxy_port)
+    );
+
+    // The harness as a session starts it: under an egress grant.
+    let grant = crate::boundary::EgressGrant::new(
+        d.egress_server().unwrap(),
+        "session".into(),
+        "secret".into(),
+        || {},
+    );
+    let mut harness = env.clone();
+    harness.extend(grant.env().iter().cloned());
+    assert_eq!(harness["HTTPS_PROXY"], grant.url());
+    for name in ["NO_PROXY", "no_proxy"] {
+        assert!(
+            tracon_sandbox::carrier::websocket::bypasses(&harness[name], GATEWAY_HOST, gateway),
+            "{name} {:?}",
+            harness[name]
+        );
+    }
+
+    let relay = tracon_sandbox::carrier::websocket::RelayUrl::from_env(
+        "wss://hub.example.com/v0/relay/connect",
+        |name| env.get(name).cloned(),
+    )
+    .unwrap();
+    assert_eq!(relay.proxy(), None);
+}
+
 #[tokio::test]
 async fn the_sprite_that_dials_back_is_the_run_and_the_user_is_held() {
     let stub = Stub::start().await;
