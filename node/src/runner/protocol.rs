@@ -1156,10 +1156,11 @@ impl Runner for ProtocolRunner {
             return Err(failed(error, || format!("bring sandbox {name} back")));
         }
         // Its connection dropped while nothing in it answered; it redials
-        // now, with its resume secret.
+        // now, with its resume secret. Let go first: a sandbox that listens
+        // is not connected in to while its run is held.
         let within = self.server()?.options().resume_within;
-        let back = tokio::time::timeout(within, conn.connected()).await;
         conn.hold(false);
+        let back = tokio::time::timeout(within, conn.connected()).await;
         if !matches!(back, Ok(true)) {
             return Err(RunnerError::Other(format!(
                 "sandbox {name} was brought back but did not reconnect within {} s",

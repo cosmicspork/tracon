@@ -485,11 +485,14 @@ dropped connection:
   secret, inside TLS, bound to that run (and on Kubernetes, as the token is, to the
   pod's address). When the connection drops, everything in the sandbox keeps running
   and the sandbox redials with the secret, with backoff, for twice
-  `[sandbox] resume_within_secs`; on Apple it listens again and the node connects in
-  again. The node waits `resume_within_secs` (default 120) before the run is lost and
-  ended as before. The secret is revoked when the run ends, and a sandbox the node
-  refuses (the run is over, or the certificate is not the one it pinned) tears itself
-  down at once.
+  `[sandbox] resume_within_secs`; on Apple it keeps listening and the node connects in
+  again, and the node's new connection takes over from the old one at once. The node
+  waits `resume_within_secs` (default 120) before the run is lost and ended as before.
+  The secret is revoked when the run ends, and a sandbox the node refuses (the run is
+  over, or the certificate is not the one it pinned) tears itself down at once. A
+  listening sandbox does not take a peer on its socket that is not the node (a process
+  inside it with another certificate) for the node: it drops that connection and keeps
+  listening.
 - **Nothing is lost or repeated.** Output written while the node is away waits in the
   sandbox, up to 4 MiB a stream; past that the process blocks writing, as on a pipe
   nobody reads. The node asks again from the byte it had reached. Stdin is sent again

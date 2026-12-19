@@ -8,8 +8,11 @@ use std::time::Duration;
 
 use sha2::{Digest as _, Sha256};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tracon_sandbox::carrier::BoxedIo;
 use tracon_sandbox::carrier::Listener;
-use tracon_sandbox::node::{Accepted, SandboxConn, SandboxError, SandboxServer, ServerOptions};
+use tracon_sandbox::node::{
+    Accepted, Opener, SandboxConn, SandboxError, SandboxServer, ServerOptions,
+};
 use tracon_sandbox::protocol::{ListenAddr, SpawnSpec, OUTPUT_AHEAD};
 
 use support::{start, start_with, Carrier};
@@ -249,7 +252,10 @@ async fn a_listening_sandbox_listens_again_and_the_node_connects_in_again() {
         .unwrap();
     assert_eq!(out, "after\n");
     assert_eq!(conn.connections(), 2);
-    assert!(!socket.exists(), "it stops listening once taken back");
+    assert!(
+        socket.exists(),
+        "it listens on for the node's next connection"
+    );
     conn.shutdown().await.unwrap();
     assert!(child.wait().await.unwrap().success());
 }
@@ -424,5 +430,290 @@ async fn a_held_run_waits_past_its_window_for_a_sandbox_frozen_on_purpose() {
     sandbox.conn.hold(false);
     let output = process.output().await.unwrap();
     assert_eq!(output.stdout, b"still here\n");
+    assert!(sandbox.finish().await.success());
+}
+
+/// A listening sandbox under `node`, started with a token for "run".
+fn listening(node: &support::Node, socket: &std::path::Path) -> tokio::process::Child {
+    let token = node.server.tokens().issue("run");
+    let mut command = node.command(node.identity.pin(), &token);
+    command
+        .env_remove("TRACON_SANDBOX_ADDR")
+        .env("TRACON_SANDBOX_LISTEN", socket);
+    command.spawn().unwrap()
+}
+
+/// What another process in the sandbox can do: connect to its socket and
+/// answer as a TLS server with a certificate of its own.
+async fn stranger(socket: &std::path::Path) {
+    let identity = tracon_sandbox::tls::NodeIdentity::generate().unwrap();
+    let impostor = SandboxServer::new(&identity, ServerOptions::default()).unwrap();
+    let io = loop {
+        match tokio::net::UnixStream::connect(socket).await {
+            Ok(io) => break io,
+            Err(_) => tokio::time::sleep(Duration::from_millis(10)).await,
+        }
+    };
+    let refused = impostor.accept_any(io).await;
+    assert!(
+        matches!(refused, Err(SandboxError::Tls(_))),
+        "{:?}",
+        refused.err()
+    );
+}
+
+/// Connects to a unix socket and keeps a second handle on each connection,
+/// as a remote session left running keeps its end open after the node's
+/// side has gone: the sandbox sees nothing close.
+struct Lingering {
+    socket: std::path::PathBuf,
+    kept: std::sync::Mutex<Vec<std::os::unix::net::UnixStream>>,
+    ended: std::sync::atomic::AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl Opener for Lingering {
+    async fn open(&self) -> std::io::Result<BoxedIo> {
+        let stream = std::os::unix::net::UnixStream::connect(&self.socket)?;
+        self.kept.lock().unwrap().push(stream.try_clone()?);
+        stream.set_nonblocking(true)?;
+        Ok(Box::new(tokio::net::UnixStream::from_std(stream)?))
+    }
+
+    fn label(&self) -> String {
+        "lingering".into()
+    }
+
+    fn ended(&self) {
+        self.ended.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// The node's side of a connection dropping while the sandbox's side stays
+/// open (a relay left running): the node connects in again and the sandbox
+/// takes that connection at once, rather than when its keepalive gives up
+/// on the old one, which it drops. A peer that holds a connection open and
+/// says nothing, or one that is not the node, takes over nothing.
+#[tokio::test]
+async fn a_listening_sandbox_takes_the_nodes_next_connection_at_once() {
+    let node = support::Node::new(Carrier::Tcp, ServerOptions::default()).await;
+    let socket = node.dir.path().join("sb.sock");
+    let mut child = listening(&node, &socket);
+    let opener = std::sync::Arc::new(Lingering {
+        socket: socket.clone(),
+        kept: Default::default(),
+        ended: Default::default(),
+    });
+    let conn = node
+        .server
+        .connect_with(opener.clone(), Duration::from_secs(10))
+        .await
+        .unwrap();
+    let _again = node
+        .server
+        .keep_connecting_with(opener.clone(), &conn)
+        .unwrap();
+    let process = conn.spawn(sh("sleep 1; echo after")).await.unwrap();
+    let mut stdout = process.stdout().await.unwrap();
+    // Says nothing, and is never closed while the test runs.
+    let _idle = tokio::net::UnixStream::connect(&socket).await.unwrap();
+
+    let cut = std::time::Instant::now();
+    conn.sever();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !(conn.is_connected() && conn.connections() == 2) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the sandbox took the node's new connection at once");
+    let took = cut.elapsed();
+    assert_eq!(
+        opener.ended.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "the opener was told its connection ended"
+    );
+    let mut out = String::new();
+    tokio::time::timeout(Duration::from_secs(15), stdout.read_to_string(&mut out))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(out, "after\n");
+
+    // The sandbox dropped the connection it had before.
+    let old = opener.kept.lock().unwrap().remove(0);
+    old.set_nonblocking(true).unwrap();
+    let mut old = tokio::net::UnixStream::from_std(old).unwrap();
+    let mut rest = Vec::new();
+    tokio::time::timeout(Duration::from_secs(5), old.read_to_end(&mut rest))
+        .await
+        .expect("the old connection was closed")
+        .unwrap();
+
+    // Not the node: refused, and the node's connection carries on.
+    stranger(&socket).await;
+    let output = conn
+        .spawn(sh("echo still"))
+        .await
+        .unwrap()
+        .output()
+        .await
+        .unwrap();
+    assert_eq!(output.stdout, b"still\n");
+    assert_eq!(conn.connections(), 2);
+    assert!(took < Duration::from_secs(5), "{took:?}");
+    conn.shutdown().await.unwrap();
+    assert!(child.wait().await.unwrap().success());
+}
+
+/// Another process in the sandbox (the agent's own commands run as the
+/// supervisor's user) connecting to its socket with a certificate of its
+/// own is not the node: neither before the node first connects nor while it
+/// is away does that end the run, and the node connects in afterwards.
+/// (A dialling sandbox that reaches another certificate still gives up:
+/// `a_node_with_another_certificate_is_refused_and_the_sandbox_ends`.)
+#[tokio::test]
+async fn a_stranger_on_a_listening_sandboxs_socket_does_not_end_its_run() {
+    let node = support::Node::new(Carrier::Tcp, ServerOptions::default()).await;
+    let socket = node.dir.path().join("sb.sock");
+    let mut child = listening(&node, &socket);
+
+    stranger(&socket).await;
+    assert!(child.try_wait().unwrap().is_none(), "the sandbox gave up");
+    let conn = node
+        .server
+        .connect_to(&socket, Duration::from_secs(10))
+        .await
+        .unwrap();
+    let process = conn.spawn(sh("sleep 1; echo after")).await.unwrap();
+    let mut stdout = process.stdout().await.unwrap();
+
+    conn.sever();
+    stranger(&socket).await;
+    stranger(&socket).await;
+    assert!(child.try_wait().unwrap().is_none(), "the sandbox gave up");
+    let back = node
+        .server
+        .connect_to(&socket, Duration::from_secs(10))
+        .await
+        .unwrap();
+    assert_eq!(back.run(), "run");
+    let mut out = String::new();
+    tokio::time::timeout(Duration::from_secs(15), stdout.read_to_string(&mut out))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(out, "after\n");
+    assert_eq!(conn.connections(), 2);
+    conn.shutdown().await.unwrap();
+    assert!(child.wait().await.unwrap().success());
+}
+
+/// Every file under `root`, by its path relative to it, with its bytes.
+fn tree(root: &std::path::Path) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
+    fn walk(
+        root: &std::path::Path,
+        dir: &std::path::Path,
+        into: &mut std::collections::BTreeMap<std::path::PathBuf, Vec<u8>>,
+    ) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(root, &path, into);
+            } else {
+                let bytes = std::fs::read(&path).unwrap();
+                into.insert(path.strip_prefix(root).unwrap().to_path_buf(), bytes);
+            }
+        }
+    }
+    let mut files = Default::default();
+    walk(root, root, &mut files);
+    files
+}
+
+/// A tree being exported when the connection drops is asked for again once
+/// the sandbox is back and arrives whole; nothing of the cut-off attempt is
+/// left beside it.
+#[tokio::test]
+async fn an_export_cut_off_mid_stream_is_asked_for_again_and_arrives_whole() {
+    let sandbox = start().await;
+    let work = support::scratch();
+    let inside = work.path().join("inside");
+    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+    for d in 0..4 {
+        let dir = inside.join(format!("d{d}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        for f in 0..24 {
+            let bytes: Vec<u8> = (0..1024 * 1024)
+                .map(|_| {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 7;
+                    seed ^= seed << 17;
+                    seed as u8
+                })
+                .collect();
+            std::fs::write(dir.join(format!("f{f}")), bytes).unwrap();
+        }
+    }
+    let out = work.path().join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    let dest = out.join("tree");
+    let exporting = {
+        let conn = sandbox.conn.clone();
+        let (inside, dest) = (inside.clone(), dest.clone());
+        tokio::spawn(async move {
+            conn.export_tar(
+                &inside,
+                tracon_sandbox::protocol::Exclusions::None,
+                &dest,
+                tracon_sandbox::files::Limits::default(),
+            )
+            .await
+        })
+    };
+    // Cut once the archive is arriving: the sandbox is stopped first, so
+    // the export cannot finish before the cut.
+    let staging = |out: &std::path::Path| {
+        std::fs::read_dir(out)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| {
+                p.file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with(".sandbox-export-")
+            })
+            .collect::<Vec<_>>()
+    };
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let arriving = staging(&out)
+                .iter()
+                .any(|s| std::fs::read_dir(s).is_ok_and(|mut d| d.next().is_some()));
+            if arriving {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .expect("the export began");
+    let pid = sandbox.child.id().unwrap() as libc::pid_t;
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGSTOP) }, 0);
+    sandbox.conn.sever();
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGCONT) }, 0);
+    let _back = taken_back(&sandbox.node.server, &sandbox.node.listener).await;
+    let summary = tokio::time::timeout(Duration::from_secs(60), exporting)
+        .await
+        .expect("the export finished")
+        .unwrap()
+        .unwrap();
+    assert_eq!(summary.files, 96);
+    assert!(
+        tree(&dest) == tree(&inside),
+        "the export differs from the tree"
+    );
+    assert!(staging(&out).is_empty(), "{:?}", staging(&out));
+    assert_eq!(sandbox.conn.connections(), 2);
     assert!(sandbox.finish().await.success());
 }
