@@ -38,7 +38,7 @@ Every `tracon` command. `--help` on any of them says more.
 | `tracon operator key status\|share --to\|drop\|rotate\|offer --to\|accept [--from]` | the operator key: which nodes hold it, giving it to another node, removing it, replacing it (every member moves its pin), and pinning it on a node that joined before any policy |
 | `tracon name set\|rm\|show` | a record's name (a session, review, report, approval, manifest, transfer or check), shown by every node in the mesh; `show` says what an id, prefix or name refers to |
 | `tracon metrics [--channel] [--days]`, `provenance <sha>` | what happened |
-| `tracon gc [--apply] [--caches] [--builder] [--legacy] [--adopt-unlabelled] [--all]` | runtime storage and images whose owner is over, the image builder's cache and its size (reclaimed only with `--builder`, and only on Apple; Podman and Kubernetes list it with the command to clear it by hand), sandboxes a remote runtime keeps (`sandbox`: this node's sprites no open session runs in, a day old), and when the `[gc]` schedule last ran |
+| `tracon gc [--apply] [--caches] [--builder] [--legacy] [--adopt-unlabelled] [--all]` | runtime storage and images whose owner is over, the image builder's cache and its size (reclaimed only with `--builder`, and only on Apple; Podman and Kubernetes list it with the command to clear it by hand), sandboxes a remote runtime keeps (`sandbox`: this node's sprites no open session runs in, at once where their session is over, else a day old), and when the `[gc]` schedule last ran |
 | `tracon sandbox probe` | make one sandbox with a provider outside any session, connect to it, run a command, read its isolation back from the provider, and remove it |
 
 Most commands talk to the running node over its API. The node is `TRACON_URL` when it
@@ -52,7 +52,7 @@ port-forward, say) is driven from a machine that runs its own; with `TRACON_STAT
 set and no identity in it, only an explicit `TRACON_URL` is written to. `TRACON_URL` and
 `TRACON_TOKEN` point the commands at a remote node. The ones that act on this machine
 itself ignore both: `setup`, `update`, `check-boundary` (which asks this machine's node only when
-that node holds the Kubernetes sandbox port or, for Sprites through the hub relay, the
+that node holds the Kubernetes sandbox port or, for Sprites dialling the node through the hub relay, the
 relay stream; with no node running, the latter fails saying to start it), `service`, `enroll`, `mesh id`,
 `credential import|ls|rm`, `policy keygen|init|sign|show`, and `session show` and
 `data show`, which read a file and need no node at all. `--help` on any of them says more.

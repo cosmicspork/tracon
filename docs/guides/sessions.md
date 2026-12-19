@@ -212,23 +212,27 @@ runtime" is a single pick.
 A session placed on `sprites` runs in a microVM in your Fly organization, not on this
 machine, and Fly can read what is in it. Sent there for the session: the files the
 session works on (the workspace and what the files channel sends of the session's state,
-as for any sandbox), the release's harness bundle (fetched there from the release, not
-from this machine), the run's one-time token, and anything the session's own commands
+as for any sandbox), the harness bundle (written in by the node, or with `dial = "out"`
+fetched there from the release), the run's one-time token, and anything the session's own commands
 write. What stays on the node: the model and forge credentials and every brokered
 credential, which the sandbox reaches only through the node's gateway over its one
 connection; a credential a session is lent as environment (`env` credentials bound to its
 channel) is sent with each command, as on any runtime. The Sprites API token itself stays
 on the node and is sent only to Fly's API.
 
-The sprite's network is a Fly network policy of address rules allowing the node's address
-(or the hub relay's) and nothing else, read back before the token goes in. Never a domain
-rule: Fly's proxy would end TLS for it, which the sandbox's pinned connection to the node
-refuses, and which would let Fly see the traffic in the clear. Under that policy the sprite
-has no resolver and reaches nothing on the internet; a session's egress grant (its
-repository's hosts) is served by the node's egress proxy through that connection, as on
-Apple. Fly's own egress proxy still answers plain HTTP there, refusing it
-(`x-sprite-egress-error: policy_denied`). The TLS between the sandbox and the node is the
-sandbox's own, pinned to the node's certificate, through the hub relay too.
+By default (`[runtime.sprites] dial = "in"`) the sprite's network is a Fly network policy
+of one rule denying every domain, read back before anything else goes in: it has no
+resolver and reaches nothing, this machine included. The node connects in to it through
+Fly's API, which runs a relay in the sprite to the sandbox's socket there; nothing on this
+machine is reachable from outside for it. With `dial = "out"` the policy is address rules
+allowing the node's address (or the hub relay's) and nothing else, and the sandbox dials
+the node there. Never a domain rule that allows: Fly's proxy would end TLS for it, which
+the sandbox's pinned connection to the node refuses, and which would let Fly see the
+traffic in the clear. A session's egress grant (its repository's hosts) is served by the
+node's egress proxy through the sandbox's connection, as on Apple. Fly's own egress proxy
+still answers plain HTTP in the sprite, refusing it (`x-sprite-egress-error:
+policy_denied`). The TLS between the sandbox and the node is the sandbox's own, pinned to
+the node's certificate, through Fly's API or the hub relay too.
 
 Sprites bill your Fly organization, so the node counts each sprite from its start until it
 is removed toward `[spend] infra_usd_per_day`; once the day reaches it, placement passes

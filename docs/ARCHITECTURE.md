@@ -968,23 +968,48 @@ caps the count. A node that cannot read them places by count and records why
 
 **A remote runtime: Fly Sprites.** `driver::sprites` makes each sandbox a sprite through
 the Sprites REST API, with the API token read from the node's credential store for each
-call. Nothing is mounted and nothing of the node's machine is used: the sprite fetches the
-release's linux/amd64 bundle itself (checked against the digest the node read from the
-release's `.sha256`), while its network is still Fly's default and nothing secret is in it.
-Then its network policy is set to address rules allowing the node's address (or the hub
-relay's) and read back as written, it is checked for a container runtime's socket, and
-only then is the run's one-time token written into it and `tracon-sandbox` started as a
-sprite service (an exec would end after ten minutes) that dials the node's sprite listener.
-A domain rule is never written: Fly's proxy ends TLS for one, which the pinned connection
-refuses and which would show Fly the traffic. Under an address-only policy a sprite has no
-resolver, TLS anywhere else is cut, and plain HTTP reaches only Fly's egress proxy, which
-refuses it. Auto-idle is off at create, so Fly never suspends a sprite under a running
-session; a session put away is suspended (memory and disk kept) and its supervisor redials
-on resume. The node owns, there, only what it named `<prefix>-<node8>-…`, listed by that
-prefix; it keeps no images, volumes or snapshots there, so a repository's `prepare` runs in
-each session's sprite. The runtime check reads the API, the way back and the bundle without
-making a sprite (each is billed); every sprite is held to the policy and the socket check as
-it is made, and `--deep` makes one probe sprite and tries the way out from inside it.
+call. Nothing is mounted and nothing of the node's machine is used. Which way the
+sandbox's connection goes is `[runtime.sprites] dial`.
+
+Dialling in (the default), the node opens every connection. A new sprite's network policy
+is set to one rule denying every domain and read back as exactly that before anything
+else goes in (an empty list of rules is an open network, so none is ever set); it is
+checked for a container runtime's socket; the node's own linux/amd64 bundle
+(`sprites::deliver`, packed once per process with its digest taken as it is written) goes
+in through the API's file writes, in parts, as root, and a root script joins them, checks
+the digest and only then unpacks them to a root-owned `/opt/tracon`; then the run's
+one-time token goes in and `tracon-sandbox` starts as a sprite service listening on a
+socket in the sprite. The node connects through the API's WebSocket exec
+(`sprites::opener`, an `Opener` for `SandboxServer::connect_with` and
+`keep_connecting_with`): the exec runs `tracon-sandbox relay` to that socket, the
+exec's stdin and stdout carry the sandbox protocol's TLS, and the token is in the
+upgrade's header alone. A connection that ends without the command's exit has its exec
+session killed, since Fly keeps it, and its slot, otherwise; the supervisor keeps
+listening and the node's next connection, proving the run's resume secret, takes over.
+
+Dialling out, the sprite fetches the release's linux/amd64 bundle itself (checked against
+the digest the node read from the release's `.sha256`) while its network is still Fly's
+default and nothing secret is in it. Then its network policy is set to address rules
+allowing the node's address (or the hub relay's) and read back as written, it is checked
+for a container runtime's socket, and only then is the run's one-time token written into
+it and `tracon-sandbox` started as a sprite service (an exec would end after ten minutes)
+that dials the node's sprite listener.
+
+A domain rule that allows is never written: Fly's proxy ends TLS for one, which the pinned
+connection refuses and which would show Fly the traffic. Under either policy a sprite has
+no resolver, TLS anywhere else is cut, and plain HTTP reaches only Fly's egress proxy,
+which refuses it. Auto-idle is off at create, so Fly never suspends a sprite under a
+running session; a session put away is suspended (memory and disk kept) with the run held,
+so the node opens nothing to it (an exec would start it), and brought back the node
+connects in at once (dialling out, its supervisor redials on resume). The node owns,
+there, only what it named `<prefix>-<node8>-…`, listed by that prefix; a sprite whose
+session is over goes as the node sees the session end or as it starts, unless a reattach
+record keeps it to carry the session on. It keeps no images, volumes or snapshots there,
+so a repository's `prepare` runs in each session's sprite. The runtime check reads the
+API and the bundle each sprite is given (or the way back and the release's bundle)
+without making a sprite (each is billed); every sprite is held to the policy and the
+socket check as it is made, and `--deep` makes one probe sprite and tries the way out
+from inside it.
 
 **The checks verify what runs.** They render the same run specification a session
 uses onto a probe that is created but never started, so a mutating admission webhook
@@ -2084,8 +2109,9 @@ search meaningfully. The index is derived state — delete it and it rebuilds.
 
 ### Sandbox relay
 
-Fly Sprites is the one runtime that makes a sandbox on a remote provider; with
-`[runtime.sprites] relay = true` its sprites reach the node through the hub's relay, and
+Fly Sprites is the one runtime that makes a sandbox on a remote provider; by default the
+node connects in to its sprites and the relay is not used. With `[runtime.sprites] dial =
+"out"` and `relay = true` its sprites reach the node through the hub's relay, and
 otherwise at a public address of the node's own. What follows is how the relay works.
 
 A sandbox on a remote provider can dial only what its egress allowlist admits, and a

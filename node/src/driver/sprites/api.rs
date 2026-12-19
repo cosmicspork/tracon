@@ -10,12 +10,28 @@
 //! A request the API turns away for its rate (429) is sent again after the
 //! `Retry-After` it gives; one that failed in transit or with a 5xx only
 //! when sending it twice changes nothing.
+//!
+//! The WebSocket exec ([`Api::exec_socket`]) is not in the OpenAPI document
+//! of [`API_VERSION`]; its protocol is taken from Fly's Go SDK
+//! (`github.com/superfly/sprites-go`, `exec.go` and `websocket.go` at commit
+//! bdaae857, 2026-12-16): `GET /v1/sprites/{name}/exec` upgraded, the
+//! command as repeated `cmd` parameters, the token in `Authorization`; the
+//! first message is text, `{"type":"session_info","session_id":…}`; after
+//! it each binary message starts with its type: `0` stdin, `4` end of stdin
+//! (sent by the client), `1` stdout, `2` stderr, `3` and the exit code (sent
+//! by the sprite). A text `{"type":"exit","exit_code":…}` or
+//! `{"type":"error",…}` may come instead. The SDK's own reattach (`id`,
+//! `output_offset`) is not used: the sandbox protocol resumes a run itself.
 
 use std::sync::Arc;
 use std::time::Duration;
 
+use futures_util::StreamExt as _;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
+use tokio_tungstenite::tungstenite::{Bytes, Message};
+use tokio_tungstenite::WebSocketStream;
 
 /// The API version every request names, as the API requires.
 pub const API_VERSION: &str = "2026-12-01";
@@ -136,9 +152,57 @@ pub struct SpendLimit {
     pub reached: bool,
 }
 
-/// One rule of a sprite's network policy: an address, never a domain (a
-/// domain rule has Fly's proxy end TLS, which the supervisor's pinned
-/// connection to the node refuses and which would show Fly the traffic).
+/// One rule of a sprite's network policy as the node writes it: an address
+/// allowed, for a sprite that dials the node, or every domain denied, for
+/// one the node connects in to. Never a domain allowed (a domain rule has
+/// Fly's proxy end TLS, which the supervisor's pinned connection to the
+/// node refuses and which would show Fly the traffic), and never no rule at
+/// all: an empty policy is Fly's open egress.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PolicyRule {
+    Allow(AddressRule),
+    /// `{"domain": "*", "action": "deny"}`: nothing is reached, by name or
+    /// by address.
+    DenyAll,
+}
+
+impl PolicyRule {
+    pub fn json(&self) -> Value {
+        match self {
+            PolicyRule::Allow(rule) => json!(rule),
+            PolicyRule::DenyAll => json!({ "domain": "*", "action": "deny" }),
+        }
+    }
+
+    /// A rule as the API reads it back: one of the two kinds the node
+    /// writes, exactly, or its JSON.
+    pub fn read(rule: Value) -> Result<PolicyRule, Value> {
+        let Some(fields) = rule.as_object() else {
+            return Err(rule);
+        };
+        if fields.len() == 2 && rule["domain"] == "*" && rule["action"] == "deny" {
+            return Ok(PolicyRule::DenyAll);
+        }
+        let allow = fields.get("action").is_none_or(|a| a == "allow");
+        match (fields.get("domain"), allow) {
+            (None, true) => serde_json::from_value(rule.clone())
+                .map(PolicyRule::Allow)
+                .map_err(|_| rule),
+            _ => Err(rule),
+        }
+    }
+}
+
+impl std::fmt::Display for PolicyRule {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            PolicyRule::Allow(rule) => rule.fmt(f),
+            PolicyRule::DenyAll => f.write_str("deny every domain"),
+        }
+    }
+}
+
+/// An address a sprite's network policy allows.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct AddressRule {
     pub address: String,
@@ -421,8 +485,18 @@ impl Api {
         })
     }
 
-    /// Replace the sprite's network policy with `rules`.
-    pub async fn set_policy(&self, name: &str, rules: &[AddressRule]) -> Result<(), ApiError> {
+    /// Replace the sprite's network policy with `rules`. No rules at all is
+    /// refused here, never sent: the API reads an empty list as open
+    /// egress.
+    pub async fn set_policy(&self, name: &str, rules: &[PolicyRule]) -> Result<(), ApiError> {
+        let call = format!("POST {}", path(name, "/policy/network"));
+        if rules.is_empty() {
+            return Err(ApiError::Failed {
+                call,
+                message: "no rules is an open network, never set".into(),
+            });
+        }
+        let rules: Vec<Value> = rules.iter().map(PolicyRule::json).collect();
         self.send(
             reqwest::Method::POST,
             &path(name, "/policy/network"),
@@ -435,9 +509,9 @@ impl Api {
     }
 
     /// The sprite's network policy as the API holds it. A rule that is not
-    /// an address rule is kept as its JSON, so a reader can see it is
+    /// one the node writes is kept as its JSON, so a reader can see it is
     /// there.
-    pub async fn policy(&self, name: &str) -> Result<Vec<Result<AddressRule, Value>>, ApiError> {
+    pub async fn policy(&self, name: &str) -> Result<Vec<Result<PolicyRule, Value>>, ApiError> {
         let body: Value = self
             .json(
                 reqwest::Method::GET,
@@ -452,14 +526,190 @@ impl Api {
             .cloned()
             .unwrap_or_default()
             .into_iter()
-            .map(|rule| {
-                let allow = rule.get("action").is_none_or(|a| a == "allow");
-                match (rule.get("domain"), allow) {
-                    (None, true) => serde_json::from_value(rule.clone()).map_err(|_| rule),
-                    _ => Err(rule),
-                }
-            })
+            .map(PolicyRule::read)
             .collect())
+    }
+
+    /// Write `bytes` to `at` in the sprite, as root, with `mode` (octal),
+    /// its directories made. Sent again where that is safe: the same bytes
+    /// to the same path.
+    pub async fn fs_write(
+        &self,
+        name: &str,
+        at: &str,
+        mode: &str,
+        bytes: Bytes,
+    ) -> Result<(), ApiError> {
+        self.send_body(
+            reqwest::Method::PUT,
+            &path(name, "/fs/write"),
+            &[
+                ("path", at.to_string()),
+                ("mode", mode.to_string()),
+                ("mkdirParents", "true".into()),
+            ],
+            Some(Body::Bytes(bytes)),
+            true,
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// End the exec session `session` with SIGKILL. One already over (410)
+    /// or gone (404) is not an error.
+    pub async fn kill_exec(&self, name: &str, session: &str) -> Result<(), ApiError> {
+        let escaped: String = url::form_urlencoded::byte_serialize(session.as_bytes()).collect();
+        match self
+            .send(
+                reqwest::Method::POST,
+                &path(name, &format!("/exec/{escaped}/kill")),
+                &[],
+                Some(json!({ "signal": "KILL" })),
+                true,
+            )
+            .await
+        {
+            Ok(_) => Ok(()),
+            Err(error) if matches!(error.status(), Some(404 | 410)) => Ok(()),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Start `argv` in the sprite over a WebSocket (see the module), as the
+    /// image's user, and wait up to `within` for its session: the socket
+    /// and the session's id. The token goes in the upgrade's
+    /// `Authorization` header and nowhere else.
+    pub async fn exec_socket(
+        &self,
+        name: &str,
+        argv: &[String],
+        within: Duration,
+    ) -> Result<ExecSocket, ApiError> {
+        let at = path(name, "/exec");
+        let call = format!("GET {at} (WebSocket)");
+        let token = self.token.token().map_err(ApiError::Token)?;
+        let failed = |message: String| ApiError::Transport {
+            call: call.clone(),
+            message: scrub(&message, &token),
+        };
+        let mut url = url::Url::parse(&format!("{}{at}", self.base))
+            .map_err(|e| failed(format!("the API's URL: {e}")))?;
+        let tls = match url.scheme() {
+            "https" => true,
+            "http" => false,
+            other => return Err(failed(format!("the API's URL is {other}://"))),
+        };
+        url.set_scheme(if tls { "wss" } else { "ws" })
+            .map_err(|_| failed("the API's URL cannot be a WebSocket's".into()))?;
+        {
+            let mut query = url.query_pairs_mut();
+            for arg in argv {
+                query.append_pair("cmd", arg);
+            }
+        }
+        let host = url
+            .host_str()
+            .ok_or_else(|| failed("the API's URL names no host".into()))?
+            .to_string();
+        let port = url.port_or_known_default().unwrap_or(443);
+        let opened = tokio::time::timeout(within, async {
+            use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
+            use tokio_tungstenite::tungstenite::http::HeaderValue;
+            let tcp = tokio::net::TcpStream::connect((host.as_str(), port))
+                .await
+                .map_err(|e| failed(e.to_string()))?;
+            tcp.set_nodelay(true).map_err(|e| failed(e.to_string()))?;
+            let stream: tracon_sandbox::carrier::BoxedIo = match tls {
+                false => Box::new(tcp),
+                true => {
+                    let server =
+                        tokio_rustls::rustls::pki_types::ServerName::try_from(host.clone())
+                            .map_err(|e| failed(e.to_string()))?;
+                    Box::new(
+                        tokio_rustls::TlsConnector::from(web_roots())
+                            .connect(server, tcp)
+                            .await
+                            .map_err(|e| failed(e.to_string()))?,
+                    )
+                }
+            };
+            let mut request = url
+                .as_str()
+                .into_client_request()
+                .map_err(|e| failed(e.to_string()))?;
+            let headers = request.headers_mut();
+            let bearer = HeaderValue::from_str(&format!("Bearer {}", token.expose()))
+                .map_err(|_| failed("the token cannot be sent in a header".into()))?;
+            headers.insert("Authorization", bearer);
+            headers.insert("Sprites-Api-Version", HeaderValue::from_static(API_VERSION));
+            headers.insert(
+                "User-Agent",
+                HeaderValue::from_static(concat!("tracon/", env!("CARGO_PKG_VERSION"))),
+            );
+            let config = WebSocketConfig::default().write_buffer_size(0);
+            let (mut socket, _) =
+                tokio_tungstenite::client_async_with_config(request, stream, Some(config))
+                    .await
+                    .map_err(|e| match e {
+                        tokio_tungstenite::tungstenite::Error::Http(response) => {
+                            let status = response.status().as_u16();
+                            let body = response
+                                .body()
+                                .as_deref()
+                                .map(String::from_utf8_lossy)
+                                .unwrap_or_default()
+                                .into_owned();
+                            let (code, message) = error_of(&body);
+                            ApiError::Status {
+                                call: call.clone(),
+                                status,
+                                code: code.map(|c| scrub(&c, &token)),
+                                message: scrub(&message, &token),
+                            }
+                        }
+                        other => failed(other.to_string()),
+                    })?;
+            loop {
+                match socket.next().await {
+                    Some(Ok(Message::Text(text))) => {
+                        let info: Value = serde_json::from_str(text.as_str()).unwrap_or_default();
+                        match info["type"].as_str() {
+                            Some("session_info") => {
+                                let session = info["session_id"]
+                                    .as_str()
+                                    .filter(|s| !s.is_empty())
+                                    .ok_or_else(|| failed("session_info names no session".into()))?
+                                    .to_string();
+                                return Ok(ExecSocket { session, socket });
+                            }
+                            Some("error") => {
+                                return Err(ApiError::Failed {
+                                    call: call.clone(),
+                                    message: scrub(&text, &token),
+                                })
+                            }
+                            _ => {}
+                        }
+                    }
+                    Some(Ok(Message::Close(frame))) => {
+                        return Err(failed(format!(
+                            "closed before the session started: {}",
+                            frame.map(|f| f.reason.to_string()).unwrap_or_default()
+                        )))
+                    }
+                    Some(Ok(_)) => {}
+                    Some(Err(e)) => return Err(failed(e.to_string())),
+                    None => return Err(failed("closed before the session started".into())),
+                }
+            }
+        })
+        .await;
+        opened.unwrap_or_else(|_| {
+            Err(failed(format!(
+                "no session within {} s",
+                within.as_secs_f32()
+            )))
+        })
     }
 
     /// Define the service `service` and start it.
@@ -493,6 +743,19 @@ impl Api {
         events(&call, &text).map(|_| ())
     }
 
+    /// [`Self::send_body`] with a JSON body.
+    async fn send(
+        &self,
+        method: reqwest::Method,
+        at: &str,
+        query: &[(&str, String)],
+        body: Option<Value>,
+        idempotent: bool,
+    ) -> Result<String, ApiError> {
+        self.send_body(method, at, query, body.map(Body::Json), idempotent)
+            .await
+    }
+
     async fn json<T: serde::de::DeserializeOwned>(
         &self,
         method: reqwest::Method,
@@ -510,12 +773,12 @@ impl Api {
     }
 
     /// One request, sent again as the module says; the body of a 2xx.
-    async fn send(
+    async fn send_body(
         &self,
         method: reqwest::Method,
         at: &str,
         query: &[(&str, String)],
-        body: Option<Value>,
+        body: Option<Body>,
         idempotent: bool,
     ) -> Result<String, ApiError> {
         let call = format!("{method} {at}");
@@ -529,8 +792,14 @@ impl Api {
                 .bearer_auth(token.expose())
                 .header("Sprites-Api-Version", API_VERSION)
                 .query(query);
-            if let Some(body) = &body {
-                request = request.json(body);
+            match &body {
+                Some(Body::Json(body)) => request = request.json(body),
+                Some(Body::Bytes(bytes)) => {
+                    request = request
+                        .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
+                        .body(bytes.clone())
+                }
+                None => {}
             }
             let last = attempt == ATTEMPTS;
             let response = match request.send().await {
@@ -580,6 +849,42 @@ impl Api {
         }
         unreachable!("the last attempt returns")
     }
+}
+
+/// What a request carries.
+enum Body {
+    Json(Value),
+    /// A file's bytes, as `application/octet-stream`.
+    Bytes(Bytes),
+}
+
+/// A command running in a sprite over a WebSocket ([`Api::exec_socket`]).
+pub struct ExecSocket {
+    /// The exec session's id, which [`Api::kill_exec`] ends.
+    pub session: String,
+    pub socket: WebSocketStream<tracon_sandbox::carrier::BoxedIo>,
+}
+
+/// TLS to the API, checked against the public web's roots.
+fn web_roots() -> Arc<tokio_rustls::rustls::ClientConfig> {
+    static CONFIG: std::sync::OnceLock<Arc<tokio_rustls::rustls::ClientConfig>> =
+        std::sync::OnceLock::new();
+    CONFIG
+        .get_or_init(|| {
+            let roots = tokio_rustls::rustls::RootCertStore {
+                roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+            };
+            Arc::new(
+                tokio_rustls::rustls::ClientConfig::builder_with_provider(Arc::new(
+                    tokio_rustls::rustls::crypto::ring::default_provider(),
+                ))
+                .with_safe_default_protocol_versions()
+                .expect("ring supports the default versions")
+                .with_root_certificates(roots)
+                .with_no_client_auth(),
+            )
+        })
+        .clone()
 }
 
 /// `/v1/sprites/<name><rest>`, the name escaped as a path segment.
