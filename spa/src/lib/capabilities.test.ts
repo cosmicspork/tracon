@@ -15,6 +15,7 @@ describe('capabilities', () => {
     expect(capabilityTone(line('unverified'))).toBe('warn')
     expect(capabilityTone(line('provider-open'))).toBe('warn')
     expect(capabilityTone(line('present'))).toBe('warn')
+    expect(capabilityTone(line('provider'))).toBe('warn')
     expect(capabilityTone(line('node-only'))).toBe('')
   })
 })

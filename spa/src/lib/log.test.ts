@@ -204,6 +204,9 @@ test('the start line says which image the harness is in only when it matters', (
   expect(
     sessionImage({ image: 'localhost/tracon-snapshot-app@sha256:d6cc', image_source: 'prepared snapshot' }),
   ).toBe(" · from the repository's prepared snapshot")
+  expect(sessionImage({ image: 'sprites', image_source: "runtime's own image" })).toBe(
+    " · in the runtime's own image",
+  )
   // An older node's session on DigitalOcean, in the image given for it.
   expect(sessionImage({ image: 'registry.example/sandbox@sha256:aa', image_source: 'operator image' })).toBe(
     " · in the operator's image",

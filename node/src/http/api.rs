@@ -10212,7 +10212,9 @@ pub(crate) async fn recheck_boundary_with(
             &s.cfg,
         );
         // The runtime, shown beside its checks.
-        if let Some(mut provider) = crate::provider::backend_report(backend.describe(), &report) {
+        if let Some(mut provider) =
+            crate::provider::backend_report(backend.describe(), &s.cfg, &report)
+        {
             // A cluster's room for a session, which placement counts beside
             // the session count; a machine's sessions and checks against
             // their limits.

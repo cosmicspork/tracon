@@ -668,8 +668,11 @@ async fn the_checks_verify_the_single_route() {
         )],
     };
     report.checks.extend(checks);
-    let caps =
-        tracon::provider::capabilities::from_checks(&tracon::driver::podman::DESCRIBED, &report);
+    let caps = tracon::provider::capabilities::from_checks(
+        &tracon::driver::podman::DESCRIBED,
+        &rig.cfg,
+        &report,
+    );
     let value = |name: &str| {
         caps.lines
             .iter()

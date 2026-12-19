@@ -43,12 +43,20 @@ pub async fn check_all(d: &SpritesDriver, cfg: &Config, deep: bool) -> BoundaryR
         "each sprite is checked for a container runtime's socket before its run's token goes \
          in; one with a socket is removed",
     ));
+    let shared = match super::through_shared_addresses(table::settings(cfg)) {
+        true => {
+            "; they are the hub's addresses, which a hub behind a CDN shares with other sites \
+             a sprite could then reach by name, so its route is unverified (a node_address of \
+             the node's own is node-only)"
+        }
+        false => "",
+    };
     checks.push(CheckResult::ok(
         CheckId::NetworkIsolated,
         format!(
             "each sprite's network policy is address rules allowing {allowed} alone, read back \
              as written before its run's token goes in (a sprite whose policy reads otherwise is \
-             removed); such a policy leaves a sprite no resolver"
+             removed); such a policy leaves a sprite no resolver{shared}"
         ),
     ));
     if deep {

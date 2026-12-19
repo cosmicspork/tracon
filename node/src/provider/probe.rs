@@ -46,6 +46,11 @@ pub struct ProbeOptions {
 pub async fn run(options: ProbeOptions) -> Result<()> {
     let cfg = crate::config::Config::load()
         .map_err(|error| anyhow::anyhow!("node.toml does not load: {error}"))?;
+    let def = crate::driver::registry::of(options.provider)
+        .ok_or_else(|| anyhow::anyhow!("no {} driver", options.provider.as_str()))?;
+    if let Some(why) = (def.build)(&Arc::new(cfg.clone()), &Default::default()).probe_refused() {
+        bail!("{} cannot be probed from here: {why}", def.name);
+    }
     let bundle = match &options.bundle {
         Some(bundle) => bundle.clone(),
         None => {
@@ -64,8 +69,6 @@ pub async fn run(options: ProbeOptions) -> Result<()> {
     let mut probed = cfg.clone();
     probed.sandbox.bundle = Some(bundle.clone());
     let probed = Arc::new(probed);
-    let def = crate::driver::registry::of(options.provider)
-        .ok_or_else(|| anyhow::anyhow!("no {} driver", options.provider.as_str()))?;
     let driver = (def.build)(&probed, &Default::default());
     let image = options
         .image

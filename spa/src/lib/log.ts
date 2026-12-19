@@ -327,6 +327,10 @@ export function sessionImage(payload: Record<string, unknown>): string {
       return note ? ` · on the stock base: ${note}` : ''
     case 'prepared snapshot':
       return " · from the repository's prepared snapshot"
+    // A runtime that runs its own image whatever the node names (Sprites'
+    // own, `[runtime.sprites] image = "sprites"`).
+    case "runtime's own image":
+      return " · in the runtime's own image"
     // An older node's session on a runtime no build runs any more, in the
     // image given for it.
     case 'operator image':

@@ -346,6 +346,10 @@ impl Backend for Boundary {
         self.driver.harness_host()
     }
 
+    fn own_image(&self) -> Option<(String, &'static str)> {
+        self.driver.own_image()
+    }
+
     fn proxy_port(&self) -> Option<u16> {
         self.driver.proxy_port()
     }

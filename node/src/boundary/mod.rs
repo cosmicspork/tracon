@@ -515,6 +515,12 @@ pub trait Backend: Send + Sync {
     /// The name by which a harness reaches the node (the MCP endpoint and the
     /// deep probe's ping).
     fn harness_host(&self) -> String;
+    /// The image every sandbox here runs whatever image the node names, and
+    /// the source a session reports for it, where the runtime runs its own
+    /// (`Driver::own_image`). `None` where a sandbox runs what it is given.
+    fn own_image(&self) -> Option<(String, &'static str)> {
+        None
+    }
     /// The port the node itself serves the CONNECT allowlist proxy on, where
     /// a harness reaches it directly rather than through a tunnel.
     fn proxy_port(&self) -> Option<u16> {

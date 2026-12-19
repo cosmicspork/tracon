@@ -250,6 +250,14 @@ pub trait Driver: Send + Sync {
     /// The name by which a harness reaches the node from its sandbox.
     fn harness_host(&self) -> String;
 
+    /// The image every sandbox here runs whatever image the node names, and
+    /// the source a session reports for it, where the runtime runs its own
+    /// rather than the node's (`[runtime.sprites] image = "sprites"`).
+    /// `None` where a sandbox runs the image it is given.
+    fn own_image(&self) -> Option<(String, &'static str)> {
+        None
+    }
+
     /// The port the node serves the allowlist proxy on, where a harness
     /// reaches it directly rather than through a tunnel.
     fn proxy_port(&self) -> Option<u16> {
@@ -346,6 +354,20 @@ pub trait Driver: Send + Sync {
     /// a serving node does. `None` where each sandbox has a socket of its
     /// own.
     fn sandbox_port(&self) -> Option<u16> {
+        None
+    }
+
+    /// Why only the serving node can check this runtime, where that is so:
+    /// its sandboxes reach the node through something `tracon serve` alone
+    /// holds (a hub relay stream). `None` where any process with the node's
+    /// configuration can.
+    fn checked_by_serving_node(&self) -> Option<String> {
+        None
+    }
+
+    /// Why `tracon sandbox probe` cannot make a sandbox here, said before it
+    /// fetches anything. `None` where it can.
+    fn probe_refused(&self) -> Option<String> {
         None
     }
 

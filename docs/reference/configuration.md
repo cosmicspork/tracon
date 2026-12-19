@@ -299,7 +299,9 @@ driver = "podman"                   # after its driver (podman, apple, kubernete
                                     # relay, else "tracon-node"
 # image = ""                        # empty: the node's stock base ([sandbox] base_image); "sprites":
                                     # Sprites' own image (a token limited to a name prefix may not
-                                    # choose one); or a public image by tag or digest, never :latest
+                                    # choose one), whose image_identity is "provider" and which a
+                                    # session reports as its image; or a public image by tag or
+                                    # digest, never :latest
 # spend_limit_usd = 5.0             # each sprite's monthly limit, set as it is made; a token that may
                                     # not set it (only an org admin's or an unrestricted one may)
                                     # fails every start. Unset: none of the node's own
@@ -468,7 +470,8 @@ driver = "podman"                   # after its driver (podman, apple, kubernete
 # dns = ["none", "node"]            # none | node | provider-open
 # privilege = ["unprivileged"]      # unprivileged | root-in-vm (asked only of a container)
 # runtime_socket = ["absent"]       # absent | present
-# image_identity = ["exact"]        # exact | derived
+# image_identity = ["exact"]        # exact | derived | provider (the runtime's own image, not one
+                                    # the node named)
 # memory = "4Gi"                    # not a capability but a floor: the least memory each sandbox
                                     # is made with, as a Kubernetes quantity ("4Gi", not "4GiB").
                                     # The larger of channel's and repository's wins. On Apple
@@ -900,9 +903,19 @@ or alone. What it needs:
   sends it to the API's host only; it is in no log, error or event. A token limited to a
   name prefix may not choose an image or set a spend limit (Fly refuses both): set
   `image = "sprites"` to run Sprites' own Ubuntu image, and leave `spend_limit_usd` out.
+  Its sessions then report that image, its `image_identity` is `provider`, so a
+  requirement of `image_identity = ["exact"]` passes it over, and the node pins the
+  sandbox base without asking a registry for it.
 - **A way back to the node.** A sprite dials the node: at `node_address`, a public IPv4
   address forwarded to `listen`, or through the hub relay with `relay = true`. Neither set,
-  the runtime is not verified and its check names `runtime.sprites.node_address`.
+  the runtime is not verified and its check names `runtime.sprites.node_address`. Through
+  the relay alone a sprite's policy allows the hub's addresses, which a hub behind a CDN
+  shares with every other site there, so its `route` is `unverified`: personal work still
+  runs there, but `client = true` or `require.route = ["node-only"]` passes it over; with a
+  `node_address` of the node's own it is `node-only`. Through
+  the relay only the serving node holds the stream, so `tracon check-boundary` asks it;
+  `tracon sandbox probe` does not make sprites (`check-boundary --deep` makes a probe
+  sprite and removes it).
 - **The release's bundle.** A sprite fetches the release's linux/amd64 harness bundle from
   `[sandbox] release_url` itself and checks it against the digest the node read from the
   release's `.sha256`; `[sandbox] bundle` (a directory on this machine) is refused there.

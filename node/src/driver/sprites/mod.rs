@@ -109,7 +109,39 @@ pub static DESCRIBED: Described = Described::new(
         billed: true,
     },
     figures,
-);
+)
+.configured_by(configured);
+
+/// What `[runtime.sprites]` makes of the promise. A sprite runs the image
+/// the node pinned, unless `image` names Sprites' own. Its route is the
+/// node's alone where its policy names only the node's address; through
+/// the hub relay with no `node_address`, the policy allows the hub's
+/// addresses, which a hub behind a CDN shares with every other site there,
+/// so what else a sprite reaches is not shown.
+fn configured(cfg: &Config, promised: Capabilities) -> Capabilities {
+    let own = table::settings(cfg);
+    Capabilities {
+        image_identity: match own.image_for(cfg) {
+            Some(_) => ImageIdentityKind::Exact,
+            None => ImageIdentityKind::Provider,
+        },
+        route: match through_shared_addresses(own) {
+            true => Route::Unverified,
+            false => promised.route,
+        },
+        ..promised
+    }
+}
+
+/// Whether a sprite's policy allows the hub's addresses rather than the
+/// node's own: through the relay, with no `node_address` of the node's.
+pub(crate) fn through_shared_addresses(own: &table::SpritesRuntime) -> bool {
+    own.relay && own.node_address.trim().is_empty()
+}
+
+/// What a session reports it runs in on a node whose sprites run Sprites'
+/// own image: that image, by the name `node.toml` gives it.
+pub const SPRITES_IMAGE_SOURCE: &str = "runtime's own image";
 
 /// `[runtime.sprites]`'s `memory` and `cpu`, a sprite's own; the machine
 /// the node runs on has nothing to give.
@@ -855,23 +887,26 @@ impl Driver for SpritesDriver {
                     },
                 }
             });
+        let promised = DESCRIBED.capabilities_in(&self.0.cfg);
         let isolation = policy.map(|rules| {
             let held: Vec<AddressRule> = rules.iter().filter_map(|r| r.clone().ok()).collect();
-            let only_node = !rules.is_empty()
+            let as_written = !rules.is_empty()
                 && rules.iter().all(Result::is_ok)
                 && expected
                     .as_ref()
                     .is_none_or(|(want, _)| same_rules(&held, want));
             Capabilities {
-                route: match only_node {
-                    true => Route::NodeOnly,
+                // As written is no more than the configuration promises:
+                // the hub's shared addresses are no route to the node alone.
+                route: match as_written {
+                    true => promised.route,
                     false => Route::Unverified,
                 },
-                dns: match only_node {
+                dns: match as_written {
                     true => Dns::None,
                     false => Dns::ProviderOpen,
                 },
-                ..DESCRIBED.capabilities
+                ..promised
             }
         });
         let image = sprite
@@ -885,6 +920,9 @@ impl Driver for SpritesDriver {
             Some(image) => Err(failed(format!(
                 "sprite {name} runs {image}, which names no digest"
             ))),
+            None if self.own().image_for(&self.0.cfg).is_none() => Ok(ImageIdentity::Provider {
+                image: table::SPRITES_IMAGE.into(),
+            }),
             None => Err(failed(format!(
                 "sprite {name} runs Sprites' own image, not one the node named"
             ))),
@@ -920,30 +958,35 @@ impl Driver for SpritesDriver {
     /// stock base, by its linux/amd64 digest, where no other runtime of the
     /// node has: the node holds every runtime's sessions until the base is
     /// pinned, and a node whose only runtime is this one would otherwise
-    /// never be.
+    /// never be. Where every sprite runs Sprites' own image the base is
+    /// only what the node keys its sessions on, so it is pinned as
+    /// configured, without asking its registry for an image no sprite runs.
     async fn converge(&self, _cfg: &Config, _rebuild: bool) -> Result<bool, BoundaryError> {
         if crate::sandbox_images::active_base().is_some() {
             return Ok(false);
         }
         let configured = self.0.cfg.sandbox.base_image_ref();
+        if self.own().image_for(&self.0.cfg).is_none() {
+            tracing::info!(
+                image = %configured,
+                "sprites run Sprites' own image; the sandbox base is pinned as configured"
+            );
+            crate::sandbox_images::pin(&configured, &configured);
+            return Ok(true);
+        }
         let registry = crate::boundary::registry::Registry::new(None);
-        let resolved = crate::sandbox_images::resolve_base(&registry, &configured, bootstrap::ARCH)
+        let pinned = crate::sandbox_images::resolve_base(&registry, &configured, bootstrap::ARCH)
             .await
-            .map_err(|error| format!("pin the sandbox base {configured}: {error}"));
-        let pinned = match (resolved, self.own().image_for(&self.0.cfg)) {
-            (Ok(Some(pinned)), _) => pinned,
-            // A sprite runs Sprites' own image, so the base is only what
-            // the node keys its sessions on: named as configured.
-            (_, None) => configured.clone(),
-            (Ok(None), Some(_)) => {
-                return Err(BoundaryError::Other(format!(
+            .map_err(|error| {
+                BoundaryError::Other(format!("pin the sandbox base {configured}: {error}"))
+            })?
+            .ok_or_else(|| {
+                BoundaryError::Other(format!(
                     "the sandbox base {configured} is only in a local image store, which no \
                      sprite pulls from: set [sandbox] base_image to an image in a registry, or \
                      runtime.sprites.image = \"sprites\""
-                )))
-            }
-            (Err(error), Some(_)) => return Err(BoundaryError::Other(error)),
-        };
+                ))
+            })?;
         tracing::info!(image = %pinned, "pinned the sandbox base for linux/amd64");
         crate::sandbox_images::pin(&configured, &pinned);
         Ok(true)
@@ -961,6 +1004,31 @@ impl Driver for SpritesDriver {
 
     fn harness_host(&self) -> String {
         GATEWAY_HOST.into()
+    }
+
+    fn checked_by_serving_node(&self) -> Option<String> {
+        self.own().relay.then(|| {
+            "runtime.sprites.relay: sprites dial this node through its hub relay stream \
+             ([mesh.sandbox_relay]), which only the serving node (`tracon serve`) holds"
+                .to_string()
+        })
+    }
+
+    fn probe_refused(&self) -> Option<String> {
+        Some(
+            "a sprite fetches this release's harness bundle itself and dials the serving \
+             node (runtime.sprites.listen, or its hub relay stream), which a probe cannot \
+             stand in for: `tracon check-boundary --deep` asks the running node to check \
+             Sprites, starting a probe sprite and removing it"
+                .to_string(),
+        )
+    }
+
+    fn own_image(&self) -> Option<(String, &'static str)> {
+        self.own()
+            .image_for(&self.0.cfg)
+            .is_none()
+            .then(|| (table::SPRITES_IMAGE.to_string(), SPRITES_IMAGE_SOURCE))
     }
 
     /// As Apple's: the grant's proxy is the sprite's egress tunnel, which

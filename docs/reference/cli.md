@@ -52,7 +52,8 @@ port-forward, say) is driven from a machine that runs its own; with `TRACON_STAT
 set and no identity in it, only an explicit `TRACON_URL` is written to. `TRACON_URL` and
 `TRACON_TOKEN` point the commands at a remote node. The ones that act on this machine
 itself ignore both: `setup`, `update`, `check-boundary` (which asks this machine's node only when
-that node holds the Kubernetes sandbox port), `service`, `enroll`, `mesh id`,
+that node holds the Kubernetes sandbox port or, for Sprites through the hub relay, the
+relay stream; with no node running, the latter fails saying to start it), `service`, `enroll`, `mesh id`,
 `credential import|ls|rm`, `policy keygen|init|sign|show`, and `session show` and
 `data show`, which read a file and need no node at all. `--help` on any of them says more.
 

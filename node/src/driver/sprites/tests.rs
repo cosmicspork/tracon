@@ -361,9 +361,64 @@ async fn sprites_own_image_is_used_when_the_token_may_not_choose() {
         .rfind(|s| s.method == "POST" && s.path == "/v1/sprites")
         .unwrap();
     assert!(made.body["config"].get("image_url").is_none());
-    // Not an image the node named: the observed identity says so.
+    // Not an image the node named: the observed identity, the promise the
+    // checks and placement read, and what a session reports all say so.
     let observed = d.observe(&handle).await.unwrap();
-    assert!(observed.image.is_err());
+    assert_eq!(
+        observed.image.unwrap(),
+        ImageIdentity::Provider {
+            image: "sprites".into()
+        }
+    );
+    assert_eq!(
+        observed.isolation.unwrap().image_identity,
+        ImageIdentityKind::Provider
+    );
+    let cfg = config("image = \"sprites\"");
+    assert_eq!(
+        DESCRIBED.capabilities_in(&cfg).image_identity,
+        ImageIdentityKind::Provider
+    );
+    assert_eq!(
+        d.own_image(),
+        Some(("sprites".to_string(), SPRITES_IMAGE_SOURCE))
+    );
+    let required = crate::provider::requirements::Requirements {
+        image_identity: Some(vec![ImageIdentityKind::Exact]),
+        ..Default::default()
+    };
+    assert!(required.check(&DESCRIBED.capabilities_in(&cfg)).is_err());
+
+    // The node's own base, by digest: exact, and nothing of the runtime's.
+    let node_image = config("");
+    assert_eq!(
+        DESCRIBED.capabilities_in(&node_image).image_identity,
+        ImageIdentityKind::Exact
+    );
+    assert!(required
+        .check(&DESCRIBED.capabilities_in(&node_image))
+        .is_ok());
+    assert_eq!(driver(&stub, &node_image).own_image(), None);
+    // Nor is a sprite a probe's to make: the running node's deep check is.
+    assert!(d.probe_refused().unwrap().contains("check-boundary --deep"));
+}
+
+/// Where every sprite runs Sprites' own image, the base is pinned as
+/// configured, its registry never asked for an image no sprite runs.
+#[tokio::test]
+async fn the_base_is_not_looked_up_for_sprites_own_image() {
+    let stub = Stub::start().await;
+    let mut cfg = (*config("image = \"sprites\"")).clone();
+    cfg.sandbox.base_image = Some("registry.invalid/never/asked:1".into());
+    let cfg = Arc::new(cfg);
+    let d = driver(&stub, &cfg);
+    crate::sandbox_images::unpin_for_test();
+    assert!(d.converge(&cfg, false).await.unwrap());
+    assert_eq!(
+        crate::sandbox_images::active_base().as_deref(),
+        Some(cfg.sandbox.base_image_ref().as_str())
+    );
+    crate::sandbox_images::unpin_for_test();
 }
 
 #[tokio::test]
@@ -673,6 +728,32 @@ async fn the_deep_check_probes_a_sprite_and_removes_it() {
     let egress = egress.unwrap_or_else(|| panic!("{report:?}"));
     assert!(!egress.ok);
     assert!(stub.names().is_empty());
+}
+
+/// Through the hub relay with no address of the node's own, a sprite's
+/// policy allows the hub's addresses, which a hub behind a CDN shares: the
+/// route is not the node's alone, and nothing says it is.
+#[test]
+fn a_route_through_the_hubs_addresses_is_unverified() {
+    let relayed = Config::from_toml(
+        "[runtime.sprites]\ncredential = \"sprites\"\nrelay = true\nlisten = \"127.0.0.1:0\"\n\
+         [mesh.sandbox_relay]\nenabled = true\ntarget = \"127.0.0.1:0\"\n",
+        std::path::Path::new("node.toml"),
+    )
+    .unwrap();
+    assert!(through_shared_addresses(table::settings(&relayed)));
+    assert_eq!(DESCRIBED.capabilities_in(&relayed).route, Route::Unverified);
+    let required = crate::provider::requirements::Requirements::client_work();
+    assert!(required
+        .check(&DESCRIBED.capabilities_in(&relayed))
+        .is_err());
+    // The relay with an address of the node's own, or the address alone,
+    // is the node's route.
+    for direct in [config("relay = true"), config("")] {
+        assert!(!through_shared_addresses(table::settings(&direct)));
+        assert_eq!(DESCRIBED.capabilities_in(&direct).route, Route::NodeOnly);
+        assert!(required.check(&DESCRIBED.capabilities_in(&direct)).is_ok());
+    }
 }
 
 #[tokio::test]
