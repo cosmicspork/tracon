@@ -6,8 +6,10 @@
 
 use std::io;
 use std::path::Path;
+use std::pin::Pin;
+use std::task::{Context, Poll};
 
-use tokio::io::{copy, AsyncRead, AsyncWrite, AsyncWriteExt};
+use tokio::io::{copy, AsyncRead, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::net::UnixStream;
 
 /// Connect to the unix socket at `path` and copy `input` to it and it to
@@ -41,7 +43,7 @@ pub async fn relay(
         copied.and(shut)
     });
     let mut outbound = Box::pin(async {
-        copy(&mut from_socket, &mut output).await?;
+        copy(&mut ResetIsEnd(&mut from_socket), &mut output).await?;
         output.shutdown().await
     });
     let result = tokio::select! {
@@ -63,6 +65,30 @@ fn peer_closed(error: &io::Error) -> bool {
         error.kind(),
         io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset
     )
+}
+
+/// Reads the socket, taking a reset as its end.
+///
+/// A listener that closes with input still unread resets the connection, and
+/// the kernel reports that only after everything it sent has been read. It is
+/// still an end, not a failure, and it must read as one: `copy` reads ahead
+/// while a slow `output` holds the last of the reply in its buffer, and an
+/// error from that read would drop what it holds.
+struct ResetIsEnd<R>(R);
+
+impl<R: AsyncRead + Unpin> AsyncRead for ResetIsEnd<R> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        match Pin::new(&mut self.0).poll_read(cx, buf) {
+            Poll::Ready(Err(error)) if error.kind() == io::ErrorKind::ConnectionReset => {
+                Poll::Ready(Ok(()))
+            }
+            read => read,
+        }
+    }
 }
 
 #[cfg(test)]
