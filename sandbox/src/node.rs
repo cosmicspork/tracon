@@ -332,7 +332,8 @@ pub trait Opener: Send + Sync + 'static {
     /// How long the handshake on what it opened may take, when that is more
     /// than [`ServerOptions::handshake_timeout`]: an opener that returns
     /// before its transport is up spends part of it getting there. `None`
-    /// keeps the server's.
+    /// keeps the server's. Either way an attempt ends where the caller's
+    /// `within` does.
     fn handshake_within(&self) -> Option<Duration> {
         None
     }
@@ -424,7 +425,8 @@ impl SandboxServer {
 
     /// Connect to a listening sandbox through whatever `opener` opens, and
     /// run the handshake, trying again at the opener's pace until `within`
-    /// has passed.
+    /// has passed. Each attempt (opening, then the handshake within its
+    /// allowance) is cut off where `within` ends, so this returns by then.
     ///
     /// A relay may accept the connection before anything inside listens and
     /// then close it, so a connection that ends before TLS completes is
@@ -452,10 +454,14 @@ impl SandboxServer {
             .unwrap_or(self.options.handshake_timeout);
         let mut delay = first;
         loop {
-            let attempt = match opener.open().await {
-                Ok(io) => self.accept_bound_within(io, bound, handshake).await,
-                Err(error) => Err(SandboxError::Io(error)),
-            };
+            let attempt = tokio::time::timeout_at(deadline, async {
+                match opener.open().await {
+                    Ok(io) => self.accept_bound_within(io, bound, handshake).await,
+                    Err(error) => Err(SandboxError::Io(error)),
+                }
+            })
+            .await
+            .unwrap_or(Err(SandboxError::Timeout));
             match attempt {
                 Ok(accepted) => return Ok(accepted),
                 Err(
@@ -2298,15 +2304,35 @@ mod tests {
         }
     }
 
-    /// Opens streams nothing ever answers on.
+    /// Opens streams nothing ever answers on, or (`hangs`) never opens.
     struct Silent {
         within: Option<Duration>,
+        hangs: bool,
+        opened: Mutex<Vec<tokio::time::Instant>>,
         held: Mutex<Vec<tokio::io::DuplexStream>>,
+    }
+
+    impl Silent {
+        fn new(within: Option<Duration>, hangs: bool) -> Arc<Self> {
+            Arc::new(Silent {
+                within,
+                hangs,
+                opened: Mutex::default(),
+                held: Mutex::default(),
+            })
+        }
     }
 
     #[async_trait::async_trait]
     impl Opener for Silent {
         async fn open(&self) -> io::Result<BoxedIo> {
+            self.opened
+                .lock()
+                .unwrap()
+                .push(tokio::time::Instant::now());
+            if self.hangs {
+                std::future::pending::<()>().await;
+            }
             let (ours, theirs) = tokio::io::duplex(1024);
             self.held.lock().unwrap().push(theirs);
             Ok(Box::new(ours))
@@ -2326,18 +2352,37 @@ mod tests {
         let identity = NodeIdentity::generate().unwrap();
         let server = SandboxServer::new(&identity, ServerOptions::default()).unwrap();
         assert_eq!(server.options().handshake_timeout, Duration::from_secs(10));
+        let (first, _) = Silent::new(None, false).pacing();
         for (within, waited) in [
             (None, Duration::from_secs(10)),
             (Some(Duration::from_secs(30)), Duration::from_secs(30)),
         ] {
-            let opener = Arc::new(Silent {
-                within,
-                held: Mutex::default(),
-            });
-            let started = tokio::time::Instant::now();
-            let refused = server.connect_with(opener, Duration::ZERO).await;
+            let opener = Silent::new(within, false);
+            let refused = server
+                .connect_with(opener.clone(), Duration::from_secs(45))
+                .await;
             assert!(matches!(refused, Err(SandboxError::Timeout)), "{within:?}");
-            assert_eq!(started.elapsed(), waited, "{within:?}");
+            // The first attempt had the whole allowance, then a pause.
+            let opened = opener.opened.lock().unwrap().clone();
+            assert_eq!(opened[1] - opened[0], waited + first, "{within:?}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_attempt_ends_where_within_does() {
+        let identity = NodeIdentity::generate().unwrap();
+        let server = SandboxServer::new(&identity, ServerOptions::default()).unwrap();
+        // A handshake allowed longer than the caller waits, and an opener
+        // that never returns.
+        for (allowance, hangs) in [(Some(Duration::from_secs(30)), false), (None, true)] {
+            let opener = Silent::new(allowance, hangs);
+            let started = tokio::time::Instant::now();
+            let refused = server
+                .connect_with(opener.clone(), Duration::from_secs(2))
+                .await;
+            assert!(matches!(refused, Err(SandboxError::Timeout)), "{hangs}");
+            assert_eq!(started.elapsed(), Duration::from_secs(2), "{hangs}");
+            assert_eq!(opener.opened.lock().unwrap().len(), 1, "{hangs}");
         }
     }
 
