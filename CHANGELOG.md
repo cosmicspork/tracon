@@ -1,5 +1,46 @@
 # Changelog
 
+## [0.81.0](https://github.com/cosmicspork/tracon/compare/v0.80.0...v0.81.0) (2026-12-19)
+
+
+### ⚠ BREAKING CHANGES
+
+* **placement:** client = true is refused at load; use require route and dns ([#1647](https://github.com/cosmicspork/tracon/issues/1647))
+* **config:** a runtime is a [runtime.<name>] table with a driver; [runtime] kind is refused and no runtime is chosen from the host ([#1636](https://github.com/cosmicspork/tracon/issues/1636))
+* **node:** DigitalOcean sandboxes and their templates are removed; [digitalocean] and [placement] digitalocean are ignored ([#1627](https://github.com/cosmicspork/tracon/issues/1627))
+
+### Features
+
+* **cli:** add `tracon update` for standalone node installs ([#1625](https://github.com/cosmicspork/tracon/issues/1625)) ([82ecc45](https://github.com/cosmicspork/tracon/commit/82ecc457b959e1ad9824f8c519533227317ee9a5))
+* **config:** a runtime is a [runtime.&lt;name&gt;] table with a driver; [runtime] kind is refused and no runtime is chosen from the host ([#1636](https://github.com/cosmicspork/tracon/issues/1636)) ([6866c65](https://github.com/cosmicspork/tracon/commit/6866c6554c661d1e95e55525f4e5af459d538a22))
+* **desktop:** show the waiting count on the Dock, the tray, the KDE taskbar, the browser tab and the installed web app ([#1639](https://github.com/cosmicspork/tracon/issues/1639)) ([b66cc89](https://github.com/cosmicspork/tracon/commit/b66cc899c79c3581d25a2a50d70859fb0865aa0b))
+* **node:** a runtime with no image builder runs build steps in a sandbox ([#1640](https://github.com/cosmicspork/tracon/issues/1640)) ([a6af402](https://github.com/cosmicspork/tracon/commit/a6af4022fafc77670806f124bb2b620de6807dee))
+* **node:** DigitalOcean sandboxes and their templates are removed; [digitalocean] and [placement] digitalocean are ignored ([#1627](https://github.com/cosmicspork/tracon/issues/1627)) ([52c195d](https://github.com/cosmicspork/tracon/commit/52c195d89c7922bc7d46426b9da0ae2959b6d1ea))
+* **placement:** a node may declare several runtimes, tried in the order [placement] order gives ([#1643](https://github.com/cosmicspork/tracon/issues/1643)) ([b21c06d](https://github.com/cosmicspork/tracon/commit/b21c06dc5e9ca398c31071577368ea055d90e876))
+* **runtime:** Fly Sprites as a runtime ([runtime.sprites]) ([#1645](https://github.com/cosmicspork/tracon/issues/1645)) ([a5113dc](https://github.com/cosmicspork/tracon/commit/a5113dcdcde35884930063542aa4af0263911c81))
+* **runtime:** the node dials into its sprites, which then reach nothing ([runtime.sprites] dial) ([#1651](https://github.com/cosmicspork/tracon/issues/1651)) ([e2c2dc0](https://github.com/cosmicspork/tracon/commit/e2c2dc068b6ab7eb38cf6b27a5f99a176f803eeb))
+* **sandbox:** a node's own build steps make a tools image every repository starts from ([#1642](https://github.com/cosmicspork/tracon/issues/1642)) ([e77267c](https://github.com/cosmicspork/tracon/commit/e77267c988549fd16601c258862bcfdfc8497f48))
+* **sandbox:** a stdio relay and connections opened by any command ([#1644](https://github.com/cosmicspork/tracon/issues/1644)) ([45c960d](https://github.com/cosmicspork/tracon/commit/45c960d666d2cec2c7808bde8d191148daf72bf7))
+* **session:** a waiting session's sandbox is paused where its runtime can, and released after an hour or when the node needs the room ([#1641](https://github.com/cosmicspork/tracon/issues/1641)) ([a9802f9](https://github.com/cosmicspork/tracon/commit/a9802f979056282209ce565bc0a30e37aad33dd4))
+
+
+### Bug Fixes
+
+* **runtime:** a sprite's harness reaches the node's gateway directly ([#1648](https://github.com/cosmicspork/tracon/issues/1648)) ([c55550d](https://github.com/cosmicspork/tracon/commit/c55550dfc88addc6757a9605ac8e583ce2a859a4))
+* **runtime:** Sprites report the image they run and an unverified route through a hub's shared addresses ([#1649](https://github.com/cosmicspork/tracon/issues/1649)) ([6798fa5](https://github.com/cosmicspork/tracon/commit/6798fa5900f0f9aecd9aa82c219f61220eab7990))
+* **sandbox:** a listening supervisor takes the node's next connection at once and is not ended by a stranger on its socket ([#1650](https://github.com/cosmicspork/tracon/issues/1650)) ([519efe6](https://github.com/cosmicspork/tracon/commit/519efe68e53374abfb15e8a094fa4a35a51bb585))
+* **sandbox:** command openers hide split and encoded secrets, and a connect attempt ends within its limit ([#1646](https://github.com/cosmicspork/tracon/issues/1646)) ([e3fe719](https://github.com/cosmicspork/tracon/commit/e3fe7196ccc48853c0b0ef8ce87ae3cecbbf5fc3))
+
+
+### Performance Improvements
+
+* **runtime:** a dial-in sprite fetches this release's bundle itself before it is closed off ([#1652](https://github.com/cosmicspork/tracon/issues/1652)) ([72475bb](https://github.com/cosmicspork/tracon/commit/72475bb7e0ab1380ad88d88d06c7d8c05781a603))
+
+
+### Code Refactoring
+
+* **placement:** client = true is refused at load; use require route and dns ([#1647](https://github.com/cosmicspork/tracon/issues/1647)) ([7fd7a6c](https://github.com/cosmicspork/tracon/commit/7fd7a6cf2879b3a9c4f5139a6359adb0404dac02))
+
 ## [0.80.0](https://github.com/cosmicspork/tracon/compare/v0.79.0...v0.80.0) (2026-12-17)
 
 
