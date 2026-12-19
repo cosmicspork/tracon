@@ -1519,6 +1519,32 @@ mod tests {
         assert_eq!(errors[0].key, "placement.repo.forbid_digitalocean");
     }
 
+    /// `client` under a placement entry is retired for its `require`
+    /// table: an edit that sets it is refused by name, and one that removes
+    /// it is how the operator clears it out.
+    #[test]
+    fn an_edit_setting_a_retired_placement_client_key_is_refused_and_removing_it_is_not() {
+        for key in ["placement.channel.acme.client", "placement.repo[0].client"] {
+            let errors = check_named(&[op_set(key, toml::Value::Boolean(true))], Editor::Local);
+            assert_eq!(errors.len(), 1, "{key}");
+            assert!(
+                errors[0].message.contains("not a node.toml key"),
+                "{key}: {}",
+                errors[0].message
+            );
+            assert!(
+                check_named(&[Op::remove(KeyPath::parse(key).unwrap())], Editor::Local).is_empty(),
+                "{key}"
+            );
+        }
+        let entry: toml::Table = toml::from_str("path = \"/x\"\nclient = true").unwrap();
+        let errors = check_named(
+            &[Op::append(KeyPath::keys(&["placement", "repo"]), entry)],
+            Editor::Local,
+        );
+        assert_eq!(errors[0].key, "placement.repo.client");
+    }
+
     /// The SPA's screenshots and UI audit render the settings form from
     /// `spa/fixtures/config.json`; its schema is this one, so the form they
     /// show is the form a node serves. `TRACON_WRITE_FIXTURES=1` rewrites it.

@@ -1766,6 +1766,44 @@ checks = []
         assert!(store.config_audit_recent(10).unwrap().is_empty());
     }
 
+    /// A file that still holds the retired `client` key under a placement
+    /// entry is refused by any edit that leaves it there, naming it; the
+    /// edit that swaps it for its `require` replacement loads.
+    #[test]
+    fn an_edit_that_keeps_a_retired_placement_client_key_is_refused() {
+        let text = "[[placement.repo]]\npath = \"github.com/x/y\"\nclient = true\n";
+        let file = Path::new("node.toml");
+        let err = preview_of(file, text, &[set("node_name", "n")], HostRules::NEUTRAL)
+            .err()
+            .unwrap();
+        assert!(matches!(err, EditError::Invalid(_)), "{err}");
+        assert!(
+            err.to_string()
+                .contains("placement.repo.client (github.com/x/y) is retired"),
+            "{err}"
+        );
+        let swapped = preview_of(
+            file,
+            text,
+            &[
+                Op::remove(KeyPath::parse("placement.repo[0].client").unwrap()),
+                set("placement.repo[0].require.route", vec!["node-only"]),
+                set("placement.repo[0].require.dns", vec!["none", "node"]),
+            ],
+            HostRules::NEUTRAL,
+        )
+        .unwrap();
+        assert!(!swapped.text.contains("client"), "{}", swapped.text);
+        assert_eq!(
+            swapped.config.placement.repo[0]
+                .require
+                .dns
+                .as_ref()
+                .map(Vec::len),
+            Some(2)
+        );
+    }
+
     #[test]
     fn a_file_that_does_not_parse_is_never_rewritten() {
         let broken = "[mesh\nhub_url = \n";

@@ -335,9 +335,12 @@ mod tests {
     }
 
     #[test]
-    fn client_work_runs_on_a_provider_that_meets_it() {
-        let client = Requirements::client_work();
-        assert_eq!(placed(&place(&[free(Podman)], &client)), Some(Podman));
+    fn work_held_to_the_node_runs_on_a_provider_that_meets_it() {
+        let held = Requirements {
+            dns: Some(vec![Dns::None, Dns::Node]),
+            ..node_only()
+        };
+        assert_eq!(placed(&place(&[free(Podman)], &held)), Some(Podman));
         let open = Candidate {
             capabilities: Capabilities {
                 dns: Dns::ProviderOpen,
@@ -345,7 +348,7 @@ mod tests {
             },
             ..free(Podman)
         };
-        let p = place(&[open], &client);
+        let p = place(&[open], &held);
         let Placement::Refuse { reason } = p else {
             panic!("{p:?}")
         };

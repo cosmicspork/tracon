@@ -2,8 +2,9 @@
 //! on, and the `[placement]` table that says so.
 //!
 //! ```toml
-//! [placement.channel.acme]
-//! client = true                      # client work: the stricter defaults
+//! [placement.channel.acme.require]
+//! route = ["node-only"]
+//! dns = ["none", "node"]
 //!
 //! [[placement.repo]]
 //! path = "github.com/acme/site"
@@ -15,10 +16,9 @@
 //! Each requirement is the set of values it accepts; a capability left out
 //! accepts any. `memory` is no capability but a floor on the sandbox's
 //! memory, which Podman and Apple meet by making the sandbox at least that
-//! big; it never refuses a provider. Where a channel, a repository and the client defaults all
-//! speak, a provider must satisfy every one of them: the stricter wins, and
-//! nothing a repository says loosens what its channel or its being client
-//! work requires.
+//! big; it never refuses a provider. Where a channel and a repository both
+//! speak, a provider must satisfy each of them: the stricter wins, and
+//! nothing a repository says loosens what its channel requires.
 //!
 //! `order` names the node's runtimes in the order a session tries them
 //! (`[placement] order`); a channel or a repository may give its own, and
@@ -61,9 +61,6 @@ pub struct Requirements {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ChannelPlacement {
-    /// Client work: held to [`Requirements::client_work`] as well.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub client: bool,
     pub require: Requirements,
     /// The runtimes its sessions try, first first, in place of the node's
     /// `[placement] order`. Empty: the node's.
@@ -77,9 +74,6 @@ pub struct ChannelPlacement {
 #[serde(default, deny_unknown_fields)]
 pub struct RepoPlacement {
     pub path: PathBuf,
-    /// Client work: held to [`Requirements::client_work`] as well.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub client: bool,
     pub require: Requirements,
     /// The runtimes its sessions try, first first, in place of its
     /// channel's order and the node's. Empty: theirs.
@@ -105,7 +99,6 @@ pub struct Placement {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Resolved {
     pub requirements: Requirements,
-    pub client: bool,
 }
 
 /// Every accept list, by capability name, for one generic walk.
@@ -149,16 +142,6 @@ impl Requirements {
     /// Any verified provider: what personal work is held to.
     pub fn any() -> Self {
         Self::default()
-    }
-
-    /// Client work: the sandbox may reach nothing but the node, and no
-    /// resolver may carry names out.
-    pub fn client_work() -> Self {
-        Self {
-            route: Some(vec![Route::NodeOnly]),
-            dns: Some(vec![Dns::None, Dns::Node]),
-            ..Self::default()
-        }
     }
 
     /// What both `self` and `other` accept. A capability both constrain
@@ -263,22 +246,14 @@ impl Placement {
                 .iter()
                 .find(|entry| crate::config::repo_path_matches(&entry.path, repo))
         });
-        let client = on_channel.is_some_and(|c| c.client) || on_repo.is_some_and(|r| r.client);
-        let mut requirements = if client {
-            Requirements::client_work()
-        } else {
-            Requirements::any()
-        };
+        let mut requirements = Requirements::any();
         if let Some(c) = on_channel {
             requirements = requirements.and(&c.require);
         }
         if let Some(r) = on_repo {
             requirements = requirements.and(&r.require);
         }
-        Resolved {
-            requirements,
-            client,
-        }
+        Resolved { requirements }
     }
 
     /// The runtimes a session on `channel`, in `repo` when it has one,
@@ -351,10 +326,10 @@ pub fn validate_order(placement: &Placement, declared: &[String]) -> Result<(), 
 }
 
 /// Refuse a `[placement]` table the node could not honour: a memory floor
-/// that is not a size, an accept list that accepts nothing, a repository entry with no path or named twice, or
-/// requirements that leave a client entry nothing to run on.
+/// that is not a size, an accept list that accepts nothing, or a repository
+/// entry with no path or named twice.
 pub fn validate(placement: &Placement) -> Result<(), String> {
-    let held = |what: String, client: bool, require: &Requirements| {
+    let held = |what: String, require: &Requirements| {
         if let Some(why) = require.bad_memory() {
             return Err(format!("placement {what}: {why}"));
         }
@@ -363,31 +338,17 @@ pub fn validate(placement: &Placement) -> Result<(), String> {
                 "placement {what}: require.{field} accepts nothing; leave it out to accept any"
             ));
         }
-        let effective = if client {
-            Requirements::client_work().and(require)
-        } else {
-            require.clone()
-        };
-        if let Some(field) = effective.empty_list() {
-            return Err(format!(
-                "placement {what}: require.{field} accepts nothing client work may run on"
-            ));
-        }
         Ok(())
     };
     for (name, entry) in &placement.channel {
-        held(format!("channel {name}"), entry.client, &entry.require)?;
+        held(format!("channel {name}"), &entry.require)?;
     }
     let mut seen: Vec<PathBuf> = Vec::new();
     for entry in &placement.repo {
         if entry.path.as_os_str().is_empty() {
             return Err("placement repo entry has no path: name the repository it is for".into());
         }
-        held(
-            format!("repo {}", entry.path.display()),
-            entry.client,
-            &entry.require,
-        )?;
+        held(format!("repo {}", entry.path.display()), &entry.require)?;
         let path = crate::config::expand_home(&entry.path);
         if seen.contains(&path) {
             return Err(format!(
@@ -399,6 +360,56 @@ pub fn validate(placement: &Placement) -> Result<(), String> {
         seen.push(path);
     }
     Ok(())
+}
+
+/// What `client = true` stood for, spelled as the table that replaced it.
+const CLIENT_REPLACEMENT: &str = "route = [\"node-only\"] and dns = [\"none\", \"node\"]";
+
+/// Refuse a `client` key under a `[placement.channel.<name>]` or
+/// `[[placement.repo]]` entry, naming what replaced it. It is refused
+/// rather than ignored, whatever its value: ignored, `true` would quietly
+/// loosen what the operator held that work to.
+pub fn refuse_retired(value: &toml::Value) -> Result<(), String> {
+    let Some(placement) = value.get("placement") else {
+        return Ok(());
+    };
+    let mut refused = Vec::new();
+    let mut held = |key: String, require: String, set: Option<&toml::Value>| {
+        let Some(set) = set else { return };
+        let mut line =
+            format!("{key} is retired: use [{require}] {CLIENT_REPLACEMENT} in its place");
+        if set.as_bool() == Some(false) {
+            line.push_str(" (client = false asked nothing, so the line can simply go)");
+        }
+        refused.push(line);
+    };
+    if let Some(channels) = placement.get("channel").and_then(toml::Value::as_table) {
+        for (name, entry) in channels {
+            held(
+                format!("placement.channel.{name}.client"),
+                format!("placement.channel.{name}.require"),
+                entry.get("client"),
+            );
+        }
+    }
+    if let Some(repos) = placement.get("repo").and_then(toml::Value::as_array) {
+        for entry in repos {
+            let path = entry
+                .get("path")
+                .and_then(toml::Value::as_str)
+                .map(|path| format!(" ({path})"))
+                .unwrap_or_default();
+            held(
+                format!("placement.repo.client{path}"),
+                "placement.repo.require".into(),
+                entry.get("client"),
+            );
+        }
+    }
+    match refused.is_empty() {
+        true => Ok(()),
+        false => Err(refused.join("; ")),
+    }
 }
 
 #[cfg(test)]
@@ -433,6 +444,16 @@ mod tests {
         toml::from_str(text).unwrap()
     }
 
+    /// The sandbox may reach nothing but the node, and no resolver may
+    /// carry names out: what `client = true` stood for.
+    fn held_to_the_node() -> Requirements {
+        Requirements {
+            route: Some(vec![Route::NodeOnly]),
+            dns: Some(vec![Dns::None, Dns::Node]),
+            ..Requirements::default()
+        }
+    }
+
     #[test]
     fn personal_work_accepts_any_provider() {
         let any = Placement::default().resolve("personal", Some(Path::new("/src/blog")));
@@ -449,18 +470,21 @@ mod tests {
     }
 
     #[test]
-    fn client_work_requires_node_only_and_refuses_an_open_resolver() {
-        let client = Requirements::client_work();
-        assert!(client.check(&caps()).is_ok());
-        assert!(client
+    fn node_only_with_no_open_resolver_refuses_an_open_resolver() {
+        let held = held_to_the_node();
+        assert!(held.check(&caps()).is_ok());
+        assert!(held
             .check(&Capabilities {
                 dns: Dns::Node,
                 ..caps()
             })
             .is_ok());
-        let open = client.check(&open_vm()).unwrap_err();
-        assert!(open.contains("dns is provider-open"), "{open}");
-        let unverified = client
+        let open = held.check(&open_vm()).unwrap_err();
+        assert!(
+            open.contains("dns is provider-open, and none or node is required"),
+            "{open}"
+        );
+        let unverified = held
             .check(&Capabilities {
                 route: Route::Unverified,
                 ..caps()
@@ -471,41 +495,39 @@ mod tests {
     }
 
     #[test]
-    fn a_repository_marked_client_work_gets_the_client_defaults() {
+    fn a_repository_held_to_the_node_holds_only_its_own_sessions() {
         let p = parse(
             r#"
             [[repo]]
-            path = "github.com/hounddogreading/hounddogreading"
-            client = true
+            path = "github.com/acme/site"
+            [repo.require]
+            route = ["node-only"]
+            dns = ["none", "node"]
             "#,
         );
         let r = p.resolve(
             "personal",
-            Some(Path::new(
-                "/home/me/src/github.com/hounddogreading/hounddogreading",
-            )),
+            Some(Path::new("/home/me/src/github.com/acme/site")),
         );
-        assert!(r.client);
-        assert_eq!(r.requirements, Requirements::client_work());
+        assert_eq!(r.requirements, held_to_the_node());
         // Another repository on the same channel keeps the personal default.
         let other = p.resolve("personal", Some(Path::new("/home/me/src/blog")));
-        assert!(!other.client);
         assert_eq!(other.requirements, Requirements::any());
         // A session with no repository is held to the channel alone.
         assert_eq!(p.resolve("personal", None), Resolved::default());
     }
 
     #[test]
-    fn a_channel_marked_client_work_holds_every_repository_on_it() {
+    fn a_channel_held_to_the_node_holds_every_repository_on_it() {
         let p = parse(
             r#"
-            [channel.acme]
-            client = true
+            [channel.acme.require]
+            route = ["node-only"]
+            dns = ["none", "node"]
             "#,
         );
         let r = p.resolve("acme", Some(Path::new("/src/anything")));
-        assert!(r.client);
-        assert_eq!(r.requirements, Requirements::client_work());
+        assert_eq!(r.requirements, held_to_the_node());
         assert_eq!(p.resolve("personal", None), Resolved::default());
     }
 
@@ -513,10 +535,10 @@ mod tests {
     fn the_stricter_requirement_wins_and_a_repository_cannot_loosen_its_channel() {
         let p = parse(
             r#"
-            [channel.acme]
-            client = true
             [channel.acme.require]
             tier = ["container", "microvm"]
+            route = ["node-only"]
+            dns = ["none", "node"]
 
             [[repo]]
             path = "acme/site"
@@ -527,7 +549,7 @@ mod tests {
         );
         let r = p.resolve("acme", Some(Path::new("/src/acme/site")));
         assert_eq!(r.requirements.tier, Some(vec![Tier::Microvm]));
-        // The repository named provider-open; the client default did not.
+        // The repository named provider-open; its channel did not.
         assert_eq!(r.requirements.dns, Some(vec![Dns::None, Dns::Node]));
         assert_eq!(r.requirements.route, Some(vec![Route::NodeOnly]));
     }
@@ -607,7 +629,8 @@ mod tests {
             r#"
             [[repo]]
             path = "acme/site"
-            client = true
+            [repo.require]
+            route = ["node-only"]
             [[repo]]
             path = "site"
             [repo.require]
@@ -615,9 +638,11 @@ mod tests {
             "#,
         );
         let r = p.resolve("personal", Some(Path::new("/src/acme/site")));
-        assert!(r.client && r.requirements.tier.is_none());
+        assert_eq!(r.requirements.route, Some(vec![Route::NodeOnly]));
+        assert!(r.requirements.tier.is_none());
         let r = p.resolve("personal", Some(Path::new("/src/other/site")));
-        assert!(!r.client && r.requirements.tier == Some(vec![Tier::Microvm]));
+        assert!(r.requirements.route.is_none());
+        assert_eq!(r.requirements.tier, Some(vec![Tier::Microvm]));
         // Component-wise, as `[[repo]]` matches.
         assert_eq!(
             p.resolve("personal", Some(Path::new("/src/acme/website"))),
@@ -644,31 +669,78 @@ mod tests {
         assert!(toml::from_str::<Placement>("[channel.x.require]\nroute = [\"open\"]").is_err());
         assert!(toml::from_str::<Placement>("[channel.x.require]\nsandbox = [\"x\"]").is_err());
         assert!(toml::from_str::<Placement>("[channel.x]\nclinet = true").is_err());
+        // The retired shorthand is no field of either entry.
+        assert!(toml::from_str::<Placement>("[channel.x]\nclient = true").is_err());
+        assert!(toml::from_str::<Placement>("[[repo]]\npath = \"a/b\"\nclient = true").is_err());
     }
 
     #[test]
     fn validation_refuses_what_could_never_apply() {
         validate(&Placement::default()).unwrap();
         validate(&parse(
-            "[[repo]]\npath = \"acme/site\"\nclient = true\n[[repo]]\npath = \"blog\"",
+            "[[repo]]\npath = \"acme/site\"\n[repo.require]\nroute = [\"node-only\"]\n\
+             [[repo]]\npath = \"blog\"",
         ))
         .unwrap();
 
         let empty = validate(&parse("[channel.x.require]\ndns = []")).unwrap_err();
         assert!(empty.contains("require.dns accepts nothing"), "{empty}");
 
-        let starved = validate(&parse(
-            "[[repo]]\npath = \"acme/site\"\nclient = true\n[repo.require]\ndns = [\"provider-open\"]",
-        ))
-        .unwrap_err();
-        assert!(starved.contains("client work"), "{starved}");
-
-        let unnamed = validate(&parse("[[repo]]\nclient = true")).unwrap_err();
+        let unnamed =
+            validate(&parse("[[repo]]\n[repo.require]\nroute = [\"node-only\"]")).unwrap_err();
         assert!(unnamed.contains("no path"), "{unnamed}");
 
         let twice =
             validate(&parse("[[repo]]\npath = \"a/b\"\n[[repo]]\npath = \"a/b\"")).unwrap_err();
         assert!(twice.contains("named twice"), "{twice}");
+    }
+
+    /// `client`, true or false, under a channel or a repository entry
+    /// (inline as well), is refused naming the entry and its replacement.
+    #[test]
+    fn a_retired_client_key_is_refused_naming_its_replacement() {
+        let refused = |text: &str| refuse_retired(&toml::from_str(text).unwrap());
+        refused("").unwrap();
+        refused("[placement.channel.acme.require]\nroute = [\"node-only\"]").unwrap();
+        refused("[[placement.repo]]\npath = \"a/b\"").unwrap();
+
+        assert_eq!(
+            refused("[[placement.repo]]\npath = \"github.com/x/y\"\nclient = true").unwrap_err(),
+            "placement.repo.client (github.com/x/y) is retired: use [placement.repo.require] \
+             route = [\"node-only\"] and dns = [\"none\", \"node\"] in its place"
+        );
+        assert_eq!(
+            refused("[placement.channel.acme]\nclient = true").unwrap_err(),
+            "placement.channel.acme.client is retired: use [placement.channel.acme.require] \
+             route = [\"node-only\"] and dns = [\"none\", \"node\"] in its place"
+        );
+        for text in [
+            "[[placement.repo]]\npath = \"a/b\"\nclient = false",
+            "[placement.channel.acme]\nclient = false",
+        ] {
+            let why = refused(text).unwrap_err();
+            assert!(
+                why.contains("route = [\"node-only\"] and dns = [\"none\", \"node\"]"),
+                "{why}"
+            );
+            assert!(why.contains("client = false asked nothing"), "{why}");
+        }
+        let inline = "[placement]\nrepo = [{ path = \"a/b\", client = true }]\n\
+                      channel = { work = { client = true } }\n";
+        let why = refused(inline).unwrap_err();
+        assert!(
+            why.contains("placement.channel.work.client is retired"),
+            "{why}"
+        );
+        assert!(
+            why.contains("placement.repo.client (a/b) is retired"),
+            "{why}"
+        );
+        let unnamed = refused("[[placement.repo]]\nclient = true").unwrap_err();
+        assert!(
+            unnamed.starts_with("placement.repo.client is retired"),
+            "{unnamed}"
+        );
     }
 
     #[test]
@@ -697,11 +769,9 @@ mod tests {
         assert_eq!(floor("4Gi").and(&floor("2Gi")), floor("4Gi"));
         assert_eq!(floor("4Gi").and(&Requirements::any()), floor("4Gi"));
         assert_eq!(Requirements::any().and(&floor("2Gi")), floor("2Gi"));
-        // Client work keeps its floor.
+        // Requirements with no floor of their own keep the other's.
         assert_eq!(
-            Requirements::client_work()
-                .and(&floor("4Gi"))
-                .memory_bytes(),
+            held_to_the_node().and(&floor("4Gi")).memory_bytes(),
             Some(4 << 30)
         );
     }
@@ -715,7 +785,7 @@ mod tests {
         assert!(floor.check(&caps()).is_ok());
         assert!(floor.check(&open_vm()).is_ok());
         assert!(!floor.constrains_capabilities());
-        assert!(Requirements::client_work().constrains_capabilities());
+        assert!(held_to_the_node().constrains_capabilities());
     }
 
     fn names(list: &[&str]) -> Vec<String> {

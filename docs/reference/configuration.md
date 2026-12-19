@@ -454,15 +454,16 @@ driver = "podman"                   # after its driver (podman, apple, kubernete
                                     # or repository, from when DigitalOcean sandboxes could take a
                                     # session, are ignored with a line in the log
 # [placement.channel.acme]          # one channel's requirements
-# client = true                     # client work: route must be node-only, and no open resolver
 # order = ["kubernetes", "podman"]  # its sessions' order, in place of the node's
+# [placement.channel.acme.require]  # the same keys as [placement.repo.require], for every
+                                    # repository on the channel
+# route = ["node-only"]             # e.g. the sandbox reaches nothing but the node,
+# dns = ["none", "node"]            # and no resolver carries names out
 # [[placement.repo]]                # one repository's, matched as a [[repo]] path is
 # path = "github.com/acme/site"
-# client = true
 # order = ["podman", "kubernetes"]  # its sessions' order, before its channel's and the node's
 # [placement.repo.require]          # each capability's accepted values; left out, any. Where a
-                                    # channel, a repository and client work all speak, the
-                                    # stricter wins
+                                    # channel and a repository both speak, the stricter wins
 # tier = ["microvm"]                # container | microvm
 # route = ["node-only"]             # node-only | unverified
 # dns = ["none", "node"]            # none | node | provider-open
@@ -474,6 +475,10 @@ driver = "podman"                   # after its driver (podman, apple, kubernete
                                     # The larger of channel's and repository's wins. On Apple
                                     # and Podman it raises a sandbox's memory; it never refuses a
                                     # provider
+                                    # `client` under a channel or repository entry, true or
+                                    # false, is refused at load: write its require table's
+                                    # route = ["node-only"] and dns = ["none", "node"] in its
+                                    # place, or delete a client = false
 
                                     # [digitalocean] and [digitalocean.templates], which configured
                                     # DigitalOcean sandboxes and their templates, are ignored with a
