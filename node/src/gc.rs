@@ -1120,6 +1120,9 @@ pub async fn sweep_each(
     let mut items = Vec::new();
     let mut failed_volumes = HashSet::new();
     let mut staging_roots: Vec<std::path::PathBuf> = Vec::new();
+    // Runtimes that keep their trees in the node's own files store (Podman
+    // and Sprites on one node) list the same volumes: each is named once.
+    let mut listed_volumes = HashSet::new();
     for backend in backends {
         let backend = *backend;
         // Transfers first: one left behind holds its volume and its image.
@@ -1136,6 +1139,9 @@ pub async fn sweep_each(
             Err(error) => return Err(error.to_string()),
         };
         for volume in volumes {
+            if !listed_volumes.insert((volume.name.clone(), volume.superseded)) {
+                continue;
+            }
             let (remove, reason) = match volume.superseded {
                 true => classify_superseded(&volume.name, &owners),
                 false => classify_volume(&volume.name, volume.created_ms, &owners),
