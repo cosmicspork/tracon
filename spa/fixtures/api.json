@@ -1090,6 +1090,9 @@
     "public_origin": null,
     "offers": []
   },
+  "/api/transfers/waiting": {
+    "transfers": []
+  },
   "/api/external": {
     "enabled": false,
     "channels": [],
@@ -1160,6 +1163,9 @@
     "node_id": "",
     "public_origin": null,
     "offers": []
+  },
+  "/api/nodes/*/admin/transfers/waiting": {
+    "transfers": []
   },
   "/api/plugins": {
     "plugins": []

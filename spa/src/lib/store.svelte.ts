@@ -33,6 +33,7 @@ import type {
   Session,
   PinCard,
   PinOffers,
+  TransferWaiting,
 } from './types'
 
 const MAX_LIVE_EVENTS = 3000
@@ -67,6 +68,8 @@ class Store {
   private peerIssues = new Map<string, OperatorIssue[]>()
   private ownPins: PinCard[] = []
   private peerPins = new Map<string, PinCard[]>()
+  private ownTransfers: TransferWaiting[] = []
+  private peerTransfers = new Map<string, TransferWaiting[]>()
   private interventionPolls = 0
   private readingPeers = false
   /** The hub's reachability; null until the first fetch. */
@@ -92,6 +95,8 @@ class Store {
   issues = $state<OperatorIssue[]>([])
   /** Operator keys offered this node or a reachable peer that pins none yet (#1659). */
   pins = $state<(PinCard & { held_by?: string })[]>([])
+  /** Staged session packages waiting to be imported, here and on reachable peers (#1654). */
+  transfers = $state<(TransferWaiting & { held_by?: string })[]>([])
   /** Schedules kept here and each peer's as last reported (`/api/schedules`). */
   schedules = $state<Schedule[]>([])
   sessions = $state<Map<string, Session>>(new Map())
@@ -253,6 +258,7 @@ class Store {
       'review_detail',
       'schedules',
       'pin_offers',
+      'transfers',
     ] as const) {
       source.addEventListener(name, (m) => this.onFrame(JSON.parse((m as MessageEvent).data)))
     }
@@ -332,14 +338,16 @@ class Store {
   async refreshInterventions() {
     // Nothing to poll at a door that will not open; `refetch` resumes it.
     if (this.authRequired) return
-    const [questions, issues, pins] = await Promise.allSettled([
+    const [questions, issues, pins, transfers] = await Promise.allSettled([
       api.operatorQuestions(),
       api.operatorIssues(),
       api.pinOffers(),
+      api.waitingTransfers(),
     ])
     if (questions.status === 'fulfilled') this.ownQuestions = questions.value.questions
     if (issues.status === 'fulfilled') this.ownIssues = issues.value.issues
     if (pins.status === 'fulfilled') this.ownPins = pinCards(pins.value)
+    if (transfers.status === 'fulfilled') this.ownTransfers = transfers.value.transfers
     this.mergeInterventions()
     // Peers answer on their own time: one that is slow or asleep, behind a
     // mesh timeout, must not hold back this node's own lists, nor overlap
@@ -358,6 +366,7 @@ class Store {
     this.questions = withPeers(this.ownQuestions, this.peerQuestions)
     this.issues = withPeers(this.ownIssues, this.peerIssues)
     this.pins = withPeers(this.ownPins, this.peerPins)
+    this.transfers = withPeers(this.ownTransfers, this.peerTransfers)
   }
 
   /** Each reachable peer's own questions and issue drafts (#1299). A peer
@@ -369,27 +378,33 @@ class Store {
     const questions = new Map<string, OperatorQuestion[]>()
     const issues = new Map<string, OperatorIssue[]>()
     const pins = new Map<string, PinCard[]>()
+    const transfers = new Map<string, TransferWaiting[]>()
     await Promise.all(
       peers.map(async (peer) => {
-        const [q, i, p] = await Promise.allSettled([
+        const [q, i, p, t] = await Promise.allSettled([
           api.operatorQuestions(peer.id),
           api.operatorIssues(peer.id),
           api.pinOffers(peer.id),
+          api.waitingTransfers(peer.id),
         ])
         const keptQ = this.peerQuestions.get(peer.id)
         const keptI = this.peerIssues.get(peer.id)
         const keptP = this.peerPins.get(peer.id)
+        const keptT = this.peerTransfers.get(peer.id)
         if (q.status === 'fulfilled') questions.set(peer.id, q.value.questions)
         else if (keptQ) questions.set(peer.id, keptQ)
         if (i.status === 'fulfilled') issues.set(peer.id, i.value.issues)
         else if (keptI) issues.set(peer.id, keptI)
         if (p.status === 'fulfilled') pins.set(peer.id, pinCards(p.value))
         else if (keptP) pins.set(peer.id, keptP)
+        if (t.status === 'fulfilled') transfers.set(peer.id, t.value.transfers)
+        else if (keptT) transfers.set(peer.id, keptT)
       }),
     )
     this.peerQuestions = questions
     this.peerIssues = issues
     this.peerPins = pins
+    this.peerTransfers = transfers
   }
 
   /** Schedules, read again when the node says they changed and with the interventions. */
@@ -454,6 +469,9 @@ class Store {
     this.pins = []
     this.ownPins = []
     this.peerPins = new Map()
+    this.transfers = []
+    this.ownTransfers = []
+    this.peerTransfers = new Map()
     this.schedules = []
     this.authRequired = true
   }
@@ -577,6 +595,16 @@ class Store {
           .pinOffers()
           .then((d) => {
             this.ownPins = pinCards(d)
+            this.mergeInterventions()
+          })
+          .catch(() => {})
+        break
+      }
+      case 'transfers': {
+        void api
+          .waitingTransfers()
+          .then((d) => {
+            this.ownTransfers = d.transfers
             this.mergeInterventions()
           })
           .catch(() => {})

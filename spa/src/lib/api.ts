@@ -88,6 +88,7 @@ import type {
   TransferImport,
   TransferInboxItem,
   PinOffers,
+  TransferWaiting,
   TransferStage,
   WorkItem,
   WorkLinks,
@@ -427,6 +428,12 @@ export const api = {
   /** Forget an offer; it grants nothing, so a peer may send it. */
   rejectPin: (from: string, node = '') =>
     call<{ from: string; rejected: boolean }>('POST', nodePath(node, '/api/admin/operator-key/reject-pin'), { from }),
+  /** Staged packages waiting for you to import them, on this node or (`node`) a peer. */
+  waitingTransfers: (node = '') =>
+    call<{ transfers: TransferWaiting[] }>('GET', nodePath(node, '/api/transfers/waiting')),
+  /** Off the home queue; the package stays staged in the Import panel. */
+  dismissTransfer: (id: string, node = '') =>
+    call<void>('POST', nodePath(node, `/api/transfers/${encodeURIComponent(id)}/dismiss`)),
   /** Staged transfers on this node, or (`node`) on a peer. */
   transfers: (node = '') => call<{ transfers: TransferInboxItem[] }>('GET', nodePath(node, '/api/transfers')),
   importTransfer: (

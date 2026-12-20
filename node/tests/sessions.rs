@@ -8900,6 +8900,33 @@ async fn importing_a_package_with_history_recreates_the_branch_and_delivers_the_
         .await;
     assert_eq!(status, StatusCode::OK, "{staged}");
 
+    // #1654: staged and not imported, it waits in the home queue.
+    let (status, waiting) = h.call("GET", "/api/transfers/waiting", None).await;
+    assert_eq!(status, StatusCode::OK, "{waiting}");
+    let listed = &waiting["transfers"][0];
+    assert_eq!(listed["id"], json!(transfer.id()), "{waiting}");
+    assert_eq!(listed["kind"], "handoff");
+    assert_eq!(listed["branch"], "work");
+    assert_eq!(listed["files"], 1);
+    assert_eq!(listed["closes_source"], false);
+    assert_eq!(listed["needs_panel"], Value::Null);
+    // A second read lists it again: the list is the store's, not a one-off.
+    let (_, again) = h.call("GET", "/api/transfers/waiting", None).await;
+    assert_eq!(again["transfers"].as_array().unwrap().len(), 1);
+    // Dismissed: off the queue, still staged for the Import panel.
+    let (status, _) = h
+        .call(
+            "POST",
+            &format!("/api/transfers/{}/dismiss", transfer.id()),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, waiting) = h.call("GET", "/api/transfers/waiting", None).await;
+    assert_eq!(waiting["transfers"], json!([]), "dismissed: off the queue");
+    let (_, inbox) = h.call("GET", "/api/transfers", None).await;
+    assert_eq!(inbox["transfers"].as_array().unwrap().len(), 1, "{inbox}");
+
     let (status, imported) = h
         .call(
             "POST",
@@ -8908,6 +8935,8 @@ async fn importing_a_package_with_history_recreates_the_branch_and_delivers_the_
         )
         .await;
     assert_eq!(status, StatusCode::CREATED, "{imported}");
+    let (_, waiting) = h.call("GET", "/api/transfers/waiting", None).await;
+    assert_eq!(waiting["transfers"], json!([]), "imported: off the queue");
     assert_eq!(imported["history"], json!(true));
     assert_eq!(imported["branch"], json!("work"));
     assert_eq!(imported["session"]["branch"], json!("work"));

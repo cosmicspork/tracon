@@ -113,6 +113,10 @@ pub enum Frame {
     /// /api/operator-key/pin-offers`): one arrived, was accepted or was
     /// rejected. Read them again.
     PinOffers,
+    /// The staged packages waiting for the operator to import changed
+    /// (`GET /api/transfers/waiting`): one arrived, was imported, failed to
+    /// start or was dismissed. Read the list again.
+    Transfers,
 }
 
 impl Frame {
@@ -139,6 +143,7 @@ impl Frame {
             Frame::ReviewDetail { .. } => "review_detail",
             Frame::Schedules => "schedules",
             Frame::PinOffers => "pin_offers",
+            Frame::Transfers => "transfers",
         }
     }
 

@@ -453,6 +453,30 @@ export interface PinCard extends PinOffer {
   held_by?: string
 }
 
+/** A staged package waiting for you to import it (`GET /api/transfers/waiting`, #1654). */
+export interface TransferWaiting {
+  id: string
+  candidate_id: string
+  /** `move` closes its source once imported; `fork` is one that could not start by itself. */
+  kind: 'move' | 'handoff' | 'fork'
+  channel: string
+  origin_node: string
+  source_session: string | null
+  branch: string | null
+  created_ms: number
+  files: number
+  documents: number
+  memories: number
+  note: string
+  closes_source: boolean
+  /** Why a fork did not start by itself. */
+  start_error: string | null
+  /** Why the last import failed. */
+  import_error: string | null
+  /** What the panel's defaults cannot give (a budget to name): import from the panel. */
+  needs_panel: string | null
+}
+
 export interface TransferImport {
   transfer_id: string
   workspace_id: string
@@ -1984,6 +2008,7 @@ export type Frame =
   | { type: 'review_detail'; review_id: string }
   | { type: 'schedules' }
   | { type: 'pin_offers' }
+  | { type: 'transfers' }
 
 export const TERMINAL_STATES: SessionState[] = ['closed', 'killed_budget', 'failed']
 
