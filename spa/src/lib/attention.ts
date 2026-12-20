@@ -22,6 +22,7 @@ import type {
   Promotion,
   Review,
   Schedule,
+  TransferWaiting,
   Session,
 } from './types'
 
@@ -51,6 +52,7 @@ export type Thread =
   | (Base & { kind: 'issue'; issue: OperatorIssue })
   | (Base & { kind: 'promotion'; promotion: Promotion })
   | (Base & { kind: 'schedule'; schedule: Schedule })
+  | (Base & { kind: 'transfer'; transfer: TransferWaiting & { held_by?: string } })
   | (Base & { kind: 'paused'; session: Session })
 
 export interface Attention {
@@ -69,6 +71,8 @@ export interface AttentionInput {
   promotions?: Promotion[]
   /** Paused schedules wait on the operator to resume them. */
   schedules?: Schedule[]
+  /** Staged session packages waiting to be imported, each on the node that holds it. */
+  transfers?: (TransferWaiting & { held_by?: string })[]
   /** Sessions; those the node paused for the operator (`paused_for`) are decisions. */
   sessions?: Session[]
   nodes?: NodeInfo[]
@@ -85,7 +89,8 @@ const RANK: Record<Thread['kind'], number> = {
   issue: 3,
   paused: 4,
   promotion: 5,
-  schedule: 6,
+  transfer: 6,
+  schedule: 7,
 }
 
 export interface Verdict {
@@ -224,6 +229,19 @@ export function attention(input: AttentionInput): Attention {
       schedule,
       created_ms: schedule.paused.at_ms,
       ...(schedule.unreachable ? { lane: 'external' as const, reason: schedule.unreachable } : YOURS),
+    })
+  }
+
+  // A session moved, handed off or forked here waits until someone imports
+  // it; a move's source keeps running until then.
+  for (const transfer of input.transfers ?? []) {
+    const off = transfer.held_by ? held(transfer.held_by) : null
+    threads.push({
+      key: `transfer:${transfer.id}`,
+      kind: 'transfer',
+      transfer,
+      created_ms: transfer.created_ms,
+      ...(off !== null ? { lane: 'external' as const, reason: off } : YOURS),
     })
   }
 

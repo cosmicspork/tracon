@@ -1085,6 +1085,9 @@
   "/api/transfers": {
     "transfers": []
   },
+  "/api/transfers/waiting": {
+    "transfers": []
+  },
   "/api/external": {
     "enabled": false,
     "channels": [],
@@ -1149,6 +1152,9 @@
     "questions": []
   },
   "/api/nodes/*/admin/transfers": {
+    "transfers": []
+  },
+  "/api/nodes/*/admin/transfers/waiting": {
     "transfers": []
   },
   "/api/plugins": {

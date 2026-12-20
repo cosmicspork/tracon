@@ -14,6 +14,7 @@
   import DecisionCard from '../components/DecisionCard.svelte'
   import PromotionCard from '../components/PromotionCard.svelte'
   import ScheduleRow from '../components/ScheduleRow.svelte'
+  import TransferCard from '../components/TransferCard.svelte'
   import PausedSessionCard from '../components/PausedSessionCard.svelte'
   import ReviewCard from '../components/ReviewCard.svelte'
   import SessionRow from '../components/SessionRow.svelte'
@@ -70,6 +71,7 @@
       issues: store.issues,
       promotions: store.queue.promotions,
       schedules: store.schedules,
+      transfers: store.transfers,
       sessions: store.queue.running,
       nodes: store.nodes,
       mesh: store.mesh,
@@ -225,6 +227,8 @@
     <ReviewCard review={thread.review} />
   {:else if thread.kind === 'schedule'}
     <ScheduleRow schedule={thread.schedule} runs={false} />
+  {:else if thread.kind === 'transfer'}
+    <TransferCard transfer={thread.transfer} done={refreshInterventions} />
   {:else if thread.kind === 'paused'}
     <PausedSessionCard session={thread.session} />
   {:else}
