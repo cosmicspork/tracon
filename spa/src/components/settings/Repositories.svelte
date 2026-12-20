@@ -23,6 +23,7 @@
     words,
     type RepoForm,
   } from '../../lib/repos'
+  import { repoSetupLine } from '../../lib/channelSettings'
   import { saveOps } from '../../lib/config-form'
   import type { ConfigPatchResult, RepoEntry, RepoEnvironments, RepoEnvironmentsSaved, RepoImageBuild, RepoNodeBuild } from '../../lib/types'
 
@@ -249,16 +250,7 @@
     return store.nodes.find((node) => node.id === id)?.name ?? 'a node not seen lately'
   }
 
-  function setupLine(entry: RepoEntry | null | undefined): string {
-    if (!entry) return 'no setup'
-    const parts: string[] = []
-    if (entry.build?.length) parts.push(`${entry.build.length} build step${entry.build.length === 1 ? '' : 's'}`)
-    else if (entry.dockerfile) parts.push(`builds ${entry.dockerfile}`)
-    if (entry.prepare?.length) parts.push(`${entry.prepare.length} prepare`)
-    parts.push(entry.checks?.length ? `checks: ${entry.checks.join(', ')}` : 'no checks')
-    if (entry.egress?.length) parts.push(`egress ${entry.egress.join(', ')}`)
-    return parts.join(' · ')
-  }
+  const setupLine = repoSetupLine
 
   async function decline(repo: string, from: string) {
     if (busy) return

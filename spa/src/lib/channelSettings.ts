@@ -1,3 +1,4 @@
+import type { RepoEntry } from './types'
 // Lines the Settings card shows for a channel setting waiting for the
 // operator (`ChannelSettingsWaiting.svelte`).
 
@@ -18,4 +19,16 @@ export function settingName(key: string): string {
   const [head, ...rest] = key.split('/')
   if (head === 'manifest') return `${rest[0] ?? ''} ${rest.slice(1).join('/')}`.trim()
   return `grant ${rest.join('/')}`
+}
+
+/** One line for a repository's setup, as a channel's record or a node's change holds it. */
+export function repoSetupLine(entry: RepoEntry | null | undefined): string {
+  if (!entry) return 'no setup'
+  const parts: string[] = []
+  if (entry.build?.length) parts.push(`${entry.build.length} build step${entry.build.length === 1 ? '' : 's'}`)
+  else if (entry.dockerfile) parts.push(`builds ${entry.dockerfile}`)
+  if (entry.prepare?.length) parts.push(`${entry.prepare.length} prepare`)
+  parts.push(entry.checks?.length ? `checks: ${entry.checks.join(', ')}` : 'no checks')
+  if (entry.egress?.length) parts.push(`egress ${entry.egress.join(', ')}`)
+  return parts.join(' · ')
 }

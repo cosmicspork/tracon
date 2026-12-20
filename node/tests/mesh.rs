@@ -1933,6 +1933,15 @@ async fn a_change_without_the_key_is_confirmed_or_declined_where_the_key_is() {
     assert_eq!(edit["node"], b.id.node_id());
     assert_eq!(edit["edit"], true);
     assert_eq!(edit["entry"]["checks"][0], "just check");
+    // #1655: the home queue lists it on the node that holds the key, and
+    // nowhere else.
+    let home = tracon::notify::records_waiting(&a.store);
+    assert_eq!(home["holds_operator_key"], true);
+    assert_eq!(home["repos"][0]["repo"], waiting[0]["repo"], "{home}");
+    assert!(bundle::drop_key().unwrap());
+    let off = tracon::notify::records_waiting(&a.store);
+    assert_eq!(off["repos"], serde_json::json!([]), "{off}");
+    bundle::write_key(&signing).unwrap();
 
     // Declined: nothing is signed, and it no longer waits.
     tracon::repo_migration::decline(&a.store, orbit, &b.id.node_id()).unwrap();

@@ -1085,6 +1085,11 @@
   "/api/transfers": {
     "transfers": []
   },
+  "/api/records/waiting": {
+    "holds_operator_key": false,
+    "repos": [],
+    "settings": []
+  },
   "/api/transfers/waiting": {
     "transfers": []
   },

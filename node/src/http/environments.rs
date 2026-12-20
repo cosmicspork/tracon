@@ -741,6 +741,14 @@ pub async fn decline(
 /// channel-wide grant) whose nodes disagree, or that differs from the
 /// channel's record, for the operator to choose
 /// (`crate::channel_settings::waiting`). Kept where the operator key is.
+/// `GET /api/records/waiting`: the channel records waiting for the
+/// operator, for the home queue (#1655). Only a node that holds the operator
+/// key can settle them, so only such a node lists them; any other answers
+/// empty lists.
+pub async fn records_waiting(State(s): State<AppState>) -> Json<Value> {
+    Json(crate::notify::records_waiting(s.store()))
+}
+
 pub async fn settings_waiting(State(s): State<AppState>) -> Json<Value> {
     Json(json!({ "waiting": crate::channel_settings::waiting(s.store()) }))
 }

@@ -260,6 +260,15 @@ test('an approval stays yours when the session that asked has ended', () => {
   expect(lapsed.reason).toBe('expired unanswered · nothing ran')
 })
 
+test('channel records waiting count only on a node that holds the operator key', () => {
+  const repos = [{ repo: 'github.com/acme/app', why: 'changed', record: null, proposals: [{ node: 'n2', received_ms: NOW - 5 }] }]
+  const settings = [{ channel: 'work', key: 'grant/g1', kind: 'grant' as const, why: 'nodes disagree', record: null, proposals: [{ node: 'n2', value: {}, received_ms: NOW - 9 }] }]
+  const held = attention({ records: { holds_operator_key: true, repos, settings }, now: NOW })
+  expect(held.count).toBe(2)
+  expect(held.decisions.map((t) => t.key)).toEqual(['record:setting:work:grant/g1', 'record:repo:github.com/acme/app'])
+  expect(attention({ records: { holds_operator_key: false, repos, settings }, now: NOW }).count).toBe(0)
+})
+
 test('a session the node paused for you is a decision; one you paused is not', () => {
   const session = (over: Partial<Session>): Session =>
     ({ id: 's1', node_id: 'self', state: 'paused', branch: 'tracon/s1', channel: 'main', ...over }) as Session

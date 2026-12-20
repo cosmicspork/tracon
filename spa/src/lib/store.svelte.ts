@@ -31,6 +31,7 @@ import type {
   Queue,
   Review,
   Session,
+  RecordsWaiting,
   TransferWaiting,
 } from './types'
 
@@ -84,6 +85,8 @@ class Store {
   questions = $state<OperatorQuestion[]>([])
   /** Issue drafts awaiting authorization, publication or reconciliation. */
   issues = $state<OperatorIssue[]>([])
+  /** Channel records waiting for you on this node, which holds the operator key (#1655). */
+  records = $state<RecordsWaiting | null>(null)
   /** Staged session packages waiting to be imported, here and on reachable peers (#1654). */
   transfers = $state<(TransferWaiting & { held_by?: string })[]>([])
   /** Schedules kept here and each peer's as last reported (`/api/schedules`). */
@@ -326,13 +329,15 @@ class Store {
   async refreshInterventions() {
     // Nothing to poll at a door that will not open; `refetch` resumes it.
     if (this.authRequired) return
-    const [questions, issues, transfers] = await Promise.allSettled([
+    const [questions, issues, records, transfers] = await Promise.allSettled([
       api.operatorQuestions(),
       api.operatorIssues(),
+      api.recordsWaiting(),
       api.waitingTransfers(),
     ])
     if (questions.status === 'fulfilled') this.ownQuestions = questions.value.questions
     if (issues.status === 'fulfilled') this.ownIssues = issues.value.issues
+    if (records.status === 'fulfilled') this.records = records.value
     if (transfers.status === 'fulfilled') this.ownTransfers = transfers.value.transfers
     this.mergeInterventions()
     // Peers answer on their own time: one that is slow or asleep, behind a
@@ -445,6 +450,7 @@ class Store {
     this.ownIssues = []
     this.peerQuestions = new Map()
     this.peerIssues = new Map()
+    this.records = null
     this.transfers = []
     this.ownTransfers = []
     this.peerTransfers = new Map()

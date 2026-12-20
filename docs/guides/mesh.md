@@ -178,7 +178,9 @@ else. One that nothing disagrees with is signed as the channel's. The rest wait 
 **Settings → Channels**, under **Channel settings waiting for you**, on a node that
 holds the key, beside what the channel holds now: **Keep** on one signs it as the
 channel's, the same on every node, and the others stop waiting. Two nodes' items never
-replace each other silently.
+replace each other silently. Each one waiting is also a card on Home on the nodes that
+hold the key, with the same choices, pushed once when it first waits and again when a
+node's version changes.
 
 **Moving or forking a session.** A session screen's **Move or fork** panel sends work
 to another node of the channel, or forks it here.
@@ -346,7 +348,8 @@ record and sent to the channel. On a node that does not hold the operator key su
 edit is not signed there: it is sent to the nodes that hold the key, again every hour
 until a record settles it, and waits in their **Settings → Channels → Repositories** under
 **Waiting for you**. The operator confirms it, which signs it as the channel's record, or
-declines it, which signs nothing; a newer change from that node waits again. Until then
+declines it, which signs nothing; a newer change from that node waits again. It is
+also a card on Home there, with the same choices, pushed once per change. Until then
 the node that made it keeps running the channel's current setup, and its Settings shows
 the change as sent for confirmation. A new repository entry for a forge identity made
 there is sent the same way, for the channel its sessions use. Outside a mesh, such an

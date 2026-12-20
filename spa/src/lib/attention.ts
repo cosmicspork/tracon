@@ -21,7 +21,10 @@ import type {
   Permission,
   Promotion,
   Review,
+  RecordsWaiting,
+  RepoWaiting,
   Schedule,
+  WaitingChannelSetting,
   TransferWaiting,
   Session,
 } from './types'
@@ -52,6 +55,8 @@ export type Thread =
   | (Base & { kind: 'issue'; issue: OperatorIssue })
   | (Base & { kind: 'promotion'; promotion: Promotion })
   | (Base & { kind: 'schedule'; schedule: Schedule })
+  | (Base & { kind: 'record'; repo: RepoWaiting; setting?: undefined })
+  | (Base & { kind: 'record'; setting: WaitingChannelSetting; repo?: undefined })
   | (Base & { kind: 'transfer'; transfer: TransferWaiting & { held_by?: string } })
   | (Base & { kind: 'paused'; session: Session })
 
@@ -71,6 +76,8 @@ export interface AttentionInput {
   promotions?: Promotion[]
   /** Paused schedules wait on the operator to resume them. */
   schedules?: Schedule[]
+  /** Channel records waiting for the operator key's holder: listed only on such a node. */
+  records?: RecordsWaiting | null
   /** Staged session packages waiting to be imported, each on the node that holds it. */
   transfers?: (TransferWaiting & { held_by?: string })[]
   /** Sessions; those the node paused for the operator (`paused_for`) are decisions. */
@@ -89,8 +96,9 @@ const RANK: Record<Thread['kind'], number> = {
   issue: 3,
   paused: 4,
   promotion: 5,
-  transfer: 6,
-  schedule: 7,
+  record: 6,
+  transfer: 7,
+  schedule: 8,
 }
 
 export interface Verdict {
@@ -230,6 +238,25 @@ export function attention(input: AttentionInput): Attention {
       created_ms: schedule.paused.at_ms,
       ...(schedule.unreachable ? { lane: 'external' as const, reason: schedule.unreachable } : YOURS),
     })
+  }
+
+  // A channel's record other nodes changed or disagree on: until the
+  // operator chooses, the node that changed it keeps the channel's current
+  // one, so the change silently does nothing.
+  const latest = (proposals: { received_ms: number }[]) => Math.max(0, ...proposals.map((p) => p.received_ms))
+  if (input.records?.holds_operator_key) {
+    for (const repo of input.records.repos) {
+      threads.push({ key: `record:repo:${repo.repo}`, kind: 'record', repo, created_ms: latest(repo.proposals), ...YOURS })
+    }
+    for (const setting of input.records.settings) {
+      threads.push({
+        key: `record:setting:${setting.channel}:${setting.key}`,
+        kind: 'record',
+        setting,
+        created_ms: latest(setting.proposals),
+        ...YOURS,
+      })
+    }
   }
 
   // A session moved, handed off or forked here waits until someone imports
