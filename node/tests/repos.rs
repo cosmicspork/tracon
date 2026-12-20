@@ -56,6 +56,7 @@ fn session_at(id: &str, repo: &str, created_ms: i64) -> SessionRow {
         started_by: None,
         held_on: None,
         sandbox_paused_ms: None,
+        paused_for: None,
         request_id: None,
     }
 }

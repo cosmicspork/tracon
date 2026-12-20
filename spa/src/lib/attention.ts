@@ -22,6 +22,7 @@ import type {
   Promotion,
   Review,
   Schedule,
+  Session,
 } from './types'
 
 export type Lane =
@@ -50,6 +51,7 @@ export type Thread =
   | (Base & { kind: 'issue'; issue: OperatorIssue })
   | (Base & { kind: 'promotion'; promotion: Promotion })
   | (Base & { kind: 'schedule'; schedule: Schedule })
+  | (Base & { kind: 'paused'; session: Session })
 
 export interface Attention {
   /** The number the badge and the heading show: actionable human decisions. */
@@ -67,6 +69,8 @@ export interface AttentionInput {
   promotions?: Promotion[]
   /** Paused schedules wait on the operator to resume them. */
   schedules?: Schedule[]
+  /** Sessions; those the node paused for the operator (`paused_for`) are decisions. */
+  sessions?: Session[]
   nodes?: NodeInfo[]
   mesh?: MeshState | null
   now?: number
@@ -79,8 +83,9 @@ const RANK: Record<Thread['kind'], number> = {
   permission: 1,
   review: 2,
   issue: 3,
-  promotion: 4,
-  schedule: 5,
+  paused: 4,
+  promotion: 5,
+  schedule: 6,
 }
 
 export interface Verdict {
@@ -219,6 +224,22 @@ export function attention(input: AttentionInput): Attention {
       schedule,
       created_ms: schedule.paused.at_ms,
       ...(schedule.unreachable ? { lane: 'external' as const, reason: schedule.unreachable } : YOURS),
+    })
+  }
+
+  // A session the node paused for the operator: a sign-in, a raised budget,
+  // or a look after the watchdog carries it on, and nothing else will. One
+  // the operator paused, or one waiting out its provider's reset, has no
+  // `paused_for`.
+  for (const session of input.sessions ?? []) {
+    if (session.state !== 'paused' || !session.paused_for) continue
+    const off = held(session.node_id)
+    threads.push({
+      key: `paused:${session.id}`,
+      kind: 'paused',
+      session,
+      created_ms: session.paused_for.at_ms,
+      ...(off !== null ? { lane: 'external' as const, reason: off } : YOURS),
     })
   }
 

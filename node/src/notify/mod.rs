@@ -87,6 +87,9 @@ pub enum Kind {
     /// A published request moved on its forge: CI, ready, reviews, comments,
     /// merged or closed.
     Forge,
+    /// A session the node paused for the operator: a sign-in, its token
+    /// budget, the watchdog.
+    Paused,
 }
 
 impl Kind {
@@ -99,6 +102,7 @@ impl Kind {
             Kind::Operator => "operator",
             Kind::Question => "question",
             Kind::Forge => "forge",
+            Kind::Paused => "paused",
         }
     }
 
@@ -119,6 +123,8 @@ impl Kind {
             (Kind::Question, _) => "questions",
             (Kind::Forge, 1) => "published change moved",
             (Kind::Forge, _) => "published changes moved",
+            (Kind::Paused, 1) => "paused session",
+            (Kind::Paused, _) => "paused sessions",
         };
         format!("{n} {noun} waiting")
     }
@@ -166,9 +172,12 @@ impl Notification {
     fn ttl_secs(&self) -> u32 {
         match self.kind {
             Kind::Permission | Kind::Operator => TTL_ITEM_SECS,
-            Kind::Review | Kind::Report | Kind::Promotion | Kind::Question | Kind::Forge => {
-                TTL_REVIEW_SECS
-            }
+            Kind::Review
+            | Kind::Report
+            | Kind::Promotion
+            | Kind::Question
+            | Kind::Forge
+            | Kind::Paused => TTL_REVIEW_SECS,
         }
     }
 
@@ -276,6 +285,9 @@ struct Seen {
     /// Permissions listed here that only their owning node can allow: not a
     /// decision on this node, so not counted on the badge.
     owner_only: HashSet<String>,
+    /// Sessions paused for the operator, by id, with when that pause began:
+    /// a later pause of the same session is a new one, worth its own push.
+    paused: HashMap<String, i64>,
 }
 
 impl Seen {
@@ -291,7 +303,11 @@ impl Seen {
             .values()
             .filter(|state| !matches!(state.as_str(), "revising" | "publishing"))
             .count();
-        let total = permissions + reviews + self.promotions.len() + self.questions.len();
+        let total = permissions
+            + reviews
+            + self.promotions.len()
+            + self.questions.len()
+            + self.paused.len();
         u32::try_from(total).unwrap_or(u32::MAX)
     }
 }
@@ -489,6 +505,48 @@ impl Notifier {
         }
         if let Ok(rows) = self.store.open_operator_questions() {
             self.diff_questions(&rows);
+        }
+        if let Ok(rows) = self.store.sessions_paused_for_operator() {
+            let present: HashSet<&str> = rows.iter().map(|r| r.id.as_str()).collect();
+            let gone: Vec<String> = self
+                .seen
+                .paused
+                .keys()
+                .filter(|id| !present.contains(id.as_str()))
+                .cloned()
+                .collect();
+            for id in gone {
+                self.seen.paused.remove(&id);
+            }
+            for row in &rows {
+                self.note_session(row);
+            }
+        }
+    }
+
+    /// A session's row moved: a pause for the operator that begins is
+    /// pushed once, and one that ends leaves the count.
+    fn note_session(&mut self, row: &crate::store::SessionRow) {
+        let Some(n) = paused_notification(row) else {
+            self.seen.paused.remove(&row.id);
+            return;
+        };
+        let at = row.paused_for.as_ref().and_then(|w| w["at_ms"].as_i64());
+        let at = at.unwrap_or_default();
+        match self.seen.paused.insert(row.id.clone(), at) {
+            // The same pause again: only a push still gathering takes what
+            // the row now says (a sign-in's deadline lands just after).
+            Some(was) if was == at => {
+                if let Some(pending) = self.pending.iter_mut().find(|p| p.tag == n.tag) {
+                    *pending = n;
+                }
+            }
+            _ => {
+                if self.gate.pushes(&row.channel) {
+                    self.pending.retain(|p| p.tag != n.tag);
+                    self.pending.push(n);
+                }
+            }
         }
     }
 
@@ -732,6 +790,7 @@ impl Notifier {
             Kind::Report => self.seen.reviews.contains_key(&id("tracon-report-")),
             Kind::Promotion => self.seen.promotions.contains(&id("tracon-promo-")),
             Kind::Question => self.seen.questions.contains(&id("tracon-question-")),
+            Kind::Paused => self.seen.paused.contains_key(&id("tracon-paused-")),
             Kind::Operator | Kind::Forge => true,
         }
     }
@@ -986,6 +1045,7 @@ pub async fn run_with(
                 Ok(Frame::Reviews { waiting }) => n.diff_reviews(&waiting),
                 Ok(Frame::Promotions { waiting }) => n.diff_promotions(&waiting),
                 Ok(Frame::Questions { waiting }) => n.diff_questions(&waiting),
+                Ok(Frame::Session(row)) => n.note_session(&row),
                 Ok(_) => {}
                 // The queue moved faster than this task read it. The store has
                 // the answer; ask it rather than guessing what was missed.
@@ -1003,6 +1063,40 @@ pub async fn run_with(
                 .reset(tokio::time::Instant::now() + std::time::Duration::from_millis(debounce_ms));
         }
     }
+}
+
+/// The push for a session the node paused for the operator, landing on the
+/// session; None for any other session. One per session: a later pause
+/// replaces an earlier banner.
+fn paused_notification(row: &crate::store::SessionRow) -> Option<Notification> {
+    if row.state != "paused" {
+        return None;
+    }
+    let waits = row.paused_for.as_ref()?;
+    let reason = waits["reason"].as_str().unwrap_or("paused");
+    let body = match waits["source"].as_str()? {
+        "sign_in" => {
+            let ends = match waits["deadline_ms"].as_i64() {
+                Some(at) => format!(
+                    "; it ends in {} if none arrives",
+                    age(at.saturating_sub(now_ms()))
+                ),
+                None => String::new(),
+            };
+            format!("Paused, {reason}{ends}. Sign in again to carry on.")
+        }
+        "budget" => format!("Paused: {reason}. Raise the budget to carry on."),
+        "watchdog" => format!("Paused by the watchdog: {reason}. Resume or stop it."),
+        _ => return None,
+    };
+    Some(Notification {
+        kind: Kind::Paused,
+        title: format!("Paused — {}", row.branch),
+        body: body.chars().take(240).collect(),
+        path: format!("/sessions/{}", row.id),
+        tag: format!("tracon-paused-{}", row.id),
+        badge: None,
+    })
 }
 
 /// What a review's notification says first when it pushes straight to its
@@ -1172,9 +1266,10 @@ mod tests {
             .collect(),
             promotions: ids(&["m1"]),
             questions: ids(&["q1"]),
+            paused: [("s1".to_string(), 1)].into_iter().collect(),
         };
-        // p1, p2; r1, r4; m1; q1.
-        assert_eq!(seen.decisions(), 6);
+        // p1, p2; r1, r4; m1; q1; s1.
+        assert_eq!(seen.decisions(), 7);
         assert_eq!(Seen::default().decisions(), 0);
     }
 

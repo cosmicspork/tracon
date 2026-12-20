@@ -671,6 +671,24 @@ export default [
     api: base(),
   },
   {
+    id: 'home-paused-for-you',
+    area: 'home',
+    route: '/',
+    title: 'Sessions the node paused for you, in the decision lane',
+    note: 'A sign-in wait (with its deadline and Sign in again), a session held at its token budget (Raise the budget) and a watchdog pause (Resume, Stop) are counted as waiting on you; a session the operator paused is not.',
+    since: 'fix/session-paused-push',
+    api: base({
+      '/api/queue': queue({
+        running: [
+          session({ id: 's-signin', branch: 'feat/rate-limit', state: 'paused', last_error: 'waiting for a sign-in to Anthropic', paused_for: { source: 'sign_in', reason: 'waiting for a sign-in to Anthropic', at_ms: -1800000, provider: 'anthropic', credential: 'anthropic', node_id: SELF, deadline_ms: 84600000 } }),
+          session({ id: 's-budget', branch: 'fix/flaky-retry', state: 'paused', tokens_used: 2000000, budget_tokens: 2000000, last_error: 'reached its token budget (2,000,000 tokens); raise the budget to carry on', paused_for: { source: 'budget', reason: 'reached its token budget (2,000,000 tokens); raise the budget to carry on', at_ms: -600000 } }),
+          session({ id: 's-watch', branch: 'chore/deps', state: 'paused', last_error: 'three turns in a row failed; paused on that signal so you can look', paused_for: { source: 'watchdog', reason: 'three turns in a row failed; paused on that signal so you can look', at_ms: -120000 } }),
+          session({ id: 's-mine', branch: 'docs/limits', state: 'paused' }),
+        ],
+      }),
+    }),
+  },
+  {
     id: 'home-coordinator',
     area: 'home',
     route: '/',

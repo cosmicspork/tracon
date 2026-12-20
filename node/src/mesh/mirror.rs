@@ -619,6 +619,7 @@ mod tests {
             started_by: None,
             held_on: None,
             sandbox_paused_ms: None,
+            paused_for: None,
             request_id: None,
             review_id: None,
             budget_tokens: 0,
@@ -747,6 +748,7 @@ mod tests {
             started_by: None,
             held_on: None,
             sandbox_paused_ms: None,
+            paused_for: None,
             request_id: None,
             ..terminal_session()
         };

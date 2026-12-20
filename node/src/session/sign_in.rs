@@ -213,6 +213,27 @@ impl Manager {
             self.sign_in_waits.waiting.lock().remove(&row.id);
             return;
         }
+        // What the home queue and the push say of it: which sign-in, where,
+        // and when the session ends if none comes.
+        if let Ok(Some(paused)) = self.store.get_session(&row.id) {
+            if let Some(mut waits) = paused.paused_for.filter(|w| w["source"] == "sign_in") {
+                waits["provider"] = json!(provider);
+                waits["credential"] = json!(copy.credential);
+                waits["node_id"] = json!(self.node_id);
+                waits["deadline_ms"] = json!(deadline_ms);
+                let _ = self.store.update_session(
+                    &row.id,
+                    crate::store::SessionPatch {
+                        paused_for: Some(Some(waits.to_string())),
+                        ..Default::default()
+                    },
+                );
+                if let Ok(Some(row)) = self.store.get_session(&row.id) {
+                    self.bus
+                        .publish(crate::stream::Frame::Session(Box::new(row)));
+                }
+            }
+        }
         tracing::info!(session = %row.id, provider, credential = %copy.credential, "session waits for a sign-in");
         self.record_event(
             &row.id,
