@@ -3278,6 +3278,7 @@ impl Manager {
                     started_by: None,
                     held_on: None,
                     sandbox_paused_ms: None,
+                    paused_for: None,
                     request_id: None,
                 })
                 .expect("test session row");
@@ -4163,6 +4164,7 @@ impl Manager {
             started_by: Some(spec.started_by.as_str().into()),
             held_on: None,
             sandbox_paused_ms: None,
+            paused_for: None,
         };
         self.store.insert_session(&row)?;
         self.store.exhaustion_choose(&id, &on_exhaustion)?;

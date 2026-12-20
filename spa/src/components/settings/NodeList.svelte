@@ -30,6 +30,7 @@
     return attention({
       permissions: store.queue.waiting.filter((permission) => permission.node_id === id),
       reviews: store.queue.reviews.filter((review) => review.node_id === id),
+      sessions: store.queue.running.filter((session) => session.node_id === id),
       nodes: store.nodes,
       mesh: store.mesh,
       now: clock.now,

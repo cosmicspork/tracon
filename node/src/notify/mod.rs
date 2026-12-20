@@ -89,6 +89,9 @@ pub enum Kind {
     Forge,
     /// A session package staged here, waiting for the operator to import it.
     Transfer,
+    /// A session the node paused for the operator: a sign-in, its token
+    /// budget, the watchdog.
+    Paused,
 }
 
 impl Kind {
@@ -102,6 +105,7 @@ impl Kind {
             Kind::Question => "question",
             Kind::Forge => "forge",
             Kind::Transfer => "transfer",
+            Kind::Paused => "paused",
         }
     }
 
@@ -124,6 +128,8 @@ impl Kind {
             (Kind::Forge, _) => "published changes moved",
             (Kind::Transfer, 1) => "session package",
             (Kind::Transfer, _) => "session packages",
+            (Kind::Paused, 1) => "paused session",
+            (Kind::Paused, _) => "paused sessions",
         };
         format!("{n} {noun} waiting")
     }
@@ -176,7 +182,8 @@ impl Notification {
             | Kind::Promotion
             | Kind::Question
             | Kind::Forge
-            | Kind::Transfer => TTL_REVIEW_SECS,
+            | Kind::Transfer
+            | Kind::Paused => TTL_REVIEW_SECS,
         }
     }
 
@@ -286,6 +293,9 @@ struct Seen {
     owner_only: HashSet<String>,
     /// Staged session packages waiting to be imported here.
     transfers: HashSet<String>,
+    /// Sessions paused for the operator, by id, with when that pause began:
+    /// a later pause of the same session is a new one, worth its own push.
+    paused: HashMap<String, i64>,
 }
 
 impl Seen {
@@ -305,7 +315,8 @@ impl Seen {
             + reviews
             + self.promotions.len()
             + self.questions.len()
-            + self.transfers.len();
+            + self.transfers.len()
+            + self.paused.len();
         u32::try_from(total).unwrap_or(u32::MAX)
     }
 }
@@ -507,6 +518,48 @@ impl Notifier {
             self.diff_questions(&rows);
         }
         self.diff_transfers();
+        if let Ok(rows) = self.store.sessions_paused_for_operator() {
+            let present: HashSet<&str> = rows.iter().map(|r| r.id.as_str()).collect();
+            let gone: Vec<String> = self
+                .seen
+                .paused
+                .keys()
+                .filter(|id| !present.contains(id.as_str()))
+                .cloned()
+                .collect();
+            for id in gone {
+                self.seen.paused.remove(&id);
+            }
+            for row in &rows {
+                self.note_session(row);
+            }
+        }
+    }
+
+    /// A session's row moved: a pause for the operator that begins is
+    /// pushed once, and one that ends leaves the count.
+    fn note_session(&mut self, row: &crate::store::SessionRow) {
+        let Some(n) = paused_notification(row) else {
+            self.seen.paused.remove(&row.id);
+            return;
+        };
+        let at = row.paused_for.as_ref().and_then(|w| w["at_ms"].as_i64());
+        let at = at.unwrap_or_default();
+        match self.seen.paused.insert(row.id.clone(), at) {
+            // The same pause again: only a push still gathering takes what
+            // the row now says (a sign-in's deadline lands just after).
+            Some(was) if was == at => {
+                if let Some(pending) = self.pending.iter_mut().find(|p| p.tag == n.tag) {
+                    *pending = n;
+                }
+            }
+            _ => {
+                if self.gate.pushes(&row.channel) {
+                    self.pending.retain(|p| p.tag != n.tag);
+                    self.pending.push(n);
+                }
+            }
+        }
     }
 
     /// The staged packages waiting to be imported here: one that first
@@ -776,6 +829,7 @@ impl Notifier {
             Kind::Promotion => self.seen.promotions.contains(&id("tracon-promo-")),
             Kind::Question => self.seen.questions.contains(&id("tracon-question-")),
             Kind::Transfer => self.seen.transfers.contains(&id("tracon-transfer-")),
+            Kind::Paused => self.seen.paused.contains_key(&id("tracon-paused-")),
             Kind::Operator | Kind::Forge => true,
         }
     }
@@ -1031,6 +1085,7 @@ pub async fn run_with(
                 Ok(Frame::Promotions { waiting }) => n.diff_promotions(&waiting),
                 Ok(Frame::Questions { waiting }) => n.diff_questions(&waiting),
                 Ok(Frame::Transfers) => n.diff_transfers(),
+                Ok(Frame::Session(row)) => n.note_session(&row),
                 Ok(_) => {}
                 // The queue moved faster than this task read it. The store has
                 // the answer; ask it rather than guessing what was missed.
@@ -1086,6 +1141,40 @@ fn transfer_notification(store: &Store, t: &serde_json::Value) -> Option<Notific
         body: body.chars().take(240).collect(),
         path: format!("/sessions#import={id}"),
         tag: format!("tracon-transfer-{id}"),
+        badge: None,
+    })
+}
+
+/// The push for a session the node paused for the operator, landing on the
+/// session; None for any other session. One per session: a later pause
+/// replaces an earlier banner.
+fn paused_notification(row: &crate::store::SessionRow) -> Option<Notification> {
+    if row.state != "paused" {
+        return None;
+    }
+    let waits = row.paused_for.as_ref()?;
+    let reason = waits["reason"].as_str().unwrap_or("paused");
+    let body = match waits["source"].as_str()? {
+        "sign_in" => {
+            let ends = match waits["deadline_ms"].as_i64() {
+                Some(at) => format!(
+                    "; it ends in {} if none arrives",
+                    age(at.saturating_sub(now_ms()))
+                ),
+                None => String::new(),
+            };
+            format!("Paused, {reason}{ends}. Sign in again to carry on.")
+        }
+        "budget" => format!("Paused: {reason}. Raise the budget to carry on."),
+        "watchdog" => format!("Paused by the watchdog: {reason}. Resume or stop it."),
+        _ => return None,
+    };
+    Some(Notification {
+        kind: Kind::Paused,
+        title: format!("Paused — {}", row.branch),
+        body: body.chars().take(240).collect(),
+        path: format!("/sessions/{}", row.id),
+        tag: format!("tracon-paused-{}", row.id),
         badge: None,
     })
 }
@@ -1282,9 +1371,10 @@ mod tests {
             promotions: ids(&["m1"]),
             questions: ids(&["q1"]),
             transfers: ids(&["t1"]),
+            paused: [("s1".to_string(), 1)].into_iter().collect(),
         };
-        // p1, p2; r1, r4; m1; q1; t1.
-        assert_eq!(seen.decisions(), 7);
+        // p1, p2; r1, r4; m1; q1; t1; s1.
+        assert_eq!(seen.decisions(), 8);
         assert_eq!(Seen::default().decisions(), 0);
     }
 

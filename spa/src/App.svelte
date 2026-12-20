@@ -123,6 +123,7 @@
       promotions: store.queue.promotions,
       schedules: store.schedules,
       transfers: store.transfers,
+      sessions: store.queue.running,
       nodes: store.nodes,
       mesh: store.mesh,
       now: clock.now,

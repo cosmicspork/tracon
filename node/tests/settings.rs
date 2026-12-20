@@ -1453,6 +1453,7 @@ fn session_on(id: &str, channel: &str, state: &str) -> tracon::store::SessionRow
         started_by: None,
         held_on: None,
         sandbox_paused_ms: None,
+        paused_for: None,
         request_id: None,
     }
 }
