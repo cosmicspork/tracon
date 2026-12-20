@@ -21,6 +21,7 @@ import type {
   Permission,
   Promotion,
   Review,
+  PinCard,
   RecordsWaiting,
   RepoWaiting,
   Schedule,
@@ -55,6 +56,7 @@ export type Thread =
   | (Base & { kind: 'issue'; issue: OperatorIssue })
   | (Base & { kind: 'promotion'; promotion: Promotion })
   | (Base & { kind: 'schedule'; schedule: Schedule })
+  | (Base & { kind: 'pin'; pin: PinCard & { held_by?: string } })
   | (Base & { kind: 'record'; repo: RepoWaiting; setting?: undefined })
   | (Base & { kind: 'record'; setting: WaitingChannelSetting; repo?: undefined })
   | (Base & { kind: 'transfer'; transfer: TransferWaiting & { held_by?: string } })
@@ -76,6 +78,8 @@ export interface AttentionInput {
   promotions?: Promotion[]
   /** Paused schedules wait on the operator to resume them. */
   schedules?: Schedule[]
+  /** Operator keys offered a node that pins none, each on that node (`held_by` for a peer). */
+  pins?: (PinCard & { held_by?: string })[]
   /** Channel records waiting for the operator key's holder: listed only on such a node. */
   records?: RecordsWaiting | null
   /** Staged session packages waiting to be imported, each on the node that holds it. */
@@ -96,9 +100,10 @@ const RANK: Record<Thread['kind'], number> = {
   issue: 3,
   paused: 4,
   promotion: 5,
-  record: 6,
-  transfer: 7,
-  schedule: 8,
+  pin: 6,
+  record: 7,
+  transfer: 8,
+  schedule: 9,
 }
 
 export interface Verdict {
@@ -238,6 +243,19 @@ export function attention(input: AttentionInput): Attention {
       created_ms: schedule.paused.at_ms,
       ...(schedule.unreachable ? { lane: 'external' as const, reason: schedule.unreachable } : YOURS),
     })
+  }
+
+  // A pin is accepted only on the member, with its own passkey: offered to
+  // a peer, it can be rejected here but not allowed, so it is not yours here.
+  for (const pin of input.pins ?? []) {
+    const off = pin.held_by ? held(pin.held_by) : null
+    const verdict: Verdict =
+      off !== null
+        ? { lane: 'external', reason: off }
+        : pin.held_by
+          ? { lane: 'external', reason: `accept on ${nodeLabel(nodes, pin.held_by)} with its own passkey; rejecting it works here` }
+          : YOURS
+    threads.push({ key: `pin:${pin.id}`, kind: 'pin', pin, created_ms: pin.offered_ms, ...verdict })
   }
 
   // A channel's record other nodes changed or disagree on: until the

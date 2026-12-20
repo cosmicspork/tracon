@@ -1238,8 +1238,11 @@ is, so the other holders hold nothing until the new key is shared with them. A n
 that joined before any policy existed pins nothing; `tracon operator key offer --to
 <node>`, at a holder, sends it the public half and the bundle
 (`Payload::PolicyPinOffer`), which it only keeps, and its own operator pins it with
-`tracon operator key accept` at that node after comparing the fingerprint. An offer
-never replaces a pin.
+`tracon operator key accept` at that node after comparing the fingerprint, or
+accepts its Home card with that node's own passkey (`AdminRequest::confirm_own`, which
+takes neither Confirm at home nor a peer's assertion: both would be checked against
+the key being offered). Rejecting an offer grants nothing, so a peer sends it with no
+operator's word (`peer_routes::UNWORDED`). An offer never replaces a pin.
 
 **A policy preview is a signed artifact with a fixed baseline.** Application
 compares the preview's expected installed hash while holding the same policy lock

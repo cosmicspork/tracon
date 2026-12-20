@@ -559,8 +559,36 @@ pub(crate) fn authorize_op(
     summary: Option<&str>,
     delegable: bool,
 ) -> Result<(), Refusal> {
+    authorize_op_with(s, parts, op, action, summary, delegable, true)
+}
+
+/// Why an action confirmed only with this node's own passkey refuses the
+/// operator key's word (home's, or a peer's): the key cannot vouch for itself.
+pub(crate) const OWN_PASSKEY_ONLY: &str =
+    "this needs this node's own passkey, or its own machine: the operator key's word (Confirm at \
+     home, or a peer's) would be checked against the very key being offered, which cannot vouch \
+     for itself";
+
+/// [`authorize_op`]; without `home_ok`, only this node's own passkey (or its
+/// own machine) confirms it: neither Confirm at home nor a peer's operator
+/// assertion, which both rest on the operator key, is taken or offered.
+pub(crate) fn authorize_op_with(
+    s: &AppState,
+    parts: &Parts,
+    op: impl FnOnce() -> String,
+    action: &str,
+    summary: Option<&str>,
+    delegable: bool,
+    home_ok: bool,
+) -> Result<(), Refusal> {
     let session = match caller(s, parts) {
         Caller::Local => return Ok(()),
+        Caller::Peer(_) if !home_ok => {
+            return Err(Refusal::Api(ApiError::new(
+                StatusCode::FORBIDDEN,
+                OWN_PASSKEY_ONLY,
+            )))
+        }
         // Confirmed on the peer, for exactly this request, before it ran.
         Caller::Peer(_)
             if parts
@@ -587,6 +615,12 @@ pub(crate) fn authorize_op(
         .get(STEP_UP_HEADER)
         .and_then(|v| v.to_str().ok())
     {
+        if proof.trim().starts_with(mesh_auth::HOME_PROOF) && !home_ok {
+            return Err(Refusal::Api(ApiError::new(
+                StatusCode::FORBIDDEN,
+                OWN_PASSKEY_ONLY,
+            )));
+        }
         if let Some(encoded) = proof.trim().strip_prefix(mesh_auth::HOME_PROOF) {
             match mesh_auth::take_home_proof(s, encoded, &op) {
                 Ok(()) => {
@@ -620,7 +654,10 @@ pub(crate) fn authorize_op(
     }
     limited(s, &session)?;
     // Where the mesh has a home, a passkey enrolled there confirms this too.
-    let home = mesh_auth::home_confirm_url(s, &op, Some(action), summary);
+    let home = match home_ok {
+        true => mesh_auth::home_confirm_url(s, &op, Some(action), summary),
+        false => None,
+    };
     let home_up = home.is_some() && mesh_auth::home_reachable(s);
     let home = home.filter(|_| home_up);
     let step_up = match open_assertion(s, &rp, &session, &op, Some(action), summary, delegable) {
@@ -651,7 +688,7 @@ pub(crate) fn authorize_op(
         Err(Refusal::Unavailable {
             reason: "no_passkey",
             ..
-        }) if mesh_auth::home_sign_in_url(s).is_some() => {
+        }) if home_ok && mesh_auth::home_sign_in_url(s).is_some() => {
             return Err(Refusal::unavailable(
                 "home_unreachable",
                 "this node has no passkey of its own and the mesh's home is unreachable, so \
@@ -794,6 +831,22 @@ impl AdminRequest {
     /// with `summary` as the line the prompt shows.
     pub async fn confirm(&self, s: &AppState, summary: &str) -> Result<(), Refusal> {
         authorize_as(s, &self.parts, &self.body, Some(summary.to_string())).await
+    }
+
+    /// [`Self::confirm`], with this node's own passkey (or at its own
+    /// machine) only: never Confirm at home or a peer's operator assertion
+    /// ([`OWN_PASSKEY_ONLY`]).
+    pub async fn confirm_own(&self, s: &AppState, summary: &str) -> Result<(), Refusal> {
+        let action = format!("{} {}", self.parts.method, self.parts.uri.path());
+        authorize_op_with(
+            s,
+            &self.parts,
+            || parts_op_hash(&self.parts, &self.body),
+            &action,
+            Some(summary),
+            true,
+            false,
+        )
     }
 }
 

@@ -421,6 +421,38 @@ export interface TransferInboxItem {
   session_id: string | null
 }
 
+/** An operator key a member offered a node that pins none yet (`GET /api/operator-key/pin-offers`, #1659). */
+export interface PinOffer {
+  /** The offering node. */
+  from: string
+  name: string | null
+  fingerprint: string | null
+  /** The offered key's public half, which an accept names. */
+  identity: string
+  offered_ms: number
+  /** The policy version the offered bundle carries. */
+  policy_version: number | null
+  /** Listed peers announcing the same operator key in their hellos, and a different one: not proof. */
+  peers_same: number
+  peers_other: number
+}
+
+export interface PinOffers {
+  node_id: string
+  /** Where the node's own interface is: a pin is accepted there, with its own passkey. */
+  public_origin: string | null
+  offers: PinOffer[]
+}
+
+/** A pin offer on the node that holds it (`held_by` when that is a peer). */
+export interface PinCard extends PinOffer {
+  id: string
+  /** The member offered the key. */
+  member: string
+  public_origin: string | null
+  held_by?: string
+}
+
 /** A staged package waiting for you to import it (`GET /api/transfers/waiting`, #1654). */
 export interface TransferWaiting {
   id: string
@@ -1975,6 +2007,7 @@ export type Frame =
   | ({ type: 'publication' } & PublicationProgress)
   | { type: 'review_detail'; review_id: string }
   | { type: 'schedules' }
+  | { type: 'pin_offers' }
   | { type: 'transfers' }
 
 export const TERMINAL_STATES: SessionState[] = ['closed', 'killed_budget', 'failed']

@@ -13,7 +13,7 @@ pub mod metrics;
 pub mod names;
 pub mod passkey;
 mod peer_admin;
-mod peer_routes;
+pub(crate) mod peer_routes;
 pub mod plugin_ui;
 mod plugins;
 mod policy_admin;
@@ -210,6 +210,14 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/api/admin/operator-key/accept-pin",
             post(policy_admin::accept_policy_pin),
+        )
+        .route(
+            "/api/admin/operator-key/reject-pin",
+            post(policy_admin::reject_policy_pin),
+        )
+        .route(
+            "/api/operator-key/pin-offers",
+            get(policy_admin::pin_offers_route),
         )
         .route(
             "/api/admin/policy/rollouts/{id}/retry",

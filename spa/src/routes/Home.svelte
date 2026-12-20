@@ -14,6 +14,7 @@
   import DecisionCard from '../components/DecisionCard.svelte'
   import PromotionCard from '../components/PromotionCard.svelte'
   import ScheduleRow from '../components/ScheduleRow.svelte'
+  import PinOfferCard from '../components/PinOfferCard.svelte'
   import RecordWaitingCard from '../components/RecordWaitingCard.svelte'
   import TransferCard from '../components/TransferCard.svelte'
   import PausedSessionCard from '../components/PausedSessionCard.svelte'
@@ -72,6 +73,7 @@
       issues: store.issues,
       promotions: store.queue.promotions,
       schedules: store.schedules,
+      pins: store.pins,
       records: store.records,
       transfers: store.transfers,
       sessions: store.queue.running,
@@ -229,6 +231,8 @@
     <ReviewCard review={thread.review} />
   {:else if thread.kind === 'schedule'}
     <ScheduleRow schedule={thread.schedule} runs={false} />
+  {:else if thread.kind === 'pin'}
+    <PinOfferCard pin={thread.pin} done={refreshInterventions} />
   {:else if thread.kind === 'record'}
     <RecordWaitingCard repo={thread.repo ?? null} setting={thread.setting ?? null} done={refreshInterventions} />
   {:else if thread.kind === 'transfer'}

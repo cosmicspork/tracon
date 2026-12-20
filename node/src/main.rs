@@ -4703,6 +4703,7 @@ async fn operator_key_command(cmd: OperatorKeyCommand) -> Result<()> {
                 Some(serde_json::json!({
                     "from": offer["from"],
                     "identity": offer["identity"],
+                    "compared": true,
                 })),
                 None,
             )

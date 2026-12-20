@@ -122,6 +122,7 @@
       issues: store.issues,
       promotions: store.queue.promotions,
       schedules: store.schedules,
+      pins: store.pins,
       records: store.records,
       transfers: store.transfers,
       sessions: store.queue.running,

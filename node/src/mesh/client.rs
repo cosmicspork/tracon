@@ -1968,6 +1968,7 @@ impl MeshClient {
                 {
                     Ok(()) => {
                         tracing::info!(from = %sender, "policy pin offered; it waits for this node's operator");
+                        self.bus.publish_untapped(Frame::PinOffers);
                         Opened::Applied
                     }
                     Err(error) => {

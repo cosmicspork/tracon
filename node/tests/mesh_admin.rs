@@ -1581,9 +1581,33 @@ async fn a_node_with_no_pin_takes_one_only_when_its_own_operator_accepts_it() {
     assert_eq!(offers.len(), 1, "{}", r.body);
     assert_eq!(offers[0]["from"], a.id.node_id());
     assert_eq!(offers[0]["identity"], shipped.pubkey_hex.as_str());
+    // #1659: the card's read, which needs no administrator, says the same,
+    // with the bundle's version and where this node's interface is.
+    let r = admin(&b, &bearer, "GET", "/api/operator-key/pin-offers", None).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.body["offers"][0]["from"], a.id.node_id());
+    assert_eq!(
+        r.body["offers"][0]["policy_version"], shipped.policy.version,
+        "{}",
+        r.body
+    );
+    assert!(r.body["offers"][0]["peers_same"].is_number(), "{}", r.body);
+
+    // Not without saying the fingerprint was compared.
+    let unsaid = json!({ "from": a.id.node_id(), "identity": shipped.pubkey_hex });
+    let r = admin(
+        &b,
+        &bearer,
+        "POST",
+        "/api/admin/operator-key/accept-pin",
+        Some(&unsaid),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", r.body);
+    assert!(bundle::public_identity().is_err());
 
     // Only for the key its operator compared.
-    let wrong = json!({ "from": a.id.node_id(), "identity": "00".repeat(32) });
+    let wrong = json!({ "from": a.id.node_id(), "identity": "00".repeat(32), "compared": true });
     let r = admin(
         &b,
         &bearer,
@@ -1595,7 +1619,7 @@ async fn a_node_with_no_pin_takes_one_only_when_its_own_operator_accepts_it() {
     assert_eq!(r.status, StatusCode::CONFLICT, "{}", r.body);
     assert!(bundle::public_identity().is_err());
 
-    let right = json!({ "from": a.id.node_id(), "identity": shipped.pubkey_hex });
+    let right = json!({ "from": a.id.node_id(), "identity": shipped.pubkey_hex, "compared": true });
     let r = admin(
         &b,
         &bearer,
@@ -1625,6 +1649,26 @@ async fn a_node_with_no_pin_takes_one_only_when_its_own_operator_accepts_it() {
     )
     .await;
     assert_ne!(r.status, StatusCode::OK, "{}", r.body);
+
+    // Rejecting an offer forgets it, with no passkey: it grants nothing.
+    b.store
+        .kv_put("policy_pin_offer:n-other", r#"{"pubkey_hex":"ab"}"#)
+        .unwrap();
+    let r = admin(
+        &b,
+        &bearer,
+        "POST",
+        "/api/admin/operator-key/reject-pin",
+        Some(&json!({ "from": "n-other" })),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.body["rejected"], true);
+    assert!(b
+        .store
+        .kv_get("policy_pin_offer:n-other")
+        .unwrap()
+        .is_none());
 
     // A node that pins a key is not offered another.
     std::fs::write(Paths::signing_key(), signing).unwrap();
@@ -1801,4 +1845,66 @@ async fn a_policy_is_signed_and_installed_in_one_request_then_pushed_to_the_node
         .unwrap()
         .clone();
     assert_eq!(peer["standing"], "sending", "{peer}");
+}
+
+/// #1659: a peer showing a pin card may reject the offer, which grants
+/// nothing and needs no operator's word (the member could not check one),
+/// but never accept it: the member takes a pin only on its own passkey.
+#[tokio::test]
+async fn a_peer_rejects_a_pin_offer_but_cannot_accept_one() {
+    let _lock = state::config_lock().await;
+    state::isolate_dirs();
+    let (a, b) = pair(&[identity(1).node_id()]).await;
+    let bi = b.id.node_id();
+    // The nodes share this process's state directory: B pins no key.
+    for path in [
+        tracon::policy::bundle::Paths::public_key(),
+        tracon::policy::bundle::Paths::signing_key(),
+    ] {
+        let _ = std::fs::remove_file(path);
+    }
+    b.store
+        .kv_put(
+            &format!("policy_pin_offer:{}", a.id.node_id()),
+            &json!({ "toml": "version = 3\n", "sig_hex": "00", "pubkey_hex": "ab".repeat(32) })
+                .to_string(),
+        )
+        .unwrap();
+    // Any member reads the card.
+    let r = local(
+        &a,
+        "GET",
+        &format!("/api/nodes/{bi}/admin/operator-key/pin-offers"),
+        None,
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.body["offers"][0]["from"], a.id.node_id(), "{}", r.body);
+    assert_eq!(r.body["offers"][0]["policy_version"], 3, "{}", r.body);
+
+    let accept = json!({ "from": a.id.node_id(), "identity": "ab".repeat(32), "compared": true });
+    let r = local(
+        &a,
+        "POST",
+        &format!("/api/nodes/{bi}/admin/admin/operator-key/accept-pin"),
+        Some(&accept),
+    )
+    .await;
+    assert_ne!(r.status, StatusCode::OK, "{}", r.body);
+    assert!(tracon::policy::bundle::public_identity().is_err());
+
+    let r = local(
+        &a,
+        "POST",
+        &format!("/api/nodes/{bi}/admin/admin/operator-key/reject-pin"),
+        Some(&json!({ "from": a.id.node_id() })),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.body["rejected"], true, "{}", r.body);
+    assert!(b
+        .store
+        .kv_get(&format!("policy_pin_offer:{}", a.id.node_id()))
+        .unwrap()
+        .is_none());
 }
