@@ -8,6 +8,7 @@ import type {
   Permission,
   Promotion,
   Review,
+  Session,
 } from './types'
 
 const NOW = 1_700_000_000_000
@@ -266,4 +267,23 @@ test('channel records waiting count only on a node that holds the operator key',
   expect(held.count).toBe(2)
   expect(held.decisions.map((t) => t.key)).toEqual(['record:setting:work:grant/g1', 'record:repo:github.com/acme/app'])
   expect(attention({ records: { holds_operator_key: false, repos, settings }, now: NOW }).count).toBe(0)
+})
+
+test('a session the node paused for you is a decision; one you paused is not', () => {
+  const session = (over: Partial<Session>): Session =>
+    ({ id: 's1', node_id: 'self', state: 'paused', branch: 'tracon/s1', channel: 'main', ...over }) as Session
+  const bay = attention({
+    sessions: [
+      session({ id: 'budget', paused_for: { source: 'budget', reason: 'reached its token budget', at_ms: NOW - 10 } }),
+      session({ id: 'yours', paused_for: null }),
+      session({ id: 'running', state: 'running', paused_for: { source: 'watchdog', reason: 'x', at_ms: NOW } }),
+      session({ id: 'peer', node_id: 'gone', paused_for: { source: 'watchdog', reason: 'x', at_ms: NOW } }),
+    ],
+    nodes: [node(), node({ id: 'gone', name: 'gone', is_self: false, reachable: false })],
+    mesh: mesh({ state: 'connected' }),
+    now: NOW,
+  })
+  expect(bay.count).toBe(1)
+  expect(bay.decisions.map((t) => t.key)).toEqual(['paused:budget'])
+  expect(bay.external.map((t) => t.key)).toEqual(['paused:peer'])
 })

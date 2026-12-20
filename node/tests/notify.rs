@@ -1017,3 +1017,91 @@ async fn an_operator_notification_is_a_ping_not_a_question() {
     // And it is nowhere near the queue of things that do block on a reply.
     assert!(store.open_operator_questions().unwrap().is_empty());
 }
+
+/// #1656: a session the node pauses for the operator (a sign-in, its token
+/// budget, the watchdog) is pushed once per pause and lands on the session;
+/// the operator's own pause, and one that ends, are not.
+#[tokio::test]
+async fn a_session_paused_for_the_operator_is_pushed_once_per_pause() {
+    state::isolate();
+    let (svc, store, bus) = rig("{}", StatusCode::CREATED).await;
+    let pause = |waits: Option<Value>| {
+        let patch = tracon::store::SessionPatch {
+            state: Some(if waits.is_some() { "paused" } else { "running" }.into()),
+            paused_for: Some(waits.map(|w| w.to_string())),
+            ..Default::default()
+        };
+        store.update_session("s1", patch).unwrap();
+        bus.publish(Frame::Session(Box::new(
+            store.get_session("s1").unwrap().unwrap(),
+        )));
+    };
+
+    // The operator's own pause records nothing to wait on.
+    store
+        .update_session("s1", tracon::store::SessionPatch::state("paused"))
+        .unwrap();
+    bus.publish(Frame::Session(Box::new(
+        store.get_session("s1").unwrap().unwrap(),
+    )));
+    quiet().await;
+    assert!(svc.sent().is_empty(), "an operator pause was pushed");
+
+    pause(Some(
+        json!({"source": "budget", "reason": "reached its token budget", "at_ms": 1}),
+    ));
+    let sent = svc.wait(1, 2_000).await;
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0].payload["title"], "Paused — feat/thing");
+    assert_eq!(sent[0].payload["tag"], "tracon-paused-s1");
+    assert_eq!(sent[0].payload["path"], "/sessions/s1");
+    assert_eq!(sent[0].payload["kind"], "paused");
+    assert_eq!(sent[0].payload["badge"], 1, "counted as waiting on you");
+    assert!(
+        sent[0].payload["body"]
+            .as_str()
+            .unwrap()
+            .contains("Raise the budget"),
+        "{}",
+        sent[0].payload["body"]
+    );
+
+    // The same pause republished is not news.
+    bus.publish(Frame::Session(Box::new(
+        store.get_session("s1").unwrap().unwrap(),
+    )));
+    quiet().await;
+    assert_eq!(svc.sent().len(), 1);
+
+    // Resumed, then paused by the watchdog: a new pause, a new push.
+    pause(None);
+    pause(Some(
+        json!({"source": "watchdog", "reason": "three failed turns", "at_ms": 2}),
+    ));
+    let sent = svc.wait(2, 2_000).await;
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    assert!(sent[1].payload["body"]
+        .as_str()
+        .unwrap()
+        .contains("watchdog"));
+
+    pause(None);
+    pause(Some(json!({
+        "source": "sign_in", "reason": "waiting for a sign-in to Anthropic", "at_ms": 3,
+        "provider": "anthropic", "deadline_ms": now_ms() + 3 * 3_600_000,
+    })));
+    let sent = svc.wait(3, 2_000).await;
+    assert_eq!(sent.len(), 3, "{sent:?}");
+    let body = sent[2].payload["body"].as_str().unwrap();
+    assert!(body.contains("Sign in again"), "{body}");
+    assert!(
+        body.contains("ends in 2 h") || body.contains("ends in 3 h"),
+        "{body}"
+    );
+
+    // Once it carries on, nothing more is said, and the next push's badge
+    // no longer counts it.
+    pause(None);
+    quiet().await;
+    assert_eq!(svc.sent().len(), 3);
+}

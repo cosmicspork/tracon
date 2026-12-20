@@ -283,7 +283,22 @@ pub enum PauseSource {
     SignIn,
 }
 
+/// What a session paused for the operator records on its row
+/// (`SessionRow::paused_for`): the home queue lists it and the notifier
+/// pushes it once.
+pub fn paused_for(source: PauseSource, reason: &str, at_ms: i64) -> serde_json::Value {
+    json!({ "source": source.as_str(), "reason": reason, "at_ms": at_ms })
+}
+
 impl PauseSource {
+    /// Whether a pause from here waits on the operator and nothing else: a
+    /// sign-in, a raised budget, a look after the watchdog. Not the
+    /// operator's own pause, and not an exhaustion pause the node wakes by
+    /// itself.
+    pub fn waits_on_operator(self) -> bool {
+        matches!(self, Self::Watchdog | Self::Budget | Self::SignIn)
+    }
+
     pub(super) fn as_str(self) -> &'static str {
         match self {
             Self::Operator => "operator",
@@ -745,6 +760,8 @@ impl Supervisor {
             end_reason: end_reason.map(|r| r.as_str().to_string()),
             ended_mono_ms: state.is_terminal().then(|| self.mono_ms()),
             turn_active: state.is_terminal().then_some(false),
+            // Whatever a pause waited on is over once it leaves the pause.
+            paused_for: (state != SessionState::Paused).then_some(None),
             ..Default::default()
         };
         match self
@@ -1305,6 +1322,9 @@ impl Supervisor {
                 &self.session_id,
                 SessionPatch {
                     last_error: Some(reason.to_string()),
+                    paused_for: source
+                        .waits_on_operator()
+                        .then(|| Some(paused_for(source, reason, now_ms()).to_string())),
                     ..Default::default()
                 },
             );

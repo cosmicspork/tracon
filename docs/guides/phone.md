@@ -102,6 +102,12 @@ whether the push service accepted the push, which is as far as the node can see.
 the node's key changed since the phone subscribed, the page subscribes again with
 the new key the next time it loads or the toggle is turned on.
 
+A session the node pauses for you is pushed once per pause and counted on Home as
+waiting on you: one waiting for a provider sign-in that can no longer renew (with
+when it ends if none arrives, and **Sign in again**), one held at its token budget
+(**Raise the budget**), and one the watchdog paused (**Resume** or **Stop**). A
+session you paused yourself, or one waiting out its provider's reset, is not.
+
 The installed app's icon carries the count of decisions waiting on you, the same
 number as the badge on Home. With the app open the page keeps it exact; with it
 closed, each push carries the node's count of what is waiting and sets it. iOS
