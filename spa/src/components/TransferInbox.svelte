@@ -20,7 +20,7 @@
   let error = $state<string | null>(null)
   let fileInput = $state<HTMLInputElement>()
 
-  let { onclose }: { onclose?: () => void } = $props()
+  let { onclose, picked = null }: { onclose?: () => void; picked?: string | null } = $props()
 
   /** A staged package's look by its import state: fresh, started, outcome
    *  unknown, or failed. */
@@ -43,6 +43,8 @@
       })
       transfers = withPeers(own, held)
       listed = true
+      // Opened on one package (a home card or push): bring it into view.
+      if (picked) setTimeout(() => document.getElementById('picked-transfer')?.scrollIntoView({ block: 'center' }), 0)
       error = null
     } catch (caught) {
       error = caught instanceof Error ? caught.message : String(caught)
@@ -125,7 +127,7 @@
     <div class="pkgs">
       {#each transfers as transfer (transfer.id)}
         {@const l = look(transfer.import_state)}
-        <div class="qrow gutter tone-{l.tone}">
+        <div class="qrow gutter tone-{l.tone}" class:picked={transfer.id === picked} id={transfer.id === picked ? 'picked-transfer' : undefined}>
           <span class="gi" aria-hidden="true">{l.icon}</span>
           <div>
             <div class="ti"><Name kind="transfer" id={transfer.candidate_id} /></div>
@@ -161,6 +163,10 @@
 </section>
 
 <style>
+  .picked {
+    outline: 1px solid var(--acc);
+    outline-offset: -1px;
+  }
   .grid {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);

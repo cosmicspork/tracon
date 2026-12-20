@@ -88,6 +88,7 @@ import type {
   TransferImport,
   TransferInboxItem,
   RecordsWaiting,
+  TransferWaiting,
   TransferStage,
   WorkItem,
   WorkLinks,
@@ -419,6 +420,12 @@ export const api = {
     call<ForkResult>('POST', `/api/sessions/${encodeURIComponent(id)}/fork`, body),
   stageTransfer: (transfer: CandidateTransfer) =>
     call<TransferStage>('POST', '/api/transfers/stage', { transfer }),
+  /** Staged packages waiting for you to import them, on this node or (`node`) a peer. */
+  waitingTransfers: (node = '') =>
+    call<{ transfers: TransferWaiting[] }>('GET', nodePath(node, '/api/transfers/waiting')),
+  /** Off the home queue; the package stays staged in the Import panel. */
+  dismissTransfer: (id: string, node = '') =>
+    call<void>('POST', nodePath(node, `/api/transfers/${encodeURIComponent(id)}/dismiss`)),
   /** Staged transfers on this node, or (`node`) on a peer. */
   transfers: (node = '') => call<{ transfers: TransferInboxItem[] }>('GET', nodePath(node, '/api/transfers')),
   importTransfer: (

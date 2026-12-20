@@ -109,6 +109,10 @@ pub enum Frame {
     /// reads them again. This node's own are listed to the members of each
     /// of their channels (`Payload::Schedules`).
     Schedules,
+    /// The staged packages waiting for the operator to import changed
+    /// (`GET /api/transfers/waiting`): one arrived, was imported, failed to
+    /// start or was dismissed. Read the list again.
+    Transfers,
 }
 
 impl Frame {
@@ -134,6 +138,7 @@ impl Frame {
             Frame::Publication(_) => "publication",
             Frame::ReviewDetail { .. } => "review_detail",
             Frame::Schedules => "schedules",
+            Frame::Transfers => "transfers",
         }
     }
 

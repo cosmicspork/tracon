@@ -25,6 +25,7 @@ import type {
   RepoWaiting,
   Schedule,
   WaitingChannelSetting,
+  TransferWaiting,
   Session,
 } from './types'
 
@@ -56,6 +57,7 @@ export type Thread =
   | (Base & { kind: 'schedule'; schedule: Schedule })
   | (Base & { kind: 'record'; repo: RepoWaiting; setting?: undefined })
   | (Base & { kind: 'record'; setting: WaitingChannelSetting; repo?: undefined })
+  | (Base & { kind: 'transfer'; transfer: TransferWaiting & { held_by?: string } })
   | (Base & { kind: 'paused'; session: Session })
 
 export interface Attention {
@@ -76,6 +78,8 @@ export interface AttentionInput {
   schedules?: Schedule[]
   /** Channel records waiting for the operator key's holder: listed only on such a node. */
   records?: RecordsWaiting | null
+  /** Staged session packages waiting to be imported, each on the node that holds it. */
+  transfers?: (TransferWaiting & { held_by?: string })[]
   /** Sessions; those the node paused for the operator (`paused_for`) are decisions. */
   sessions?: Session[]
   nodes?: NodeInfo[]
@@ -93,7 +97,8 @@ const RANK: Record<Thread['kind'], number> = {
   paused: 4,
   promotion: 5,
   record: 6,
-  schedule: 7,
+  transfer: 7,
+  schedule: 8,
 }
 
 export interface Verdict {
@@ -252,6 +257,19 @@ export function attention(input: AttentionInput): Attention {
         ...YOURS,
       })
     }
+  }
+
+  // A session moved, handed off or forked here waits until someone imports
+  // it; a move's source keeps running until then.
+  for (const transfer of input.transfers ?? []) {
+    const off = transfer.held_by ? held(transfer.held_by) : null
+    threads.push({
+      key: `transfer:${transfer.id}`,
+      kind: 'transfer',
+      transfer,
+      created_ms: transfer.created_ms,
+      ...(off !== null ? { lane: 'external' as const, reason: off } : YOURS),
+    })
   }
 
   // A session the node paused for the operator: a sign-in, a raised budget,

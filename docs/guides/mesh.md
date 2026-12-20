@@ -223,6 +223,13 @@ node that reads no version 3 package (an older release) is sent the version 2 pa
 it always was, without the bundle; a downloaded package is version 3, which an older
 release refuses as an unsupported version.
 
+A move or handoff that arrives on another node waits there for you to import it, and
+so does a fork that could not start by itself. Each is a card on Home, on that node
+and on any peer that shows its channel, pushed once to that node's devices: **Import**
+does what the Import panel does with its defaults, and opens the panel instead when
+they cannot do (a moved session that spent its budget needs one named). **Dismiss**
+takes the card away and leaves the package in Sessions → Import.
+
 A package can also be delivered as a file, with no mesh. Each package is imported
 once, and a repeated import reuses the workspace it made rather than leaking another.
 The hub can also roll up a channel's session and queue counts for nodes it has been
