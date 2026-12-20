@@ -7,6 +7,7 @@ import type {
   OperatorQuestion,
   Permission,
   Promotion,
+  PinCard,
   Review,
 } from './types'
 
@@ -257,4 +258,19 @@ test('an approval stays yours when the session that asked has ended', () => {
   expect(permissionVerdict(ended, null, NOW)).toEqual({ lane: 'decision', reason: null })
   const lapsed = permissionVerdict(permission({ raw_input, expires_ms: NOW }), null, NOW)
   expect(lapsed.reason).toBe('expired unanswered · nothing ran')
+})
+
+test('a pin offered this node is yours; one offered a peer is accepted there', () => {
+  const pin = (over: Partial<PinCard>): PinCard => ({
+    id: 'self:n2', member: 'self', from: 'n2', name: 'n2', fingerprint: 'ab', identity: 'ab', offered_ms: NOW - 5,
+    policy_version: 3, peers_same: 1, peers_other: 0, public_origin: null, ...over,
+  })
+  const bay = attention({
+    pins: [pin({}), { ...pin({ id: 'peer:n2', member: 'peer' }), held_by: 'peer' }],
+    nodes: [node(), node({ id: 'peer', name: 'peer', is_self: false, reachable: true })],
+    now: NOW,
+  })
+  expect(bay.count).toBe(1)
+  expect(bay.decisions.map((t) => t.key)).toEqual(['pin:self:n2'])
+  expect(bay.external[0].reason).toContain('accept on peer')
 })

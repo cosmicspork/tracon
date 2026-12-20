@@ -87,6 +87,8 @@ pub enum Kind {
     /// A published request moved on its forge: CI, ready, reviews, comments,
     /// merged or closed.
     Forge,
+    /// An operator key a member offered this node, which pins none yet.
+    Pin,
 }
 
 impl Kind {
@@ -99,6 +101,7 @@ impl Kind {
             Kind::Operator => "operator",
             Kind::Question => "question",
             Kind::Forge => "forge",
+            Kind::Pin => "pin",
         }
     }
 
@@ -119,6 +122,8 @@ impl Kind {
             (Kind::Question, _) => "questions",
             (Kind::Forge, 1) => "published change moved",
             (Kind::Forge, _) => "published changes moved",
+            (Kind::Pin, 1) => "operator key offered",
+            (Kind::Pin, _) => "operator keys offered",
         };
         format!("{n} {noun} waiting")
     }
@@ -166,9 +171,12 @@ impl Notification {
     fn ttl_secs(&self) -> u32 {
         match self.kind {
             Kind::Permission | Kind::Operator => TTL_ITEM_SECS,
-            Kind::Review | Kind::Report | Kind::Promotion | Kind::Question | Kind::Forge => {
-                TTL_REVIEW_SECS
-            }
+            Kind::Review
+            | Kind::Report
+            | Kind::Promotion
+            | Kind::Question
+            | Kind::Forge
+            | Kind::Pin => TTL_REVIEW_SECS,
         }
     }
 
@@ -276,6 +284,9 @@ struct Seen {
     /// Permissions listed here that only their owning node can allow: not a
     /// decision on this node, so not counted on the badge.
     owner_only: HashSet<String>,
+    /// Policy pins offered this node, by the node that offered each, with
+    /// when its offer was stored: a newer offer from it is pushed again.
+    pins: HashMap<String, i64>,
 }
 
 impl Seen {
@@ -291,7 +302,8 @@ impl Seen {
             .values()
             .filter(|state| !matches!(state.as_str(), "revising" | "publishing"))
             .count();
-        let total = permissions + reviews + self.promotions.len() + self.questions.len();
+        let total =
+            permissions + reviews + self.promotions.len() + self.questions.len() + self.pins.len();
         u32::try_from(total).unwrap_or(u32::MAX)
     }
 }
@@ -490,6 +502,23 @@ impl Notifier {
         if let Ok(rows) = self.store.open_operator_questions() {
             self.diff_questions(&rows);
         }
+        self.diff_pins();
+    }
+
+    /// The policy pins offered this node while it pins no key: each offer
+    /// is pushed once, and a newer one from the same node again.
+    fn diff_pins(&mut self) {
+        let mut present = HashMap::new();
+        for (from, offer, offered_ms) in pin_offers(&self.store) {
+            if self.seen.pins.get(&from) != Some(&offered_ms) {
+                self.pending
+                    .retain(|n| n.tag != format!("tracon-pin-{from}"));
+                self.pending
+                    .push(pin_notification(&self.store, &from, &offer));
+            }
+            present.insert(from, offered_ms);
+        }
+        self.seen.pins = present;
     }
 
     fn diff_permissions(&mut self, waiting: &[crate::store::PermissionView]) {
@@ -732,6 +761,7 @@ impl Notifier {
             Kind::Report => self.seen.reviews.contains_key(&id("tracon-report-")),
             Kind::Promotion => self.seen.promotions.contains(&id("tracon-promo-")),
             Kind::Question => self.seen.questions.contains(&id("tracon-question-")),
+            Kind::Pin => self.seen.pins.contains_key(&id("tracon-pin-")),
             Kind::Operator | Kind::Forge => true,
         }
     }
@@ -986,6 +1016,7 @@ pub async fn run_with(
                 Ok(Frame::Reviews { waiting }) => n.diff_reviews(&waiting),
                 Ok(Frame::Promotions { waiting }) => n.diff_promotions(&waiting),
                 Ok(Frame::Questions { waiting }) => n.diff_questions(&waiting),
+                Ok(Frame::PinOffers) => n.diff_pins(),
                 Ok(_) => {}
                 // The queue moved faster than this task read it. The store has
                 // the answer; ask it rather than guessing what was missed.
@@ -1002,6 +1033,49 @@ pub async fn run_with(
                 .as_mut()
                 .reset(tokio::time::Instant::now() + std::time::Duration::from_millis(debounce_ms));
         }
+    }
+}
+
+/// The policy pins offered this node, `(from, offer, stored_ms)`: none once
+/// it pins a key.
+fn pin_offers(store: &Store) -> Vec<(String, serde_json::Value, i64)> {
+    if crate::policy::bundle::public_identity().is_ok() {
+        return Vec::new();
+    }
+    let prefix = crate::mesh::client::PIN_OFFER_PREFIX;
+    store
+        .kv_with_prefix(prefix)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|(key, value, at)| {
+            let offer = serde_json::from_str(&value).ok()?;
+            Some((key[prefix.len()..].to_string(), offer, at))
+        })
+        .collect()
+}
+
+/// The push for a pin a member offered this node: one per offering node, a
+/// newer offer replacing the banner. It lands on Home, where its card is.
+fn pin_notification(store: &Store, from: &str, offer: &serde_json::Value) -> Notification {
+    let by = store
+        .get_node(from)
+        .ok()
+        .flatten()
+        .map(|node| node.name)
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| from.chars().take(8).collect());
+    let key = offer["pubkey_hex"].as_str().unwrap_or_default();
+    let fingerprint = proto::enroll::fingerprint_hex(key).unwrap_or_default();
+    Notification {
+        kind: Kind::Pin,
+        title: format!("Operator key offered by {by}"),
+        body: format!(
+            "Compare {fingerprint} with the operator key's fingerprint on a node that holds it, \
+             then accept it here with this node's passkey."
+        ),
+        path: "/".into(),
+        tag: format!("tracon-pin-{from}"),
+        badge: None,
     }
 }
 
@@ -1172,9 +1246,10 @@ mod tests {
             .collect(),
             promotions: ids(&["m1"]),
             questions: ids(&["q1"]),
+            pins: [("n2".to_string(), 1)].into_iter().collect(),
         };
-        // p1, p2; r1, r4; m1; q1.
-        assert_eq!(seen.decisions(), 6);
+        // p1, p2; r1, r4; m1; q1; n2's pin.
+        assert_eq!(seen.decisions(), 7);
         assert_eq!(Seen::default().decisions(), 0);
     }
 

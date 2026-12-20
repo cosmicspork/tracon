@@ -540,7 +540,11 @@ fingerprint and which nodes hold it.
 - **A node that pins no key.** A node enrolled before any policy existed has no pin
   and refuses every bundle. At a holder, `tracon operator key offer --to <node>`; then,
   at that node, `tracon operator key accept`, which shows the offered key's
-  fingerprint to compare with `tracon operator key status` on the holder. No
+  fingerprint to compare with `tracon operator key status` on the holder. The offer is
+  also a card on that node's Home, pushed to its devices: tick that you compared the
+  fingerprint and accept it there with that node's own passkey, from any device signed
+  in to it. Confirm at home and another node's word are refused, since both rest on the
+  key being offered. Another node shows the card and can only reject it. No
   re-enrollment needed. A node that already pins a key is only ever moved by a
   rotation.
 - **Lost everywhere.** Nodes keep running the policy they hold, and every unmatched

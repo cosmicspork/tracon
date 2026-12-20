@@ -87,6 +87,7 @@ import type {
   ReviewDraftFields,
   TransferImport,
   TransferInboxItem,
+  PinOffers,
   TransferStage,
   WorkItem,
   WorkLinks,
@@ -418,6 +419,14 @@ export const api = {
     call<ForkResult>('POST', `/api/sessions/${encodeURIComponent(id)}/fork`, body),
   stageTransfer: (transfer: CandidateTransfer) =>
     call<TransferStage>('POST', '/api/transfers/stage', { transfer }),
+  /** Operator keys offered this node (or `node`), which pins none yet. */
+  pinOffers: (node = '') => call<PinOffers>('GET', nodePath(node, '/api/operator-key/pin-offers')),
+  /** Pin the offered key, with this node's own passkey, once its fingerprint was compared. */
+  acceptPin: (body: { from: string; identity: string; compared: true }) =>
+    call<{ fingerprint: string; policy_version: number }>('POST', '/api/admin/operator-key/accept-pin', body),
+  /** Forget an offer; it grants nothing, so a peer may send it. */
+  rejectPin: (from: string, node = '') =>
+    call<{ from: string; rejected: boolean }>('POST', nodePath(node, '/api/admin/operator-key/reject-pin'), { from }),
   /** Staged transfers on this node, or (`node`) on a peer. */
   transfers: (node = '') => call<{ transfers: TransferInboxItem[] }>('GET', nodePath(node, '/api/transfers')),
   importTransfer: (

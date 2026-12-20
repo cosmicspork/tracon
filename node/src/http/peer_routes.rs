@@ -36,6 +36,12 @@ const WORDED: &[(&str, &str, Line)] = &[
     ("DELETE", "admin/restart", restart_withdraw),
 ];
 
+/// Writes a peer sends with no operator's word, run here as a read is: each
+/// grants nothing, and the node they reach may be one that could not check
+/// the word. Forgetting a policy pin offered a node that pins no key yet
+/// (#1659) is the one.
+const UNWORDED: &[(&str, &str)] = &[("POST", "admin/operator-key/reject-pin")];
+
 /// Paths no peer sends, by their first segment under `/api/`.
 const NOT_OVER_THE_MESH: &[&str] = &["nodes", "auth", "passkeys"];
 
@@ -66,6 +72,9 @@ pub(crate) fn describe(method: &str, path: &str, body: &Value) -> Result<Option<
             true => Ok(None),
             false => Err(refused("a read carries no body")),
         };
+    }
+    if UNWORDED.iter().any(|(m, p)| *m == method && *p == rest) {
+        return Ok(None);
     }
     for (m, pattern, line) in WORDED {
         let shape: Vec<&str> = pattern.split('/').collect();

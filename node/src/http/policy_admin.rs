@@ -518,15 +518,93 @@ fn pin_offers(state: &AppState) -> ApiResult<Vec<Value>> {
         };
         let identity = offer["pubkey_hex"].as_str().unwrap_or_default().to_string();
         let name = state.store().get_node(&from)?.map(|node| node.name);
+        let version = offer["toml"]
+            .as_str()
+            .and_then(|toml| toml::from_str::<toml::Value>(toml).ok())
+            .and_then(|policy| policy.get("version").and_then(|v| v.as_integer()));
+        // Supporting evidence, not proof: what listed peers announce in their
+        // hellos. Anyone the hub routes for can announce anything.
+        let (mut same, mut other) = (0, 0);
+        for node in state.store().list_nodes()? {
+            if node.id == state.node_id {
+                continue;
+            }
+            match node.policy_identity.as_deref() {
+                Some(announced) if announced.eq_ignore_ascii_case(&identity) => same += 1,
+                Some(announced) if !announced.is_empty() => other += 1,
+                _ => {}
+            }
+        }
         offers.push(json!({
             "from": from,
             "name": name,
             "fingerprint": proto::enroll::fingerprint_hex(&identity),
             "identity": identity,
             "offered_ms": updated_ms,
+            "policy_version": version,
+            "peers_same": same,
+            "peers_other": other,
         }));
     }
     Ok(offers)
+}
+
+/// `GET /api/operator-key/pin-offers`: the pins offered this node, which
+/// pins no key yet, for the home queue here and on peers (#1659). Not an
+/// administrator's read: a peer showing the card reads it without the
+/// operator's word, which this node could not check before it pins a key.
+/// `public_origin` is where its own interface is, for a peer to link to:
+/// a pin is accepted there, with this node's own passkey.
+pub async fn pin_offers_route(State(state): State<AppState>) -> ApiResult<Json<Value>> {
+    Ok(Json(json!({
+        "node_id": state.node_id,
+        "public_origin": state.cfg.public_origin(),
+        "offers": pin_offers(&state)?,
+    })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RejectPinRequest {
+    pub from: String,
+}
+
+/// `POST /api/admin/operator-key/reject-pin` with `{from}`: forget the pin
+/// `from` offered. It grants nothing, so it needs no passkey, and a peer
+/// showing the card may send it (`peer_routes` sends it unworded).
+pub async fn reject_policy_pin(
+    State(state): State<AppState>,
+    parts: axum::http::request::Parts,
+    Json(request): Json<RejectPinRequest>,
+) -> ApiResult<Json<Value>> {
+    let peer = parts
+        .extensions
+        .get::<super::passkey::PeerAdmin>()
+        .is_some();
+    if !peer
+        && !super::auth::administrator_authenticated(&state.auth, state.store(), &parts.headers)
+    {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "administrator authentication required; sign in with the operator token",
+        ));
+    }
+    let key = format!("{PIN_OFFER_PREFIX}{}", request.from.trim());
+    let had = state.store().kv_get(&key)?.is_some();
+    if had {
+        state.store().kv_delete(&key)?;
+        pin_offers_changed(&state);
+        tracing::info!(from = %request.from, "policy pin offer rejected");
+    }
+    Ok(Json(json!({ "from": request.from, "rejected": had })))
+}
+
+/// Tell the interface and the notifier the pins offered here changed.
+fn pin_offers_changed(state: &AppState) {
+    state
+        .manager
+        .bus()
+        .publish_untapped(crate::stream::Frame::PinOffers);
 }
 
 fn mesh_of(state: &AppState) -> ApiResult<&MeshClient> {
@@ -635,18 +713,45 @@ pub struct AcceptPinRequest {
     pub from: String,
     /// The key the operator confirmed: the offer must still be for it.
     pub identity: String,
+    /// "I compared this fingerprint with the operator key's fingerprint on
+    /// a node that holds it": required, every time.
+    #[serde(default)]
+    pub compared: bool,
 }
 
-/// `POST /api/admin/operator-key/accept-pin` with `{from, identity}`: make
-/// the key a member offered this node's pin, and install the bundle it
-/// signs. Only at this node's own machine, after its operator compared the
-/// fingerprint, and only while the node pins no key.
+/// `POST /api/admin/operator-key/accept-pin` with `{from, identity,
+/// compared}`: make the key a member offered this node's pin, and install
+/// the bundle it signs. Only once its operator says they compared the
+/// fingerprint, only while the node pins no key, and confirmed with this
+/// node's own passkey (or at its own machine): never with Confirm at home or
+/// a peer's operator assertion, which would be checked against the very key
+/// being offered (#1659).
 pub async fn accept_policy_pin(
     State(state): State<AppState>,
     _admin: Administrator,
-    _local: Loopback,
-    Json(request): Json<AcceptPinRequest>,
-) -> ApiResult<Json<Value>> {
+    req: super::passkey::AdminRequest,
+) -> Result<Json<Value>, super::passkey::Refusal> {
+    let request: AcceptPinRequest = req.json()?;
+    if !request.compared {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "compare the offered key's fingerprint with the operator key's on a node that holds \
+             it, then say so (compared: true)",
+        )
+        .into());
+    }
+    let identity = request.identity.trim().to_ascii_lowercase();
+    let fingerprint = proto::enroll::fingerprint_hex(&identity).unwrap_or(identity);
+    let by = super::peer_admin::peer_label(&state, &request.from);
+    req.confirm_own(
+        &state,
+        &format!("Pin operator key {fingerprint} offered by {by}"),
+    )
+    .await?;
+    Ok(accept_pin(&state, request)?)
+}
+
+fn accept_pin(state: &AppState, request: AcceptPinRequest) -> ApiResult<Json<Value>> {
     let key = format!("{PIN_OFFER_PREFIX}{}", request.from);
     let offer = state
         .store()
@@ -691,6 +796,7 @@ pub async fn accept_policy_pin(
     for (offered, _, _) in state.store().kv_with_prefix(PIN_OFFER_PREFIX)? {
         state.store().kv_delete(&offered)?;
     }
+    pin_offers_changed(state);
     match &state.mesh {
         Some(mesh) => mesh.note_holds_operator_key(),
         None => {

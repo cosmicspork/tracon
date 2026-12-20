@@ -122,6 +122,7 @@
       issues: store.issues,
       promotions: store.queue.promotions,
       schedules: store.schedules,
+      pins: store.pins,
       nodes: store.nodes,
       mesh: store.mesh,
       now: clock.now,

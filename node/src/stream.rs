@@ -109,6 +109,10 @@ pub enum Frame {
     /// reads them again. This node's own are listed to the members of each
     /// of their channels (`Payload::Schedules`).
     Schedules,
+    /// The policy pins offered this node changed (`GET
+    /// /api/operator-key/pin-offers`): one arrived, was accepted or was
+    /// rejected. Read them again.
+    PinOffers,
 }
 
 impl Frame {
@@ -134,6 +138,7 @@ impl Frame {
             Frame::Publication(_) => "publication",
             Frame::ReviewDetail { .. } => "review_detail",
             Frame::Schedules => "schedules",
+            Frame::PinOffers => "pin_offers",
         }
     }
 

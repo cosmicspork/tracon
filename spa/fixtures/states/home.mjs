@@ -671,6 +671,30 @@ export default [
     api: base(),
   },
   {
+    id: 'home-pin-offer',
+    area: 'home',
+    route: '/',
+    title: 'An operator key offered this node, and one offered a peer',
+    note: 'This node pins no key: the offer shows its fingerprint, the policy version and the peers\' announcements as not proof, and Accept waits for the compare box. The peer\'s offer can only be rejected here, and links to that node.',
+    since: 'feat/pin-offer-card',
+    api: base({
+      '/api/operator-key/pin-offers': {
+        node_id: SELF,
+        public_origin: null,
+        offers: [
+          { from: PEER, name: 'work-pod', fingerprint: '7c1e 9a04 52bd f3e8 0d61 ab27 c95f 3e10', identity: '7c1e'.repeat(16), offered_ms: -420000, policy_version: 12, peers_same: 2, peers_other: 0 },
+        ],
+      },
+      [`/api/nodes/${PEER}/admin/operator-key/pin-offers`]: {
+        node_id: PEER,
+        public_origin: 'https://work-pod.example.org',
+        offers: [
+          { from: PEER2, name: 'nas', fingerprint: '1f20 77ac 0e93 b5d4 6c18 2ae9 f047 d3b2', identity: '1f20'.repeat(16), offered_ms: -60000, policy_version: 12, peers_same: 1, peers_other: 1 },
+        ],
+      },
+    }),
+  },
+  {
     id: 'home-coordinator',
     area: 'home',
     route: '/',

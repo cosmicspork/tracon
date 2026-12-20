@@ -114,13 +114,20 @@ pub fn admit(
     // A read needs no word from the operator, as `ConfigRead` needs none:
     // it runs for no one, and a route kept for an administrator refuses it.
     // One that carries the operator's word runs for the operator.
+    // As does a write that grants nothing (`peer_routes::UNWORDED`).
     if let Command::AdminRequest {
         method,
+        path,
+        body,
         statement: None,
-        ..
     } = command
     {
-        if method == "GET" {
+        let null = serde_json::Value::Null;
+        let unworded = || {
+            crate::http::peer_routes::describe(method, path, body.as_ref().unwrap_or(&null))
+                .is_ok_and(|line| line.is_none())
+        };
+        if method == "GET" || unworded() {
             return Ok(None);
         }
     }

@@ -1085,6 +1085,11 @@
   "/api/transfers": {
     "transfers": []
   },
+  "/api/operator-key/pin-offers": {
+    "node_id": "",
+    "public_origin": null,
+    "offers": []
+  },
   "/api/external": {
     "enabled": false,
     "channels": [],
@@ -1150,6 +1155,11 @@
   },
   "/api/nodes/*/admin/transfers": {
     "transfers": []
+  },
+  "/api/nodes/*/admin/operator-key/pin-offers": {
+    "node_id": "",
+    "public_origin": null,
+    "offers": []
   },
   "/api/plugins": {
     "plugins": []

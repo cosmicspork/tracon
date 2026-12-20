@@ -21,6 +21,7 @@ import type {
   Permission,
   Promotion,
   Review,
+  PinCard,
   Schedule,
 } from './types'
 
@@ -50,6 +51,7 @@ export type Thread =
   | (Base & { kind: 'issue'; issue: OperatorIssue })
   | (Base & { kind: 'promotion'; promotion: Promotion })
   | (Base & { kind: 'schedule'; schedule: Schedule })
+  | (Base & { kind: 'pin'; pin: PinCard & { held_by?: string } })
 
 export interface Attention {
   /** The number the badge and the heading show: actionable human decisions. */
@@ -67,6 +69,8 @@ export interface AttentionInput {
   promotions?: Promotion[]
   /** Paused schedules wait on the operator to resume them. */
   schedules?: Schedule[]
+  /** Operator keys offered a node that pins none, each on that node (`held_by` for a peer). */
+  pins?: (PinCard & { held_by?: string })[]
   nodes?: NodeInfo[]
   mesh?: MeshState | null
   now?: number
@@ -80,7 +84,8 @@ const RANK: Record<Thread['kind'], number> = {
   review: 2,
   issue: 3,
   promotion: 4,
-  schedule: 5,
+  pin: 5,
+  schedule: 6,
 }
 
 export interface Verdict {
@@ -220,6 +225,19 @@ export function attention(input: AttentionInput): Attention {
       created_ms: schedule.paused.at_ms,
       ...(schedule.unreachable ? { lane: 'external' as const, reason: schedule.unreachable } : YOURS),
     })
+  }
+
+  // A pin is accepted only on the member, with its own passkey: offered to
+  // a peer, it can be rejected here but not allowed, so it is not yours here.
+  for (const pin of input.pins ?? []) {
+    const off = pin.held_by ? held(pin.held_by) : null
+    const verdict: Verdict =
+      off !== null
+        ? { lane: 'external', reason: off }
+        : pin.held_by
+          ? { lane: 'external', reason: `accept on ${nodeLabel(nodes, pin.held_by)} with its own passkey; rejecting it works here` }
+          : YOURS
+    threads.push({ key: `pin:${pin.id}`, kind: 'pin', pin, created_ms: pin.offered_ms, ...verdict })
   }
 
   threads.sort((a, b) => RANK[a.kind] - RANK[b.kind] || a.created_ms - b.created_ms)

@@ -1208,11 +1208,6 @@ async fn a_request_relayed_by_a_same_host_proxy_is_not_local() {
         ),
         (
             "POST",
-            "/api/admin/operator-key/accept-pin",
-            Some(json!({ "from": "x", "identity": "y" })),
-        ),
-        (
-            "POST",
             "/api/admin/maintenance/boundary-check",
             Some(json!({})),
         ),
