@@ -1090,6 +1090,11 @@
     "public_origin": null,
     "offers": []
   },
+  "/api/records/waiting": {
+    "holds_operator_key": false,
+    "repos": [],
+    "settings": []
+  },
   "/api/transfers/waiting": {
     "transfers": []
   },

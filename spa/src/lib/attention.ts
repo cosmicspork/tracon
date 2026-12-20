@@ -22,7 +22,10 @@ import type {
   Promotion,
   Review,
   PinCard,
+  RecordsWaiting,
+  RepoWaiting,
   Schedule,
+  WaitingChannelSetting,
   TransferWaiting,
   Session,
 } from './types'
@@ -54,6 +57,8 @@ export type Thread =
   | (Base & { kind: 'promotion'; promotion: Promotion })
   | (Base & { kind: 'schedule'; schedule: Schedule })
   | (Base & { kind: 'pin'; pin: PinCard & { held_by?: string } })
+  | (Base & { kind: 'record'; repo: RepoWaiting; setting?: undefined })
+  | (Base & { kind: 'record'; setting: WaitingChannelSetting; repo?: undefined })
   | (Base & { kind: 'transfer'; transfer: TransferWaiting & { held_by?: string } })
   | (Base & { kind: 'paused'; session: Session })
 
@@ -75,6 +80,8 @@ export interface AttentionInput {
   schedules?: Schedule[]
   /** Operator keys offered a node that pins none, each on that node (`held_by` for a peer). */
   pins?: (PinCard & { held_by?: string })[]
+  /** Channel records waiting for the operator key's holder: listed only on such a node. */
+  records?: RecordsWaiting | null
   /** Staged session packages waiting to be imported, each on the node that holds it. */
   transfers?: (TransferWaiting & { held_by?: string })[]
   /** Sessions; those the node paused for the operator (`paused_for`) are decisions. */
@@ -94,8 +101,9 @@ const RANK: Record<Thread['kind'], number> = {
   paused: 4,
   promotion: 5,
   pin: 6,
-  transfer: 7,
-  schedule: 8,
+  record: 7,
+  transfer: 8,
+  schedule: 9,
 }
 
 export interface Verdict {
@@ -248,6 +256,25 @@ export function attention(input: AttentionInput): Attention {
           ? { lane: 'external', reason: `accept on ${nodeLabel(nodes, pin.held_by)} with its own passkey; rejecting it works here` }
           : YOURS
     threads.push({ key: `pin:${pin.id}`, kind: 'pin', pin, created_ms: pin.offered_ms, ...verdict })
+  }
+
+  // A channel's record other nodes changed or disagree on: until the
+  // operator chooses, the node that changed it keeps the channel's current
+  // one, so the change silently does nothing.
+  const latest = (proposals: { received_ms: number }[]) => Math.max(0, ...proposals.map((p) => p.received_ms))
+  if (input.records?.holds_operator_key) {
+    for (const repo of input.records.repos) {
+      threads.push({ key: `record:repo:${repo.repo}`, kind: 'record', repo, created_ms: latest(repo.proposals), ...YOURS })
+    }
+    for (const setting of input.records.settings) {
+      threads.push({
+        key: `record:setting:${setting.channel}:${setting.key}`,
+        kind: 'record',
+        setting,
+        created_ms: latest(setting.proposals),
+        ...YOURS,
+      })
+    }
   }
 
   // A session moved, handed off or forked here waits until someone imports

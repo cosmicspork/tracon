@@ -2423,6 +2423,13 @@ export interface RepoWaiting {
   }[]
 }
 
+/** The channel records waiting for you on a node that holds the operator key (`GET /api/records/waiting`, #1655). */
+export interface RecordsWaiting {
+  holds_operator_key: boolean
+  repos: RepoWaiting[]
+  settings: WaitingChannelSetting[]
+}
+
 /** A change this node made to a channel's setup, waiting for the operator key's operator. */
 export interface RepoForwarded {
   repo: string

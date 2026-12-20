@@ -33,6 +33,7 @@ import type {
   Session,
   PinCard,
   PinOffers,
+  RecordsWaiting,
   TransferWaiting,
 } from './types'
 
@@ -95,6 +96,8 @@ class Store {
   issues = $state<OperatorIssue[]>([])
   /** Operator keys offered this node or a reachable peer that pins none yet (#1659). */
   pins = $state<(PinCard & { held_by?: string })[]>([])
+  /** Channel records waiting for you on this node, which holds the operator key (#1655). */
+  records = $state<RecordsWaiting | null>(null)
   /** Staged session packages waiting to be imported, here and on reachable peers (#1654). */
   transfers = $state<(TransferWaiting & { held_by?: string })[]>([])
   /** Schedules kept here and each peer's as last reported (`/api/schedules`). */
@@ -338,15 +341,17 @@ class Store {
   async refreshInterventions() {
     // Nothing to poll at a door that will not open; `refetch` resumes it.
     if (this.authRequired) return
-    const [questions, issues, pins, transfers] = await Promise.allSettled([
+    const [questions, issues, pins, records, transfers] = await Promise.allSettled([
       api.operatorQuestions(),
       api.operatorIssues(),
       api.pinOffers(),
+      api.recordsWaiting(),
       api.waitingTransfers(),
     ])
     if (questions.status === 'fulfilled') this.ownQuestions = questions.value.questions
     if (issues.status === 'fulfilled') this.ownIssues = issues.value.issues
     if (pins.status === 'fulfilled') this.ownPins = pinCards(pins.value)
+    if (records.status === 'fulfilled') this.records = records.value
     if (transfers.status === 'fulfilled') this.ownTransfers = transfers.value.transfers
     this.mergeInterventions()
     // Peers answer on their own time: one that is slow or asleep, behind a
@@ -469,6 +474,7 @@ class Store {
     this.pins = []
     this.ownPins = []
     this.peerPins = new Map()
+    this.records = null
     this.transfers = []
     this.ownTransfers = []
     this.peerTransfers = new Map()

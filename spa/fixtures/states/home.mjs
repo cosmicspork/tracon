@@ -695,6 +695,42 @@ export default [
     }),
   },
   {
+    id: 'home-records-waiting',
+    area: 'home',
+    route: '/',
+    title: 'Channel records waiting for the operator key',
+    note: 'On a node that holds the operator key: a repository setup a peer without the key changed (Keep the channel\'s, Confirm or Decline the peer\'s) and a skill two nodes held differently. Both count as waiting on you.',
+    since: 'fix/records-waiting-card',
+    api: base({
+      '/api/records/waiting': {
+        holds_operator_key: true,
+        repos: [
+          {
+            repo: 'github.com/acme/orbit',
+            why: 'changed on a node without the operator key',
+            record: { channel: 'work', issued_ms: -86400000, entry: { path: 'github.com/acme/orbit', checks: ['just check'], egress: ['crates.io'] }, removed: false },
+            proposals: [
+              { node: PEER, channel: 'work', entry: { path: 'github.com/acme/orbit', checks: ['just check', 'just lint'], egress: ['crates.io', 'static.rust-lang.org'] }, removed: false, edit: true, made_ms: -700000, received_ms: -600000 },
+            ],
+          },
+        ],
+        settings: [
+          {
+            channel: 'work',
+            key: 'manifest/skill/release-notes',
+            kind: 'manifest',
+            why: 'nodes disagree',
+            record: null,
+            proposals: [
+              { node: SELF, value: { body: 'Write release notes from the merged pull requests, newest first.' }, received_ms: -1800000 },
+              { node: PEER, value: { body: 'Write release notes grouped by feat, fix and docs, with links.' }, received_ms: -1700000 },
+            ],
+          },
+        ],
+      },
+    }),
+  },
+  {
     id: 'home-transfers-waiting',
     area: 'home',
     route: '/',
