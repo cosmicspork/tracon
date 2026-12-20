@@ -519,6 +519,19 @@ impl Store {
         Ok((running, ended))
     }
 
+    /// Sessions the node paused for the operator (`paused_for`), still paused.
+    pub fn sessions_paused_for_operator(&self) -> Result<Vec<SessionRow>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(&format!(
+            "{SESSION_SELECT} WHERE state = 'paused' AND paused_for IS NOT NULL \
+             ORDER BY created_ms"
+        ))?;
+        let rows = stmt
+            .query_map([], SessionRow::from_row)?
+            .collect::<std::result::Result<_, _>>()?;
+        Ok(rows)
+    }
+
     /// Put one session away, or bring it back. Returns the row as it now is,
     /// so the caller can publish it.
     pub fn set_session_archived(&self, id: &str, ms: Option<i64>) -> Result<Option<SessionRow>> {
@@ -2079,10 +2092,10 @@ impl Store {
                 ended_mono_ms, updated_ms, project_id, phase, policy_version, review_id,
                 harness_agent, harness_found, harness_protocol, legacy_ms, parent_session,
                 continued_from, forked_from, request_id, runs_on, runs_on_tier, started_by,
-                held_on, sandbox_paused_ms)
+                held_on, sandbox_paused_ms, paused_for)
              VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,NULL,
                 NULL,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31,?32,?33,?34,?35,?36,?37,?38,?39,?40,?41,
-                ?42)
+                ?42,?43)
              ON CONFLICT(id) DO UPDATE SET node_id=?2, channel=?3, work_item_id=?4, repo_path=?5,
                 worktree_path=?6, branch=?7, harness_id=?8, harness_version=?9,
                 harness_session_id=?10, container_name=?11, model=?12, budget_tokens=?13,
@@ -2093,7 +2106,8 @@ impl Store {
                 harness_found=?31, harness_protocol=?32, legacy_ms=?33, parent_session=?34,
                 continued_from=?35, forked_from=?36, request_id=COALESCE(?37, request_id),
                 runs_on=COALESCE(?38, runs_on), runs_on_tier=COALESCE(?39, runs_on_tier),
-                started_by=COALESCE(?40, started_by), held_on=?41, sandbox_paused_ms=?42",
+                started_by=COALESCE(?40, started_by), held_on=?41, sandbox_paused_ms=?42,
+                paused_for=?43",
             rusqlite::params![
                 s.id,
                 s.node_id,
@@ -2136,7 +2150,8 @@ impl Store {
                 s.runs_on_tier,
                 s.started_by,
                 s.held_on.as_ref().map(|v| v.to_string()),
-                s.sandbox_paused_ms
+                s.sandbox_paused_ms,
+                s.paused_for.as_ref().map(|v| v.to_string())
             ],
         )?;
         Ok(())
@@ -3603,6 +3618,14 @@ mod records {
         /// is brought back or released; omitted from the wire when absent.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub sandbox_paused_ms: Option<i64>,
+        /// What a session the node paused for the operator waits on:
+        /// `{source, reason, at_ms}` with `source` one of `sign_in`,
+        /// `budget`, `watchdog`, and for a sign-in `provider`, `credential`,
+        /// `node_id` and `deadline_ms`. NULL while it runs, when the operator
+        /// paused it, and for an exhaustion pause the node wakes by itself;
+        /// omitted from the wire when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub paused_for: Option<serde_json::Value>,
     }
 
     fn default_phase() -> String {
@@ -3663,6 +3686,10 @@ mod records {
                     .unwrap_or(None)
                     .and_then(|text| serde_json::from_str(&text).ok()),
                 sandbox_paused_ms: r.get("sandbox_paused_ms").unwrap_or(None),
+                paused_for: r
+                    .get::<_, Option<String>>("paused_for")
+                    .unwrap_or(None)
+                    .and_then(|text| serde_json::from_str(&text).ok()),
             })
         }
     }
@@ -4027,6 +4054,9 @@ mod records {
         pub held_on: Option<String>,
         /// When its sandbox was put away; `Some(None)` clears it.
         pub sandbox_paused_ms: Option<Option<i64>>,
+        /// What a session the node paused waits on, as JSON; `Some(None)`
+        /// clears it.
+        pub paused_for: Option<Option<String>>,
     }
 
     impl SessionPatch {
@@ -4068,6 +4098,7 @@ mod records {
             push!("manifest_digest", self.manifest_digest);
             push!("held_on", self.held_on);
             push!("sandbox_paused_ms", self.sandbox_paused_ms);
+            push!("paused_for", self.paused_for);
             (sets, vals)
         }
 
@@ -5186,6 +5217,7 @@ mod tests {
                 started_by: None,
                 held_on: None,
                 sandbox_paused_ms: None,
+                paused_for: None,
                 request_id: None,
             })
             .unwrap();

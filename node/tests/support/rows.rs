@@ -84,6 +84,7 @@ pub fn session_row(id: &str, node: &str, channel: &str) -> SessionRow {
         started_by: None,
         held_on: None,
         sandbox_paused_ms: None,
+        paused_for: None,
         request_id: None,
     }
 }

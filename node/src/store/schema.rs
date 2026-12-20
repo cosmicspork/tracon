@@ -2303,6 +2303,13 @@ const MIGRATIONS: &[&str] = &[
     r#"
     ALTER TABLE repo_image ADD COLUMN tools_image TEXT NOT NULL DEFAULT '';
     "#,
+    // 122: what a session the node paused for the operator waits on (a
+    // sign-in, its token budget, the watchdog), as JSON `{source, reason,
+    // at_ms, ...}`. NULL while it runs, when the operator paused it, and for
+    // an exhaustion pause the node wakes by itself (#1656).
+    r#"
+    ALTER TABLE session ADD COLUMN paused_for TEXT;
+    "#,
 ];
 
 /// Migrations that SQL alone cannot express, run right after the numbered

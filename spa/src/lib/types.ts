@@ -521,6 +521,18 @@ export interface SenderMute {
   muted_ms: number
 }
 
+/** What a session the node paused for you waits on (`session.paused_for`). */
+export interface PausedFor {
+  source: 'sign_in' | 'budget' | 'watchdog'
+  reason: string
+  at_ms: number
+  /** A sign-in wait: which provider, the node that holds its sign-in, and when the session ends if none arrives. */
+  provider?: string
+  credential?: string
+  node_id?: string
+  deadline_ms?: number | null
+}
+
 export interface Session {
   id: string
   node_id: string
@@ -534,6 +546,9 @@ export interface Session {
   held_on?: { tool: string; id: string; about?: string }[] | null
   /** When its sandbox was put away (paused, everything in it kept) while it waits; absent while it is not. */
   sandbox_paused_ms?: number | null
+  /** Paused by the node for you: what it waits on. Absent while it runs, when you paused it, and for an exhaustion
+   * pause the node wakes by itself. */
+  paused_for?: PausedFor | null
   channel: string
   work_item_id: string | null
   repo_path: string

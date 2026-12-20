@@ -1068,6 +1068,7 @@ fn insert_session_for_item(store: &Arc<Store>, budget: i64, item: Option<&str>) 
             started_by: None,
             held_on: None,
             sandbox_paused_ms: None,
+            paused_for: None,
             request_id: None,
         })
         .unwrap();
@@ -2110,6 +2111,7 @@ async fn reconcile_after_restart_closes_paused_sessions_and_keeps_an_external_fe
             started_by: None,
             held_on: None,
             sandbox_paused_ms: None,
+            paused_for: None,
             request_id: None,
         })
         .unwrap();
@@ -2514,6 +2516,13 @@ async fn a_session_over_budget_is_held_at_turn_end() {
         .unwrap()
         .unwrap();
     assert_eq!(paused["source"], "budget");
+    // #1656: the row says what it waits on, for the home queue and the push.
+    let waits = s
+        .paused_for
+        .as_ref()
+        .expect("a budget pause waits on the operator");
+    assert_eq!(waits["source"], "budget");
+    assert!(waits["at_ms"].as_i64().is_some(), "{waits}");
     assert!(!*killed.lock().await, "the harness is kept");
 
     let (ack, done) = oneshot::channel();
