@@ -9,6 +9,7 @@ import type {
   Promotion,
   PinCard,
   Review,
+  Session,
 } from './types'
 
 const NOW = 1_700_000_000_000
@@ -273,4 +274,23 @@ test('a pin offered this node is yours; one offered a peer is accepted there', (
   expect(bay.count).toBe(1)
   expect(bay.decisions.map((t) => t.key)).toEqual(['pin:self:n2'])
   expect(bay.external[0].reason).toContain('accept on peer')
+})
+
+test('a session the node paused for you is a decision; one you paused is not', () => {
+  const session = (over: Partial<Session>): Session =>
+    ({ id: 's1', node_id: 'self', state: 'paused', branch: 'tracon/s1', channel: 'main', ...over }) as Session
+  const bay = attention({
+    sessions: [
+      session({ id: 'budget', paused_for: { source: 'budget', reason: 'reached its token budget', at_ms: NOW - 10 } }),
+      session({ id: 'yours', paused_for: null }),
+      session({ id: 'running', state: 'running', paused_for: { source: 'watchdog', reason: 'x', at_ms: NOW } }),
+      session({ id: 'peer', node_id: 'gone', paused_for: { source: 'watchdog', reason: 'x', at_ms: NOW } }),
+    ],
+    nodes: [node(), node({ id: 'gone', name: 'gone', is_self: false, reachable: false })],
+    mesh: mesh({ state: 'connected' }),
+    now: NOW,
+  })
+  expect(bay.count).toBe(1)
+  expect(bay.decisions.map((t) => t.key)).toEqual(['paused:budget'])
+  expect(bay.external.map((t) => t.key)).toEqual(['paused:peer'])
 })

@@ -23,6 +23,7 @@ import type {
   Review,
   PinCard,
   Schedule,
+  Session,
 } from './types'
 
 export type Lane =
@@ -52,6 +53,7 @@ export type Thread =
   | (Base & { kind: 'promotion'; promotion: Promotion })
   | (Base & { kind: 'schedule'; schedule: Schedule })
   | (Base & { kind: 'pin'; pin: PinCard & { held_by?: string } })
+  | (Base & { kind: 'paused'; session: Session })
 
 export interface Attention {
   /** The number the badge and the heading show: actionable human decisions. */
@@ -71,6 +73,8 @@ export interface AttentionInput {
   schedules?: Schedule[]
   /** Operator keys offered a node that pins none, each on that node (`held_by` for a peer). */
   pins?: (PinCard & { held_by?: string })[]
+  /** Sessions; those the node paused for the operator (`paused_for`) are decisions. */
+  sessions?: Session[]
   nodes?: NodeInfo[]
   mesh?: MeshState | null
   now?: number
@@ -83,9 +87,10 @@ const RANK: Record<Thread['kind'], number> = {
   permission: 1,
   review: 2,
   issue: 3,
-  promotion: 4,
-  pin: 5,
-  schedule: 6,
+  paused: 4,
+  promotion: 5,
+  pin: 6,
+  schedule: 7,
 }
 
 export interface Verdict {
@@ -238,6 +243,22 @@ export function attention(input: AttentionInput): Attention {
           ? { lane: 'external', reason: `accept on ${nodeLabel(nodes, pin.held_by)} with its own passkey; rejecting it works here` }
           : YOURS
     threads.push({ key: `pin:${pin.id}`, kind: 'pin', pin, created_ms: pin.offered_ms, ...verdict })
+  }
+
+  // A session the node paused for the operator: a sign-in, a raised budget,
+  // or a look after the watchdog carries it on, and nothing else will. One
+  // the operator paused, or one waiting out its provider's reset, has no
+  // `paused_for`.
+  for (const session of input.sessions ?? []) {
+    if (session.state !== 'paused' || !session.paused_for) continue
+    const off = held(session.node_id)
+    threads.push({
+      key: `paused:${session.id}`,
+      kind: 'paused',
+      session,
+      created_ms: session.paused_for.at_ms,
+      ...(off !== null ? { lane: 'external' as const, reason: off } : YOURS),
+    })
   }
 
   threads.sort((a, b) => RANK[a.kind] - RANK[b.kind] || a.created_ms - b.created_ms)
