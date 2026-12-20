@@ -362,6 +362,8 @@ pub fn router(state: AppState) -> Router {
                 crate::transfers::MAX_TRANSFER_BYTES + 1024 * 1024,
             )),
         )
+        .route("/api/transfers/waiting", get(api::waiting_transfers_route))
+        .route("/api/transfers/{id}/dismiss", post(api::dismiss_transfer))
         .route("/api/transfers/{id}/import", post(api::import_transfer))
         .route("/api/transfers/{id}/send", post(api::send_transfer))
         .route("/api/transfers/{id}", get(api::get_transfer))

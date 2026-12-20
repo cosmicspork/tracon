@@ -7,13 +7,19 @@
   import TransferInbox from '../components/TransferInbox.svelte'
   import { api } from '../lib/api'
   import { isTerminalState } from '../lib/queue'
+  import { router } from '../lib/router.svelte'
   import { store } from '../lib/store.svelte'
   import type { Session } from '../lib/types'
 
   let showArchived = $state(false)
   let showLegacy = $state(false)
-  // The import card opens under the head; the #import anchor opens it too.
-  let importing = $state(typeof location !== 'undefined' && location.hash === '#import')
+  // The import card opens under the head; the #import anchor opens it too,
+  // and #import=<id> (a home card or push) opens it on that package.
+  let importing = $state(typeof location !== 'undefined' && location.hash.startsWith('#import'))
+  const picked = $derived(router.hash.startsWith('#import=') ? decodeURIComponent(router.hash.slice('#import='.length)) : null)
+  $effect(() => {
+    if (router.hash.startsWith('#import')) importing = true
+  })
   // `store.sessions` is the whole table, kept current by the stream — the same
   // source the home's short list is derived from.
   const all = $derived([...store.sessions.values()].sort((a, b) => b.created_ms - a.created_ms))
@@ -59,7 +65,7 @@
 
   <!-- A session exported from another node arrives here: it becomes a session
        of this node's own, so it is started where sessions are listed. -->
-  {#if importing}<TransferInbox onclose={() => (importing = false)} />{/if}
+  {#if importing}<TransferInbox {picked} onclose={() => (importing = false)} />{/if}
 
   <LoadGate status={store.loads.sessions} what="sessions" onretry={() => void store.refetch()} retrying={store.refetching}>
     <div class="lanes">

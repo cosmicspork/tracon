@@ -671,6 +671,23 @@ export default [
     api: base(),
   },
   {
+    id: 'home-transfers-waiting',
+    area: 'home',
+    route: '/',
+    title: 'Session packages waiting to be imported',
+    note: 'A move from a peer (its source closes once imported), a fork whose own start failed (with why), and a moved session that spent its budget, which opens the Import panel instead of importing. Each counts as waiting on you.',
+    since: 'fix/transfer-card',
+    api: base({
+      '/api/transfers/waiting': {
+        transfers: [
+          { id: 't-move', candidate_id: 'c1', kind: 'move', channel: 'personal', origin_node: PEER, source_session: 's-src', branch: 'feat/rate-limit', created_ms: -900000, files: 4, documents: 1, memories: 2, note: 'tests pass; docs left', closes_source: true, start_error: null, import_error: null, needs_panel: null },
+          { id: 't-fork', candidate_id: 'c2', kind: 'fork', channel: 'personal', origin_node: PEER, source_session: 's-src2', branch: 'fork/try-sqlite', created_ms: -300000, files: 2, documents: 0, memories: 0, note: '', closes_source: false, start_error: 'no model is bound for the execute phase on personal', import_error: 'no model is bound for the execute phase on personal', needs_panel: null },
+          { id: 't-spent', candidate_id: 'c3', kind: 'move', channel: 'personal', origin_node: PEER, source_session: 's-src3', branch: 'chore/deps', created_ms: -60000, files: 1, documents: 0, memories: 0, note: '', closes_source: true, start_error: null, import_error: null, needs_panel: 'the moved session spent its budget (2000000 of 2000000 tokens); name a budget to import it' },
+        ],
+      },
+    }),
+  },
+  {
     id: 'home-coordinator',
     area: 'home',
     route: '/',

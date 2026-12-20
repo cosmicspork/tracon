@@ -856,6 +856,120 @@ pub async fn list_transfers(State(s): State<AppState>) -> ApiResult<Json<serde_j
     })))
 }
 
+/// Where a staged package the operator dismissed from the home queue is
+/// kept: it stays staged in the Import panel, and off the queue.
+const TRANSFER_DISMISSED: &str = "transfer_dismissed:";
+/// Where why a fork from a peer did not start by itself is kept, for its card.
+const TRANSFER_START_ERROR: &str = "transfer_start_error:";
+
+/// The staged packages that wait for this node's operator to import them
+/// (#1654): delivered over the mesh or uploaded, verified, not imported, not
+/// being imported, and not dismissed. A fork that started by itself is
+/// imported, so it is not here; one whose start failed is, with why. A
+/// package this node exported is not waiting on anyone here.
+pub fn waiting_transfers(
+    store: &crate::store::Store,
+    node_id: &str,
+) -> ApiResult<Vec<serde_json::Value>> {
+    let mut out = Vec::new();
+    for summary in store.transfer_summaries()? {
+        if summary.origin_node == node_id {
+            continue;
+        }
+        let import = store.transfer_import(&summary.id)?;
+        if import
+            .as_ref()
+            .is_some_and(|row| row.state == "imported" || row.state == "preparing")
+        {
+            continue;
+        }
+        if store
+            .kv_get(&format!("{TRANSFER_DISMISSED}{}", summary.id))?
+            .is_some()
+        {
+            continue;
+        }
+        let Some(row) = store.transfer(&summary.id)? else {
+            continue;
+        };
+        let Ok(transfer) = serde_json::from_str::<SignedTransfer>(&row.package_json) else {
+            continue;
+        };
+        let source = transfer.payload.source.as_ref();
+        let kind = match source.map(|source| source.intent) {
+            Some(transfers::TransferIntent::Move) => "move",
+            Some(transfers::TransferIntent::Fork) => "fork",
+            _ => "handoff",
+        };
+        let start_error = match kind {
+            "fork" => store.kv_get(&format!("{TRANSFER_START_ERROR}{}", summary.id))?,
+            _ => None,
+        };
+        // A fork that has not tried to start yet starts by itself.
+        if kind == "fork" && start_error.is_none() && import.is_none() {
+            continue;
+        }
+        // What the panel's defaults cannot give: a moved session that spent
+        // its budget needs one named.
+        let needs = source
+            .filter(|source| source.intent == transfers::TransferIntent::Move)
+            .and_then(|source| moved_budget(source).err())
+            .map(|ApiError(_, why)| why);
+        out.push(json!({
+            "id": summary.id,
+            "candidate_id": summary.candidate_id,
+            "kind": kind,
+            "channel": summary.channel,
+            "origin_node": summary.origin_node,
+            "source_session": source.map(|source| &source.session_id),
+            "branch": transfer.payload.git.as_ref().map(|git| &git.branch),
+            "created_ms": summary.created_ms,
+            "files": summary.file_count,
+            "documents": summary.document_count,
+            "memories": summary.memory_count,
+            "note": summary.handoff_note,
+            "closes_source": kind == "move",
+            "start_error": start_error,
+            "import_error": import.filter(|row| row.state == "failed").and_then(|row| row.detail),
+            "needs_panel": needs,
+        }));
+    }
+    Ok(out)
+}
+
+/// `GET /api/transfers/waiting`: what the home queue lists of staged packages.
+pub async fn waiting_transfers_route(
+    State(s): State<AppState>,
+) -> ApiResult<Json<serde_json::Value>> {
+    Ok(Json(
+        json!({ "transfers": waiting_transfers(s.store(), &s.node_id)? }),
+    ))
+}
+
+/// `POST /api/transfers/{id}/dismiss`: off the home queue, still staged in
+/// the Import panel.
+pub async fn dismiss_transfer(
+    State(s): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<StatusCode> {
+    if s.store().transfer_summary(&id)?.is_none() {
+        return Err(ApiError::new(StatusCode::NOT_FOUND, "transfer not found"));
+    }
+    s.store().kv_put(
+        &format!("{TRANSFER_DISMISSED}{id}"),
+        &crate::store::now_ms().to_string(),
+    )?;
+    transfers_changed(&s);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Tell the interface and the notifier the waiting packages changed.
+fn transfers_changed(s: &AppState) {
+    s.manager
+        .bus()
+        .publish_untapped(crate::stream::Frame::Transfers);
+}
+
 #[derive(Deserialize)]
 pub struct ExportTransferBody {
     candidate_id: String,
@@ -1162,6 +1276,7 @@ pub async fn stage_transfer(
 ) -> ApiResult<Json<serde_json::Value>> {
     transfers::authorize_receiver(s.store(), &s.node_id, &body.transfer)?;
     transfers::record_portable_receipt(s.store(), &body.transfer)?;
+    transfers_changed(&s);
     Ok(Json(json!({
         "id": body.transfer.id(),
         "candidate_id": body.transfer.payload.candidate_id,
@@ -1213,8 +1328,10 @@ pub async fn import_transfer(
             "set confirm=true to materialize this staged transfer",
         ));
     }
-    let imported = import_staged(&s, id, body).await?;
-    Ok((StatusCode::CREATED, Json(imported)))
+    let imported = import_staged(&s, id, body).await;
+    // Imported, or failed: the home queue's card says so either way.
+    transfers_changed(&s);
+    Ok((StatusCode::CREATED, Json(imported?)))
 }
 
 /// A fork's package arrived from its origin and is staged: start the fork,
@@ -9692,13 +9809,20 @@ impl crate::mesh::forward::CommandExecutor for AppState {
                 "fork started from a peer's session"
             ),
             Ok(None) => {}
-            Err(ApiError(_, error)) => tracing::warn!(
-                from = %sender,
-                transfer = %transfer_id,
-                %error,
-                "fork from a peer's session not started; it stays staged for an import"
-            ),
+            Err(ApiError(_, error)) => {
+                tracing::warn!(
+                    from = %sender,
+                    transfer = %transfer_id,
+                    %error,
+                    "fork from a peer's session not started; it stays staged for an import"
+                );
+                // Its card in the home queue says why.
+                let _ = self
+                    .store()
+                    .kv_put(&format!("{TRANSFER_START_ERROR}{transfer_id}"), &error);
+            }
         }
+        transfers_changed(self);
     }
 
     async fn execute(

@@ -87,6 +87,8 @@ pub enum Kind {
     /// A published request moved on its forge: CI, ready, reviews, comments,
     /// merged or closed.
     Forge,
+    /// A session package staged here, waiting for the operator to import it.
+    Transfer,
 }
 
 impl Kind {
@@ -99,6 +101,7 @@ impl Kind {
             Kind::Operator => "operator",
             Kind::Question => "question",
             Kind::Forge => "forge",
+            Kind::Transfer => "transfer",
         }
     }
 
@@ -119,6 +122,8 @@ impl Kind {
             (Kind::Question, _) => "questions",
             (Kind::Forge, 1) => "published change moved",
             (Kind::Forge, _) => "published changes moved",
+            (Kind::Transfer, 1) => "session package",
+            (Kind::Transfer, _) => "session packages",
         };
         format!("{n} {noun} waiting")
     }
@@ -166,9 +171,12 @@ impl Notification {
     fn ttl_secs(&self) -> u32 {
         match self.kind {
             Kind::Permission | Kind::Operator => TTL_ITEM_SECS,
-            Kind::Review | Kind::Report | Kind::Promotion | Kind::Question | Kind::Forge => {
-                TTL_REVIEW_SECS
-            }
+            Kind::Review
+            | Kind::Report
+            | Kind::Promotion
+            | Kind::Question
+            | Kind::Forge
+            | Kind::Transfer => TTL_REVIEW_SECS,
         }
     }
 
@@ -276,6 +284,8 @@ struct Seen {
     /// Permissions listed here that only their owning node can allow: not a
     /// decision on this node, so not counted on the badge.
     owner_only: HashSet<String>,
+    /// Staged session packages waiting to be imported here.
+    transfers: HashSet<String>,
 }
 
 impl Seen {
@@ -291,7 +301,11 @@ impl Seen {
             .values()
             .filter(|state| !matches!(state.as_str(), "revising" | "publishing"))
             .count();
-        let total = permissions + reviews + self.promotions.len() + self.questions.len();
+        let total = permissions
+            + reviews
+            + self.promotions.len()
+            + self.questions.len()
+            + self.transfers.len();
         u32::try_from(total).unwrap_or(u32::MAX)
     }
 }
@@ -389,6 +403,7 @@ fn allowed_only_on_owner(raw_input: Option<&str>) -> bool {
 pub struct Notifier {
     store: Arc<Store>,
     cfg: Arc<Config>,
+    node_id: String,
     opts: Options,
     gate: Gate,
     seen: Seen,
@@ -414,13 +429,14 @@ impl Notifier {
             .is_none_or(|e| e.require_preview)
     }
 
-    pub fn new(store: Arc<Store>, cfg: Arc<Config>, opts: Options) -> Self {
+    pub fn new(store: Arc<Store>, cfg: Arc<Config>, node_id: String, opts: Options) -> Self {
         Self {
             gate: Gate {
                 store: store.clone(),
             },
             store,
             cfg,
+            node_id,
             opts,
             seen: Seen::default(),
             pending: Vec::new(),
@@ -490,6 +506,33 @@ impl Notifier {
         if let Ok(rows) = self.store.open_operator_questions() {
             self.diff_questions(&rows);
         }
+        self.diff_transfers();
+    }
+
+    /// The staged packages waiting to be imported here: one that first
+    /// appears is pushed once, landing on the Import panel opened on it.
+    fn diff_transfers(&mut self) {
+        let Ok(waiting) = crate::http::api::waiting_transfers(&self.store, &self.node_id) else {
+            return;
+        };
+        let mut present = HashSet::with_capacity(waiting.len());
+        for t in &waiting {
+            let Some(id) = t["id"].as_str() else {
+                continue;
+            };
+            present.insert(id.to_string());
+            if self.seen.transfers.contains(id) {
+                continue;
+            }
+            let channel = t["channel"].as_str().unwrap_or_default();
+            if !self.gate.pushes(channel) {
+                continue;
+            }
+            if let Some(n) = transfer_notification(&self.store, t) {
+                self.pending.push(n);
+            }
+        }
+        self.seen.transfers = present;
     }
 
     fn diff_permissions(&mut self, waiting: &[crate::store::PermissionView]) {
@@ -732,6 +775,7 @@ impl Notifier {
             Kind::Report => self.seen.reviews.contains_key(&id("tracon-report-")),
             Kind::Promotion => self.seen.promotions.contains(&id("tracon-promo-")),
             Kind::Question => self.seen.questions.contains(&id("tracon-question-")),
+            Kind::Transfer => self.seen.transfers.contains(&id("tracon-transfer-")),
             Kind::Operator | Kind::Forge => true,
         }
     }
@@ -959,11 +1003,11 @@ pub async fn run_with(
     store: Arc<Store>,
     bus: Bus,
     cfg: Arc<Config>,
-    _node_id: String,
+    node_id: String,
     opts: Options,
 ) {
     let debounce_ms = opts.debounce_ms;
-    let mut n = Notifier::new(store, cfg, opts);
+    let mut n = Notifier::new(store, cfg, node_id, opts);
     let mut rx = bus.subscribe();
     let shutdown = bus.shutdown_token();
     n.prime();
@@ -986,6 +1030,7 @@ pub async fn run_with(
                 Ok(Frame::Reviews { waiting }) => n.diff_reviews(&waiting),
                 Ok(Frame::Promotions { waiting }) => n.diff_promotions(&waiting),
                 Ok(Frame::Questions { waiting }) => n.diff_questions(&waiting),
+                Ok(Frame::Transfers) => n.diff_transfers(),
                 Ok(_) => {}
                 // The queue moved faster than this task read it. The store has
                 // the answer; ask it rather than guessing what was missed.
@@ -1003,6 +1048,46 @@ pub async fn run_with(
                 .reset(tokio::time::Instant::now() + std::time::Duration::from_millis(debounce_ms));
         }
     }
+}
+
+/// The push for a staged package waiting to be imported, as
+/// `waiting_transfers` lists it, landing on the Import panel opened on it.
+fn transfer_notification(store: &Store, t: &serde_json::Value) -> Option<Notification> {
+    let id = t["id"].as_str()?;
+    let origin = t["origin_node"].as_str().unwrap_or_default();
+    let from = store
+        .get_node(origin)
+        .ok()
+        .flatten()
+        .map(|node| node.name)
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "another node".to_string());
+    let what = t["branch"].as_str().unwrap_or("a session");
+    let (title, body) = match t["kind"].as_str() {
+        Some("move") => (
+            format!("Session moved here — {what}"),
+            format!("From {from}. Import it to carry on; the source session closes once you do."),
+        ),
+        Some("fork") => (
+            format!("Fork not started — {what}"),
+            format!(
+                "From {from}. It could not start by itself: {}",
+                t["start_error"].as_str().unwrap_or("no reason given")
+            ),
+        ),
+        _ => (
+            format!("Session handed off — {what}"),
+            format!("From {from}. Import it to start a session here."),
+        ),
+    };
+    Some(Notification {
+        kind: Kind::Transfer,
+        title,
+        body: body.chars().take(240).collect(),
+        path: format!("/sessions#import={id}"),
+        tag: format!("tracon-transfer-{id}"),
+        badge: None,
+    })
 }
 
 /// What a review's notification says first when it pushes straight to its
@@ -1126,6 +1211,30 @@ mod tests {
     }
 
     #[test]
+    fn a_staged_package_lands_on_the_import_panel_opened_on_it() {
+        let store = Store::open_in_memory().unwrap();
+        let waiting = |kind: &str| {
+            json!({"id": "t1", "kind": kind, "origin_node": "n2", "branch": "feat/x",
+                   "channel": "personal", "start_error": "no model"})
+        };
+        let moved = transfer_notification(&store, &waiting("move")).unwrap();
+        assert_eq!(moved.kind, Kind::Transfer);
+        assert_eq!(moved.tag, "tracon-transfer-t1");
+        assert_eq!(moved.path, "/sessions#import=t1");
+        assert_eq!(moved.title, "Session moved here — feat/x");
+        assert!(
+            moved.body.contains("source session closes"),
+            "{}",
+            moved.body
+        );
+        let fork = transfer_notification(&store, &waiting("fork")).unwrap();
+        assert!(fork.title.starts_with("Fork not started"), "{}", fork.title);
+        assert!(fork.body.contains("no model"), "{}", fork.body);
+        let handoff = transfer_notification(&store, &waiting("handoff")).unwrap();
+        assert!(handoff.title.starts_with("Session handed off"));
+    }
+
+    #[test]
     fn one_of_a_kind_is_named_in_the_singular() {
         assert_eq!(Kind::Review.plural(1), "1 review waiting");
         assert_eq!(Kind::Promotion.plural(2), "2 memory batches waiting");
@@ -1172,9 +1281,10 @@ mod tests {
             .collect(),
             promotions: ids(&["m1"]),
             questions: ids(&["q1"]),
+            transfers: ids(&["t1"]),
         };
-        // p1, p2; r1, r4; m1; q1.
-        assert_eq!(seen.decisions(), 6);
+        // p1, p2; r1, r4; m1; q1; t1.
+        assert_eq!(seen.decisions(), 7);
         assert_eq!(Seen::default().decisions(), 0);
     }
 

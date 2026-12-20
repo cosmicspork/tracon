@@ -135,7 +135,8 @@ pub fn to_payloads(frame: &Frame, store: &Store, self_id: &str) -> Vec<(String, 
         | Frame::Mesh(_)
         | Frame::Awake(_)
         | Frame::Restart(_)
-        | Frame::Publication(_) => Vec::new(),
+        | Frame::Publication(_)
+        | Frame::Transfers => Vec::new(),
         _ => Vec::new(),
     }
 }
