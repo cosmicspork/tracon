@@ -14,6 +14,7 @@
   import DecisionCard from '../components/DecisionCard.svelte'
   import PromotionCard from '../components/PromotionCard.svelte'
   import ScheduleRow from '../components/ScheduleRow.svelte'
+  import RecordWaitingCard from '../components/RecordWaitingCard.svelte'
   import ReviewCard from '../components/ReviewCard.svelte'
   import SessionRow from '../components/SessionRow.svelte'
   import SetupCard from '../components/SetupCard.svelte'
@@ -69,6 +70,7 @@
       issues: store.issues,
       promotions: store.queue.promotions,
       schedules: store.schedules,
+      records: store.records,
       nodes: store.nodes,
       mesh: store.mesh,
       now: clock.now,
@@ -223,6 +225,8 @@
     <ReviewCard review={thread.review} />
   {:else if thread.kind === 'schedule'}
     <ScheduleRow schedule={thread.schedule} runs={false} />
+  {:else if thread.kind === 'record'}
+    <RecordWaitingCard repo={thread.repo ?? null} setting={thread.setting ?? null} done={refreshInterventions} />
   {:else}
     <PromotionCard promotion={thread.promotion} />
   {/if}

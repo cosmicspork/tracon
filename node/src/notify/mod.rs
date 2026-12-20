@@ -87,6 +87,9 @@ pub enum Kind {
     /// A published request moved on its forge: CI, ready, reviews, comments,
     /// merged or closed.
     Forge,
+    /// A channel record (a repository setup, a channel setting) that other
+    /// nodes changed or disagree on, waiting for the operator key's holder.
+    Record,
 }
 
 impl Kind {
@@ -99,6 +102,7 @@ impl Kind {
             Kind::Operator => "operator",
             Kind::Question => "question",
             Kind::Forge => "forge",
+            Kind::Record => "record",
         }
     }
 
@@ -119,6 +123,8 @@ impl Kind {
             (Kind::Question, _) => "questions",
             (Kind::Forge, 1) => "published change moved",
             (Kind::Forge, _) => "published changes moved",
+            (Kind::Record, 1) => "channel change",
+            (Kind::Record, _) => "channel changes",
         };
         format!("{n} {noun} waiting")
     }
@@ -166,9 +172,12 @@ impl Notification {
     fn ttl_secs(&self) -> u32 {
         match self.kind {
             Kind::Permission | Kind::Operator => TTL_ITEM_SECS,
-            Kind::Review | Kind::Report | Kind::Promotion | Kind::Question | Kind::Forge => {
-                TTL_REVIEW_SECS
-            }
+            Kind::Review
+            | Kind::Report
+            | Kind::Promotion
+            | Kind::Question
+            | Kind::Forge
+            | Kind::Record => TTL_REVIEW_SECS,
         }
     }
 
@@ -276,6 +285,10 @@ struct Seen {
     /// Permissions listed here that only their owning node can allow: not a
     /// decision on this node, so not counted on the badge.
     owner_only: HashSet<String>,
+    /// Channel records waiting for the operator, by what they are about
+    /// (`repo:<path>`, `setting:<channel>:<key>`), with the tag of what they
+    /// last said: a newer edit or proposal is a new tag, and a new push.
+    records: HashMap<String, String>,
 }
 
 impl Seen {
@@ -291,7 +304,11 @@ impl Seen {
             .values()
             .filter(|state| !matches!(state.as_str(), "revising" | "publishing"))
             .count();
-        let total = permissions + reviews + self.promotions.len() + self.questions.len();
+        let total = permissions
+            + reviews
+            + self.promotions.len()
+            + self.questions.len()
+            + self.records.len();
         u32::try_from(total).unwrap_or(u32::MAX)
     }
 }
@@ -490,6 +507,47 @@ impl Notifier {
         if let Ok(rows) = self.store.open_operator_questions() {
             self.diff_questions(&rows);
         }
+        self.diff_records();
+    }
+
+    /// The channel records waiting for the operator on this node, which holds
+    /// the operator key (none otherwise): each is pushed once when it first
+    /// waits, and again when what waits changes.
+    fn diff_records(&mut self) {
+        let waiting = records_waiting(&self.store);
+        let mut present = HashMap::new();
+        let items = waiting["repos"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|item| (true, item))
+            .chain(
+                waiting["settings"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|item| (false, item)),
+            );
+        for (repo, item) in items {
+            let Some(n) = record_notification(repo, item) else {
+                continue;
+            };
+            let about = record_about(repo, item);
+            let fresh = self.seen.records.get(&about) != Some(&n.tag);
+            present.insert(about, n.tag.clone());
+            let channel = item["channel"]
+                .as_str()
+                .or_else(|| item["record"]["channel"].as_str())
+                .or_else(|| {
+                    item["proposals"]
+                        .as_array()
+                        .and_then(|p| p.iter().find_map(|p| p["channel"].as_str()))
+                });
+            if fresh && channel.is_none_or(|channel| self.gate.pushes(channel)) {
+                self.pending.push(n);
+            }
+        }
+        self.seen.records = present;
     }
 
     fn diff_permissions(&mut self, waiting: &[crate::store::PermissionView]) {
@@ -732,6 +790,7 @@ impl Notifier {
             Kind::Report => self.seen.reviews.contains_key(&id("tracon-report-")),
             Kind::Promotion => self.seen.promotions.contains(&id("tracon-promo-")),
             Kind::Question => self.seen.questions.contains(&id("tracon-question-")),
+            Kind::Record => self.seen.records.values().any(|tag| *tag == n.tag),
             Kind::Operator | Kind::Forge => true,
         }
     }
@@ -966,6 +1025,10 @@ pub async fn run_with(
     let mut n = Notifier::new(store, cfg, opts);
     let mut rx = bus.subscribe();
     let shutdown = bus.shutdown_token();
+    // Channel records wait in the store, settled and received on the mesh's
+    // own clock: looked at on a tick of about a heartbeat.
+    let mut records = tokio::time::interval(std::time::Duration::from_secs(RECORDS_EVERY_SECS));
+    records.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     n.prime();
     n.warn_legacy();
 
@@ -981,6 +1044,7 @@ pub async fn run_with(
                 armed = false;
                 n.flush();
             }
+            _ = records.tick() => n.diff_records(),
             frame = rx.recv() => match frame {
                 Ok(Frame::Queue { waiting }) => n.diff_permissions(&waiting),
                 Ok(Frame::Reviews { waiting }) => n.diff_reviews(&waiting),
@@ -1003,6 +1067,95 @@ pub async fn run_with(
                 .reset(tokio::time::Instant::now() + std::time::Duration::from_millis(debounce_ms));
         }
     }
+}
+
+/// How often the notifier looks at the channel records waiting for the
+/// operator.
+const RECORDS_EVERY_SECS: u64 = 15;
+
+/// The channel records waiting for the operator (`GET /api/records/waiting`):
+/// repository setups and channel settings other nodes changed or disagree
+/// on. Only a node that holds the operator key can settle them, so only it
+/// lists them.
+pub fn records_waiting(store: &Store) -> serde_json::Value {
+    let holds = crate::policy::bundle::holds_key();
+    let (repos, settings) = match holds {
+        true => (
+            crate::repo_migration::waiting(store),
+            crate::channel_settings::waiting(store),
+        ),
+        false => (Vec::new(), Vec::new()),
+    };
+    json!({ "holds_operator_key": holds, "repos": repos, "settings": settings })
+}
+
+/// What a waiting record is about, the same however its proposals change.
+fn record_about(repo: bool, item: &serde_json::Value) -> String {
+    match repo {
+        true => format!("repo:{}", item["repo"].as_str().unwrap_or_default()),
+        false => format!(
+            "setting:{}:{}",
+            item["channel"].as_str().unwrap_or_default(),
+            item["key"].as_str().unwrap_or_default()
+        ),
+    }
+}
+
+/// The push for a waiting channel record, landing on its Settings section.
+/// Its tag is keyed by what it is about and what the nodes now say, so a
+/// newer edit replaces the banner and is pushed again.
+fn record_notification(repo: bool, item: &serde_json::Value) -> Option<Notification> {
+    use sha2::{Digest, Sha256};
+    let proposals = item["proposals"].as_array()?;
+    if proposals.is_empty() {
+        return None;
+    }
+    // What the nodes say, without when this node heard it.
+    let said: Vec<serde_json::Value> = proposals
+        .iter()
+        .map(|p| {
+            let mut p = p.clone();
+            if let Some(p) = p.as_object_mut() {
+                p.remove("received_ms");
+            }
+            p
+        })
+        .collect();
+    let about = record_about(repo, item);
+    let digest = Sha256::digest(format!("{about}\n{}", serde_json::Value::from(said)));
+    let tag: String = digest.iter().take(8).map(|b| format!("{b:02x}")).collect();
+    let why = item["why"].as_str().unwrap_or("waiting for you");
+    let n = proposals.len();
+    let (title, body, path) = match repo {
+        true => (
+            format!("Repository setup — {}", item["repo"].as_str()?),
+            format!(
+                "{why}: {n} version{} to choose from. The node that made a change keeps the channel's current setup until you do.",
+                if n == 1 { "" } else { "s" }
+            ),
+            "/settings#repositories".to_string(),
+        ),
+        false => (
+            format!(
+                "Channel setting — {} on {}",
+                item["key"].as_str()?,
+                item["channel"].as_str()?
+            ),
+            format!(
+                "{why}: {n} version{} to choose from.",
+                if n == 1 { "" } else { "s" }
+            ),
+            "/settings#channels".to_string(),
+        ),
+    };
+    Some(Notification {
+        kind: Kind::Record,
+        title,
+        body,
+        path,
+        tag: format!("tracon-record-{tag}"),
+        badge: None,
+    })
 }
 
 /// What a review's notification says first when it pushes straight to its
@@ -1126,6 +1279,46 @@ mod tests {
     }
 
     #[test]
+    fn a_waiting_record_is_pushed_again_only_when_what_waits_changes() {
+        let item = |made_ms: i64, received_ms: i64| {
+            json!({"repo": "github.com/acme/app", "why": "changed on a node without the operator key",
+                   "record": {"channel": "work"},
+                   "proposals": [{"node": "n2", "channel": "work", "edit": true,
+                                  "made_ms": made_ms, "received_ms": received_ms}]})
+        };
+        let first = record_notification(true, &item(1, 10)).unwrap();
+        assert_eq!(first.kind, Kind::Record);
+        assert_eq!(first.path, "/settings#repositories");
+        assert!(
+            first.title.contains("github.com/acme/app"),
+            "{}",
+            first.title
+        );
+        assert!(
+            first.body.starts_with("changed on a node"),
+            "{}",
+            first.body
+        );
+        // Heard again later, the same edit is the same banner.
+        assert_eq!(
+            record_notification(true, &item(1, 99)).unwrap().tag,
+            first.tag
+        );
+        // A newer edit from the same node is a new one.
+        assert_ne!(
+            record_notification(true, &item(2, 10)).unwrap().tag,
+            first.tag
+        );
+        let setting = json!({"channel": "work", "key": "manifest/skill/lint", "why": "nodes disagree",
+                             "proposals": [{"node": "n2", "value": 1}, {"node": "n3", "value": 2}]});
+        let n = record_notification(false, &setting).unwrap();
+        assert_eq!(n.path, "/settings#channels");
+        assert_eq!(n.title, "Channel setting — manifest/skill/lint on work");
+        assert!(n.body.contains("2 versions"), "{}", n.body);
+        assert!(record_notification(false, &json!({"proposals": []})).is_none());
+    }
+
+    #[test]
     fn one_of_a_kind_is_named_in_the_singular() {
         assert_eq!(Kind::Review.plural(1), "1 review waiting");
         assert_eq!(Kind::Promotion.plural(2), "2 memory batches waiting");
@@ -1172,9 +1365,12 @@ mod tests {
             .collect(),
             promotions: ids(&["m1"]),
             questions: ids(&["q1"]),
+            records: [("repo:x".to_string(), "t".to_string())]
+                .into_iter()
+                .collect(),
         };
-        // p1, p2; r1, r4; m1; q1.
-        assert_eq!(seen.decisions(), 6);
+        // p1, p2; r1, r4; m1; q1; repo:x.
+        assert_eq!(seen.decisions(), 7);
         assert_eq!(Seen::default().decisions(), 0);
     }
 

@@ -87,6 +87,7 @@ import type {
   ReviewDraftFields,
   TransferImport,
   TransferInboxItem,
+  RecordsWaiting,
   TransferStage,
   WorkItem,
   WorkLinks,
@@ -1005,6 +1006,8 @@ export const api = {
       `/api/channels/${encodeURIComponent(channel)}/plugins/${encodeURIComponent(plugin)}/owner`,
       { node },
     ),
+  /** Repository setups and channel settings waiting for you; empty off a node that holds the operator key. */
+  recordsWaiting: () => call<RecordsWaiting>('GET', '/api/records/waiting'),
   channelSettingsWaiting: () => call<{ waiting: WaitingChannelSetting[] }>('GET', '/api/channels/waiting'),
   resolveChannelSetting: (body: { channel: string; key: string; from?: string | null }) =>
     call<{ channel: string; key: string; issued_ms: number | null }>('POST', '/api/channels/waiting/resolve', body),

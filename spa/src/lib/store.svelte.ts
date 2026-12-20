@@ -31,6 +31,7 @@ import type {
   Queue,
   Review,
   Session,
+  RecordsWaiting,
 } from './types'
 
 const MAX_LIVE_EVENTS = 3000
@@ -81,6 +82,8 @@ class Store {
   questions = $state<OperatorQuestion[]>([])
   /** Issue drafts awaiting authorization, publication or reconciliation. */
   issues = $state<OperatorIssue[]>([])
+  /** Channel records waiting for you on this node, which holds the operator key (#1655). */
+  records = $state<RecordsWaiting | null>(null)
   /** Schedules kept here and each peer's as last reported (`/api/schedules`). */
   schedules = $state<Schedule[]>([])
   sessions = $state<Map<string, Session>>(new Map())
@@ -320,12 +323,14 @@ class Store {
   async refreshInterventions() {
     // Nothing to poll at a door that will not open; `refetch` resumes it.
     if (this.authRequired) return
-    const [questions, issues] = await Promise.allSettled([
+    const [questions, issues, records] = await Promise.allSettled([
       api.operatorQuestions(),
       api.operatorIssues(),
+      api.recordsWaiting(),
     ])
     if (questions.status === 'fulfilled') this.ownQuestions = questions.value.questions
     if (issues.status === 'fulfilled') this.ownIssues = issues.value.issues
+    if (records.status === 'fulfilled') this.records = records.value
     this.mergeInterventions()
     // Peers answer on their own time: one that is slow or asleep, behind a
     // mesh timeout, must not hold back this node's own lists, nor overlap
@@ -427,6 +432,7 @@ class Store {
     this.ownIssues = []
     this.peerQuestions = new Map()
     this.peerIssues = new Map()
+    this.records = null
     this.schedules = []
     this.authRequired = true
   }
