@@ -442,6 +442,32 @@ pub struct Notifier {
     seen: Seen,
     pending: Vec<Notification>,
     permits: Arc<tokio::sync::Semaphore>,
+    /// A node's sign-in card (#1657), by id: when it was last pushed and
+    /// how many windows it listed then.
+    sign_ins: HashMap<String, (i64, usize)>,
+}
+
+/// The least time between two pushes of one node's sign-in card: a burst of
+/// sign-in requests raises its count, not the phone (#1657).
+pub const SIGN_IN_PUSH_EVERY_MS: i64 = 5 * 60 * 1000;
+
+/// How many windows a node's sign-in card lists, from the card as the queue
+/// lists it; `None` for any other card.
+fn sign_in_count(raw_input: Option<&str>) -> Option<usize> {
+    let input: serde_json::Value = serde_json::from_str(raw_input?).ok()?;
+    (input["approval_id"].is_string()
+        && input["tool"].as_str() == Some(crate::mesh_cards::DEVICE_SIGN_IN_TOOL))
+    .then(|| crate::device_cards::sign_in_count(&input["arguments"]))
+}
+
+/// Whether a sign-in card listing `count` windows is pushed again, given
+/// when it was last pushed and with how many: only when more windows wait
+/// than it last said, and not sooner than [`SIGN_IN_PUSH_EVERY_MS`].
+fn sign_in_push_due(last: Option<(i64, usize)>, count: usize, now: i64) -> bool {
+    match last {
+        None => true,
+        Some((at, said)) => count > said && now - at >= SIGN_IN_PUSH_EVERY_MS,
+    }
 }
 
 impl Notifier {
@@ -473,6 +499,7 @@ impl Notifier {
             opts,
             seen: Seen::default(),
             pending: Vec::new(),
+            sign_ins: HashMap::new(),
             permits: Arc::new(tokio::sync::Semaphore::new(MAX_IN_FLIGHT)),
         }
     }
@@ -671,8 +698,39 @@ impl Notifier {
     fn diff_permissions(&mut self, waiting: &[crate::store::PermissionView]) {
         let mut present = HashSet::with_capacity(waiting.len());
         let mut owner_only = HashSet::new();
+        let now = crate::store::now_ms();
+        self.sign_ins
+            .retain(|id, _| waiting.iter().any(|p| &p.id == id));
         for p in waiting {
             present.insert(p.id.clone());
+            // A node's sign-in card is one card for many windows: pushed
+            // when it appears, and again only as its count rises, at most
+            // once in five minutes, carrying the count (its title).
+            if let Some(count) = sign_in_count(p.raw_input.as_deref()) {
+                let last = self.sign_ins.get(&p.id).copied();
+                let due = sign_in_push_due(last, count, now);
+                if due {
+                    self.sign_ins.insert(p.id.clone(), (now, count));
+                } else if let Some((at, said)) = last {
+                    // Fewer wait than it said: a rise from here is news.
+                    if count < said {
+                        self.sign_ins.insert(p.id.clone(), (at, count));
+                    }
+                }
+                if due && self.seen.permissions.contains(&p.id) {
+                    if self.gate.pushes(proto::frame::MESH_CHANNEL) {
+                        self.pending.push(Notification {
+                            kind: Kind::Permission,
+                            title: "Waiting for you — the mesh".into(),
+                            body: p.title.clone(),
+                            path: "/".into(),
+                            tag: format!("tracon-perm-{}", p.id),
+                            badge: None,
+                        });
+                    }
+                    continue;
+                }
+            }
             if self.seen.permissions.contains(&p.id) {
                 if self.seen.owner_only.contains(&p.id) {
                     owner_only.insert(p.id.clone());
@@ -1508,6 +1566,31 @@ mod tests {
         );
         assert!(out.iter().any(|n| n.body == "5 approvals waiting"));
         assert!(out.iter().any(|n| n.tag == "r1"));
+    }
+
+    #[test]
+    fn a_sign_in_card_is_pushed_again_only_as_its_count_rises_and_not_within_five_minutes() {
+        let card = |n: usize| {
+            json!({"tool": "device_sign_in", "approval_id": "a1",
+                   "arguments": {"requests": vec![json!({}); n]}})
+            .to_string()
+        };
+        assert_eq!(sign_in_count(Some(&card(3))), Some(3));
+        assert_eq!(
+            sign_in_count(Some(r#"{"tool":"pr_comment","approval_id":"a1"}"#)),
+            None
+        );
+        let t = 1_000_000;
+        assert!(sign_in_push_due(None, 1, t));
+        // More windows within five minutes: the count rises, the phone does not.
+        assert!(!sign_in_push_due(Some((t, 1)), 4, t + 60_000));
+        assert!(sign_in_push_due(Some((t, 1)), 4, t + SIGN_IN_PUSH_EVERY_MS));
+        // No more than it said: nothing new to say.
+        assert!(!sign_in_push_due(
+            Some((t, 4)),
+            4,
+            t + 10 * SIGN_IN_PUSH_EVERY_MS
+        ));
     }
 
     #[test]

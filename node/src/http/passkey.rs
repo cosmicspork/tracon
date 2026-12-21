@@ -545,6 +545,26 @@ pub async fn authorize_as(
     )
 }
 
+/// [`authorize_as`] with the prompt's line given and, without `delegable`,
+/// a challenge no device approval may answer (`http::device`).
+pub(crate) fn authorize_body(
+    s: &AppState,
+    parts: &Parts,
+    body: &[u8],
+    summary: &str,
+    delegable: bool,
+) -> Result<(), Refusal> {
+    let action = format!("{} {}", parts.method, parts.uri.path());
+    authorize_op(
+        s,
+        parts,
+        || parts_op_hash(parts, body),
+        &action,
+        Some(summary),
+        delegable,
+    )
+}
+
 /// Whether the operation `op` names may go ahead for this caller: local, or
 /// confirmed by a step-up proof for exactly `op` from this cookie session.
 /// Otherwise the refusal opens the challenge for it. `op` is computed by the

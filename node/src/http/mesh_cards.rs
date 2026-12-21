@@ -8,7 +8,10 @@
 use serde_json::{json, Value};
 
 use super::AppState;
-use crate::mesh_cards::{MESH_ADMIT_TOOL, OPTION_DECLINE_REMOVE, UNLISTED_MEMBER_TOOL};
+use crate::mesh_cards::{
+    DEVICE_SIGN_IN_TOOL, DEVICE_STEP_UP_TOOL, MESH_ADMIT_TOOL, OPTION_DECLINE_REMOVE,
+    OPTION_DENY_ALL, UNLISTED_MEMBER_TOOL,
+};
 use crate::session::{OperatorAnswer, SessionError};
 use crate::store::approvals::{
     ApprovalRow, Decision, FAILED, PENDING, REJECTED, RUNNING, SUCCEEDED,
@@ -35,6 +38,7 @@ pub(crate) async fn answer(
     Some(match approval.tool.as_str() {
         UNLISTED_MEMBER_TOOL => unlisted_member(s, &approval, answer).await,
         MESH_ADMIT_TOOL => admit(s, &approval, answer).await,
+        DEVICE_SIGN_IN_TOOL | DEVICE_STEP_UP_TOOL => device(s, &approval, answer).await,
         _ => rejected("this card cannot be answered here"),
     })
 }
@@ -267,4 +271,113 @@ async fn admit(
             "{other} is not an answer this card takes"
         ))),
     }
+}
+
+/// A window waiting on a device approval (#1657): approve one request with
+/// the code its window shows, deny one, or deny every open sign-in. The card
+/// itself is never decided here: it stands for the requests, and follows
+/// them (`crate::device_cards::sync`) once one is decided.
+///
+/// Approving was confirmed before this ran, as an admin action no device
+/// approval may confirm (`NOT_DELEGABLE`): this node's passkey bound to the
+/// answer, or the operator's assertion for exactly this answer, typed code
+/// included, that a peer carried. Then the code is checked exactly as the
+/// approve page checks it, a wrong one counting toward the request's tries.
+async fn device(
+    s: &AppState,
+    approval: &ApprovalRow,
+    answer: &OperatorAnswer,
+) -> Result<(), SessionError> {
+    let rejected = |m: String| Err(SessionError::Rejected(m));
+    let args: Value = serde_json::from_str(&approval.arguments).unwrap_or_default();
+    let by = answer.by.clone().unwrap_or_else(|| "operator".into());
+    let now = crate::store::now_ms();
+    let outcome = match answer.option_id.as_str() {
+        OPTION_DENY_ALL if approval.tool == DEVICE_SIGN_IN_TOOL => {
+            let mut denied = 0;
+            for entry in args["requests"].as_array().into_iter().flatten() {
+                let Some(id) = entry["id"].as_str() else {
+                    continue;
+                };
+                if s.store().device_approval_decide(id, false, &by, now)? {
+                    denied += 1;
+                }
+            }
+            tracing::info!(denied, by = %by, "device sign-ins denied from their card");
+            Ok(())
+        }
+        crate::adapter::types::OPTION_ALLOW_ONCE | crate::adapter::types::OPTION_REJECT_ONCE => {
+            let allow = answer.option_id == crate::adapter::types::OPTION_ALLOW_ONCE;
+            let id = requested(approval, &args, answer);
+            match id {
+                None => rejected("say which request this answers (request_id)".into()),
+                Some(id) => decide_request(s, &id, allow, answer, &by).await,
+            }
+        }
+        other => rejected(format!("{other} is not an answer this card takes")),
+    };
+    super::device::sync_cards(s).await;
+    outcome
+}
+
+/// The request an answer is for: the one its arguments name, where the card
+/// lists it, or a step-up card's own.
+fn requested(approval: &ApprovalRow, args: &Value, answer: &OperatorAnswer) -> Option<String> {
+    let named = answer
+        .arguments
+        .as_ref()
+        .and_then(|a| a["request_id"].as_str())
+        .map(str::to_string);
+    match (approval.tool.as_str(), named) {
+        (_, Some(id)) => crate::device_cards::lists(args, &id).then_some(id),
+        (DEVICE_STEP_UP_TOOL, None) => args["request_id"].as_str().map(str::to_string),
+        _ => None,
+    }
+}
+
+async fn decide_request(
+    s: &AppState,
+    id: &str,
+    allow: bool,
+    answer: &OperatorAnswer,
+    by: &str,
+) -> Result<(), SessionError> {
+    let rejected = |m: String| Err(SessionError::Rejected(m));
+    let now = crate::store::now_ms();
+    let Some(row) = s.store().device_approval_get(id)? else {
+        return rejected("no request by that ID; it was collected or never made".into());
+    };
+    if !row.open(now) {
+        return rejected(format!(
+            "this request is {} and can no longer be decided",
+            row.shown_status(now)
+        ));
+    }
+    if allow {
+        let typed = answer
+            .arguments
+            .as_ref()
+            .and_then(|a| a["user_code"].as_str())
+            .unwrap_or_default();
+        if typed.trim().is_empty() {
+            return Err(SessionError::Unfit(vec![crate::mcp::schema::FieldError {
+                field: "user_code".into(),
+                message: "type the code the asking window shows".into(),
+            }]));
+        }
+        if let Err(why) = super::device::check_code(s, &row, typed) {
+            return rejected(why);
+        }
+    }
+    if !s.store().device_approval_decide(&row.id, allow, by, now)? {
+        return rejected("this request was decided or expired first".into());
+    }
+    tracing::info!(
+        approval = %row.id,
+        kind = %row.kind,
+        by = %by,
+        approved = allow,
+        "device approval decided from its card"
+    );
+    Ok(())
 }

@@ -96,6 +96,20 @@ pub(crate) fn confirm(
     op_hash: &str,
     summary: &str,
 ) -> Result<OperatorAssertion, Refusal> {
+    confirm_with(s, parts, node_id, op_hash, summary, true)
+}
+
+/// [`confirm`]; without `delegable`, neither this node's challenge nor
+/// home's may be answered by a device approval (`NOT_DELEGABLE`): what is
+/// confirmed is itself a device approval (#1657).
+pub(crate) fn confirm_with(
+    s: &AppState,
+    parts: &Parts,
+    node_id: &str,
+    op_hash: &str,
+    summary: &str,
+    delegable: bool,
+) -> Result<OperatorAssertion, Refusal> {
     if s.mesh.is_none() {
         return Err(Refusal::Api(ApiError::new(
             StatusCode::CONFLICT,
@@ -127,25 +141,27 @@ pub(crate) fn confirm(
             // `authorize_op`'s to take.
             Err(_) if holds => {}
             Err(why) => {
-                return Err(mesh_auth::home_step_up_for_peer(
+                return Err(mesh_auth::home_step_up_for_peer_with(
                     s,
                     node_id,
                     op_hash,
                     &action,
                     Some(summary),
                     Some(format!("{why}; confirm it again")),
+                    delegable,
                 ))
             }
         }
     }
     if !holds {
-        return Err(mesh_auth::home_step_up_for_peer(
+        return Err(mesh_auth::home_step_up_for_peer_with(
             s,
             node_id,
             op_hash,
             &action,
             Some(summary),
             None,
+            delegable,
         ));
     }
     passkey::authorize_op(
@@ -154,7 +170,7 @@ pub(crate) fn confirm(
         || op_hash.to_string(),
         &action,
         Some(summary),
-        true,
+        delegable,
     )?;
     let mut raw = [0u8; 16];
     rand::rng().fill_bytes(&mut raw);

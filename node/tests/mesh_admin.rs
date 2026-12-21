@@ -2108,3 +2108,126 @@ async fn a_peer_rejects_a_pin_offer_but_cannot_accept_one() {
         .unwrap()
         .is_none());
 }
+
+/// A window waiting to be signed in on B (#1657): its card is answered from
+/// A. Approving carries the code the window shows and the operator's word
+/// for exactly that answer; a word-less answer is refused, a wrong code
+/// counts toward the request's tries on B, and Deny all closes the rest.
+#[tokio::test]
+async fn a_windows_sign_in_card_is_approved_from_a_peer_with_its_code_and_the_operators_word() {
+    use tracon::mesh_cards::DEVICE_SIGN_IN_TOOL;
+    let _lock = state::config_lock().await;
+    state::isolate_dirs();
+    let (a, b) = pair(&[identity(1).node_id()]).await;
+    let (ai, bi) = (a.id.node_id(), b.id.node_id());
+    wait_for("B to see A in the mesh", || {
+        b.store
+            .nodes_in_channel(MESH_CHANNEL)
+            .is_ok_and(|m| m.contains(&ai))
+    })
+    .await;
+    let now = tracon::store::now_ms();
+    for id in ["w1", "w2"] {
+        let row = tracon::store::DeviceApprovalRow {
+            id: id.into(),
+            kind: "sign-in".into(),
+            device_code_hash: format!("hash-{id}"),
+            user_code: "BCDFGHJK".into(),
+            requester_session: None,
+            requester_agent: Some("tracon-desktop".into()),
+            requester_addr: Some("198.51.100.20".into()),
+            op_hash: None,
+            action: None,
+            summary: None,
+            status: "pending".into(),
+            approver: None,
+            issued: None,
+            code_misses: 0,
+            created_ms: now,
+            expires_ms: now + 600_000,
+            interval_ms: 5_000,
+            last_poll_ms: None,
+            decided_ms: None,
+            consumed_ms: None,
+        };
+        b.store.device_approval_insert(&row, None, now).unwrap();
+    }
+    assert!(tracon::device_cards::sync(&b.store, &bi));
+    let card = b
+        .store
+        .pending_approvals_of_tool(MESH_CHANNEL, DEVICE_SIGN_IN_TOOL)
+        .unwrap()
+        .remove(0);
+    assert_eq!(card.title, "Windows ask to sign in (2)");
+    let view = card.as_card(
+        tracon::store::approvals::card_options(&card.tool),
+        Default::default(),
+    );
+    assert!(a
+        .store
+        .upsert_permission_mirror(&view.request, MESH_CHANNEL)
+        .unwrap());
+    let uri = format!("/api/permissions/{}/answer", card.id);
+    let approve = |code: &str| {
+        json!({ "option_id": "allow_once",
+                "arguments": { "request_id": "w1", "user_code": code } })
+    };
+
+    // Without the operator's word, B takes no approval.
+    let bare = Command::Answer {
+        permission_id: card.id.clone(),
+        option_id: "allow_once".into(),
+        arguments: Some(approve("BCDF-GHJK")["arguments"].clone()),
+        reason: None,
+        notes: None,
+        arguments_hash: None,
+        preview_hash: None,
+        statement: None,
+    };
+    let result = a.client.command(&bi, bare, Duration::from_secs(5)).await;
+    assert!(result.is_err(), "{result:?}");
+    assert_eq!(
+        b.store.device_approval_get("w1").unwrap().unwrap().status,
+        "pending"
+    );
+
+    // A wrong code, with the word: refused, and one try fewer on B.
+    let r = local(&a, "POST", &uri, Some(&approve("ZZZZ-ZZZZ"))).await;
+    assert!(!r.status.is_success(), "{}", r.body);
+    assert!(r.body.to_string().contains("2 tries left"), "{}", r.body);
+    assert_eq!(
+        b.store
+            .device_approval_get("w1")
+            .unwrap()
+            .unwrap()
+            .code_misses,
+        1
+    );
+
+    // The right one, typed as people type it: approved on B, by A's operator.
+    let r = local(&a, "POST", &uri, Some(&approve("bcdf ghjk"))).await;
+    assert!(r.status.is_success(), "{}", r.body);
+    let w1 = b.store.device_approval_get("w1").unwrap().unwrap();
+    assert_eq!(w1.status, "approved");
+    assert!(
+        w1.approver
+            .as_deref()
+            .unwrap_or("")
+            .contains("through alpha"),
+        "{:?}",
+        w1.approver
+    );
+    // The card stays for the other window, said again with one.
+    let card = b.store.get_approval(&card.id).unwrap().unwrap();
+    assert_eq!(card.state, "pending");
+    assert_eq!(card.title, "Windows ask to sign in (1)");
+
+    // Deny all needs no word, and closes the card once none is left.
+    let r = local(&a, "POST", &uri, Some(&json!({ "option_id": "deny_all" }))).await;
+    assert!(r.status.is_success(), "{}", r.body);
+    assert_eq!(
+        b.store.device_approval_get("w2").unwrap().unwrap().status,
+        "denied"
+    );
+    assert_eq!(b_state(&b, &card.id), "withdrawn");
+}
