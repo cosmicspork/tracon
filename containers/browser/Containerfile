@@ -7,4 +7,4 @@
 # Upstream's entrypoint (`/headless-shell/run.sh`) runs socat on 0.0.0.0:9222
 # in front of Chrome, so the bundle's `run` starts Chrome itself, bound to
 # loopback; `browser.yml` smoke-tests that it listens nowhere else.
-FROM docker.io/chromedp/headless-shell:160.0.8195.7@sha256:25af4b7b775bcdacd7b4b7e9e7474fe323910a42d4fa81b1bc0ddff8f245f2cc
+FROM docker.io/chromedp/headless-shell:160.0.8195.19@sha256:d37e2e4618c3c2616e71c17a22df2689c5c22ce526972fb759b60d009251832b
