@@ -2160,6 +2160,9 @@ impl MeshClient {
                         Ok(true) => {
                             kept += 1;
                             tracing::info!(from = %sender, channel = %record.channel, key = %record.key, "a channel setting taken from the channel");
+                            if record.channel == MESH_CHANNEL {
+                                self.after_membership_record(&record.key);
+                            }
                             if let Some(plugin) =
                                 record.key.strip_prefix(crate::plugin_owner::PREFIX)
                             {
@@ -2300,6 +2303,12 @@ impl MeshClient {
 
     /// Park a frame from a sender the mesh's node list does not name.
     fn hold_unlisted(&self, env: &Envelope, sender: &str) -> Opened {
+        // One the operator declined, as the hub records it now, is not kept
+        // waiting for a list that will not name it (#1658).
+        if crate::unlisted_members::sender_declined(&self.store, sender) {
+            tracing::debug!(channel = %env.channel, %sender, "frame from a declined member; dropped");
+            return Opened::Ignored;
+        }
         let Ok(json) = serde_json::to_string(env) else {
             return Opened::Ignored;
         };
@@ -2316,6 +2325,33 @@ impl MeshClient {
             Ok(false) => Opened::Held,
             Err(_) => Opened::Ignored,
         }
+    }
+
+    /// After a newer node list or declined record on `@mesh` (#1658): a list
+    /// may name a member whose frames are parked here, so they are opened;
+    /// a declined member's are discarded. The member cards are settled at
+    /// the next directory refresh, which is asked for now.
+    pub fn after_membership_record(&self, key: &str) {
+        if key == crate::node_list::KEY {
+            for channel in self.store.held_channels().unwrap_or_default() {
+                self.apply_held(&channel);
+            }
+        } else if key == crate::unlisted_members::DECLINED_KEY {
+            let n = crate::unlisted_members::discard_declined(&self.store);
+            if n > 0 {
+                tracing::info!(frames = n, "frames from declined members discarded");
+            }
+        } else {
+            return;
+        }
+        let Some(this) = self.weak.upgrade() else {
+            return;
+        };
+        tokio::spawn(async move {
+            if let Err(error) = this.refresh_members().await {
+                tracing::debug!(%error, "member list not refreshed after a membership record");
+            }
+        });
     }
 
     /// What follows taking a handoff's keys for `applied`: every site on
@@ -3068,6 +3104,13 @@ impl MeshClient {
             .map_err(|e| HubError::Local(e.to_string()))?;
         let me = self.node_id();
         let mut n = 0;
+        // What the hub says of each member, kept to show beside a member the
+        // node list leaves out (#1658).
+        let entries: Vec<crate::unlisted_members::HubEntry> = list
+            .iter()
+            .filter_map(crate::unlisted_members::HubEntry::from_member)
+            .collect();
+        crate::unlisted_members::keep(&self.store, &entries);
         // A peer's cards on a channel it left are closed here: it lists
         // nothing there any more to close them by.
         let mut closed = 0;
@@ -3166,6 +3209,14 @@ impl MeshClient {
         if closed > 0 {
             if let Ok(waiting) = self.store.open_permission_views() {
                 self.bus.publish_untapped(Frame::Queue { waiting });
+            }
+        }
+        // A member the node list leaves out is a card for the mesh, raised
+        // here when this node raises them; this node's own cards go out on
+        // `@mesh` like any queue it lists.
+        if crate::unlisted_members::sweep(&self.cfg, &self.store, &me, &entries) {
+            if let Ok(waiting) = self.store.open_permission_views() {
+                self.bus.publish(Frame::Queue { waiting });
             }
         }
         self.set_state_ok();

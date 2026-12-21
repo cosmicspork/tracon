@@ -2990,6 +2990,110 @@ async fn the_signed_node_list_decides_whose_frames_are_taken() {
     bundle::write_key(&signing).unwrap();
 }
 
+/// A hub member the signed node list leaves out is one card for the mesh
+/// (#1658): the key holder raises it on `@mesh` with what can be checked
+/// (its binding, the frames held from it, the hub's word), every member
+/// mirrors it, and declining it signs a record that discards what is held
+/// from it and keeps it from being raised again.
+#[tokio::test]
+async fn an_unlisted_member_is_a_card_for_the_mesh_until_declined() {
+    use tracon::mesh_cards::UNLISTED_MEMBER_TOOL;
+    use tracon::policy::bundle;
+    use tracon::{node_list, unlisted_members};
+    state::isolate();
+    let (a, b) = pair().await;
+    let (signing, _) = bundle::generate_key();
+    bundle::write_key(&signing).unwrap();
+    a.client.refresh_members().await.unwrap();
+    let (a_id, b_id) = (a.id.node_id(), b.id.node_id());
+    a.client.repo_tick_at(now_ms());
+    assert!(node_list::listed(&a.store).is_some());
+    assert!(unlisted_members::raiser(a.client.config(), &a.store, &a_id));
+
+    // B leaves the list and sends a frame, which A parks.
+    node_list::remove(a.client.config(), &a.store, &a_id, &b_id)
+        .unwrap()
+        .expect("signed without B");
+    b.client
+        .enqueue(
+            "personal",
+            None,
+            &Payload::SettingRecords { records: vec![] },
+        )
+        .unwrap();
+    b.client.drain_once().await.unwrap();
+    a.client.pull_once().await.unwrap();
+    assert_eq!(a.store.held_len().unwrap(), 1);
+
+    // The next directory refresh raises one card, on `@mesh`.
+    a.client.refresh_members().await.unwrap();
+    let cards = a
+        .store
+        .pending_approvals_of_tool(MESH_CHANNEL, UNLISTED_MEMBER_TOOL)
+        .unwrap();
+    assert_eq!(cards.len(), 1, "{cards:?}");
+    let card = &cards[0];
+    let args: serde_json::Value = serde_json::from_str(&card.arguments).unwrap();
+    assert_eq!(args["node_id"], b_id);
+    assert_eq!(args["binding"], "valid");
+    assert_eq!(args["held"]["count"], 1);
+    // The test hub's own admission, as the hub records it.
+    assert_eq!(args["hub"]["admitted_by"], "test", "{args}");
+    assert_eq!(args["removable"], false);
+    // Raised once, however often the directory is read.
+    a.client.refresh_members().await.unwrap();
+    assert_eq!(
+        a.store
+            .pending_approvals_of_tool(MESH_CHANNEL, UNLISTED_MEMBER_TOOL)
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // Every member mirrors it, so it waits there too. (The bus taps the
+    // queue into the mesh once the client runs; here it is handed over.)
+    a.client.on_frame(&tracon::stream::Frame::Queue {
+        waiting: a.store.open_permission_views().unwrap(),
+    });
+    a.client.drain_once().await.unwrap();
+    b.client.pull_once().await.unwrap();
+    let mirrored = b
+        .store
+        .get_permission(&card.id)
+        .unwrap()
+        .expect("mirrored on B");
+    assert_eq!(mirrored.node_id, a_id);
+
+    // Declined: the record is signed, B's parked frame is discarded, the
+    // card leaves, and none is raised for B as the hub records it now.
+    let entry = unlisted_members::entry(&a.store, &b_id).expect("the hub's entry is kept");
+    unlisted_members::decline(&a.store, &entry).unwrap();
+    assert!(unlisted_members::sender_declined(&a.store, &b_id));
+    a.client
+        .after_membership_record(unlisted_members::DECLINED_KEY);
+    assert_eq!(a.store.held_len().unwrap(), 0);
+    a.client.refresh_members().await.unwrap();
+    assert!(a
+        .store
+        .pending_approvals_of_tool(MESH_CHANNEL, UNLISTED_MEMBER_TOOL)
+        .unwrap()
+        .is_empty());
+    let withdrawn = a.store.get_approval(&card.id).unwrap().unwrap();
+    assert_eq!(withdrawn.state, "withdrawn");
+
+    // A declined member's frames are dropped, not parked.
+    b.client
+        .enqueue(
+            "personal",
+            None,
+            &Payload::SettingRecords { records: vec![] },
+        )
+        .unwrap();
+    b.client.drain_once().await.unwrap();
+    a.client.pull_once().await.unwrap();
+    assert_eq!(a.store.held_len().unwrap(), 0);
+}
+
 /// A command whose deadline passed while it sat in the outbox is dropped
 /// unsent, so its owner never refuses it as expired. One with no deadline,
 /// one whose deadline is still ahead, and rows queued before the column

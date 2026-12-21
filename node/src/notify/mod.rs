@@ -700,7 +700,12 @@ impl Notifier {
                         present.remove(&p.id);
                         continue;
                     };
-                    let title = format!("Approval — external on {channel}");
+                    // The node's own cards carried on `@mesh` are the
+                    // mesh's, not an external harness's (#1658).
+                    let title = match channel == proto::frame::MESH_CHANNEL {
+                        true => "Waiting for you — the mesh".to_string(),
+                        false => format!("Approval — external on {channel}"),
+                    };
                     (channel, title, "/".to_string())
                 }
             };

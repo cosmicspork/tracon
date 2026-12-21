@@ -694,6 +694,86 @@ export default [
       },
     }),
   },
+  ...(() => {
+    // A hub member the signed node list leaves out (#1658): one card for the
+    // mesh, raised by the key holder and answerable from any listed node.
+    const STRANGER = '0e5a9c3f7b1d4e8a2c6f0b3d7e9a1c5f8b2d4e6a0c3f7b9d1e5a8c2f4b6d0e3a'
+    // Times inside `raw_input` are a string the audit does not stamp.
+    const at = (ms) => (ms === null ? null : Date.now() + ms)
+    const memberCard = (o = {}, a = {}) =>
+      permission({
+        id: 'mesh-card-1',
+        session_id: null,
+        node_id: SELF,
+        title: 'garage-nuc (0e5a9c3f) is in the hub but not in the node list',
+        kind: 'tool',
+        options: JSON.stringify([
+          { option_id: 'allow_once', name: 'Add to the node list', kind: 'allow_once' },
+          { option_id: 'reject_once', name: 'Decline', kind: 'reject_once' },
+          { option_id: 'decline_remove', name: 'Decline and remove from the hub', kind: 'reject_once' },
+        ]),
+        created_ms: -300000,
+        expires_ms: 7 * 24 * 3600000,
+        intent: { channel: '@mesh', phase: null, branch: null, work_item_id: null, work_item_title: null, session_state: null },
+        raw_input: JSON.stringify({
+          tool: 'mesh_unlisted_member',
+          approval_id: 'mesh-card-1',
+          arguments: {
+            node_id: STRANGER,
+            fingerprint: '0e5a 9c3f 7b1d 4e8a 2c6f 0b3d 7e9a 1c5f',
+            name: 'garage-nuc',
+            x25519_pub: 'aa'.repeat(32),
+            binding: 'valid',
+            held: { count: 14, first_ms: at(-280000), last_ms: at(-20000), as_of_ms: at(-300000) },
+            hub: { admitted_by: PEER, admitted_by_line: `work-pod (${PEER.slice(0, 16)})`, admitted_ms: at(-900000), connected: true, last_seen_ms: at(-20000), channels: ['@mesh', 'work'] },
+            removable: false,
+            ...a,
+          },
+        }),
+        ...o,
+      })
+    const state = (id, title, note, card, extra = {}) => ({
+      id,
+      area: 'home',
+      route: '/',
+      title,
+      note,
+      since: 'fix/unlisted-member-card',
+      api: base({ '/api/queue': queue({ waiting: [card] }), ...extra }),
+    })
+    return [
+      state(
+        'home-unlisted-member',
+        'A hub member the node list leaves out, raised here',
+        'Its binding is valid, 14 frames held, and the hub says a peer admitted it, marked as the hub\'s word only. Add waits for the compare box; Decline works now.',
+        memberCard(),
+      ),
+      state(
+        'home-unlisted-member-env',
+        'An unlisted member from the hub\'s start-up list, with no binding',
+        'admitted_by env reads as the start-up admit list. With no binding Add is refused and the box is off; Decline and remove from the hub shows only because this node admitted it there.',
+        memberCard({}, {
+          binding: 'missing',
+          held: { count: 0, first_ms: null, last_ms: null, as_of_ms: at(-300000) },
+          hub: { admitted_by: 'env', admitted_by_line: "the hub's start-up admit list (TRACON_HUB_ADMIT)", admitted_ms: at(-86400000), connected: false, last_seen_ms: at(-3600000), channels: [] },
+          removable: true,
+        }),
+      ),
+      state(
+        'home-unlisted-member-peer',
+        'An unlisted member raised by a reachable peer',
+        'The card says which node raised it. Answering here carries the operator\'s word to that node.',
+        memberCard({ node_id: PEER }),
+      ),
+      state(
+        'home-unlisted-member-unreachable',
+        'An unlisted member raised by a peer that cannot be reached',
+        'Both answers sign on the raising node, so neither is offered or queued: the card says it waits for that node.',
+        memberCard({ node_id: PEER }),
+        { '/api/nodes': [node(), peer({ reachable: false, last_seen_ms: -1500000 })] },
+      ),
+    ]
+  })(),
   {
     id: 'home-records-waiting',
     area: 'home',

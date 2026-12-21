@@ -214,6 +214,11 @@
               {#if member.listed === false}
                 <p class="note unlisted" role="status">
                   The hub lists this node, but the mesh's node list, signed by the operator key, does not: no node takes its frames or grants it a channel.
+                  {#if member.declined}
+                    You declined it, so its frames are discarded. It waits on Home again only if the hub's record of it changes.
+                  {:else}
+                    It waits on Home as a card for the mesh, with what can be checked about it.
+                  {/if}
                   {#if data.capabilities.sign_node_list}
                     <button class="lnk" onclick={() => listMember(member.id, member.name || member.id)} disabled={busy !== ''}>{busy === `list:${member.id}` ? 'Adding…' : 'Add it to the node list'}</button>
                   {:else}

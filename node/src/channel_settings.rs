@@ -105,6 +105,13 @@ pub fn accept(
             crate::node_list::parse(value).map_err(Refused::Setup)?;
         }
     }
+    if record.channel == proto::frame::MESH_CHANNEL
+        && record.key == crate::unlisted_members::DECLINED_KEY
+    {
+        if let Some(value) = record.value.as_deref() {
+            crate::unlisted_members::parse(value).map_err(Refused::Setup)?;
+        }
+    }
     if record.key.starts_with(crate::plugin_owner::PREFIX) {
         if record.channel.starts_with('@') {
             return Err(Refused::Setup(

@@ -2021,6 +2021,27 @@ impl Store {
         Ok(rows)
     }
 
+    /// Everything parked, oldest first: `(frame_id, envelope, at_ms)`.
+    pub fn held_all(&self) -> Result<Vec<(String, String, i64)>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn
+            .prepare("SELECT frame_id, envelope, at_ms FROM mesh_held ORDER BY at_ms, frame_id")?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<std::result::Result<_, _>>()?;
+        Ok(rows)
+    }
+
+    /// The channels anything is parked for.
+    pub fn held_channels(&self) -> Result<Vec<String>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare("SELECT DISTINCT channel FROM mesh_held ORDER BY channel")?;
+        let rows = stmt
+            .query_map([], |r| r.get(0))?
+            .collect::<std::result::Result<_, _>>()?;
+        Ok(rows)
+    }
+
     pub fn held_delete(&self, frame_id: &str) -> Result<()> {
         let conn = self.conn.lock().unwrap();
         conn.execute("DELETE FROM mesh_held WHERE frame_id=?1", [frame_id])?;

@@ -194,6 +194,11 @@ fn overview(s: &AppState, local: bool) -> ApiResult<Value> {
                 // Whether the mesh's signed node list names it; null with
                 // no list.
                 "listed": listed,
+                // Whether the operator declined it, as the hub records it
+                // now (#1658): its frames are discarded, not held.
+                "declined": listed == Some(false)
+                    && crate::unlisted_members::entry(s.store(), &node.id)
+                        .is_some_and(|e| crate::unlisted_members::is_declined(s.store(), &e)),
                 "compatibility": compatibility(&node, policy.as_ref()),
             }))
         })
@@ -603,6 +608,8 @@ pub async fn list_member(
     crate::node_list::add(&s.cfg, s.store(), &s.node_id, &id)
         .map_err(|error| ApiError::new(StatusCode::CONFLICT, error))?;
     mesh.send_mesh_settings();
+    // Its held frames open, and its card for the mesh settles (#1658).
+    mesh.after_membership_record(crate::node_list::KEY);
     Ok(Json(json!({ "listed": id })))
 }
 

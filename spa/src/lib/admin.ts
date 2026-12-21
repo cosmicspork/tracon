@@ -66,6 +66,8 @@ export interface AdminMember {
   shows?: string[]
   /** Whether the mesh's signed node list names it; null when the mesh has none. */
   listed?: boolean | null
+  /** The operator declined it as the hub records it now: its frames are discarded (#1658). */
+  declined?: boolean
   compatibility: AdminCompatibility
 }
 

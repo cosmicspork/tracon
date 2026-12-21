@@ -9,6 +9,7 @@ pub mod evidence;
 pub mod fork;
 mod mcp;
 pub mod mesh_auth;
+mod mesh_cards;
 pub mod metrics;
 pub mod names;
 pub mod passkey;
