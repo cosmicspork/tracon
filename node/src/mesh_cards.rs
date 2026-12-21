@@ -18,6 +18,12 @@ use crate::store::Store;
 /// A hub member the mesh's signed node list does not name (#1658).
 pub const UNLISTED_MEMBER_TOOL: &str = "mesh_unlisted_member";
 
+/// A joining node answered one of this node's invitations (#1653).
+pub const MESH_ADMIT_TOOL: &str = "mesh_admit";
+
+/// The answers an invitation's card offers.
+pub const MESH_ADMIT_OPTIONS: &str = r#"[{"option_id":"allow_once","name":"Admit","kind":"allow_once"},{"option_id":"reject_once","name":"Reject","kind":"reject_once"}]"#;
+
 /// Declining an unlisted member and removing it from the hub as well, where
 /// this node admitted it there.
 pub const OPTION_DECLINE_REMOVE: &str = "decline_remove";
@@ -27,7 +33,7 @@ pub const UNLISTED_MEMBER_OPTIONS: &str = r#"[{"option_id":"allow_once","name":"
 
 /// Whether `tool` names a card of this kind.
 pub fn is_mesh_card(tool: &str) -> bool {
-    tool == UNLISTED_MEMBER_TOOL
+    matches!(tool, UNLISTED_MEMBER_TOOL | MESH_ADMIT_TOOL)
 }
 
 /// What a card of this kind says, to raise it.

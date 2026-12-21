@@ -137,7 +137,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/admin/mesh", get(admin::mesh))
         .route(
             "/api/admin/mesh/invitations",
-            post(admin::create_invitation),
+            get(admin::list_invitations).post(admin::create_invitation),
         )
         .route(
             "/api/admin/mesh/invitations/{code}",

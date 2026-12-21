@@ -3,6 +3,7 @@
 import type { Permission } from './types'
 
 export const UNLISTED_MEMBER_TOOL = 'mesh_unlisted_member'
+export const MESH_ADMIT_TOOL = 'mesh_admit'
 
 /** What an unlisted member's card shows, as its node listed it. */
 export interface MeshMemberFacts {
@@ -37,7 +38,43 @@ function input(p: Pick<Permission, 'raw_input'>): { tool?: unknown; arguments?: 
 
 /** Whether this card is one the mesh's own card draws. */
 export function isMeshCard(p: Pick<Permission, 'raw_input'>): boolean {
-  return input(p)?.tool === UNLISTED_MEMBER_TOOL
+  const tool = input(p)?.tool
+  return tool === UNLISTED_MEMBER_TOOL || tool === MESH_ADMIT_TOOL
+}
+
+/** What an answered invitation's card shows (#1653). */
+export interface MeshAdmitFacts {
+  code: string
+  display_code: string
+  node_id: string
+  name: string
+  facts: string
+  fingerprint: string | null
+  own_fingerprint: string | null
+  /** The ordinary channels admitting hands over. */
+  channels: string[]
+  /** When the joining node stops waiting. */
+  deadline_ms: number
+  raw: Record<string, unknown>
+}
+
+/** An answered invitation's card, or null for any other card. */
+export function meshAdmitCard(p: Pick<Permission, 'raw_input'>): MeshAdmitFacts | null {
+  const v = input(p)
+  if (v?.tool !== MESH_ADMIT_TOOL || !v.arguments || typeof v.arguments !== 'object') return null
+  const a = v.arguments as Record<string, any>
+  return {
+    code: String(a.code ?? ''),
+    display_code: String(a.display_code ?? a.code ?? ''),
+    node_id: String(a.node_id ?? ''),
+    name: String(a.name ?? ''),
+    facts: String(a.facts ?? ''),
+    fingerprint: typeof a.fingerprint === 'string' ? a.fingerprint : null,
+    own_fingerprint: typeof a.own_fingerprint === 'string' ? a.own_fingerprint : null,
+    channels: Array.isArray(a.channels) ? a.channels.map(String) : [],
+    deadline_ms: Number(a.deadline_ms ?? 0),
+    raw: a,
+  }
 }
 
 /** An unlisted member's card, or null for any other card. */

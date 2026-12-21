@@ -51,6 +51,11 @@ impl ApiError {
     pub fn new(code: StatusCode, message: impl Into<String>) -> Self {
         Self(code, message.into())
     }
+
+    /// What it says, without its status.
+    pub fn message(&self) -> &str {
+        &self.1
+    }
 }
 
 impl IntoResponse for ApiError {
@@ -3422,6 +3427,30 @@ fn admin_answer_of(
     let field = |key: &str| super::passkey::clean_text(args[key].as_str().unwrap_or(""), 100);
     // The node's own cards on `@mesh` (#1658): every answer that signs is an
     // admin action, and the line is the node's, never an edit's.
+    if tool == crate::mesh_cards::MESH_ADMIT_TOOL {
+        let name = field("name");
+        let who = match name.is_empty() {
+            true => "the joining node".to_string(),
+            false => name,
+        };
+        let channels: Vec<String> = args["channels"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|c| c.as_str())
+                    .map(|c| super::passkey::clean_text(c, 40))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let with = match channels.is_empty() {
+            true => "no ordinary channel".to_string(),
+            false => channels.join(", "),
+        };
+        return (option_id == crate::adapter::types::OPTION_ALLOW_ONCE).then(|| AdminAnswer {
+            what: "admitting a node hands it the invitation's channel keys",
+            summary: format!("Admit {who} ({}) with {with}", field("fingerprint")),
+        });
+    }
     if tool == crate::mesh_cards::UNLISTED_MEMBER_TOOL {
         let name = field("name");
         let who = match (name.is_empty(), field("fingerprint")) {

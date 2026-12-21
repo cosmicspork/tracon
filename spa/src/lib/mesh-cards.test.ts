@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { isMeshCard, meshMemberCard } from './mesh-cards'
+import { isMeshCard, meshAdmitCard, meshMemberCard } from './mesh-cards'
 
 const card = (args: Record<string, unknown>, tool = 'mesh_unlisted_member') => ({
   raw_input: JSON.stringify({ tool, arguments: args, approval_id: 'a1' }),
@@ -18,4 +18,15 @@ test('any other card is not a mesh card, and an unknown binding reads as missing
   expect(meshMemberCard(card({}, 'doc_write'))).toBeNull()
   expect(meshMemberCard({ raw_input: 'not json' })).toBeNull()
   expect(meshMemberCard(card({ binding: 'odd' }))?.binding).toBe('missing')
+})
+
+test('an answered invitation card reads both fingerprints, the channels and the deadline', () => {
+  const p = card({ code: '7KQ4M2XA', display_code: '7KQ4 M2XA', name: 'ci', fingerprint: 'aa bb', own_fingerprint: 'cc dd', channels: ['work'], deadline_ms: 5 }, 'mesh_admit')
+  expect(isMeshCard(p)).toBe(true)
+  const m = meshAdmitCard(p)
+  expect(m?.fingerprint).toBe('aa bb')
+  expect(m?.own_fingerprint).toBe('cc dd')
+  expect(m?.channels).toEqual(['work'])
+  expect(m?.deadline_ms).toBe(5)
+  expect(meshAdmitCard(card({}))).toBeNull()
 })

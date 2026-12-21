@@ -1258,6 +1258,111 @@ async fn an_unlisted_members_card_is_answered_from_a_peer_with_the_operators_wor
     assert!(!r.status.is_success(), "{}", r.body);
 }
 
+struct Quiet;
+impl tracon::mesh::enroll::Progress for Quiet {
+    fn say(&self, _line: &str) {}
+}
+
+/// B opens an invitation; a joining node answers it with no page polling
+/// (#1653). B's own loop takes the answer from the hub, keeps it and raises a
+/// card on `@mesh`, which A mirrors. A's operator admits from A with the
+/// compared box and the operator's word; B admits the joining node with
+/// exactly the invitation's channels, and the invitation reads admitted on
+/// any device.
+#[tokio::test]
+async fn an_answered_invitation_is_a_card_any_node_admits_from() {
+    let _lock = state::config_lock().await;
+    state::isolate_dirs();
+    let (a, b) = pair(&[identity(1).node_id()]).await;
+    let r = local(
+        &b,
+        "POST",
+        "/api/auth/token",
+        Some(&json!({ "token_hash": auth::hash(TOKEN) })),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let bearer = format!("Bearer {TOKEN}");
+    let opened = admin(
+        &b,
+        &bearer,
+        "POST",
+        "/api/admin/mesh/invitations",
+        Some(&json!({ "channels": ["personal"] })),
+    )
+    .await;
+    assert_eq!(opened.status, StatusCode::CREATED, "{}", opened.body);
+    let code = opened.body["code"].as_str().unwrap().to_string();
+    let listed = admin(&b, &bearer, "GET", "/api/admin/mesh/invitations", None).await;
+    assert_eq!(
+        listed.body["invitations"][0]["state"], "waiting",
+        "{}",
+        listed.body
+    );
+
+    // The joining node answers and waits; nobody presses anything on B.
+    let hub = b.cfg.mesh.hub_url.clone().unwrap();
+    let joining = Arc::new(Store::open_in_memory().unwrap());
+    let (store, code2) = (joining.clone(), code.clone());
+    let accept = tokio::spawn(async move {
+        tracon::mesh::enroll::accept(
+            store,
+            &identity(7),
+            &hub,
+            &code2,
+            "ci-runner",
+            "x86_64 linux",
+            Duration::from_secs(60),
+            &Quiet,
+        )
+        .await
+    });
+    let card = || {
+        b.store
+            .pending_approvals_of_tool(MESH_CHANNEL, tracon::mesh_cards::MESH_ADMIT_TOOL)
+            .unwrap()
+            .into_iter()
+            .next()
+    };
+    wait_for("B to raise the invitation's card", || card().is_some()).await;
+    let card = card().unwrap();
+    let args: Value = serde_json::from_str(&card.arguments).unwrap();
+    assert_eq!(args["name"], "ci-runner");
+    assert_eq!(args["channels"], json!(["personal"]));
+    assert_eq!(args["node_id"], identity(7).node_id());
+    wait_for("A to mirror the card", || {
+        a.store.get_permission(&card.id).ok().flatten().is_some()
+    })
+    .await;
+
+    // From A: no compared box is refused; with it, B admits.
+    let uri = format!("/api/permissions/{}/answer", card.id);
+    let r = local(
+        &a,
+        "POST",
+        &uri,
+        Some(&json!({ "option_id": "allow_once" })),
+    )
+    .await;
+    assert!(!r.status.is_success(), "{}", r.body);
+    let allow = json!({ "option_id": "allow_once", "arguments": { "compared": true } });
+    let r = local(&a, "POST", &uri, Some(&allow)).await;
+    assert!(r.status.is_success(), "{}", r.body);
+    assert_eq!(b_state(&b, &card.id), "succeeded");
+    let channels = tokio::time::timeout(Duration::from_secs(30), accept)
+        .await
+        .expect("the joining node is admitted in time")
+        .unwrap()
+        .expect("admitted");
+    assert!(channels.contains(&"personal".to_string()), "{channels:?}");
+    let listed = admin(&b, &bearer, "GET", "/api/admin/mesh/invitations", None).await;
+    assert_eq!(
+        listed.body["invitations"][0]["state"], "admitted",
+        "{}",
+        listed.body
+    );
+}
+
 /// No node holds the operator key: A cannot vouch for its operator's
 /// answer on B, says so, and B's card stays pending.
 #[tokio::test]

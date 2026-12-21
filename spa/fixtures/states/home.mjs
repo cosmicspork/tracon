@@ -732,6 +732,37 @@ export default [
         }),
         ...o,
       })
+    const admitCard = (o = {}) =>
+      permission({
+        id: 'mesh-card-2',
+        session_id: null,
+        node_id: SELF,
+        title: 'ci-runner-03 answered invitation 7KQ4 M2XA',
+        kind: 'tool',
+        options: JSON.stringify([
+          { option_id: 'allow_once', name: 'Admit', kind: 'allow_once' },
+          { option_id: 'reject_once', name: 'Reject', kind: 'reject_once' },
+        ]),
+        created_ms: -60000,
+        expires_ms: 510000,
+        intent: { channel: '@mesh', phase: null, branch: null, work_item_id: null, work_item_title: null, session_state: null },
+        raw_input: JSON.stringify({
+          tool: 'mesh_admit',
+          approval_id: 'mesh-card-2',
+          arguments: {
+            code: '7KQ4M2XA',
+            display_code: '7KQ4 M2XA',
+            node_id: STRANGER,
+            name: 'ci-runner-03',
+            facts: 'x86_64 linux',
+            fingerprint: '0e5a 9c3f 7b1d 4e8a 2c6f 0b3d 7e9a 1c5f',
+            own_fingerprint: '9f31 c6a8 70d2 4b5e 8c1f 0a6d 3e7b 2905',
+            channels: ['work'],
+            deadline_ms: at(510000),
+          },
+        }),
+        ...o,
+      })
     const state = (id, title, note, card, extra = {}) => ({
       id,
       area: 'home',
@@ -764,6 +795,19 @@ export default [
         'An unlisted member raised by a reachable peer',
         'The card says which node raised it. Answering here carries the operator\'s word to that node.',
         memberCard({ node_id: PEER }),
+      ),
+      state(
+        'home-invitation-answered',
+        'A joining node answered an invitation opened here',
+        'Both fingerprints, the channels it will be handed and how long it still waits. Admit waits for the compare box (#1653).',
+        admitCard(),
+      ),
+      state(
+        'home-invitation-answered-unreachable',
+        'An invitation answered on a peer that cannot be reached',
+        'Admitting runs on the inviting node, so Admit is not offered; Reject stays and is taken when that node returns.',
+        admitCard({ node_id: PEER }),
+        { '/api/nodes': [node(), peer({ reachable: false, last_seen_ms: -1500000 })] },
       ),
       state(
         'home-unlisted-member-unreachable',

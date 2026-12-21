@@ -39,6 +39,8 @@ const OUTBOX_BATCH: i64 = 50;
 const PULL_LIMIT: usize = 200;
 const SEEN_RETENTION_MS: i64 = 30 * 86_400_000;
 const MAX_BACKOFF: Duration = Duration::from_secs(60);
+/// How often an unanswered invitation is asked after at the hub (#1653).
+const INVITATION_POLL: Duration = Duration::from_secs(3);
 
 /// How long a reachable peer may go without confirming a queued policy bundle
 /// or credential revoke before it is queued again: long enough for a pull and
@@ -154,7 +156,6 @@ pub struct MeshClient {
     peers: Mutex<HashMap<String, String>>,
     policy: Arc<RwLock<crate::policy::Policy>>,
     /// Invitations this node has open, by code.
-    invites: Mutex<HashMap<String, enroll::Invite>>,
     /// Commands this node sent and is waiting on, by command id.
     pub(super) pending: Mutex<HashMap<String, tokio::sync::oneshot::Sender<Result<Value, String>>>>,
     /// Commands this node stopped waiting on, by command id, so an answer
@@ -215,6 +216,7 @@ pub struct MeshClient {
     hub_presence: Mutex<HashMap<String, bool>>,
     /// Wakes the member refresh (the hub poked `members` or `sync`).
     members_wake: Notify,
+    invitations_wake: Notify,
     /// The last hello sent: a hash of what it said, and when.
     hello_sent: Mutex<Option<(u64, i64)>>,
 }
@@ -302,7 +304,6 @@ impl MeshClient {
             outbox_stalled: std::sync::atomic::AtomicBool::new(false),
             peers: Mutex::new(HashMap::new()),
             policy,
-            invites: Mutex::new(HashMap::new()),
             pending: Mutex::new(HashMap::new()),
             late: Mutex::new(HashMap::new()),
             executor: std::sync::OnceLock::new(),
@@ -323,6 +324,7 @@ impl MeshClient {
             push_wake: Notify::new(),
             hub_presence: Mutex::new(HashMap::new()),
             members_wake: Notify::new(),
+            invitations_wake: Notify::new(),
             hello_sent: Mutex::new(None),
         })
     }
@@ -613,10 +615,6 @@ impl MeshClient {
         self.peers.lock().unwrap().get(node_id).cloned()
     }
 
-    pub fn invites(&self) -> &Mutex<HashMap<String, enroll::Invite>> {
-        &self.invites
-    }
-
     pub fn node_id(&self) -> String {
         self.identity.node_id()
     }
@@ -662,6 +660,8 @@ impl MeshClient {
         tokio::spawn(async move { c.watch_loop().await });
         let c = self.clone();
         tokio::spawn(async move { c.records_loop().await });
+        let c = self.clone();
+        tokio::spawn(async move { c.invitations_loop().await });
         tap_tx
     }
 
@@ -3469,6 +3469,65 @@ impl MeshClient {
         let changed = self.watches.expire(now, |node| self.peer_reachable(node));
         if !changed.is_empty() {
             self.send_review_events();
+        }
+    }
+
+    /// Poll the hub for each invitation this node has open and unanswered,
+    /// every few seconds, whether or not a page is open on it (#1653). The
+    /// invitations are in the store, so this resumes after a restart.
+    async fn invitations_loop(&self) {
+        loop {
+            self.poll_invitations().await;
+            tokio::select! {
+                _ = self.invitations_wake.notified() => {}
+                _ = tokio::time::sleep(INVITATION_POLL) => {}
+            }
+        }
+    }
+
+    /// Poll now, as the loop does: after an invitation was opened.
+    pub fn wake_invitations(&self) {
+        self.invitations_wake.notify_one();
+    }
+
+    /// Ask the hub once for each unanswered invitation. An answer is kept
+    /// and raises the card for the mesh. How many answers were taken.
+    pub async fn poll_invitations(&self) -> usize {
+        let now = now_ms();
+        let mut taken = 0;
+        for kept in crate::invitations::unanswered(&self.store, now) {
+            taken += usize::from(self.poll_invitation(&kept.code).await.unwrap_or(false));
+        }
+        taken
+    }
+
+    /// Ask the hub for the invitation `code` once, if it still waits for an
+    /// answer: whether an answer was taken now.
+    pub async fn poll_invitation(&self, code: &str) -> Result<bool, enroll::EnrollError> {
+        let now = now_ms();
+        let Some(kept) = crate::invitations::get(&self.store, code) else {
+            return Ok(false);
+        };
+        if kept.state_at(now) != crate::invitations::WAITING {
+            return Ok(false);
+        }
+        let Some(request) = enroll::poll_invite(&self.identity, &self.hub_url(), code).await?
+        else {
+            return Ok(false);
+        };
+        let me = self.node_id();
+        match crate::invitations::take_answer(&self.store, &me, code, request, now_ms()) {
+            Ok(_) => {
+                tracing::info!(%code, "a joining node answered an invitation; it waits for the operator");
+                if let Ok(waiting) = self.store.open_permission_views() {
+                    self.bus.publish(Frame::Queue { waiting });
+                }
+                Ok(true)
+            }
+            Err(error) => {
+                tracing::warn!(%code, %error, "an invitation's answer could not be kept");
+                Err(enroll::EnrollError::Local(error.to_string()))
+            }
         }
     }
 

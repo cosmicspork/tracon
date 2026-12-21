@@ -687,7 +687,20 @@
       }
     })
   })
-  onMount(() => stopEnrollPoll)
+  // An enrolment keeps running on the node when the page reloads: show it
+  // again, with its lines and the inviter's fingerprint, and keep watching
+  // it while it runs (#1653).
+  onMount(() => {
+    void api
+      .enrollStatus()
+      .then((job) => {
+        if (!job.lines.length) return
+        enroll = job
+        if (!job.done && !poll) poll = setInterval(() => void readEnroll(), 2000)
+      })
+      .catch(() => {})
+    return stopEnrollPoll
+  })
 
   onMount(() => {
     let disposed = false

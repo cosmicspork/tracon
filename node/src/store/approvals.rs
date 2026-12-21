@@ -118,6 +118,7 @@ pub fn card_options(tool: &str) -> &'static str {
         PLUGIN_INSTALL_TOOL => PLUGIN_CARD_OPTIONS,
         FETCH_TOOL => FETCH_CARD_OPTIONS,
         crate::mesh_cards::UNLISTED_MEMBER_TOOL => crate::mesh_cards::UNLISTED_MEMBER_OPTIONS,
+        crate::mesh_cards::MESH_ADMIT_TOOL => crate::mesh_cards::MESH_ADMIT_OPTIONS,
         _ => CARD_OPTIONS,
     }
 }

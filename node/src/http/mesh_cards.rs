@@ -8,7 +8,7 @@
 use serde_json::{json, Value};
 
 use super::AppState;
-use crate::mesh_cards::{OPTION_DECLINE_REMOVE, UNLISTED_MEMBER_TOOL};
+use crate::mesh_cards::{MESH_ADMIT_TOOL, OPTION_DECLINE_REMOVE, UNLISTED_MEMBER_TOOL};
 use crate::session::{OperatorAnswer, SessionError};
 use crate::store::approvals::{
     ApprovalRow, Decision, FAILED, PENDING, REJECTED, RUNNING, SUCCEEDED,
@@ -34,6 +34,7 @@ pub(crate) async fn answer(
     }
     Some(match approval.tool.as_str() {
         UNLISTED_MEMBER_TOOL => unlisted_member(s, &approval, answer).await,
+        MESH_ADMIT_TOOL => admit(s, &approval, answer).await,
         _ => rejected("this card cannot be answered here"),
     })
 }
@@ -197,5 +198,73 @@ async fn unlisted_member(
             Ok(())
         }
         other => rejected(format!("{other} is not an answer this card takes")),
+    }
+}
+
+/// A joining node answered one of this node's invitations (#1653): admit it
+/// with exactly the invitation's channels, or reject it, which cancels the
+/// invitation and discards the answer.
+async fn admit(
+    s: &AppState,
+    approval: &ApprovalRow,
+    answer: &OperatorAnswer,
+) -> Result<(), SessionError> {
+    let args: Value = serde_json::from_str(&approval.arguments).unwrap_or_default();
+    let code = args["code"].as_str().unwrap_or_default().to_string();
+    let Some(kept) = crate::invitations::get(s.store(), &code) else {
+        return Err(SessionError::Rejected(
+            "this node no longer keeps that invitation".into(),
+        ));
+    };
+    // The card is for the answer it shows: one taken since is another.
+    let answered_by = kept.received.as_ref().map(|r| r.node_id.as_str());
+    if answered_by != args["node_id"].as_str() {
+        return Err(SessionError::Rejected(
+            "the invitation's answer is not the one this card shows; nothing was decided".into(),
+        ));
+    }
+    match answer.option_id.as_str() {
+        crate::adapter::types::OPTION_ALLOW_ONCE => {
+            if !crate::mesh_cards::compared(answer.arguments.as_ref()) {
+                return Err(SessionError::Unfit(vec![crate::mcp::schema::FieldError {
+                    field: "compared".into(),
+                    message: "compare these fingerprints with what the joining node printed, \
+                              then say they match (compared: true)"
+                        .into(),
+                }]));
+            }
+            let decided = decide(s, approval, answer, RUNNING)?;
+            let outcome = super::admin::admit_kept(s, &code)
+                .await
+                .map_err(|e| e.message().to_string());
+            finish(s, &decided, answer.by.as_deref(), outcome).await
+        }
+        crate::adapter::types::OPTION_REJECT_ONCE => {
+            let decided = decide(s, approval, answer, REJECTED)?;
+            if let Err(e) = super::admin::cancel_kept(
+                s,
+                &code,
+                crate::invitations::REJECTED,
+                "rejected from its card",
+            )
+            .await
+            {
+                tracing::warn!(%code, error = %e.message(), "a rejected invitation was not cancelled on the hub");
+                crate::invitations::settle(
+                    s.store(),
+                    &code,
+                    crate::invitations::REJECTED,
+                    "rejected from its card",
+                    crate::store::now_ms(),
+                );
+            }
+            s.manager
+                .approval_answered(&decided, REJECTED, answer.by.as_deref())
+                .await;
+            Ok(())
+        }
+        other => Err(SessionError::Rejected(format!(
+            "{other} is not an answer this card takes"
+        ))),
     }
 }

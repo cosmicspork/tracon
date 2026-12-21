@@ -2303,7 +2303,11 @@ Invariants on top of the wire:
   sealing key and the hub's `admitted_ms`), and every node discards and then
   drops that member's frames until the hub's record of it changes. Both sign,
   so a peer's answer carries the operator's assertion and is never queued for
-  an owner that is away. While enrolling, a node has no records yet, so it takes its first
+  an owner that is away. An invitation is the inviting node's, kept in its
+  store (`crate::invitations`): the node polls the hub for an answer itself,
+  and an answer raises a card of the same kind (`mesh_admit`), allowed only
+  with the fingerprints compared, admitted only on the inviting node, and
+  lapsing when the joining node stops waiting. While enrolling, a node has no records yet, so it takes its first
   handoff from the inviter alone: filling the slot returns the id of the node
   that opened it, `tracon enroll` prints that node's fingerprint for the operator
   to compare with the one the inviter printed, and a direct frame from any other

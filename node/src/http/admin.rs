@@ -237,21 +237,6 @@ fn overview(s: &AppState, local: bool) -> ApiResult<Value> {
     }))
 }
 
-fn invite_view(s: &AppState, invite: &crate::mesh::enroll::Invite) -> Value {
-    json!({
-        "code": invite.code,
-        "display_code": invite.display_code(),
-        "url": invite.url,
-        "qr_svg": crate::mesh::enroll::qr_svg(&invite.url),
-        "channels": invite.channels,
-        "expires_at": invite.expires_at,
-        "state": if invite.admitted { "admitted" } else if invite.received.is_some() { "received" } else { "waiting" },
-        "received": invite.received,
-        "received_fingerprint": invite.received_fingerprint(),
-        "own_fingerprint": proto::enroll::fingerprint_hex(&s.node_id),
-    })
-}
-
 fn invitation_code(code: &str) -> ApiResult<String> {
     proto::enroll::normalize_code(code)
         .ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "malformed invitation code"))
@@ -342,7 +327,8 @@ fn checked_channels(s: &AppState, channels: Vec<String>) -> ApiResult<Vec<String
 }
 
 /// `POST /api/admin/mesh/invitations`: open an invitation that hands exactly
-/// the selected existing channel keys to the verified new member.
+/// the selected existing channel keys to the verified new member. It is kept
+/// in the store, and this node polls the hub for its answer (#1653).
 pub async fn create_invitation(
     _admin: Administrator,
     State(s): State<AppState>,
@@ -373,20 +359,35 @@ pub async fn create_invitation(
     )
     .await
     .map_err(enrollment_error)?;
-    {
-        let mut invitations = mesh.invites().lock().map_err(|_| {
-            ApiError::new(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "invitation state lock failed",
-            )
-        })?;
-        invitations.insert(invite.code.clone(), invite.clone());
-    }
-    Ok((StatusCode::CREATED, Json(invite_view(&s, &invite))))
+    let now = crate::store::now_ms();
+    let kept = crate::invitations::Kept::opened(&invite, now);
+    crate::invitations::put(s.store(), &kept)
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    mesh.wake_invitations();
+    Ok((StatusCode::CREATED, Json(kept.view(&s.node_id, now))))
 }
 
-/// `GET /api/admin/mesh/invitations/{code}`: poll the existing invitation and
-/// return a proved joining identity when one has answered.
+/// `GET /api/admin/mesh/invitations`: every invitation this node keeps,
+/// open or lately settled, newest first, for Settings on any device.
+pub async fn list_invitations(
+    _admin: Administrator,
+    State(s): State<AppState>,
+) -> ApiResult<Json<Value>> {
+    let now = crate::store::now_ms();
+    let invitations: Vec<Value> = crate::invitations::list(s.store(), now)
+        .iter()
+        .map(|kept| kept.view(&s.node_id, now))
+        .collect();
+    Ok(Json(json!({ "invitations": invitations })))
+}
+
+fn kept_invitation(s: &AppState, code: &str) -> ApiResult<crate::invitations::Kept> {
+    crate::invitations::get(s.store(), code)
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "no such invitation"))
+}
+
+/// `GET /api/admin/mesh/invitations/{code}`: the invitation as kept, asking
+/// the hub first while it still waits for an answer.
 pub async fn poll_invitation(
     _admin: Administrator,
     State(s): State<AppState>,
@@ -394,35 +395,12 @@ pub async fn poll_invitation(
 ) -> ApiResult<Json<Value>> {
     let mesh = hub(&s)?;
     let code = invitation_code(&code)?;
-    let mut invite = {
-        let invitations = mesh.invites().lock().map_err(|_| {
-            ApiError::new(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "invitation state lock failed",
-            )
-        })?;
-        invitations
-            .get(&code)
-            .cloned()
-            .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "no such invitation"))?
-    };
-    if invite.received.is_none() {
-        if let Some(request) =
-            crate::mesh::enroll::poll_invite(mesh.identity(), &mesh.hub_url(), &code)
-                .await
-                .map_err(enrollment_error)?
-        {
-            invite.received = Some(request);
-            let mut invitations = mesh.invites().lock().map_err(|_| {
-                ApiError::new(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "invitation state lock failed",
-                )
-            })?;
-            invitations.insert(code, invite.clone());
-        }
-    }
-    Ok(Json(invite_view(&s, &invite)))
+    kept_invitation(&s, &code)?;
+    mesh.poll_invitation(&code)
+        .await
+        .map_err(enrollment_error)?;
+    let kept = kept_invitation(&s, &code)?;
+    Ok(Json(kept.view(&s.node_id, crate::store::now_ms())))
 }
 
 #[derive(Deserialize)]
@@ -430,9 +408,65 @@ pub struct Confirmation {
     confirm: bool,
 }
 
+/// Admit the joining node that answered invitation `code`, with exactly the
+/// invitation's channels: on this node only, where its slot and answer live.
+/// What it came to, for the page and the card.
+pub(crate) async fn admit_kept(s: &AppState, code: &str) -> ApiResult<Value> {
+    let mesh = hub(s)?;
+    let kept = kept_invitation(s, code)?;
+    let now = crate::store::now_ms();
+    let request = kept.received.clone().ok_or_else(|| {
+        ApiError::new(
+            StatusCode::CONFLICT,
+            "the other node has not answered this invitation yet",
+        )
+    })?;
+    if !kept.admissible(now) {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            format!(
+                "this invitation is {}, not waiting to be admitted",
+                kept.state_at(now)
+            ),
+        ));
+    }
+    crate::mesh::enroll::admit(
+        s.store(),
+        mesh.identity(),
+        &mesh.hub_url(),
+        &request.node_id,
+        &request.x25519_pub,
+        &request.binding_sig,
+        &request.name,
+        &kept.channels,
+    )
+    .await
+    .map_err(enrollment_error)?;
+    mesh.send_mesh_settings();
+    let admitted = crate::invitations::settle(
+        s.store(),
+        code,
+        crate::invitations::ADMITTED,
+        "admitted from Settings",
+        crate::store::now_ms(),
+    )
+    .unwrap_or(kept);
+    let directory_refresh_error = mesh
+        .refresh_members()
+        .await
+        .err()
+        .map(|error| error.to_string());
+    Ok(json!({
+        "invitation": admitted.view(&s.node_id, crate::store::now_ms()),
+        "effect": "admitted this verified node and handed it exactly the invitation channels",
+        "directory_refreshed": directory_refresh_error.is_none(),
+        "directory_refresh_error": directory_refresh_error,
+    }))
+}
+
 /// `POST /api/admin/mesh/invitations/{code}/admit`: the caller has compared the
 /// displayed fingerprints and explicitly confirms before this node seals and
-/// hands off the selected keys.
+/// hands off the selected keys. Its card for the mesh settles with it.
 pub async fn admit_invitation(
     _admin: Administrator,
     State(s): State<AppState>,
@@ -445,83 +479,42 @@ pub async fn admit_invitation(
             "confirm the compared fingerprint before admitting this member",
         ));
     }
-    let mesh = hub(&s)?;
     let code = invitation_code(&code)?;
-    let invite = {
-        let invitations = mesh.invites().lock().map_err(|_| {
-            ApiError::new(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "invitation state lock failed",
-            )
-        })?;
-        invitations
-            .get(&code)
-            .cloned()
-            .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "no such invitation"))?
-    };
-    let request = invite.received.clone().ok_or_else(|| {
-        ApiError::new(
-            StatusCode::CONFLICT,
-            "the other node has not answered this invitation yet",
-        )
-    })?;
-    crate::mesh::enroll::admit(
-        s.store(),
-        mesh.identity(),
-        &mesh.hub_url(),
-        &request.node_id,
-        &request.x25519_pub,
-        &request.binding_sig,
-        &request.name,
-        &invite.channels,
-    )
-    .await
-    .map_err(enrollment_error)?;
-    mesh.send_mesh_settings();
-    let mut admitted = invite;
-    admitted.admitted = true;
-    {
-        let mut invitations = mesh.invites().lock().map_err(|_| {
-            ApiError::new(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "invitation state lock failed",
-            )
-        })?;
-        invitations.insert(code, admitted.clone());
-    }
-    let directory_refresh_error = mesh
-        .refresh_members()
-        .await
-        .err()
-        .map(|error| error.to_string());
-    Ok(Json(json!({
-        "invitation": invite_view(&s, &admitted),
-        "effect": "admitted this verified node and handed it exactly the invitation channels",
-        "directory_refreshed": directory_refresh_error.is_none(),
-        "directory_refresh_error": directory_refresh_error,
-    })))
+    let admitted = admit_kept(&s, &code).await?;
+    s.manager.publish_queue().await;
+    Ok(Json(admitted))
 }
 
-/// `DELETE /api/admin/mesh/invitations/{code}`: remove an unanswered
-/// invitation. An already answered slot may already have been consumed by the
-/// hub; the response only reports a successful cancellation from that hub.
+/// Cancel invitation `code` on the hub (an answered slot is already gone
+/// there) and settle it as `state`, its card with it.
+pub(crate) async fn cancel_kept(s: &AppState, code: &str, state: &str, why: &str) -> ApiResult<()> {
+    let mesh = hub(s)?;
+    let kept = kept_invitation(s, code)?;
+    if kept.state == crate::invitations::WAITING {
+        crate::mesh::enroll::cancel_invite(mesh.identity(), &mesh.hub_url(), code)
+            .await
+            .map_err(enrollment_error)?;
+    }
+    crate::invitations::settle(s.store(), code, state, why, crate::store::now_ms());
+    Ok(())
+}
+
+/// `DELETE /api/admin/mesh/invitations/{code}`: cancel an invitation, open
+/// or answered. An answered one is discarded with its card.
 pub async fn cancel_invitation(
     _admin: Administrator,
     State(s): State<AppState>,
     Path(code): Path<String>,
 ) -> ApiResult<Json<Value>> {
-    let mesh = hub(&s)?;
     let code = invitation_code(&code)?;
-    crate::mesh::enroll::cancel_invite(mesh.identity(), &mesh.hub_url(), &code)
-        .await
-        .map_err(enrollment_error)?;
-    let mut invitations = mesh.invites().lock().map_err(|_| {
-        ApiError::new(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "invitation state lock failed",
-        )
-    })?;
-    invitations.remove(&code);
+    cancel_kept(
+        &s,
+        &code,
+        crate::invitations::CANCELLED,
+        "cancelled from Settings",
+    )
+    .await?;
+    s.manager.publish_queue().await;
     Ok(Json(json!({ "cancelled": code })))
 }
 
