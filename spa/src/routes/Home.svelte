@@ -15,6 +15,8 @@
   import PromotionCard from '../components/PromotionCard.svelte'
   import ScheduleRow from '../components/ScheduleRow.svelte'
   import PinOfferCard from '../components/PinOfferCard.svelte'
+  import MeshMemberCard from '../components/MeshMemberCard.svelte'
+  import { isMeshCard } from '../lib/mesh-cards'
   import RecordWaitingCard from '../components/RecordWaitingCard.svelte'
   import TransferCard from '../components/TransferCard.svelte'
   import PausedSessionCard from '../components/PausedSessionCard.svelte'
@@ -225,7 +227,9 @@
 {/if}
 
 {#snippet card(thread: Thread)}
-  {#if thread.kind === 'question' || thread.kind === 'permission' || thread.kind === 'issue'}
+  {#if thread.kind === 'permission' && isMeshCard(thread.permission)}
+    <MeshMemberCard permission={thread.permission} done={refreshInterventions} />
+  {:else if thread.kind === 'question' || thread.kind === 'permission' || thread.kind === 'issue'}
     <DecisionCard {thread} done={refreshInterventions} />
   {:else if thread.kind === 'review'}
     <ReviewCard review={thread.review} />

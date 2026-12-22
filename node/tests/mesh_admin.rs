@@ -1163,6 +1163,101 @@ async fn an_admin_peer_allows_a_nodes_admin_card_with_its_passkey() {
     assert_ne!(b_state(&b, "trial"), "pending", "{}", r.body);
 }
 
+/// A hub member the node list leaves out, as B's card for the mesh (#1658),
+/// answered from A with the operator's word: adding it needs the compared
+/// box inside the answer and a valid binding, and signs a list naming it on
+/// B; declining one signs the declined record there. Once answered, the
+/// card takes no second answer.
+#[tokio::test]
+async fn an_unlisted_members_card_is_answered_from_a_peer_with_the_operators_word() {
+    use tracon::unlisted_members::{self, HubEntry};
+    let _lock = state::config_lock().await;
+    state::isolate_dirs();
+    let (a, b) = pair(&[identity(1).node_id()]).await;
+    let (ai, bi) = (a.id.node_id(), b.id.node_id());
+    wait_for("B to see A in the mesh", || {
+        b.store
+            .nodes_in_channel(MESH_CHANNEL)
+            .is_ok_and(|m| m.contains(&ai))
+    })
+    .await;
+    let member = |seed: u8, signed: bool| {
+        let id = identity(seed);
+        HubEntry {
+            node_id: id.node_id(),
+            name: format!("stranger-{seed}"),
+            x25519_pub: id.x25519_hex(),
+            binding_sig: match signed {
+                true => proto::enroll::sign_binding(&id),
+                false => String::new(),
+            },
+            admitted_by: "env".into(),
+            admitted_ms: 7,
+            ..Default::default()
+        }
+    };
+    let (good, unsigned) = (member(5, true), member(6, false));
+    unlisted_members::keep(&b.store, &[good.clone(), unsigned.clone()]);
+    let raise = |entry: &HubEntry| {
+        let card = unlisted_members::raise_for(&b.store, &bi, entry)
+            .unwrap()
+            .expect("raised");
+        let view = card.as_card(
+            tracon::store::approvals::card_options(&card.tool),
+            Default::default(),
+        );
+        assert!(a
+            .store
+            .upsert_permission_mirror(&view.request, MESH_CHANNEL)
+            .unwrap());
+        card.id
+    };
+    let (good_card, unsigned_card) = (raise(&good), raise(&unsigned));
+    let answer = |id: &str| format!("/api/permissions/{id}/answer");
+
+    // No binding: it cannot be added, but it can be declined.
+    let allow = json!({ "option_id": "allow_once", "arguments": { "compared": true } });
+    let r = local(&a, "POST", &answer(&unsigned_card), Some(&allow)).await;
+    assert!(!r.status.is_success(), "{}", r.body);
+    assert!(r.body.to_string().contains("binding"), "{}", r.body);
+    assert_eq!(b_state(&b, &unsigned_card), "pending");
+    let r = local(
+        &a,
+        "POST",
+        &answer(&unsigned_card),
+        Some(&json!({ "option_id": "reject_once" })),
+    )
+    .await;
+    assert!(r.status.is_success(), "{}", r.body);
+    assert_eq!(b_state(&b, &unsigned_card), "rejected");
+    assert!(unlisted_members::is_declined(&b.store, &unsigned));
+    assert!(!tracon::node_list::listed(&b.store)
+        .unwrap()
+        .contains(&unsigned.node_id));
+
+    // No compared box: refused, nothing signed.
+    let r = local(
+        &a,
+        "POST",
+        &answer(&good_card),
+        Some(&json!({ "option_id": "allow_once" })),
+    )
+    .await;
+    assert!(!r.status.is_success(), "{}", r.body);
+    assert!(r.body.to_string().contains("compared"), "{}", r.body);
+    assert_eq!(b_state(&b, &good_card), "pending");
+
+    // With it, B signs a list naming the member.
+    let r = local(&a, "POST", &answer(&good_card), Some(&allow)).await;
+    assert!(r.status.is_success(), "{}", r.body);
+    assert_eq!(b_state(&b, &good_card), "succeeded");
+    let listed = tracon::node_list::listed(&b.store).unwrap();
+    assert!(listed.contains(&good.node_id), "{listed:?}");
+    // Answered once: a second answer is refused.
+    let r = local(&a, "POST", &answer(&good_card), Some(&allow)).await;
+    assert!(!r.status.is_success(), "{}", r.body);
+}
+
 /// No node holds the operator key: A cannot vouch for its operator's
 /// answer on B, says so, and B's card stays pending.
 #[tokio::test]

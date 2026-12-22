@@ -2293,7 +2293,17 @@ Invariants on top of the wire:
   members, signed again whole as a holder of the key admits or removes a node.
   A node parks a frame from a sender the list does not name (opening it if a
   later list names it) and grants such a member no channel, so a hub that
-  admits a node of its own gets it nothing. While enrolling, a node has no records yet, so it takes its first
+  admits a node of its own gets it nothing. Such a member is one card for the
+  mesh (`crate::unlisted_members`), raised by home when home holds the key,
+  otherwise by the key holder with the lowest node id, as an approval row on
+  `@mesh` that every member mirrors and may answer (`crate::mesh_cards`). It
+  shows the member's binding signature, the frames held from it and the hub's
+  word on who admitted it, each labelled by its source. Adding it signs a list
+  that names it; declining it signs the record `declined` on `@mesh` (node id,
+  sealing key and the hub's `admitted_ms`), and every node discards and then
+  drops that member's frames until the hub's record of it changes. Both sign,
+  so a peer's answer carries the operator's assertion and is never queued for
+  an owner that is away. While enrolling, a node has no records yet, so it takes its first
   handoff from the inviter alone: filling the slot returns the id of the node
   that opened it, `tracon enroll` prints that node's fingerprint for the operator
   to compare with the one the inviter printed, and a direct frame from any other

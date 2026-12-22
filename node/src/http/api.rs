@@ -3420,6 +3420,30 @@ fn admin_answer_of(
     // An agent wrote these: cleaned and bounded before they are put in front
     // of the operator, here and in another browser's approval page.
     let field = |key: &str| super::passkey::clean_text(args[key].as_str().unwrap_or(""), 100);
+    // The node's own cards on `@mesh` (#1658): every answer that signs is an
+    // admin action, and the line is the node's, never an edit's.
+    if tool == crate::mesh_cards::UNLISTED_MEMBER_TOOL {
+        let name = field("name");
+        let who = match (name.is_empty(), field("fingerprint")) {
+            (true, fingerprint) => format!("node {fingerprint}"),
+            (false, fingerprint) => format!("{name} ({fingerprint})"),
+        };
+        return match option_id {
+            crate::adapter::types::OPTION_ALLOW_ONCE => Some(AdminAnswer {
+                what: "adding a member to the mesh's node list signs it with the operator key",
+                summary: format!("Add {who} to the mesh's node list"),
+            }),
+            crate::adapter::types::OPTION_REJECT_ONCE => Some(AdminAnswer {
+                what: "declining a member signs a record with the operator key",
+                summary: format!("Decline {who}"),
+            }),
+            crate::mesh_cards::OPTION_DECLINE_REMOVE => Some(AdminAnswer {
+                what: "declining a member signs a record with the operator key",
+                summary: format!("Decline {who} and remove it from the hub"),
+            }),
+            _ => None,
+        };
+    }
     let repo = field("repo");
     let repo = if repo.is_empty() {
         "this repository".to_string()
@@ -3574,6 +3598,13 @@ pub async fn answer_permission(
         }
         Ok(None) => {}
         Err(e) => return e.into_response(),
+    }
+    // This node's own cards on `@mesh` are decided here (#1658).
+    if let Some(answered) = super::mesh_cards::answer(&s, &id, &answer).await {
+        return match answered {
+            Ok(()) => StatusCode::OK.into_response(),
+            Err(e) => answer_refused(e),
+        };
     }
     match s.manager.answer(&id, answer).await {
         Ok(()) => StatusCode::OK.into_response(),
@@ -9973,41 +10004,43 @@ impl crate::mesh::forward::CommandExecutor for AppState {
                 arguments_hash,
                 preview_hash,
                 statement: _,
-            } => self
-                .manager
-                .answer(
-                    &permission_id,
-                    crate::session::OperatorAnswer {
-                        option_id,
-                        arguments,
-                        reason,
-                        notes,
-                        arguments_hash,
-                        preview_hash,
-                        by: Some({
-                            let through = self
-                                .store()
-                                .get_node(sender)
-                                .ok()
-                                .flatten()
-                                .map(|n| n.name)
-                                .filter(|n| !n.is_empty())
-                                .unwrap_or_else(|| format!("node {sender}"));
-                            match &admitted {
-                                // Which of the peer's operator sessions
-                                // confirmed it with a passkey.
-                                Some(admitted) => {
-                                    format!("operator (through {through}, {})", admitted.actor())
-                                }
-                                None => format!("operator (through {through})"),
+            } => {
+                let answer = crate::session::OperatorAnswer {
+                    option_id,
+                    arguments,
+                    reason,
+                    notes,
+                    arguments_hash,
+                    preview_hash,
+                    by: Some({
+                        let through = self
+                            .store()
+                            .get_node(sender)
+                            .ok()
+                            .flatten()
+                            .map(|n| n.name)
+                            .filter(|n| !n.is_empty())
+                            .unwrap_or_else(|| format!("node {sender}"));
+                        match &admitted {
+                            // Which of the peer's operator sessions
+                            // confirmed it with a passkey.
+                            Some(admitted) => {
+                                format!("operator (through {through}, {})", admitted.actor())
                             }
-                        }),
-                        statement: None,
-                    },
-                )
-                .await
-                .map(|_| json!({ "answered": true }))
-                .map_err(Into::into),
+                            None => format!("operator (through {through})"),
+                        }
+                    }),
+                    statement: None,
+                };
+                let answered = match super::mesh_cards::answer(self, &permission_id, &answer).await
+                {
+                    Some(answered) => answered,
+                    None => self.manager.answer(&permission_id, answer).await,
+                };
+                answered
+                    .map(|_| json!({ "answered": true }))
+                    .map_err(Into::into)
+            }
             C::AnswerQuestion {
                 question_id,
                 choice,

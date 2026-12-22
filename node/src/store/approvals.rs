@@ -117,6 +117,7 @@ pub fn card_options(tool: &str) -> &'static str {
         PREPARE_EGRESS_TOOL => PREPARE_EGRESS_CARD_OPTIONS,
         PLUGIN_INSTALL_TOOL => PLUGIN_CARD_OPTIONS,
         FETCH_TOOL => FETCH_CARD_OPTIONS,
+        crate::mesh_cards::UNLISTED_MEMBER_TOOL => crate::mesh_cards::UNLISTED_MEMBER_OPTIONS,
         _ => CARD_OPTIONS,
     }
 }
@@ -332,6 +333,22 @@ impl Store {
         )
         .optional()
         .map_err(Into::into)
+    }
+
+    /// The approvals waiting on `channel` for `tool`, oldest first.
+    pub fn pending_approvals_of_tool(&self, channel: &str, tool: &str) -> Result<Vec<ApprovalRow>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT * FROM approval WHERE channel=?1 AND tool=?2 AND state=?3
+             AND expires_ms > ?4 ORDER BY created_ms ASC",
+        )?;
+        let rows = stmt
+            .query_map(
+                rusqlite::params![channel, tool, PENDING, now_ms()],
+                ApprovalRow::from_row,
+            )?
+            .collect::<std::result::Result<_, _>>()?;
+        Ok(rows)
     }
 
     /// The newest approval for this request on this channel, in any state:
@@ -724,6 +741,7 @@ impl Store {
                     EGRESS_TOOL | PREPARE_EGRESS_TOOL | PLUGIN_INSTALL_TOOL | FETCH_TOOL => {
                         card_options(&approval.tool)
                     }
+                    tool if crate::mesh_cards::is_mesh_card(tool) => card_options(tool),
                     SETUP_PROPOSE_TOOL => options_of(&approval),
                     _ => options,
                 };

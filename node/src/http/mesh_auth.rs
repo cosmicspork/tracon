@@ -43,7 +43,7 @@ use crate::store::{now_ms, AuthSessionRow, Store};
 /// Where a peer's public origin is kept, by node id, as its hello said.
 const ORIGIN_PREFIX: &str = "node_origin:";
 /// Which node said in its hello that it is the mesh's home.
-const HOME_KEY: &str = "mesh_home";
+pub(crate) const HOME_KEY: &str = "mesh_home";
 /// How long an assertion home makes lives: long enough to press a button.
 const ASSERTION_TTL_MS: i64 = MAX_TTL_MS;
 /// What `delegated_from` starts with for a session home vouched for.
