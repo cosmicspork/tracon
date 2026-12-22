@@ -52,6 +52,16 @@ When a change does break something:
 If you are unsure whether a change is a break, treat it as one and say why in the pull
 request's description.
 
+## New features go in Labs first
+
+A new feature an operator would notice ships behind a flag in Labs, off until turned on in
+Settings › Everywhere › Labs. [docs/reference/labs.md](docs/reference/labs.md) says how:
+one entry in `FLAGS` in `node/src/labs.rs`, checks with `labs::on` on the node and
+`labs.on` in the interface, and later a pull request that graduates it (deletes the flag)
+or removes it. Removing a feature still in Labs needs no `!`; its stored data still
+follows the store's promise. A fix, or a change to something already shipped, needs no
+flag.
+
 ## Checks
 
 `just check` runs everything CI runs. The tests read `README.md`, `docs/guides/`,

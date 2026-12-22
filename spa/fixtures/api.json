@@ -1225,6 +1225,12 @@
     "token_configured": true,
     "local": true
   },
+  "/api/labs": {
+    "flags": [],
+    "scope": "mesh",
+    "writable": true,
+    "refused": null
+  },
   "/api/admin/policy": {
     "installed": null,
     "installed_error": null,

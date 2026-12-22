@@ -32,6 +32,7 @@ pub mod git_tree;
 pub mod http;
 pub mod image_gc;
 pub mod invitations;
+pub mod labs;
 pub mod legacy;
 pub mod lifecycle;
 pub mod manifest;

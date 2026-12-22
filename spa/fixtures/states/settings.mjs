@@ -1440,6 +1440,41 @@ export default [
     over: { '/api/push/subscriptions': { devices: [] } },
   }),
 
+  // --- Labs ------------------------------------------------------------------
+  S('labs', '/settings#everywhere', 'Labs: features behind a flag, one on', {
+    note: 'Two flags, one turned on; each toggle carries its description and the release that added it.',
+    over: {
+      '/api/labs': {
+        flags: [
+          { id: 'sample-on', title: 'Session timeline', description: 'Shows a session as a timeline of its turns beside the transcript.', added_in: '0.81.0', on: true },
+          { id: 'sample-off', title: 'Review summaries', description: 'Writes a short summary at the top of each review before you open the diff.', added_in: '0.81.0', on: false },
+        ],
+        scope: 'mesh',
+        writable: true,
+        refused: null,
+      },
+    },
+    act: async (page) => {
+      await scrollTo(page, 'Session timeline')
+    },
+    full: false,
+  }),
+  S('labs-not-holder', '/settings#everywhere', 'Labs: on a node without the operator key', {
+    note: 'The toggles are read-only and say where to change them.',
+    over: {
+      '/api/labs': {
+        flags: [{ id: 'sample-on', title: 'Session timeline', description: 'Shows a session as a timeline of its turns beside the transcript.', added_in: '0.81.0', on: true }],
+        scope: 'mesh',
+        writable: false,
+        refused: 'Labs is signed by the operator key for every node; turn it on or off on a node that holds it',
+      },
+    },
+    act: async (page) => {
+      await scrollTo(page, 'Session timeline')
+    },
+    full: false,
+  }),
+
   // --- Mesh ------------------------------------------------------------------
   S('mesh', '/settings#everywhere', 'Mesh: paired, members, hub summaries', {
     note: 'Hub row, three members (one on an older release with mismatched app/wire/policy), invite and share cards, hub summaries current/partial.',
