@@ -445,9 +445,12 @@ replaces it — or over the API with `PUT /api/manifest/text` (`kind =
 "instruction"`). They reach every session launched on that channel from the next
 launch onward; a running session keeps the manifest revision it staged.
 
-Documents you pin to a channel follow as **Pinned documents**, in full. Your directives, and confident
-facts about the session's own project, are under **Known**; a fact retained for the
-whole channel is left to `recall`. The other ready work on the project is
+Documents you pin to a channel follow as **Pinned documents**, in full. Under **Known**
+come your directives, in full, then an index of every other memory the session can
+recall: facts and promoted lessons for its own project and for the whole channel, one
+line each with its id, cut at 160 characters. `recall` returns one whole. Every session
+offered `retain` is also asked to retain what a later session would otherwise have to
+find out again. The other ready work on the project is
 discretionary: it is included only as far as the session's context budget allows.
 Everything left out is named at the end of the orientation with the call that
 fetches it, so a session can ask for what it did not get.

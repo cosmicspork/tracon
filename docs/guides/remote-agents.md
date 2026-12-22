@@ -29,7 +29,9 @@ grants as every other call:
 - documents: `doc_read`, `doc_search`, `doc_write`, `doc_edit` (deleting and
   archiving are yours);
 - memories: `recall`, `retain`, `memory_amend`. With no project of its own, what
-  it keeps is the whole channel's (scope `global`);
+  it keeps is the whole channel's (scope `global`). The MCP `instructions` it is
+  given on connecting index the channel's memories and ask it to retain what it
+  learns;
 - work items: `work_list`, `work_show`, `work_ready`, `work_discover`,
   `work_update`. What it files is marked with its lane and belongs to the whole
   channel; it never closes or deletes an item;

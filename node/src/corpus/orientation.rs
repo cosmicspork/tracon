@@ -62,6 +62,10 @@ const PLAN_CHARS: usize = 24_000;
 const REQUIREMENTS_CHARS: usize = 4_000;
 /// Directives and recalled facts.
 const KNOWN_CHARS: usize = 4_000;
+/// The index of every other memory, one line each.
+const INDEX_CHARS: usize = 4_000;
+/// How much of a memory's first line its index line keeps.
+const INDEX_LINE_CHARS: usize = 160;
 /// The operator's standing notes for this channel. Its own allowance, so a
 /// long skill list cannot squeeze the operator's own words out and a long
 /// note cannot hide which skills exist.
@@ -360,9 +364,42 @@ fn push_working_with(out: &mut String, policy: &Policy, facts: &Facts) {
     } else {
         push_tool_index(out, facts);
     }
+    push_memory(out, facts);
     push_asked(out, facts);
     push_waiting(out, facts);
     push_agreements(out, policy);
+    out.push('\n');
+}
+
+/// When to read memory and when to write it, said to every session offered
+/// either tool, whether or not the channel holds any memory yet. It used to
+/// be said only under "Known", which an empty store never prints: no session
+/// was ever asked to retain the first memory, and none did. A harness that
+/// defers tools shows the model their names alone, so the name in the index
+/// is not enough to have them called.
+fn push_memory(out: &mut String, facts: &Facts) {
+    use crate::mcp::memory::{RECALL, RETAIN};
+    let (recall, retain) = (offered(facts, RECALL), offered(facts, RETAIN));
+    if !(recall || retain) {
+        return;
+    }
+    out.push_str(
+        "- Memory: what earlier sessions learned is kept on the node, not in the repository.",
+    );
+    if recall {
+        out.push_str(&format!(
+            " What it holds for you is indexed under \"Known\" below, when there is any; \
+             `{RECALL}` searches it and returns a memory whole."
+        ));
+    }
+    if retain {
+        out.push_str(&format!(
+            " Before you finish, `{RETAIN}` what a later session would otherwise have to find \
+             out again: a gotcha, a convention nothing writes down, where something lives, why an \
+             approach failed. Leave out what the repository or this work's own documents already \
+             record."
+        ));
+    }
     out.push('\n');
 }
 
@@ -1406,30 +1443,27 @@ fn push_agreements(out: &mut String, policy: &Policy) {
     }
 }
 
-/// Directives always, confident facts for the project. Bounded, and the
-/// count left out is named rather than the tail going quietly missing.
+/// What the node holds for this session, said at the start rather than left
+/// for a `recall` the session may never think to make: the operator's
+/// directives in full, then an index of every other memory in the channel's
+/// scope and this project's, one line each. Bounded, and the count left out
+/// is named rather than the tail going quietly missing.
 fn push_known(out: &mut String, store: &Store, facts: &Facts, missing: &mut Vec<Missing>) {
-    let known: Vec<MemoryRow> = store
-        .directives_for(facts.channel, facts.project_id)
+    let all: Vec<MemoryRow> = store
+        .memory_index(facts.channel, facts.project_id)
         .unwrap_or_default();
-    if known.is_empty() {
+    if all.is_empty() {
         return;
     }
+    let (directives, rest): (Vec<_>, Vec<_>) = all.iter().partition(|m| m.kind == "directive");
     out.push_str("## Known\n\n");
-    let mut used = 0;
     let mut dropped = 0;
     let mut dropped_chars = 0;
-    for m in &known {
-        let tag = if m.kind == "directive" {
-            "directive"
-        } else {
-            "fact"
-        };
-        // Continuation lines indented under the bullet: a memory with a list
-        // of its own otherwise reads as several memories, untagged.
-        let line = format!("- ({tag}) {}\n", m.body.trim().replace('\n', "\n  "));
+    let mut used = 0;
+    for m in &directives {
         // A directive is the operator speaking. Keep it whole or leave it
         // out: a half-sentence can reverse what the operator asked for.
+        let line = memory_line("directive", m.body.trim());
         if used + line.len() > KNOWN_CHARS {
             dropped += 1;
             dropped_chars += line.len();
@@ -1438,12 +1472,29 @@ fn push_known(out: &mut String, store: &Store, facts: &Facts, missing: &mut Vec<
         used += line.len();
         out.push_str(&line);
     }
+    if !rest.is_empty() {
+        if !directives.is_empty() {
+            out.push('\n');
+        }
+        out.push_str(
+            "What earlier sessions learned, for this project and the whole channel: one line \
+             each, cut where marked …; `recall` returns one whole. The id is what `retain`'s \
+             `supersedes` and `memory_amend` take.\n\n",
+        );
+        let mut used = 0;
+        for m in &rest {
+            let line = index_line(m);
+            if used + line.len() > INDEX_CHARS {
+                dropped += 1;
+                dropped_chars += line.len();
+                continue;
+            }
+            used += line.len();
+            out.push_str(&line);
+        }
+    }
     if dropped > 0 {
-        let noun = if dropped == 1 {
-            "directive or fact"
-        } else {
-            "directives and facts"
-        };
+        let noun = if dropped == 1 { "memory" } else { "memories" };
         missing.push(Missing {
             what: format!("{dropped} more {noun}"),
             partial: false,
@@ -1451,7 +1502,36 @@ fn push_known(out: &mut String, store: &Store, facts: &Facts, missing: &mut Vec<
             fetch: Some("call `recall` for them".into()),
         });
     }
-    out.push_str("\nCall `recall` for more; `retain` what you learn.\n\n");
+    out.push('\n');
+}
+
+/// One memory as a tagged bullet. Continuation lines are indented under it:
+/// a memory with a list of its own otherwise reads as several memories,
+/// untagged.
+pub(crate) fn memory_line(tag: &str, body: &str) -> String {
+    format!("- ({tag}) {}\n", body.replace('\n', "\n  "))
+}
+
+/// One memory in the index: its kind, scope, how sure its author was when
+/// that was not very, its first line up to [`INDEX_LINE_CHARS`], and its id.
+pub(crate) fn index_line(m: &MemoryRow) -> String {
+    let body = m.body.trim();
+    let first = body.lines().next().unwrap_or("").trim();
+    let cut = floor_char(first, INDEX_LINE_CHARS);
+    let more = cut < first.len() || first.len() < body.len();
+    let mut tag = m.kind.clone();
+    if m.scope != "project" {
+        tag.push_str(", channel");
+    }
+    if m.kind == "fact" && m.confidence < crate::store::CONFIDENT {
+        tag.push_str(", unsure");
+    }
+    format!(
+        "- ({tag}) {}{} `{}`\n",
+        &first[..cut],
+        if more { " …" } else { "" },
+        m.id
+    )
 }
 
 /// What the channel's launch manifest installed: the skills this session may
@@ -2299,6 +2379,167 @@ mod tests {
         facts.tools = &tools[..1];
         let (text, _) = assemble(&store, &Policy::default(), &facts);
         assert!(!text.contains("Web search"), "{text}");
+    }
+
+    /// Every memory a session could recall on its project is indexed at the
+    /// start: directives whole, the rest one line each with its id, the
+    /// channel's own marked as such. Another project's, a session's own, an
+    /// episode and an unpromoted lesson are not.
+    #[test]
+    fn known_indexes_the_projects_and_the_channels_memories() {
+        let store = Store::open_in_memory().unwrap();
+        let long = format!("{} tail", "word ".repeat(60));
+        for (id, scope, scope_ref, kind, body, confidence, state) in [
+            (
+                "d",
+                "global",
+                None,
+                "directive",
+                "Always run just check",
+                1.0,
+                "active",
+            ),
+            (
+                "f1",
+                "project",
+                Some("p1"),
+                "fact",
+                "Builds use bun\nnot npm",
+                0.9,
+                "active",
+            ),
+            ("f2", "global", None, "fact", long.as_str(), 0.9, "active"),
+            (
+                "f3",
+                "project",
+                Some("p1"),
+                "fact",
+                "Maybe flaky on arm",
+                0.5,
+                "active",
+            ),
+            (
+                "l1",
+                "project",
+                Some("p1"),
+                "lesson",
+                "Promoted lesson",
+                0.8,
+                "promoted",
+            ),
+            (
+                "l2",
+                "project",
+                Some("p1"),
+                "lesson",
+                "Proposed lesson",
+                0.8,
+                "proposed",
+            ),
+            (
+                "o",
+                "project",
+                Some("p2"),
+                "fact",
+                "Other project",
+                0.9,
+                "active",
+            ),
+            (
+                "s",
+                "session",
+                Some("s1"),
+                "fact",
+                "Session own",
+                0.9,
+                "active",
+            ),
+            (
+                "e",
+                "project",
+                Some("p1"),
+                "episode",
+                "What happened",
+                0.9,
+                "active",
+            ),
+        ] {
+            store
+                .write_change(
+                    "n",
+                    "personal",
+                    "memory",
+                    ChangeOp::Upsert,
+                    id,
+                    json!({
+                    "channel": "personal", "scope": scope, "scope_ref": scope_ref, "kind": kind,
+                    "body": body, "source_session": null, "source_node": null,
+                    "confidence": confidence, "state": state, "created_ms": 1, "updated_ms": 1}),
+                )
+                .unwrap();
+        }
+        let tools = ["recall".to_string(), "retain".to_string()];
+        let mut facts = Facts {
+            also_read: &[],
+            node_name: "n",
+            node_id: "id",
+            backend: "local",
+            harness: "fake",
+            harness_version: "1",
+            channel: "personal",
+            project_id: Some("p1"),
+            project_name: Some("tracon"),
+            tools: &tools,
+            services: &[],
+            namespaces: &[],
+            worktree: "/work",
+            phase: "execute",
+            item: None,
+            plan_body: None,
+            ready: &[],
+            review: None,
+            manifest: &crate::manifest::LaunchManifest::default(),
+            egress: None,
+            forge_repo: None,
+            git_origin: false,
+            prepared: None,
+            stale_base: None,
+            scratchpad: None,
+            search_provider: None,
+        };
+        let (text, missing) = assemble(&store, &Policy::default(), &facts);
+        assert!(missing.is_empty(), "{missing:?}");
+        assert!(
+            text.contains("- (directive) Always run just check\n"),
+            "{text}"
+        );
+        assert!(text.contains("- (fact) Builds use bun … `f1`\n"), "{text}");
+        assert!(text.contains("- (fact, channel) word word"), "{text}");
+        assert!(!text.contains(" tail"), "{text}");
+        assert!(
+            text.contains("- (fact, unsure) Maybe flaky on arm `f3`\n"),
+            "{text}"
+        );
+        assert!(text.contains("- (lesson) Promoted lesson `l1`\n"), "{text}");
+        for absent in [
+            "Proposed lesson",
+            "Other project",
+            "Session own",
+            "What happened",
+        ] {
+            assert!(!text.contains(absent), "{absent} in:\n{text}");
+        }
+        assert!(text.contains("`retain` what a later session"), "{text}");
+
+        // With no memory at all, the session is still asked to retain.
+        let empty = Store::open_in_memory().unwrap();
+        let (text, _) = assemble(&empty, &Policy::default(), &facts);
+        assert!(!text.contains("## Known"), "{text}");
+        assert!(text.contains("`retain` what a later session"), "{text}");
+        // And a session offered neither tool is told nothing about memory.
+        facts.tools = &[];
+        let (text, _) = assemble(&empty, &Policy::default(), &facts);
+        assert!(!text.contains("- Memory:"), "{text}");
     }
 
     #[test]

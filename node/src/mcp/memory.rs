@@ -22,6 +22,80 @@ pub const RECALL: &str = "recall";
 pub const RETAIN: &str = "retain";
 pub const AMEND: &str = "memory_amend";
 
+/// The `instructions` a harness outside the node is given at the start, when
+/// it is offered either memory tool: what the channel's memory holds, as the
+/// index a session's orientation gives it, and when to write it. Only the
+/// channel-wide memories are indexed: a harness names its project per call,
+/// so at the start there is none. `worktree` for a harness on the node's own
+/// host, which names its project that way.
+pub fn instructions(
+    store: &Store,
+    channel: &str,
+    recall: bool,
+    retain: bool,
+    worktree: bool,
+) -> Option<String> {
+    if !(recall || retain) {
+        return None;
+    }
+    let mut text = String::from(
+        "This tracon node keeps memory that sessions and agents share: the operator's \
+         directives, facts, and lessons learned.",
+    );
+    if recall {
+        text.push_str(&format!(
+            " `{RECALL}` searches it, a project's memories too, and returns a memory whole."
+        ));
+    }
+    if retain {
+        text.push_str(&format!(
+            " Before you finish, `{RETAIN}` what a later agent would otherwise have to find out \
+             again: a gotcha, a convention nothing writes down, where something lives, why an \
+             approach failed. Leave out what a repository already records."
+        ));
+    }
+    if worktree {
+        text.push_str(
+            " Pass `worktree`, the absolute path of the repository's worktree you are in, so \
+             what you recall and retain is that project's.",
+        );
+    }
+    let known = match recall {
+        true => store.memory_index(channel, None).unwrap_or_default(),
+        false => Vec::new(),
+    };
+    if !known.is_empty() {
+        text.push_str(
+            "\n\nWhat the whole channel holds, one line each (cut where marked …). Follow the \
+             directives.\n\n",
+        );
+        let mut used = 0;
+        let mut left = 0;
+        for m in &known {
+            // A directive whole or not at all, as in the orientation.
+            let line = match m.kind.as_str() {
+                KIND_DIRECTIVE => {
+                    crate::corpus::orientation::memory_line("directive", m.body.trim())
+                }
+                _ => crate::corpus::orientation::index_line(m),
+            };
+            if used + line.len() > INSTRUCTIONS_INDEX_CHARS {
+                left += 1;
+                continue;
+            }
+            used += line.len();
+            text.push_str(&line);
+        }
+        if left > 0 {
+            text.push_str(&format!("- {left} more; `{RECALL}` finds them.\n"));
+        }
+    }
+    Some(text)
+}
+
+/// How much of `instructions` the index may take.
+const INSTRUCTIONS_INDEX_CHARS: usize = 4_000;
+
 /// How a harness outside the boundary says which project it means: it has no
 /// session to have been launched on one.
 const WORKTREE: &str = "Only for a harness you run yourself: the absolute path of a worktree of \
@@ -52,9 +126,10 @@ pub fn definitions() -> Vec<Value> {
             "description": "Remember something for later sessions. A fact is a durable truth about \
                             the code (say how sure you are); a lesson is a generalised gotcha and is \
                             proposed to the operator before it is ever injected; an episode records \
-                            what happened and is only ever searched. A confident project fact is told \
-                            to every later session on that project; a global one belongs to the \
-                            whole channel and is only recalled. Directives are the operator's. \
+                            what happened and is only ever searched. A fact is indexed, one line, at \
+                            the start of every later session on its project, or on the whole \
+                            channel when global: put what matters in the first line. Directives \
+                            are the operator's. \
                             When a recalled memory is wrong or stale, pass its id as supersedes: the \
                             correction waits for the operator and, once promoted, replaces it.",
             "inputSchema": {
@@ -382,5 +457,57 @@ pub async fn call(
             Ok(out)
         }
         other => Err(format!("no tool named {other}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn remember(store: &Store, id: &str, scope: &str, kind: &str, body: &str) {
+        store
+            .write_change(
+                "n",
+                "personal",
+                "memory",
+                ChangeOp::Upsert,
+                id,
+                json!({
+                "channel": "personal", "scope": scope,
+                "scope_ref": if scope == "project" { json!("p1") } else { Value::Null },
+                "kind": kind, "body": body, "source_session": null, "source_node": null,
+                "confidence": 0.9, "state": "active", "created_ms": 1, "updated_ms": 1}),
+            )
+            .unwrap();
+    }
+
+    /// A harness outside the node is told when to read and write memory, and
+    /// given the channel's own memories as the index a session starts with:
+    /// directives whole, no project's, since it has named none yet.
+    #[test]
+    fn instructions_index_the_channels_memory() {
+        let store = Store::open_in_memory().unwrap();
+        assert_eq!(instructions(&store, "personal", false, false, true), None);
+        remember(&store, "d", "global", KIND_DIRECTIVE, "Rule one\nRule two");
+        remember(&store, "g", "global", KIND_FACT, "Channel fact");
+        remember(&store, "p", "project", KIND_FACT, "Project fact");
+        let text = instructions(&store, "personal", true, true, true).unwrap();
+        assert!(text.contains("`retain` what a later agent"), "{text}");
+        assert!(text.contains("Pass `worktree`"), "{text}");
+        assert!(
+            text.contains("- (directive) Rule one\n  Rule two\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("- (fact, channel) Channel fact `g`\n"),
+            "{text}"
+        );
+        assert!(!text.contains("Project fact"), "{text}");
+        // A remote agent names no worktree; one not offered recall gets no index.
+        let text = instructions(&store, "personal", false, true, false).unwrap();
+        assert!(
+            !text.contains("worktree") && !text.contains("Channel fact"),
+            "{text}"
+        );
     }
 }

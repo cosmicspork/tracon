@@ -1606,6 +1606,28 @@ impl Store {
         Ok(rows)
     }
 
+    /// Every memory a session on `project_id` is shown an index of at
+    /// start: live, in the channel's global or client scope or that
+    /// project's, and never an episode, a session's own, or a lesson the
+    /// operator has not promoted. Directives first, then facts by confidence
+    /// and age, then lessons. `None` for a caller with no project: the
+    /// channel-wide ones alone.
+    pub fn memory_index(&self, channel: &str, project_id: Option<&str>) -> Result<Vec<MemoryRow>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT * FROM memory WHERE channel = ?1 AND deleted = 0
+               AND state IN ('active', 'promoted')
+               AND (scope = 'global' OR scope = 'client' OR (scope = 'project' AND scope_ref = ?2))
+               AND (kind IN ('directive', 'fact') OR (kind = 'lesson' AND state = 'promoted'))
+             ORDER BY CASE kind WHEN 'directive' THEN 0 WHEN 'fact' THEN 1 ELSE 2 END,
+                      confidence DESC, created_ms DESC",
+        )?;
+        let rows = stmt
+            .query_map(params![channel, project_id], MemoryRow::from_row)?
+            .collect::<std::result::Result<_, _>>()?;
+        Ok(rows)
+    }
+
     /// Ranked recall across memories and documents: directives first, then
     /// facts by confidence and age, then promoted lessons, then documents by
     /// relevance; episodes only when asked for. Scope narrows to what the
