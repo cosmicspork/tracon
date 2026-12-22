@@ -73,6 +73,11 @@ the repository's reviewers (at most 1,500 characters), `note` is the operator's
 summary and never reaches the forge, and `show_work` takes captures of the change
 working, not prose and not the changed files themselves.
 
+On connecting, the node's MCP `instructions` say what its memory is for: an index of
+the channel's directives, facts and promoted lessons, one line each, and a request to
+`retain` what the agent learns before it finishes. Pass `worktree` to `recall` and
+`retain` to reach a project's own memories.
+
 To contribute to a repository you cannot push to, push to your fork: pass
 `head_project` (your fork's `owner/name`) with `project` set to the upstream
 repository. Approval pushes the branch to the fork and opens the pull request

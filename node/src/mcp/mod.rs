@@ -836,9 +836,16 @@ impl Tools {
                 docs::DOC_EDIT,
                 docs::DOC_READ,
                 memory::RECALL,
+                memory::RETAIN,
                 operator::ASK,
             ],
-            Phase::Execute => &[review::SUBMIT, review::STATUS, show::SHOW, operator::ASK],
+            Phase::Execute => &[
+                review::SUBMIT,
+                review::STATUS,
+                show::SHOW,
+                operator::ASK,
+                memory::RETAIN,
+            ],
             Phase::Review => &[review::VERDICT, show::SHOW],
             Phase::Coordinator => &[
                 sessions::START,
@@ -5473,17 +5480,53 @@ impl Tools {
         Ok(Some(ActionRecord::New(id)))
     }
 
+    /// Whether `ctx` is offered the node's own tool `name`.
+    fn offers_tool(&self, ctx: &CallContext, name: &str) -> bool {
+        self.list_for(&ctx.channel, &ctx.node_id, self.audience(ctx))
+            .iter()
+            .any(|t| t["name"] == name)
+    }
+
+    /// An `initialize` or `server/discover` result, with `instructions` for
+    /// a harness outside the node offered memory. A session the node runs is
+    /// told this in its orientation; a harness the operator runs, or a remote
+    /// agent, is told nothing else about when to use it, and a client that
+    /// defers tools shows its model only their names.
+    fn with_instructions(&self, ctx: &CallContext, mut result: Value) -> Value {
+        if !(ctx.is_external() || ctx.is_remote()) {
+            return result;
+        }
+        let Some(access) = self.session.get() else {
+            return result;
+        };
+        let recall = self.offers_tool(ctx, memory::RECALL);
+        let retain = self.offers_tool(ctx, memory::RETAIN);
+        if let Some(text) = memory::instructions(
+            &access.store,
+            &ctx.channel,
+            recall,
+            retain,
+            ctx.is_external(),
+        ) {
+            result["instructions"] = json!(text);
+        }
+        result
+    }
+
     /// Handle one MCP JSON-RPC message. Returns `None` for notifications.
     pub async fn handle(&self, ctx: &CallContext, msg: &Value) -> Option<Value> {
         let id = msg.get("id").cloned()?;
         let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
         let params = msg.get("params").cloned().unwrap_or(Value::Null);
         let result = match method {
-            "initialize" => Ok(json!({
-                "protocolVersion": protocol::negotiate(&params),
-                "capabilities": { "tools": { "listChanged": false } },
-                "serverInfo": { "name": "tracon", "version": env!("CARGO_PKG_VERSION") },
-            })),
+            "initialize" => Ok(self.with_instructions(
+                ctx,
+                json!({
+                    "protocolVersion": protocol::negotiate(&params),
+                    "capabilities": { "tools": { "listChanged": false } },
+                    "serverInfo": { "name": "tracon", "version": env!("CARGO_PKG_VERSION") },
+                }),
+            )),
             "tools/list" => Ok(Box::pin(self.tools_list(ctx)).await),
             "tools/call" => Ok(Box::pin(self.tools_call(ctx, &params)).await),
             "ping" => Ok(json!({})),
@@ -5505,10 +5548,13 @@ impl Tools {
         let id = msg.get("id").cloned().unwrap_or(Value::Null);
         let params = msg.get("params").cloned().unwrap_or(Value::Null);
         let result = match msg.get("method").and_then(Value::as_str).unwrap_or("") {
-            "server/discover" => Ok(protocol::uncached(json!({
-                "supportedVersions": protocol::supported(),
-                "capabilities": { "tools": { "listChanged": false } },
-            }))),
+            "server/discover" => Ok(protocol::uncached(self.with_instructions(
+                ctx,
+                json!({
+                    "supportedVersions": protocol::supported(),
+                    "capabilities": { "tools": { "listChanged": false } },
+                }),
+            ))),
             "tools/list" => Ok(protocol::uncached(Box::pin(self.tools_list(ctx)).await)),
             "tools/call" => match params.get("name") {
                 Some(Value::String(_)) => Ok(Box::pin(self.tools_call(ctx, &params)).await),
