@@ -307,6 +307,7 @@ pub async fn start(State(s): State<AppState>, parts: Parts) -> Result<Json<Value
         addr = row.requester_addr.as_deref().unwrap_or(""),
         "device sign-in requested"
     );
+    sync_cards(&s).await;
     Ok(Json(started(&row, &device_code, url)))
 }
 
@@ -386,6 +387,7 @@ pub async fn step_up(
         action = row.action.as_deref().unwrap_or(""),
         "device step-up requested"
     );
+    sync_cards(&s).await;
     Ok(Json(started(&row, &device_code, url)))
 }
 
@@ -502,8 +504,42 @@ pub async fn token(
 fn approver_label(approver: Option<&str>) -> String {
     match approver {
         Some("local") | None => "local".into(),
+        // Answered on its card (`http::mesh_cards`): who answered, as the
+        // card's record says it.
+        Some(by) if by.starts_with("operator (") => clean_text(by, 80),
         Some(h) => h[..12.min(h.len())].to_string(),
     }
+}
+
+/// Bring the node's device cards in line with its requests
+/// (`crate::device_cards`), and say so on the queue when one moved.
+pub(crate) async fn sync_cards(s: &AppState) {
+    if crate::device_cards::sync(s.store(), &s.node_id) {
+        s.manager.publish_queue().await;
+    }
+}
+
+/// Check the code typed for `row` the way the approve page does: a wrong one
+/// counts toward [`crate::store::MAX_CODE_MISSES`], and the last wrong one
+/// denies the request. Why it was refused, to say to the operator.
+pub(crate) fn check_code(s: &AppState, row: &DeviceApprovalRow, typed: &str) -> Result<(), String> {
+    if code_matches(typed, &row.user_code) {
+        return Ok(());
+    }
+    let left = s
+        .store()
+        .device_approval_miss(&row.id, now_ms())
+        .map_err(|e| e.to_string())?;
+    tracing::warn!(approval = %row.id, tries_left = ?left, "device approval: wrong code typed");
+    Err(match left {
+        Some(0) | None => {
+            "that is not the code the asking window shows; the request is now denied".to_string()
+        }
+        Some(n) => format!(
+            "that is not the code the asking window shows; {n} {} left",
+            if n == 1 { "try" } else { "tries" }
+        ),
+    })
 }
 
 fn collect_sign_in(
@@ -726,22 +762,9 @@ pub async fn approve(
     // The code first, before any passkey prompt: it is what proves the
     // operator is looking at the window that asked, and not at a link
     // someone else sent them.
-    if !code_matches(&typed.user_code, &row.user_code) {
-        let left = s.store().device_approval_miss(&row.id, now_ms())?;
-        tracing::warn!(approval = %row.id, tries_left = ?left, "device approval: wrong code typed");
-        return Err(Refusal::Api(ApiError::new(
-            StatusCode::FORBIDDEN,
-            match left {
-                Some(0) | None => {
-                    "that is not the code the asking window shows; the request is now denied"
-                        .to_string()
-                }
-                Some(n) => format!(
-                    "that is not the code the asking window shows; {n} {} left",
-                    if n == 1 { "try" } else { "tries" }
-                ),
-            },
-        )));
+    if let Err(why) = check_code(&s, &row, &typed.user_code) {
+        sync_cards(&s).await;
+        return Err(Refusal::Api(ApiError::new(StatusCode::FORBIDDEN, why)));
     }
     authorize_op(
         &s,
@@ -764,6 +787,7 @@ pub async fn approve(
         approver = %approver_label(Some(&approver)),
         "device approval approved"
     );
+    sync_cards(&s).await;
     Ok(Json(json!({ "id": row.id, "status": "approved" })))
 }
 
@@ -789,6 +813,7 @@ pub async fn deny(
         by = %approver_label(Some(&approver)),
         "device approval denied"
     );
+    sync_cards(&s).await;
     Ok(Json(json!({ "id": row.id, "status": "denied" })))
 }
 

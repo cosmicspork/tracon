@@ -3,6 +3,9 @@
   import { Card } from '@tracon/ui/svelte'
   import { onMount } from 'svelte'
   import { generatedName } from '../../lib/names'
+  import { store } from '../../lib/store.svelte'
+  import { clock } from '../../lib/clock.svelte'
+  import { formatAge, formatDuration } from '../../lib/format'
   import Name from '../Name.svelte'
   import {
     admin,
@@ -13,10 +16,12 @@
   } from '../../lib/admin'
 
   let data = $state<Mesh | null>(null)
-  let invitation = $state<MeshInvitation | null>(null)
+  // Every invitation this node keeps, on load and on any device: the node
+  // polls the hub and raises a card when one is answered (#1653).
+  let invitations = $state<MeshInvitation[]>([])
+  let matched = $state<Record<string, boolean>>({})
   let invitationChannels = $state<string[]>([])
   let shareChannels = $state<string[]>([])
-  let fingerprintsMatch = $state(false)
   let shareConfirmed = $state(false)
   let removing = $state<string | null>(null)
   let busy = $state('')
@@ -34,6 +39,35 @@
     } catch (cause) {
       error = cause instanceof Error ? cause.message : String(cause)
     }
+    await loadInvitations()
+  }
+
+  async function loadInvitations() {
+    try {
+      invitations = (await admin.invitations()).invitations
+    } catch {
+      // An older node lists none: the page's own invitation still shows.
+    }
+  }
+
+  // A card answered anywhere moves the queue: read the invitations again.
+  const queueKey = $derived(store.queue.waiting.map((p) => p.id).join(','))
+  $effect(() => {
+    void queueKey
+    if (data) void loadInvitations()
+  })
+
+  function upsert(next: MeshInvitation) {
+    invitations = [next, ...invitations.filter((i) => i.code !== next.code)]
+  }
+
+  const STATE_LINE: Record<MeshInvitation['state'], string> = {
+    waiting: 'Waiting for a node to join',
+    received: 'Fingerprint check required',
+    admitted: 'Member admitted',
+    rejected: 'Rejected',
+    cancelled: 'Cancelled',
+    expired: 'Expired',
   }
 
   async function act(action: string, work: () => Promise<string | void>) {
@@ -53,27 +87,27 @@
 
   function createInvitation() {
     void act('invite', async () => {
-      invitation = await admin.createInvitation(invitationChannels)
-      fingerprintsMatch = false
-      return `Invitation ${invitation.display_code} is open. It shares only the selected existing channels.`
+      const opened = await admin.createInvitation(invitationChannels)
+      upsert(opened)
+      return `Invitation ${opened.display_code} is open. It shares only the selected existing channels; this node watches for the joining node.`
     })
   }
 
-  function pollInvitation() {
-    if (!invitation) return
+  function pollInvitation(invitation: MeshInvitation) {
     void act('poll', async () => {
-      invitation = await admin.pollInvitation(invitation!.code)
-      return invitation.state === 'received'
+      const next = await admin.pollInvitation(invitation.code)
+      upsert(next)
+      return next.state === 'received'
         ? 'A joining node answered. Compare both fingerprints before admitting it.'
         : 'The invitation is still waiting for a joining node.'
     })
   }
 
-  function admitInvitation() {
-    if (!invitation || !fingerprintsMatch) return
+  function admitInvitation(invitation: MeshInvitation) {
+    if (!matched[invitation.code]) return
     void act('admit', async () => {
-      const result = await admin.admitInvitation(invitation!.code)
-      invitation = result.invitation
+      const result = await admin.admitInvitation(invitation.code)
+      upsert(result.invitation)
       await load()
       return result.directory_refreshed
         ? result.effect
@@ -81,13 +115,11 @@
     })
   }
 
-  function cancelInvitation() {
-    if (!invitation) return
+  function cancelInvitation(invitation: MeshInvitation) {
     void act('cancel', async () => {
-      const code = invitation!.display_code
-      await admin.cancelInvitation(invitation!.code)
-      invitation = null
-      return `Cancelled invitation ${code}.`
+      await admin.cancelInvitation(invitation.code)
+      await loadInvitations()
+      return `Cancelled invitation ${invitation.display_code}.`
     })
   }
 
@@ -261,27 +293,33 @@
     {/if}
     <button class="btn" onclick={createInvitation} disabled={busy !== '' || invitationChannels.length === 0}>{busy === 'invite' ? 'Opening invitation…' : 'Create invitation for selected channels'}</button>
 
-    {#if invitation}
-      <div class="srow invite"><div class="grow">
-        <span><b>{invitation.state === 'waiting' ? 'Waiting for a node to join' : invitation.state === 'received' ? 'Fingerprint check required' : 'Member admitted'}</b> · code <code>{invitation.display_code}</code></span>
+    {#each invitations as invitation (invitation.code)}
+      <div class="srow invite" data-testid="mesh-invitation"><div class="grow">
+        <span><b>{STATE_LINE[invitation.state] ?? invitation.state}</b> · code <code>{invitation.display_code}</code>{#if invitation.created_ms} · opened {formatAge(invitation.created_ms, clock.now)} ago{/if}</span>
         <span>Shares <code>{invitation.channels.filter((channel) => channel !== '@mesh').join(', ') || 'no ordinary channel'}</code>.</span>
-        <label class="field url"><span>Invitation URL</span><input class="input mono" readonly value={invitation.url} /></label>
-        {#if invitation.qr_svg}
-          <div class="qr" aria-label="QR code for the invitation URL">{@html invitation.qr_svg}</div>
+        {#if invitation.state === 'waiting'}
+          <label class="field url"><span>Invitation URL</span><input class="input mono" readonly value={invitation.url} /></label>
+          {#if invitation.qr_svg}
+            <div class="qr" aria-label="QR code for the invitation URL">{@html invitation.qr_svg}</div>
+          {/if}
         {/if}
         <div class="actions">
           {#if invitation.state === 'waiting'}
-            <button class="btn" onclick={pollInvitation} disabled={busy !== ''}>{busy === 'poll' ? 'Checking…' : 'Check for joining node'}</button>
-            <button class="lnk d" onclick={cancelInvitation} disabled={busy !== ''}>Cancel invitation</button>
+            <button class="btn" onclick={() => pollInvitation(invitation)} disabled={busy !== ''}>{busy === 'poll' ? 'Checking…' : 'Check now'}</button>
+            <button class="lnk d" onclick={() => cancelInvitation(invitation)} disabled={busy !== ''}>Cancel invitation</button>
           {:else if invitation.state === 'received'}
-            <span>Joining node: <code>{invitation.received?.name ?? 'unnamed'} · {invitation.received_fingerprint ?? 'fingerprint unavailable'}</code></span>
+            <span>Joining node: <code>{invitation.received?.name ?? 'unnamed'} · {invitation.received_fingerprint ?? 'fingerprint unavailable'}</code>{#if invitation.received?.facts}<small>{" · "}{invitation.received.facts}</small>{/if}</span>
             <span>This node: <code>{invitation.own_fingerprint ?? 'fingerprint unavailable'}</code></span>
-            <label class="confirm"><input type="checkbox" bind:checked={fingerprintsMatch} disabled={busy !== ''} /> I compared these fingerprints out of band and they match.</label>
-            <button class="btn p" onclick={admitInvitation} disabled={busy !== '' || !fingerprintsMatch}>{busy === 'admit' ? 'Handing off selected keys…' : 'Confirm and admit this member'}</button>
+            {#if invitation.deadline_ms}<span class="dim">It also waits on Home, on every node. The joining node gives up in {formatDuration(Math.max(0, invitation.deadline_ms - clock.now))}.</span>{/if}
+            <label class="confirm"><input type="checkbox" bind:checked={matched[invitation.code]} disabled={busy !== ''} /> I compared these fingerprints out of band and they match.</label>
+            <button class="btn p" onclick={() => admitInvitation(invitation)} disabled={busy !== '' || !matched[invitation.code]}>{busy === 'admit' ? 'Handing off selected keys…' : 'Confirm and admit this member'}</button>
+            <button class="lnk d" onclick={() => cancelInvitation(invitation)} disabled={busy !== ''}>Discard the answer</button>
+          {:else if invitation.received}
+            <span>Joining node: <code>{invitation.received.name || 'unnamed'} · {invitation.received_fingerprint ?? 'fingerprint unavailable'}</code></span>
           {/if}
         </div>
       </div></div>
-    {/if}
+    {/each}
     {#if feedbackFor('invite')}
       {#if error}<p class="note crit" role="alert">{error}</p>{/if}
       {#if note}<p class="note ok" role="status">{note}</p>{/if}

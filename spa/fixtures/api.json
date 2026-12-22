@@ -1085,6 +1085,16 @@
   "/api/transfers": {
     "transfers": []
   },
+  "/api/admin/mesh/invitations": {
+    "invitations": []
+  },
+  "/api/mesh/enroll": {
+    "lines": [],
+    "done": false,
+    "error": null,
+    "channels": [],
+    "restart_required": false
+  },
   "/api/operator-key/pin-offers": {
     "node_id": "",
     "public_origin": null,

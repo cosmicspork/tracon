@@ -1096,7 +1096,7 @@ export const api = {
   /** Have another browser confirm the admin action whose challenge this is. */
   /** At home: confirm an admin request on another node with a passkey
       enrolled here, for the proof that node takes. */
-  meshConfirm: (ask: { target: string; op_hash: string; via?: string; action?: string; summary?: string }) =>
+  meshConfirm: (ask: { target: string; op_hash: string; via?: string; action?: string; summary?: string; own?: boolean }) =>
     call<{ proof: string; origin: string; op_hash: string; target: string }>('POST', '/api/auth/mesh/confirm', ask),
   deviceStepUp: (challengeId: string) =>
     call<DeviceStart>('POST', '/api/auth/device/stepup', { challenge_id: challengeId }),

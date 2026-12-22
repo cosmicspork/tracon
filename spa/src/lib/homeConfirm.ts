@@ -15,6 +15,9 @@ export interface HomeConfirmAsk {
   via?: string
   action?: string
   summary?: string
+  /** What is confirmed is itself a device approval (#1657): home confirms
+      it with its own passkey, never through another window's approval. */
+  own?: boolean
 }
 
 /** What home's window posts back to the node's. */
@@ -39,6 +42,7 @@ export function homeConfirmFromHash(hash: string): HomeConfirmAsk | null {
   const summary = q.get('summary')
   if (action) ask.action = action.slice(0, 200)
   if (summary) ask.summary = summary.slice(0, 700)
+  if (q.get('own') === '1') ask.own = true
   return ask
 }
 

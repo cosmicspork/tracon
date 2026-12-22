@@ -2303,7 +2303,11 @@ Invariants on top of the wire:
   sealing key and the hub's `admitted_ms`), and every node discards and then
   drops that member's frames until the hub's record of it changes. Both sign,
   so a peer's answer carries the operator's assertion and is never queued for
-  an owner that is away. While enrolling, a node has no records yet, so it takes its first
+  an owner that is away. An invitation is the inviting node's, kept in its
+  store (`crate::invitations`): the node polls the hub for an answer itself,
+  and an answer raises a card of the same kind (`mesh_admit`), allowed only
+  with the fingerprints compared, admitted only on the inviting node, and
+  lapsing when the joining node stops waiting. While enrolling, a node has no records yet, so it takes its first
   handoff from the inviter alone: filling the slot returns the id of the node
   that opened it, `tracon enroll` prints that node's fingerprint for the operator
   to compare with the one the inviter printed, and a direct frame from any other
@@ -2900,7 +2904,15 @@ Three surfaces, three answers, and the differences are the point.
   on record, is refused, and the window sends the request again for a fresh
   refusal. Nor can approving a device request be delegated in turn: its
   challenge (and any fresh one for the same operation) is marked
-  not-delegable, so the approving browser's own passkey answers it. Every
+  not-delegable, so the approving browser's own passkey answers it. A
+  waiting request is also a card on `@mesh` (`device_cards`): one per node
+  for every open sign-in, said again in place as requests open and close, and
+  one per step-up, so it is counted and pushed on every listed member (a
+  sign-in card at most once in five minutes, as its count rises). Answering
+  the card is the approve page's decision: the code first, then this node's
+  passkey, or from a peer the operator's assertion for exactly that answer,
+  typed code included, which no device approval may make (home is asked with
+  `own=1`), never queued for a node that is away. Deny may be queued. Every
   agent- or client-supplied word that reaches a prompt or the approval page
   (a host, repository, Dockerfile, user agent) is stripped of control, format
   (bidirectional, zero-width) and separator characters and bounded, and an

@@ -282,8 +282,29 @@ pub fn home_step_up_for_peer(
     summary: Option<&str>,
     message: Option<String>,
 ) -> super::passkey::Refusal {
+    home_step_up_for_peer_with(s, target, op_hash, action, summary, message, true)
+}
+
+/// [`home_step_up_for_peer`]; without `delegable`, home is asked to confirm
+/// it with its own passkey only, never through a device approval
+/// (`own=1` in home's address, #1657).
+pub fn home_step_up_for_peer_with(
+    s: &AppState,
+    target: &str,
+    op_hash: &str,
+    action: &str,
+    summary: Option<&str>,
+    message: Option<String>,
+    delegable: bool,
+) -> super::passkey::Refusal {
     use super::passkey::{clean_text, fit_text, Refusal, MAX_SUMMARY};
-    let home = home_confirm_url_for(s, target, op_hash, Some(action), summary);
+    let home =
+        home_confirm_url_for(s, target, op_hash, Some(action), summary).map(
+            |url| match delegable {
+                true => url,
+                false => format!("{url}&own=1"),
+            },
+        );
     let Some(home) = home.filter(|_| home_reachable(s)) else {
         return Refusal::unavailable(
             "no_operator_key",
@@ -579,6 +600,10 @@ pub struct ConfirmBody {
     action: Option<String>,
     #[serde(default)]
     summary: Option<String>,
+    /// What is confirmed is itself a device approval: confirmed with a
+    /// passkey here, never through another (`NOT_DELEGABLE`, #1657).
+    #[serde(default)]
+    own: bool,
 }
 
 /// What home's passkey confirms when it confirms `op_hash` on `target`.
@@ -684,7 +709,7 @@ pub async fn confirm(
         || confirm_op_hash(&target, &op),
         &action,
         Some(&summary),
-        true,
+        !b.own,
     )?;
     let session = match passkey::caller(&s, &parts) {
         Caller::Local => "local".to_string(),

@@ -99,10 +99,16 @@ export interface MeshInvitation {
   qr_svg: string | null
   channels: string[]
   expires_at: number
-  state: 'waiting' | 'received' | 'admitted'
-  received: { node_id: string; name: string } | null
+  created_ms?: number
+  state: 'waiting' | 'received' | 'admitted' | 'rejected' | 'cancelled' | 'expired'
+  received: { node_id: string; name: string; facts?: string } | null
+  received_ms?: number | null
   received_fingerprint: string | null
+  /** When the joining node stops waiting, once it answered. */
+  deadline_ms?: number | null
   own_fingerprint: string | null
+  /** The card for the mesh raised for its answer (#1653). */
+  card?: string | null
 }
 
 export interface LifecycleCapability {
@@ -139,6 +145,8 @@ export const admin = {
       channels,
       ...(ttlSecs === undefined ? {} : { ttl_secs: ttlSecs }),
     }),
+  /** Every invitation this node keeps, open or lately settled (#1653). */
+  invitations: () => call<{ invitations: MeshInvitation[] }>('GET', '/api/admin/mesh/invitations'),
   pollInvitation: (code: string) => call<MeshInvitation>('GET', invitationPath(code)),
   admitInvitation: (code: string) =>
     call<{ invitation: MeshInvitation; effect: string; directory_refreshed: boolean; directory_refresh_error: string | null }>(

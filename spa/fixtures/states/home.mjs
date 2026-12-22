@@ -732,6 +732,89 @@ export default [
         }),
         ...o,
       })
+    const admitCard = (o = {}) =>
+      permission({
+        id: 'mesh-card-2',
+        session_id: null,
+        node_id: SELF,
+        title: 'ci-runner-03 answered invitation 7KQ4 M2XA',
+        kind: 'tool',
+        options: JSON.stringify([
+          { option_id: 'allow_once', name: 'Admit', kind: 'allow_once' },
+          { option_id: 'reject_once', name: 'Reject', kind: 'reject_once' },
+        ]),
+        created_ms: -60000,
+        expires_ms: 510000,
+        intent: { channel: '@mesh', phase: null, branch: null, work_item_id: null, work_item_title: null, session_state: null },
+        raw_input: JSON.stringify({
+          tool: 'mesh_admit',
+          approval_id: 'mesh-card-2',
+          arguments: {
+            code: '7KQ4M2XA',
+            display_code: '7KQ4 M2XA',
+            node_id: STRANGER,
+            name: 'ci-runner-03',
+            facts: 'x86_64 linux',
+            fingerprint: '0e5a 9c3f 7b1d 4e8a 2c6f 0b3d 7e9a 1c5f',
+            own_fingerprint: '9f31 c6a8 70d2 4b5e 8c1f 0a6d 3e7b 2905',
+            channels: ['work'],
+            deadline_ms: at(510000),
+          },
+        }),
+        ...o,
+      })
+    const signIn = (i, ageMs, tries = 3) => ({
+      id: `req-${i}`,
+      agent: i === 1 ? 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 tracon-desktop' : 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_6) Safari/605.1.15',
+      addr: i === 1 ? '198.51.100.20' : '203.0.113.44',
+      created_ms: at(-ageMs),
+      expires_ms: at(600000 - ageMs),
+      tries_left: tries,
+    })
+    const deviceCard = (tool, args, o = {}) =>
+      permission({
+        id: tool === 'device_sign_in' ? 'device-card-1' : 'device-card-2',
+        session_id: null,
+        node_id: SELF,
+        title: tool === 'device_sign_in' ? `Windows ask to sign in (${args.requests.length})` : `A window asks you to confirm: ${args.summary}`,
+        kind: 'tool',
+        options: JSON.stringify(
+          tool === 'device_sign_in'
+            ? [
+                { option_id: 'allow_once', name: 'Approve', kind: 'allow_once' },
+                { option_id: 'reject_once', name: 'Deny', kind: 'reject_once' },
+                { option_id: 'deny_all', name: 'Deny all', kind: 'reject_once' },
+              ]
+            : [
+                { option_id: 'allow_once', name: 'Approve', kind: 'allow_once' },
+                { option_id: 'reject_once', name: 'Deny', kind: 'reject_once' },
+              ],
+        ),
+        created_ms: -240000,
+        expires_ms: 540000,
+        intent: { channel: '@mesh', phase: null, branch: null, work_item_id: null, work_item_title: null, session_state: null },
+        raw_input: JSON.stringify({ tool, approval_id: tool === 'device_sign_in' ? 'device-card-1' : 'device-card-2', arguments: args }),
+        ...o,
+      })
+    const signInCard = (o = {}) => deviceCard('device_sign_in', { node_id: o.node_id ?? SELF, requests: [signIn(1, 240000), signIn(2, 60000, 2)] }, o)
+    const stepUpCard = (o = {}) =>
+      deviceCard(
+        'device_step_up',
+        {
+          node_id: o.node_id ?? SELF,
+          request_id: 'req-9',
+          action: 'PUT /api/config',
+          summary: 'Change node.toml: [spend] infra_usd_per_day 5 → 8',
+          requester_session: '3f9a0c71b2e4',
+          requester_delegated_from: null,
+          agent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 tracon-desktop',
+          addr: '198.51.100.20',
+          created_ms: at(-90000),
+          expires_ms: at(510000),
+          tries_left: 3,
+        },
+        o,
+      )
     const state = (id, title, note, card, extra = {}) => ({
       id,
       area: 'home',
@@ -764,6 +847,55 @@ export default [
         'An unlisted member raised by a reachable peer',
         'The card says which node raised it. Answering here carries the operator\'s word to that node.',
         memberCard({ node_id: PEER }),
+      ),
+      state(
+        'home-invitation-answered',
+        'A joining node answered an invitation opened here',
+        'Both fingerprints, the channels it will be handed and how long it still waits. Admit waits for the compare box (#1653).',
+        admitCard(),
+      ),
+      state(
+        'home-invitation-answered-unreachable',
+        'An invitation answered on a peer that cannot be reached',
+        'Admitting runs on the inviting node, so Admit is not offered; Reject stays and is taken when that node returns.',
+        admitCard({ node_id: PEER }),
+        { '/api/nodes': [node(), peer({ reachable: false, last_seen_ms: -1500000 })] },
+      ),
+      state(
+        'home-device-sign-in',
+        'Two windows ask to sign in to this node',
+        'One card for every waiting window (#1657): each with its agent, address, age, expiry and tries left, its own Approve (which asks for the code that window shows) and Deny, and Deny all.',
+        signInCard(),
+      ),
+      {
+        ...state(
+          'home-device-sign-in-code',
+          'Approving a window from its card asks for its code',
+          'Approve opens the code field for that window; Approve stays off until eight characters are typed. The card never shows the code.',
+          signInCard(),
+        ),
+        act: async (page) => {
+          await page.getByRole('button', { name: 'Approve…' }).first().click()
+        },
+      },
+      state(
+        'home-device-step-up',
+        'A signed-in window asks to have an admin action confirmed',
+        'One card per step-up: the action and summary the node recorded, and the asking session\'s short id.',
+        stepUpCard(),
+      ),
+      state(
+        'home-device-sign-in-peer',
+        'Windows ask to sign in to a reachable peer',
+        'The card names the node that holds the requests. Approving here carries the code and the operator\'s word there.',
+        signInCard({ node_id: PEER }),
+      ),
+      state(
+        'home-device-sign-in-unreachable',
+        'Windows ask to sign in to a peer that cannot be reached',
+        'Approving runs on the node that holds the requests and is never queued, so Approve is not offered; Deny stays and is taken when it returns.',
+        signInCard({ node_id: PEER }),
+        { '/api/nodes': [node(), peer({ reachable: false, last_seen_ms: -1500000 })] },
       ),
       state(
         'home-unlisted-member-unreachable',

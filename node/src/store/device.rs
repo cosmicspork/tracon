@@ -235,6 +235,20 @@ impl Store {
             .optional()?)
     }
 
+    /// The requests still waiting to be decided, oldest first: what the
+    /// node's device cards list (`crate::device_cards`).
+    pub fn device_approvals_open(&self, now: i64) -> Result<Vec<DeviceApprovalRow>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT * FROM device_approval WHERE status='pending' AND expires_ms > ?1
+              ORDER BY created_ms ASC, id ASC",
+        )?;
+        let rows = stmt
+            .query_map([now], DeviceApprovalRow::from_row)?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(rows)
+    }
+
     /// Every approval, newest first: the record of what was approved.
     pub fn device_approvals(&self, limit: i64) -> Result<Vec<DeviceApprovalRow>> {
         let conn = self.conn.lock().unwrap();

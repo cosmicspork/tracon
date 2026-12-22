@@ -1500,6 +1500,31 @@ export default [
       await scrollTo(page, 'Fingerprint check required')
     },
   }),
+  S('mesh-invitations-listed', '/settings#everywhere', 'Mesh: invitations kept by the node, on any device', {
+    note: 'Read from GET /api/admin/mesh/invitations on load (#1653): one waiting with its URL and QR, one answered with both fingerprints and how long the joining node still waits (it is also a card on Home), one expired.',
+    over: {
+      '/api/admin/mesh/invitations': {
+        invitations: [
+          { code: 'B2HN6TQW', display_code: 'B2HN 6TQW', url: 'https://hub.example.net/#enroll=B2HN6TQW', qr_svg: null, channels: ['@mesh', 'personal'], expires_at: Math.floor(Date.now() / 1000) + 3000, created_ms: -120000, state: 'waiting', received: null, received_ms: null, received_fingerprint: null, deadline_ms: null, own_fingerprint: 'q3x9 Lw0b 8Yk2 mH7t R1cV', card: null },
+          { code: '7KQ4M2XA', display_code: '7KQ4 M2XA', url: 'https://hub.example.net/#enroll=7KQ4M2XA', qr_svg: null, channels: ['@mesh', 'work'], expires_at: Math.floor(Date.now() / 1000) + 3000, created_ms: -900000, state: 'received', received: { node_id: 'e5a1'.repeat(16), name: 'ci-runner-03', facts: 'x86_64 linux' }, received_ms: -60000, received_fingerprint: 'mT4p Q9xa 2LvK 8dRz 0bWc', deadline_ms: 510000, own_fingerprint: 'q3x9 Lw0b 8Yk2 mH7t R1cV', card: 'mesh-card-2' },
+          { code: 'Z9PL3RCE', display_code: 'Z9PL 3RCE', url: 'https://hub.example.net/#enroll=Z9PL3RCE', qr_svg: null, channels: ['@mesh', 'work'], expires_at: Math.floor(Date.now() / 1000) - 3600, created_ms: -86400000, state: 'expired', received: null, received_ms: null, received_fingerprint: null, deadline_ms: null, own_fingerprint: 'q3x9 Lw0b 8Yk2 mH7t R1cV', card: null },
+        ],
+      },
+    },
+    act: async (page) => {
+      await scrollTo(page, 'Fingerprint check required')
+    },
+  }),
+  S('mesh-enroll-resumed', '/settings#everywhere', 'Mesh: a running enrolment shown again after a reload', {
+    note: 'GET /api/mesh/enroll is read on load (#1653): the lines so far, with the inviter fingerprint to compare, without pressing Join again.',
+    over: {
+      '/api/mesh': MESH_OFF,
+      '/api/nodes': [selfNode()],
+      '/api/admin/access': { authenticated: false, token_configured: false, local: true },
+      '/api/admin/mesh': fail(401, 'administrator access required'),
+      '/api/mesh/enroll': { lines: ['joining https://hub.example.net', 'invited by node 9f31c6a8 · fingerprint q3x9 Lw0b 8Yk2 mH7t R1cV', 'compare that fingerprint with the one the inviting node shows', 'waiting to be admitted (up to 10 minutes)'], done: false, error: null, channels: [], restart_required: false },
+    },
+  }),
   S('mesh-confirms', '/settings#everywhere', 'Mesh: unpair and remove-member confirmations', {
     act: async (page) => {
       await click(page, 'Unpair', { exact: true })

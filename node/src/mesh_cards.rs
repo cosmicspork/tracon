@@ -18,6 +18,12 @@ use crate::store::Store;
 /// A hub member the mesh's signed node list does not name (#1658).
 pub const UNLISTED_MEMBER_TOOL: &str = "mesh_unlisted_member";
 
+/// A joining node answered one of this node's invitations (#1653).
+pub const MESH_ADMIT_TOOL: &str = "mesh_admit";
+
+/// The answers an invitation's card offers.
+pub const MESH_ADMIT_OPTIONS: &str = r#"[{"option_id":"allow_once","name":"Admit","kind":"allow_once"},{"option_id":"reject_once","name":"Reject","kind":"reject_once"}]"#;
+
 /// Declining an unlisted member and removing it from the hub as well, where
 /// this node admitted it there.
 pub const OPTION_DECLINE_REMOVE: &str = "decline_remove";
@@ -25,9 +31,38 @@ pub const OPTION_DECLINE_REMOVE: &str = "decline_remove";
 /// The answers an unlisted member's card offers.
 pub const UNLISTED_MEMBER_OPTIONS: &str = r#"[{"option_id":"allow_once","name":"Add to the node list","kind":"allow_once"},{"option_id":"reject_once","name":"Decline","kind":"reject_once"},{"option_id":"decline_remove","name":"Decline and remove from the hub","kind":"reject_once"}]"#;
 
+/// The node's one card for every window waiting to be signed in by device
+/// approval (#1657): it lists each open request, and each is approved (with
+/// the code its window shows) or denied on its own.
+pub const DEVICE_SIGN_IN_TOOL: &str = "device_sign_in";
+
+/// A signed-in window asks another browser to confirm an admin action for it
+/// (#1657): one card per request.
+pub const DEVICE_STEP_UP_TOOL: &str = "device_step_up";
+
+/// Denying every open sign-in request at once.
+pub const OPTION_DENY_ALL: &str = "deny_all";
+
+/// The answers the sign-in card offers. Approve and Deny name the request
+/// they are for in the answer's arguments (`request_id`).
+pub const DEVICE_SIGN_IN_OPTIONS: &str = r#"[{"option_id":"allow_once","name":"Approve","kind":"allow_once"},{"option_id":"reject_once","name":"Deny","kind":"reject_once"},{"option_id":"deny_all","name":"Deny all","kind":"reject_once"}]"#;
+
+/// The answers a step-up card offers.
+pub const DEVICE_STEP_UP_OPTIONS: &str = r#"[{"option_id":"allow_once","name":"Approve","kind":"allow_once"},{"option_id":"reject_once","name":"Deny","kind":"reject_once"}]"#;
+
 /// Whether `tool` names a card of this kind.
 pub fn is_mesh_card(tool: &str) -> bool {
-    tool == UNLISTED_MEMBER_TOOL
+    matches!(
+        tool,
+        UNLISTED_MEMBER_TOOL | MESH_ADMIT_TOOL | DEVICE_SIGN_IN_TOOL | DEVICE_STEP_UP_TOOL
+    )
+}
+
+/// Whether `tool` names one of the node's device approval cards, whose
+/// approval may not itself be confirmed by another device approval
+/// (`http::passkey::NOT_DELEGABLE`).
+pub fn is_device_card(tool: &str) -> bool {
+    matches!(tool, DEVICE_SIGN_IN_TOOL | DEVICE_STEP_UP_TOOL)
 }
 
 /// What a card of this kind says, to raise it.
