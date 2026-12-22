@@ -119,6 +119,8 @@ pub fn card_options(tool: &str) -> &'static str {
         FETCH_TOOL => FETCH_CARD_OPTIONS,
         crate::mesh_cards::UNLISTED_MEMBER_TOOL => crate::mesh_cards::UNLISTED_MEMBER_OPTIONS,
         crate::mesh_cards::MESH_ADMIT_TOOL => crate::mesh_cards::MESH_ADMIT_OPTIONS,
+        crate::mesh_cards::DEVICE_SIGN_IN_TOOL => crate::mesh_cards::DEVICE_SIGN_IN_OPTIONS,
+        crate::mesh_cards::DEVICE_STEP_UP_TOOL => crate::mesh_cards::DEVICE_STEP_UP_OPTIONS,
         _ => CARD_OPTIONS,
     }
 }
@@ -438,6 +440,26 @@ impl Store {
                 decision.preview_token,
                 decision.preview_shown_for
             ],
+        )?;
+        Ok(n == 1)
+    }
+
+    /// Say again what a waiting card holds: its title, arguments and expiry,
+    /// for a card that stands for a changing set of requests (the node's
+    /// sign-in card, `crate::device_cards`). Whether anything changed.
+    pub fn refresh_approval(
+        &self,
+        id: &str,
+        title: &str,
+        arguments: &str,
+        expires_ms: i64,
+    ) -> Result<bool> {
+        let conn = self.conn.lock().unwrap();
+        let n = conn.execute(
+            "UPDATE approval SET title=?2, arguments=?3, expires_ms=?4
+              WHERE id=?1 AND state='pending'
+                AND (title<>?2 OR arguments<>?3 OR expires_ms<>?4)",
+            rusqlite::params![id, title, arguments, expires_ms],
         )?;
         Ok(n == 1)
     }

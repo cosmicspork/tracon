@@ -17,7 +17,8 @@
   import PinOfferCard from '../components/PinOfferCard.svelte'
   import MeshMemberCard from '../components/MeshMemberCard.svelte'
   import MeshAdmitCard from '../components/MeshAdmitCard.svelte'
-  import { isMeshCard, meshAdmitCard } from '../lib/mesh-cards'
+  import DeviceCard from '../components/DeviceCard.svelte'
+  import { deviceCard, isMeshCard, meshAdmitCard } from '../lib/mesh-cards'
   import RecordWaitingCard from '../components/RecordWaitingCard.svelte'
   import TransferCard from '../components/TransferCard.svelte'
   import PausedSessionCard from '../components/PausedSessionCard.svelte'
@@ -231,6 +232,8 @@
   {#if thread.kind === 'permission' && isMeshCard(thread.permission)}
     {#if meshAdmitCard(thread.permission)}
       <MeshAdmitCard permission={thread.permission} done={refreshInterventions} />
+    {:else if deviceCard(thread.permission)}
+      <DeviceCard permission={thread.permission} done={refreshInterventions} />
     {:else}
       <MeshMemberCard permission={thread.permission} done={refreshInterventions} />
     {/if}

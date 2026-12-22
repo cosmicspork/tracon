@@ -3414,6 +3414,18 @@ fn card_admin_answer(
     )
 }
 
+/// The tool of card `id`, held here or mirrored from a peer.
+fn card_tool(s: &AppState, id: &str) -> Option<String> {
+    if let Ok(Some(approval)) = s.store().get_approval(id) {
+        return Some(approval.tool);
+    }
+    let card = s.store().get_permission(id).ok().flatten()?;
+    let listed: serde_json::Value = serde_json::from_str(card.raw_input.as_deref()?).ok()?;
+    (listed["approval_id"].as_str() == Some(id))
+        .then(|| listed["tool"].as_str().map(str::to_string))
+        .flatten()
+}
+
 fn admin_answer_of(
     tool: &str,
     args: &serde_json::Value,
@@ -3449,6 +3461,41 @@ fn admin_answer_of(
         return (option_id == crate::adapter::types::OPTION_ALLOW_ONCE).then(|| AdminAnswer {
             what: "admitting a node hands it the invitation's channel keys",
             summary: format!("Admit {who} ({}) with {with}", field("fingerprint")),
+        });
+    }
+    // A window's device approval (#1657): approving signs that window in, or
+    // confirms the admin action it asked for. The line names the request,
+    // never the code typed for it.
+    if crate::mesh_cards::is_device_card(tool) {
+        if !allow {
+            return None;
+        }
+        let id = edited
+            .and_then(|e| e["request_id"].as_str())
+            .or(args["request_id"].as_str())
+            .unwrap_or_default();
+        let entry = crate::device_cards::entry(args, id);
+        let text = |key: &str| {
+            entry
+                .and_then(|e| e[key].as_str())
+                .map(|t| super::passkey::clean_text(t, 100))
+                .filter(|t| !t.is_empty())
+        };
+        let from = text("addr").map(|a| format!(" at {a}")).unwrap_or_default();
+        return Some(match tool {
+            crate::mesh_cards::DEVICE_STEP_UP_TOOL => AdminAnswer {
+                what: "approving another window's request confirms an admin action for it",
+                summary: format!(
+                    "Confirm for another window{from}: {}",
+                    text("summary")
+                        .or_else(|| text("action"))
+                        .unwrap_or_else(|| "an admin action".into())
+                ),
+            },
+            _ => AdminAnswer {
+                what: "approving another window's request signs it in",
+                summary: format!("Sign in another window{from}"),
+            },
         });
     }
     if tool == crate::mesh_cards::UNLISTED_MEMBER_TOOL {
@@ -3604,11 +3651,16 @@ pub async fn answer_permission(
     // An answer that writes config or runs networked work outside the
     // boundary is an admin action: away from the node it needs a passkey,
     // bound to this answer (option and any edited arguments included).
+    // A device approval's card (#1657) is never confirmed by yet another
+    // device approval: the passkey, or the word, is the operator's own.
+    let delegable = !card_tool(&s, &id).is_some_and(|t| crate::mesh_cards::is_device_card(&t));
     match card_admin_answer(&s, &id, &answer.option_id, answer.arguments.as_ref()) {
         Ok(Some((owner, AdminAnswer { summary, .. }))) if owner == s.node_id => {
-            if let Err(refusal) =
-                super::passkey::authorize_as(&s, &parts, &body, Some(summary)).await
-            {
+            let refused = match delegable {
+                true => super::passkey::authorize_as(&s, &parts, &body, Some(summary)).await,
+                false => super::passkey::authorize_body(&s, &parts, &body, &summary, false),
+            };
+            if let Err(refusal) = refused {
                 return refusal.into_response();
             }
         }
@@ -3618,7 +3670,9 @@ pub async fn answer_permission(
             let op_hash = crate::mesh::admin::op_hash(&owner, &answer.clone().into_frame(&id));
             let statement =
                 super::peer_admin::summary_for(&s, &owner, &summary).and_then(|summary| {
-                    super::peer_admin::confirm(&s, &parts, &owner, &op_hash, &summary)
+                    super::peer_admin::confirm_with(
+                        &s, &parts, &owner, &op_hash, &summary, delegable,
+                    )
                 });
             match statement {
                 Ok(statement) => answer.statement = Some(statement),

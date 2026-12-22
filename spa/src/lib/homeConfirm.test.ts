@@ -14,6 +14,8 @@ describe('confirming at home', () => {
     expect(homeConfirmFromHash(`#home-confirm=1&target=${T}&op=${OP}&via=${V}`)).toEqual({ target: T, op_hash: OP, via: V })
     expect(homeConfirmFromHash(`#home-confirm=1&target=${T}&op=${OP}&via=${T}`)).toEqual({ target: T, op_hash: OP })
     expect(homeConfirmFromHash(`#home-confirm=1&target=${T}&op=${OP}&via=nope`)).toBeNull()
+    // A device approval's answer: home confirms it with its own passkey only.
+    expect(homeConfirmFromHash(`#home-confirm=1&target=${T}&op=${OP}&own=1`)).toEqual({ target: T, op_hash: OP, own: true })
     for (const hash of ['', `#target=${T}&op=${OP}`, `#home-confirm=1&target=short&op=${OP}`, `#home-confirm=1&target=${T}`]) {
       expect(homeConfirmFromHash(hash)).toBeNull()
     }

@@ -1333,3 +1333,77 @@ async fn rotating_the_token_revokes_an_approval_not_yet_collected() {
         "revoked"
     );
 }
+
+/// A waiting sign-in is the node's card (#1657): answering it is the
+/// approve page's decision, with the code and the phone's own passkey (never
+/// another window's approval), and deciding on the page closes the card.
+#[tokio::test]
+async fn a_waiting_request_is_a_card_kept_in_step_with_the_approve_page() {
+    use proto::frame::MESH_CHANNEL;
+    use tracon::mesh_cards::DEVICE_SIGN_IN_TOOL;
+    let (n, phone_cookie, mut key) = with_phone().await;
+    let first = ask_sign_in(&n).await;
+    let second = ask_sign_in(&n).await;
+    let cards = n
+        .store
+        .pending_approvals_of_tool(MESH_CHANNEL, DEVICE_SIGN_IN_TOOL)
+        .unwrap();
+    assert_eq!(cards.len(), 1, "one card for every waiting window");
+    let card = &cards[0];
+    assert_eq!(card.title, "Windows ask to sign in (2)");
+    assert!(!card
+        .arguments
+        .contains(&first["user_code"].as_str().unwrap().replace('-', "")));
+
+    let uri = format!("/api/permissions/{}/answer", card.id);
+    let body = json!({
+        "option_id": "allow_once",
+        "arguments": { "request_id": first["approval_id"], "user_code": first["user_code"] },
+    });
+    let refused = phone(&n, &phone_cookie, "POST", &uri, Some(&body), None).await;
+    assert_eq!(refused.kind(), "step_up_required", "{}", refused.body);
+    // No other window may approve that for the phone.
+    let r = phone(
+        &n,
+        &phone_cookie,
+        "POST",
+        "/api/auth/device/stepup",
+        Some(&json!({ "challenge_id": refused.body["step_up"]["challenge_id"] })),
+        None,
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::CONFLICT, "{}", r.body);
+    let refused = phone(&n, &phone_cookie, "POST", &uri, Some(&body), None).await;
+    assert_eq!(refused.kind(), "step_up_required", "{}", refused.body);
+    let finished = assert_with(&n, &phone_cookie, &mut key, &refused.body["step_up"]).await;
+    assert_eq!(finished.status, StatusCode::OK, "{}", finished.body);
+    let proof = finished.body["proof"].as_str().unwrap();
+    let r = phone(&n, &phone_cookie, "POST", &uri, Some(&body), Some(proof)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let id = first["approval_id"].as_str().unwrap();
+    assert_eq!(
+        n.store.device_approval_get(id).unwrap().unwrap().status,
+        "approved"
+    );
+    // The asking window collects it as it would from the page.
+    let r = poll(&n, None, &first["device_code"]).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert!(r.session_cookie().is_some());
+    let card = n.store.get_approval(&card.id).unwrap().unwrap();
+    assert_eq!(card.title, "Windows ask to sign in (1)");
+
+    // Denied on the page: the card closes with it.
+    let second_id = second["approval_id"].as_str().unwrap();
+    let r = phone(
+        &n,
+        &phone_cookie,
+        "POST",
+        &format!("/api/auth/device/approvals/{second_id}/deny"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let card = n.store.get_approval(&card.id).unwrap().unwrap();
+    assert_eq!(card.state, "withdrawn");
+}

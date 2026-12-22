@@ -4,6 +4,8 @@ import type { Permission } from './types'
 
 export const UNLISTED_MEMBER_TOOL = 'mesh_unlisted_member'
 export const MESH_ADMIT_TOOL = 'mesh_admit'
+export const DEVICE_SIGN_IN_TOOL = 'device_sign_in'
+export const DEVICE_STEP_UP_TOOL = 'device_step_up'
 
 /** What an unlisted member's card shows, as its node listed it. */
 export interface MeshMemberFacts {
@@ -39,7 +41,75 @@ function input(p: Pick<Permission, 'raw_input'>): { tool?: unknown; arguments?: 
 /** Whether this card is one the mesh's own card draws. */
 export function isMeshCard(p: Pick<Permission, 'raw_input'>): boolean {
   const tool = input(p)?.tool
-  return tool === UNLISTED_MEMBER_TOOL || tool === MESH_ADMIT_TOOL
+  return (
+    tool === UNLISTED_MEMBER_TOOL ||
+    tool === MESH_ADMIT_TOOL ||
+    tool === DEVICE_SIGN_IN_TOOL ||
+    tool === DEVICE_STEP_UP_TOOL
+  )
+}
+
+/** One window waiting on a device approval, as its card lists it (#1657).
+    Never its code: the operator types the one the window shows. */
+export interface DeviceRequest {
+  id: string
+  agent: string | null
+  addr: string | null
+  created_ms: number
+  expires_ms: number
+  tries_left: number
+}
+
+/** A node's device card: every window waiting to sign in, or one window's
+    step-up with what it asks to confirm. */
+export interface DeviceCardFacts {
+  kind: 'sign-in' | 'step-up'
+  requests: DeviceRequest[]
+  action: string | null
+  summary: string | null
+  requester_session: string | null
+  requester_delegated_from: string | null
+}
+
+function request(a: Record<string, any>): DeviceRequest {
+  return {
+    id: String(a.id ?? a.request_id ?? ''),
+    agent: typeof a.agent === 'string' ? a.agent : null,
+    addr: typeof a.addr === 'string' ? a.addr : null,
+    created_ms: Number(a.created_ms ?? 0),
+    expires_ms: Number(a.expires_ms ?? 0),
+    tries_left: Number(a.tries_left ?? 0),
+  }
+}
+
+/** A device approval's card, or null for any other card. */
+export function deviceCard(p: Pick<Permission, 'raw_input'>): DeviceCardFacts | null {
+  const v = input(p)
+  if (!v || !v.arguments || typeof v.arguments !== 'object') return null
+  const a = v.arguments as Record<string, any>
+  const text = (k: string) => (typeof a[k] === 'string' ? (a[k] as string) : null)
+  if (v.tool === DEVICE_SIGN_IN_TOOL) {
+    const list = Array.isArray(a.requests) ? a.requests : []
+    return {
+      kind: 'sign-in',
+      requests: list.filter((r: unknown) => r && typeof r === 'object').map(request),
+      action: null,
+      summary: null,
+      requester_session: null,
+      requester_delegated_from: null,
+    }
+  }
+  if (v.tool === DEVICE_STEP_UP_TOOL) {
+    return {
+      kind: 'step-up',
+      requests: [request(a)],
+      action: text('action'),
+      summary: text('summary'),
+      requester_session: text('requester_session'),
+      requester_delegated_from: text('requester_delegated_from'),
+    }
+  }
+  return null
 }
 
 /** What an answered invitation's card shows (#1653). */

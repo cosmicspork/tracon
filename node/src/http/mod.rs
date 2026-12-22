@@ -1423,6 +1423,11 @@ pub async fn serve(listen: SocketAddr) -> Result<()> {
                 // An approval waits for the operator until it expires; the
                 // caller is not blocked on it, so nothing else would end it.
                 manager.expire_approvals().await;
+                // A device card lists requests that expire one by one: it
+                // is said again as they do (#1657).
+                if crate::device_cards::sync(&store, &node_id) {
+                    manager.publish_queue().await;
+                }
                 // A session waiting out its provider's limit is woken here,
                 // and one bound for its fallback is carried on.
                 manager.wake_exhausted().await;
