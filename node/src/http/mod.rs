@@ -7,6 +7,7 @@ pub mod device;
 pub mod environments;
 pub mod evidence;
 pub mod fork;
+mod labs;
 mod mcp;
 pub mod mesh_auth;
 mod mesh_cards;
@@ -131,6 +132,9 @@ pub fn router(state: AppState) -> Router {
             "/api/manifest/{kind}/{name}",
             delete(api::delete_manifest_item),
         )
+        // Labs: features behind a flag, the same on every node.
+        .route("/api/labs", get(labs::get))
+        .route("/api/labs/{id}", put(labs::put))
         .route("/api/admin/access", get(admin::access))
         .route("/auth/mesh/sign-in", get(mesh_auth::sign_in))
         .route("/auth/mesh/accept", post(mesh_auth::accept))

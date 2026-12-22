@@ -1186,6 +1186,7 @@ Kept elsewhere, at channel or mesh scope:
 | policy: the signed rules | mesh | `tracon policy`, Settings → Everywhere › Signed policy |
 | which plugins run from a release, and at which release | mesh (`plugin/<name>` on `@mesh`) | `tracon plugin add`, `update`, `rollback` and `rm` on a node that holds the operator key, which signs the change; every other node installs or removes it to match, with no card. A plugin from a local archive stays its node's |
 | the node list | mesh | `tracon mesh invite`, `admit` and `remove`; the hub's member list |
+| which [Labs](labs.md) features are on | mesh (`labs` on `@mesh`) | Settings → Everywhere › Labs, on a node that holds the operator key |
 
 A `[[repo]]` table for a recorded repository is refused by the configuration editor
 with a message naming where it is set now, Settings → Channels → Repositories or `tracon repo

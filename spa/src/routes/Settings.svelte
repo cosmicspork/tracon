@@ -35,6 +35,7 @@
   import Repositories from '../components/settings/Repositories.svelte'
   import MeshAdministration from '../components/settings/MeshAdministration.svelte'
   import NodeList from '../components/settings/NodeList.svelte'
+  import Labs from '../components/settings/Labs.svelte'
   import PeerConfig from '../components/settings/PeerConfig.svelte'
   import NodePicker from '../components/settings/NodePicker.svelte'
   import NodeRestart from '../components/settings/NodeRestart.svelte'
@@ -106,7 +107,7 @@
   const sections = SETTINGS_SECTIONS
   /** What each tab's settings apply to, said under the tabs. */
   const SCOPE_LINE: Record<string, string> = {
-    everywhere: 'Set once for every node of the mesh: policy, who holds the operator key, passkeys, the node list.',
+    everywhere: 'Set once for every node of the mesh: policy, who holds the operator key, passkeys, the node list, Labs.',
     channels: 'What a channel carries, on every node that holds it: its repositories, credentials, models and budget.',
     nodes: 'What stays on one machine: its sign-ins, plugins, grants, node.toml and maintenance. Pick the node above them.',
     device: 'This browser and the app it runs in, on no other device.',
@@ -898,6 +899,7 @@
   <MeshAdministration />
   <HubRollups />
   <Passkeys />
+  <Labs />
   {#if !desktopUpdate && !desktopSetup && !desktopUpdatesAvailable()}
     <Card title="Version" note="This page, and the release each node runs.">
       <dl class="kv">

@@ -82,9 +82,15 @@ it happens:
   result field means is a break. A new tool, a new optional argument and a new result
   field are not.
 
+### Labs
+
+A feature behind a flag in [Labs](labs.md) is outside these tiers until it graduates:
+its tools, routes, screens and settings may change or go in any release, unmarked.
+What it stored is not: the Kept tier holds for it like anything else.
+
 ### What is never a break
 
-A new feature, key, command, tool or optional field. A change to the interface's
+A new feature, key, command, tool or optional field. A change to or the removal of a feature in [Labs](labs.md). A change to the interface's
 layout or wording. A fix that makes the node do what its documentation already said. A
 default that changes only for new installations. Anything in the internal tier.
 
