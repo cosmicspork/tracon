@@ -233,12 +233,14 @@ impl Store {
         rows.collect()
     }
 
-    /// The nearest chunks to `query`, within one channel. Returns nothing when
+    /// The nearest chunks of `source_table` to `query`, within one channel.
+    /// Returns nothing when
     /// the index does not exist yet, which is the honest answer before the
     /// first embedding has been written.
     pub fn vec_search(
         &self,
         channel: Option<&str>,
+        source_table: &str,
         query: &[f32],
         limit: usize,
     ) -> Result<Vec<Neighbour>> {
@@ -246,7 +248,7 @@ impl Store {
         if index_dim(&conn).is_none() {
             return Ok(Vec::new());
         }
-        // `k` is asked of the index before the channel filter is applied, so
+        // `k` is asked of the index before the channel and table are, so
         // over-fetch: otherwise a channel with few documents returns nothing
         // while another channel's neighbours fill the k slots.
         let k = (limit * 8).max(limit) as i64;
@@ -254,11 +256,12 @@ impl Store {
             "SELECT e.source_table, e.source_id, e.chunk_ix, e.offset, e.len, v.distance
              FROM {VEC_TABLE} v JOIN embedding e ON e.id = v.rowid
              WHERE v.embedding MATCH ?1 AND k = ?2 AND (?3 IS NULL OR e.channel = ?3)
+               AND e.source_table = ?5
              ORDER BY v.distance LIMIT ?4"
         ))?;
         let normalized = normalize(query);
         let rows = stmt.query_map(
-            params![as_blob(&normalized), k, channel, limit as i64],
+            params![as_blob(&normalized), k, channel, limit as i64, source_table],
             |r| {
                 Ok(Neighbour {
                     source_table: r.get(0)?,
@@ -316,7 +319,7 @@ mod tests {
         s.vec_put(&vector("b", "personal", "h2"), &[0.0, 1.0, 0.0, 0.0])
             .unwrap();
         let hits = s
-            .vec_search(Some("personal"), &[0.9, 0.1, 0.0, 0.0], 2)
+            .vec_search(Some("personal"), "document", &[0.9, 0.1, 0.0, 0.0], 2)
             .unwrap();
         assert_eq!(hits[0].source_id, "a");
         assert!(hits[0].distance < hits[1].distance);
@@ -332,7 +335,9 @@ mod tests {
             .unwrap();
         s.vec_put(&vector("big", "personal", "h"), &[0.0, 9.0, 0.0, 0.0])
             .unwrap();
-        let hits = s.vec_search(None, &[5.0, 0.0, 0.0, 0.0], 2).unwrap();
+        let hits = s
+            .vec_search(None, "document", &[5.0, 0.0, 0.0, 0.0], 2)
+            .unwrap();
         assert_eq!(hits[0].source_id, "small");
     }
 
@@ -343,11 +348,11 @@ mod tests {
         s.vec_put(&vector("work-doc", "work", "h"), &[1.0, 0.0, 0.0, 0.0])
             .unwrap();
         let hits = s
-            .vec_search(Some("personal"), &[1.0, 0.0, 0.0, 0.0], 5)
+            .vec_search(Some("personal"), "document", &[1.0, 0.0, 0.0, 0.0], 5)
             .unwrap();
         assert!(hits.is_empty());
         let hits = s
-            .vec_search(Some("work"), &[1.0, 0.0, 0.0, 0.0], 5)
+            .vec_search(Some("work"), "document", &[1.0, 0.0, 0.0, 0.0], 5)
             .unwrap();
         assert_eq!(hits.len(), 1);
     }
@@ -367,7 +372,9 @@ mod tests {
         );
         // And the vector moved with the metadata, rather than the index still
         // answering with the old direction.
-        let hits = s.vec_search(None, &[0.0, 1.0, 0.0, 0.0], 1).unwrap();
+        let hits = s
+            .vec_search(None, "document", &[0.0, 1.0, 0.0, 0.0], 1)
+            .unwrap();
         assert!(hits[0].distance < 0.01, "{:?}", hits[0]);
     }
 
@@ -380,7 +387,7 @@ mod tests {
         assert_eq!(s.vec_forget("document", "a").unwrap(), 1);
         assert_eq!(s.vec_count().unwrap(), 0);
         assert!(s
-            .vec_search(None, &[1.0, 0.0, 0.0, 0.0], 5)
+            .vec_search(None, "document", &[1.0, 0.0, 0.0, 0.0], 5)
             .unwrap()
             .is_empty());
     }
@@ -408,6 +415,9 @@ mod tests {
     #[test]
     fn searching_an_index_that_does_not_exist_yet_is_empty_not_an_error() {
         let s = Store::open_in_memory().unwrap();
-        assert!(s.vec_search(None, &[1.0, 0.0], 5).unwrap().is_empty());
+        assert!(s
+            .vec_search(None, "document", &[1.0, 0.0], 5)
+            .unwrap()
+            .is_empty());
     }
 }

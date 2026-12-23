@@ -2360,10 +2360,13 @@ difference between a memory system and a landfill, and it is the cheapest reuse 
 the gate. Hard token cap on injection: oversized context degrades the session it was
 meant to help.
 
-Retrieval is FTS first — the highest-value lookups are exact — with vectors fused in
-where a node is given an embedding endpoint, and the vector contribution bounded
-below one tier step, because "directives above facts" is a decision about whose
-instructions win, not a relevance heuristic. The embedder is a named endpoint, not a
+Retrieval runs keyword search, because the highest-value lookups are exact, and vector
+search beside it where a node is given an embedding endpoint. The two weigh the same:
+each brings its best 50, and a hit scores `1 / (60 + position)` in each list it is in
+(reciprocal rank fusion), so a `bm25` score is never compared with a distance. For facts,
+confidence and age are a third list at half weight. Memories sort by tier before any
+score, and each tier is fused on its own, because "directives above facts" is a decision
+about whose instructions win, not a relevance heuristic. The embedder is a named endpoint, not a
 linked-in model: that is what lets a work channel point at a local server and leave
 nothing, while another channel goes through the gateway where its bindings and
 ceiling still apply. Pin the embedding model and record it on every vector row.

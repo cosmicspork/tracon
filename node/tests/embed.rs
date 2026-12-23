@@ -194,11 +194,15 @@ async fn a_query_finds_the_document_that_means_the_same_thing() {
         .embed_query("how do I run the check suite", "t")
         .await
         .unwrap();
-    let hits = store.vec_search(Some("personal"), &q, 3).unwrap();
+    let hits = store
+        .vec_search(Some("personal"), "document", &q, 3)
+        .unwrap();
     assert_eq!(hits[0].source_id, d1, "{hits:#?}");
 
     let q = e.embed_query("what ships a release", "t").await.unwrap();
-    let hits = store.vec_search(Some("personal"), &q, 3).unwrap();
+    let hits = store
+        .vec_search(Some("personal"), "document", &q, 3)
+        .unwrap();
     assert_eq!(hits[0].source_id, d2, "{hits:#?}");
 }
 
@@ -215,7 +219,9 @@ async fn a_hit_points_at_the_text_it_matched() {
     indexed(&e, &store).await;
 
     let q = e.embed_query("approve the diff", "t").await.unwrap();
-    let hits = store.vec_search(Some("personal"), &q, 1).unwrap();
+    let hits = store
+        .vec_search(Some("personal"), "document", &q, 1)
+        .unwrap();
     let row = store.doc_by_id(&d1).unwrap().unwrap();
     // Offsets index the text the embedder built, title included.
     let text = tracon::store::corpus::embed_text(&row.title, &row.body);
@@ -281,7 +287,9 @@ async fn an_edit_re_embeds_and_leaves_no_stale_vector() {
     );
 
     let q = e.embed_query("release and deploy", "t").await.unwrap();
-    let hits = store.vec_search(Some("personal"), &q, 1).unwrap();
+    let hits = store
+        .vec_search(Some("personal"), "document", &q, 1)
+        .unwrap();
     assert_eq!(hits[0].source_id, d1);
 }
 
@@ -308,7 +316,7 @@ async fn deleting_a_document_removes_its_vectors() {
     assert_eq!(store.vec_count().unwrap(), 0);
     let q = e.embed_query("testing the suite", "t").await.unwrap();
     assert!(store
-        .vec_search(Some("personal"), &q, 5)
+        .vec_search(Some("personal"), "document", &q, 5)
         .unwrap()
         .is_empty());
 }
@@ -353,7 +361,9 @@ async fn a_document_that_becomes_html_leaves_no_stale_vector_hit() {
 
     let question = "testing the suite";
     let q = e.embed_query(question, "t").await.unwrap();
-    let near = store.vec_search(Some("personal"), &q, 5).unwrap();
+    let near = store
+        .vec_search(Some("personal"), "document", &q, 5)
+        .unwrap();
     assert!(near.iter().any(|n| n.source_id == d1), "{near:?}");
     let hits = store
         .doc_search_hybrid(Some("personal"), None, "pest suite", 5, &near)
@@ -460,10 +470,13 @@ async fn a_memory_is_indexed_as_one_chunk_on_its_own_channel() {
 
     let q = e.embed_query("how do I run the suite", "t").await.unwrap();
     assert!(store
-        .vec_search(Some("personal"), &q, 5)
+        .vec_search(Some("personal"), "memory", &q, 5)
         .unwrap()
         .is_empty());
-    assert!(!store.vec_search(Some("work"), &q, 5).unwrap().is_empty());
+    assert!(!store
+        .vec_search(Some("work"), "memory", &q, 5)
+        .unwrap()
+        .is_empty());
 }
 
 /// The claim the roadmap set as the bar for doing this at all: a question FTS
@@ -492,7 +505,11 @@ async fn a_query_fts_cannot_answer_is_answered_by_the_vector_leg() {
     let near = e
         .embed_query(question, "t")
         .await
-        .map(|v| store.vec_search(Some("personal"), &v, 8).unwrap())
+        .map(|v| {
+            store
+                .vec_search(Some("personal"), "document", &v, 8)
+                .unwrap()
+        })
         .unwrap();
     let hits = store
         .doc_search_hybrid(Some("personal"), None, question, 5, &near)
@@ -536,7 +553,7 @@ async fn a_semantic_match_does_not_outrank_the_operators_own_directive() {
     let near = e
         .embed_query("running the test suite", "t")
         .await
-        .map(|v| store.vec_search(Some("personal"), &v, 8).unwrap())
+        .map(|v| store.vec_search(Some("personal"), "memory", &v, 8).unwrap())
         .unwrap();
     assert!(!near.is_empty(), "nothing was indexed to fuse");
     let hits = store
@@ -573,7 +590,7 @@ async fn the_vector_leg_respects_memory_scope() {
     let near = e
         .embed_query("how do I run the checks", "t")
         .await
-        .map(|v| store.vec_search(Some("personal"), &v, 8).unwrap())
+        .map(|v| store.vec_search(Some("personal"), "memory", &v, 8).unwrap())
         .unwrap();
     assert!(!near.is_empty(), "the memory was not indexed at all");
     let hits = store
@@ -633,7 +650,9 @@ async fn a_title_the_body_already_carries_is_not_repeated() {
     indexed(&e, &store).await;
 
     let q = e.embed_query("how do I verify my work", "t").await.unwrap();
-    let near = store.vec_search(Some("personal"), &q, 5).unwrap();
+    let near = store
+        .vec_search(Some("personal"), "document", &q, 5)
+        .unwrap();
     let hits = store
         .doc_search_hybrid(Some("personal"), None, "how do I verify my work", 5, &near)
         .unwrap();
@@ -732,7 +751,11 @@ async fn the_index_is_rebuilt_from_the_corpus_after_it_is_deleted() {
     let mut before = Vec::new();
     for q in questions {
         let v = e.embed_query(q, "t").await.unwrap();
-        before.push(store.vec_search(Some("personal"), &v, 3).unwrap());
+        before.push(
+            store
+                .vec_search(Some("personal"), "document", &v, 3)
+                .unwrap(),
+        );
     }
     assert_eq!(before[0][0].source_id, d1);
     assert_eq!(before[1][0].source_id, d2);
@@ -745,7 +768,7 @@ async fn the_index_is_rebuilt_from_the_corpus_after_it_is_deleted() {
     assert_eq!(store.vec_count().unwrap(), 0);
     let v = e.embed_query(questions[0], "t").await.unwrap();
     assert!(store
-        .vec_search(Some("personal"), &v, 3)
+        .vec_search(Some("personal"), "document", &v, 3)
         .unwrap()
         .is_empty());
 
@@ -759,7 +782,9 @@ async fn the_index_is_rebuilt_from_the_corpus_after_it_is_deleted() {
     // Same query, same neighbours, in the same order.
     for (q, was) in questions.iter().zip(&before) {
         let v = e.embed_query(q, "t").await.unwrap();
-        let now = store.vec_search(Some("personal"), &v, 3).unwrap();
+        let now = store
+            .vec_search(Some("personal"), "document", &v, 3)
+            .unwrap();
         let ids = |hits: &Vec<tracon::store::vectors::Neighbour>| {
             hits.iter()
                 .map(|h| (h.source_table.clone(), h.source_id.clone(), h.chunk_ix))
