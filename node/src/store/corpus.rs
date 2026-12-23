@@ -471,6 +471,21 @@ impl Store {
         self.conn.lock().unwrap()
     }
 
+    /// Every channel with something to embed.
+    pub fn embedded_channels(&self) -> Result<Vec<String>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT channel FROM memory WHERE deleted = 0
+             UNION
+             SELECT channel FROM document WHERE deleted = 0 AND format = 'markdown'
+             ORDER BY channel",
+        )?;
+        let rows = stmt
+            .query_map([], |r| r.get(0))?
+            .collect::<std::result::Result<_, _>>()?;
+        Ok(rows)
+    }
+
     /// Channels that hold memories at all, for a node without channel keys.
     pub fn memory_channels(&self) -> Result<Vec<String>> {
         let conn = self.conn.lock().unwrap();

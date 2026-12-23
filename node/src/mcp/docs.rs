@@ -682,16 +682,11 @@ pub async fn call(
         DOC_SEARCH => {
             let query = args["query"].as_str().unwrap_or("").trim();
             let limit = args["limit"].as_u64().unwrap_or(8).clamp(1, 50) as usize;
-            let near = crate::embed::neighbours(
-                &tools.cfg,
-                &access.store,
-                &tools.http,
-                access.manager.probe_token(),
-                Some(&ctx.channel),
-                query,
-                limit,
-            )
-            .await;
+            let near = access
+                .manager
+                .embedder()
+                .neighbours(Some(&ctx.channel), query, limit)
+                .await;
             let live = tools.cfg.live();
             let kind = args["kind"].as_str().map(|kind| KindFilter {
                 kinds: &live.docs.kind,

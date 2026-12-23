@@ -595,8 +595,9 @@ tracon doc reindex
 ```
 
 That drops the index and builds it again from the corpus, reporting what it
-embedded. The background sweep only fills in what is missing or stale per
-record, which cannot repair an index that is present but wrong — a half-written
-file, a changed chunker, a model swapped underneath the same `dim`. This can.
+embedded. The background sweep fills in what is missing or stale per record, a
+different `model` in `[embed]` included. It cannot repair an index that is present
+but wrong: a half-written file, or another model served under the same name. This
+can.
 A node with `[embed]` off has no index and says so; retrieval there is FTS-only
 and complete without it.

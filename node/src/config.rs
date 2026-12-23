@@ -1855,9 +1855,9 @@ pub struct Embed {
     /// appended. Ignored when `provider` is set.
     pub base_url: String,
     /// The embedding model's name, recorded on every vector so a change to it
-    /// is detectable rather than a silent mixing of incomparable vectors.
+    /// embeds the text again rather than silently mixing incomparable vectors.
     pub model: String,
-    /// Its dimension. A change rebuilds the index from empty.
+    /// Its dimension, which every answer is held to.
     pub dim: usize,
     /// A file holding the bearer token for `base_url`, when the endpoint wants
     /// one. A path rather than the token itself: `node.toml` is a plain file,

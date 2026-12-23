@@ -2310,6 +2310,13 @@ const MIGRATIONS: &[&str] = &[
     r#"
     ALTER TABLE session ADD COLUMN paused_for TEXT;
     "#,
+    // 123: the vector index has one table per dimension, partitioned by
+    // channel (`store::vectors`). It is derived, so the old one is dropped
+    // and the background sweep embeds the corpus again (#1670).
+    r#"
+    DROP TABLE IF EXISTS embedding_vec;
+    DELETE FROM embedding;
+    "#,
 ];
 
 /// Migrations that SQL alone cannot express, run right after the numbered

@@ -159,20 +159,21 @@ fn memory_aged(store: &Store, channel: &str, id: &str, kind: &str, body: &str, c
         .unwrap();
 }
 
+async fn query(e: &Embedder, text: &str) -> Result<Vec<f32>, tracon::embed::EmbedError> {
+    let target = e.target("personal").unwrap();
+    e.embed_query(&target, "personal", text).await
+}
+
 async fn indexed(e: &Embedder, store: &Store) -> usize {
     let mut n = 0;
     for (table, id, channel, body) in store.rows_to_embed().unwrap() {
-        n += e
-            .index_record(&table, &id, &channel, &body, "t")
-            .await
-            .unwrap();
+        n += e.index_record(&table, &id, &channel, &body).await.unwrap();
     }
     n
 }
 
 fn setup(base: &str) -> (Arc<Store>, Embedder) {
     let store = Arc::new(Store::open_in_memory().unwrap());
-    store.vec_ensure(DIM).unwrap();
     let e = Embedder::new(config(base), store.clone(), reqwest::Client::new());
     (store, e)
 }
@@ -190,18 +191,15 @@ async fn a_query_finds_the_document_that_means_the_same_thing() {
 
     // The query shares no words with the document, which is the whole point:
     // FTS could not answer this one.
-    let q = e
-        .embed_query("how do I run the check suite", "t")
-        .await
-        .unwrap();
+    let q = query(&e, "how do I run the check suite").await.unwrap();
     let hits = store
-        .vec_search(Some("personal"), "document", &q, 3)
+        .vec_search("personal", "document", "stub-embed", &q, 3)
         .unwrap();
     assert_eq!(hits[0].source_id, d1, "{hits:#?}");
 
-    let q = e.embed_query("what ships a release", "t").await.unwrap();
+    let q = query(&e, "what ships a release").await.unwrap();
     let hits = store
-        .vec_search(Some("personal"), "document", &q, 3)
+        .vec_search("personal", "document", "stub-embed", &q, 3)
         .unwrap();
     assert_eq!(hits[0].source_id, d2, "{hits:#?}");
 }
@@ -218,9 +216,9 @@ async fn a_hit_points_at_the_text_it_matched() {
     let d1 = doc(&store, "d1", "personal", "guide-x", "Guide", body);
     indexed(&e, &store).await;
 
-    let q = e.embed_query("approve the diff", "t").await.unwrap();
+    let q = query(&e, "approve the diff").await.unwrap();
     let hits = store
-        .vec_search(Some("personal"), "document", &q, 1)
+        .vec_search("personal", "document", "stub-embed", &q, 1)
         .unwrap();
     let row = store.doc_by_id(&d1).unwrap().unwrap();
     // Offsets index the text the embedder built, title included.
@@ -286,9 +284,9 @@ async fn an_edit_re_embeds_and_leaves_no_stale_vector() {
         "the old chunks were left behind"
     );
 
-    let q = e.embed_query("release and deploy", "t").await.unwrap();
+    let q = query(&e, "release and deploy").await.unwrap();
     let hits = store
-        .vec_search(Some("personal"), "document", &q, 1)
+        .vec_search("personal", "document", "stub-embed", &q, 1)
         .unwrap();
     assert_eq!(hits[0].source_id, d1);
 }
@@ -314,9 +312,9 @@ async fn deleting_a_document_removes_its_vectors() {
 
     store.vec_forget("document", &d1).unwrap();
     assert_eq!(store.vec_count().unwrap(), 0);
-    let q = e.embed_query("testing the suite", "t").await.unwrap();
+    let q = query(&e, "testing the suite").await.unwrap();
     assert!(store
-        .vec_search(Some("personal"), "document", &q, 5)
+        .vec_search("personal", "document", "stub-embed", &q, 5)
         .unwrap()
         .is_empty());
 }
@@ -360,9 +358,9 @@ async fn a_document_that_becomes_html_leaves_no_stale_vector_hit() {
     assert_eq!(html.id, d1);
 
     let question = "testing the suite";
-    let q = e.embed_query(question, "t").await.unwrap();
+    let q = query(&e, question).await.unwrap();
     let near = store
-        .vec_search(Some("personal"), "document", &q, 5)
+        .vec_search("personal", "document", "stub-embed", &q, 5)
         .unwrap();
     assert!(near.iter().any(|n| n.source_id == d1), "{near:?}");
     let hits = store
@@ -389,7 +387,7 @@ async fn a_dead_endpoint_is_an_error_not_a_panic() {
         "# A\n\nSome text long enough to be a section of its own here.\n",
     );
     let err = e
-        .index_record("document", "d1", "personal", "body text here", "t")
+        .index_record("document", "d1", "personal", "body text here")
         .await
         .unwrap_err();
     assert!(err.to_string().contains("embedding endpoint"), "{err}");
@@ -426,7 +424,7 @@ async fn a_failing_endpoint_leaves_the_index_consistent() {
         "# A\n\nDeploying and releasing, at enough length to be its own section here.\n",
     );
     assert!(e
-        .index_record("document", &d1, "personal", "new body", "t")
+        .index_record("document", &d1, "personal", "new body")
         .await
         .is_err());
     // The stale vectors are dropped rather than left claiming to describe text
@@ -451,7 +449,7 @@ async fn a_dimension_mismatch_is_refused() {
         "# A\n\nSome text long enough to be a section of its own here.\n",
     );
     let err = e
-        .index_record("document", "d1", "personal", "body", "t")
+        .index_record("document", "d1", "personal", "body")
         .await
         .unwrap_err();
     assert!(err.to_string().contains("dimension"), "{err}");
@@ -468,13 +466,13 @@ async fn a_memory_is_indexed_as_one_chunk_on_its_own_channel() {
     assert!(rows.iter().any(|(t, ..)| t == "memory"));
     indexed(&e, &store).await;
 
-    let q = e.embed_query("how do I run the suite", "t").await.unwrap();
+    let q = query(&e, "how do I run the suite").await.unwrap();
     assert!(store
-        .vec_search(Some("personal"), "memory", &q, 5)
+        .vec_search("personal", "memory", "stub-embed", &q, 5)
         .unwrap()
         .is_empty());
     assert!(!store
-        .vec_search(Some("work"), "memory", &q, 5)
+        .vec_search("work", "memory", "stub-embed", &q, 5)
         .unwrap()
         .is_empty());
 }
@@ -502,12 +500,11 @@ async fn a_query_fts_cannot_answer_is_answered_by_the_vector_leg() {
         "FTS answered it after all; the test no longer proves anything"
     );
 
-    let near = e
-        .embed_query(question, "t")
+    let near = query(&e, question)
         .await
         .map(|v| {
             store
-                .vec_search(Some("personal"), "document", &v, 8)
+                .vec_search("personal", "document", "stub-embed", &v, 8)
                 .unwrap()
         })
         .unwrap();
@@ -550,10 +547,13 @@ async fn a_semantic_match_does_not_outrank_the_operators_own_directive() {
     );
     indexed(&e, &store).await;
 
-    let near = e
-        .embed_query("running the test suite", "t")
+    let near = query(&e, "running the test suite")
         .await
-        .map(|v| store.vec_search(Some("personal"), "memory", &v, 8).unwrap())
+        .map(|v| {
+            store
+                .vec_search("personal", "memory", "stub-embed", &v, 8)
+                .unwrap()
+        })
         .unwrap();
     assert!(!near.is_empty(), "nothing was indexed to fuse");
     let hits = store
@@ -587,10 +587,13 @@ async fn the_vector_leg_respects_memory_scope() {
         .unwrap();
     indexed(&e, &store).await;
 
-    let near = e
-        .embed_query("how do I run the checks", "t")
+    let near = query(&e, "how do I run the checks")
         .await
-        .map(|v| store.vec_search(Some("personal"), "memory", &v, 8).unwrap())
+        .map(|v| {
+            store
+                .vec_search("personal", "memory", "stub-embed", &v, 8)
+                .unwrap()
+        })
         .unwrap();
     assert!(!near.is_empty(), "the memory was not indexed at all");
     let hits = store
@@ -649,9 +652,9 @@ async fn a_title_the_body_already_carries_is_not_repeated() {
     );
     indexed(&e, &store).await;
 
-    let q = e.embed_query("how do I verify my work", "t").await.unwrap();
+    let q = query(&e, "how do I verify my work").await.unwrap();
     let near = store
-        .vec_search(Some("personal"), "document", &q, 5)
+        .vec_search("personal", "document", "stub-embed", &q, 5)
         .unwrap();
     let hits = store
         .doc_search_hybrid(Some("personal"), None, "how do I verify my work", 5, &near)
@@ -678,7 +681,6 @@ async fn a_key_file_is_presented_to_the_endpoint() {
     std::fs::write(&key_path, "sk-local-abc\n").unwrap();
 
     let store = Arc::new(Store::open_in_memory().unwrap());
-    store.vec_ensure(DIM).unwrap();
     let mut cfg = Config::default();
     cfg.embed.enabled = true;
     cfg.embed.base_url = base.clone();
@@ -687,9 +689,7 @@ async fn a_key_file_is_presented_to_the_endpoint() {
     cfg.embed.api_key_file = Some(key_path.clone());
     let e = Embedder::new(Arc::new(cfg), store.clone(), reqwest::Client::new());
 
-    e.embed_query("anything", "unused-gateway-token")
-        .await
-        .unwrap();
+    query(&e, "anything").await.unwrap();
     let seen = s.auth.lock().unwrap().clone();
     // The trailing newline a key file always has must not reach the header.
     assert_eq!(seen.last().unwrap().as_deref(), Some("Bearer sk-local-abc"));
@@ -697,11 +697,7 @@ async fn a_key_file_is_presented_to_the_endpoint() {
     // A key file that is configured but unreadable is an error, not a silent
     // unauthenticated call that fails later and less clearly.
     std::fs::remove_file(&key_path).unwrap();
-    let err = e
-        .embed_query("anything", "t")
-        .await
-        .unwrap_err()
-        .to_string();
+    let err = query(&e, "anything").await.unwrap_err().to_string();
     assert!(err.contains("llama.key"), "{err}");
     std::fs::remove_dir_all(&dir).ok();
 }
@@ -712,7 +708,7 @@ async fn no_key_file_sends_no_authorization() {
     state::isolate();
     let (s, base) = stub().await;
     let (_store, e) = setup(&base);
-    e.embed_query("anything", "t").await.unwrap();
+    query(&e, "anything").await.unwrap();
     assert_eq!(s.auth.lock().unwrap().last().unwrap().as_deref(), None);
 }
 
@@ -750,10 +746,10 @@ async fn the_index_is_rebuilt_from_the_corpus_after_it_is_deleted() {
     ];
     let mut before = Vec::new();
     for q in questions {
-        let v = e.embed_query(q, "t").await.unwrap();
+        let v = query(&e, q).await.unwrap();
         before.push(
             store
-                .vec_search(Some("personal"), "document", &v, 3)
+                .vec_search("personal", "document", "stub-embed", &v, 3)
                 .unwrap(),
         );
     }
@@ -766,24 +762,28 @@ async fn the_index_is_rebuilt_from_the_corpus_after_it_is_deleted() {
     // what is missing per record, so this is the case that needs a command.
     store.vec_drop().unwrap();
     assert_eq!(store.vec_count().unwrap(), 0);
-    let v = e.embed_query(questions[0], "t").await.unwrap();
+    let v = query(&e, questions[0]).await.unwrap();
     assert!(store
-        .vec_search(Some("personal"), "document", &v, 3)
+        .vec_search("personal", "document", "stub-embed", &v, 3)
         .unwrap()
         .is_empty());
 
-    let done = tracon::embed::rebuild(config(&base), store.clone(), reqwest::Client::new(), "t")
-        .await
-        .unwrap();
+    let done = tracon::embed::rebuild(&Embedder::new(
+        config(&base),
+        store.clone(),
+        reqwest::Client::new(),
+    ))
+    .await
+    .unwrap();
     assert_eq!(done.records, 3, "two documents and one memory");
     assert_eq!(done.chunks as i64, indexed_chunks);
     assert_eq!(store.vec_count().unwrap(), indexed_chunks);
 
     // Same query, same neighbours, in the same order.
     for (q, was) in questions.iter().zip(&before) {
-        let v = e.embed_query(q, "t").await.unwrap();
+        let v = query(&e, q).await.unwrap();
         let now = store
-            .vec_search(Some("personal"), "document", &v, 3)
+            .vec_search("personal", "document", "stub-embed", &v, 3)
             .unwrap();
         let ids = |hits: &Vec<tracon::store::vectors::Neighbour>| {
             hits.iter()
@@ -803,9 +803,13 @@ async fn a_rebuild_on_a_node_that_does_not_embed_is_refused() {
     let (store, _e) = setup(&base);
     let mut cfg = Config::default();
     cfg.embed.enabled = false;
-    let err = tracon::embed::rebuild(Arc::new(cfg), store.clone(), reqwest::Client::new(), "t")
-        .await
-        .unwrap_err();
+    let err = tracon::embed::rebuild(&Embedder::new(
+        Arc::new(cfg),
+        store.clone(),
+        reqwest::Client::new(),
+    ))
+    .await
+    .unwrap_err();
     assert!(err.to_string().contains("[embed] is off"), "{err}");
 }
 
@@ -827,16 +831,9 @@ async fn a_query_nothing_resembles_finds_nothing() {
     // No topic word, and no word of the document either: the stub embeds it
     // orthogonally to everything indexed.
     let question = "note-zxqv-plork";
-    let near = tracon::embed::neighbours(
-        &cfg,
-        &store,
-        &reqwest::Client::new(),
-        "t",
-        Some("personal"),
-        question,
-        8,
-    )
-    .await;
+    let near = Embedder::new(cfg.clone(), store.clone(), reqwest::Client::new())
+        .neighbours(Some("personal"), question, 8)
+        .await;
     let hits = store
         .doc_search_hybrid(Some("personal"), None, question, 8, &near.hits)
         .unwrap();
@@ -847,16 +844,9 @@ async fn a_query_nothing_resembles_finds_nothing() {
 
     // The floor must not cost the semantic match it exists beside.
     let question = "how do I check my work";
-    let near = tracon::embed::neighbours(
-        &cfg,
-        &store,
-        &reqwest::Client::new(),
-        "t",
-        Some("personal"),
-        question,
-        8,
-    )
-    .await;
+    let near = Embedder::new(cfg.clone(), store.clone(), reqwest::Client::new())
+        .neighbours(Some("personal"), question, 8)
+        .await;
     let hits = store
         .doc_search_hybrid(Some("personal"), None, question, 8, &near.hits)
         .unwrap();
@@ -864,5 +854,31 @@ async fn a_query_nothing_resembles_finds_nothing() {
         hits.first().and_then(|h| h.slug.as_deref()),
         Some("guide-testing"),
         "{hits:#?}"
+    );
+}
+
+/// Another model of the same length: nothing about the text or the vectors'
+/// shape says so, only the model each was recorded under.
+#[tokio::test]
+async fn a_model_swapped_for_one_of_the_same_length_re_embeds() {
+    state::isolate();
+    let (stub, base) = stub().await;
+    let (store, e) = setup(&base);
+    memory(&store, "personal", "m1", "the check command is pest");
+    assert_eq!(indexed(&e, &store).await, 1);
+    assert_eq!(indexed(&e, &store).await, 0);
+    let mut cfg = (*config(&base)).clone();
+    cfg.embed.model = "another".into();
+    let e = Embedder::new(Arc::new(cfg), store.clone(), reqwest::Client::new());
+    assert_eq!(indexed(&e, &store).await, 1);
+    assert_eq!(
+        store.vec_indexed("memory", "m1").unwrap()[0].model,
+        "another"
+    );
+    let near = e.neighbours(Some("personal"), "testing", 5).await;
+    assert_eq!(near.hits.len(), 1);
+    assert_eq!(
+        stub.seen.lock().unwrap().last().unwrap()["model"],
+        "another"
     );
 }

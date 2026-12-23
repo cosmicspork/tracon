@@ -6990,14 +6990,9 @@ pub struct DocQuery {
 /// operator asking for it is waiting to hear whether the embedding endpoint
 /// answered.
 pub async fn reindex_docs(State(s): State<AppState>) -> ApiResult<Json<serde_json::Value>> {
-    let done = crate::embed::rebuild(
-        s.cfg.clone(),
-        s.store().clone(),
-        s.tools.http.clone(),
-        s.manager.probe_token(),
-    )
-    .await
-    .map_err(|error| ApiError(StatusCode::BAD_GATEWAY, error.to_string()))?;
+    let done = crate::embed::rebuild(&s.manager.embedder())
+        .await
+        .map_err(|error| ApiError(StatusCode::BAD_GATEWAY, error.to_string()))?;
     Ok(Json(json!({
         "records": done.records,
         "chunks": done.chunks,
@@ -7013,16 +7008,11 @@ pub async fn list_docs(
     Query(q): Query<DocQuery>,
 ) -> ApiResult<Json<serde_json::Value>> {
     if let Some(text) = q.q.as_deref().filter(|t| !t.trim().is_empty()) {
-        let near = crate::embed::neighbours(
-            &s.cfg,
-            s.store(),
-            &s.tools.http,
-            s.manager.probe_token(),
-            q.channel.as_deref(),
-            text,
-            50,
-        )
-        .await;
+        let near = s
+            .manager
+            .embedder()
+            .neighbours(q.channel.as_deref(), text, 50)
+            .await;
         let live = s.cfg.live();
         let kind = q.kind.as_deref().map(|kind| crate::mcp::docs::KindFilter {
             kinds: &live.docs.kind,
@@ -7871,16 +7861,11 @@ pub async fn list_memories(
         "channel is required".into(),
     ))?;
     if let Some(text) = q.q.as_deref().filter(|t| !t.trim().is_empty()) {
-        let near = crate::embed::neighbours(
-            &s.cfg,
-            s.store(),
-            &s.tools.http,
-            s.manager.probe_token(),
-            Some(&channel),
-            text,
-            20,
-        )
-        .await;
+        let near = s
+            .manager
+            .embedder()
+            .neighbours(Some(&channel), text, 20)
+            .await;
         let hits = s.store().recall_hybrid(
             &channel,
             text,

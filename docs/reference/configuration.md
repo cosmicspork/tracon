@@ -837,10 +837,11 @@ preview_listen = "127.0.0.1:7422"   # isolated HTML capability origin
 enabled = false
 base_url = "http://127.0.0.1:8080"  # an OpenAI-shaped /v1/embeddings
 model = "bge-m3"
-dim = 1024                          # must match the model; changing it rebuilds the index
+dim = 1024                          # must match the model; changing it, or model, embeds everything again
 # api_key_file = "<home>/.config/tracon/secrets/llama-server.key"  # only under secrets/ or /etc/tracon
 # provider = "openai"               # instead of base_url: an `openai`-shaped [providers] entry, through the
-                                    # gateway with its credential (no other shape has /v1/embeddings)
+                                    # gateway (no other shape has /v1/embeddings). Each channel's text goes
+                                    # on that channel's own sign-in and counts toward its daily limit
 batch = 16
 timeout_secs = 60
 min_similarity = 0.45               # cosine floor for a semantic match; model-dependent
