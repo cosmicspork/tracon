@@ -1081,7 +1081,8 @@ env = { API_KEY = "sk-or-not-a-real-key" }
     assert_eq!(s, StatusCode::OK);
     let openrouter = &v["providers"]["openrouter"];
     assert_eq!(openrouter["credential"], "openrouter");
-    assert_eq!(openrouter["upstream"], "https://openrouter.ai/api/v1");
+    // Without the `/v1` the gateway adds itself.
+    assert_eq!(openrouter["upstream"], "https://openrouter.ai/api");
     assert_eq!(openrouter["shape"], "openai");
     // Added to the egress allowlist automatically, as an anchored, escaped
     // literal — not the operator's own hand-authored pattern syntax.
@@ -1126,7 +1127,7 @@ env = { API_KEY = "sk-or-not-a-real-key" }
     let (_, v) = call(&n, "GET", "/api/config", Some(LOCAL), None).await;
     assert_eq!(
         v["providers"]["openai"]["upstream"],
-        "https://api.openai.com/v1"
+        "https://api.openai.com"
     );
     // Once written, it is the operator's own and not taken over again.
     let (s, v) = call(
@@ -2680,4 +2681,85 @@ async fn saving_the_repository_table_keeps_commits_and_style() {
             ..Default::default()
         })
     );
+}
+
+/// Local server is in Labs: its routes answer nothing while it is off. On,
+/// a server is checked at a typed URL, and one saved under it is found by
+/// that URL again.
+#[tokio::test]
+async fn a_local_server_is_checked_only_with_the_labs_flag_on() {
+    let _guard = state::config_lock().await;
+    let n = node();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let models = r#"{"object":"list","data":[{"id":"llama3:8b"}]}"#;
+    let app = axum::Router::new().route(
+        "/v1/models",
+        axum::routing::get(move || async move { models }),
+    );
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let check = json!({ "upstream": format!("{base}/v1/") });
+
+    for uri in ["/api/local-server/find", "/api/local-server/check"] {
+        let (s, v) = call(&n, "POST", uri, Some(LOCAL), Some(check.clone())).await;
+        assert_eq!(s, StatusCode::NOT_FOUND, "{v}");
+        assert!(v.to_string().contains("Labs"), "{v}");
+    }
+
+    let (s, v) = call(
+        &n,
+        "PUT",
+        "/api/labs/local-server",
+        Some(LOCAL),
+        Some(json!({ "on": true })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let (s, v) = call(
+        &n,
+        "POST",
+        "/api/local-server/check",
+        Some(LOCAL),
+        Some(check.clone()),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["upstream"], base.as_str());
+    assert_eq!(v["models"], json!([{ "id": "llama3:8b", "context": null }]));
+    assert_eq!(v["error"], Value::Null);
+    assert_eq!(v["provider"], Value::Null);
+    assert_eq!(v["name"], "local");
+
+    let (s, v) = call(
+        &n,
+        "POST",
+        "/api/providers",
+        Some(LOCAL),
+        Some(
+            json!({ "name": "local", "upstream": format!("{base}/v1"), "shape": "openai",
+                     "credential": "local" }),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let (_, v) = call(
+        &n,
+        "POST",
+        "/api/local-server/check",
+        Some(LOCAL),
+        Some(check),
+    )
+    .await;
+    assert_eq!(v["provider"], "local", "{v}");
+    assert_eq!(v["name"], "local-2", "{v}");
+
+    let (s, _) = call(
+        &n,
+        "POST",
+        "/api/local-server/check",
+        Some(LOCAL),
+        Some(json!({ "upstream": "not a url" })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
 }

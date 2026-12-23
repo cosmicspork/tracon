@@ -22,6 +22,7 @@
   import ProviderCard from '../components/ProviderCard.svelte'
   import AddProviderChooser from '../components/settings/AddProviderChooser.svelte'
   import AddCustomProvider from '../components/settings/AddCustomProvider.svelte'
+  import AddLocalServer from '../components/settings/AddLocalServer.svelte'
   import { providerChannelSeed } from '../lib/channel'
   import { connectableProviders } from '../lib/providers'
   import HubRollups from '../components/HubRollups.svelte'
@@ -40,6 +41,7 @@
   import NodePicker from '../components/settings/NodePicker.svelte'
   import NodeRestart from '../components/settings/NodeRestart.svelte'
   import Scope from '../components/settings/Scope.svelte'
+  import { labs } from '../lib/labs.svelte'
   import ChannelPicker from '../components/settings/ChannelPicker.svelte'
   import { settingsChannel, shownChannel } from '../lib/settingsChannel.svelte'
   import { settingsNode } from '../lib/settingsNode.svelte'
@@ -273,7 +275,7 @@
   // trigger the harness's own sign-in immediately (no new endpoint needed —
   // `anthropic`/`openai-codex` are always in `cfg.providers`); the API-key/
   // custom path seals a credential, then registers a provider naming it.
-  let addProvider = $state<'closed' | 'chooser' | 'custom'>('closed')
+  let addProvider = $state<'closed' | 'chooser' | 'custom' | 'local'>('closed')
   let addProviderNote = $state('')
 
   function openAddProvider() {
@@ -1087,14 +1089,18 @@
     {:else if addProvider === 'chooser'}
       <AddProviderChooser
         showCustom={selectedNodeIsServing}
+        showLocal={selectedNodeIsServing && labs.on('local-server')}
         busy={busy !== ''}
         onAnthropic={() => connectBuiltin('anthropic')}
         onOpenAI={() => connectBuiltin('openai-codex')}
         onCustom={() => (addProvider = 'custom')}
+        onLocal={() => (addProvider = 'local')}
         onCancel={closeAddProvider}
       />
     {:else if addProvider === 'custom'}
       <AddCustomProvider onCancel={closeAddProvider} onCreated={onCustomProviderCreated} />
+    {:else if addProvider === 'local'}
+      <AddLocalServer onCancel={closeAddProvider} onCreated={onCustomProviderCreated} />
     {:else if selectedProviders.length}
       <div class="rows">
         {#each selectedProviders as provider (provider.name)}

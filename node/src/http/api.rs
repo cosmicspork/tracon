@@ -10808,12 +10808,16 @@ pub async fn create_provider(
 ) -> Result<Json<serde_json::Value>, super::config_api::Refused> {
     let raw: serde_json::Value = req.json()?;
     super::config_api::refuse_hidden(&raw)?;
-    let body: CreateProviderBody = serde_json::from_value(raw).map_err(|e| {
+    let mut body: CreateProviderBody = serde_json::from_value(raw).map_err(|e| {
         ApiError(
             StatusCode::UNPROCESSABLE_ENTITY,
             format!("the request body does not read: {e}"),
         )
     })?;
+    // The gateway adds `/v1` to these two shapes' paths itself.
+    if body.shape != crate::config::SHAPE_OPENAI_CODEX {
+        body.upstream = crate::local_server::normalize(&body.upstream);
+    }
     let host = check_new_provider(&body)?;
     let (text, hash, cfg) = super::config_api::read_now()?;
     let ops = provider_ops(&cfg, &body, &host)?;

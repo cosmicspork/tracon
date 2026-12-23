@@ -214,6 +214,8 @@ export interface ProviderSignIn {
   state: 'connected' | 'needs_reconnect' | 'failed'
   kind: 'api_key' | 'oauth' | null
   identity: string | null
+  /** A server that has no key: a placeholder is held in its place. */
+  no_key?: boolean
   expires_ms: number | null
   /** The channels it serves on the node. */
   channels: string[]

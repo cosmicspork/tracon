@@ -4,10 +4,9 @@
   // sequence — seal the key first (`/api/credentials/import`), then register
   // the provider naming it (`POST /api/providers`) — so a failed second step
   // never leaves an orphaned, unfindable credential.
-  import { api, ApiError } from '../../lib/api'
-  import { keySegs } from '../../lib/config-form'
+  import { api } from '../../lib/api'
   import { providerChannelSeed } from '../../lib/channel'
-  import { credentialImportToml, normalizeProviderName, PROVIDER_SHAPES } from '../../lib/providers'
+  import { credentialImportToml, normalizeProviderName, providerRefusal, PROVIDER_SHAPES } from '../../lib/providers'
   import { store } from '../../lib/store.svelte'
 
   let { onCancel, onCreated }: { onCancel: () => void; onCreated: (name: string) => void } = $props()
@@ -49,23 +48,7 @@
       })
       onCreated(cleanName)
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e)
-      if (e instanceof ApiError && e.fields?.length) {
-        // The credential is named after the provider, so a refusal of
-        // either name belongs under Name.
-        const at: Record<string, string> = { name: 'name', credential: 'name', shape: 'shape', upstream: 'upstream' }
-        const byField: Record<string, string[]> = {}
-        let unplaced = false
-        for (const p of e.fields) {
-          const field = at[keySegs(p.field ?? p.path ?? '').at(-1) ?? '']
-          const message = e.kind === 'hidden_character' ? `${p.message}: an invisible or control character. Retype it.` : p.message
-          if (field) (byField[field] ??= []).push(message)
-          else unplaced = true
-        }
-        fields = byField
-        // Said once, next to its field, unless something has no field.
-        if (!unplaced) error = ''
-      }
+      ;({ error, fields } = providerRefusal(e))
     } finally {
       busy = false
     }
@@ -94,8 +77,8 @@
   </div>
   <div class="fgrid"><label class="field s2">
     <span>Upstream</span>
-    <input class="input mono" bind:value={upstream} placeholder="https://openrouter.ai/api/v1" spellcheck="false" disabled={busy} />
-    <small>Added to the egress allowlist.</small>
+    <input class="input mono" bind:value={upstream} placeholder="https://openrouter.ai/api" spellcheck="false" disabled={busy} />
+    <small>Without <code>/v1</code>, which is added to each request. Joins the egress allowlist.</small>
     {#each refusedAt('upstream') as message (message)}<small class="bad" role="alert">{message}</small>{/each}
   </label>
   <label class="field">
