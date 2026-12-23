@@ -56,7 +56,7 @@ const BODY_CHARS: usize = 8_000;
 /// it is the session's contract, the plan session was told to write it in
 /// full, and its last section — what the planner was unsure of — is the one
 /// a cut would take. A plan cut by a few hundred characters cost the session
-/// a `doc_read` of the whole thing, held in context twice from then on.
+/// a read of the whole thing, held in context twice from then on.
 const PLAN_CHARS: usize = 24_000;
 /// The proposed change's own description, for a review session.
 const REQUIREMENTS_CHARS: usize = 4_000;
@@ -100,8 +100,8 @@ pub struct Facts<'a> {
     pub phase: &'a str,
     /// The item this session holds.
     pub item: Option<&'a WorkItem>,
-    /// The plan document's body, for an execute session.
-    pub plan_body: Option<&'a str>,
+    /// The plan an execute session works from (`crate::plans::find`).
+    pub plan: Option<&'a crate::plans::Plan>,
     /// Ready work on the project, for `work_discover` deps and context.
     pub ready: &'a [WorkView],
     /// For a review session: the review to read.
@@ -426,6 +426,10 @@ const TOOL_GROUPS: &[(&str, &[&str])] = {
             ],
         ),
         (
+            "The plan",
+            &[crate::mcp::plan::WRITE, crate::mcp::plan::READ],
+        ),
+        (
             "Work ledger",
             &[
                 work::WORK_SHOW,
@@ -708,9 +712,43 @@ fn read_only_origin(facts: &Facts) -> String {
     )
 }
 
-/// The item, its phase, what the phase must produce, and the plan.
+/// The item, its phase, what the phase must produce, and the plan. A session
+/// that holds no item is told the phase and the plan alone; one with none of
+/// them has no section.
 fn push_work(out: &mut String, facts: &Facts, missing: &mut Vec<Missing>) {
-    let Some(item) = facts.item else { return };
+    match facts.item {
+        Some(item) => push_item(out, facts, item, missing),
+        None if facts.phase == "plan" => out.push_str("## Work\n\n"),
+        None if facts.plan.is_some() => out.push_str(
+            "## Work\n\nThis session carries out the plan below: the plan session before it \
+             wrote it.\n\n",
+        ),
+        None => return,
+    }
+    match facts.phase {
+        "plan" => push_plan_phase(out, facts),
+        "execute" => {
+            if facts.item.is_some() {
+                push_execute_phase(out, facts);
+            }
+            if let Some(plan) = facts.plan {
+                out.push_str("### Plan\n\n");
+                push_capped(
+                    out,
+                    &plan.body,
+                    PLAN_CHARS,
+                    "the plan",
+                    Some(&format!("call {}", plan.read_with())),
+                    missing,
+                );
+                out.push_str("\n\n");
+            }
+        }
+        _ => {}
+    }
+}
+
+fn push_item(out: &mut String, facts: &Facts, item: &WorkItem, missing: &mut Vec<Missing>) {
     out.push_str(&format!(
         "## Work\n\n**{}** ({}, phase: {})\n\n",
         item.title,
@@ -736,79 +774,68 @@ fn push_work(out: &mut String, facts: &Facts, missing: &mut Vec<Missing>) {
             &from[..8.min(from.len())]
         ));
     }
-    match facts.phase {
-        "plan" => {
-            let slug = crate::corpus::work::plan_slug(&item.id);
-            out.push_str(&format!(
-                "This is a **plan session**: read, `recall`, and think; write no code. It \
-                 ends when you write the plan as document `{slug}` with `doc_write` (that \
-                 slug alone needs no approval): what will change, where, how it is verified, \
-                 and what you are unsure of. An execute session follows with only that \
-                 document and this item. An `ask_operator` question still unanswered keeps \
-                 this session open after the plan is written; the answer comes back as a \
-                 prompt, and you revise the plan then.\n\n"
-            ));
-            if offered(facts, crate::mcp::show::SHOW) {
-                out.push_str(
-                    "Where the plan turns on a choice of layout or flow, put the options to \
-                     the operator with `show_work`: a page in your workspace that sets them \
-                     out, passed as `paths` with `entry`. What a plan session shows is \
-                     labelled as a proposal, not as work done, and stays in tracon. Say in \
-                     the plan which one it assumes, and ask with `ask_operator` when the \
-                     choice is theirs to make.\n\n",
-                );
-            }
-        }
-        "execute" => {
-            out.push_str(&format!(
-                "This is an **execute session**: do the work in your worktree, commit it, and \
-                 call `submit_review`. You hold no forge token; the node snapshots the worktree \
-                 and a human approves before anything is published. The title and body are \
-                 for the repository's reviewers: what the change is and why, in a few \
-                 sentences (`submit_review` says how). Pass `note` on every `submit_review`: \
-                 for the operator, who has not read your transcript, what you verified and \
-                 how, what you did not, and what to look at first. It is shown on the review \
-                 and never published, and the operator does not read your final chat \
-                 message, so the summary goes there. Evidence that the change works (a \
-                 screenshot, the output of a run, a rendered page) goes to `show_work`, and \
-                 so do layouts or flows you propose for them to choose from, with \
-                 `proposal: true`.{} Work you find but \
-                 should not do now goes to `work_discover`, against this item. Submitting is \
-                 not closing, and \
-                 closing is not yours: the item stays open through CI and review until its \
-                 change merges, which closes it, or until the operator closes it. Once the change is published and this session sits idle, \
-                 the node suspends it, and it is carried on when a CI failure or a review \
-                 comment needs an answer.\n\n",
-                stash_hint(facts.tools)
-            ));
-            if let Some(ready) = ready_tool(facts) {
-                out.push_str(&format!(
-                    "Once your review's change is open on the forge, it can be merged there \
-                     while you work on it. The moment you start on findings or decide another \
-                     revision is coming, call `{ready}` with `ready: false` and a `reason` on \
-                     it; drafting your own review's change is not asked. Marking it ready again \
-                     is the operator's to allow, so leave that to approving your next \
-                     revision. Submitting a new revision drafts it anyway, until the operator \
-                     approves that revision.\n\n"
-                ));
-            }
-            if let Some(plan) = facts.plan_body {
-                out.push_str("### Plan\n\n");
-                push_capped(
-                    out,
-                    plan,
-                    PLAN_CHARS,
-                    "the plan",
-                    Some(&format!(
-                        "call `doc_read` for `{}`",
-                        crate::corpus::work::plan_slug(&item.id)
-                    )),
-                    missing,
-                );
-                out.push_str("\n\n");
-            }
-        }
-        _ => {}
+}
+
+/// What a plan session is for, and how it ends.
+fn push_plan_phase(out: &mut String, facts: &Facts) {
+    out.push_str(&format!(
+        "This is a **plan session**: read, `recall`, and think; write no code. It ends when you \
+         write the plan with `{}` (no approval is needed): what will change, where, how it is \
+         verified, and what you are unsure of. An execute session follows with only that \
+         plan{}. An `ask_operator` question still unanswered keeps this session open after the \
+         plan is written; the answer comes back as a prompt, and you revise the plan then.\n\n",
+        crate::mcp::plan::WRITE,
+        if facts.item.is_some() {
+            " and this item"
+        } else {
+            ""
+        },
+    ));
+    if offered(facts, crate::mcp::show::SHOW) {
+        out.push_str(
+            "Where the plan turns on a choice of layout or flow, put the options to \
+             the operator with `show_work`: a page in your workspace that sets them \
+             out, passed as `paths` with `entry`. What a plan session shows is \
+             labelled as a proposal, not as work done, and stays in tracon. Say in \
+             the plan which one it assumes, and ask with `ask_operator` when the \
+             choice is theirs to make.\n\n",
+        );
+    }
+}
+
+/// What an execute session on an item is for, and how its work ends.
+fn push_execute_phase(out: &mut String, facts: &Facts) {
+    out.push_str(&format!(
+        "This is an **execute session**: do the work in your worktree, commit it, and \
+         call `submit_review`. You hold no forge token; the node snapshots the worktree \
+         and a human approves before anything is published. The title and body are \
+         for the repository's reviewers: what the change is and why, in a few \
+         sentences (`submit_review` says how). Pass `note` on every `submit_review`: \
+         for the operator, who has not read your transcript, what you verified and \
+         how, what you did not, and what to look at first. It is shown on the review \
+         and never published, and the operator does not read your final chat \
+         message, so the summary goes there. Evidence that the change works (a \
+         screenshot, the output of a run, a rendered page) goes to `show_work`, and \
+         so do layouts or flows you propose for them to choose from, with \
+         `proposal: true`.{} Work you find but \
+         should not do now goes to `work_discover`, against this item. Submitting is \
+         not closing, and \
+         closing is not yours: the item stays open through CI and review until its \
+         change merges, which closes it, or until the operator closes it. Once the change is published and this session sits idle, \
+         the node suspends it, and it is carried on when a CI failure or a review \
+         comment needs an answer.\n\n",
+        stash_hint(facts.tools)
+    ));
+    if let Some(ready) = ready_tool(facts) {
+        out.push_str(&format!(
+            "Once your review's change is open on the forge, it can be merged there \
+             while you work on it. The moment you start on findings or decide another \
+             revision is coming, call `{ready}` with `ready: false` and a `reason` on \
+             it; drafting your own review's change is not asked. Marking it ready again \
+             is the operator's to allow, so leave that to approving your next \
+             revision. Submitting a new revision drafts it anyway, until the operator \
+             approves that revision.\n\n"
+        ));
     }
 }
 
@@ -1811,7 +1838,7 @@ mod tests {
             worktree: "/work",
             phase: "execute",
             item: None,
-            plan_body: None,
+            plan: None,
             ready: &[],
             review: None,
             manifest: &crate::manifest::LaunchManifest::default(),
@@ -1910,7 +1937,7 @@ mod tests {
                 worktree: "/work",
                 phase: "execute",
                 item: None,
-                plan_body: None,
+                plan: None,
                 ready: &[],
                 review: None,
                 manifest: &crate::manifest::LaunchManifest::default(),
@@ -2007,7 +2034,7 @@ mod tests {
                 worktree: "/work",
                 phase: "execute",
                 item: None,
-                plan_body: None,
+                plan: None,
                 ready: &[],
                 review: None,
                 manifest: &manifest,
@@ -2196,7 +2223,7 @@ mod tests {
             worktree: "/work",
             phase: "execute",
             item: None,
-            plan_body: None,
+            plan: None,
             ready: &[],
             review: None,
             manifest: &manifest,
@@ -2359,7 +2386,7 @@ mod tests {
             worktree: "/work",
             phase: "execute",
             item: None,
-            plan_body: None,
+            plan: None,
             ready: &[],
             review: None,
             manifest: &crate::manifest::LaunchManifest::default(),
@@ -2495,7 +2522,7 @@ mod tests {
             worktree: "/work",
             phase: "execute",
             item: None,
-            plan_body: None,
+            plan: None,
             ready: &[],
             review: None,
             manifest: &crate::manifest::LaunchManifest::default(),
@@ -2574,7 +2601,7 @@ mod tests {
             worktree: "/work",
             phase: "execute",
             item: None,
-            plan_body: None,
+            plan: None,
             ready: &[],
             review: None,
             manifest: &crate::manifest::LaunchManifest::default(),
@@ -2623,7 +2650,7 @@ mod tests {
             worktree: "/work",
             phase: "execute",
             item: None,
-            plan_body: None,
+            plan: None,
             ready: &[],
             review: None,
             manifest: &crate::manifest::LaunchManifest::default(),
@@ -2656,6 +2683,7 @@ mod tests {
             },
             readiness: Readiness::Ready,
             session_id: None,
+            planned: false,
         }];
         let facts = Facts {
             also_read: &[],
@@ -2673,7 +2701,7 @@ mod tests {
             worktree: "/work",
             phase: "execute",
             item: Some(&current),
-            plan_body: None,
+            plan: None,
             ready: &ready,
             review: None,
             manifest: &crate::manifest::LaunchManifest::default(),
@@ -2729,7 +2757,7 @@ mod tests {
             worktree: "/work",
             phase: "execute",
             item: None,
-            plan_body: None,
+            plan: None,
             ready: &[],
             review: None,
             manifest: &crate::manifest::LaunchManifest::default(),
@@ -2783,7 +2811,7 @@ mod tests {
             worktree: "/work",
             phase: "execute",
             item: None,
-            plan_body: None,
+            plan: None,
             ready: &[],
             review: None,
             manifest: &crate::manifest::LaunchManifest::default(),
@@ -2842,7 +2870,7 @@ mod tests {
             worktree: "/work",
             phase: "execute",
             item: None,
-            plan_body: None,
+            plan: None,
             ready: &[],
             review: None,
             manifest: &crate::manifest::LaunchManifest::default(),
@@ -2876,6 +2904,7 @@ mod tests {
             },
             readiness: Readiness::Ready,
             session_id: None,
+            planned: false,
         }];
         let facts = Facts {
             also_read: &[],
@@ -2893,7 +2922,7 @@ mod tests {
             worktree: "/work",
             phase: "execute",
             item: Some(&current),
-            plan_body: None,
+            plan: None,
             ready: &ready,
             review: None,
             manifest: &crate::manifest::LaunchManifest::default(),
@@ -2952,7 +2981,7 @@ mod tests {
             worktree: "/work",
             phase: "execute",
             item: Some(&item),
-            plan_body: None,
+            plan: None,
             ready: &[],
             review: None,
             manifest: &manifest,
@@ -3009,13 +3038,19 @@ mod tests {
     /// The plan is the execute session's contract. One a little longer than
     /// an item description is carried whole, its last section included; only
     /// one past its own, larger allowance is cut, and the cut names
-    /// `doc_read`.
+    /// `plan_read`.
     #[test]
     fn an_execute_orientation_carries_a_plan_longer_than_an_item_description_whole() {
         let store = Store::open_in_memory().unwrap();
         let item = item("Group the work menu", "Group it.");
         let manifest = crate::manifest::LaunchManifest::default();
-        let told = |plan: &str| {
+        let told = |body: &str| {
+            let plan = crate::plans::Plan {
+                session: Some("p".into()),
+                slug: None,
+                hash: "h".into(),
+                body: body.into(),
+            };
             let facts = Facts {
                 also_read: &[],
                 node_name: "n",
@@ -3032,7 +3067,7 @@ mod tests {
                 worktree: "/work",
                 phase: "execute",
                 item: Some(&item),
-                plan_body: Some(plan),
+                plan: Some(&plan),
                 ready: &[],
                 review: None,
                 manifest: &manifest,
@@ -3058,7 +3093,7 @@ mod tests {
         let (_, missing) = told(&"x".repeat(PLAN_CHARS + 10));
         let cut = missing.iter().find(|m| m.what == "the plan").unwrap();
         assert_eq!(cut.chars, 10);
-        assert!(cut.fetch.as_deref().unwrap().contains("doc_read"));
+        assert!(cut.fetch.as_deref().unwrap().contains("plan_read"));
     }
 
     /// A denial is answered in the task's own terms by `mcp::refusal`; the
@@ -3083,7 +3118,7 @@ mod tests {
             worktree: "/work",
             phase: "execute",
             item: None,
-            plan_body: None,
+            plan: None,
             ready: &[],
             review: None,
             manifest: &crate::manifest::LaunchManifest::default(),
@@ -3314,7 +3349,7 @@ mod tests {
             worktree: "/work",
             phase: "execute",
             item: None,
-            plan_body: None,
+            plan: None,
             ready: &[],
             review: None,
             manifest: Box::leak(Box::default()),
@@ -3345,7 +3380,7 @@ mod tests {
             worktree: "/work",
             phase: "review",
             item: None,
-            plan_body: None,
+            plan: None,
             ready: &[],
             review: Some(review),
             manifest: Box::leak(Box::default()),
@@ -3385,7 +3420,7 @@ mod tests {
                 worktree: "/work",
                 phase: "execute",
                 item: Some(&item),
-                plan_body: None,
+                plan: None,
                 ready: &[],
                 review: None,
                 manifest: &manifest,
@@ -4040,7 +4075,7 @@ mod tests {
         let store = Store::open_in_memory().unwrap();
         let item = item("Redesign the settings page", "Pick a layout.");
         let manifest = crate::manifest::LaunchManifest::default();
-        let offered = ["show_work".to_string(), "doc_write".to_string()];
+        let offered = ["show_work".to_string(), "plan_write".to_string()];
         for (tools, told) in [(&offered[..], true), (&[][..], false)] {
             let facts = Facts {
                 also_read: &[],
@@ -4058,7 +4093,7 @@ mod tests {
                 worktree: "/work",
                 phase: "plan",
                 item: Some(&item),
-                plan_body: None,
+                plan: None,
                 ready: &[],
                 review: None,
                 manifest: &manifest,

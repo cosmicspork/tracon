@@ -55,7 +55,7 @@ export interface WorkLinkGroup {
 
 /**
  * Everything linked to a piece of work, in the order its links row shows it:
- * Task · Plan doc · Sessions · Review · pull or merge request · Branch. `here`
+ * Task · Plan · Sessions · Review · pull or merge request · Branch. `here`
  * is the page the row is on, so it does not link that page to itself. On a
  * task's page the row is its plan and branch: the page lists its sessions and
  * reviews, with their outcomes, in sections of their own.
@@ -66,7 +66,15 @@ export function workLinks(l: WorkLinks, here: { itemId?: string | null; sessionI
     groups.push({ label: null, links: [{ text: 'Task', href: `/tasks/${l.task.id}`, title: l.task.title || undefined, id: l.task.id, kind: 'task' }] })
   }
   if (l.plan) {
-    groups.push({ label: null, links: [{ text: 'Plan doc', href: `/docs/${l.channel}/${l.plan}`, title: l.plan }] })
+    const { session, slug } = l.plan
+    groups.push({
+      label: null,
+      links: [
+        session
+          ? { text: 'Plan', href: `/sessions/${session}`, title: `written by ${nameOf('session', session)}`, here: session === here.sessionId }
+          : { text: 'Plan', href: `/docs/${l.channel}/${slug}`, title: slug },
+      ],
+    })
   }
   if (l.sessions.length && !here.itemId) {
     groups.push({

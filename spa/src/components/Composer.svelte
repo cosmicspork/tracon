@@ -164,7 +164,7 @@
   // The one model the start runs for the phase it begins.
   const shownModel = $derived(resolvedModel({ chosen: model, bindings: channelInfo?.bindings, phase: sessionPhase, models }))
   const autoModel = $derived(resolvedModel({ chosen: '', bindings: channelInfo?.bindings, phase: sessionPhase, models }))
-  const needsPlan = $derived(structured && phase === 'execute' && item !== null && !item.phase_plan_slug)
+  const needsPlan = $derived(structured && phase === 'execute' && item !== null && !item.planned)
   // This node's own answers about a checkout here: readiness says whether a
   // session could work in it at all, preparation whether it could even be
   // prepared. Either refusing holds Start; the node would refuse it anyway.

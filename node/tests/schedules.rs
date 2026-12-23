@@ -221,7 +221,6 @@ async fn a_due_schedule_starts_an_ordinary_session_that_says_so() {
             "started",
             Some("going"),
             None,
-            None,
         )
         .unwrap();
     make_due(&h, id, now_ms() - 1000);
@@ -229,6 +228,38 @@ async fn a_due_schedule_starts_an_ordinary_session_that_says_so() {
     let runs = s["runs"].as_array().unwrap();
     assert_eq!(runs[0]["outcome"], "skipped", "{s}");
     assert!(runs[0]["detail"].as_str().unwrap().contains("still going"));
+}
+
+/// A run in the plan phase starts on its prompt: no task is made to hold it.
+#[tokio::test]
+async fn a_schedule_in_the_plan_phase_leaves_no_task() {
+    state::isolate();
+    let h = Harness::new(Some(MODELS)).await;
+    let s = add(
+        &h,
+        json!({
+            "channel": "personal",
+            "start": { "prompt": "Plan the week", "repo_path": "forge.invalid/o/r",
+                       "model": "m/a", "phase": "plan" },
+            "rule": every_day(),
+        }),
+    )
+    .await;
+    let id = s["id"].as_str().unwrap();
+    make_due(&h, id, now_ms() - 1);
+    let s = tick(&h, id).await;
+    assert_eq!(s["runs"][0]["outcome"], "started", "{s}");
+    let session = s["runs"][0]["session_id"].as_str().unwrap();
+    let row = h.state.store().get_session(session).unwrap().unwrap();
+    assert_eq!(row.phase, "plan");
+    assert_eq!(row.work_item_id, None);
+    let items: i64 = h
+        .state
+        .store()
+        .conn()
+        .query_row("SELECT COUNT(*) FROM work_item", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(items, 0);
 }
 
 #[tokio::test]
