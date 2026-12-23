@@ -15,7 +15,9 @@
   import { api } from '../lib/api'
   import { admin } from '../lib/admin'
   import ChannelMeters from '../components/ChannelMeters.svelte'
+  import { labs } from '../lib/labs.svelte'
   import ChannelNotifications from '../components/ChannelNotifications.svelte'
+  import ChannelSearch from '../components/settings/ChannelSearch.svelte'
   import CredentialSettings from '../components/CredentialSettings.svelte'
   import Credentials from '../components/Credentials.svelte'
   import Notifications from '../components/Notifications.svelte'
@@ -1050,6 +1052,7 @@
     </Card>
   {/if}
 
+  {#if shownCh && labs.on('channel-embedding')}<ChannelSearch channel={shownCh} />{/if}
   {#if shownCh}<ChannelNotifications channel={shownCh} />{/if}
   {#if shownCh}<ChannelMeters channel={shownCh} />{/if}
   <ChannelSettingsWaiting channel={shownCh} />

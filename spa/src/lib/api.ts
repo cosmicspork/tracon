@@ -1,6 +1,7 @@
 // Typed wrappers over the node's API. Errors surface the node's message so the
 // interface can say what the node said, not "request failed".
 
+import type { ChannelEmbedding } from './channel-search'
 import type { NameKind } from './names'
 import type { AttachmentUpload, StagedAttachment } from './attachments'
 import type { ReviewThread, createBody } from './reviewThreads'
@@ -389,7 +390,11 @@ export const api = {
       bindings: Record<string, unknown>
       handed_to: number | null
       delivery: { state: 'local' | 'queued' | 'failed'; handed_to: number | null; error: string | null }
+      /** Why the embedding model just chosen did not answer this node. */
+      embedding_error?: string | null
     }>('PUT', nodePath(node, `/api/channels/${encodeURIComponent(name)}/bindings`), patch),
+  channelEmbedding: (name: string) =>
+    call<ChannelEmbedding>('GET', `/api/channels/${encodeURIComponent(name)}/embedding`),
   authorityGrants: (node = '') =>
     call<{ policy: { version: number; rules: PolicyRule[]; trusted: boolean }; grants: AuthorityGrant[] }>(
       'GET',

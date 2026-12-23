@@ -11,15 +11,17 @@
 //! it semantically, and the `processing` binding — which picks *one* node to
 //! batch promotions — deliberately does not apply.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use futures_core::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::json;
 use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::Notify;
 
-use crate::config::Config;
+use crate::config::{Config, SHAPE_OPENAI};
 use crate::corpus::chunk;
 use crate::store::vectors::Vector;
 use crate::store::Store;
@@ -40,6 +42,106 @@ pub struct Call {
     pub body: Vec<u8>,
 }
 
+/// The Labs flag for a channel choosing its own embedding model (#1670).
+/// Off, every channel follows `[embed]`.
+pub const FLAG: &str = "channel-embedding";
+
+/// `embed.model` for a channel searched by keyword only.
+pub const OFF: &str = "off";
+
+/// What a model is held to when its declaration does not say, as `[embed]`.
+const MIN_SIMILARITY: f64 = 0.45;
+const CONTEXT_TOKENS: usize = 2048;
+
+/// What the embedder keeps between calls, one per node.
+#[derive(Default)]
+pub struct Shared {
+    /// The node's own way to a provider, set with the gateway's routes.
+    gateway: OnceLock<Gateway>,
+    /// Asks for a sweep now: a channel's model changed.
+    wake: Notify,
+    /// Why each channel's last call failed, for the ones whose did.
+    failing: Mutex<HashMap<String, String>>,
+}
+
+impl Shared {
+    /// The first gateway set stays.
+    pub fn set_gateway(&self, gateway: Gateway) {
+        let _ = self.gateway.set(gateway);
+    }
+
+    /// Embed what is missing now rather than at the next change.
+    pub fn wake(&self) {
+        self.wake.notify_one();
+    }
+
+    fn note(&self, channel: &str, failed: Option<String>) {
+        let mut failing = self.failing.lock().unwrap();
+        match failed {
+            Some(why) => failing.insert(channel.to_string(), why),
+            None => failing.remove(channel),
+        };
+    }
+
+    fn why(&self, channel: &str) -> Option<String> {
+        self.failing.lock().unwrap().get(channel).cloned()
+    }
+}
+
+/// The channel's own choice of embedding model, its shared binding
+/// `embed.model`, as this node reads it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub enum Choice {
+    #[default]
+    /// None made: `[embed]`, where this node has it on.
+    Node,
+    /// Keyword search only.
+    Off,
+    /// `<provider>/<model>`, resolved against each node's own providers.
+    Model(String),
+}
+
+impl Choice {
+    /// What the channel's bindings say.
+    pub fn of(bindings: &serde_json::Value) -> Self {
+        match bindings["embed"]["model"].as_str() {
+            None | Some("") => Self::Node,
+            Some(OFF) => Self::Off,
+            Some(model) => Self::Model(model.to_string()),
+        }
+    }
+}
+
+/// Why a channel may not be given `model`, wherever that can be told here: a
+/// provider only another node has is that node's to judge.
+pub fn refuse_choice(cfg: &Config, model: &serde_json::Value) -> Result<(), String> {
+    let Some(model) = model.as_str() else {
+        return Err("embed.model is a string: \"off\", or \"<provider>/<model>\"".into());
+    };
+    if model == OFF {
+        return Ok(());
+    }
+    let Some((name, id)) = model
+        .split_once('/')
+        .filter(|(p, m)| !p.is_empty() && !m.is_empty())
+    else {
+        return Err(format!(
+            "embed.model {model:?} is neither \"off\" nor \"<provider>/<model>\""
+        ));
+    };
+    match cfg.providers.get(name) {
+        Some(p) if p.shape != SHAPE_OPENAI => Err(cannot_embed(name, id, &p.shape)),
+        _ => Ok(()),
+    }
+}
+
+fn cannot_embed(name: &str, id: &str, shape: &str) -> String {
+    format!(
+        "{name}/{id} cannot embed: {name} is `{shape}`-shaped, and only an \
+         `{SHAPE_OPENAI}`-shaped provider has /v1/embeddings"
+    )
+}
+
 /// The model a channel's text is embedded with on this node, and where.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Target {
@@ -51,8 +153,8 @@ pub struct Target {
     /// The provider it goes to through the gateway, or none for `[embed]
     /// base_url` directly.
     provider: Option<String>,
-    /// The length its vectors must have.
-    dim: usize,
+    /// The length its vectors must have, or none to go by what it answers.
+    dim: Option<usize>,
     min_similarity: f64,
     context_tokens: usize,
 }
@@ -61,7 +163,7 @@ pub struct Embedder {
     cfg: Arc<Config>,
     store: Arc<Store>,
     http: reqwest::Client,
-    gateway: Option<Gateway>,
+    shared: Arc<Shared>,
 }
 
 #[derive(Deserialize)]
@@ -101,29 +203,74 @@ impl Embedder {
             cfg,
             store,
             http,
-            gateway: None,
+            shared: Arc::default(),
         }
     }
 
-    /// The same, able to reach a provider through this node's own gateway, so
-    /// the egress allowlist and everything the channel is held to still apply.
-    pub fn through(mut self, gateway: Option<Gateway>) -> Self {
-        self.gateway = gateway;
+    /// The same, with what this node keeps for it: above all its own gateway,
+    /// so the egress allowlist and everything the channel is held to apply to
+    /// a call to a provider.
+    pub fn sharing(mut self, shared: Arc<Shared>) -> Self {
+        self.shared = shared;
         self
     }
 
-    /// The model `channel` is embedded with here, or none when it is searched
-    /// by keyword only.
-    pub fn target(&self, _channel: &str) -> Option<Target> {
+    pub fn shared(&self) -> Arc<Shared> {
+        self.shared.clone()
+    }
+
+    /// The channel's own choice, while the feature is on.
+    fn choice(&self, channel: &str) -> Choice {
+        if !crate::labs::on(&self.store, FLAG) {
+            return Choice::Node;
+        }
+        let row = self.store.channel_get(channel).ok().flatten();
+        row.and_then(|row| serde_json::from_str(&row.bindings_json).ok())
+            .map(|bindings| Choice::of(&bindings))
+            .unwrap_or(Choice::Node)
+    }
+
+    /// The model `channel` is embedded with here, none when it is searched by
+    /// keyword only, or why this node cannot use the one it names.
+    pub fn target(&self, channel: &str) -> Result<Option<Target>, String> {
         let e = &self.cfg.embed;
-        e.enabled.then(|| Target {
-            model: e.model.clone(),
-            id: e.model.clone(),
-            provider: e.provider.clone(),
-            dim: e.dim,
-            min_similarity: e.min_similarity,
-            context_tokens: e.context_tokens,
-        })
+        let model = match self.choice(channel) {
+            Choice::Off => return Ok(None),
+            Choice::Node => {
+                return Ok(e.enabled.then(|| Target {
+                    model: e.model.clone(),
+                    id: e.model.clone(),
+                    provider: e.provider.clone(),
+                    dim: Some(e.dim),
+                    min_similarity: e.min_similarity,
+                    context_tokens: e.context_tokens,
+                }))
+            }
+            Choice::Model(model) => model,
+        };
+        let Some((name, id)) = model.split_once('/') else {
+            return Err(format!("{model:?} names no provider"));
+        };
+        let live = self.cfg.live();
+        let Some(provider) = live.providers.get(name) else {
+            return Err(format!("this node has no provider named `{name}`"));
+        };
+        if provider.shape != SHAPE_OPENAI {
+            return Err(cannot_embed(name, id, &provider.shape));
+        }
+        let declared = provider.models.iter().find(|m| m.id == id);
+        Ok(Some(Target {
+            model: model.clone(),
+            id: id.to_string(),
+            provider: Some(name.to_string()),
+            dim: None,
+            min_similarity: declared
+                .and_then(|m| m.min_similarity)
+                .unwrap_or(MIN_SIMILARITY),
+            context_tokens: declared
+                .and_then(|m| m.embed_context_tokens)
+                .unwrap_or(CONTEXT_TOKENS),
+        }))
     }
 
     /// The bearer token for a direct endpoint, read fresh so rotating the file
@@ -155,11 +302,35 @@ impl Embedder {
         if texts.is_empty() {
             return Ok(Vec::new());
         }
+        let answered = self.ask(target, channel, texts).await;
+        let failed = answered.as_ref().err().map(EmbedError::to_string);
+        self.shared.note(channel, failed);
+        let vectors = answered?;
+        // Another length under the same name is another model: what it
+        // embedded before can't be compared with this.
+        if target.dim.is_none() {
+            let held = self.store.vec_dim(channel, &target.model)?;
+            let now = vectors[0].len();
+            if held.is_some_and(|held| held != now) {
+                tracing::info!(channel, model = %target.model, dim = now, "the embedding model changed; embedding the channel again");
+                self.store.vec_forget_channel(channel)?;
+                self.shared.wake();
+            }
+        }
+        Ok(vectors)
+    }
+
+    async fn ask(
+        &self,
+        target: &Target,
+        channel: &str,
+        texts: &[String],
+    ) -> Result<Vec<Vec<f32>>, EmbedError> {
         let body = json!({ "model": target.id, "input": texts });
         let limit = Duration::from_secs(self.cfg.embed.timeout_secs);
         let answered = match &target.provider {
             Some(provider) => {
-                let gateway = self.gateway.as_ref().ok_or_else(|| {
+                let gateway = self.shared.gateway.get().ok_or_else(|| {
                     EmbedError::Http("this node's model gateway is not up".into())
                 })?;
                 let call = Call {
@@ -196,12 +367,16 @@ impl Embedder {
         }
         // `index` is authoritative where the endpoint sets it; falling back to
         // position keeps a server that omits it working.
+        let want = target.dim.unwrap_or(parsed.data[0].embedding.len());
+        if want == 0 {
+            return Err(EmbedError::Http("it answered an empty vector".into()));
+        }
         let mut out = vec![Vec::new(); texts.len()];
         for (pos, d) in parsed.data.into_iter().enumerate() {
             let at = if d.index < out.len() { d.index } else { pos };
-            if d.embedding.len() != target.dim {
+            if d.embedding.len() != want {
                 return Err(EmbedError::Dim {
-                    want: target.dim,
+                    want,
                     got: d.embedding.len(),
                 });
             }
@@ -241,27 +416,15 @@ impl Embedder {
         channel: &str,
         body: &str,
     ) -> Result<usize, EmbedError> {
-        let Some(target) = self.target(channel) else {
-            self.store.vec_forget(table, id)?;
+        let target = self.target(channel).map_err(|reason| EmbedError::Refused {
+            channel: channel.to_string(),
+            reason,
+        })?;
+        let Some(target) = target else {
             return Ok(0);
         };
-        let cap = chunk::cap(target.context_tokens);
-        let chunks = match table {
-            "document" => chunk::document(body, cap),
-            _ => chunk::memory(body, cap),
-        };
-        // Compare what is indexed against what the body says now. Same count,
-        // same hashes, same order, same model means nothing to do, which is
-        // what keeps a sweep over an unchanged corpus free.
-        let have = self.store.vec_indexed(table, id)?;
-        if !chunks.is_empty()
-            && have.len() == chunks.len()
-            && have.iter().zip(&chunks).all(|(h, c)| {
-                h.text_hash == chunk::hash(&c.text)
-                    && h.model == target.model
-                    && h.dim == target.dim
-            })
-        {
+        let chunks = chunks_of(&target, table, body);
+        if self.current(&target, table, id, &chunks)? == chunks.len() && !chunks.is_empty() {
             return Ok(0);
         }
         // A body that lost its text, or a record that was deleted, leaves
@@ -295,6 +458,82 @@ impl Embedder {
         Ok(written)
     }
 
+    /// How many of a record's chunks are indexed as they stand now, by this
+    /// model: all of them, and no more than them, when there is nothing to do,
+    /// which is what keeps a sweep over an unchanged corpus free.
+    fn current(
+        &self,
+        target: &Target,
+        table: &str,
+        id: &str,
+        chunks: &[chunk::Chunk],
+    ) -> Result<usize, EmbedError> {
+        let have = self.store.vec_indexed(table, id)?;
+        if have.len() > chunks.len() {
+            return Ok(0);
+        }
+        let same = have.iter().zip(chunks).filter(|(h, c)| {
+            h.text_hash == chunk::hash(&c.text)
+                && h.model == target.model
+                && target.dim.is_none_or(|dim| dim == h.dim)
+        });
+        Ok(same.count())
+    }
+
+    /// Every channel with something to embed, and the model it is on here.
+    fn channels(&self) -> std::collections::BTreeMap<String, Result<Option<Target>, String>> {
+        let held = self.store.embedded_channels().unwrap_or_default();
+        held.into_iter()
+            .map(|channel| {
+                let target = self.target(&channel);
+                (channel, target)
+            })
+            .collect()
+    }
+
+    /// How a channel's search stands on this node, for Settings.
+    pub fn standing(&self, channel: &str) -> Result<Standing, EmbedError> {
+        let (target, error) = match self.target(channel) {
+            Ok(target) => (target, self.shared.why(channel)),
+            Err(why) => (None, Some(why)),
+        };
+        let mut out = Standing {
+            choice: self.choice(channel),
+            error,
+            ..Default::default()
+        };
+        let Some(target) = target else {
+            return Ok(out);
+        };
+        for (table, id, of, body) in self.store.rows_to_embed()? {
+            if of == channel {
+                let chunks = chunks_of(&target, &table, &body);
+                out.chunks += chunks.len();
+                out.indexed += self.current(&target, &table, &id, &chunks)?;
+            }
+        }
+        out.upstream = Some(match &target.provider {
+            None => self.cfg.embed.base_url.clone(),
+            Some(name) => {
+                let live = self.cfg.live();
+                let provider = live.providers.get(name);
+                provider.map(|p| p.upstream.clone()).unwrap_or_default()
+            }
+        });
+        out.model = Some(target.model);
+        Ok(out)
+    }
+
+    /// Embed one short string as `channel`'s, to say whether its model
+    /// answers. True when there is nothing to ask.
+    pub async fn check(&self, channel: &str) -> Result<(), String> {
+        let Some(target) = self.target(channel)? else {
+            return Ok(());
+        };
+        let asked = self.embed_query(&target, channel, "tracon").await;
+        asked.map(|_| ()).map_err(|e| e.to_string())
+    }
+
     /// Embed the query itself, as `channel`'s, for the search side.
     pub async fn embed_query(
         &self,
@@ -324,13 +563,20 @@ impl Embedder {
             Some(channel) => vec![channel.to_string()],
             None => self.store.embedded_channels().unwrap_or_default(),
         };
+        let mut out = Neighbours::default();
         // The query is embedded once for each model in use. Distances from
         // two models cannot be compared, so each model's results stay a list
         // of their own.
         let mut groups: Vec<(Target, Vec<String>)> = Vec::new();
         for channel in channels {
-            let Some(target) = self.target(&channel) else {
-                continue;
+            let target = match self.target(&channel) {
+                Ok(Some(target)) => target,
+                Ok(None) => continue,
+                Err(why) => {
+                    tracing::debug!(channel, why, "semantic search is unavailable; text only");
+                    out.degraded = true;
+                    continue;
+                }
             };
             match groups.iter_mut().find(|(t, _)| *t == target) {
                 Some((_, channels)) => channels.push(channel),
@@ -339,7 +585,6 @@ impl Embedder {
         }
         // Deep enough to fuse with what keywords find.
         let limit = limit.max(crate::store::corpus::CANDIDATES);
-        let mut out = Neighbours::default();
         for (target, channels) in groups {
             let query = match self.query_for_any(&target, &channels, text).await {
                 Ok(query) => query,
@@ -392,6 +637,29 @@ impl Embedder {
     }
 }
 
+/// How a channel's search stands on this node.
+#[derive(Debug, Default)]
+pub struct Standing {
+    pub choice: Choice,
+    /// The model in use here; none when it is searched by keyword only.
+    pub model: Option<String>,
+    /// Where the channel's text is sent to be embedded.
+    pub upstream: Option<String>,
+    pub indexed: usize,
+    pub chunks: usize,
+    /// Why it is searched by keyword only although it has a model, or why
+    /// the last call to the model failed.
+    pub error: Option<String>,
+}
+
+fn chunks_of(target: &Target, table: &str, body: &str) -> Vec<chunk::Chunk> {
+    let cap = chunk::cap(target.context_tokens);
+    match table {
+        "document" => chunk::document(body, cap),
+        _ => chunk::memory(body, cap),
+    }
+}
+
 /// Cosine similarity from the index's distance, which is L2 over unit
 /// vectors: `d² = 2 - 2·cos`.
 fn similarity(distance: f64) -> f64 {
@@ -413,6 +681,8 @@ pub struct Rebuilt {
     pub records: usize,
     /// Chunks embedded and written.
     pub chunks: usize,
+    /// The models they were embedded with, and each one's length.
+    pub models: Vec<(String, usize)>,
 }
 
 /// Throw the vector index away and build it again from the corpus.
@@ -427,17 +697,25 @@ pub struct Rebuilt {
 /// waiting on the answer, and an index silently left half-built is worse than
 /// an error that says the endpoint is down.
 pub async fn rebuild(e: &Embedder) -> Result<Rebuilt, EmbedError> {
-    if !e.cfg.embed.enabled {
-        return Err(EmbedError::Http(
-            "[embed] is off on this node; retrieval is text-only and there is no index to build"
+    let channels = e.channels();
+    if !channels
+        .values()
+        .any(|target| matches!(target, Ok(Some(_))))
+    {
+        let none = match channels.values().find_map(|t| t.as_ref().err()) {
+            Some(why) => why.clone(),
+            None => "no embedding model is set on this node ([embed] is off, and no channel has \
+                     one of its own); retrieval is text-only and there is no index to build"
                 .into(),
-        ));
+        };
+        return Err(EmbedError::Http(none));
     }
-    let rows = e.store.rows_to_embed()?;
+    let mut rows = e.store.rows_to_embed()?;
+    rows.retain(|(_, _, channel, _)| matches!(channels.get(channel), Some(Ok(Some(_)))));
     e.store.vec_drop()?;
     let mut done = Rebuilt {
         records: rows.len(),
-        chunks: 0,
+        ..Default::default()
     };
     // A channel that may not embed is said once the others are rebuilt.
     let mut refused: Vec<(String, EmbedError)> = Vec::new();
@@ -451,6 +729,7 @@ pub async fn rebuild(e: &Embedder) -> Result<Rebuilt, EmbedError> {
             Err(err) => return Err(err),
         }
     }
+    done.models = e.store.vec_models()?;
     if let Some((_, err)) = refused.into_iter().next() {
         return Err(err);
     }
@@ -462,12 +741,29 @@ pub async fn rebuild(e: &Embedder) -> Result<Rebuilt, EmbedError> {
 /// ceiling clears without a write to the corpus.
 const RETRY: Duration = Duration::from_secs(600);
 
+/// How often the channels' models are looked at for a change that came
+/// another way than a save here: a record from the mesh, a Labs flag, a
+/// provider edited in node.toml.
+const LOOK: Duration = Duration::from_secs(30);
+
 /// Walk the corpus, forget what is no longer embedded, and embed whatever is
 /// missing or stale. Runs at startup and again whenever replication brings
 /// something in. False when something is still to be embedded.
 async fn sweep(e: &Embedder) -> bool {
     if let Err(err) = e.store.vec_forget_unembedded_documents() {
         tracing::warn!(error = %err, "could not forget vectors of documents no longer embedded");
+    }
+    let mut channels = e.channels();
+    for (channel, target) in &channels {
+        if matches!(target, Ok(None)) && e.choice(channel) == Choice::Off {
+            if let Err(err) = e.store.vec_forget_channel(channel) {
+                tracing::warn!(channel, error = %err, "could not forget a channel's vectors");
+            }
+        }
+    }
+    channels.retain(|_, target| matches!(target, Ok(Some(_))));
+    if channels.is_empty() {
+        return true;
     }
     let docs = match e.store.rows_to_embed() {
         Ok(d) => d,
@@ -481,6 +777,9 @@ async fn sweep(e: &Embedder) -> bool {
     // budget is no reason to leave the others unembedded.
     let mut failed: std::collections::HashMap<String, usize> = Default::default();
     for (table, id, channel, body) in docs {
+        if !channels.contains_key(&channel) {
+            continue;
+        }
         if failed.get(&channel).is_some_and(|n| *n > 3) {
             continue;
         }
@@ -509,28 +808,29 @@ async fn sweep(e: &Embedder) -> bool {
 }
 
 /// The embedding task: a sweep at startup, then another whenever replicated
-/// state changes, or a while after one that could not finish. Returns
-/// immediately when `[embed]` is off, which is the default and a complete
-/// configuration — retrieval is FTS5-only.
+/// state or a channel's model changes, or a while after one that could not
+/// finish. With `[embed]` off and no channel on a model of its own, which is
+/// the default and a complete configuration, it embeds nothing: retrieval is
+/// FTS5-only.
 pub async fn run(e: Embedder, bus: Bus) {
-    if !e.cfg.embed.enabled {
-        return;
-    }
-    tracing::info!(model = %e.cfg.embed.model, dim = e.cfg.embed.dim, "embedding the corpus");
     let mut rx = bus.subscribe();
-    let mut whole = sweep(&e).await;
+    let mut look = tokio::time::interval(LOOK);
+    look.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
-        let retry = async move {
-            match whole {
-                true => std::future::pending().await,
-                false => tokio::time::sleep(RETRY).await,
-            }
+        let on = e.channels();
+        let retry = match sweep(&e).await {
+            true => None,
+            false => Some(tokio::time::Instant::now() + RETRY),
         };
-        // Frames that say nothing changed must not start the wait again.
-        tokio::pin!(retry);
         loop {
             tokio::select! {
-                _ = &mut retry => break,
+                _ = e.shared.wake.notified() => break,
+                _ = look.tick() => {
+                    let due = retry.is_some_and(|at| at <= tokio::time::Instant::now());
+                    if due || e.channels() != on {
+                        break;
+                    }
+                }
                 frame = rx.recv() => match frame {
                     // Lagged means changes were missed, and the sweep is a full
                     // reconciliation anyway, so the recovery is simply to run it.
@@ -540,6 +840,5 @@ pub async fn run(e: Embedder, bus: Bus) {
                 },
             }
         }
-        whole = sweep(&e).await;
     }
 }

@@ -1641,8 +1641,10 @@ async fn a_refused_channel_does_not_stop_the_others_embedding() {
             )) as futures_core::future::BoxFuture<'static, _>
         })
     };
+    let shared = Arc::new(tracon::embed::Shared::default());
+    shared.set_gateway(gateway);
     let e = tracon::embed::Embedder::new(Arc::new(cfg), h.store.clone(), reqwest::Client::new())
-        .through(Some(gateway));
+        .sharing(shared);
     let err = e
         .index_record("memory", "m1", "elsewhere", "text")
         .await
@@ -1668,4 +1670,90 @@ async fn a_refused_channel_does_not_stop_the_others_embedding() {
             .await
             .degraded
     );
+}
+
+async fn api(h: &Harness, method: &str, path: &str, body: Value) -> (StatusCode, Value) {
+    let mut req = Request::builder()
+        .method(method)
+        .uri(path)
+        .header("host", "127.0.0.1:7420")
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    req.extensions_mut()
+        .insert(axum::extract::ConnectInfo(std::net::SocketAddr::from((
+            [127, 0, 0, 1],
+            5555,
+        ))));
+    let res = h.api.clone().oneshot(req).await.unwrap();
+    let status = res.status();
+    let bytes = axum::body::to_bytes(res.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    (
+        status,
+        serde_json::from_slice(&bytes)
+            .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned())),
+    )
+}
+
+/// Settings › Channels › Search: what it offers, what a save says, and what
+/// is refused (#1670).
+#[tokio::test]
+async fn a_channel_is_given_an_embedding_model() {
+    state::isolate();
+    let h = harness(EMBEDS, LOOPBACK).await;
+    h.store.channel_put("work", b"ring", "{}").unwrap();
+    let path = "/api/channels/work/embedding";
+    let bindings = "/api/channels/work/bindings";
+    let (status, _) = api(&h, "GET", path, json!(null)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "off until turned on in Labs");
+    h.store
+        .kv_put("labs", r#"{"channel-embedding": true}"#)
+        .unwrap();
+    let (status, v) = api(&h, "GET", path, json!(null)).await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    assert_eq!(v["choice"], Value::Null);
+    // Only the one that can embed, and holds a sign-in for this channel.
+    assert_eq!(
+        v["providers"],
+        json!([{ "name": "openai", "host": "127.0.0.1", "this_machine": true, "models": [] }])
+    );
+
+    for (model, why) in [("stub/e", "`anthropic`-shaped"), ("nonsense", "neither")] {
+        let (status, v) = api(&h, "PUT", bindings, json!({ "embed.model": model })).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{model}: {v}");
+        assert!(v.to_string().contains(why), "{model}: {v}");
+    }
+
+    // The model answers no embedding: the save stands and says so.
+    *h.seen.answer.lock().unwrap() = Some((400, Vec::new(), "no such model"));
+    let (status, v) = api(&h, "PUT", bindings, json!({ "embed.model": "openai/e" })).await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    assert!(
+        v["embedding_error"]
+            .as_str()
+            .unwrap()
+            .contains("no such model"),
+        "{v}"
+    );
+    let (_, v) = api(&h, "GET", path, json!(null)).await;
+    assert_eq!(v["choice"], "openai/e");
+    assert_eq!(v["model"], "openai/e");
+    assert_eq!(v["sent_to"]["this_machine"], true);
+    assert!(
+        v["error"].as_str().unwrap().contains("no such model"),
+        "{v}"
+    );
+
+    // Another model that does.
+    *h.seen.answer.lock().unwrap() = Some((
+        200,
+        Vec::new(),
+        r#"{"data":[{"index":0,"embedding":[1.0,0.0]}]}"#,
+    ));
+    let (_, v) = api(&h, "PUT", bindings, json!({ "embed.model": "openai/f" })).await;
+    assert_eq!(v["embedding_error"], Value::Null, "{v}");
+    let (_, v) = api(&h, "PUT", bindings, json!({ "embed.model": null })).await;
+    assert_eq!(v["bindings"]["embed"]["model"], Value::Null, "{v}");
 }

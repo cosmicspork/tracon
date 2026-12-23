@@ -2370,7 +2370,10 @@ score, and each tier is fused on its own, because "directives above facts" is a 
 about whose instructions win, not a relevance heuristic. The embedder is a named endpoint, not a
 linked-in model: that is what lets a work channel point at a local server and leave
 nothing, while another channel goes through the gateway where its bindings and
-ceiling still apply. Pin the embedding model and record it on every vector row.
+ceiling still apply. A channel can name its own (`embed.model`, in Labs), which each node
+resolves against its own providers as it does a phase's model. Every vector row records
+the model and length it came from: another of either is embedded again, and two models'
+distances are never compared, so a search across channels fuses a list for each model.
 
 Documents are the same store, separate table, different lifecycle: long, named,
 edited as artifacts, chunked on headings for retrieval but always returned with

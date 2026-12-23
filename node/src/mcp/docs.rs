@@ -696,7 +696,11 @@ pub async fn call(
                 .store
                 .doc_search_hybrid(Some(&ctx.channel), kind, query, limit, &near.hits)
                 .map_err(|e| e.to_string())?;
-            Ok(json!({ "hits": hits }))
+            let mut found = json!({ "hits": hits });
+            if near.degraded {
+                found["text_only"] = json!(true);
+            }
+            Ok(found)
         }
         DOC_READ => {
             let slug = args["slug"].as_str().unwrap_or("").trim();

@@ -49,7 +49,14 @@ pub struct Flag {
 /// Every feature in Labs, in the order Settings lists them. Add an entry in
 /// the pull request that puts a feature behind a flag; delete it in the one
 /// that graduates or removes the feature (see `docs/reference/labs.md`).
-pub const FLAGS: &[Flag] = &[];
+pub const FLAGS: &[Flag] = &[Flag {
+    id: crate::embed::FLAG,
+    title: "Search model per channel",
+    description: "Adds Search to Settings, Channels: each channel picks the embedding model its \
+                  memories and documents are searched with, or none. Changing it embeds that \
+                  channel again, and sends its text to the provider you pick.",
+    added_in: "0.81.0",
+}];
 
 /// The flag named `id`, if this release lists it.
 pub fn flag(id: &str) -> Option<&'static Flag> {

@@ -1087,9 +1087,7 @@ pub struct Manager {
     /// The node's own model probe presents this to the gateway; it may only
     /// read, and it names no channel.
     probe_token: String,
-    /// This node's own way to a provider's embeddings, set with the gateway's
-    /// routes (`http::harness_router`).
-    embed_gateway: Arc<std::sync::OnceLock<crate::embed::Gateway>>,
+    embedding: Arc<crate::embed::Shared>,
     /// The model probe's last outcome, when it failed: what Settings says
     /// beside its retry. Cleared by a probe that answers.
     probe_failure: Arc<parking_lot::RwLock<Option<ProbeFailure>>>,
@@ -1192,7 +1190,7 @@ impl Manager {
             tokens: Arc::new(Mutex::new(HashMap::new())),
             liveness: Arc::default(),
             probe_token: mint_token(),
-            embed_gateway: Arc::default(),
+            embedding: Arc::default(),
             probe_failure: Arc::default(),
             probing: Arc::default(),
             mesh: Arc::new(std::sync::OnceLock::new()),
@@ -3377,9 +3375,10 @@ impl Manager {
         self.ensure_active(session_id).is_ok()
     }
 
-    /// Let the node embed through its own gateway. The first one set stays.
-    pub fn set_embed_gateway(&self, gateway: crate::embed::Gateway) {
-        let _ = self.embed_gateway.set(gateway);
+    /// What the embedder keeps between calls: the gateway it embeds through,
+    /// set with the gateway's routes (`http::harness_router`), and more.
+    pub fn embedding(&self) -> &crate::embed::Shared {
+        &self.embedding
     }
 
     /// What embeds this node's corpus and its queries.
@@ -3389,7 +3388,7 @@ impl Manager {
             self.store.clone(),
             self.tools.http.clone(),
         )
-        .through(self.embed_gateway.get().cloned())
+        .sharing(self.embedding.clone())
     }
 
     pub fn probe_token(&self) -> &str {
