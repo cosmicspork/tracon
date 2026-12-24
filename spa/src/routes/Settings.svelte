@@ -43,7 +43,6 @@
   import NodePicker from '../components/settings/NodePicker.svelte'
   import NodeRestart from '../components/settings/NodeRestart.svelte'
   import Scope from '../components/settings/Scope.svelte'
-  import { labs } from '../lib/labs.svelte'
   import ChannelPicker from '../components/settings/ChannelPicker.svelte'
   import { settingsChannel, shownChannel } from '../lib/settingsChannel.svelte'
   import { settingsNode } from '../lib/settingsNode.svelte'
