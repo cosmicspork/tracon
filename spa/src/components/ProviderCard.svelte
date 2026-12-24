@@ -505,7 +505,7 @@
   <span class="pnm">
     {providerLabel(p.name)}
     <small
-      >{#if held.length}{held[0].kind === 'oauth' ? 'subscription' : 'api key'}{:else if shownState === 'pending'}waiting on you{:else}{p.can_login
+      >{#if held.length}{held[0].kind === 'oauth' ? 'subscription' : held[0].no_key ? 'no key' : 'api key'}{:else if shownState === 'pending'}waiting on you{:else}{p.can_login
           ? 'subscription'
           : 'api key'}{/if}</small
     >

@@ -49,14 +49,25 @@ pub struct Flag {
 /// Every feature in Labs, in the order Settings lists them. Add an entry in
 /// the pull request that puts a feature behind a flag; delete it in the one
 /// that graduates or removes the feature (see `docs/reference/labs.md`).
-pub const FLAGS: &[Flag] = &[Flag {
-    id: crate::embed::FLAG,
-    title: "Search model per channel",
-    description: "Adds Search to Settings, Channels: each channel picks the embedding model its \
+pub const FLAGS: &[Flag] = &[
+    Flag {
+        id: crate::local_server::FLAG,
+        title: "Local server",
+        description: "Adds Local server to Settings, Nodes, Providers, Add a provider: it finds \
+                  llama.cpp, Ollama or LM Studio on the node's machine, or takes a URL, and \
+                  checks the server before saving it as a provider.",
+        added_in: "0.81.0",
+    },
+    Flag {
+        id: crate::embed::FLAG,
+        title: "Search model per channel",
+        description:
+            "Adds Search to Settings, Channels: each channel picks the embedding model its \
                   memories and documents are searched with, or none. Changing it embeds that \
                   channel again, and sends its text to the provider you pick.",
-    added_in: "0.81.0",
-}];
+        added_in: "0.81.0",
+    },
+];
 
 /// The flag named `id`, if this release lists it.
 pub fn flag(id: &str) -> Option<&'static Flag> {

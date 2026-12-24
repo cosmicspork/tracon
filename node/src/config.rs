@@ -398,6 +398,16 @@ pub fn validate_metrics(config: &Config) -> Result<(), String> {
     }
 }
 
+/// Every port one of this node's own listeners may be on.
+pub fn listening_ports(config: &Config) -> Vec<u16> {
+    let mut ports: Vec<u16> = node_ports(config).into_iter().map(|(_, p)| p).collect();
+    ports.extend(config.metrics.listen.map(|a| a.port()));
+    ports.push(config.remote.listen.port());
+    ports.push(config.mesh.home_listen.port());
+    ports.extend(config.mesh.home_relay_listen.map(|a| a.port()));
+    ports
+}
+
 /// The ports the node's own fixed listeners take, by the key that sets each.
 fn node_ports(config: &Config) -> Vec<(&'static str, u16)> {
     let gateway = &config.gateway;

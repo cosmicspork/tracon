@@ -1,3 +1,5 @@
+import { ApiError } from './api'
+import { keySegs } from './config-form'
 import { generatedName } from './names'
 import type { LoginCompletion, NodeInfo, ProviderInfo, ProviderSignIn } from './types'
 
@@ -253,6 +255,26 @@ export const PROVIDER_SHAPES = [
     `TRACON_PROVIDER_KEY_<NAME>` — that name is the harness-facing placeholder
     `gateway::model::key_env_name` wires in, a different mechanism entirely. */
 export const CREDENTIAL_KEY_ENV = 'API_KEY'
+
+/** Why saving a new provider failed, said next to the field it is about
+    (`fields`, by `name`, `shape` or `upstream`) where the node named one,
+    and in `error` when something it named has no field in the form. */
+export function providerRefusal(e: unknown): { error: string; fields: Record<string, string[]> } {
+  const error = e instanceof Error ? e.message : String(e)
+  const fields: Record<string, string[]> = {}
+  if (!(e instanceof ApiError) || !e.fields?.length) return { error, fields }
+  // The credential is named after the provider, so a refusal of either name
+  // belongs under Name.
+  const at: Record<string, string> = { name: 'name', credential: 'name', shape: 'shape', upstream: 'upstream' }
+  let unplaced = false
+  for (const p of e.fields) {
+    const field = at[keySegs(p.field ?? p.path ?? '').at(-1) ?? '']
+    const message = e.kind === 'hidden_character' ? `${p.message}: an invisible or control character. Retype it.` : p.message
+    if (field) (fields[field] ??= []).push(message)
+    else unplaced = true
+  }
+  return { error: unplaced ? error : '', fields }
+}
 
 /** The lowercase, trimmed provider id the form's Name field becomes. */
 export function normalizeProviderName(raw: string): string {

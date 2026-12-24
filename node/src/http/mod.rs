@@ -8,6 +8,7 @@ pub mod environments;
 pub mod evidence;
 pub mod fork;
 mod labs;
+mod local_server;
 mod mcp;
 pub mod mesh_auth;
 mod mesh_cards;
@@ -330,6 +331,8 @@ pub fn router(state: AppState) -> Router {
             "/api/providers",
             get(api::list_providers).post(api::create_provider),
         )
+        .route("/api/local-server/find", post(local_server::find))
+        .route("/api/local-server/check", post(local_server::check))
         .route("/api/providers/{name}/connect", post(api::connect_provider))
         .route("/api/providers/{name}/code", post(api::provider_code))
         .route(
