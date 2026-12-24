@@ -467,6 +467,11 @@ impl Providers {
                             "channels": serves,
                             "bound": c.channels,
                         });
+                        if c.env.get("API_KEY").map(String::as_str)
+                            == Some(crate::local_server::NO_KEY)
+                        {
+                            row["no_key"] = json!(true);
+                        }
                         if c.kind == KIND_OAUTH {
                             let object = row.as_object_mut().expect("sign-in summary object");
                             object.extend(self.renewal_summary(

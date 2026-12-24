@@ -203,6 +203,35 @@ const CHANNELS = [
   },
 ]
 
+// A local model server, as the node lists it (node/src/local_server.rs).
+const LLAMA = {
+  upstream: 'http://127.0.0.1:9931',
+  name: 'llama-cpp',
+  models: [
+    { id: 'qwen3-coder-30b', context: 65536 },
+    { id: 'gpt-oss-20b', context: 32768 },
+    { id: 'gemma-3-12b', context: null },
+  ],
+  embeddings: ['nomic-embed-text-v1.5'],
+  needs_key: false,
+  error: null,
+  provider: null,
+}
+const LAN = 'http://192.168.1.20:9931'
+const LOCAL_SERVER_ON = {
+  '/api/labs': {
+    flags: [{ id: 'local-server', title: 'Local server', description: 'Adds Local server to Add a provider.', added_in: '0.81.0', on: true }],
+    scope: 'mesh',
+    writable: true,
+    refused: null,
+  },
+}
+const openLocalServer = async (page) => {
+  await click(page, 'Add a provider')
+  await click(page, 'Local server')
+  await page.getByText('Looking on').waitFor({ state: 'detached' })
+}
+
 const declared = (id, name, context, output, reasoning = true, attachment = false) => ({ id, name, context, output, reasoning, attachment })
 const CONFIG = {
   node_name: 'laptop',
@@ -223,7 +252,7 @@ const CONFIG = {
     'openai-codex': { shape: 'openai', upstream: 'https://chatgpt.com/backend-api/codex', credential: 'openai-codex', login: 'codex', models: [] },
     openrouter: {
       shape: 'openai',
-      upstream: 'https://openrouter.ai/api/v1',
+      upstream: 'https://openrouter.ai/api',
       credential: 'openrouter',
       login: null,
       models: [
@@ -1040,9 +1069,81 @@ export default [
       await click(page, 'Add a provider')
       await click(page, 'API key / custom')
       await page.getByPlaceholder('openrouter', { exact: true }).fill('openrouter')
-      await page.getByPlaceholder('https://openrouter.ai/api/v1').fill('https://openrouter.ai/api/v1')
+      await page.getByPlaceholder('https://openrouter.ai/api').fill('https://openrouter.ai/api/v1')
       await page.locator('input[type=password]').first().fill('sk-or-v1-0000')
       await click(page, 'Save provider')
+    },
+  }),
+  // Local server, in Labs. (`local-server`)
+  S('local-server-found', '/settings#nodes', 'Add a provider: a local server, found', {
+    note: 'llama.cpp picked, with its models, name and channels; Ollama is already a provider.',
+    over: {
+      ...LOCAL_SERVER_ON,
+      'POST /api/local-server/find': {
+        pod: false,
+        servers: [LLAMA, { ...LLAMA, upstream: 'http://127.0.0.1:11434', name: 'ollama-2', embeddings: [], provider: 'ollama' }],
+      },
+    },
+    act: async (page) => {
+      await openLocalServer(page)
+      await page.locator('button.server').first().click()
+      await scrollTo(page, 'Channels that may use it')
+    },
+  }),
+  S('local-server-none', '/settings#nodes', 'Add a provider: no local server found', {
+    over: { ...LOCAL_SERVER_ON, 'POST /api/local-server/find': { pod: false, servers: [] } },
+    act: openLocalServer,
+  }),
+  S('local-server-pod', '/settings#nodes', 'Add a provider: a local server, on a node in a pod', {
+    over: { ...LOCAL_SERVER_ON, 'POST /api/local-server/find': { pod: true, servers: [] } },
+    act: openLocalServer,
+  }),
+  S('local-server-needs-key', '/settings#nodes', 'Add a provider: a local server that needs a key', {
+    over: {
+      ...LOCAL_SERVER_ON,
+      'POST /api/local-server/find': {
+        pod: false,
+        servers: [{ ...LLAMA, models: [], embeddings: [], needs_key: true, error: 'the server answered 401: Invalid API Key' }],
+      },
+    },
+    act: async (page) => {
+      await openLocalServer(page)
+      await page.locator('button.server').first().click()
+    },
+  }),
+  S('local-server-check-failed', '/settings#nodes', 'Add a provider: a typed address that does not answer', {
+    over: {
+      ...LOCAL_SERVER_ON,
+      'POST /api/local-server/find': { pod: false, servers: [] },
+      'POST /api/local-server/check': {
+        ...LLAMA,
+        upstream: LAN,
+        name: '',
+        models: [],
+        embeddings: [],
+        error: 'no answer: Connection refused (os error 111)',
+      },
+    },
+    act: async (page) => {
+      await openLocalServer(page)
+      await page.getByPlaceholder('http://192.168.1.20:9931').fill(LAN)
+      await click(page, 'Check')
+    },
+  }),
+  S('local-server-saved', '/settings#nodes', 'Add a provider: a local server saved, waiting for the restart', {
+    over: {
+      ...LOCAL_SERVER_ON,
+      'POST /api/local-server/find': { pod: false, servers: [] },
+      'POST /api/local-server/check': { ...LLAMA, upstream: LAN },
+      'POST /api/credentials/import': { imported: ['llama-cpp'] },
+      'POST /api/providers': { created: 'llama-cpp', restart_required: true },
+    },
+    act: async (page) => {
+      await openLocalServer(page)
+      await page.getByPlaceholder('http://192.168.1.20:9931').fill(LAN)
+      await click(page, 'Check')
+      await click(page, 'Save provider')
+      await page.getByText('llama-cpp saved to node.toml').waitFor()
     },
   }),
   S('connections-editing', '/settings#channels', 'Channels: replacing a token, confirming a share', {

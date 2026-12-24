@@ -1,24 +1,29 @@
 <script lang="ts">
   // The one way a provider is added, in the redesigned Connections pane: an
   // inline expansion (never a modal, matching the rest of Settings.svelte),
-  // exactly the three options the approved mockup shows. The two subscription
+  // the options the approved mockup shows, and Local server while it is in Labs. The two subscription
   // options trigger the harness's own sign-in immediately; the third hands
   // off to the API-key/custom form, which is its own component.
   let {
     showCustom = true,
+    showLocal = false,
     busy = false,
     onAnthropic,
     onOpenAI,
     onCustom,
+    onLocal,
     onCancel,
   }: {
     /** False on a peer node: custom-provider creation is loopback-only, so
         only the two subscription sign-ins are offered there. */
     showCustom?: boolean
+    /** Local server, in Labs, and on the serving node only for the same reason. */
+    showLocal?: boolean
     busy?: boolean
     onAnthropic: () => void
     onOpenAI: () => void
     onCustom: () => void
+    onLocal: () => void
     onCancel: () => void
   } = $props()
 </script>
@@ -46,6 +51,16 @@
       <span class="txt">
         <b>API key / custom</b>
         <span>Anthropic, OpenAI, or any OpenAI-compatible endpoint — OpenRouter and the rest.</span>
+      </span>
+      <span class="go">continue →</span>
+    </button>
+  {/if}
+  {#if showLocal}
+    <button class="choice" onclick={onLocal} disabled={busy}>
+      <span class="mark"></span>
+      <span class="txt">
+        <b>Local server</b>
+        <span>llama.cpp, Ollama or LM Studio, on this node's machine or your network.</span>
       </span>
       <span class="go">continue →</span>
     </button>

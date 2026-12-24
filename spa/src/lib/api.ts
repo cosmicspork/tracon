@@ -4,6 +4,7 @@
 import type { NameKind } from './names'
 import type { AttachmentUpload, StagedAttachment } from './attachments'
 import type { ReviewThread, createBody } from './reviewThreads'
+import type { FoundServers, LocalServer } from './local-server'
 import type {
   NewSchedule,
   Schedule,
@@ -1136,6 +1137,13 @@ export const api = {
       through `patchNodeConfig`, with the operator's word for it. */
   createProvider: (body: { name: string; upstream: string; shape: string; credential: string; login?: string | null }) =>
     call<{ created: string; restart_required: boolean }>('POST', '/api/providers', body),
+  /** Model servers on the serving node's own machine. An admin action, as
+      the check below is. */
+  findLocalServers: () => call<FoundServers>('POST', '/api/local-server/find'),
+  /** List the models at a typed URL. A server that refused or did not answer
+      is an answer, with its `error`. */
+  checkLocalServer: (upstream: string, key: string) =>
+    call<LocalServer>('POST', '/api/local-server/check', key ? { upstream, key } : { upstream }),
   /** Change the channels one of a provider's sign-ins serves: the one held
       under `signIn`, or the only one when it is empty. */
   setProviderChannels: (name: string, channels: string[], signIn = '') =>

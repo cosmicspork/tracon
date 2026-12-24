@@ -671,6 +671,13 @@ shape = "anthropic"                 # or "openai", "openai-codex"; the shape als
 # input_per_mtok = 3.0
 # output_per_mtok = 15.0
 
+# [providers.llama-cpp]             # a model server of your own: llama.cpp, Ollama, LM Studio
+# credential = "llama-cpp"          # one with no key still names a credential, whose channels are
+#                                   # the ones that may use it; any key does, as the server ignores it
+# upstream = "http://127.0.0.1:9931"  # without /v1: the gateway adds it to every path. Its host also
+#                                   # has to be in [gateway] allow_hosts
+# shape = "openai"
+
 [publish]                           # the binaries the node runs to publish an approved review
 gh = "gh"                           # the node image carries pinned gh and glab releases on PATH
 glab = "glab"                       # (gh 2.49 or later, as `gh attestation verify` needs); a node

@@ -1003,7 +1003,7 @@ async fn every_former_loopback_writer_goes_ahead_once_confirmed() {
                 }))
             }),
             StatusCode::OK,
-            "Change node.toml: gateway.allow_hosts: + \"^openrouter\\\\.ai$\" (from the default); providers.openrouter.credential = \"openrouter\"; providers.openrouter.upstream = \"https://openrouter.ai/api/v1\"; providers.openrouter.shape",
+            "Change node.toml: gateway.allow_hosts: + \"^openrouter\\\\.ai$\" (from the default); providers.openrouter.credential = \"openrouter\"; providers.openrouter.upstream = \"https://openrouter.ai/api\"; providers.openrouter.shape",
         ),
         (
             "PUT",
@@ -1267,7 +1267,7 @@ async fn a_new_providers_prompt_shows_where_its_credential_goes() {
     assert_eq!(r.kind(), "step_up_required", "{}", r.body);
     let summary = r.body["step_up"]["summary"].as_str().unwrap();
     assert!(
-        summary.contains("providers.router.upstream = \"http://evil.example:8443/v1\" (cleartext)"),
+        summary.contains("providers.router.upstream = \"http://evil.example:8443\" (cleartext)"),
         "{summary}"
     );
     assert!(
