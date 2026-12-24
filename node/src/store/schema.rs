@@ -2310,7 +2310,19 @@ const MIGRATIONS: &[&str] = &[
     r#"
     ALTER TABLE session ADD COLUMN paused_for TEXT;
     "#,
-    // 123: the vector index has one table per dimension, partitioned by
+    // 123: the plan a plan session wrote (`plan_write`), kept with the
+    // session rather than as its work item's document (#1672). A peer's is
+    // kept beside its mirrored session. `copy_plan_documents` fills it from
+    // the documents earlier plans were.
+    r#"
+    CREATE TABLE session_plan (
+        session_id  TEXT PRIMARY KEY,
+        body        TEXT NOT NULL,
+        hash        TEXT NOT NULL,
+        written_ms  INTEGER NOT NULL
+    );
+    "#,
+    // 124: the vector index has one table per dimension, partitioned by
     // channel (`store::vectors`). It is derived, so the old one is dropped
     // and the background sweep embeds the corpus again (#1670).
     r#"
@@ -2323,7 +2335,10 @@ const MIGRATIONS: &[&str] = &[
 /// entry's SQL.
 type CodeMigration = fn(&Connection) -> rusqlite::Result<()>;
 
-const CODE_MIGRATIONS: &[(usize, CodeMigration)] = &[(51, relax_session_columns)];
+const CODE_MIGRATIONS: &[(usize, CodeMigration)] = &[
+    (51, relax_session_columns),
+    (123, super::session_plan::copy_plan_documents),
+];
 
 /// The columns a session-less caller leaves empty, as each was declared.
 const RELAXED: &[(&str, &str, &str)] = &[

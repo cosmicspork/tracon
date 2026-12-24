@@ -65,7 +65,8 @@ pub const RESERVED: &[Reserved] = &[
     Reserved {
         kind: PLAN,
         label: "Plan",
-        description: "a plan; `plan-<item id>` written in a plan session is that item's plan",
+        description:
+            "a plan kept for people to read; a plan session's own goes with it (`plan_write`)",
     },
     Reserved {
         kind: SHOWN,
@@ -737,7 +738,7 @@ pub async fn call(
                 None,
             )
             .map_err(|e| e.to_string())?;
-            plan_artifact(access, ctx, &node_id, slug, &doc).await?;
+            plan_artifact(access, ctx, slug, &doc).await?;
             Ok(json!({ "slug": doc.slug, "hash": doc.hash, "format": doc.format }))
         }
         DOC_EDIT => {
@@ -767,7 +768,7 @@ pub async fn call(
                 None,
             )
             .map_err(|e| e.to_string())?;
-            plan_artifact(access, ctx, &node_id, slug, &doc).await?;
+            plan_artifact(access, ctx, slug, &doc).await?;
             Ok(json!({
                 "slug": doc.slug, "hash": doc.hash, "format": doc.format, "applied": applied,
             }))
@@ -808,31 +809,26 @@ pub async fn call(
     }
 }
 
-/// A plan session's write of its own plan document is the phase's artifact:
-/// record it on the item and end the plan session once this turn is over.
+/// A plan session an older release told to write its plan as its item's
+/// document (`corpus::work::plan_slug`) still can: what it writes there is
+/// kept as the session's plan, as `plan_write` keeps one, and ends the phase.
 async fn plan_artifact(
     access: &SessionAccess,
     ctx: &CallContext,
-    node_id: &str,
     slug: &str,
     doc: &DocumentRow,
 ) -> Result<(), String> {
     let session = ctx
         .session_id()
-        .and_then(|id| access.store.get_session(id).ok().flatten());
-    if let Some((session_id, item)) = session
+        .and_then(|id| access.store.get_session(id).ok().flatten())
         .filter(|s| s.phase == "plan")
-        .and_then(|s| s.work_item_id.clone().map(|item| (s.id, item)))
-        .filter(|(_, item)| corpus::work::plan_slug(item) == slug)
-    {
-        corpus::work::set_plan(&access.store, access.manager.bus(), node_id, &item, slug)
-            .map_err(|e| e.to_string())?;
-        access.manager.record_event(
-            &session_id,
-            crate::session::state::event_kind::PLAN_ARTIFACT,
-            json!({ "slug": slug, "hash": doc.hash, "work_item_id": item }),
-        );
-        access.manager.phase_done(&session_id).await;
+        .filter(|s| {
+            s.work_item_id
+                .as_deref()
+                .is_some_and(|item| corpus::work::plan_slug(item) == slug)
+        });
+    if let Some(session) = session {
+        crate::plans::write(&access.manager, &session, &doc.body).await?;
     }
     Ok(())
 }

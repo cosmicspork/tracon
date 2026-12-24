@@ -160,7 +160,8 @@ pub struct Item {
     pub title: String,
     pub state: String,
     pub body: String,
-    /// The plan written for it, by its document slug.
+    /// The plan an older release wrote for it, by its document slug. One its
+    /// session wrote is in the brief, and `plan_read` returns it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<String>,
 }
@@ -171,6 +172,7 @@ impl Item {
         let plan = item
             .phase_plan_slug
             .clone()
+            .filter(|_| matches!(store.item_plan(&item.id), Ok(None)))
             .filter(|slug| store.doc_get(&item.channel, slug).ok().flatten().is_some());
         Some(Self {
             id: item.id,
@@ -471,6 +473,13 @@ pub fn brief(store: &Store, old: &SessionRow) -> String {
                 q.prompt.replace('\n', "\n  ")
             ));
         }
+    }
+    if let Ok(Some(plan)) = store.session_plan(&old.id) {
+        out.push_str(&format!(
+            "\n## The plan it wrote · {}\n\n{}\n",
+            saved::utc(plan.written_ms),
+            plan.body
+        ));
     }
     let reviews = store.reviews_of_session(&old.id).unwrap_or_default();
     if !reviews.is_empty() {

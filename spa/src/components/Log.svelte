@@ -468,7 +468,7 @@
           {shownEventLine(p)}
         {:else if e.kind === 'plan_artifact'}
           <span class="ink">plan written</span> <span class="op">·</span>
-          <PlanLink channel={String(p.channel ?? '')} slug={String(p.slug)} /> <span class="op">·</span> ends the phase
+          {#if p.slug}<PlanLink channel={String(p.channel ?? '')} slug={String(p.slug)} /> <span class="op">·</span>{' '}{/if}ends the phase
         {:else if e.kind === 'work_closed'}
           work closed{p.summary ? ` · ${p.summary}` : ''}
         {:else if e.kind === 'forge_follow'}

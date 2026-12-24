@@ -82,6 +82,7 @@ import type {
   RepoNeeds,
   ReviewHistoryPage,
   ReviewSummary,
+  SessionPlan,
   ShownWork,
   ReviewOutputs,
   ReviewDraft,
@@ -500,6 +501,8 @@ export const api = {
       /** Absent from a node that predates `show_work`. */
       shown_work?: ShownWork[]
       summary?: ReviewSummary | null
+      /** The plan it wrote. Absent from older nodes. */
+      plan?: SessionPlan | null
       /** What this session's reviews put on the forge. Absent from older nodes. */
       publications?: { review_id: string; url: string }[]
       /** The repositories it reads beside its own. Absent from older nodes. */

@@ -1502,6 +1502,8 @@ async fn each_phase_lists_exactly_its_tools_of_the_channels() {
         "work_discover",
         "pr_status",
         "run_wait",
+        "plan_write",
+        "plan_read",
         // A proposal of layouts or flows, shown in tracon only.
         "show_work",
     ] {
@@ -1536,13 +1538,14 @@ async fn each_phase_lists_exactly_its_tools_of_the_channels() {
     assert_eq!(exec, narrowed(&|n| !Tools::NOT_EXECUTE.contains(&n)));
     // A verdict is a review session's account of someone else's change,
     // closing the item is the operator's, and starting or stopping other
-    // sessions directs work an ordinary session does not; everything else is
-    // the execute session's to use.
+    // sessions directs work an ordinary session does not, and the plan is a
+    // plan session's to write; everything else is the execute session's.
     let withheld = [
         "review_verdict",
         "work_close",
         "session_start",
         "session_stop",
+        "plan_write",
     ];
     for withheld in withheld {
         assert!(

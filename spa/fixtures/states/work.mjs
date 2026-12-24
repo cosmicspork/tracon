@@ -124,13 +124,13 @@ const order = (items) => [
 
 // The ledger every item page reads for titles, and the list screen's default.
 const ledger = order([
-  item({ id: ID.limits, title: 'Add per-channel rate limits', priority: 2, phase_plan_slug: 'plan-rate-limits', created_ms: -2 * D }),
-  item({ id: ID.retry, title: 'Retry queue for failed pushes', priority: 1, phase_plan_slug: 'plan-retry-queue', created_ms: -3 * D, session_id: SID.run, updated_ms: -40 * M }),
+  item({ id: ID.limits, title: 'Add per-channel rate limits', priority: 2, phase_plan_slug: 'plan-rate-limits', planned: true, created_ms: -2 * D }),
+  item({ id: ID.retry, title: 'Retry queue for failed pushes', priority: 1, phase_plan_slug: 'plan-retry-queue', planned: true, created_ms: -3 * D, session_id: SID.run, updated_ms: -40 * M }),
   item({ id: ID.export, title: 'Nightly export of the docs corpus to object storage', discovered_from: ID.limits, discovered_by_session: SID.exec1, created_ms: -35 * M }),
   item({ id: ID.alert, title: 'Alert when the retry queue stalls', deps: [ID.retry], readiness: { state: 'blocked', by: [{ kind: 'open', id: ID.retry }] }, created_ms: -2 * D }),
   item({ id: ID.mesh, title: 'Mirror review verdicts to the hub', deps: ['5b1e7c3f0a9d2486'], readiness: { state: 'blocked', by: [{ kind: 'unknown', id: '5b1e7c3f0a9d2486' }] }, created_ms: -6 * D }),
-  item({ id: ID.metrics, title: 'Metrics rollups per channel', priority: 5, phase_plan_slug: 'plan-metrics-rollups', created_ms: -9 * H }),
-  item({ id: ID.cookies, title: 'Session cookies over remember-me tokens', state: 'closed', priority: 1, phase_plan_slug: 'plan-session-cookies', closed_by_session: SID.exec2, readiness: { state: 'closed' }, created_ms: -4 * D, updated_ms: -25 * H }),
+  item({ id: ID.metrics, title: 'Metrics rollups per channel', priority: 5, phase_plan_slug: 'plan-metrics-rollups', planned: true, created_ms: -9 * H }),
+  item({ id: ID.cookies, title: 'Session cookies over remember-me tokens', state: 'closed', priority: 1, phase_plan_slug: 'plan-session-cookies', planned: true, closed_by_session: SID.exec2, readiness: { state: 'closed' }, created_ms: -4 * D, updated_ms: -25 * H }),
   item({ id: ID.docsync, title: 'Sync document edits between peers', state: 'closed', readiness: { state: 'closed' }, created_ms: -12 * D, updated_ms: -8 * D }),
 ])
 const titleOf = Object.fromEntries(ledger.map((i) => [i.id, i]))
@@ -182,7 +182,7 @@ const planned = item({
   title: 'Add per-channel rate limits',
   body: 'The gateway refuses over-ceiling calls but nothing smooths bursts.\n\nAdd a token bucket per channel in front of the broker. Keep it in memory; no new table.',
   priority: 2,
-  phase_plan_slug: 'plan-rate-limits',
+  phase_plan_slug: 'plan-rate-limits', planned: true,
   created_ms: -2 * D,
 })
 const planSession = session({ id: SID.plan, phase: 'plan', end_reason: 'phase_done', tokens_used: 186_000, budget_tokens: 400_000, created_ms: -26 * H })
@@ -337,6 +337,7 @@ const states = [
             title: i % 5 === 0 ? `${longTitle} (${i})` : ['Retry queue for failed pushes', 'Metrics rollups per channel', 'Mirror review verdicts to the hub', 'Keep the verdict bar in reach on long diffs'][i % 4],
             priority: i < 3 ? 12 - i : i % 4,
             phase_plan_slug: i % 2 ? `plan-item-${i}` : null,
+            planned: i % 2 === 1,
             deps: blocked ? [depId] : [],
             readiness: blocked ? { state: 'blocked', by: [{ kind: 'unknown', id: depId }] } : { state: 'ready' },
             discovered_from: i % 6 === 1 ? ID.limits : null,
@@ -839,7 +840,7 @@ const states = [
         priority: 9,
         deps,
         readiness: { state: 'blocked', by: deps.map((id) => ({ kind: 'open', id })) },
-        phase_plan_slug: 'plan-rework-publication-path-from-the-credential-holding-node',
+        phase_plan_slug: 'plan-rework-publication-path-from-the-credential-holding-node', planned: true,
         discovered_from: ID.limits,
         discovered_by_session: SID.exec1,
       })
