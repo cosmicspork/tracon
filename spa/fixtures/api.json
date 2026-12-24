@@ -681,6 +681,7 @@
       "discovered_from": null,
       "discovered_by_session": null,
       "phase_plan_slug": "plan-retry-queue",
+      "planned": true,
       "closed_by_session": null,
       "created_ms": -260000000,
       "updated_ms": -86400000,
@@ -706,6 +707,7 @@
         "discovered_from": null,
         "discovered_by_session": null,
         "phase_plan_slug": "plan-rate-limits",
+        "planned": true,
         "closed_by_session": null,
         "created_ms": -180000000,
         "updated_ms": -2700000,
@@ -726,6 +728,7 @@
         "discovered_from": null,
         "discovered_by_session": null,
         "phase_plan_slug": "plan-retry-queue",
+        "planned": true,
         "closed_by_session": null,
         "created_ms": -260000000,
         "updated_ms": -86400000,
@@ -794,6 +797,7 @@
         "discovered_from": null,
         "discovered_by_session": null,
         "phase_plan_slug": "plan-session-cookies",
+        "planned": true,
         "closed_by_session": "s-old",
         "created_ms": -350000000,
         "updated_ms": -90000000,
@@ -817,6 +821,7 @@
       "discovered_from": null,
       "discovered_by_session": null,
       "phase_plan_slug": "plan-rate-limits",
+      "planned": true,
       "closed_by_session": null,
       "created_ms": -180000000,
       "updated_ms": -2700000,
@@ -842,6 +847,7 @@
         "discovered_from": null,
         "discovered_by_session": null,
         "phase_plan_slug": "plan-retry-queue",
+        "planned": true,
         "closed_by_session": null,
         "created_ms": -260000000,
         "updated_ms": -86400000,
@@ -898,8 +904,8 @@
       }
     ]
   },
-  "/api/sessions/s-run/links": {"channel": "personal", "task": {"id": "wi-2", "title": "Add per-channel rate limits", "state": "open"}, "plan": "plan-rate-limits", "sessions": [{"id": "s-run", "phase": "execute", "state": "waiting_on_you", "end_reason": null, "continued_from": null, "created_ms": -2700000}], "reviews": [], "branch": "feat/rate-limits"},
-  "/api/work/wi-2/links": {"channel": "personal", "task": {"id": "wi-2", "title": "Add per-channel rate limits", "state": "open"}, "plan": "plan-rate-limits", "sessions": [{"id": "s-run", "phase": "execute", "state": "waiting_on_you", "end_reason": null, "continued_from": null, "created_ms": -2700000}], "reviews": [], "branch": "feat/rate-limits"},
+  "/api/sessions/s-run/links": {"channel": "personal", "task": {"id": "wi-2", "title": "Add per-channel rate limits", "state": "open"}, "plan": {"session": null, "slug": "plan-rate-limits", "hash": "e1e1"}, "sessions": [{"id": "s-run", "phase": "execute", "state": "waiting_on_you", "end_reason": null, "continued_from": null, "created_ms": -2700000}], "reviews": [], "branch": "feat/rate-limits"},
+  "/api/work/wi-2/links": {"channel": "personal", "task": {"id": "wi-2", "title": "Add per-channel rate limits", "state": "open"}, "plan": {"session": null, "slug": "plan-rate-limits", "hash": "e1e1"}, "sessions": [{"id": "s-run", "phase": "execute", "state": "waiting_on_you", "end_reason": null, "continued_from": null, "created_ms": -2700000}], "reviews": [], "branch": "feat/rate-limits"},
   "/api/usage": {
     "since_ms": -2592000000,
     "until_ms": null,
@@ -1016,7 +1022,7 @@
       {
         "kind": "plan",
         "label": "Plan",
-        "description": "a plan; `plan-<item id>` written in a plan session is that item's plan",
+        "description": "a plan kept for people to read; a plan session's own goes with it (`plan_write`)",
         "working_note": false,
         "reserved": true
       },

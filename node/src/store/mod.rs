@@ -56,6 +56,7 @@ pub mod rollups;
 pub mod schedule;
 pub mod services;
 pub mod session_agents;
+pub mod session_plan;
 pub mod setting_records;
 pub mod shown;
 pub mod snapshot;
@@ -2331,7 +2332,21 @@ impl Store {
                 origin_seq
             ],
         )?;
-        Ok((n == 1).then(|| conn.last_insert_rowid()))
+        if n == 0 {
+            return Ok(None);
+        }
+        let seq = conn.last_insert_rowid();
+        // A peer's plan is kept here as its own is there: an execute session
+        // on the same work may start on this node.
+        if e.kind == crate::session::state::event_kind::PLAN_ARTIFACT {
+            if let Some(body) = e.payload["body"].as_str() {
+                session_plan::put(
+                    &conn,
+                    &session_plan::SessionPlanRow::new(&e.session_id, body, e.at_ms),
+                )?;
+            }
+        }
+        Ok(Some(seq))
     }
 
     /// The highest origin seq mirrored for a peer's session, if any.

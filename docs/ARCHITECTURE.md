@@ -2448,16 +2448,30 @@ it.
 
 **Work items are an opt-in structure, not a requirement.** A plain prompt starts
 an execute session claiming no item, plan, or review lifecycle at all. Naming an
-item is what turns structural enforcement on: the `plan` phase requires one,
-picking an item for `execute` gates on its plan artifact existing (a channel
-binding can waive that), and closing the item ends the session that held it.
+item is what turns structural enforcement on: picking an item for `execute` gates
+on its plan being written (a channel binding can waive that), and closing the item
+ends the session that held it. A plan session starts from an item or from a prompt
+alone.
 Context rot is mitigated by mechanism where the workflow opts in, not by a line
 in a markdown file a plain session never claimed to follow.
+
+**A plan belongs to the session that wrote it.** A plan session ends by calling
+`plan_write`, which keeps the plan in `session_plan` (one per session, replaced when it
+is written again) and records `plan_artifact` with its body, which is also how the
+channel's other nodes learn it (`Store::append_mirrored_event`). The execute session finds
+it along its lineage: from `continued_from` back to the nearest session that wrote one,
+else the latest plan a session of its item wrote (`plans::find`). The execute gate, the
+orientation's reserved tier and `plan_read` all read it that way. Older releases wrote
+the plan as the document `plan-<item id>` and named it on the item as `phase_plan_slug`:
+the migration copies each onto the session that wrote it, the document is still read
+where no session is known to have, and nothing writes the slug now. A schedule's plan run
+starts on its prompt and writes no item.
 
 **What a piece of work is linked to is recorded state, and its actions are few.**
 An item's sessions are the ones that held it. A plain session's are its lineage, meaning
 what it continued and what continued it. The links routes (`/api/work/{id}/links`,
-`/api/sessions/{id}/links`) give the task, its plan document, those sessions (phase,
+`/api/sessions/{id}/links`) give the task, the plan (the session that
+wrote it and its hash), those sessions (phase,
 state, end reason), their reviews with the request each was published as and its forge
 state, and the latest branch: nothing derived and no next step. A session page offers,
 by state alone, Execute and End after a plan session wrote its plan; Continue and End
