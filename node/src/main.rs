@@ -5840,25 +5840,6 @@ async fn work_command(cmd: WorkCommand) -> Result<()> {
     }
 }
 
-/// Whether the channel holds the document: a plan slug on an item whose
-/// document was since removed is no plan.
-async fn doc_exists(channel: &str, slug: &str) -> Result<bool> {
-    match node_call(
-        reqwest::Method::GET,
-        &format!("/api/docs/{}/{}", urlencode(channel), urlencode(slug)),
-        None,
-        None,
-    )
-    .await
-    {
-        Ok(_) => Ok(true),
-        Err(e) => match e.downcast_ref::<NodeRefusal>() {
-            Some(r) if r.status == reqwest::StatusCode::NOT_FOUND => Ok(false),
-            _ => Err(e),
-        },
-    }
-}
-
 /// The branch of an item's most recent session, from `GET /api/work/{id}`'s
 /// `sessions`.
 fn latest_branch(sessions: &serde_json::Value) -> Option<String> {
@@ -5977,10 +5958,7 @@ async fn work_start(a: WorkStart) -> Result<()> {
     let (phase, phase_chosen) = match a.phase {
         Some(p) => (p, false),
         None => {
-            let planned = match item["phase_plan_slug"].as_str() {
-                Some(slug) => doc_exists(&channel, slug).await?,
-                None => false,
-            };
+            let planned = item["planned"].as_bool().unwrap_or(false);
             (if planned { "execute" } else { "plan" }.to_string(), true)
         }
     };

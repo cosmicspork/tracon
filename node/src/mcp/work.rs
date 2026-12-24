@@ -246,6 +246,7 @@ fn item_json(
         v["body"] = json!(item.body);
         v["discovered_from"] = json!(item.discovered_from);
         v["plan"] = json!(item.phase_plan_slug);
+        v["planned"] = json!(view.planned);
         v["created_ms"] = json!(item.created_ms);
         v["updated_ms"] = json!(item.updated_ms);
     }
@@ -795,6 +796,7 @@ pub async fn call(
                     .map(|v| v.readiness)
                     .unwrap_or(tracon_sync::work::Readiness::Ready),
                 session_id: None,
+                planned: false,
                 item: updated,
             };
             Ok(item_json(cfg, &view, &names, false))

@@ -827,6 +827,7 @@ pub(crate) fn carried_note(carried: &[ReviewRow]) -> String {
 fn kickoff(
     phase: Phase,
     item: Option<&tracon_sync::work::WorkItem>,
+    plan: Option<&crate::plans::Plan>,
     review_id: Option<&str>,
 ) -> Option<String> {
     let named = |item: &tracon_sync::work::WorkItem| {
@@ -837,17 +838,17 @@ fn kickoff(
             let item = item?;
             Some(format!(
                 "Plan work item {}. It is described in your orientation. Read what you need, \
-                 then write the plan as document `{}` with `doc_write`.",
+                 then write the plan with `{}`.",
                 named(item),
-                crate::corpus::work::plan_slug(&item.id),
+                crate::mcp::plan::WRITE,
             ))
         }
         Phase::Execute => {
             let item = item?;
-            let plan = match item.phase_plan_slug.as_deref() {
-                Some(slug) => format!(
-                    "Follow its plan, document `{slug}`: your orientation carries it, and \
-                     `doc_read` returns it whole."
+            let plan = match plan {
+                Some(plan) => format!(
+                    "Follow its plan: your orientation carries it, and {} returns it whole.",
+                    plan.read_with()
                 ),
                 None => "It is described in your orientation.".to_string(),
             };
@@ -904,8 +905,6 @@ pub enum SessionError {
     UnknownChannel(String),
     #[error("channel {0} is archived: bring it back to start work on it again")]
     ChannelArchived(String),
-    #[error("a plan session needs a task: pass work_item_id (ready ids: tracon work ready)")]
-    WorkItemRequired,
     #[error("task is not ready: {0}")]
     NotReady(String),
     #[error("task is already held by session {0}")]
@@ -3931,6 +3930,16 @@ impl Manager {
         // workspace sessions use the execute harness mode without claiming an
         // item, plan, or review lifecycle.
         let mut held_item = None;
+        // The plan an execute session works from: that of the session it
+        // continues, or its item's.
+        let plan = match spec.phase {
+            Phase::Execute => crate::plans::find(
+                &self.store,
+                spec.continued_from.as_deref(),
+                spec.work_item_id.as_deref(),
+            )?,
+            _ => None,
+        };
         if let Some(item_id) = spec
             .work_item_id
             .as_deref()
@@ -3981,20 +3990,10 @@ impl Manager {
             let requires_plan = bindings["phases"]["execute"]["requires_plan"]
                 .as_bool()
                 .unwrap_or(true);
-            if spec.phase == Phase::Execute && requires_plan {
-                let planned = view
-                    .item
-                    .phase_plan_slug
-                    .as_deref()
-                    .and_then(|slug| self.store.doc_get(&spec.channel, slug).ok().flatten())
-                    .is_some();
-                if !planned {
-                    return Err(SessionError::PlanRequired(item_id.to_string()));
-                }
+            if spec.phase == Phase::Execute && requires_plan && plan.is_none() {
+                return Err(SessionError::PlanRequired(item_id.to_string()));
             }
             held_item = Some(view.item);
-        } else if spec.phase == Phase::Plan {
-            return Err(SessionError::WorkItemRequired);
         }
         // Starting work is one action. A session the node starts on an item
         // or a review is sent its kickoff as the first prompt, rather than
@@ -4004,7 +4003,12 @@ impl Manager {
         // words and not the operator's.
         let kickoff = match spec.initial_prompt.as_deref() {
             Some(prompt) if !prompt.trim().is_empty() => None,
-            _ => kickoff(spec.phase, held_item.as_ref(), spec.review_id.as_deref()),
+            _ => kickoff(
+                spec.phase,
+                held_item.as_ref(),
+                plan.as_ref(),
+                spec.review_id.as_deref(),
+            ),
         };
         // A new workspace starts from the node's own clone of a forge
         // repository, named by its identity, at the forge's default branch or
@@ -5352,11 +5356,12 @@ impl Manager {
                 .work_item_id
                 .as_deref()
                 .and_then(|i| self.store.work_get(i).ok().flatten());
-            let plan_body = item
-                .as_ref()
-                .and_then(|i| i.phase_plan_slug.as_deref())
-                .and_then(|slug| self.store.doc_get(&spec.channel, slug).ok().flatten())
-                .map(|d| d.body);
+            let plan = match spec.phase {
+                Phase::Execute => {
+                    crate::plans::find(&self.store, Some(id), spec.work_item_id.as_deref())?
+                }
+                _ => None,
+            };
             let ready = self
                 .store
                 .work_ready(&spec.channel, project.as_ref().map(|p| p.id.as_str()))
@@ -5426,7 +5431,7 @@ impl Manager {
                     worktree: "/work",
                     phase: spec.phase.as_str(),
                     item: item.as_ref(),
-                    plan_body: plan_body.as_deref(),
+                    plan: plan.as_ref(),
                     ready: &ready,
                     review: review
                         .as_ref()
@@ -8460,7 +8465,7 @@ impl crate::review::checks::Cancel for Stopping<'_> {
 mod tests {
     use super::*;
 
-    fn item(plan: Option<&str>) -> tracon_sync::work::WorkItem {
+    fn item() -> tracon_sync::work::WorkItem {
         tracon_sync::work::WorkItem {
             id: "0123456789abcdef".into(),
             channel: "personal".into(),
@@ -8475,7 +8480,7 @@ mod tests {
             discovered_by_lane: None,
             origin_plugin: None,
             origin_ref: None,
-            phase_plan_slug: plan.map(str::to_string),
+            phase_plan_slug: None,
             closed_by_session: None,
             created_ms: 0,
             updated_ms: 0,
@@ -8485,12 +8490,12 @@ mod tests {
 
     #[test]
     fn a_plain_session_has_no_kickoff() {
-        assert_eq!(kickoff(Phase::Execute, None, None), None);
+        assert_eq!(kickoff(Phase::Execute, None, None, None), None);
     }
 
     #[test]
     fn an_execute_session_without_a_plan_starts_on_the_item_alone() {
-        let text = kickoff(Phase::Execute, Some(&item(None)), None).unwrap();
+        let text = kickoff(Phase::Execute, Some(&item()), None, None).unwrap();
         let name = crate::names::task("0123456789abcdef");
         assert!(
             text.contains(&format!("**Add the ledger** (`{name}`)")),
@@ -8501,7 +8506,7 @@ mod tests {
 
     #[test]
     fn a_review_session_is_told_which_review_and_how_to_answer() {
-        let text = kickoff(Phase::Review, None, Some("r-1")).unwrap();
+        let text = kickoff(Phase::Review, None, None, Some("r-1")).unwrap();
         assert!(text.contains("`r-1`"), "{text}");
         assert!(text.contains("`review_verdict`"), "{text}");
         // The workspace is the candidate's files, not a checkout.

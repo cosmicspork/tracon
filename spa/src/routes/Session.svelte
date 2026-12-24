@@ -4,6 +4,7 @@
   import Log from '../components/Log.svelte'
   import DecisionCard from '../components/DecisionCard.svelte'
   import SubagentRoster from '../components/SubagentRoster.svelte'
+  import SessionPlan from '../components/SessionPlan.svelte'
   import ShownWork from '../components/ShownWork.svelte'
   import WorkLinksRow from '../components/WorkLinksRow.svelte'
   import { sessionActions } from '../lib/workLinks'
@@ -42,6 +43,7 @@
     type FilesSync,
     type SignInWait,
     type SetupRebuild,
+    type SessionPlan as WrittenPlan,
     type SessionUsage,
     type ShownWork as ShownWorkItem,
   } from '../lib/types'
@@ -157,6 +159,8 @@
   const followLooks = $derived(store.events.filter((e) => e.kind === 'forge_follow').length)
   let questions = $state<OperatorQuestion[]>([])
   let shownWork = $state<ShownWorkItem[]>([])
+  /** The plan it wrote, for a plan session. */
+  let plan = $state<WrittenPlan | null>(null)
   let publications = $state<{ review_id: string; url: string }[]>([])
   /** The other repositories it has beside its own, read-only. */
   let alsoRead = $state<AlsoRead[]>([])
@@ -179,6 +183,8 @@
     signInWait = result.sign_in_wait ?? null
     setupRebuild = result.setup_rebuild ?? null
     shownWork = result.shown_work ?? []
+    // Read every tick: kept as it is while unchanged, so its scroll holds.
+    if (result.plan?.hash !== plan?.hash) plan = result.plan ?? null
     publications = result.publications ?? []
     alsoRead = result.also_read ?? []
   }
@@ -188,6 +194,7 @@
   $effect(() => {
     void store.open(id)
     restored = false
+    plan = null
     readError = null
     budgetInput = null
     editingBudget = false
@@ -441,6 +448,8 @@
   const acts = $derived(
     session && !continuedAs ? sessionActions(session, links) : { execute: false, continue: false, end: false },
   )
+  /** Its plan is on the page with Execute and End beneath it, rather than in the header. */
+  const planShown = $derived(plan !== null && acts.execute)
   /** End the work: close its task, or put a plain session away. */
   async function endWork() {
     if (continuing) return
@@ -533,6 +542,22 @@
   )
 </script>
 
+{#snippet executeAction()}
+  {#if acts.execute}
+    <button class="btn p" onclick={() => void carryOn()} disabled={continuing || unreachable !== null}
+      title="start an execute session on the plan this one wrote, in its workspace">Execute</button
+    >
+  {/if}
+{/snippet}
+
+{#snippet endAction()}
+  {#if acts.end}
+    <button class="lnk" onclick={() => void endWork()} disabled={continuing || unreachable !== null}
+      title={links?.task ? 'close the task' : 'put this work away'}>End</button
+    >
+  {/if}
+{/snippet}
+
 {#if !session && readError?.missing}
   <div class="banner crit">not found <b>· no session <Name kind="session" {id} /></b> <a class="lnk" href="/sessions">All sessions</a></div>
 {:else if !session && readError}
@@ -581,21 +606,13 @@
       </div>
     </div>
     <span class="side">
-      {#if acts.execute}
-        <button class="btn p" onclick={() => void carryOn()} disabled={continuing || unreachable !== null}
-          title="start an execute session on the plan this one wrote, in its workspace">Execute</button
-        >
-      {/if}
+      {#if !planShown}{@render executeAction()}{/if}
       {#if acts.continue}
         <button class="btn p" onclick={() => void carryOn()} disabled={continuing || unreachable !== null}
           title="carry the work on from this session's workspace; type a new direction once it runs">Continue</button
         >
       {/if}
-      {#if acts.end}
-        <button class="lnk" onclick={() => void endWork()} disabled={continuing || unreachable !== null}
-          title={links?.task ? 'close the task' : 'put this work away'}>End</button
-        >
-      {/if}
+      {#if !planShown}{@render endAction()}{/if}
       {#if canCompact || compactRunning}
         <button
           class="lnk"
@@ -683,6 +700,19 @@
        sessions, review, request and branch. Read again with each look at the
        request, since a merge moves no state here. -->
   <WorkLinksRow sessionId={id} stamp={`${session.state}:${publications.length}:${followLooks}`} bind:links />
+
+  {#if plan}
+    {#if planShown}
+      <SessionPlan {plan}>
+        {#snippet actions()}
+          {@render executeAction()}
+          {@render endAction()}
+        {/snippet}
+      </SessionPlan>
+    {:else}
+      <SessionPlan {plan} />
+    {/if}
+  {/if}
 
   {#if session.legacy_ms}
     <div class="banner dim">

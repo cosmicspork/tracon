@@ -237,7 +237,6 @@ impl Store {
         id: &str,
         outcome: &str,
         session_id: Option<&str>,
-        work_item_id: Option<&str>,
         detail: Option<&str>,
     ) -> Result<()> {
         let ended = matches!(outcome, FAILED | SUCCEEDED | SKIPPED).then(now_ms);
@@ -245,11 +244,10 @@ impl Store {
         conn.execute(
             "UPDATE schedule_run SET outcome = ?2,
                 session_id = COALESCE(?3, session_id),
-                work_item_id = COALESCE(?4, work_item_id),
-                detail = COALESCE(?5, detail),
-                ended_ms = COALESCE(?6, ended_ms)
+                detail = COALESCE(?4, detail),
+                ended_ms = COALESCE(?5, ended_ms)
               WHERE id = ?1",
-            params![id, outcome, session_id, work_item_id, detail, ended],
+            params![id, outcome, session_id, detail, ended],
         )?;
         Ok(())
     }

@@ -603,14 +603,13 @@ async fn work_start_executes_once_a_plan_exists_on_the_latest_sessions_branch() 
     }
     // A plan slug whose document is gone is no plan.
     let slug = tracon::corpus::work::plan_slug(&id);
-    tracon::corpus::work::set_plan(
-        store,
-        node.state.manager.bus(),
-        &node.state.node_id,
-        &id,
-        &slug,
-    )
-    .unwrap();
+    store
+        .conn()
+        .execute(
+            "UPDATE work_item SET phase_plan_slug = ?1 WHERE id = ?2",
+            [&slug, &id],
+        )
+        .unwrap();
     let (ok, _, stderr) = work_start(&node, &dir, &[&id]).await;
     assert!(ok, "{stderr}");
     assert_eq!(posted(&node)[0]["phase"], "plan");
@@ -1026,7 +1025,7 @@ async fn session_start_prints_the_nodes_refusal_and_fails() {
     let (node, dir) = work_node("session-start-refused").await;
     let elsewhere = state::scratch("cli-session-start-refused-cwd");
 
-    // A plan session needs a work item; the node says so.
+    // A budget below zero is no budget; the node says so.
     let (ok, stdout, stderr) = session_start(
         &node,
         &dir,
@@ -1036,15 +1035,13 @@ async fn session_start_prints_the_nodes_refusal_and_fails() {
             "plan it",
             "--repo",
             "github.com/example/widgets",
-            "--phase",
-            "plan",
+            "--budget=-1",
         ],
     )
     .await;
     assert!(!ok, "{stdout}");
     assert_eq!(posted(&node).len(), 1);
-    let refusal = tracon::session::SessionError::WorkItemRequired.to_string();
-    assert!(stderr.contains(&refusal), "{stderr}");
+    assert!(stderr.contains("budget must not be negative"), "{stderr}");
     assert!(!stdout.contains("started"), "{stdout}");
 }
 

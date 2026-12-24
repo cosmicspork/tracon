@@ -46,6 +46,7 @@ pub mod node_list;
 pub mod node_target;
 pub mod notify;
 pub mod oauth;
+pub mod plans;
 pub mod plugin;
 pub mod plugin_move;
 pub mod plugin_owner;

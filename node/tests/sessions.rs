@@ -381,7 +381,7 @@ async fn a_session_needs_a_ready_item_and_execute_needs_its_plan() {
         .as_str()
         .unwrap()
         .contains("no task"));
-    // A plan session without a task says which field carries it.
+    // A plan session needs no task: it starts from its prompt.
     let (st, body) = h
         .call(
             "POST",
@@ -389,11 +389,9 @@ async fn a_session_needs_a_ready_item_and_execute_needs_its_plan() {
             Some(spec(json!({"phase": "plan"}))),
         )
         .await;
-    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
-    assert!(body["error"]["message"]
-        .as_str()
-        .unwrap()
-        .contains("pass work_item_id"));
+    assert_eq!(st, StatusCode::CREATED, "{body}");
+    assert_eq!(body["phase"], "plan");
+    assert!(body["work_item_id"].is_null());
 }
 
 #[tokio::test]
@@ -3610,21 +3608,7 @@ async fn orientation_on(
     .unwrap();
     // An execute session carries out the item's plan, so there is one.
     if phase == Phase::Execute {
-        let slug = tracon::corpus::work::plan_slug(&item.id);
-        tracon::corpus::write(
-            &store,
-            &Bus::new(),
-            "n1",
-            "personal",
-            "document",
-            tracon_sync::ChangeOp::Upsert,
-            &slug,
-            json!({"channel": "personal", "slug": slug, "kind": "plan",
-                   "title": "Plan", "body": "Add the table, then the view.",
-                   "pinned": false, "hash": "p", "created_ms": now_ms(), "updated_ms": now_ms()}),
-        )
-        .unwrap();
-        tracon::corpus::work::set_plan(&store, &Bus::new(), "n1", &item.id, &slug).unwrap();
+        plan_by_an_earlier_session(&store, &item.id);
     }
     let row = manager
         .create_with(
@@ -3707,7 +3691,6 @@ async fn a_plan_session_starts_on_its_item_without_a_nudge() {
     // Held for the test: dropping the fake's sender reads as the harness exiting.
     let Orientation {
         store,
-        item,
         row,
         adapter: _adapter,
         ..
@@ -3717,12 +3700,7 @@ async fn a_plan_session_starts_on_its_item_without_a_nudge() {
         text.starts_with("Plan work item **Add the ledger**"),
         "{text}"
     );
-    let slug = tracon::corpus::work::plan_slug(&item.id);
-    assert!(
-        text.contains(&format!("`{slug}`")),
-        "the plan document is named: {text}"
-    );
-    assert!(text.contains("`doc_write`"), "{text}");
+    assert!(text.contains("`plan_write`"), "{text}");
     // Said to be the node's, so the transcript does not show it as typed.
     let prompt = store
         .events_after(&row.id, 0, 500)
@@ -3735,7 +3713,29 @@ async fn a_plan_session_starts_on_its_item_without_a_nudge() {
     tracon::session::materialize::remove(&row.id);
 }
 
-/// An execute session's kickoff names the plan document it follows.
+/// A plan an earlier plan session of the item wrote.
+fn plan_by_an_earlier_session(store: &Store, item: &str) {
+    let mut planner = support::rows::session_row(&format!("planner-{item}"), "n1", "personal");
+    planner.phase = "plan".into();
+    planner.state = "closed".into();
+    planner.work_item_id = Some(item.into());
+    store.insert_session(&planner).unwrap();
+    store
+        .put_session_plan(&tracon::store::session_plan::SessionPlanRow::new(
+            &planner.id,
+            "Add the table, then the view.",
+            now_ms(),
+        ))
+        .unwrap();
+}
+
+/// How many execute sessions there are: all but the planner before them.
+fn execute_sessions(store: &Store) -> usize {
+    let sessions = store.list_sessions(None).unwrap();
+    sessions.iter().filter(|s| s.phase == "execute").count()
+}
+
+/// An execute session's kickoff says how to read the plan it follows.
 #[tokio::test]
 async fn an_execute_session_starts_on_its_plan_without_a_nudge() {
     let Orientation {
@@ -3773,21 +3773,7 @@ async fn an_execute_session_starts_on_its_plan_without_a_nudge() {
         },
     )
     .unwrap();
-    let slug = tracon::corpus::work::plan_slug(&item.id);
-    tracon::corpus::write(
-        &store,
-        &bus,
-        "n1",
-        "personal",
-        "document",
-        tracon_sync::ChangeOp::Upsert,
-        &slug,
-        json!({"channel": "personal", "slug": slug, "kind": "plan",
-               "title": "Plan", "body": "Add the table, then the view.",
-               "pinned": false, "hash": "p", "created_ms": now_ms(), "updated_ms": now_ms()}),
-    )
-    .unwrap();
-    tracon::corpus::work::set_plan(&store, &bus, "n1", &item.id, &slug).unwrap();
+    plan_by_an_earlier_session(&store, &item.id);
     let row = manager
         .create_with(
             tracon::session::NewSession {
@@ -3826,7 +3812,7 @@ async fn an_execute_session_starts_on_its_plan_without_a_nudge() {
         text.starts_with("Carry out work item **Ship the ledger**"),
         "{text}"
     );
-    assert!(text.contains(&format!("document `{slug}`")), "{text}");
+    assert!(text.contains("`plan_read`"), "{text}");
     assert!(text.contains("`submit_review`"), "{text}");
     tracon::session::materialize::remove(&planning.id);
     tracon::session::materialize::remove(&row.id);
@@ -3913,7 +3899,6 @@ async fn a_session_starts_with_its_orientation_recorded() {
         repo,
         origin_url,
         store,
-        item,
         row,
         ..
     } = orientation("recorded").await;
@@ -3968,8 +3953,7 @@ async fn a_session_starts_with_its_orientation_recorded() {
     assert!(text.contains("## Work\n"), "{text}");
     assert!(text.contains("**Add the ledger**"), "{text}");
     assert!(text.contains("plan session"), "{text}");
-    let slug = tracon::corpus::work::plan_slug(&item.id);
-    assert!(text.contains(&slug), "{text}");
+    assert!(text.contains("`plan_write`"), "{text}");
     // Never in the worktree: the harness gets it as a mounted system-prompt
     // file (see `materialize`), and the scratch directory is cleaned with the
     // session, so only the repository is asserted here.
@@ -3986,9 +3970,7 @@ async fn a_session_starts_with_its_orientation_recorded() {
 #[tokio::test]
 async fn pinned_documents_do_not_cost_a_session_its_task_or_its_directives() {
     state::isolate();
-    let Orientation {
-        store, item, row, ..
-    } = orientation_with("crowded", None, 4).await;
+    let Orientation { store, row, .. } = orientation_with("crowded", None, 4).await;
 
     let mut found = None;
     for _ in 0..300 {
@@ -4012,10 +3994,7 @@ async fn pinned_documents_do_not_cost_a_session_its_task_or_its_directives() {
     assert!(text.contains("## Work\n"), "{text}");
     assert!(text.contains("**Add the ledger**"), "{text}");
     assert!(text.contains("plan session"), "{text}");
-    assert!(
-        text.contains(&tracon::corpus::work::plan_slug(&item.id)),
-        "{text}"
-    );
+    assert!(text.contains("`plan_write`"), "{text}");
     assert!(text.contains("review-before-publish"), "{text}");
     assert!(
         text.contains("(directive) run just test before every commit"),
@@ -4046,8 +4025,44 @@ async fn pinned_documents_do_not_cost_a_session_its_task_or_its_directives() {
     tracon::session::materialize::remove(&row.id);
 }
 
+/// Writing the plan keeps it on the session that wrote it and ends the phase,
+/// and nothing is written on the item or among the documents.
 #[tokio::test]
-async fn writing_the_plan_document_ends_the_plan_phase() {
+async fn writing_the_plan_ends_the_plan_phase() {
+    let (store, item, session) =
+        plan_written_with("plan", |_| ("plan_write", json!({"body": PLAN}))).await;
+    assert_eq!(item.phase_plan_slug, None);
+    let slug = tracon::corpus::work::plan_slug(&item.id);
+    assert!(store.doc_get("personal", &slug).unwrap().is_none());
+    let latest = store.item_plan(&item.id).unwrap().unwrap();
+    assert_eq!(latest.session_id, session);
+}
+
+/// An agent that still writes the plan as the item's document, as an older
+/// release told it to, has written its plan too.
+#[tokio::test]
+async fn writing_the_plan_as_the_items_document_still_ends_the_plan_phase() {
+    let (store, item, _) = plan_written_with("plan-document", |item| {
+        let slug = tracon::corpus::work::plan_slug(item);
+        ("doc_write", json!({"slug": slug, "body": PLAN}))
+    })
+    .await;
+    assert_eq!(item.phase_plan_slug, None);
+    let slug = tracon::corpus::work::plan_slug(&item.id);
+    assert_eq!(
+        store.doc_get("personal", &slug).unwrap().unwrap().body,
+        PLAN
+    );
+}
+
+const PLAN: &str = "# Plan\n\n1. Do it.";
+
+/// Run a plan session until the tool call `write` gives (from the item's id)
+/// has ended it, and check the plan is kept on it.
+async fn plan_written_with(
+    tag: &str,
+    write: impl FnOnce(&str) -> (&'static str, Value),
+) -> (Arc<Store>, tracon_sync::work::WorkItem, String) {
     state::isolate();
     let Orientation {
         store,
@@ -4058,8 +4073,8 @@ async fn writing_the_plan_document_ends_the_plan_phase() {
         item,
         row,
         ..
-    } = orientation("plan").await;
-    let slug = tracon::corpus::work::plan_slug(&item.id);
+    } = orientation(tag).await;
+    let (tool, arguments) = write(&item.id);
     for _ in 0..300 {
         if store.get_session(&row.id).unwrap().unwrap().state == "running" {
             break;
@@ -4084,13 +4099,16 @@ async fn writing_the_plan_document_ends_the_plan_phase() {
         &harness_app,
         &row.id,
         &token,
-        json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"doc_write","arguments":{"slug": slug, "body": "# Plan\n\n1. Do it."}}}),
+        json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name": tool, "arguments": arguments}}),
     )
     .await;
     assert_eq!(st, StatusCode::OK);
     assert_ne!(v["result"]["isError"], true, "{v}");
-    let planned = store.work_get(&item.id).unwrap().unwrap();
-    assert_eq!(planned.phase_plan_slug.as_deref(), Some(slug.as_str()));
+    let kept = store
+        .session_plan(&row.id)
+        .unwrap()
+        .expect("a plan is kept");
+    assert_eq!(kept.body, PLAN);
     let mut ended = None;
     for _ in 0..300 {
         let s = store.get_session(&row.id).unwrap().unwrap();
@@ -4101,14 +4119,17 @@ async fn writing_the_plan_document_ends_the_plan_phase() {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     assert_eq!(ended.as_deref(), Some("phase_done"));
-    let kinds: Vec<String> = store
+    let said = store
         .events_after(&row.id, 0, 500)
         .unwrap()
         .into_iter()
-        .map(|e| e.kind)
-        .collect();
-    assert!(kinds.contains(&"plan_artifact".to_string()), "{kinds:?}");
+        .find(|e| e.kind == "plan_artifact")
+        .expect("the plan is in the session's log");
+    assert_eq!(said.payload["hash"], kept.hash);
+    assert_eq!(said.payload["body"], PLAN);
     tracon::session::materialize::remove(&row.id);
+    let item = store.work_get(&item.id).unwrap().unwrap();
+    (store, item, row.id)
 }
 
 // ---- a session's turn ends on an open wait ------------------------------
@@ -4268,11 +4289,7 @@ impl Held {
     }
 
     fn write_plan(&self) -> impl std::future::Future<Output = Value> + '_ {
-        let slug = tracon::corpus::work::plan_slug(&self.o.item.id);
-        self.tool(
-            "doc_write",
-            json!({"slug": slug, "body": "# Plan\n\n1. Do it."}),
-        )
+        self.tool("plan_write", json!({"body": "# Plan\n\n1. Do it."}))
     }
 
     /// A review (or, with `kind` "report", a report) this session submitted,
@@ -7951,7 +7968,7 @@ async fn an_ended_session_is_asked_again_in_its_own_conversation() {
     assert_eq!(resumed[0]["from_state"], "closed");
     assert_eq!(resumed[0]["end_reason"], "killed_user");
     assert_eq!(
-        o.store.list_sessions(None).unwrap().len(),
+        execute_sessions(&o.store),
         1,
         "nothing was added to the lineage"
     );
@@ -8534,7 +8551,7 @@ async fn a_restart_continue_reopens_in_place() {
     })
     .await;
     assert_eq!(s.continued_from, None);
-    assert_eq!(o.store.list_sessions(None).unwrap().len(), 1);
+    assert_eq!(execute_sessions(&o.store), 1);
     assert_eq!(
         adapter.resumed.lock().unwrap().last().cloned(),
         Some(Some("fake".into()))
@@ -8661,7 +8678,7 @@ async fn at_start_a_session_left_in_its_sandbox_is_carried_on_and_any_other_remo
         "on its own conversation"
     );
     assert_eq!(
-        o.store.list_sessions(None).unwrap().len(),
+        execute_sessions(&o.store),
         1,
         "nothing was added to the lineage"
     );

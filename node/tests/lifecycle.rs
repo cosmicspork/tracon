@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 use support::harness::{harness, Harness};
 use support::http::call;
 use support::rows::{review_row, session_row};
+use tracon::store::session_plan::SessionPlanRow;
 use tracon::store::{now_ms, NewEvent, SessionRow};
 
 fn ended(id: &str, at: i64, end: &str, from: Option<&str>) -> SessionRow {
@@ -44,7 +45,8 @@ fn new_item(h: &Harness, title: &str, deps: Vec<String>) -> tracon_sync::work::W
     .unwrap()
 }
 
-/// What a plan session leaves behind: the plan document, linked to the item.
+/// What a plan session of an older release left behind: the plan as a
+/// document its item points at. Nothing writes one now; it is still read.
 fn write_plan(h: &Harness, item: &str) -> String {
     let slug = tracon::corpus::work::plan_slug(item);
     tracon::corpus::write(
@@ -60,8 +62,21 @@ fn write_plan(h: &Harness, item: &str) -> String {
                "pinned": false, "hash": "p", "created_ms": now_ms(), "updated_ms": now_ms()}),
     )
     .unwrap();
-    tracon::corpus::work::set_plan(&h.store, &h.bus, "n1", item, &slug).unwrap();
+    h.store
+        .conn()
+        .execute(
+            "UPDATE work_item SET phase_plan_slug = ?1 WHERE id = ?2",
+            [slug.as_str(), item],
+        )
+        .unwrap();
     slug
+}
+
+/// The plan `session` wrote with `plan_write`.
+fn session_plan(h: &Harness, session: &str, body: &str) {
+    h.store
+        .put_session_plan(&SessionPlanRow::new(session, body, now_ms()))
+        .unwrap();
 }
 
 async fn ready(h: &Harness) {
@@ -137,10 +152,20 @@ async fn a_tasks_links_name_its_plan_and_sessions() {
     ] {
         let (st, v) = call(&h.operator, "GET", &uri, None).await;
         assert_eq!(st, StatusCode::OK, "{v}");
-        assert_eq!(v["plan"], slug.as_str(), "{v}");
+        assert_eq!(v["plan"]["slug"], slug.as_str(), "{v}");
+        assert_eq!(v["plan"]["session"], Value::Null, "{v}");
         assert_eq!(v["sessions"][0]["id"], "p");
         assert_eq!(v["sessions"][0]["phase"], "plan");
     }
+    // The session's own plan is the one that counts once it has one.
+    session_plan(&h, "p", "Add the table.");
+    let (_, v) = call(&h.operator, "GET", "/api/sessions/p/links", None).await;
+    assert_eq!(v["plan"]["session"], "p", "{v}");
+    assert_eq!(v["plan"].get("slug"), None, "{v}");
+    assert_eq!(
+        v["plan"]["hash"],
+        tracon::corpus::hash_body("Add the table.")
+    );
     let (st, _) = call(&h.operator, "GET", "/api/work/nope/links", None).await;
     assert_eq!(st, StatusCode::NOT_FOUND);
 }
@@ -272,7 +297,7 @@ async fn continuing_a_written_plan_executes_it() {
         .map(|(text, _)| text)
         .unwrap_or_default();
     assert!(note.starts_with("Carry out work item"), "{note}");
-    assert!(note.contains(&format!("document `{slug}`")), "{note}");
+    assert!(note.contains(&format!("`doc_read` for `{slug}`")), "{note}");
     assert!(note.contains("`submit_review`"), "{note}");
 
     let other = new_item(&h, "Build the ledger", vec![]);
@@ -283,6 +308,74 @@ async fn continuing_a_written_plan_executes_it() {
     let (st, row) = call(&h.operator, "POST", "/api/sessions/q/continue", None).await;
     assert_eq!(st, StatusCode::CREATED, "{row}");
     assert_eq!(row["phase"], "plan");
+}
+
+/// A plan needs no work item: Execute on the session that wrote it starts the
+/// next one on its words, and so does carrying on from a session further down
+/// the lineage.
+#[tokio::test]
+async fn a_plan_is_found_along_the_lineage_without_a_task() {
+    let h = harness().await;
+    ready(&h).await;
+    let mut planned = ended("p", 1, "phase_done", None);
+    planned.phase = "plan".into();
+    h.store.insert_session(&planned).unwrap();
+    session_plan(&h, "p", "Add the table, then the view.");
+
+    let (st, row) = call(&h.operator, "POST", "/api/sessions/p/continue", None).await;
+    assert_eq!(st, StatusCode::CREATED, "{row}");
+    assert_eq!(row["phase"], "execute");
+    assert_eq!(row["continued_from"], "p");
+    assert_eq!(row["work_item_id"], Value::Null);
+    let note = h
+        .store
+        .get_draft(row["id"].as_str().unwrap())
+        .unwrap()
+        .map(|(text, _)| text)
+        .unwrap_or_default();
+    assert!(note.starts_with("Carry out the plan session"), "{note}");
+    assert!(note.contains("`plan_read`"), "{note}");
+
+    // Two hops down, past a session that wrote none of its own.
+    let mut first = ended("e1", 2, "killed_user", Some("p"));
+    first.phase = "execute".into();
+    let mut second = ended("e2", 3, "killed_user", Some("e1"));
+    second.phase = "execute".into();
+    h.store.insert_session(&first).unwrap();
+    h.store.insert_session(&second).unwrap();
+    let (st, v) = call(&h.operator, "GET", "/api/sessions/e2/links", None).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert_eq!(v["plan"]["session"], "p", "{v}");
+    let (st, row) = call(&h.operator, "POST", "/api/sessions/e2/continue", None).await;
+    assert_eq!(st, StatusCode::CREATED, "{row}");
+    assert_eq!(row["phase"], "execute");
+
+    // A nearer plan wins over one further up.
+    session_plan(&h, "e1", "Only the view.");
+    let (_, v) = call(&h.operator, "GET", "/api/sessions/e2/links", None).await;
+    assert_eq!(v["plan"]["session"], "e1", "{v}");
+}
+
+/// Execute on a task is refused while neither the lineage nor the task has a
+/// plan, and starts once a session of the task wrote one.
+#[tokio::test]
+async fn execute_on_a_task_is_refused_without_a_plan() {
+    let h = harness().await;
+    ready(&h).await;
+    let item = new_item(&h, "Lay the schema", vec![]);
+    let mut planned = ended("p", 1, "phase_done", None);
+    planned.phase = "plan".into();
+    planned.work_item_id = Some(item.id.clone());
+    h.store.insert_session(&planned).unwrap();
+    let start = json!({ "channel": "personal", "repo_path": "forge.invalid/o/r",
+                        "phase": "execute", "work_item_id": item.id, "model": "m/a" });
+    let (st, v) = call(&h.operator, "POST", "/api/sessions", Some(start.clone())).await;
+    assert!(st.is_client_error(), "{st} {v}");
+    assert!(v.to_string().contains("execute needs a plan"), "{v}");
+
+    session_plan(&h, "p", "Add the table.");
+    let (st, v) = call(&h.operator, "POST", "/api/sessions", Some(start)).await;
+    assert_eq!(st, StatusCode::CREATED, "{v}");
 }
 
 /// A review the operator sent back for changes outlives the attempt that

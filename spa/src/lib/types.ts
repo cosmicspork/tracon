@@ -1496,6 +1496,7 @@ export interface WorkItem {
   origin_plugin?: string | null
   /** That plugin's own reference for the item; opaque to the node. */
   origin_ref?: string | null
+  /** The document an older release wrote the item's plan as; `planned` says whether it has one. */
   phase_plan_slug: string | null
   closed_by_session: string | null
   /** The change the item's work was last published as. */
@@ -1512,7 +1513,12 @@ export type Blocker = { kind: 'open'; id: string } | { kind: 'unknown'; id: stri
 export type Readiness = { state: 'ready' } | { state: 'blocked'; by: Blocker[] } | { state: 'closed' }
 
 /** The ledger view: the item, its derived readiness, and the session holding it. */
-export type WorkView = WorkItem & { readiness: Readiness; session_id: string | null }
+export type WorkView = WorkItem & {
+  readiness: Readiness
+  session_id: string | null
+  /** A plan was written for it, by a session of it or as an older release's document. */
+  planned?: boolean
+}
 
 export interface CeilingInfo {
   usage_today: number
@@ -2820,14 +2826,22 @@ export interface RepoReadiness {
   publish: PathReadiness
 }
 
+/** The plan a plan session wrote: its Markdown, whole. */
+export interface SessionPlan {
+  hash: string
+  body: string
+  written_ms: number
+}
+
 /** Everything a session or a task is linked to, as recorded (`/api/sessions/{id}/links`,
  *  `/api/work/{id}/links`). A session of a task links as that task's work; a plain
  *  session as its lineage. Nothing derived: no next step. */
 export interface WorkLinks {
   channel: string
   task: { id: string; title: string; state: string } | null
-  /** The task's plan document's slug, once it is written. */
-  plan: string | null
+  /** The plan, once it is written: the session that wrote it, or (`session` null) the
+   *  document an older release wrote it as. */
+  plan: { session: string | null; slug?: string; hash: string } | null
   sessions: { id: string; phase: string; state: string; end_reason: string | null; continued_from: string | null; created_ms: number }[]
   reviews: {
     id: string

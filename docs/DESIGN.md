@@ -147,7 +147,7 @@ request for changes.
 
 **Start a session.** Channel (under its ceiling) → repository (recents, managed
 clones, browse-a-forge, or a typed path) → optionally a work item from the ready
-list (picking one gates its `execute` phase on the item's plan existing, unless
+list (picking one gates its `execute` phase on the item's plan being written, unless
 the channel binding waives it; naming none starts a plain, item-free session) →
 model (optional — a name here wins as `explicit`; empty falls through the
 channel's phase binding, then the channel's own binding, then the node's model

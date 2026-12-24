@@ -66,6 +66,9 @@ export const NODE_TOOLS = new Set([
   'job_trace',
   'job_play',
   'deploy',
+  // the plan
+  'plan_write',
+  'plan_read',
   // documents, memory, databases
   'doc_read',
   'doc_search',
@@ -267,6 +270,10 @@ function callLine(tool: string, rawInput: unknown): string {
       return `Start job ${job}`
     case 'deploy':
       return `Deploy job ${job}`
+    case 'plan_write':
+      return 'Write the plan'
+    case 'plan_read':
+      return 'Read the plan'
     case 'doc_read':
       return sp('Read document', str(a.slug))
     case 'doc_search':
