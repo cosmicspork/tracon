@@ -177,23 +177,21 @@ async fn ask(client: &reqwest::Client, base: &str, key: Option<&str>) -> Server 
     let listed = list["data"]
         .as_array()
         .filter(|entries| entries.iter().all(|m| m["id"].is_string()));
-    let Some(entries) = listed else {
+    if listed.is_none() {
         server.error = Some("what answered there is not a list of models".into());
         return server;
-    };
-    server.models = catalogue::parse_openai(&list)
+    }
+    let (embeddings, models): (Vec<_>, Vec<_>) = catalogue::parse_openai(&list)
+        .into_iter()
+        .partition(|m| m.embedding);
+    server.models = models
         .into_iter()
         .map(|m| Model {
             id: m.id,
             context: m.context,
         })
         .collect();
-    server.embeddings = entries
-        .iter()
-        .filter_map(|m| m["id"].as_str())
-        .filter(|id| !server.models.iter().any(|m| m.id == *id))
-        .map(str::to_string)
-        .collect();
+    server.embeddings = embeddings.into_iter().map(|m| m.id).collect();
     server
 }
 
