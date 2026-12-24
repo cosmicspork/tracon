@@ -364,26 +364,10 @@ pub fn record_change_state(
     Ok(Some(item))
 }
 
-/// The document a plan session writes for an item: `plan-<id prefix>`.
+/// The document an older release's plan session wrote for an item:
+/// `plan-<id prefix>`. A plan is kept with its session now (`crate::plans`).
 pub fn plan_slug(item_id: &str) -> String {
     format!("plan-{}", &item_id[..12.min(item_id.len())])
-}
-
-/// Record the plan artifact a plan session wrote for an item.
-pub fn set_plan(
-    store: &Store,
-    bus: &Bus,
-    site: &str,
-    id: &str,
-    slug: &str,
-) -> Result<WorkItem, WorkError> {
-    let mut item = store
-        .work_get(id)?
-        .ok_or_else(|| WorkError::Missing(id.into()))?;
-    item.phase_plan_slug = Some(slug.to_string());
-    item.updated_ms = now_ms();
-    put(store, bus, site, &item)?;
-    Ok(item)
 }
 
 /// Tombstone an item.

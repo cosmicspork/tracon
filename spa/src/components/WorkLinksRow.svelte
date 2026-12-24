@@ -1,5 +1,5 @@
 <script lang="ts">
-  // One row of everything a session or a task is linked to: Task · Plan doc ·
+  // One row of everything a session or a task is linked to: Task · Plan ·
   // Sessions · Review · pull or merge request · Branch, the page it is on not
   // linked to itself. Read from the node's links route, recorded state only.
   // `links` is bound so the page can choose its actions from the same read.
@@ -45,7 +45,7 @@
     if (group === 'Sessions') return ICON.execute
     if (group === 'Branch') return ICON.branch
     if (l.text === 'Task') return ICON.plan_update
-    if (l.text === 'Plan doc') return ICON.read
+    if (l.text === 'Plan') return ICON.read
     if (l.text === 'Review') return ICON.pull_request
     if (l.external) return ICON.merged
     return ICON.read

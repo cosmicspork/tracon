@@ -193,7 +193,7 @@
       <dt>Project</dt>
       <dd>{projectName(item, projects) ?? 'none'}</dd>
       <!-- A written plan and the branch are in the links row above. -->
-      {#if !item.phase_plan_slug}
+      {#if !item.planned}
         <dt>Plan</dt>
         <dd>none yet · a plan session writes it</dd>
       {/if}
@@ -353,12 +353,12 @@
         {#if ws === 'insession' && item.session_id}
           <a class="btn p" href="/sessions/{item.session_id}">Open session</a>
         {:else}
-          <a class="btn" class:p={!item.phase_plan_slug} href="/?item={item.id}&phase=plan">{item.phase_plan_slug ? 'Plan again' : 'Plan'}</a>
+          <a class="btn" class:p={!item.planned} href="/?item={item.id}&phase=plan">{item.planned ? 'Plan again' : 'Plan'}</a>
           {#if from}
-            <button class="btn" class:p={!!item.phase_plan_slug} disabled={busy} onclick={execute}
+            <button class="btn" class:p={!!item.planned} disabled={busy} onclick={execute}
               title="from {nameOf('session', from)}'s workspace">Execute</button
             >
-          {:else if item.phase_plan_slug}
+          {:else if item.planned}
             <a class="btn p" href="/?item={item.id}&phase=execute">Execute</a>
           {:else}
             <button class="btn" disabled title="needs a plan">Execute · needs a plan</button>

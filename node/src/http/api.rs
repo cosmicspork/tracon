@@ -77,7 +77,6 @@ impl From<SessionError> for ApiError {
             | SessionError::BadBudget
             | SessionError::BudgetSpent(_)
             | SessionError::UnknownChannel(_)
-            | SessionError::WorkItemRequired
             | SessionError::NotReady(_)
             | SessionError::InSession(_)
             | SessionError::PlanRequired(_)
@@ -1485,9 +1484,7 @@ pub(super) async fn import_staged(
         (None, None) => None,
     };
     let mut phase = match moving {
-        Some(source) if source.phase == Phase::Plan.as_str() && work_item_id.is_some() => {
-            Phase::Plan
-        }
+        Some(source) if source.phase == Phase::Plan.as_str() => Phase::Plan,
         _ => Phase::Execute,
     };
     // A fork takes the task it was given, or a new one made for it here
@@ -2680,6 +2677,10 @@ pub async fn get_session(
             .into_iter()
             .filter(|shown| !crate::mcp::show::is_note(&shown.row))
             .collect::<Vec<_>>(),
+        // The plan it wrote, whole.
+        "plan": s.store().session_plan(&id)?.map(|plan| {
+            json!({ "hash": plan.hash, "body": plan.body, "written_ms": plan.written_ms })
+        }),
         // The repositories it reads beside its own, read-only.
         "also_read": s.store().also_read_of(&id)?,
     })))

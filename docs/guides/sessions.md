@@ -33,8 +33,8 @@ tracon work start 71e64e12 --phase execute --branch feat/plugin-supervisor
 
 The session starts in the item's project repository (its forge remote); an item with
 no project, or a project with no remote, needs `--repo <forge url>`. The phase is
-`plan` until the item's plan document exists, then `execute`. The branch is the one
-the item's latest session ran on, so execute carries on from the plan's branch; with
+`plan` until a session of the item has written its plan, then `execute`. The branch is the
+one the item's latest session ran on, so execute carries on from the plan's branch; with
 no earlier session the node names a new `feat/tracon-<id>` branch. The model and
 harness are left to the channel's phase binding and the node's `[harness] id` unless
 `--model` or `--harness` names them. It prints the session id, node, phase, branch,
@@ -62,7 +62,7 @@ them, with a non-zero exit, as for `work start`.
 ### Coming back to work
 
 A session page and a task page each show one row of links to what the work is linked
-to: Task, Plan doc, Sessions, Review, the pull or merge request, Branch. It is recorded
+to: Task, Plan, Sessions, Review, the pull or merge request, Branch. It is recorded
 state only, read from `GET /api/sessions/{id}/links` and `GET /api/work/{id}/links`.
 
 A session page adds a few actions beside its state, by state:
@@ -76,6 +76,15 @@ A session page adds a few actions beside its state, by state:
 
 Continue and Execute carry the work on from that session's workspace
 (`POST /api/sessions/{id}/continue`); after a written plan the new session executes it.
+
+A plan belongs to the session that wrote it. A plan session ends by calling `plan_write`
+with the plan as Markdown; written again, it replaces the one before. It needs no task:
+`tracon session start "<prompt>" --phase plan` plans from a prompt alone, and the page of a
+session that wrote one shows it above **Execute** and **End**. To change it, message the
+plan session. The execute session that carries it on is given the plan in its
+orientation, reads it whole with `plan_read`, and finds it however many sessions came
+between. A session started on a task finds the latest plan a session of that task wrote.
+A task whose plan an older release wrote as the document `plan-<item id>` still uses it.
 A new direction is typed in the message box once it runs. End closes the task, or puts
 a plain session away. A task page offers **Plan** (**Plan again** once a plan exists),
 **Execute**, which starts from the last session's workspace when there is one, and
@@ -108,9 +117,8 @@ missed time, and then waits for its next time after now. A one-off is removed on
 run has started or been refused; its run, and the session, are kept.
 
 A run is an ordinary start, under the same policy, gates, budget and review as any
-other. An execute run sends the prompt as its first message; a plan run first writes a
-task named after the schedule and holding the prompt, as **plan first** in the composer
-does. The session's log opens with a `scheduled_start` event naming the schedule, the
+other. Every run sends the prompt as its first message; a plan run ends once its plan is
+written, for you to **Execute**, and writes no task. The session's log opens with a `scheduled_start` event naming the schedule, the
 run and its rule. A start the node refuses (a channel at its daily ceiling, no usable
 model, a runtime it cannot use) is a failed run carrying the refusal's words, and
 starts nothing.
@@ -419,8 +427,7 @@ registries that entry's `egress` names and nothing else.
 Before its first prompt every session is handed one orientation, assembled by the
 node and mounted read-only. Nothing about it is a file in the worktree, and nothing
 in it can be edited from inside the session. A session started on a work item or a
-review is then sent a one-line kickoff as that first prompt (plan this item into its
-plan document, carry it out following its plan, or review this change), so starting
+review is then sent a one-line kickoff as that first prompt (plan this item, carry it out following its plan, or review this change), so starting
 work is one action; a plain session waits for the prompt you give it.
 
 It has two parts, and the split is the point. The **system orientation** is

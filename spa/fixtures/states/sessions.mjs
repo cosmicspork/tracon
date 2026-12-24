@@ -137,7 +137,7 @@ function opening(sid, o = {}) {
       'user_prompt',
       o.prompt
         ? { text: o.prompt }
-        : { text: 'Carry out work item **Per-channel rate limits in the gateway** (`wi-2…`). Follow its plan, document `plan-rate-limits`: your orientation carries it, and `doc_read` returns it whole. Commit the work in the worktree and call `submit_review` when it is ready.', origin: 'kickoff' },
+        : { text: 'Carry out work item **Per-channel rate limits in the gateway** (`wi-2…`). Follow its plan: your orientation carries it, and `doc_read` returns it whole. Commit the work in the worktree and call `submit_review` when it is ready.', origin: 'kickoff' },
       t + 60000,
     ),
   ]
@@ -454,6 +454,13 @@ const S = {
     context_used: 191000,
   }),
 }
+/** What the plan session wrote, and its links: the plan is its own. */
+const PLAN = {
+  hash: 'e1'.repeat(32),
+  written_ms: -99000000,
+  body: '# Draft, try and propose a repository entry from a session\n\n## What changes\n\n1. `repo_setup_draft` reads the checkout and writes an entry.\n2. `repo_setup_try` builds it and runs its checks.\n3. `repo_setup_propose` puts it to the operator.\n\n## How it is verified\n\nA stub forge, a repository with a `Dockerfile`, and one without.\n\n## Unsure\n\nWhether a trial keeps its image after it fails.\n',
+}
+const PLANNED = continuation(S.plan, { decisions: { plan: 'plan', answered: [] } })
 const CONTINUED = session('0b1c2d3e-4f50-4617-8829-3a4b5c6d7e8f', { state: 'running', turn_active: 1, continued_from: S.restart.id, branch: S.restart.branch, created_ms: -900000, updated_ms: -10000, tokens_used: 61000 })
 const RESUMED_FROM_SUSPEND = session('1c2d3e4f-5061-4728-9930-4b5c6d7e8f90', { state: 'running', continued_from: S.suspended.id, branch: S.suspended.branch, created_ms: -600000, updated_ms: -20000, tokens_used: 22000 })
 
@@ -1468,27 +1475,11 @@ export default [
     api: page(S.plan, {
       events: [
         ...opening(S.plan.id, { phase: 'plan', branch: 'plan/repo-entry', prompt: 'Plan how a session drafts, tries and proposes a repository entry.' }),
-        ev(S.plan.id, 'plan_artifact', { channel: 'personal', slug: 'plan-repo-entry-from-session' }, -99000000),
+        ev(S.plan.id, 'plan_artifact', { hash: PLAN.hash, body: PLAN.body, work_item_id: null }, -99000000),
         ending(S.plan.id, -99000000),
       ],
-      api: {
-        'GET /api/docs/personal/plan-repo-entry-from-session': {
-          id: 'doc-plan-repo-entry',
-          channel: 'personal',
-          slug: 'plan-repo-entry-from-session',
-          kind: 'plan',
-          title: 'Plan: draft, try and propose a repository entry from a session',
-          body: '# Plan\n\n1. `repo_setup_draft` reads the checkout.\n2. `repo_setup_try` runs it.\n3. `repo_setup_propose` asks the operator.\n',
-          hash: 'e1'.repeat(32),
-          format: 'markdown',
-          hlc_ms: -99000000,
-          deleted: 0,
-          archived: 0,
-          created_ms: -99000000,
-          updated_ms: -99000000,
-        },
-      },
-      continuation: continuation(S.plan),
+      detail: { plan: PLAN },
+      continuation: PLANNED,
     }),
   },
   {
@@ -1496,14 +1487,15 @@ export default [
     area: 'sessions',
     route: `/sessions/${S.plan.id}`,
     title: 'Execute after a plan is refused (409)',
-    note: 'Click Execute beside the state; the node refuses and its reason shows under the header.',
+    note: 'Click Execute beneath the plan; the node refuses and its reason shows under the header.',
     api: page(S.plan, {
       events: [...opening(S.plan.id, { phase: 'plan', branch: 'plan/repo-entry' }), ending(S.plan.id, -99000000)],
-      continuation: continuation(S.plan),
+      detail: { plan: PLAN },
+      continuation: PLANNED,
       api: { [`POST /api/sessions/${S.plan.id}/continue`]: fail(409, 'the channel is at its session limit; end a session or raise [agents] max_running') },
     }),
     act: async (page) => {
-      await page.locator('header button', { hasText: /^Execute$/ }).click()
+      await page.getByTestId('session-plan').getByRole('button', { name: 'Execute' }).click()
       await page.getByRole('alert').waitFor()
     },
   },

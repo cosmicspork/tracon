@@ -358,7 +358,8 @@ pub mod event_kind {
     /// `head_sha`, and `transfer_id` when it went to another node). The
     /// session carries on as it was.
     pub const FORKED: &str = "forked";
-    /// A plan session wrote its plan document; the item now carries its slug.
+    /// A plan session wrote its plan (`hash`, `body`, `work_item_id`). One an
+    /// older release recorded names the plan's document instead (`slug`).
     pub const PLAN_ARTIFACT: &str = "plan_artifact";
     /// The agent showed the operator its work (`id`, `title`, `format`,
     /// `head_sha`, `review_id`, `channel`, `slug`, `files`).
