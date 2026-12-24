@@ -458,7 +458,7 @@
             <code>{d.id}</code>
             <span>{d.name || d.id}{#if d.retires_at}<span class="dep" title="deprecated{d.deprecated_at ? ` since ${d.deprecated_at.slice(0, 10)}` : ''}">retires {d.retires_at.slice(0, 10)}</span>{/if}</span>
             <span>{d.context ? formatTokens(d.context) : 'not said'}</span>
-            <span>{d.efforts?.length ? d.efforts.map((e) => (e === d.default_effort ? `${e}*` : e)).join(' ') : ''}</span>
+            <span>{d.embedding ? 'embeds, for search' : d.efforts?.length ? d.efforts.map((e) => (e === d.default_effort ? `${e}*` : e)).join(' ') : ''}</span>
           </div>
         {/each}
       {:else if !list?.fetched_ms}

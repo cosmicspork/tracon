@@ -70,6 +70,10 @@ pub struct Discovered {
     pub deprecated_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retires_at: Option<String>,
+    /// It embeds text rather than answering a chat: offered for search, and
+    /// in no picker or harness list ([`merge`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub embedding: bool,
 }
 
 /// A provider's list as last fetched, and its last failure.
@@ -269,13 +273,14 @@ pub fn offered_on_channel(
 /// deprecated model stays until its `retires_at` (`now_ms`) has passed.
 /// Declarations filled in from `default_models` are a fallback for a
 /// provider never discovered, not overrides, and are dropped once one is.
+/// Embedding models are left out: nothing can hold a session on one.
 pub fn merge(provider: &Provider, catalogue: Option<&Catalogue>, now_ms: i64) -> Vec<ModelDecl> {
     let discovered = catalogue.filter(|c| provider.discover && c.known());
     let Some(catalogue) = discovered else {
         return provider
             .models
             .iter()
-            .filter(|m| !m.hidden)
+            .filter(|m| !m.hidden && !m.embeds())
             .cloned()
             .collect();
     };
@@ -321,7 +326,36 @@ pub fn merge(provider: &Provider, catalogue: Option<&Catalogue>, now_ms: i64) ->
             out.push(extra.clone());
         }
     }
-    out.retain(|m| !m.hidden);
+    let embeds = |m: &ModelDecl| {
+        catalogue.models.iter().any(|d| d.id == m.id && d.embedding)
+            || declared.iter().any(|d| d.id == m.id && d.embeds())
+    };
+    out.retain(|m| !m.hidden && !embeds(m));
+    out
+}
+
+/// The embedding models `channel` could be searched with through `provider`:
+/// the ones its sign-in there lists, and the declared ones, less any hidden.
+pub fn embedding_models(
+    broker: &crate::broker::Broker,
+    name: &str,
+    provider: &Provider,
+    channel: &str,
+    node_id: &str,
+) -> Vec<String> {
+    let listed = serving(broker, name, provider, channel, node_id)
+        .filter(|_| provider.discover)
+        .and_then(|credential| get(name, &credential))
+        .unwrap_or_default();
+    let hidden = |id: &str| provider.models.iter().any(|m| m.id == id && m.hidden);
+    let mut out: Vec<String> = Vec::new();
+    let discovered = listed.models.iter().filter(|m| m.embedding).map(|m| &m.id);
+    let declared = provider.models.iter().filter(|m| m.embeds()).map(|m| &m.id);
+    for id in discovered.chain(declared) {
+        if !hidden(id) && !out.contains(id) {
+            out.push(id.clone());
+        }
+    }
     out
 }
 
@@ -461,6 +495,7 @@ pub fn parse_anthropic(page: &Value) -> (Vec<Discovered>, Option<String>) {
                 default_effort: None,
                 parallel_tools: Some(true),
                 deprecated_at: m["deprecated_at"].as_str().map(str::to_string),
+                embedding: false,
                 retires_at: m["retires_at"].as_str().map(str::to_string),
             })
         })
@@ -507,6 +542,7 @@ pub fn parse_codex(body: &Value) -> Vec<Discovered> {
                 parallel_tools: m["supports_parallel_tool_calls"].as_bool(),
                 deprecated_at: None,
                 retires_at: None,
+                embedding: false,
             })
         })
         .collect()
@@ -515,19 +551,18 @@ pub fn parse_codex(body: &Value) -> Vec<Discovered> {
 /// An OpenAI-shaped `GET /v1/models`, read by what each entry carries:
 /// llama.cpp's router entries for the window it runs with (never the
 /// trained maximum alone), vLLM's `max_model_len`, a generic
-/// `context_length`, else the id only. llama.cpp embedding models are left
-/// out. The node never asks llama.cpp's per-model `/props`, which would load
+/// `context_length`, else the id only. Embedding models are marked. The node never asks llama.cpp's per-model `/props`, which would load
 /// the model and evict the resident one.
 pub fn parse_openai(body: &Value) -> Vec<Discovered> {
     body["data"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|m| !embedding(m))
         .filter_map(|m| {
             Some(Discovered {
                 id: m["id"].as_str()?.to_string(),
                 context: openai_context(m),
+                embedding: embedding(m),
                 ..Default::default()
             })
         })
@@ -547,8 +582,17 @@ fn args(m: &Value) -> Vec<&str> {
         .collect()
 }
 
+/// Whether the entry is an embedding model: llama.cpp's by the flag it runs
+/// with, or its alias, and OpenAI's own by name, since its list says nothing
+/// else of them.
 fn embedding(m: &Value) -> bool {
-    llamacpp(m) && args(m).contains(&"--embeddings")
+    let flagged = args(m)
+        .iter()
+        .any(|a| matches!(*a, "--embeddings" | "--embedding"));
+    let named = m["id"]
+        .as_str()
+        .is_some_and(|id| id.starts_with("text-embedding-"));
+    (llamacpp(m) && flagged) || named
 }
 
 fn openai_context(m: &Value) -> Option<u64> {
@@ -789,9 +833,12 @@ mod tests {
     }
 
     #[test]
-    fn llamacpp_reads_the_window_it_runs_and_skips_embeddings() {
+    fn llamacpp_reads_the_window_it_runs_and_marks_embeddings() {
         let models = parse_openai(&fixture("llamacpp.json"));
-        let got: Vec<_> = models.iter().map(|m| (m.id.as_str(), m.context)).collect();
+        let (embeds, chats): (Vec<_>, Vec<_>) = models.iter().partition(|m| m.embedding);
+        let ids: Vec<_> = embeds.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["Qwen/Qwen3-Embedding-0.6B-GGUF:F16"]);
+        let got: Vec<_> = chats.iter().map(|m| (m.id.as_str(), m.context)).collect();
         assert_eq!(
             got,
             [
@@ -1092,5 +1139,53 @@ mod tests {
         assert!(stripped.contains("# mine") && stripped.contains("# the model"));
         assert!(stripped.contains("context = 5") && !stripped.contains("output"));
         assert!(strip_removed_keys(&stripped).is_none());
+    }
+
+    /// An embedding model is kept, marked, and offered to no session: by what
+    /// its provider lists or by what the operator declared (#1670).
+    #[test]
+    fn embedding_models_are_kept_out_of_the_merged_list() {
+        let entry = |id: &str, args: &[&str]| {
+            serde_json::json!({
+                "id": id, "owned_by": "llamacpp", "status": { "args": args },
+            })
+        };
+        let models = parse_openai(&serde_json::json!({ "data": [
+            entry("chat", &["--ctx-size", "4096"]),
+            entry("bge", &["--embeddings"]),
+            entry("qwen-embed", &["--embedding"]),
+            { "id": "text-embedding-3-small" },
+            { "id": "declared" },
+        ]}));
+        let marked = |m: &Discovered| m.embedding.then(|| m.id.clone());
+        assert_eq!(
+            models.iter().filter_map(marked).collect::<Vec<_>>(),
+            ["bge", "qwen-embed", "text-embedding-3-small"]
+        );
+        let declares = |id: &str| ModelDecl {
+            id: id.into(),
+            min_similarity: Some(0.3),
+            ..Default::default()
+        };
+        let mut provider = Provider {
+            discover: true,
+            models: vec![
+                declares("declared"),
+                declares("unlisted"),
+                ModelDecl {
+                    id: "bge".into(),
+                    name: "BGE".into(),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let catalogue = settle(None, Ok(models), 1);
+        let ids = |p: &Provider, c: Option<&Catalogue>| -> Vec<String> {
+            merge(p, c, 2).into_iter().map(|m| m.id).collect()
+        };
+        assert_eq!(ids(&provider, Some(&catalogue)), ["chat"]);
+        provider.discover = false;
+        assert_eq!(ids(&provider, None), ["bge"], "only what says it embeds");
     }
 }

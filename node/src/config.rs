@@ -3429,6 +3429,16 @@ pub struct ModelDecl {
     /// whether discovered or declared.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hidden: bool,
+    /// For an embedding model: the cosine similarity below which a neighbour
+    /// is not a match (0.45 unless set). Setting this or
+    /// `embed_context_tokens` says the model embeds, so it is offered for
+    /// search and never to a session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_similarity: Option<f64>,
+    /// For an embedding model: the most tokens it embeds in one input (2048
+    /// unless set), as `[embed] context_tokens`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub embed_context_tokens: Option<usize>,
     /// What the provider says of it, filled in from its discovered entry
     /// (`catalogue::merge`) and never written: the efforts it supports, the
     /// one it uses by default, and when it retires.
@@ -3453,6 +3463,8 @@ impl Default for ModelDecl {
             parallel_tools: true,
             reasoning_effort: None,
             hidden: false,
+            min_similarity: None,
+            embed_context_tokens: None,
             efforts: Vec::new(),
             default_effort: None,
             retires_at: None,
@@ -3473,6 +3485,11 @@ fn is_zero(v: &u64) -> bool {
 }
 
 impl ModelDecl {
+    /// Whether the declaration says this is an embedding model.
+    pub fn embeds(&self) -> bool {
+        self.min_similarity.is_some() || self.embed_context_tokens.is_some()
+    }
+
     /// What the picker shows for this model.
     pub fn label(&self) -> &str {
         if self.name.is_empty() {

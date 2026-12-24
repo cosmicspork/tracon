@@ -256,6 +256,10 @@ pub fn router(state: AppState) -> Router {
             put(api::put_channel_bindings),
         )
         .route(
+            "/api/channels/{name}/embedding",
+            get(api::channel_embedding),
+        )
+        .route(
             "/api/channels/{name}",
             axum::routing::delete(api::delete_channel),
         )
@@ -723,7 +727,8 @@ pub fn harness_router(state: AppState) -> Router {
     let own = state.clone();
     state
         .manager
-        .set_embed_gateway(std::sync::Arc::new(move |call| {
+        .embedding()
+        .set_gateway(std::sync::Arc::new(move |call| {
             let state = own.clone();
             Box::pin(crate::gateway::model::embed_for_channel(
                 state,

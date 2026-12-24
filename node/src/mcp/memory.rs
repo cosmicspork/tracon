@@ -311,7 +311,11 @@ pub async fn call(
                     &near.hits,
                 )
                 .map_err(|e| e.to_string())?;
-            Ok(json!({ "hits": hits }))
+            let mut found = json!({ "hits": hits });
+            if near.degraded {
+                found["text_only"] = json!(true);
+            }
+            Ok(found)
         }
         RETAIN => {
             let kind = args["kind"].as_str().unwrap_or("");

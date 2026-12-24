@@ -39,6 +39,8 @@ pub struct Neighbour {
     pub offset: i64,
     pub len: i64,
     pub distance: f64,
+    /// What embedded it: distances from two models cannot be compared.
+    pub model: String,
 }
 
 /// The vector table for one dimension. `vec0` fixes the dimension at creation
@@ -245,7 +247,7 @@ impl Store {
             return Ok(Vec::new());
         }
         let mut stmt = conn.prepare(&format!(
-            "SELECT e.source_table, e.source_id, e.chunk_ix, e.offset, e.len, v.distance
+            "SELECT e.source_table, e.source_id, e.chunk_ix, e.offset, e.len, v.distance, e.model
              FROM {} v JOIN embedding e ON e.id = v.rowid
              WHERE v.embedding MATCH ?1 AND k = ?2 AND v.channel = ?3 AND v.source_table = ?4
                AND e.model = ?5
@@ -268,9 +270,42 @@ impl Store {
                     offset: r.get(3)?,
                     len: r.get(4)?,
                     distance: r.get(5)?,
+                    model: r.get(6)?,
                 })
             },
         )?;
+        rows.collect()
+    }
+
+    /// Forget everything indexed on one channel.
+    pub fn vec_forget_channel(&self, channel: &str) -> Result<usize> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        let gone = forget(&tx, "channel = ?1", params![channel])?;
+        tx.commit()?;
+        Ok(gone)
+    }
+
+    /// The length of the vectors `model` gave this channel, if any are held.
+    pub fn vec_dim(&self, channel: &str, model: &str) -> Result<Option<usize>> {
+        use rusqlite::OptionalExtension;
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT dim FROM embedding WHERE channel = ?1 AND model = ?2 LIMIT 1",
+            params![channel, model],
+            |r| r.get::<_, i64>(0),
+        )
+        .optional()
+        .map(|dim| dim.map(|d| d as usize))
+    }
+
+    /// The models the index was built with, and the length of each one's
+    /// vectors.
+    pub fn vec_models(&self) -> Result<Vec<(String, usize)>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt =
+            conn.prepare("SELECT DISTINCT model, dim FROM embedding ORDER BY model, dim")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as usize)))?;
         rows.collect()
     }
 

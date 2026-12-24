@@ -160,7 +160,7 @@ fn memory_aged(store: &Store, channel: &str, id: &str, kind: &str, body: &str, c
 }
 
 async fn query(e: &Embedder, text: &str) -> Result<Vec<f32>, tracon::embed::EmbedError> {
-    let target = e.target("personal").unwrap();
+    let target = e.target("personal").unwrap().unwrap();
     e.embed_query(&target, "personal", text).await
 }
 
@@ -881,4 +881,273 @@ async fn a_model_swapped_for_one_of_the_same_length_re_embeds() {
         stub.seen.lock().unwrap().last().unwrap()["model"],
         "another"
     );
+}
+
+// ---- a model per channel (#1670) ----
+
+/// Every call the node made through its own gateway: `(channel, model)`.
+type Calls = Arc<Mutex<Vec<(String, String)>>>;
+
+/// A node with the feature on, no `[embed]`, and providers `local` and `host`
+/// answered by the stub. A model named `…-long` answers twice the length, as
+/// `grown` says any does.
+struct PerChannel {
+    store: Arc<Store>,
+    e: Embedder,
+    stub: Stub,
+    calls: Calls,
+    grown: Arc<Mutex<bool>>,
+}
+
+async fn per_channel() -> PerChannel {
+    let (stub, base) = stub().await;
+    let mut cfg = Config::default();
+    cfg.providers.clear();
+    for (name, shape) in [
+        ("local", "openai"),
+        ("host", "openai"),
+        ("claude", "anthropic"),
+    ] {
+        cfg.providers.insert(
+            name.into(),
+            tracon::config::Provider {
+                upstream: base.clone(),
+                shape: shape.into(),
+                ..Default::default()
+            },
+        );
+    }
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    store
+        .kv_put("labs", r#"{"channel-embedding": true}"#)
+        .unwrap();
+    let calls = Calls::default();
+    let grown = Arc::new(Mutex::new(false));
+    let shared = Arc::new(tracon::embed::Shared::default());
+    let (seen, longer) = (calls.clone(), grown.clone());
+    shared.set_gateway(Arc::new(move |call: tracon::embed::Call| {
+        let (seen, longer, base) = (seen.clone(), longer.clone(), base.clone());
+        Box::pin(async move {
+            let model = serde_json::from_slice::<Value>(&call.body).unwrap()["model"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            seen.lock().unwrap().push((call.channel, model.clone()));
+            let res = reqwest::Client::new()
+                .post(format!("{base}/v1/embeddings"))
+                .header("content-type", "application/json")
+                .body(call.body)
+                .send()
+                .await
+                .map_err(|e| e.to_string())?;
+            let status = res.status().as_u16();
+            let mut body: Value = res.json().await.unwrap_or(Value::Null);
+            if model.ends_with("-long") || *longer.lock().unwrap() {
+                for d in body["data"].as_array_mut().into_iter().flatten() {
+                    let v = d["embedding"].as_array_mut().unwrap();
+                    v.extend(vec![json!(0.0); DIM]);
+                }
+            }
+            Ok((status, body.to_string().into_bytes()))
+        })
+    }));
+    let e = Embedder::new(Arc::new(cfg), store.clone(), reqwest::Client::new()).sharing(shared);
+    PerChannel {
+        store,
+        e,
+        stub,
+        calls,
+        grown,
+    }
+}
+
+fn choose(store: &Store, channel: &str, model: Option<&str>) {
+    let bindings = match model {
+        Some(model) => json!({ "embed": { "model": model } }),
+        None => json!({}),
+    };
+    store
+        .channel_put(channel, b"ring", &bindings.to_string())
+        .unwrap();
+}
+
+#[tokio::test]
+async fn channels_on_models_of_two_lengths_each_search_their_own() {
+    state::isolate();
+    let n = per_channel().await;
+    choose(&n.store, "personal", Some("local/small"));
+    choose(&n.store, "work", Some("host/big-long"));
+    memory(&n.store, "personal", "p", "the check command is pest");
+    memory(&n.store, "work", "w", "verify with the suite");
+    assert_eq!(indexed(&n.e, &n.store).await, 2);
+    // One request never holds two channels' text, and each goes to its own
+    // channel's model, by the id the provider knows.
+    let mut calls = n.calls.lock().unwrap().clone();
+    calls.sort();
+    let named = |c: &str, m: &str| (c.to_string(), m.to_string());
+    assert_eq!(
+        calls,
+        [named("personal", "small"), named("work", "big-long")]
+    );
+
+    for (channel, id) in [("personal", "p"), ("work", "w")] {
+        let near = n.e.neighbours(Some(channel), "testing", 5).await;
+        let ids: Vec<&str> = near.hits.iter().map(|h| h.source_id.as_str()).collect();
+        assert_eq!(ids, [id], "{channel}");
+    }
+    // Together, the query is embedded once for each model.
+    n.calls.lock().unwrap().clear();
+    let near = n.e.neighbours(None, "testing", 5).await;
+    assert_eq!(near.hits.len(), 2);
+    assert!(!near.degraded);
+    assert_eq!(n.calls.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn changing_one_channels_model_embeds_that_channel_again_and_no_other() {
+    state::isolate();
+    let n = per_channel().await;
+    choose(&n.store, "personal", Some("local/small"));
+    choose(&n.store, "work", Some("local/small"));
+    memory(&n.store, "personal", "p", "the check command is pest");
+    memory(&n.store, "work", "w", "verify with the suite");
+    assert_eq!(indexed(&n.e, &n.store).await, 2);
+    // Another model of the same length.
+    n.calls.lock().unwrap().clear();
+    choose(&n.store, "work", Some("host/small"));
+    assert!(n
+        .e
+        .neighbours(Some("work"), "testing", 5)
+        .await
+        .hits
+        .is_empty());
+    n.calls.lock().unwrap().clear();
+    assert_eq!(indexed(&n.e, &n.store).await, 1);
+    assert_eq!(n.calls.lock().unwrap()[0].0, "work");
+    assert_eq!(
+        n.store.vec_indexed("memory", "p").unwrap()[0].model,
+        "local/small"
+    );
+    assert_eq!(
+        n.store.vec_indexed("memory", "w").unwrap()[0].model,
+        "host/small"
+    );
+}
+
+/// Another model served under the same name: only the length of what it
+/// answers says so, and a query is what finds out.
+#[tokio::test]
+async fn a_model_that_answers_another_length_starts_the_channel_over() {
+    state::isolate();
+    let n = per_channel().await;
+    choose(&n.store, "personal", Some("local/small"));
+    choose(&n.store, "work", Some("local/small"));
+    for (channel, id) in [("personal", "p1"), ("personal", "p2"), ("work", "w")] {
+        memory(&n.store, channel, id, "the check command is pest");
+    }
+    assert_eq!(indexed(&n.e, &n.store).await, 3);
+    *n.grown.lock().unwrap() = true;
+    assert!(n
+        .e
+        .neighbours(Some("personal"), "testing", 5)
+        .await
+        .hits
+        .is_empty());
+    assert!(n.store.vec_indexed("memory", "p1").unwrap().is_empty());
+    assert_eq!(n.store.vec_indexed("memory", "w").unwrap()[0].dim, DIM);
+    assert_eq!(indexed(&n.e, &n.store).await, 2);
+    assert_eq!(n.store.vec_indexed("memory", "p2").unwrap()[0].dim, 2 * DIM);
+    assert_eq!(
+        n.e.neighbours(Some("personal"), "testing", 5)
+            .await
+            .hits
+            .len(),
+        2
+    );
+}
+
+#[tokio::test]
+async fn a_channel_with_no_model_or_none_it_can_reach_is_searched_by_keyword() {
+    state::isolate();
+    let n = per_channel().await;
+    // No choice and no [embed]: nothing is asked, and nothing fell short.
+    choose(&n.store, "personal", None);
+    choose(&n.store, "quiet", Some("off"));
+    choose(&n.store, "work", Some("elsewhere/embeds"));
+    choose(&n.store, "wrong", Some("claude/embeds"));
+    for channel in ["personal", "quiet", "work", "wrong"] {
+        memory(&n.store, channel, channel, "the check command is pest");
+    }
+    for (channel, short) in [
+        ("personal", false),
+        ("quiet", false),
+        ("work", true),
+        ("wrong", true),
+    ] {
+        let near = n.e.neighbours(Some(channel), "testing", 5).await;
+        assert!(near.hits.is_empty(), "{channel}");
+        assert_eq!(near.degraded, short, "{channel}");
+    }
+    assert!(tracon::embed::rebuild(&n.e).await.is_err());
+    assert!(n.calls.lock().unwrap().is_empty());
+    let why = n.e.standing("work").unwrap().error.unwrap();
+    assert_eq!(why, "this node has no provider named `elsewhere`");
+    assert!(n
+        .e
+        .standing("wrong")
+        .unwrap()
+        .error
+        .unwrap()
+        .contains("`anthropic`-shaped"));
+
+    // A model that stops answering says so, and stops once it answers.
+    choose(&n.store, "work", Some("local/small"));
+    *n.stub.fail.lock().unwrap() = true;
+    assert!(n.e.neighbours(Some("work"), "testing", 5).await.degraded);
+    let standing = n.e.standing("work").unwrap();
+    assert!(standing.error.unwrap().contains("500"));
+    assert_eq!((standing.indexed, standing.chunks), (0, 1));
+    *n.stub.fail.lock().unwrap() = false;
+    // The rest of the corpus is no error of the rebuild's.
+    assert_eq!(tracon::embed::rebuild(&n.e).await.unwrap().chunks, 1);
+    let standing = n.e.standing("work").unwrap();
+    assert_eq!(standing.error, None);
+    assert_eq!((standing.indexed, standing.chunks), (1, 1));
+}
+
+/// The background task applies a choice made while it runs, forgets a channel
+/// turned off, and with the flag off a channel's choice means nothing.
+#[tokio::test]
+async fn a_choice_applies_without_a_restart() {
+    state::isolate();
+    let n = per_channel().await;
+    choose(&n.store, "personal", None);
+    memory(&n.store, "personal", "p", "the check command is pest");
+    let bus = tracon::stream::Bus::new();
+    let shared = n.e.shared();
+    let store = n.store.clone();
+    let task = tokio::spawn(tracon::embed::run(n.e, bus.clone()));
+    for (model, chunks) in [
+        (Some("local/small"), 1),
+        (Some("off"), 0),
+        (Some("host/x-long"), 1),
+    ] {
+        choose(&store, "personal", model);
+        shared.wake();
+        let mut tries = 0;
+        while store.vec_count().unwrap() != chunks {
+            tries += 1;
+            assert!(tries < 500, "{model:?} never applied");
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    }
+    task.abort();
+    n.calls.lock().unwrap().clear();
+    store.kv_put("labs", "{}").unwrap();
+    let e = Embedder::new(
+        Arc::new(Config::default()),
+        store.clone(),
+        reqwest::Client::new(),
+    );
+    assert_eq!(e.target("personal"), Ok(None));
 }

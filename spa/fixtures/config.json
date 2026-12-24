@@ -3733,6 +3733,40 @@
     {
       "admin": true,
       "apply": "live",
+      "array": "providers.*.models",
+      "editable": true,
+      "editable_at_node": true,
+      "editable_by_peer": true,
+      "exec_path": false,
+      "fs_path": false,
+      "key": "providers.*.models.min_similarity",
+      "path": null,
+      "secret": false,
+      "shape": {
+        "kind": "float",
+        "optional": true
+      }
+    },
+    {
+      "admin": true,
+      "apply": "live",
+      "array": "providers.*.models",
+      "editable": true,
+      "editable_at_node": true,
+      "editable_by_peer": true,
+      "exec_path": false,
+      "fs_path": false,
+      "key": "providers.*.models.embed_context_tokens",
+      "path": null,
+      "secret": false,
+      "shape": {
+        "kind": "integer",
+        "optional": true
+      }
+    },
+    {
+      "admin": true,
+      "apply": "live",
       "editable": true,
       "editable_at_node": true,
       "editable_by_peer": true,
