@@ -176,6 +176,9 @@ pub struct WorkView {
     pub item: WorkItem,
     pub readiness: Readiness,
     pub session_id: Option<String>,
+    /// A plan was written for it (`crate::plans::of_item`).
+    #[serde(default)]
+    pub planned: bool,
 }
 
 pub fn work_from_row(r: &Row) -> rusqlite::Result<WorkItem> {
@@ -514,12 +517,14 @@ impl Store {
     pub fn work_status(&self, channel: &str, project_id: Option<&str>) -> Result<Vec<WorkView>> {
         let all = self.work_list(channel, None)?;
         let holders = self.work_holders(channel)?;
+        let planned = self.planned_items(channel)?;
         Ok(tracon_sync::work::status(&all)
             .into_iter()
             .filter(|(i, _)| project_id.is_none_or(|p| i.project_id.as_deref() == Some(p)))
             .map(|(item, readiness)| {
                 let session_id = holders.get(&item.id).cloned();
                 WorkView {
+                    planned: planned.contains(&item.id),
                     item,
                     readiness,
                     session_id,

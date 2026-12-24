@@ -38,7 +38,7 @@
       const runsOn = sessionRunsOn(holder, store.nodes)
       bits.push({ icon: ICON.harness, text: `${nodeLabel(store.nodes, holder.node_id)}${runsOn ? ` · ${runsOn}` : ''}` })
     }
-    if (state === 'ready') bits.push(item.phase_plan_slug ? { icon: ICON.read, text: 'plan written' } : { text: 'no plan yet' })
+    if (state === 'ready') bits.push(item.planned ? { icon: ICON.read, text: 'plan written' } : { text: 'no plan yet' })
     if (state === 'blocked' && item.readiness.state === 'blocked') bits.push({ text: blockersLine(item.readiness.by, titles) })
     const landed = landingLine(item)
     if (landed) bits.push({ text: landed })
@@ -48,7 +48,7 @@
   })
   const acts = $derived(
     state === 'ready'
-      ? item.phase_plan_slug
+      ? item.planned
         ? ['Plan', 'Execute']
         : ['Plan']
       : state === 'insession'

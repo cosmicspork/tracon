@@ -23,6 +23,7 @@ pub mod memory;
 mod names;
 pub mod operator;
 pub mod parity;
+pub mod plan;
 pub mod plugin_host;
 pub mod plugin_ops;
 pub mod protocol;
@@ -659,6 +660,8 @@ impl Tools {
     /// forge and Jira tools are here, and the channel's credentials decide
     /// which of those it actually has.
     pub const PLAN_TOOLS: &'static [&'static str] = &[
+        plan::WRITE,
+        plan::READ,
         memory::RECALL,
         memory::RETAIN,
         memory::AMEND,
@@ -707,6 +710,7 @@ impl Tools {
     /// through CI and review until its change merges or the operator closes it.
     pub const NOT_EXECUTE: &'static [&'static str] = &[
         review::VERDICT,
+        plan::WRITE,
         work::WORK_CLOSE,
         // Starting and stopping sessions directs others' work, which an
         // ordinary session does not; it reads and writes to them only.
@@ -832,8 +836,7 @@ impl Tools {
         use crate::session::Phase;
         match phase {
             Phase::Plan => &[
-                docs::DOC_WRITE,
-                docs::DOC_EDIT,
+                plan::WRITE,
                 docs::DOC_READ,
                 memory::RECALL,
                 memory::RETAIN,
@@ -864,6 +867,9 @@ impl Tools {
     /// shown them.
     pub const NOT_EXTERNAL: &'static [&'static str] = &[
         review::VERDICT,
+        // The plan is a session's, in a lineage the node keeps.
+        plan::WRITE,
+        plan::READ,
         branch::FETCH,
         egress::REQUEST,
         fetch::WEB_FETCH,
@@ -1008,6 +1014,9 @@ impl Tools {
             out.extend(show::definitions(
                 services::browser_port(&self.cfg).is_some(),
             ));
+            // A plan is kept with the session that writes it, for the
+            // sessions that carry it on.
+            out.extend(plan::definitions());
             // The stash is read from and restored into a session's own
             // workspace, and kept on this node for its repository only.
             out.extend(stash::definitions());
@@ -2793,6 +2802,18 @@ impl Tools {
                 .map_err(|error| error.to_string())?;
             *gate = audit::Gate::node("show-work");
             return show::call(access, ctx, args).await;
+        }
+        if matches!(name, plan::WRITE | plan::READ) {
+            let access = self
+                .session
+                .get()
+                .ok_or("plans are not available on this node")?;
+            access
+                .manager
+                .caller_active(ctx)
+                .map_err(|error| error.to_string())?;
+            *gate = audit::Gate::node("plan");
+            return plan::call(access, ctx, name, args).await;
         }
         if matches!(name, stash::PUT | stash::GET) {
             let access = self

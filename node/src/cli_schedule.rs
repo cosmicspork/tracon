@@ -93,7 +93,7 @@ pub struct StartFlags {
     model: Option<String>,
     #[arg(long)]
     harness: Option<String>,
-    /// A plan run writes a task named after the schedule first.
+    /// A plan run ends by writing its plan, for you to execute.
     #[arg(long, value_parser = ["plan", "execute"])]
     phase: Option<String>,
     /// Each run's token budget.

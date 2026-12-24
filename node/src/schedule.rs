@@ -365,7 +365,6 @@ pub async fn tick(manager: &Manager) {
                 &run.id,
                 FAILED,
                 None,
-                None,
                 Some("its schedule was removed before it started"),
             );
             continue;
@@ -501,7 +500,7 @@ fn settle(manager: &Manager) -> bool {
             "killed_budget" => (FAILED, Some("its session ran out of budget".into())),
             _ => (SUCCEEDED, None),
         };
-        let _ = store.settle_schedule_run(&run.id, outcome, None, None, detail.as_deref());
+        let _ = store.settle_schedule_run(&run.id, outcome, None, detail.as_deref());
         touched.insert(run.schedule_id.clone());
     }
     for id in &touched {
@@ -557,18 +556,11 @@ fn spawn_start(manager: Manager, row: ScheduleRow, run: ScheduleRun) {
         let result = start(&manager, &row, &run).await;
         let store = manager.store();
         match result {
-            Ok((session, item)) => {
-                let _ = store.settle_schedule_run(
-                    &run.id,
-                    STARTED,
-                    Some(&session),
-                    item.as_deref(),
-                    None,
-                );
+            Ok(session) => {
+                let _ = store.settle_schedule_run(&run.id, STARTED, Some(&session), None);
             }
-            Err((why, item)) => {
-                let _ =
-                    store.settle_schedule_run(&run.id, FAILED, None, item.as_deref(), Some(&why));
+            Err(why) => {
+                let _ = store.settle_schedule_run(&run.id, FAILED, None, Some(&why));
             }
         }
         release(&run.id);
@@ -577,54 +569,21 @@ fn spawn_start(manager: Manager, row: ScheduleRow, run: ScheduleRun) {
     });
 }
 
-/// Start the run's session: `Ok((session, task))`, or the refusal's words
-/// and the task written before it, if any.
-async fn start(
-    manager: &Manager,
-    row: &ScheduleRow,
-    run: &ScheduleRun,
-) -> Result<(String, Option<String>), (String, Option<String>)> {
+/// Start the run's session, on its prompt: the session's id, or the
+/// refusal's words.
+async fn start(manager: &Manager, row: &ScheduleRow, run: &ScheduleRun) -> Result<String, String> {
     let spec: Start = serde_json::from_value(row.start.clone())
-        .map_err(|e| (format!("its start cannot be read: {e}"), None))?;
-    // A plan writes its task first, as the composer does; a start asked for
-    // again after a stop finds the task the first attempt wrote.
-    let mut item = run.work_item_id.clone();
-    if spec.phase == Phase::Plan && item.is_none() {
-        let written = crate::corpus::work::create(
-            manager.store(),
-            manager.bus(),
-            manager.node_id(),
-            crate::corpus::work::NewWork {
-                channel: row.channel.clone(),
-                project_id: None,
-                title: row.name.clone(),
-                body: spec.prompt.clone(),
-                deps: vec![],
-                priority: manager.cfg().live().work.default_priority,
-                discovered_from: None,
-                discovered_by_session: None,
-                discovered_by_lane: None,
-                origin_plugin: None,
-                origin_ref: None,
-            },
-        )
-        .map_err(|e| (e.to_string(), None))?;
-        let _ =
-            manager
-                .store()
-                .settle_schedule_run(&run.id, STARTING, None, Some(&written.id), None);
-        item = Some(written.id);
-    }
-    let plan = spec.phase == Phase::Plan;
+        .map_err(|e| format!("its start cannot be read: {e}"))?;
     let new = NewSession {
         channel: row.channel.clone(),
         repo_path: spec.repo_path.clone(),
         branch: spec.branch.clone(),
         base: spec.base.clone(),
-        work_item_id: item.clone(),
+        // A plan run an older release wrote a task for, asked for again.
+        work_item_id: run.work_item_id.clone(),
         model: spec.model.clone(),
         budget_tokens: spec.budget_tokens,
-        initial_prompt: (!plan).then(|| spec.prompt.clone()),
+        initial_prompt: Some(spec.prompt.clone()),
         node_id: None,
         phase: spec.phase,
         review_id: None,
@@ -643,10 +602,7 @@ async fn start(
         sessions_budget_tokens: None,
         also_read: None,
     };
-    let session = manager
-        .create(new)
-        .await
-        .map_err(|e| (e.to_string(), item.clone()))?;
+    let session = manager.create(new).await.map_err(|e| e.to_string())?;
     let rule: Option<Rule> = serde_json::from_value(row.rule.clone()).ok();
     manager.record_event(
         &session.id,
@@ -660,7 +616,7 @@ async fn start(
             "rule": rule.as_ref().map(Rule::describe),
         }),
     );
-    Ok((session.id, item))
+    Ok(session.id)
 }
 
 #[cfg(test)]

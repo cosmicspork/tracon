@@ -9,28 +9,11 @@
 use serde::Serialize;
 use tracon_sync::work::WorkItem;
 
+use crate::plans::Plan;
 use crate::session::state::{EndReason, SessionState};
 use crate::store::{SessionRow, Store, StoreError};
 
 type Result<T> = std::result::Result<T, StoreError>;
-
-/// Whether an ended attempt left a plan to execute: a plan session that
-/// finished its phase, on an item whose plan document is there. Carrying such
-/// an attempt on executes the plan rather than planning again.
-fn plan_written(phase: &str, end_reason: Option<&str>, item_planned: bool) -> bool {
-    phase == "plan" && end_reason == Some(EndReason::PhaseDone.as_str()) && item_planned
-}
-
-/// The item's plan document, when its slug is recorded and the document is
-/// there: what the node requires before it starts an execute session.
-fn written_plan(store: &Store, item: &WorkItem) -> Result<Option<String>> {
-    let Some(slug) = item.phase_plan_slug.as_deref() else {
-        return Ok(None);
-    };
-    Ok(store
-        .doc_get(&item.channel, slug)?
-        .map(|_| slug.to_string()))
-}
 
 /// What the links are of.
 #[derive(Debug, Clone)]
@@ -46,8 +29,8 @@ pub enum Subject {
 pub struct Links {
     pub channel: String,
     pub task: Option<LinkedTask>,
-    /// The task's plan document, when it is there.
-    pub plan: Option<String>,
+    /// The plan: the task's latest, or the lineage's.
+    pub plan: Option<Plan>,
     pub sessions: Vec<LinkedSession>,
     pub reviews: Vec<LinkedReview>,
     /// The latest session's branch.
@@ -112,8 +95,11 @@ pub fn links(store: &Store, subject: &Subject) -> Result<Option<Links>> {
         (None, None) => return Ok(None),
     };
     let plan = match &item {
-        Some(item) => written_plan(store, item)?,
-        None => None,
+        Some(item) => crate::plans::of_item(store, item)?,
+        None => match sessions.last() {
+            Some(last) => store.lineage_plan(&last.id)?.map(Plan::from),
+            None => None,
+        },
     };
     let ids: Vec<String> = sessions.iter().map(|s| s.id.clone()).collect();
     let mut reviews = Vec::new();
@@ -268,14 +254,15 @@ pub async fn carry_on(
     }
     let budget = crate::session::successor_budget(&old, ask.budget_tokens)?;
     let ctx = manager.handoff_context(&old).await;
-    let plan = match old.work_item_id.as_deref() {
-        Some(id) => match store.work_get(id)? {
-            Some(item) => written_plan(store, &item)?,
-            None => None,
-        },
-        None => None,
+    // A plan session that finished its phase left a plan to execute: carrying
+    // it on executes the plan rather than planning again.
+    let plan = if old.phase == Phase::Plan.as_str()
+        && old.end_reason.as_deref() == Some(EndReason::PhaseDone.as_str())
+    {
+        crate::plans::find(store, Some(&old.id), old.work_item_id.as_deref())?
+    } else {
+        None
     };
-    let plan = plan.filter(|_| plan_written(&old.phase, old.end_reason.as_deref(), true));
     let workspace_id = old
         .repo_path
         .strip_prefix("workspace://")
@@ -294,7 +281,7 @@ pub async fn carry_on(
         initial_prompt: Some(handoff(
             &ctx,
             node_note.as_deref(),
-            plan.as_deref(),
+            plan.as_ref(),
             &carried,
             &published,
         )),
@@ -340,18 +327,23 @@ pub async fn carry_on(
 fn handoff(
     ctx: &crate::session::handoff::Context,
     node_note: Option<&str>,
-    plan: Option<&str>,
+    plan: Option<&Plan>,
     carried: &[crate::store::ReviewRow],
     published: &[(String, String)],
 ) -> String {
     let old = &ctx.old;
-    if let Some(slug) = plan {
-        let item = old.work_item_id.as_deref().unwrap_or_default();
+    if let Some(plan) = plan {
+        let what = match old.work_item_id.as_deref() {
+            Some(item) => format!(
+                "work item {item} by the plan session {} wrote for it",
+                old.id
+            ),
+            None => format!("the plan session {} wrote", old.id),
+        };
         let why = format!(
-            "Carry out work item {item} by the plan session {} wrote for it: document \
-             `{slug}`. Your orientation carries it, and `doc_read` returns it whole. Commit the \
-             work in the worktree and call `submit_review` when it is ready.",
-            old.id,
+            "Carry out {what}. Your orientation carries the plan, and {} returns it whole. \
+             Commit the work in the worktree and call `submit_review` when it is ready.",
+            plan.read_with(),
         );
         let mut note = ctx.prompt(&why);
         note.push_str(&crate::session::carried_note(carried));
