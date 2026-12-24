@@ -242,7 +242,8 @@ pub struct RecallHit {
     pub text: String,
     pub scope: Option<String>,
     pub confidence: Option<f64>,
-    /// Lower sorts first: the tier, then relevance within it.
+    /// Lower sorts first: the tier, less the fused score of the lists the
+    /// hit was found in ([`fuse`]).
     pub rank: f64,
     /// Memories only: the id of a correction that would replace this one and
     /// is waiting for the operator. Until it is decided this memory is still
@@ -351,33 +352,70 @@ impl PromotionRow {
     }
 }
 
-/// How much a vector hit is worth, by its position in the neighbour list.
-///
-/// Bounded below one tier step on purpose. The tiers are not a relevance
-/// heuristic — they are a decision that the operator's standing directives
-/// outrank facts, and promoted lessons outrank documents. A semantic match is
-/// evidence about relevance, not about that, so it reorders *within* a tier
-/// and can never carry a stale fact above a directive.
-fn vector_bonus(pos: usize) -> f64 {
-    0.9 / (1.0 + pos as f64)
+/// Where each kind of hit sorts in a recall. A tier is not a relevance
+/// heuristic: it is the decision that the operator's standing directives
+/// outrank facts, facts promoted lessons, and lessons documents, whatever
+/// matched better. So the tier is the whole of a rank and what a hit scored
+/// the fraction under it ([`rank_in`]).
+fn tier_of(kind: &str) -> f64 {
+    match kind {
+        KIND_DIRECTIVE => 0.0,
+        KIND_FACT => 1.0,
+        KIND_LESSON => 2.0,
+        "document" => TIER_DOCUMENT,
+        _ => 4.0,
+    }
 }
+const TIER_DOCUMENT: f64 = 3.0;
 
-/// The best chunk per record, as `id -> (position, offset, len)`. A document
-/// matching in three places is one hit at its nearest chunk, not three.
-fn nearest_by_source<'a>(
-    vectors: &'a [Neighbour],
-    table: &str,
-) -> std::collections::HashMap<&'a str, (usize, i64, i64)> {
+/// How many candidates each side of a search brings before the two are
+/// fused, or the limit asked for if that is more. A hit found on both sides
+/// should win over one found on either, which needs both lists deep enough to
+/// hold it.
+pub const CANDIDATES: usize = 50;
+
+/// Reciprocal rank fusion's constant: how little the difference between
+/// neighbouring positions counts next to being in another list at all.
+const FUSION_K: f64 = 60.0;
+
+/// What confidence and age weigh beside relevance, for facts.
+const TRUST_WEIGHT: f64 = 0.5;
+
+/// Fuse lists of ids, each best first with its weight, into one score per id:
+/// the sum of `weight / (60 + position)` over the lists it is in. Positions
+/// only, so a `bm25` score and a cosine distance never have to be compared.
+fn fuse(lists: &[(f64, Vec<&str>)]) -> std::collections::HashMap<String, f64> {
     let mut out = std::collections::HashMap::new();
-    for (pos, n) in vectors
-        .iter()
-        .filter(|n| n.source_table == table)
-        .enumerate()
-    {
-        out.entry(n.source_id.as_str())
-            .or_insert((pos, n.offset, n.len));
+    for (weight, ids) in lists {
+        for (at, id) in ids.iter().enumerate() {
+            *out.entry(id.to_string()).or_insert(0.0) += weight / (FUSION_K + 1.0 + at as f64);
+        }
     }
     out
+}
+
+/// A hit's rank: under its tier by its fused score, which is at most a few
+/// hundredths, so no score crosses a tier.
+fn rank_in(tier: f64, score: f64) -> f64 {
+    tier - score.min(0.4)
+}
+
+fn by_rank(a: &RecallHit, b: &RecallHit) -> std::cmp::Ordering {
+    a.rank
+        .partial_cmp(&b.rank)
+        .unwrap_or(std::cmp::Ordering::Equal)
+}
+
+/// The best chunk per record, nearest first, as `(id, offset, len)`. A
+/// document matching in three places is one hit at its nearest chunk, not
+/// three.
+fn nearest_by_source<'a>(vectors: &'a [Neighbour], table: &str) -> Vec<(&'a str, i64, i64)> {
+    let mut seen = std::collections::HashSet::new();
+    vectors
+        .iter()
+        .filter(|n| n.source_table == table && seen.insert(n.source_id.as_str()))
+        .map(|n| (n.source_id.as_str(), n.offset, n.len))
+        .collect()
 }
 
 /// What a document is embedded as. The title carries real meaning and is
@@ -1344,10 +1382,8 @@ impl Store {
         self.doc_search_hybrid(channel, kind, text, limit, &[])
     }
 
-    /// The same, with the vector index's neighbours folded in. An empty
-    /// `vectors` is the text-only path above, unchanged — which is what makes
-    /// "a node with no embedding endpoint behaves exactly as before" a
-    /// property of the code rather than a claim about it.
+    /// The same, fused with the vector index's neighbours, each side weighing
+    /// the same ([`fuse`]). With no `vectors` the order is the keyword one.
     ///
     /// `kind` is decided from each slug against the configured kinds, not
     /// from the kind stored with the row, which is only what it classified
@@ -1378,7 +1414,12 @@ impl Store {
             )?;
             // Filtered by kind after the query, so the limit is applied
             // after the filter.
-            let sql_limit = if kind.is_some() { -1 } else { limit as i64 };
+            let candidates = limit.max(CANDIDATES);
+            let sql_limit = if kind.is_some() {
+                -1
+            } else {
+                candidates as i64
+            };
             let rows: Vec<RecallHit> = stmt
                 .query_map(params![q, channel, sql_limit], |r| {
                     Ok(RecallHit {
@@ -1390,7 +1431,7 @@ impl Store {
                         text: r.get(4)?,
                         scope: None,
                         confidence: None,
-                        rank: 3.0 + r.get::<_, f64>(5)?,
+                        rank: TIER_DOCUMENT,
                         correction_pending: None,
                     })
                 })?
@@ -1399,41 +1440,30 @@ impl Store {
                 .filter(|hit| {
                     kind.is_none_or(|k| hit.slug.as_deref().is_some_and(|slug| k.admits(slug)))
                 })
+                .take(candidates)
                 .collect()
         };
-        if !near.is_empty() {
-            self.fold_in_neighbours(&mut hits, &near, channel, kind)?;
-        }
+        self.fuse_documents(&mut hits, &near, channel, kind)?;
         self.rank_named_first(&mut hits, channel, kind, text)?;
         hits.truncate(limit);
         Ok(hits)
     }
 
-    /// Fold the vector index's neighbours into `hits`, best first.
-    fn fold_in_neighbours(
+    /// Rank `hits`, in keyword order, together with the vector index's
+    /// neighbours, adding the ones keywords missed: the entire reason for
+    /// having vectors.
+    fn fuse_documents(
         &self,
         hits: &mut Vec<RecallHit>,
-        near: &std::collections::HashMap<&str, (usize, i64, i64)>,
+        near: &[(&str, i64, i64)],
         channel: Option<&str>,
         kind: Option<KindFilter<'_>>,
     ) -> Result<()> {
-        // A document FTS already found is promoted rather than repeated.
-        for h in hits.iter_mut() {
-            if let Some((pos, ..)) = near.get(h.id.as_str()) {
-                h.rank -= vector_bonus(*pos);
-            }
-        }
-        // And one FTS missed enters at the document tier with no lexical score
-        // of its own — which is the entire reason for having vectors.
-        let found: std::collections::HashSet<&str> = hits
-            .iter()
-            .map(|h| h.id.as_str())
-            .collect::<Vec<_>>()
-            .into_iter()
-            .collect();
-        let mut fresh = Vec::new();
-        for (id, n) in near.iter() {
-            if found.contains(id) {
+        let keyword: Vec<String> = hits.iter().map(|h| h.id.clone()).collect();
+        let mut alike = Vec::new();
+        for (id, offset, len) in near {
+            if keyword.iter().any(|k| k == id) {
+                alike.push(*id);
                 continue;
             }
             let Some(row) = self.doc_by_id(id)? else {
@@ -1449,25 +1479,27 @@ impl Store {
             {
                 continue;
             }
-            fresh.push(RecallHit {
+            alike.push(*id);
+            hits.push(RecallHit {
                 kind: "document".into(),
                 id: row.id.clone(),
                 slug: Some(row.slug),
                 title: Some(row.title.clone()),
                 format: Some(row.format),
-                text: span_of(&row.title, &row.body, n.1, n.2),
+                text: span_of(&row.title, &row.body, *offset, *len),
                 scope: None,
                 confidence: None,
-                rank: 3.0 - vector_bonus(n.0),
+                rank: TIER_DOCUMENT,
                 correction_pending: None,
             });
         }
-        hits.extend(fresh);
-        hits.sort_by(|a, b| {
-            a.rank
-                .partial_cmp(&b.rank)
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
+        let keyword = keyword.iter().map(String::as_str).collect();
+        let score = fuse(&[(1.0, keyword), (1.0, alike)]);
+        for h in hits.iter_mut() {
+            h.rank = rank_in(TIER_DOCUMENT, score.get(&h.id).copied().unwrap_or(0.0));
+        }
+        // Stable, so where the two sides tie the keyword match goes first.
+        hits.sort_by(by_rank);
         Ok(())
     }
 
@@ -1528,7 +1560,7 @@ impl Store {
                 text: span_of(&row.title, &row.body, 0, 0),
                 scope: None,
                 confidence: None,
-                rank: 3.0,
+                rank: TIER_DOCUMENT,
                 correction_pending: None,
             });
         }
@@ -1539,18 +1571,15 @@ impl Store {
             .iter()
             .filter(|h| !ids.contains(h.id.as_str()))
             .map(|h| h.rank)
-            .fold(3.0f64, f64::min);
+            .fold(TIER_DOCUMENT, f64::min);
         hits.sort_by(|a, b| {
             let (an, bn) = (ids.contains(a.id.as_str()), ids.contains(b.id.as_str()));
-            bn.cmp(&an).then(
-                a.rank
-                    .partial_cmp(&b.rank)
-                    .unwrap_or(std::cmp::Ordering::Equal),
-            )
+            bn.cmp(&an).then(by_rank(a, b))
         });
         let count = ids.len();
         for (i, h) in hits.iter_mut().take(count).enumerate() {
-            h.rank = floor - 0.01 * (count - i) as f64;
+            // Together less than half a tier, however many are named.
+            h.rank = floor - 0.5 * (count - i) as f64 / count as f64;
         }
         Ok(())
     }
@@ -1650,10 +1679,11 @@ impl Store {
         self.recall_hybrid(channel, text, project_id, session_id, kinds, limit, &[])
     }
 
-    /// The same, with the vector index folded in. The tiers survive: they are
-    /// a decision about what the operator's own directives are worth, not a
-    /// relevance heuristic, and a semantic match is not a reason to rank a
-    /// stale fact above a standing instruction.
+    /// The same, fused with the vector index's neighbours. Each tier
+    /// ([`tier_of`]) is fused on its own, from its best matches by keyword and
+    /// by vector, so a directive that matches at all is never crowded out by
+    /// facts that match better. For facts, confidence and age are a third list
+    /// at half weight.
     #[allow(clippy::too_many_arguments)]
     pub fn recall_hybrid(
         &self,
@@ -1676,130 +1706,104 @@ impl Store {
                 .unwrap_or(k != KIND_EPISODE)
         };
         let now = now_ms() as f64;
-        let mut hits: Vec<RecallHit> = Vec::new();
-        {
-            let conn = self.conn.lock().unwrap();
-            let mut stmt = conn.prepare(
-                "SELECT m.id, m.kind, m.body, m.scope, m.confidence, m.state, m.created_ms, bm25(memory_fts) AS score
-                 FROM memory_fts JOIN memory m ON m.rowid = memory_fts.rowid
-                 WHERE memory_fts MATCH ?1 AND m.channel = ?2 AND m.deleted = 0
-                   AND m.state IN ('active', 'promoted')
-                   AND (m.scope = 'global' OR m.scope = 'client'
-                        OR (m.scope = 'project' AND m.scope_ref = ?3)
-                        OR (m.scope = 'session' AND m.scope_ref = ?4))
-                 ORDER BY score LIMIT ?5",
-            )?;
-            let rows = stmt.query_map(
-                params![q, channel, project_id, session_id, (limit * 4) as i64],
-                |r| {
-                    Ok((
-                        r.get::<_, String>(0)?,
-                        r.get::<_, String>(1)?,
-                        r.get::<_, String>(2)?,
-                        r.get::<_, String>(3)?,
-                        r.get::<_, f64>(4)?,
-                        r.get::<_, String>(5)?,
-                        r.get::<_, i64>(6)?,
-                        r.get::<_, f64>(7)?,
-                    ))
-                },
-            )?;
-            for row in rows {
-                let (id, kind, body, scope, confidence, state, created_ms, score) = row?;
-                if !want(&kind) {
-                    continue;
+        let candidates = limit.max(CANDIDATES);
+        /// One tier's hits, with the lists they came from, best first.
+        #[derive(Default)]
+        struct Tier {
+            hits: Vec<RecallHit>,
+            keyword: Vec<String>,
+            alike: Vec<String>,
+            /// Facts only: confidence halved for every half-life of age.
+            trust: Vec<(String, f64)>,
+        }
+        impl Tier {
+            fn add(&mut self, row: MemoryRow, now: f64) {
+                if row.kind == KIND_FACT {
+                    let age = (now - row.created_ms as f64).max(0.0);
+                    let trust = row.confidence * 0.5f64.powf(age / FACT_HALF_LIFE_MS);
+                    self.trust.push((row.id.clone(), trust));
                 }
-                let rank = match kind.as_str() {
-                    KIND_DIRECTIVE => score,
-                    KIND_FACT => {
-                        let age = (now - created_ms as f64).max(0.0);
-                        let decay = 0.5f64.powf(age / FACT_HALF_LIFE_MS);
-                        1.0 + score - confidence * decay
-                    }
-                    KIND_LESSON if state == "promoted" => 2.0 + score,
-                    KIND_LESSON => continue,
-                    _ => 4.0 + score,
-                };
-                // A memory the vector index also liked is promoted within its
-                // tier rather than listed twice.
-                let rank = rank
-                    - near
-                        .get(id.as_str())
-                        .map_or(0.0, |(p, ..)| vector_bonus(*p));
-                hits.push(RecallHit {
-                    kind,
-                    id,
+                self.hits.push(RecallHit {
+                    kind: row.kind,
+                    id: row.id,
                     slug: None,
                     title: None,
                     format: None,
-                    text: body,
-                    scope: Some(scope),
-                    confidence: Some(confidence),
-                    rank,
+                    text: row.body,
+                    scope: Some(row.scope),
+                    confidence: Some(row.confidence),
+                    rank: 0.0,
                     correction_pending: None,
                 });
             }
         }
-        // Memories FTS missed entirely. They are fetched through the same
-        // scope predicate as the search above: a semantic match is never a way
-        // to see another project's or another session's memory.
-        if !near.is_empty() {
-            let seen: std::collections::HashSet<String> =
-                hits.iter().map(|h| h.id.clone()).collect();
+        let mut tiers: std::collections::BTreeMap<u8, Tier> = Default::default();
+        // What this session may see, and what a recall returns: the same for
+        // a match by meaning as for one by word, so neither is ever a way to
+        // another project's or another session's memory.
+        let visible = "m.channel = ?2 AND m.deleted = 0
+               AND (m.state = 'promoted' OR (m.state = 'active' AND m.kind != 'lesson'))
+               AND (m.scope = 'global' OR m.scope = 'client'
+                    OR (m.scope = 'project' AND m.scope_ref = ?3)
+                    OR (m.scope = 'session' AND m.scope_ref = ?4))";
+        if !q.is_empty() {
             let conn = self.conn.lock().unwrap();
-            let mut stmt = conn.prepare(
-                "SELECT m.id, m.kind, m.body, m.scope, m.confidence, m.state, m.created_ms
-                 FROM memory m
-                 WHERE m.id = ?1 AND m.channel = ?2 AND m.deleted = 0
-                   AND m.state IN ('active', 'promoted')
-                   AND (m.scope = 'global' OR m.scope = 'client'
-                        OR (m.scope = 'project' AND m.scope_ref = ?3)
-                        OR (m.scope = 'session' AND m.scope_ref = ?4))",
-            )?;
-            for (id, (pos, ..)) in near.iter() {
-                if seen.contains(*id) {
+            let mut stmt = conn.prepare(&format!(
+                "SELECT m.* FROM memory_fts JOIN memory m ON m.rowid = memory_fts.rowid
+                 WHERE memory_fts MATCH ?1 AND {visible}
+                 ORDER BY bm25(memory_fts)",
+            ))?;
+            let mut rows = stmt.query(params![q, channel, project_id, session_id])?;
+            while let Some(row) = rows.next()? {
+                let kind: String = row.get("kind")?;
+                if !want(&kind) {
                     continue;
                 }
-                let row = stmt.query_row(params![id, channel, project_id, session_id], |r| {
-                    Ok((
-                        r.get::<_, String>(0)?,
-                        r.get::<_, String>(1)?,
-                        r.get::<_, String>(2)?,
-                        r.get::<_, String>(3)?,
-                        r.get::<_, f64>(4)?,
-                        r.get::<_, String>(5)?,
-                        r.get::<_, i64>(6)?,
-                    ))
-                });
-                let Ok((id, kind, body, scope, confidence, state, created_ms)) = row else {
-                    continue;
-                };
-                if !want(&kind) || (kind == KIND_LESSON && state != "promoted") {
-                    continue;
+                let tier = tiers.entry(tier_of(&kind) as u8).or_default();
+                if tier.keyword.len() < candidates {
+                    let row = MemoryRow::from_row(row)?;
+                    tier.keyword.push(row.id.clone());
+                    tier.add(row, now);
                 }
-                // No lexical score to add to, so the tier alone carries it.
-                let tier = match kind.as_str() {
-                    KIND_DIRECTIVE => 0.0,
-                    KIND_FACT => {
-                        let age = (now - created_ms as f64).max(0.0);
-                        1.0 - confidence * 0.5f64.powf(age / FACT_HALF_LIFE_MS)
-                    }
-                    KIND_LESSON => 2.0,
-                    _ => 4.0,
-                };
-                hits.push(RecallHit {
-                    kind,
-                    id,
-                    slug: None,
-                    title: None,
-                    format: None,
-                    text: body,
-                    scope: Some(scope),
-                    confidence: Some(confidence),
-                    rank: tier - vector_bonus(*pos),
-                    correction_pending: None,
-                });
             }
+        }
+        if !near.is_empty() {
+            let conn = self.conn.lock().unwrap();
+            let mut stmt = conn.prepare(&format!(
+                "SELECT m.* FROM memory m WHERE m.id = ?1 AND {visible}"
+            ))?;
+            for (id, ..) in &near {
+                let row = stmt
+                    .query_row(
+                        params![id, channel, project_id, session_id],
+                        MemoryRow::from_row,
+                    )
+                    .optional()?;
+                let Some(row) = row.filter(|row| want(&row.kind)) else {
+                    continue;
+                };
+                let tier = tiers.entry(tier_of(&row.kind) as u8).or_default();
+                tier.alike.push(row.id.clone());
+                if !tier.keyword.contains(&row.id) {
+                    tier.add(row, now);
+                }
+            }
+        }
+        let mut hits: Vec<RecallHit> = Vec::new();
+        for mut tier in tiers.into_values() {
+            tier.trust.sort_by(|a, b| b.1.total_cmp(&a.1));
+            let score = fuse(&[
+                (1.0, tier.keyword.iter().map(String::as_str).collect()),
+                (1.0, tier.alike.iter().map(String::as_str).collect()),
+                (
+                    TRUST_WEIGHT,
+                    tier.trust.iter().map(|(id, _)| id.as_str()).collect(),
+                ),
+            ]);
+            for h in &mut tier.hits {
+                h.rank = rank_in(tier_of(&h.kind), score.get(&h.id).copied().unwrap_or(0.0));
+            }
+            hits.append(&mut tier.hits);
         }
         // A memory a waiting correction names is still returned, marked, so a
         // session sees both that it may be wrong and what would replace it.
@@ -1819,11 +1823,7 @@ impl Store {
         if want("document") {
             hits.extend(self.doc_search_hybrid(Some(channel), None, text, limit, vectors)?);
         }
-        hits.sort_by(|a, b| {
-            a.rank
-                .partial_cmp(&b.rank)
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
+        hits.sort_by(by_rank);
         hits.truncate(limit);
         Ok(hits)
     }
@@ -2196,6 +2196,133 @@ mod tests {
             s.doc_get("personal", "ref-deploy").unwrap().unwrap().id,
             "d2"
         );
+    }
+
+    fn remember(s: &Store, id: &str, kind: &str, body: &str, confidence: f64) {
+        let state = if kind == KIND_LESSON {
+            "promoted"
+        } else {
+            "active"
+        };
+        s.write_change(
+            "A",
+            "personal",
+            "memory",
+            ChangeOp::Upsert,
+            id,
+            mem(kind, "global", None, body, confidence, state, now_ms()),
+        )
+        .unwrap();
+    }
+
+    /// A neighbour `id`, as the index returns them: nearest first.
+    fn near(table: &str, id: &str) -> Neighbour {
+        Neighbour {
+            source_table: table.into(),
+            source_id: id.into(),
+            chunk_ix: 0,
+            offset: 0,
+            len: 1000,
+            distance: 0.5,
+        }
+    }
+
+    fn recalled(s: &Store, text: &str, limit: usize, vectors: &[Neighbour]) -> Vec<String> {
+        s.recall_hybrid("personal", text, None, None, None, limit, vectors)
+            .unwrap()
+            .into_iter()
+            .map(|h| h.id)
+            .collect()
+    }
+
+    /// However many facts match better, by word, by meaning and by trust, a
+    /// directive that matches at all comes first, and a lesson after them.
+    #[test]
+    fn no_match_is_strong_enough_to_cross_a_tier() {
+        let s = Store::open_in_memory().unwrap();
+        let filler = "words that have nothing to do with the question at all ".repeat(12);
+        remember(&s, "rule", KIND_DIRECTIVE, &format!("{filler} deploy"), 0.1);
+        remember(&s, "lesson", KIND_LESSON, "deploy deploy deploy", 1.0);
+        let mut vectors = vec![near("memory", "lesson")];
+        for i in 0..60 {
+            let id = format!("fact{i:02}");
+            remember(&s, &id, KIND_FACT, "deploy with just deploy", 1.0);
+            vectors.push(near("memory", &id));
+        }
+        for vectors in [&vectors[..], &[]] {
+            let ids = recalled(&s, "how do I deploy", 100, vectors);
+            assert_eq!(ids.first().map(String::as_str), Some("rule"));
+            assert_eq!(ids.last().map(String::as_str), Some("lesson"));
+            assert_eq!(ids.len(), 62);
+            assert_eq!(recalled(&s, "how do I deploy", 1, vectors), ["rule"]);
+        }
+    }
+
+    #[test]
+    fn keywords_and_meaning_weigh_the_same_and_agreement_wins() {
+        let s = Store::open_in_memory().unwrap();
+        for (id, body) in [
+            ("word", "pest pest pest"),
+            (
+                "both",
+                "pest runs, among a good many other words, the whole suite",
+            ),
+            ("meaning", "how the checks are started"),
+        ] {
+            remember(&s, id, KIND_LESSON, body, 0.5);
+        }
+        // Alone, keywords decide.
+        assert_eq!(recalled(&s, "pest", 5, &[]), ["word", "both"]);
+        // Second by word and by meaning beats first on either side, and a
+        // memory sharing no word with the question is found.
+        let vectors = [near("memory", "meaning"), near("memory", "both")];
+        let ids = recalled(&s, "pest", 5, &vectors);
+        assert_eq!(ids, ["both", "word", "meaning"]);
+    }
+
+    /// Confidence and age weigh half of what relevance does.
+    #[test]
+    fn a_fact_is_not_lifted_over_a_better_match_by_confidence_alone() {
+        let s = Store::open_in_memory().unwrap();
+        remember(&s, "match", KIND_FACT, "pest", 0.2);
+        remember(
+            &s,
+            "sure",
+            KIND_FACT,
+            "pest is mentioned here in passing among other words",
+            0.9,
+        );
+        assert_eq!(recalled(&s, "pest", 5, &[]), ["match", "sure"]);
+        // Equally good matches go by it.
+        remember(&s, "surer", KIND_FACT, "pest", 0.8);
+        let ids = recalled(&s, "pest", 5, &[near("memory", "surer")]);
+        assert_eq!(ids[0], "surer");
+    }
+
+    #[test]
+    fn documents_named_by_the_query_stay_in_their_tier() {
+        let s = Store::open_in_memory().unwrap();
+        remember(&s, "lesson", KIND_LESSON, "read the runbook", 0.5);
+        for i in 0..150 {
+            s.write_change(
+                "A",
+                "personal",
+                "document",
+                ChangeOp::Upsert,
+                &format!("d{i}"),
+                doc(
+                    "personal",
+                    &format!("note-runbook-{i}"),
+                    "note",
+                    &format!("Runbook {i}"),
+                    "steps",
+                ),
+            )
+            .unwrap();
+        }
+        let ids = recalled(&s, "runbook", 200, &[]);
+        assert_eq!(ids[0], "lesson");
+        assert_eq!(ids.len(), 151);
     }
 
     #[test]

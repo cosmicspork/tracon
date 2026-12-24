@@ -239,7 +239,18 @@ pub async fn neighbours(
     let e = Embedder::new(cfg.clone(), store.clone(), http.clone());
     match e.embed_query(text, token).await {
         Ok(v) if !v.is_empty() => {
-            let mut hits = store.vec_search(channel, &v, limit).unwrap_or_default();
+            // Each table on its own, so a channel's many document chunks do
+            // not crowd out its memories, and deep enough to fuse with what
+            // keywords find.
+            let limit = limit.max(crate::store::corpus::CANDIDATES);
+            let mut hits = Vec::new();
+            for table in ["memory", "document"] {
+                hits.extend(
+                    store
+                        .vec_search(channel, table, &v, limit)
+                        .unwrap_or_default(),
+                );
+            }
             hits.retain(|n| similarity(n.distance) >= cfg.embed.min_similarity);
             Neighbours {
                 hits,
