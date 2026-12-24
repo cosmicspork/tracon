@@ -39,6 +39,8 @@ const PORTS: &[(u16, &str)] = &[
 const LOOK: Duration = Duration::from_secs(1);
 /// How long a URL the operator typed has to.
 const CHECK: Duration = Duration::from_secs(10);
+/// How long a model has to embed one string: it may have to be loaded first.
+const EMBED: Duration = Duration::from_secs(60);
 /// The most of an answer that is read.
 const MAX_BODY: usize = 4 * 1024 * 1024;
 
@@ -122,6 +124,35 @@ async fn look_at(bases: Vec<String>) -> Vec<Server> {
 /// List the models of the server at `upstream`, a URL the operator typed,
 /// with `key` if it wants one. `Err` is a URL that cannot be one.
 pub async fn check(upstream: &str, key: Option<&str>) -> Result<Server, String> {
+    let base = typed(upstream)?;
+    Ok(ask(&client(CHECK, false), &base, key).await)
+}
+
+/// Embed one short string with `model` on the server at `upstream`, to say
+/// whether it embeds: only llama.cpp marks the models that do. A provider
+/// just saved is not in use until the node restarts, so this asks the server
+/// itself. `Err` is why not, in the server's words where it had any.
+pub async fn embeds(upstream: &str, key: Option<&str>, model: &str) -> Result<(), String> {
+    let base = typed(upstream)?;
+    let mut request = client(EMBED, false)
+        .post(format!("{base}/v1/embeddings"))
+        .json(&serde_json::json!({ "model": model, "input": ["tracon"] }));
+    if let Some(key) = key {
+        request = request.bearer_auth(key);
+    }
+    let (status, body) = read(request).await?;
+    if !(200..300).contains(&status) {
+        return Err(said(status, &body));
+    }
+    let answer: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    match answer["data"][0]["embedding"].as_array() {
+        Some(vector) if !vector.is_empty() => Ok(()),
+        _ => Err("the server answered, but with no embedding".into()),
+    }
+}
+
+/// The base of a URL the operator typed, or why it cannot be a server's.
+fn typed(upstream: &str) -> Result<String, String> {
     let base = normalize(upstream);
     let url = reqwest::Url::parse(&base).map_err(|e| format!("not a valid URL: {e}"))?;
     if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
@@ -133,7 +164,17 @@ pub async fn check(upstream: &str, key: Option<&str>) -> Result<Server, String> 
     if url.query().is_some() || url.fragment().is_some() {
         return Err("a server's URL has no ? or # part".into());
     }
-    Ok(ask(&client(CHECK, false), &base, key).await)
+    Ok(base)
+}
+
+/// What a server that refused said.
+fn said(status: u16, body: &[u8]) -> String {
+    let text = String::from_utf8_lossy(body);
+    let text: String = text.trim().chars().take(300).collect();
+    match text.is_empty() {
+        true => format!("the server answered {status}"),
+        false => format!("the server answered {status}: {text}"),
+    }
 }
 
 fn client(timeout: Duration, direct: bool) -> reqwest::Client {
@@ -164,12 +205,7 @@ async fn ask(client: &reqwest::Client, base: &str, key: Option<&str>) -> Server 
     server.name = suggested(base, &list).into();
     if !(200..300).contains(&status) {
         server.needs_key = matches!(status, 401 | 403);
-        let text = String::from_utf8_lossy(&body);
-        let text: String = text.trim().chars().take(300).collect();
-        server.error = Some(match text.is_empty() {
-            true => format!("the server answered {status}"),
-            false => format!("the server answered {status}: {text}"),
-        });
+        server.error = Some(said(status, &body));
         return server;
     }
     // Something else may be on the port, and answer everything with a page
@@ -204,6 +240,10 @@ async fn get(
     if let Some(key) = key {
         request = request.bearer_auth(key);
     }
+    read(request).await
+}
+
+async fn read(request: reqwest::RequestBuilder) -> Result<(u16, Vec<u8>), String> {
     let response = request.send().await.map_err(unreached)?;
     let status = response.status().as_u16();
     let mut body = Vec::new();
@@ -211,7 +251,7 @@ async fn get(
     while let Some(chunk) = stream.next().await {
         body.extend_from_slice(&chunk.map_err(unreached)?);
         if body.len() > MAX_BODY {
-            return Err("what answered there is far larger than a list of models".into());
+            return Err("what answered there is far larger than it should be".into());
         }
     }
     Ok((status, body))
@@ -370,5 +410,39 @@ mod tests {
         }
         let silent = check("http://127.0.0.1:1", None).await.unwrap();
         assert!(silent.error.unwrap().starts_with("no answer: "));
+    }
+
+    #[tokio::test]
+    async fn a_model_embeds_or_the_server_says_why_not() {
+        let app = Router::new().route(
+            "/v1/embeddings",
+            axum::routing::post(|headers: HeaderMap, Json(v): Json<Value>| async move {
+                if headers.get("authorization").is_none() {
+                    return (StatusCode::UNAUTHORIZED, Json(json!("no key")));
+                }
+                match v["model"].as_str() {
+                    Some("embeds") => (
+                        StatusCode::OK,
+                        Json(json!({ "data": [{ "index": 0, "embedding": [0.1, 0.2] }] })),
+                    ),
+                    Some("odd") => (StatusCode::OK, Json(json!({ "data": [] }))),
+                    _ => (
+                        StatusCode::BAD_REQUEST,
+                        Json(json!("this model cannot embed")),
+                    ),
+                }
+            }),
+        );
+        let base = format!("{}/v1", serve(app).await);
+        assert_eq!(embeds(&base, Some("k"), "embeds").await, Ok(()));
+        for (key, model, why) in [
+            (Some("k"), "chat", "cannot embed"),
+            (Some("k"), "odd", "no embedding"),
+            (None, "embeds", "401"),
+        ] {
+            let refused = embeds(&base, key, model).await.unwrap_err();
+            assert!(refused.contains(why), "{model}: {refused}");
+        }
+        assert!(embeds("ftp://x", None, "embeds").await.is_err());
     }
 }

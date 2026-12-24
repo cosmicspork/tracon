@@ -1149,6 +1149,9 @@ export const api = {
       is an answer, with its `error`. */
   checkLocalServer: (upstream: string, key: string) =>
     call<LocalServer>('POST', '/api/local-server/check', key ? { upstream, key } : { upstream }),
+  /** Whether `model` on that server embeds: `error` says why not. */
+  localServerEmbeds: (upstream: string, key: string, model: string) =>
+    call<{ error: string | null }>('POST', '/api/local-server/embeds', key ? { upstream, key, model } : { upstream, model }),
   /** Change the channels one of a provider's sign-ins serves: the one held
       under `signIn`, or the only one when it is empty. */
   setProviderChannels: (name: string, channels: string[], signIn = '') =>

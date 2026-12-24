@@ -333,6 +333,7 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/local-server/find", post(local_server::find))
         .route("/api/local-server/check", post(local_server::check))
+        .route("/api/local-server/embeds", post(local_server::embeds))
         .route("/api/providers/{name}/connect", post(api::connect_provider))
         .route("/api/providers/{name}/code", post(api::provider_code))
         .route(

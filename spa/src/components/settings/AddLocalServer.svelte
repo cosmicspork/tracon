@@ -5,10 +5,12 @@
   // What is written is what API key / custom writes. In Labs: `local-server`.
   import { onMount } from 'svelte'
   import ChannelChoice from '../ChannelChoice.svelte'
+  import LocalServerSearch from './LocalServerSearch.svelte'
   import { api } from '../../lib/api'
   import { providerChannelSeed } from '../../lib/channel'
   import { contextOf, countModels, NO_KEY, onLoopback, type LocalServer } from '../../lib/local-server'
   import { credentialImportToml, normalizeProviderName, providerRefusal } from '../../lib/providers'
+  import { labs } from '../../lib/labs.svelte'
   import { store } from '../../lib/store.svelte'
 
   let { onCancel, onCreated }: { onCancel: () => void; onCreated: (name: string) => void } = $props()
@@ -31,6 +33,8 @@
   let checkError = $state('')
 
   let saving = $state(false)
+  /** Saved, and asking which channels to search with it. */
+  let saved = $state<LocalServer | null>(null)
   let error = $state('')
   let fields = $state<Record<string, string[]>>({})
 
@@ -107,7 +111,11 @@
     try {
       await api.importCredentials(credentialImportToml(cleanName, apiKey.trim() || NO_KEY, channels))
       await api.createProvider({ name: cleanName, upstream: ready.upstream, shape: 'openai', credential: cleanName })
-      onCreated(cleanName)
+      // Which of its models embed is worth asking only where a channel can
+      // be given one (#1670, in Labs).
+      const some = ready.embeddings.length + ready.models.length > 0
+      if (some && labs.on('channel-embedding')) saved = ready
+      else onCreated(cleanName)
     } catch (e) {
       ;({ error, fields } = providerRefusal(e))
     } finally {
@@ -116,6 +124,9 @@
   }
 </script>
 
+{#if saved}
+  <LocalServerSearch server={saved} provider={cleanName} key={apiKey.trim()} choices={choices.filter((c) => channels.includes(c.name))} onDone={() => onCreated(cleanName)} />
+{:else}
 <div class="form on-s2">
   <div class="found" aria-live="polite">
     {#if looking}
@@ -200,6 +211,7 @@
     <button class="btn p" type="button" onclick={save} disabled={!valid || busy}>{saving ? 'Saving…' : 'Save provider'}</button>
   </div>
 </div>
+{/if}
 
 <style>
   .form,
