@@ -17,7 +17,7 @@ use tower::ServiceExt;
 
 use tracon::{
     broker::Broker,
-    config::{Config, Provider, SHAPE_ANTHROPIC, SHAPE_OPENAI_CODEX},
+    config::{Config, Provider, SHAPE_ANTHROPIC, SHAPE_OPENAI, SHAPE_OPENAI_CODEX},
     http::api::AppState,
     mcp::Tools,
     session::Manager,
@@ -168,6 +168,20 @@ async fn harness(broker_toml: &str, allow: &[&str]) -> Harness {
             price: None,
             models: Vec::new(),
             discover: true,
+            models_defaulted: false,
+        },
+    );
+    // One that embeds, with a sign-in of its own.
+    cfg.providers.insert(
+        "openai".into(),
+        Provider {
+            credential: "openaicred".into(),
+            upstream: format!("http://127.0.0.1:{port}"),
+            shape: SHAPE_OPENAI.into(),
+            login: None,
+            price: None,
+            models: Vec::new(),
+            discover: false,
             models_defaulted: false,
         },
     );
@@ -1489,4 +1503,257 @@ async fn a_refused_api_key_is_answered_as_refused_and_not_sent_again() {
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert_eq!(h.seen.requests.lock().unwrap().len(), 1);
     assert_eq!(fake.with(|f| f.refreshes), 0);
+}
+
+const EMBEDS: &str = r#"
+    [credentials.openaicred]
+    kind = "api_key"
+    provider = "openai"
+    channels = ["work"]
+    [credentials.openaicred.env]
+    API_KEY = "work-key"
+    [credentials."openaicred@personal"]
+    kind = "api_key"
+    provider = "openai"
+    channels = ["personal"]
+    [credentials."openaicred@personal".env]
+    API_KEY = "personal-key"
+"#;
+
+/// The node embeds a channel's text as that channel: on the channel's own
+/// sign-in, counted against it, and refused where a session of the channel
+/// would be (#1670).
+#[tokio::test]
+async fn the_node_embeds_for_a_channel_as_that_channel() {
+    state::isolate();
+    let h = harness(EMBEDS, LOOPBACK).await;
+    for channel in ["work", "personal", "elsewhere", "home"] {
+        h.store.channel_put(channel, b"ring", "{}").unwrap();
+    }
+    *h.seen.answer.lock().unwrap() = Some((
+        200,
+        Vec::new(),
+        r#"{"data":[{"index":0,"embedding":[1.0]}],"model":"e","usage":{"prompt_tokens":60,"total_tokens":60}}"#,
+    ));
+    let embed = |channel: &str| {
+        tracon::gateway::model::embed_for_channel(
+            h.state.clone(),
+            "openai".into(),
+            channel.into(),
+            json!({"model": "e", "input": ["text"]})
+                .to_string()
+                .into_bytes(),
+        )
+    };
+    for (channel, key) in [
+        ("work", "Bearer work-key"),
+        ("personal", "Bearer personal-key"),
+    ] {
+        let (status, body) = embed(channel).await.unwrap();
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        assert!(String::from_utf8_lossy(&body).contains("embedding"));
+        let seen = h.seen.requests.lock().unwrap();
+        let (method, uri, headers, _) = seen.last().unwrap();
+        assert_eq!((method.as_str(), uri.as_str()), ("POST", "/v1/embeddings"));
+        assert_eq!(header(headers, "authorization"), Some(key));
+    }
+    assert_eq!(h.store.usage_tokens_since("work", 0).unwrap(), 60);
+    assert_eq!(h.store.usage_tokens_since("personal", 0).unwrap(), 60);
+
+    // No sign-in, another provider's channel, and a channel out of budget.
+    h.store
+        .channel_put("home", b"ring", r#"{"providers":["local-only"]}"#)
+        .unwrap();
+    h.store
+        .channel_put("work", b"ring", r#"{"ceiling_tokens_per_day": 60}"#)
+        .unwrap();
+    for (channel, refused) in [("elsewhere", 403), ("home", 403), ("work", 429)] {
+        let (status, body) = embed(channel).await.unwrap();
+        assert_eq!(
+            status,
+            refused,
+            "{channel}: {}",
+            String::from_utf8_lossy(&body)
+        );
+    }
+    assert_eq!(h.seen.requests.lock().unwrap().len(), 2);
+}
+
+/// The probe's token lists models. It cannot embed: that is a call for a
+/// channel, and the token names none.
+#[tokio::test]
+async fn the_probe_may_not_embed() {
+    state::isolate();
+    let h = harness(EMBEDS, LOOPBACK).await;
+    let probe = h.manager.probe_token().to_string();
+    let (status, _, body) = call(
+        &h.app,
+        "POST",
+        "/model/openai/v1/embeddings",
+        &probe,
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert!(h.seen.requests.lock().unwrap().is_empty());
+}
+
+/// Refusals reach the embedder as the channel's, not as an endpoint that is
+/// down, and one channel refused does not stop a search of the others.
+#[tokio::test]
+async fn a_refused_channel_does_not_stop_the_others_embedding() {
+    state::isolate();
+    let h = harness(EMBEDS, LOOPBACK).await;
+    for (channel, id) in [("elsewhere", "m1"), ("work", "m2")] {
+        h.store.channel_put(channel, b"ring", "{}").unwrap();
+        h.store
+            .write_change(
+                "n1",
+                channel,
+                "memory",
+                tracon_sync::ChangeOp::Upsert,
+                id,
+                json!({
+                    "channel": channel, "scope": "global", "kind": "fact", "body": "text",
+                    "confidence": 1.0, "state": "active", "created_ms": 1, "updated_ms": 1,
+                }),
+            )
+            .unwrap();
+    }
+    *h.seen.answer.lock().unwrap() = Some((
+        200,
+        Vec::new(),
+        r#"{"data":[{"index":0,"embedding":[1.0,0.0]}]}"#,
+    ));
+    let mut cfg = (*h.state.cfg).clone();
+    cfg.embed.enabled = true;
+    cfg.embed.provider = Some("openai".into());
+    cfg.embed.model = "e".into();
+    cfg.embed.dim = 2;
+    let gateway = {
+        let state = h.state.clone();
+        Arc::new(move |call: tracon::embed::Call| {
+            Box::pin(tracon::gateway::model::embed_for_channel(
+                state.clone(),
+                call.provider,
+                call.channel,
+                call.body,
+            )) as futures_core::future::BoxFuture<'static, _>
+        })
+    };
+    let shared = Arc::new(tracon::embed::Shared::default());
+    shared.set_gateway(gateway);
+    let e = tracon::embed::Embedder::new(Arc::new(cfg), h.store.clone(), reqwest::Client::new())
+        .sharing(shared);
+    let err = e
+        .index_record("memory", "m1", "elsewhere", "text")
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&err, tracon::embed::EmbedError::Refused { channel, .. } if channel == "elsewhere"),
+        "{err}"
+    );
+    assert_eq!(
+        e.index_record("memory", "m2", "work", "text")
+            .await
+            .unwrap(),
+        1
+    );
+    // The rebuild says which channel it could not do, once it has done the rest.
+    assert!(tracon::embed::rebuild(&e).await.is_err());
+    let near = e.neighbours(None, "question", 5).await;
+    assert!(!near.degraded);
+    assert_eq!(near.hits.len(), 1);
+    // Asked of the refused channel alone, the search says it fell short.
+    assert!(
+        e.neighbours(Some("elsewhere"), "question", 5)
+            .await
+            .degraded
+    );
+}
+
+async fn api(h: &Harness, method: &str, path: &str, body: Value) -> (StatusCode, Value) {
+    let mut req = Request::builder()
+        .method(method)
+        .uri(path)
+        .header("host", "127.0.0.1:7420")
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    req.extensions_mut()
+        .insert(axum::extract::ConnectInfo(std::net::SocketAddr::from((
+            [127, 0, 0, 1],
+            5555,
+        ))));
+    let res = h.api.clone().oneshot(req).await.unwrap();
+    let status = res.status();
+    let bytes = axum::body::to_bytes(res.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    (
+        status,
+        serde_json::from_slice(&bytes)
+            .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned())),
+    )
+}
+
+/// Settings › Channels › Search: what it offers, what a save says, and what
+/// is refused (#1670).
+#[tokio::test]
+async fn a_channel_is_given_an_embedding_model() {
+    state::isolate();
+    let h = harness(EMBEDS, LOOPBACK).await;
+    h.store.channel_put("work", b"ring", "{}").unwrap();
+    let path = "/api/channels/work/embedding";
+    let bindings = "/api/channels/work/bindings";
+    let (status, _) = api(&h, "GET", path, json!(null)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "off until turned on in Labs");
+    h.store
+        .kv_put("labs", r#"{"channel-embedding": true}"#)
+        .unwrap();
+    let (status, v) = api(&h, "GET", path, json!(null)).await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    assert_eq!(v["choice"], Value::Null);
+    // Only the one that can embed, and holds a sign-in for this channel.
+    assert_eq!(
+        v["providers"],
+        json!([{ "name": "openai", "host": "127.0.0.1", "this_machine": true, "models": [] }])
+    );
+
+    for (model, why) in [("stub/e", "`anthropic`-shaped"), ("nonsense", "neither")] {
+        let (status, v) = api(&h, "PUT", bindings, json!({ "embed.model": model })).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{model}: {v}");
+        assert!(v.to_string().contains(why), "{model}: {v}");
+    }
+
+    // The model answers no embedding: the save stands and says so.
+    *h.seen.answer.lock().unwrap() = Some((400, Vec::new(), "no such model"));
+    let (status, v) = api(&h, "PUT", bindings, json!({ "embed.model": "openai/e" })).await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    assert!(
+        v["embedding_error"]
+            .as_str()
+            .unwrap()
+            .contains("no such model"),
+        "{v}"
+    );
+    let (_, v) = api(&h, "GET", path, json!(null)).await;
+    assert_eq!(v["choice"], "openai/e");
+    assert_eq!(v["model"], "openai/e");
+    assert_eq!(v["sent_to"]["this_machine"], true);
+    assert!(
+        v["error"].as_str().unwrap().contains("no such model"),
+        "{v}"
+    );
+
+    // Another model that does.
+    *h.seen.answer.lock().unwrap() = Some((
+        200,
+        Vec::new(),
+        r#"{"data":[{"index":0,"embedding":[1.0,0.0]}]}"#,
+    ));
+    let (_, v) = api(&h, "PUT", bindings, json!({ "embed.model": "openai/f" })).await;
+    assert_eq!(v["embedding_error"], Value::Null, "{v}");
+    let (_, v) = api(&h, "PUT", bindings, json!({ "embed.model": null })).await;
+    assert_eq!(v["bindings"]["embed"]["model"], Value::Null, "{v}");
 }

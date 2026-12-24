@@ -409,10 +409,13 @@ fn by_rank(a: &RecallHit, b: &RecallHit) -> std::cmp::Ordering {
 /// The best chunk per record, nearest first, as `(id, offset, len)`. A
 /// document matching in three places is one hit at its nearest chunk, not
 /// three.
-fn nearest_by_source<'a>(vectors: &'a [Neighbour], table: &str) -> Vec<(&'a str, i64, i64)> {
+fn nearest_by_source<'a>(
+    vectors: impl IntoIterator<Item = &'a Neighbour>,
+    table: &str,
+) -> Vec<(&'a str, i64, i64)> {
     let mut seen = std::collections::HashSet::new();
     vectors
-        .iter()
+        .into_iter()
         .filter(|n| n.source_table == table && seen.insert(n.source_id.as_str()))
         .map(|n| (n.source_id.as_str(), n.offset, n.len))
         .collect()
@@ -472,6 +475,21 @@ impl Store {
     /// The connection, for the sync crate's planners. Held briefly.
     pub fn conn(&self) -> std::sync::MutexGuard<'_, rusqlite::Connection> {
         self.conn.lock().unwrap()
+    }
+
+    /// Every channel with something to embed.
+    pub fn embedded_channels(&self) -> Result<Vec<String>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT channel FROM memory WHERE deleted = 0
+             UNION
+             SELECT channel FROM document WHERE deleted = 0 AND format = 'markdown'
+             ORDER BY channel",
+        )?;
+        let rows = stmt
+            .query_map([], |r| r.get(0))?
+            .collect::<std::result::Result<_, _>>()?;
+        Ok(rows)
     }
 
     /// Channels that hold memories at all, for a node without channel keys.
@@ -1396,7 +1414,16 @@ impl Store {
         limit: usize,
         vectors: &[Neighbour],
     ) -> Result<Vec<RecallHit>> {
-        let near = nearest_by_source(vectors, "document");
+        // One list per model: channels searched together may each be on
+        // their own, and distances from two models cannot be compared.
+        let mut near: Vec<Vec<(&str, i64, i64)>> = Vec::new();
+        for (at, neighbour) in vectors.iter().enumerate() {
+            if vectors[..at].iter().any(|n| n.model == neighbour.model) {
+                continue;
+            }
+            let of_model = vectors.iter().filter(|n| n.model == neighbour.model);
+            near.push(nearest_by_source(of_model, "document"));
+        }
         let q = fts_query(text);
         if q.is_empty() && near.is_empty() {
             return Ok(Vec::new());
@@ -1450,51 +1477,55 @@ impl Store {
     }
 
     /// Rank `hits`, in keyword order, together with the vector index's
-    /// neighbours, adding the ones keywords missed: the entire reason for
+    /// neighbours, a list for each model that found some, adding the ones keywords missed: the entire reason for
     /// having vectors.
     fn fuse_documents(
         &self,
         hits: &mut Vec<RecallHit>,
-        near: &[(&str, i64, i64)],
+        near: &[Vec<(&str, i64, i64)>],
         channel: Option<&str>,
         kind: Option<KindFilter<'_>>,
     ) -> Result<()> {
         let keyword: Vec<String> = hits.iter().map(|h| h.id.clone()).collect();
-        let mut alike = Vec::new();
-        for (id, offset, len) in near {
-            if keyword.iter().any(|k| k == id) {
+        let mut lists = Vec::new();
+        for of_model in near {
+            let mut alike = Vec::new();
+            for (id, offset, len) in of_model {
+                if keyword.iter().any(|k| k == id) {
+                    alike.push(*id);
+                    continue;
+                }
+                let Some(row) = self.doc_by_id(id)? else {
+                    continue;
+                };
+                // Only Markdown is embedded, and a vector left from before a
+                // document became HTML would slice its new body at old offsets.
+                if row.deleted != 0
+                    || row.archived != 0
+                    || row.format != "markdown"
+                    || channel.is_some_and(|c| c != row.channel)
+                    || kind.is_some_and(|k| !k.admits(&row.slug))
+                {
+                    continue;
+                }
                 alike.push(*id);
-                continue;
+                hits.push(RecallHit {
+                    kind: "document".into(),
+                    id: row.id.clone(),
+                    slug: Some(row.slug),
+                    title: Some(row.title.clone()),
+                    format: Some(row.format),
+                    text: span_of(&row.title, &row.body, *offset, *len),
+                    scope: None,
+                    confidence: None,
+                    rank: TIER_DOCUMENT,
+                    correction_pending: None,
+                });
             }
-            let Some(row) = self.doc_by_id(id)? else {
-                continue;
-            };
-            // Only Markdown is embedded, and a vector left from before a
-            // document became HTML would slice its new body at old offsets.
-            if row.deleted != 0
-                || row.archived != 0
-                || row.format != "markdown"
-                || channel.is_some_and(|c| c != row.channel)
-                || kind.is_some_and(|k| !k.admits(&row.slug))
-            {
-                continue;
-            }
-            alike.push(*id);
-            hits.push(RecallHit {
-                kind: "document".into(),
-                id: row.id.clone(),
-                slug: Some(row.slug),
-                title: Some(row.title.clone()),
-                format: Some(row.format),
-                text: span_of(&row.title, &row.body, *offset, *len),
-                scope: None,
-                confidence: None,
-                rank: TIER_DOCUMENT,
-                correction_pending: None,
-            });
+            lists.push((1.0, alike));
         }
-        let keyword = keyword.iter().map(String::as_str).collect();
-        let score = fuse(&[(1.0, keyword), (1.0, alike)]);
+        lists.push((1.0, keyword.iter().map(String::as_str).collect()));
+        let score = fuse(&lists);
         for h in hits.iter_mut() {
             h.rank = rank_in(TIER_DOCUMENT, score.get(&h.id).copied().unwrap_or(0.0));
         }
@@ -2224,6 +2255,7 @@ mod tests {
             offset: 0,
             len: 1000,
             distance: 0.5,
+            model: "m".into(),
         }
     }
 

@@ -257,6 +257,10 @@ pub fn router(state: AppState) -> Router {
             put(api::put_channel_bindings),
         )
         .route(
+            "/api/channels/{name}/embedding",
+            get(api::channel_embedding),
+        )
+        .route(
             "/api/channels/{name}",
             axum::routing::delete(api::delete_channel),
         )
@@ -723,6 +727,19 @@ pub(crate) fn hostname(value: &str) -> &str {
 /// What the harness can reach: a liveness probe and the node's tools. No
 /// operator API, so a harness that finds the forward cannot drive sessions.
 pub fn harness_router(state: AppState) -> Router {
+    let own = state.clone();
+    state
+        .manager
+        .embedding()
+        .set_gateway(std::sync::Arc::new(move |call| {
+            let state = own.clone();
+            Box::pin(crate::gateway::model::embed_for_channel(
+                state,
+                call.provider,
+                call.channel,
+                call.body,
+            ))
+        }));
     Router::new()
         .route("/harness/ping", get(|| async { "pong" }))
         .route("/mcp/{session_id}", post(mcp::handle))
@@ -1542,13 +1559,7 @@ pub async fn serve(listen: SocketAddr) -> Result<()> {
 
     // This node's own vector index. Derived state, rebuilt from the corpus, so
     // it starts after everything that writes the corpus and never gates it.
-    tokio::spawn(crate::embed::run(
-        cfg.clone(),
-        store.clone(),
-        bus.clone(),
-        state.tools.http.clone(),
-        state.manager.probe_token().to_string(),
-    ));
+    tokio::spawn(crate::embed::run(state.manager.embedder(), bus.clone()));
 
     // The documents written back out as files, when `[docs] export_dir` says where.
     tokio::spawn(crate::corpus::export::run(store.clone(), cfg.clone()));

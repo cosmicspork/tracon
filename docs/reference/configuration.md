@@ -653,11 +653,13 @@ shape = "anthropic"                 # or "openai", "openai-codex"; the shape als
                                     # as node data (never written here, never replicated). anthropic:
                                     # active models, and deprecated ones until they retire; openai-codex:
                                     # the listed models the API serves; openai: every entry (llama.cpp's
-                                    # running --ctx-size as the context; its embedding models left out).
+                                    # running --ctx-size as the context); embedding models are kept
+                                    # for search and offered to no session.
                                     # A failed listing keeps the last good list. false: `models` only
 # models = [                        # with discovery, overrides by id (only the fields set), models the
 #   { id = "claude-opus-5-5", name = "Opus", context = 200000 },   # provider does not list, and
 #   { id = "claude-haiku-5-5", hidden = true },                    # `hidden` ones left out of the picker;
+#   { id = "bge-m3", min_similarity = 0.45, embed_context_tokens = 2048 },  # an embedding model
 #   # parallel_tools = false, reasoning_effort = "high": read by the native harness only (parallel is on
 #   # by default). An effort the provider does not list for the model is refused at the save; one it
 #   # stops listing is launched as the nearest it supports, and the node logs it
@@ -844,10 +846,11 @@ preview_listen = "127.0.0.1:7422"   # isolated HTML capability origin
 enabled = false
 base_url = "http://127.0.0.1:8080"  # an OpenAI-shaped /v1/embeddings
 model = "bge-m3"
-dim = 1024                          # must match the model; changing it rebuilds the index
+dim = 1024                          # must match the model; changing it, or model, embeds everything again
 # api_key_file = "<home>/.config/tracon/secrets/llama-server.key"  # only under secrets/ or /etc/tracon
 # provider = "openai"               # instead of base_url: an `openai`-shaped [providers] entry, through the
-                                    # gateway with its credential (no other shape has /v1/embeddings)
+                                    # gateway (no other shape has /v1/embeddings). Each channel's text goes
+                                    # on that channel's own sign-in and counts toward its daily limit
 batch = 16
 timeout_secs = 60
 min_similarity = 0.45               # cosine floor for a semantic match; model-dependent
@@ -1050,6 +1053,32 @@ more tokens than bytes), so a paragraph too long for the cap is split at line en
 and a line too long for it is cut, rather than refused by the server on every sweep.
 Set it to what one llama-server slot holds: `--ctx-size` divided by `--parallel`,
 and no more than `--ubatch-size`.
+
+**A model per channel (in [Labs](labs.md): "Search model per channel").** With the flag
+on, a channel can name its own embedding model in **Settings › Channels › Search**, or
+with `tracon channel bind <channel> embed.model=<provider>/<model>`. The binding is shared
+by the channel's members, and each node resolves the provider against its own
+`[providers.*]`:
+
+- unset, the channel follows `[embed]` on each node that has it on;
+- `off`, it is searched by keyword only, and what was embedded of it is dropped;
+- `<provider>/<model>`, that model, through the gateway on the channel's own sign-in and
+  daily limit. The provider must be `openai`-shaped: a save naming another shape is
+  refused. A node without the provider, or without a sign-in for the channel, searches
+  that channel by keyword and Settings says why.
+
+A change applies without a restart and embeds that channel again, and no other. A save
+asks the model for one short embedding first and shows the error if it fails, but stands:
+another node may be the one that reaches it. The vectors' length is read from what the
+model answers. If that length changes, the channel is embedded again. `recall` and
+`doc_search` add `text_only: true` to a result when the channel has a model that could not
+be reached, whether its own or `[embed]`'s.
+
+A model's `min_similarity` and `embed_context_tokens` go on its `[[providers.<name>.models]]`
+entry, and mean what `min_similarity` and `context_tokens` do under `[embed]`. Setting
+either says the model embeds, so it is never offered to a session. Neither are the ones a
+provider's list shows to be embedding models: llama.cpp's running with `--embeddings` or
+`--embedding`, and OpenAI's `text-embedding-*`.
 
 `[metrics] listen` serves `GET /metrics` in the OpenMetrics text format on a
 listener of its own: no credential, no input, nothing of the operator's API, and

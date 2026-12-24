@@ -485,6 +485,11 @@ pub async fn put_channel_bindings(
         merge_path(&mut bindings, k, v.clone());
     }
     refuse_unlisted_models(&s, &name, &before, &bindings)?;
+    let embeds = bindings["embed"]["model"] != before["embed"]["model"];
+    if embeds && !bindings["embed"]["model"].is_null() {
+        crate::embed::refuse_choice(&s.cfg.live(), &bindings["embed"]["model"])
+            .map_err(|why| ApiError::new(StatusCode::BAD_REQUEST, why))?;
+    }
     // Where the operator key governs the channel's settings, its shared
     // bindings are a signed record (`crate::channel_settings`): a change to
     // them takes the key, and reaches the members as the record rather than
@@ -516,6 +521,7 @@ pub async fn put_channel_bindings(
         }
         return Ok(Json(json!({
             "name": name,
+            "embedding_error": tried_embedding(&s, &name, embeds).await,
             "bindings": bindings,
             "handed_to": signed,
             "delivery": {
@@ -547,6 +553,7 @@ pub async fn put_channel_bindings(
     };
     Ok(Json(json!({
         "name": name,
+        "embedding_error": tried_embedding(&s, &name, embeds).await,
         "bindings": bindings,
         "handed_to": handed,
         "delivery": {
@@ -554,6 +561,85 @@ pub async fn put_channel_bindings(
             "handed_to": handed,
             "error": delivery_error,
         },
+    })))
+}
+
+/// After a save that changed the channel's embedding model: ask it for one
+/// short string, start embedding, and answer why it failed, if it did. The
+/// save stands either way, since another node may be the one that reaches it.
+async fn tried_embedding(s: &AppState, channel: &str, changed: bool) -> Option<String> {
+    if !changed || !crate::labs::on(s.store(), crate::embed::FLAG) {
+        return None;
+    }
+    let tried = s.manager.embedder().check(channel).await;
+    s.manager.embedding().wake();
+    tried.err()
+}
+
+/// `GET /api/channels/{name}/embedding`: the channel's embedding model, how
+/// much of the channel is embedded on this node, why it is not working when
+/// it is not, and the providers here that could embed it. In Labs
+/// (`embed::FLAG`): not found while that is off.
+pub async fn channel_embedding(
+    State(s): State<AppState>,
+    Path(name): Path<String>,
+) -> ApiResult<Json<serde_json::Value>> {
+    if !crate::labs::on(s.store(), crate::embed::FLAG) {
+        return Err(ApiError::new(
+            StatusCode::NOT_FOUND,
+            "a search model per channel is a Labs feature, and it is off",
+        ));
+    }
+    let standing = s
+        .manager
+        .embedder()
+        .standing(&name)
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    use crate::embed::Choice;
+    let at = |upstream: &str| {
+        let host = reqwest::Url::parse(upstream)
+            .ok()
+            .and_then(|u| u.host_str().map(str::to_string))
+            .unwrap_or_default();
+        json!({ "host": host, "this_machine": crate::node_target::is_loopback(upstream) })
+    };
+    let cfg = s.cfg.live();
+    let bindings = s.manager.bindings(&name);
+    let bound = bindings["providers"].as_array();
+    let broker = s.tools.broker.read().unwrap();
+    let providers: Vec<serde_json::Value> = cfg
+        .providers
+        .iter()
+        .filter(|(provider, p)| {
+            p.shape == crate::config::SHAPE_OPENAI
+                && bound.is_none_or(|b| b.iter().any(|v| v.as_str() == Some(provider)))
+                && broker
+                    .model_credential(provider, &p.credential, &name, &s.node_id)
+                    .is_some()
+        })
+        .map(|(provider, p)| {
+            let mut out = at(&p.upstream);
+            out["name"] = json!(provider);
+            out["models"] = json!(crate::catalogue::embedding_models(
+                &broker, provider, p, &name, &s.node_id
+            ));
+            out
+        })
+        .collect();
+    Ok(Json(json!({
+        "choice": match standing.choice {
+            Choice::Node => None,
+            Choice::Off => Some(crate::embed::OFF.to_string()),
+            Choice::Model(model) => Some(model),
+        },
+        "model": standing.model,
+        "sent_to": standing.upstream.as_deref().map(at),
+        "indexed": standing.indexed,
+        "chunks": standing.chunks,
+        "error": standing.error,
+        // What a channel that makes no choice gets on this node.
+        "node_model": s.cfg.embed.enabled.then(|| s.cfg.embed.model.clone()),
+        "providers": providers,
     })))
 }
 
@@ -6991,19 +7077,18 @@ pub struct DocQuery {
 /// operator asking for it is waiting to hear whether the embedding endpoint
 /// answered.
 pub async fn reindex_docs(State(s): State<AppState>) -> ApiResult<Json<serde_json::Value>> {
-    let done = crate::embed::rebuild(
-        s.cfg.clone(),
-        s.store().clone(),
-        s.tools.http.clone(),
-        s.manager.probe_token(),
-    )
-    .await
-    .map_err(|error| ApiError(StatusCode::BAD_GATEWAY, error.to_string()))?;
+    let done = crate::embed::rebuild(&s.manager.embedder())
+        .await
+        .map_err(|error| ApiError(StatusCode::BAD_GATEWAY, error.to_string()))?;
     Ok(Json(json!({
         "records": done.records,
         "chunks": done.chunks,
         "model": s.cfg.embed.model,
         "dim": s.cfg.embed.dim,
+        // Each model in use: a channel may be on one of its own.
+        "models": done.models.iter()
+            .map(|(model, dim)| json!({ "model": model, "dim": dim }))
+            .collect::<Vec<_>>(),
     })))
 }
 
@@ -7014,16 +7099,11 @@ pub async fn list_docs(
     Query(q): Query<DocQuery>,
 ) -> ApiResult<Json<serde_json::Value>> {
     if let Some(text) = q.q.as_deref().filter(|t| !t.trim().is_empty()) {
-        let near = crate::embed::neighbours(
-            &s.cfg,
-            s.store(),
-            &s.tools.http,
-            s.manager.probe_token(),
-            q.channel.as_deref(),
-            text,
-            50,
-        )
-        .await;
+        let near = s
+            .manager
+            .embedder()
+            .neighbours(q.channel.as_deref(), text, 50)
+            .await;
         let live = s.cfg.live();
         let kind = q.kind.as_deref().map(|kind| crate::mcp::docs::KindFilter {
             kinds: &live.docs.kind,
@@ -7872,16 +7952,11 @@ pub async fn list_memories(
         "channel is required".into(),
     ))?;
     if let Some(text) = q.q.as_deref().filter(|t| !t.trim().is_empty()) {
-        let near = crate::embed::neighbours(
-            &s.cfg,
-            s.store(),
-            &s.tools.http,
-            s.manager.probe_token(),
-            Some(&channel),
-            text,
-            20,
-        )
-        .await;
+        let near = s
+            .manager
+            .embedder()
+            .neighbours(Some(&channel), text, 20)
+            .await;
         let hits = s.store().recall_hybrid(
             &channel,
             text,

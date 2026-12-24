@@ -940,6 +940,30 @@ const S = (id, route, title, rest = {}) => {
   return state
 }
 
+/** The Search card of a channel, its Labs flag on. */
+const channelSearch = (over) => ({
+  '/api/labs': {
+    flags: [{ id: 'channel-embedding', title: 'Search model per channel', description: '', added_in: '0.81.0', on: true }],
+    scope: 'mesh',
+    writable: true,
+    refused: null,
+  },
+  '/api/channels/*/embedding': {
+    choice: 'local/bge-m3',
+    model: 'local/bge-m3',
+    sent_to: { host: '127.0.0.1', this_machine: true },
+    indexed: 118,
+    chunks: 240,
+    error: null,
+    node_model: null,
+    providers: [
+      { name: 'local', host: '127.0.0.1', this_machine: true, models: ['bge-m3'] },
+      { name: 'openai', host: 'api.openai.com', this_machine: false, models: [] },
+    ],
+    ...over,
+  },
+})
+
 export default [
   // --- General ---------------------------------------------------------------
   S('general', '/settings#device', 'General: appearance and versions', {
@@ -1306,6 +1330,41 @@ export default [
     act: async (page) => {
       await page.getByLabel('Channel to show').selectOption('client-hdr')
     },
+  }),
+  S('channels-search', '/settings#channels', 'Channels: a search model on this machine, still indexing', {
+    note: 'Labs `channel-embedding` on: personal is embedded by a local model, 118 of 240 chunks in.',
+    over: channelSearch({}),
+    act: (page) => scrollTo(page, 'Search'),
+  }),
+  S('channels-search-typed', '/settings#channels', 'Channels: typing an embedding model no list names', {
+    note: 'Another model: the provider and host its text would go to, and the model id typed. Used, it is refused by the model and saved all the same, and the card says so.',
+    over: {
+      ...channelSearch({ choice: null, model: null, sent_to: null, indexed: 0, chunks: 0 }),
+      'PUT /api/channels/*/bindings': { name: 'personal', bindings: {}, handed_to: 0, delivery: { state: 'local', handed_to: 0, error: null }, embedding_error: 'embedding endpoint: 404: The model `text-embedding-3-smal` does not exist' },
+    },
+    act: async (page) => {
+      await page.getByLabel('Embedding model').selectOption({ label: 'another model…' })
+      await page.locator('form select:has(option[value=openai])').selectOption('openai')
+      await page.getByLabel('Model id').fill('text-embedding-3-smal')
+      await page.getByRole('button', { name: 'Use this model' }).click()
+      await page.getByText('could not embed with it').waitFor()
+      await page.getByLabel('Embedding model').selectOption({ label: 'another model…' })
+      await page.locator('form select:has(option[value=openai])').selectOption('openai')
+      await page.getByLabel('Model id').fill('text-embedding-3-small')
+      await scrollTo(page, 'Search')
+    },
+  }),
+  S('channels-search-unreachable', '/settings#channels', 'Channels: a search model this node has no provider for', {
+    note: 'Another node of the channel chose it: search here is by keyword, and the card says why.',
+    over: channelSearch({
+      choice: 'homelab/qwen3-embedding-0.6b',
+      model: null,
+      sent_to: null,
+      indexed: 0,
+      chunks: 0,
+      error: 'this node has no provider named `homelab`',
+    }),
+    act: (page) => scrollTo(page, 'Search'),
   }),
   S('channels-exhaustion-draft', '/settings#channels', 'Channels: choosing a fallback before its model', {
     since: '#384',

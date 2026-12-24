@@ -2110,6 +2110,9 @@ export interface ModelDecl {
   reasoning_effort?: string
   /** Leave it out of the picker and the harness's catalogue, discovered or declared. */
   hidden?: boolean
+  /** An embedding model's, either of which says it is one: offered for search, never to a session. */
+  min_similarity?: number
+  embed_context_tokens?: number
 }
 
 /** One model as its provider listed it (`GET /api/node/catalogue`). */
@@ -2122,6 +2125,8 @@ export interface DiscoveredModel {
   parallel_tools?: boolean | null
   deprecated_at?: string | null
   retires_at?: string | null
+  /** It embeds text: offered for a channel's search, never to a session. */
+  embedding?: boolean
 }
 
 /** A provider's list as the node last fetched it, and the merged list the picker offers. */

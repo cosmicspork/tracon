@@ -301,6 +301,8 @@ const SHARED: &[KeySpec] = &[
     live("providers.*.models.parallel_tools"),
     live("providers.*.models.reasoning_effort"),
     live("providers.*.models.hidden"),
+    live("providers.*.models.min_similarity"),
+    live("providers.*.models.embed_context_tokens"),
     live("providers.*.discover"),
     // [memory]
     live("memory.promote_at"),

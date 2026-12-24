@@ -354,10 +354,29 @@ fn refuse(status: StatusCode, reason: &str) -> Response {
 }
 
 /// Who is calling: a session (with its channel) or the node itself, probing
-/// the model catalogue or embedding its own corpus.
+/// the model catalogue or embedding a channel's corpus.
 enum Caller {
-    Session { id: String, channel: String },
+    Session {
+        id: String,
+        channel: String,
+    },
     Probe,
+    /// The node, embedding for this channel ([`embed_for_channel`]): held to
+    /// the channel's provider list, sign-in and daily ceiling as its sessions
+    /// are, and counted against it.
+    Embed {
+        channel: String,
+    },
+}
+
+/// What only the node itself says about one of its own calls. No request
+/// carries any of it, so no harness's token can.
+#[derive(Default)]
+struct Internal {
+    /// The sign-in whose models to list, rather than the probe's own.
+    sign_in: Option<String>,
+    /// The channel to embed for.
+    embed_for: Option<String>,
 }
 
 /// One call the gateway forwards: a method, and the path as segments, where
@@ -498,14 +517,17 @@ pub(crate) fn normalised(raw: &str) -> Option<Vec<String>> {
     (!out.is_empty()).then_some(out)
 }
 
-/// The node's own token reads the catalogue and writes exactly one thing: an
-/// embedding. It is not scoped to a channel, so anything it reaches is outside
-/// the per-channel provider bindings every session call is held to — it gets
-/// the models list and the embeddings call, never inference.
-fn probe_may(method: &Method, path: &[String]) -> bool {
+/// The narrower surface the node's own calls get. The probe token is not
+/// scoped to a channel, so anything it reaches is outside the per-channel
+/// provider bindings every session call is held to: it reads the catalogue
+/// and nothing else. An embedding call names its channel, and is only that.
+fn node_may(caller: &Caller, method: &Method, path: &[String]) -> bool {
     let last = path.last().map(String::as_str);
-    (method == Method::GET && last == Some("models"))
-        || (method == Method::POST && last == Some("embeddings"))
+    match caller {
+        Caller::Session { .. } => true,
+        Caller::Probe => method == Method::GET && last == Some("models"),
+        Caller::Embed { .. } => method == Method::POST && last == Some("embeddings"),
+    }
 }
 
 /// The part of `/model/<provider>/<tail>` the provider is being asked for,
@@ -520,7 +542,7 @@ fn raw_tail(path: &str) -> Option<&str> {
 /// lends the credential to.
 fn allowed_call(
     shape: &str,
-    probe: bool,
+    caller: &Caller,
     method: &Method,
     raw_tail: &str,
 ) -> Result<String, String> {
@@ -546,9 +568,9 @@ fn allowed_call(
     if !allowed {
         return Err(refused(&joined));
     }
-    if probe && !probe_may(method, &path) {
+    if !node_may(caller, method, &path) {
         return Err(format!(
-            "{method} /{joined} is not a call the node's own token may make; it may list models, or embed"
+            "{method} /{joined} is not a call the node's own token may make; it may list models"
         ));
     }
     Ok(joined)
@@ -563,7 +585,47 @@ pub async fn handle(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    serve(s, provider, rest, method, uri, headers, body, None).await
+    let internal = Internal::default();
+    serve(s, provider, rest, method, uri, headers, body, internal).await
+}
+
+/// The node's own embedding call for `channel`: `body` to `provider`'s
+/// `/v1/embeddings`, answered as its status and body. The channel's provider
+/// list, sign-in and daily ceiling decide it as they do a session's call,
+/// and its usage is the channel's.
+pub async fn embed_for_channel(
+    s: AppState,
+    provider: String,
+    channel: String,
+    body: Vec<u8>,
+) -> Result<(u16, Vec<u8>), String> {
+    let rest = "v1/embeddings".to_string();
+    let uri: Uri = format!("/model/{provider}/{rest}")
+        .parse()
+        .map_err(|e| format!("bad embeddings path: {e}"))?;
+    let mut headers = HeaderMap::new();
+    headers.insert("content-type", HeaderValue::from_static("application/json"));
+    let internal = Internal {
+        embed_for: Some(channel),
+        ..Default::default()
+    };
+    let body = Bytes::from(body);
+    let response = serve(
+        s,
+        provider,
+        rest,
+        Method::POST,
+        uri,
+        headers,
+        body,
+        internal,
+    )
+    .await;
+    let status = response.status().as_u16();
+    let body = axum::body::to_bytes(response.into_body(), 256 << 20)
+        .await
+        .map_err(|e| format!("could not read the embeddings: {e}"))?;
+    Ok((status, body.to_vec()))
 }
 
 /// [`handle`], for the node's own listing of one sign-in's models: the probe
@@ -586,7 +648,10 @@ pub async fn handle_for_sign_in(
         uri,
         headers,
         Bytes::new(),
-        Some(sign_in),
+        Internal {
+            sign_in: Some(sign_in),
+            ..Default::default()
+        },
     )
     .await
 }
@@ -600,7 +665,7 @@ async fn serve(
     uri: Uri,
     headers: HeaderMap,
     body: Bytes,
-    sign_in: Option<String>,
+    internal: Internal,
 ) -> Response {
     let presented = headers
         .get("x-api-key")
@@ -614,7 +679,9 @@ async fn serve(
                 .map(str::to_string)
         })
         .unwrap_or_default();
-    let caller = if s.manager.is_probe_token(&presented) {
+    let caller = if let Some(channel) = internal.embed_for {
+        Caller::Embed { channel }
+    } else if s.manager.is_probe_token(&presented) {
         Caller::Probe
     } else if let Some((id, channel)) = s.manager.session_for_token(&presented).await {
         Caller::Session { id, channel }
@@ -646,6 +713,7 @@ async fn serve(
     let (session_id, channel) = match &caller {
         Caller::Session { id, channel } => (Some(id.clone()), Some(channel.clone())),
         Caller::Probe => (None, None),
+        Caller::Embed { channel } => (None, Some(channel.clone())),
     };
     // What the credential is lent for. Matched on the raw path rather than
     // axum's decoded capture, which has already lost the difference between a
@@ -653,7 +721,7 @@ async fn serve(
     let Some(raw_tail) = raw_tail(uri.path()) else {
         return refuse(StatusCode::NOT_FOUND, "not a model path");
     };
-    let rest = match allowed_call(&p.shape, matches!(caller, Caller::Probe), &method, raw_tail) {
+    let rest = match allowed_call(&p.shape, &caller, &method, raw_tail) {
         Ok(path) => path,
         Err(reason) => {
             tracing::warn!(provider, channel = ?channel, method = %method, %reason, "model call refused: off the gateway's allowlist");
@@ -681,16 +749,17 @@ async fn serve(
 
     // The ceiling, enforced where the spending happens. The harness sees the
     // error and the turn fails; the session stays for the operator to decide.
-    if let (Some(sid), Some(ch)) = (&session_id, &channel) {
+    if let Some(ch) = &channel {
         let bindings = s.manager.bindings(ch);
         let ceiling = crate::metrics::ceiling(s.manager.store(), &bindings, ch);
         if ceiling.at() {
-            if !s
-                .manager
-                .store()
-                .has_event(sid, ek::CEILING)
-                .unwrap_or(true)
-            {
+            let told = |sid| {
+                s.manager
+                    .store()
+                    .has_event(sid, ek::CEILING)
+                    .unwrap_or(true)
+            };
+            if let Some(sid) = session_id.as_deref().filter(|sid| !told(sid)) {
                 s.manager.record_event(
                     sid,
                     ek::CEILING,
@@ -713,7 +782,7 @@ async fn serve(
         }
     }
     // A named sign-in is the probe's alone.
-    let sign_in = sign_in.filter(|_| matches!(caller, Caller::Probe));
+    let sign_in = internal.sign_in.filter(|_| matches!(caller, Caller::Probe));
     let injection = match decide(&s, &provider, &p, channel.as_deref(), sign_in.as_deref()) {
         Ok(i) => i,
         Err(reason) => {
@@ -1691,7 +1760,10 @@ mod tests {
     fn allowed(shape: &str, method: &str, tail: &str) -> Result<String, String> {
         allowed_call(
             shape,
-            false,
+            &Caller::Session {
+                id: "s1".into(),
+                channel: "work".into(),
+            },
             &Method::from_bytes(method.as_bytes()).unwrap(),
             tail,
         )
@@ -1793,20 +1865,24 @@ mod tests {
     }
 
     #[test]
-    fn the_node_s_own_token_lists_models_and_embeds_and_nothing_else() {
-        let probe = |method: &str, tail: &str| {
-            allowed_call(
-                SHAPE_OPENAI,
-                true,
-                &Method::from_bytes(method.as_bytes()).unwrap(),
-                tail,
-            )
+    fn the_nodes_own_calls_list_models_or_embed_for_a_channel_and_nothing_else() {
+        let embed = Caller::Embed {
+            channel: "work".into(),
         };
-        assert!(probe("GET", "v1/models").is_ok());
-        assert!(probe("POST", "v1/embeddings").is_ok());
-        assert!(probe("POST", "v1/chat/completions").is_err());
-        assert!(probe("POST", "v1/responses").is_err());
-        assert!(probe("GET", "v1/responses/resp_1").is_err());
+        for (method, tail, probe, embedding) in [
+            ("GET", "v1/models", true, false),
+            ("POST", "v1/embeddings", false, true),
+            ("POST", "v1/chat/completions", false, false),
+            ("POST", "v1/responses", false, false),
+            ("GET", "v1/responses/resp_1", false, false),
+        ] {
+            let may = |caller: &Caller| {
+                let method = Method::from_bytes(method.as_bytes()).unwrap();
+                allowed_call(SHAPE_OPENAI, caller, &method, tail).is_ok()
+            };
+            assert_eq!(may(&Caller::Probe), probe, "{method} {tail}");
+            assert_eq!(may(&embed), embedding, "{method} {tail}");
+        }
     }
 
     /// Only Claude Code reads a base URL out of the environment. Every

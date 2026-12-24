@@ -1086,6 +1086,7 @@ pub struct Manager {
     /// The node's own model probe presents this to the gateway; it may only
     /// read, and it names no channel.
     probe_token: String,
+    embedding: Arc<crate::embed::Shared>,
     /// The model probe's last outcome, when it failed: what Settings says
     /// beside its retry. Cleared by a probe that answers.
     probe_failure: Arc<parking_lot::RwLock<Option<ProbeFailure>>>,
@@ -1188,6 +1189,7 @@ impl Manager {
             tokens: Arc::new(Mutex::new(HashMap::new())),
             liveness: Arc::default(),
             probe_token: mint_token(),
+            embedding: Arc::default(),
             probe_failure: Arc::default(),
             probing: Arc::default(),
             mesh: Arc::new(std::sync::OnceLock::new()),
@@ -3371,6 +3373,23 @@ impl Manager {
     fn session_allows_work(&self, session_id: &str) -> bool {
         self.ensure_active(session_id).is_ok()
     }
+
+    /// What the embedder keeps between calls: the gateway it embeds through,
+    /// set with the gateway's routes (`http::harness_router`), and more.
+    pub fn embedding(&self) -> &crate::embed::Shared {
+        &self.embedding
+    }
+
+    /// What embeds this node's corpus and its queries.
+    pub fn embedder(&self) -> crate::embed::Embedder {
+        crate::embed::Embedder::new(
+            self.cfg.clone(),
+            self.store.clone(),
+            self.tools.http.clone(),
+        )
+        .sharing(self.embedding.clone())
+    }
+
     pub fn probe_token(&self) -> &str {
         &self.probe_token
     }

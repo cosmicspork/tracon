@@ -294,16 +294,11 @@ pub async fn call(
                     .collect()
             });
             let limit = args["limit"].as_u64().unwrap_or(8).clamp(1, 50) as usize;
-            let near = crate::embed::neighbours(
-                &tools.cfg,
-                &access.store,
-                &tools.http,
-                access.manager.probe_token(),
-                Some(&ctx.channel),
-                query,
-                limit,
-            )
-            .await;
+            let near = access
+                .manager
+                .embedder()
+                .neighbours(Some(&ctx.channel), query, limit)
+                .await;
             let hits = access
                 .store
                 .recall_hybrid(
@@ -316,7 +311,11 @@ pub async fn call(
                     &near.hits,
                 )
                 .map_err(|e| e.to_string())?;
-            Ok(json!({ "hits": hits }))
+            let mut found = json!({ "hits": hits });
+            if near.degraded {
+                found["text_only"] = json!(true);
+            }
+            Ok(found)
         }
         RETAIN => {
             let kind = args["kind"].as_str().unwrap_or("");

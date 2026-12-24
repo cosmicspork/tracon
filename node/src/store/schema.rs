@@ -2322,6 +2322,13 @@ const MIGRATIONS: &[&str] = &[
         written_ms  INTEGER NOT NULL
     );
     "#,
+    // 124: the vector index has one table per dimension, partitioned by
+    // channel (`store::vectors`). It is derived, so the old one is dropped
+    // and the background sweep embeds the corpus again (#1670).
+    r#"
+    DROP TABLE IF EXISTS embedding_vec;
+    DELETE FROM embedding;
+    "#,
 ];
 
 /// Migrations that SQL alone cannot express, run right after the numbered

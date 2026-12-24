@@ -39,12 +39,16 @@ pub struct Neighbour {
     pub offset: i64,
     pub len: i64,
     pub distance: f64,
+    /// What embedded it: distances from two models cannot be compared.
+    pub model: String,
 }
 
-/// The vector table's name. It is created on demand rather than in a migration
-/// because `vec0` fixes the dimension at creation and the dimension is the
-/// embedding model's, which is configuration.
-const VEC_TABLE: &str = "embedding_vec";
+/// The vector table for one dimension. `vec0` fixes the dimension at creation
+/// and it is the embedding model's, so each is made when the first vector of
+/// its length is written, and channels on different models each have theirs.
+fn vec_table(dim: usize) -> String {
+    format!("embedding_vec_{dim}")
+}
 
 fn as_blob(v: &[f32]) -> Vec<u8> {
     let mut out = Vec::with_capacity(v.len() * 4);
@@ -64,77 +68,86 @@ fn normalize(v: &[f32]) -> Vec<f32> {
     v.iter().map(|x| x / norm).collect()
 }
 
-fn index_dim(conn: &Connection) -> Option<usize> {
-    conn.query_row(
-        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?1",
-        params![VEC_TABLE],
-        |r| r.get::<_, String>(0),
-    )
-    .ok()
-    .and_then(|sql| {
-        let start = sql.find("float[")? + "float[".len();
-        let end = sql[start..].find(']')? + start;
-        sql[start..end].parse().ok()
-    })
+/// The vector tables this store holds, by dimension. `vec0` keeps shadow
+/// tables beside each, under its name and a suffix.
+fn dims(conn: &Connection) -> Result<Vec<usize>> {
+    let mut stmt = conn.prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name GLOB 'embedding_vec_*'",
+    )?;
+    let names = stmt.query_map([], |r| r.get::<_, String>(0))?;
+    let mut out = Vec::new();
+    for name in names {
+        if let Some(dim) = name?
+            .strip_prefix("embedding_vec_")
+            .and_then(|d| d.parse().ok())
+        {
+            out.push(dim);
+        }
+    }
+    Ok(out)
+}
+
+/// Remove the chunks `picked` selects (a `WHERE` over `embedding`), each
+/// vector by its rowid before the metadata row that names it goes. SQLite
+/// hands a reused rowid to the next insert, and `vec0` has no upsert, so a
+/// vector left behind is not a stale row that the join hides: it is a
+/// primary-key collision on the next write.
+fn forget(conn: &Connection, picked: &str, params: impl rusqlite::Params) -> Result<usize> {
+    let ids: Vec<(i64, i64)> = {
+        let mut stmt = conn.prepare(&format!("SELECT id, dim FROM embedding WHERE {picked}"))?;
+        let rows = stmt.query_map(params, |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.collect::<Result<_>>()?
+    };
+    for (id, dim) in &ids {
+        conn.execute(
+            &format!("DELETE FROM {} WHERE rowid = ?1", vec_table(*dim as usize)),
+            params![id],
+        )?;
+        conn.execute("DELETE FROM embedding WHERE id = ?1", params![id])?;
+    }
+    Ok(ids.len())
+}
+
+/// What is indexed of one chunk: enough to tell whether it is current.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Indexed {
+    pub text_hash: String,
+    pub model: String,
+    pub dim: usize,
 }
 
 impl Store {
-    /// Make sure the index exists at `dim`. A changed dimension means a changed
-    /// embedding model, and vectors from two models are not comparable — so the
-    /// index is rebuilt from empty rather than silently mixed, and the metadata
-    /// rows go with it so the backfill re-embeds everything.
-    pub fn vec_ensure(&self, dim: usize) -> Result<()> {
-        let conn = self.conn.lock().unwrap();
-        match index_dim(&conn) {
-            Some(d) if d == dim => return Ok(()),
-            Some(_) => {
-                conn.execute_batch(&format!("DROP TABLE {VEC_TABLE}; DELETE FROM embedding;"))?;
-            }
-            None => {}
-        }
-        conn.execute_batch(&format!(
-            "CREATE VIRTUAL TABLE IF NOT EXISTS {VEC_TABLE} USING vec0(embedding float[{dim}]);"
-        ))
-    }
-
-    /// Throw the whole index away: the vector table and the metadata rows that
-    /// point into it. Nothing in the corpus is touched, because nothing here is
+    /// Throw the whole index away: the vector tables and the metadata rows that
+    /// point into them. Nothing in the corpus is touched, because nothing here is
     /// a source — this is what makes "delete it and rebuild it" a real answer
     /// to a corrupt index, a half-written file, or a changed chunker.
     pub fn vec_drop(&self) -> Result<()> {
         let conn = self.conn.lock().unwrap();
-        conn.execute_batch(&format!(
-            "DROP TABLE IF EXISTS {VEC_TABLE}; DELETE FROM embedding;"
-        ))
+        for dim in dims(&conn)? {
+            conn.execute_batch(&format!("DROP TABLE {};", vec_table(dim)))?;
+        }
+        conn.execute_batch("DELETE FROM embedding;")
     }
 
     /// Store one chunk's vector, replacing whatever was there for that chunk.
     pub fn vec_put(&self, v: &Vector, embedding: &[f32]) -> Result<()> {
         let normalized = normalize(embedding);
+        let table = vec_table(normalized.len());
         let mut conn = self.conn.lock().unwrap();
+        // Partitioned by channel and source, so a search reads only the
+        // vectors it could return.
+        conn.execute_batch(&format!(
+            "CREATE VIRTUAL TABLE IF NOT EXISTS {table} USING vec0(
+                 channel TEXT PARTITION KEY,
+                 source_table TEXT PARTITION KEY,
+                 embedding FLOAT[{}]
+             );",
+            normalized.len()
+        ))?;
         let tx = conn.transaction()?;
-        // Clear the old vector *by its rowid* before the metadata row goes.
-        // SQLite hands a reused rowid to the next insert, and `vec0` has no
-        // upsert — so leaving the old vector behind is not a stale row that
-        // the join hides, it is a primary-key collision on the next write.
-        let stale: Vec<i64> = {
-            let mut stmt = tx.prepare(
-                "SELECT id FROM embedding
-                 WHERE source_table = ?1 AND source_id = ?2 AND chunk_ix = ?3",
-            )?;
-            let rows = stmt.query_map(params![v.source_table, v.source_id, v.chunk_ix], |r| {
-                r.get(0)
-            })?;
-            rows.collect::<Result<_>>()?
-        };
-        for id in stale {
-            tx.execute(
-                &format!("DELETE FROM {VEC_TABLE} WHERE rowid = ?1"),
-                params![id],
-            )?;
-        }
-        tx.execute(
-            "DELETE FROM embedding WHERE source_table = ?1 AND source_id = ?2 AND chunk_ix = ?3",
+        forget(
+            &tx,
+            "source_table = ?1 AND source_id = ?2 AND chunk_ix = ?3",
             params![v.source_table, v.source_id, v.chunk_ix],
         )?;
         tx.execute(
@@ -158,8 +171,11 @@ impl Store {
         // The vector row is keyed to the metadata rowid, so the two cannot
         // drift: one transaction writes both or neither.
         tx.execute(
-            &format!("INSERT INTO {VEC_TABLE} (rowid, embedding) VALUES (?1, ?2)"),
-            params![id, as_blob(&normalized)],
+            &format!(
+                "INSERT INTO {table} (rowid, channel, source_table, embedding)
+                 VALUES (?1, ?2, ?3, ?4)"
+            ),
+            params![id, v.channel, v.source_table, as_blob(&normalized)],
         )?;
         tx.commit()
     }
@@ -169,24 +185,13 @@ impl Store {
     pub fn vec_forget(&self, source_table: &str, source_id: &str) -> Result<usize> {
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction()?;
-        let ids: Vec<i64> = {
-            let mut stmt =
-                tx.prepare("SELECT id FROM embedding WHERE source_table = ?1 AND source_id = ?2")?;
-            let rows = stmt.query_map(params![source_table, source_id], |r| r.get(0))?;
-            rows.collect::<Result<_>>()?
-        };
-        for id in &ids {
-            tx.execute(
-                &format!("DELETE FROM {VEC_TABLE} WHERE rowid = ?1"),
-                params![id],
-            )?;
-        }
-        tx.execute(
-            "DELETE FROM embedding WHERE source_table = ?1 AND source_id = ?2",
+        let gone = forget(
+            &tx,
+            "source_table = ?1 AND source_id = ?2",
             params![source_table, source_id],
         )?;
         tx.commit()?;
-        Ok(ids.len())
+        Ok(gone)
     }
 
     /// Forget every document vector whose source is no longer a live Markdown
@@ -196,72 +201,67 @@ impl Store {
     pub fn vec_forget_unembedded_documents(&self) -> Result<usize> {
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction()?;
-        let ids: Vec<i64> = {
-            let mut stmt = tx.prepare(
-                "SELECT id FROM embedding WHERE source_table = 'document' AND source_id NOT IN
-                    (SELECT id FROM document WHERE deleted = 0 AND format = 'markdown')",
-            )?;
-            let rows = stmt.query_map([], |r| r.get(0))?;
-            rows.collect::<Result<_>>()?
-        };
-        if index_dim(&tx).is_some() {
-            for id in &ids {
-                tx.execute(
-                    &format!("DELETE FROM {VEC_TABLE} WHERE rowid = ?1"),
-                    params![id],
-                )?;
-            }
-        }
-        for id in &ids {
-            tx.execute("DELETE FROM embedding WHERE id = ?1", params![id])?;
-        }
+        let gone = forget(
+            &tx,
+            "source_table = 'document' AND source_id NOT IN
+                (SELECT id FROM document WHERE deleted = 0 AND format = 'markdown')",
+            [],
+        )?;
         tx.commit()?;
-        Ok(ids.len())
+        Ok(gone)
     }
 
-    /// What this node has already embedded for a record, so a caller can tell
-    /// a stale chunk from a current one without re-embedding to find out.
-    pub fn vec_hashes(&self, source_table: &str, source_id: &str) -> Result<Vec<(i64, String)>> {
+    /// What this node has already embedded for a record, in chunk order, so a
+    /// caller can tell a stale chunk from a current one without re-embedding
+    /// to find out.
+    pub fn vec_indexed(&self, source_table: &str, source_id: &str) -> Result<Vec<Indexed>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT chunk_ix, text_hash FROM embedding
+            "SELECT text_hash, model, dim FROM embedding
              WHERE source_table = ?1 AND source_id = ?2 ORDER BY chunk_ix",
         )?;
         let rows = stmt.query_map(params![source_table, source_id], |r| {
-            Ok((r.get(0)?, r.get(1)?))
+            Ok(Indexed {
+                text_hash: r.get(0)?,
+                model: r.get(1)?,
+                dim: r.get::<_, i64>(2)? as usize,
+            })
         })?;
         rows.collect()
     }
 
-    /// The nearest chunks of `source_table` to `query`, within one channel.
-    /// Returns nothing when
-    /// the index does not exist yet, which is the honest answer before the
-    /// first embedding has been written.
+    /// The chunks of `source_table` on one channel nearest to `query`, which
+    /// `model` embedded: vectors from two models are not comparable. Returns
+    /// nothing when nothing of that length is indexed, which is the honest
+    /// answer before the first embedding has been written.
     pub fn vec_search(
         &self,
-        channel: Option<&str>,
+        channel: &str,
         source_table: &str,
+        model: &str,
         query: &[f32],
         limit: usize,
     ) -> Result<Vec<Neighbour>> {
         let conn = self.conn.lock().unwrap();
-        if index_dim(&conn).is_none() {
+        if !dims(&conn)?.contains(&query.len()) {
             return Ok(Vec::new());
         }
-        // `k` is asked of the index before the channel and table are, so
-        // over-fetch: otherwise a channel with few documents returns nothing
-        // while another channel's neighbours fill the k slots.
-        let k = (limit * 8).max(limit) as i64;
         let mut stmt = conn.prepare(&format!(
-            "SELECT e.source_table, e.source_id, e.chunk_ix, e.offset, e.len, v.distance
-             FROM {VEC_TABLE} v JOIN embedding e ON e.id = v.rowid
-             WHERE v.embedding MATCH ?1 AND k = ?2 AND (?3 IS NULL OR e.channel = ?3)
-               AND e.source_table = ?5
-             ORDER BY v.distance LIMIT ?4"
+            "SELECT e.source_table, e.source_id, e.chunk_ix, e.offset, e.len, v.distance, e.model
+             FROM {} v JOIN embedding e ON e.id = v.rowid
+             WHERE v.embedding MATCH ?1 AND k = ?2 AND v.channel = ?3 AND v.source_table = ?4
+               AND e.model = ?5
+             ORDER BY v.distance",
+            vec_table(query.len())
         ))?;
-        let normalized = normalize(query);
         let rows = stmt.query_map(
-            params![as_blob(&normalized), k, channel, limit as i64, source_table],
+            params![
+                as_blob(&normalize(query)),
+                limit as i64,
+                channel,
+                source_table,
+                model
+            ],
             |r| {
                 Ok(Neighbour {
                     source_table: r.get(0)?,
@@ -270,9 +270,42 @@ impl Store {
                     offset: r.get(3)?,
                     len: r.get(4)?,
                     distance: r.get(5)?,
+                    model: r.get(6)?,
                 })
             },
         )?;
+        rows.collect()
+    }
+
+    /// Forget everything indexed on one channel.
+    pub fn vec_forget_channel(&self, channel: &str) -> Result<usize> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        let gone = forget(&tx, "channel = ?1", params![channel])?;
+        tx.commit()?;
+        Ok(gone)
+    }
+
+    /// The length of the vectors `model` gave this channel, if any are held.
+    pub fn vec_dim(&self, channel: &str, model: &str) -> Result<Option<usize>> {
+        use rusqlite::OptionalExtension;
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT dim FROM embedding WHERE channel = ?1 AND model = ?2 LIMIT 1",
+            params![channel, model],
+            |r| r.get::<_, i64>(0),
+        )
+        .optional()
+        .map(|dim| dim.map(|d| d as usize))
+    }
+
+    /// The models the index was built with, and the length of each one's
+    /// vectors.
+    pub fn vec_models(&self) -> Result<Vec<(String, usize)>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt =
+            conn.prepare("SELECT DISTINCT model, dim FROM embedding ORDER BY model, dim")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as usize)))?;
         rows.collect()
     }
 
@@ -313,13 +346,18 @@ mod tests {
     #[test]
     fn the_nearest_neighbour_is_the_one_pointing_the_same_way() {
         let s = Store::open_in_memory().unwrap();
-        s.vec_ensure(4).unwrap();
         s.vec_put(&vector("a", "personal", "h1"), &[1.0, 0.0, 0.0, 0.0])
             .unwrap();
         s.vec_put(&vector("b", "personal", "h2"), &[0.0, 1.0, 0.0, 0.0])
             .unwrap();
         let hits = s
-            .vec_search(Some("personal"), "document", &[0.9, 0.1, 0.0, 0.0], 2)
+            .vec_search(
+                "personal",
+                "document",
+                "test-embed",
+                &[0.9, 0.1, 0.0, 0.0],
+                2,
+            )
             .unwrap();
         assert_eq!(hits[0].source_id, "a");
         assert!(hits[0].distance < hits[1].distance);
@@ -330,13 +368,18 @@ mod tests {
     #[test]
     fn magnitude_does_not_decide_the_ranking() {
         let s = Store::open_in_memory().unwrap();
-        s.vec_ensure(4).unwrap();
         s.vec_put(&vector("small", "personal", "h"), &[0.1, 0.0, 0.0, 0.0])
             .unwrap();
         s.vec_put(&vector("big", "personal", "h"), &[0.0, 9.0, 0.0, 0.0])
             .unwrap();
         let hits = s
-            .vec_search(None, "document", &[5.0, 0.0, 0.0, 0.0], 2)
+            .vec_search(
+                "personal",
+                "document",
+                "test-embed",
+                &[5.0, 0.0, 0.0, 0.0],
+                2,
+            )
             .unwrap();
         assert_eq!(hits[0].source_id, "small");
     }
@@ -344,15 +387,20 @@ mod tests {
     #[test]
     fn a_channel_never_sees_another_channels_vectors() {
         let s = Store::open_in_memory().unwrap();
-        s.vec_ensure(4).unwrap();
         s.vec_put(&vector("work-doc", "work", "h"), &[1.0, 0.0, 0.0, 0.0])
             .unwrap();
         let hits = s
-            .vec_search(Some("personal"), "document", &[1.0, 0.0, 0.0, 0.0], 5)
+            .vec_search(
+                "personal",
+                "document",
+                "test-embed",
+                &[1.0, 0.0, 0.0, 0.0],
+                5,
+            )
             .unwrap();
         assert!(hits.is_empty());
         let hits = s
-            .vec_search(Some("work"), "document", &[1.0, 0.0, 0.0, 0.0], 5)
+            .vec_search("work", "document", "test-embed", &[1.0, 0.0, 0.0, 0.0], 5)
             .unwrap();
         assert_eq!(hits.len(), 1);
     }
@@ -360,20 +408,29 @@ mod tests {
     #[test]
     fn re_embedding_a_chunk_replaces_it_rather_than_duplicating_it() {
         let s = Store::open_in_memory().unwrap();
-        s.vec_ensure(4).unwrap();
         s.vec_put(&vector("a", "personal", "old"), &[1.0, 0.0, 0.0, 0.0])
             .unwrap();
         s.vec_put(&vector("a", "personal", "new"), &[0.0, 1.0, 0.0, 0.0])
             .unwrap();
         assert_eq!(s.vec_count().unwrap(), 1);
         assert_eq!(
-            s.vec_hashes("document", "a").unwrap(),
-            vec![(0, "new".to_string())]
+            s.vec_indexed("document", "a").unwrap(),
+            [Indexed {
+                text_hash: "new".into(),
+                model: "test-embed".into(),
+                dim: 4
+            }]
         );
         // And the vector moved with the metadata, rather than the index still
         // answering with the old direction.
         let hits = s
-            .vec_search(None, "document", &[0.0, 1.0, 0.0, 0.0], 1)
+            .vec_search(
+                "personal",
+                "document",
+                "test-embed",
+                &[0.0, 1.0, 0.0, 0.0],
+                1,
+            )
             .unwrap();
         assert!(hits[0].distance < 0.01, "{:?}", hits[0]);
     }
@@ -381,33 +438,61 @@ mod tests {
     #[test]
     fn forgetting_a_record_clears_the_index_too() {
         let s = Store::open_in_memory().unwrap();
-        s.vec_ensure(4).unwrap();
         s.vec_put(&vector("a", "personal", "h"), &[1.0, 0.0, 0.0, 0.0])
             .unwrap();
         assert_eq!(s.vec_forget("document", "a").unwrap(), 1);
         assert_eq!(s.vec_count().unwrap(), 0);
         assert!(s
-            .vec_search(None, "document", &[1.0, 0.0, 0.0, 0.0], 5)
+            .vec_search(
+                "personal",
+                "document",
+                "test-embed",
+                &[1.0, 0.0, 0.0, 0.0],
+                5
+            )
             .unwrap()
             .is_empty());
     }
 
-    /// Vectors from two different models are not comparable, so a changed
-    /// dimension has to empty the index rather than mix them.
+    /// Two channels on models of different lengths each search their own, and
+    /// a chunk re-embedded at another length leaves the old table.
     #[test]
-    fn changing_the_dimension_rebuilds_the_index_from_empty() {
+    fn vectors_of_two_lengths_live_side_by_side() {
         let s = Store::open_in_memory().unwrap();
-        s.vec_ensure(4).unwrap();
+        let long = [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+        s.vec_put(&vector("a", "personal", "h"), &long[..4])
+            .unwrap();
+        s.vec_put(&vector("b", "work", "h"), &long).unwrap();
+        let found = |channel: &str, query: &[f32]| -> Vec<String> {
+            s.vec_search(channel, "document", "test-embed", query, 5)
+                .unwrap()
+                .into_iter()
+                .map(|n| n.source_id)
+                .collect()
+        };
+        assert_eq!(found("personal", &long[..4]), ["a"]);
+        assert_eq!(found("work", &long), ["b"]);
+        assert!(found("work", &long[..4]).is_empty());
+        s.vec_put(&vector("a", "personal", "h"), &long).unwrap();
+        assert!(found("personal", &long[..4]).is_empty());
+        assert_eq!(found("personal", &long), ["a"]);
+        assert_eq!(s.vec_count().unwrap(), 2);
+        s.vec_drop().unwrap();
+        assert_eq!(s.vec_count().unwrap(), 0);
+        assert!(found("work", &long).is_empty());
+    }
+
+    /// A model swapped for another of the same length must not be searched
+    /// with the new one's queries.
+    #[test]
+    fn another_models_vectors_are_not_neighbours() {
+        let s = Store::open_in_memory().unwrap();
         s.vec_put(&vector("a", "personal", "h"), &[1.0, 0.0, 0.0, 0.0])
             .unwrap();
-        s.vec_ensure(8).unwrap();
-        assert_eq!(s.vec_count().unwrap(), 0);
-        s.vec_put(
-            &vector("a", "personal", "h"),
-            &[1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-        )
-        .unwrap();
-        assert_eq!(s.vec_count().unwrap(), 1);
+        assert!(s
+            .vec_search("personal", "document", "other", &[1.0, 0.0, 0.0, 0.0], 5)
+            .unwrap()
+            .is_empty());
     }
 
     /// Searching before anything is indexed is a normal state, not an error:
@@ -416,7 +501,7 @@ mod tests {
     fn searching_an_index_that_does_not_exist_yet_is_empty_not_an_error() {
         let s = Store::open_in_memory().unwrap();
         assert!(s
-            .vec_search(None, "document", &[1.0, 0.0], 5)
+            .vec_search("personal", "document", "test-embed", &[1.0, 0.0], 5)
             .unwrap()
             .is_empty());
     }

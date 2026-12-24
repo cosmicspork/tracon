@@ -159,20 +159,21 @@ fn memory_aged(store: &Store, channel: &str, id: &str, kind: &str, body: &str, c
         .unwrap();
 }
 
+async fn query(e: &Embedder, text: &str) -> Result<Vec<f32>, tracon::embed::EmbedError> {
+    let target = e.target("personal").unwrap().unwrap();
+    e.embed_query(&target, "personal", text).await
+}
+
 async fn indexed(e: &Embedder, store: &Store) -> usize {
     let mut n = 0;
     for (table, id, channel, body) in store.rows_to_embed().unwrap() {
-        n += e
-            .index_record(&table, &id, &channel, &body, "t")
-            .await
-            .unwrap();
+        n += e.index_record(&table, &id, &channel, &body).await.unwrap();
     }
     n
 }
 
 fn setup(base: &str) -> (Arc<Store>, Embedder) {
     let store = Arc::new(Store::open_in_memory().unwrap());
-    store.vec_ensure(DIM).unwrap();
     let e = Embedder::new(config(base), store.clone(), reqwest::Client::new());
     (store, e)
 }
@@ -190,18 +191,15 @@ async fn a_query_finds_the_document_that_means_the_same_thing() {
 
     // The query shares no words with the document, which is the whole point:
     // FTS could not answer this one.
-    let q = e
-        .embed_query("how do I run the check suite", "t")
-        .await
-        .unwrap();
+    let q = query(&e, "how do I run the check suite").await.unwrap();
     let hits = store
-        .vec_search(Some("personal"), "document", &q, 3)
+        .vec_search("personal", "document", "stub-embed", &q, 3)
         .unwrap();
     assert_eq!(hits[0].source_id, d1, "{hits:#?}");
 
-    let q = e.embed_query("what ships a release", "t").await.unwrap();
+    let q = query(&e, "what ships a release").await.unwrap();
     let hits = store
-        .vec_search(Some("personal"), "document", &q, 3)
+        .vec_search("personal", "document", "stub-embed", &q, 3)
         .unwrap();
     assert_eq!(hits[0].source_id, d2, "{hits:#?}");
 }
@@ -218,9 +216,9 @@ async fn a_hit_points_at_the_text_it_matched() {
     let d1 = doc(&store, "d1", "personal", "guide-x", "Guide", body);
     indexed(&e, &store).await;
 
-    let q = e.embed_query("approve the diff", "t").await.unwrap();
+    let q = query(&e, "approve the diff").await.unwrap();
     let hits = store
-        .vec_search(Some("personal"), "document", &q, 1)
+        .vec_search("personal", "document", "stub-embed", &q, 1)
         .unwrap();
     let row = store.doc_by_id(&d1).unwrap().unwrap();
     // Offsets index the text the embedder built, title included.
@@ -286,9 +284,9 @@ async fn an_edit_re_embeds_and_leaves_no_stale_vector() {
         "the old chunks were left behind"
     );
 
-    let q = e.embed_query("release and deploy", "t").await.unwrap();
+    let q = query(&e, "release and deploy").await.unwrap();
     let hits = store
-        .vec_search(Some("personal"), "document", &q, 1)
+        .vec_search("personal", "document", "stub-embed", &q, 1)
         .unwrap();
     assert_eq!(hits[0].source_id, d1);
 }
@@ -314,9 +312,9 @@ async fn deleting_a_document_removes_its_vectors() {
 
     store.vec_forget("document", &d1).unwrap();
     assert_eq!(store.vec_count().unwrap(), 0);
-    let q = e.embed_query("testing the suite", "t").await.unwrap();
+    let q = query(&e, "testing the suite").await.unwrap();
     assert!(store
-        .vec_search(Some("personal"), "document", &q, 5)
+        .vec_search("personal", "document", "stub-embed", &q, 5)
         .unwrap()
         .is_empty());
 }
@@ -360,9 +358,9 @@ async fn a_document_that_becomes_html_leaves_no_stale_vector_hit() {
     assert_eq!(html.id, d1);
 
     let question = "testing the suite";
-    let q = e.embed_query(question, "t").await.unwrap();
+    let q = query(&e, question).await.unwrap();
     let near = store
-        .vec_search(Some("personal"), "document", &q, 5)
+        .vec_search("personal", "document", "stub-embed", &q, 5)
         .unwrap();
     assert!(near.iter().any(|n| n.source_id == d1), "{near:?}");
     let hits = store
@@ -389,7 +387,7 @@ async fn a_dead_endpoint_is_an_error_not_a_panic() {
         "# A\n\nSome text long enough to be a section of its own here.\n",
     );
     let err = e
-        .index_record("document", "d1", "personal", "body text here", "t")
+        .index_record("document", "d1", "personal", "body text here")
         .await
         .unwrap_err();
     assert!(err.to_string().contains("embedding endpoint"), "{err}");
@@ -426,7 +424,7 @@ async fn a_failing_endpoint_leaves_the_index_consistent() {
         "# A\n\nDeploying and releasing, at enough length to be its own section here.\n",
     );
     assert!(e
-        .index_record("document", &d1, "personal", "new body", "t")
+        .index_record("document", &d1, "personal", "new body")
         .await
         .is_err());
     // The stale vectors are dropped rather than left claiming to describe text
@@ -451,7 +449,7 @@ async fn a_dimension_mismatch_is_refused() {
         "# A\n\nSome text long enough to be a section of its own here.\n",
     );
     let err = e
-        .index_record("document", "d1", "personal", "body", "t")
+        .index_record("document", "d1", "personal", "body")
         .await
         .unwrap_err();
     assert!(err.to_string().contains("dimension"), "{err}");
@@ -468,13 +466,13 @@ async fn a_memory_is_indexed_as_one_chunk_on_its_own_channel() {
     assert!(rows.iter().any(|(t, ..)| t == "memory"));
     indexed(&e, &store).await;
 
-    let q = e.embed_query("how do I run the suite", "t").await.unwrap();
+    let q = query(&e, "how do I run the suite").await.unwrap();
     assert!(store
-        .vec_search(Some("personal"), "memory", &q, 5)
+        .vec_search("personal", "memory", "stub-embed", &q, 5)
         .unwrap()
         .is_empty());
     assert!(!store
-        .vec_search(Some("work"), "memory", &q, 5)
+        .vec_search("work", "memory", "stub-embed", &q, 5)
         .unwrap()
         .is_empty());
 }
@@ -502,12 +500,11 @@ async fn a_query_fts_cannot_answer_is_answered_by_the_vector_leg() {
         "FTS answered it after all; the test no longer proves anything"
     );
 
-    let near = e
-        .embed_query(question, "t")
+    let near = query(&e, question)
         .await
         .map(|v| {
             store
-                .vec_search(Some("personal"), "document", &v, 8)
+                .vec_search("personal", "document", "stub-embed", &v, 8)
                 .unwrap()
         })
         .unwrap();
@@ -550,10 +547,13 @@ async fn a_semantic_match_does_not_outrank_the_operators_own_directive() {
     );
     indexed(&e, &store).await;
 
-    let near = e
-        .embed_query("running the test suite", "t")
+    let near = query(&e, "running the test suite")
         .await
-        .map(|v| store.vec_search(Some("personal"), "memory", &v, 8).unwrap())
+        .map(|v| {
+            store
+                .vec_search("personal", "memory", "stub-embed", &v, 8)
+                .unwrap()
+        })
         .unwrap();
     assert!(!near.is_empty(), "nothing was indexed to fuse");
     let hits = store
@@ -587,10 +587,13 @@ async fn the_vector_leg_respects_memory_scope() {
         .unwrap();
     indexed(&e, &store).await;
 
-    let near = e
-        .embed_query("how do I run the checks", "t")
+    let near = query(&e, "how do I run the checks")
         .await
-        .map(|v| store.vec_search(Some("personal"), "memory", &v, 8).unwrap())
+        .map(|v| {
+            store
+                .vec_search("personal", "memory", "stub-embed", &v, 8)
+                .unwrap()
+        })
         .unwrap();
     assert!(!near.is_empty(), "the memory was not indexed at all");
     let hits = store
@@ -649,9 +652,9 @@ async fn a_title_the_body_already_carries_is_not_repeated() {
     );
     indexed(&e, &store).await;
 
-    let q = e.embed_query("how do I verify my work", "t").await.unwrap();
+    let q = query(&e, "how do I verify my work").await.unwrap();
     let near = store
-        .vec_search(Some("personal"), "document", &q, 5)
+        .vec_search("personal", "document", "stub-embed", &q, 5)
         .unwrap();
     let hits = store
         .doc_search_hybrid(Some("personal"), None, "how do I verify my work", 5, &near)
@@ -678,7 +681,6 @@ async fn a_key_file_is_presented_to_the_endpoint() {
     std::fs::write(&key_path, "sk-local-abc\n").unwrap();
 
     let store = Arc::new(Store::open_in_memory().unwrap());
-    store.vec_ensure(DIM).unwrap();
     let mut cfg = Config::default();
     cfg.embed.enabled = true;
     cfg.embed.base_url = base.clone();
@@ -687,9 +689,7 @@ async fn a_key_file_is_presented_to_the_endpoint() {
     cfg.embed.api_key_file = Some(key_path.clone());
     let e = Embedder::new(Arc::new(cfg), store.clone(), reqwest::Client::new());
 
-    e.embed_query("anything", "unused-gateway-token")
-        .await
-        .unwrap();
+    query(&e, "anything").await.unwrap();
     let seen = s.auth.lock().unwrap().clone();
     // The trailing newline a key file always has must not reach the header.
     assert_eq!(seen.last().unwrap().as_deref(), Some("Bearer sk-local-abc"));
@@ -697,11 +697,7 @@ async fn a_key_file_is_presented_to_the_endpoint() {
     // A key file that is configured but unreadable is an error, not a silent
     // unauthenticated call that fails later and less clearly.
     std::fs::remove_file(&key_path).unwrap();
-    let err = e
-        .embed_query("anything", "t")
-        .await
-        .unwrap_err()
-        .to_string();
+    let err = query(&e, "anything").await.unwrap_err().to_string();
     assert!(err.contains("llama.key"), "{err}");
     std::fs::remove_dir_all(&dir).ok();
 }
@@ -712,7 +708,7 @@ async fn no_key_file_sends_no_authorization() {
     state::isolate();
     let (s, base) = stub().await;
     let (_store, e) = setup(&base);
-    e.embed_query("anything", "t").await.unwrap();
+    query(&e, "anything").await.unwrap();
     assert_eq!(s.auth.lock().unwrap().last().unwrap().as_deref(), None);
 }
 
@@ -750,10 +746,10 @@ async fn the_index_is_rebuilt_from_the_corpus_after_it_is_deleted() {
     ];
     let mut before = Vec::new();
     for q in questions {
-        let v = e.embed_query(q, "t").await.unwrap();
+        let v = query(&e, q).await.unwrap();
         before.push(
             store
-                .vec_search(Some("personal"), "document", &v, 3)
+                .vec_search("personal", "document", "stub-embed", &v, 3)
                 .unwrap(),
         );
     }
@@ -766,24 +762,28 @@ async fn the_index_is_rebuilt_from_the_corpus_after_it_is_deleted() {
     // what is missing per record, so this is the case that needs a command.
     store.vec_drop().unwrap();
     assert_eq!(store.vec_count().unwrap(), 0);
-    let v = e.embed_query(questions[0], "t").await.unwrap();
+    let v = query(&e, questions[0]).await.unwrap();
     assert!(store
-        .vec_search(Some("personal"), "document", &v, 3)
+        .vec_search("personal", "document", "stub-embed", &v, 3)
         .unwrap()
         .is_empty());
 
-    let done = tracon::embed::rebuild(config(&base), store.clone(), reqwest::Client::new(), "t")
-        .await
-        .unwrap();
+    let done = tracon::embed::rebuild(&Embedder::new(
+        config(&base),
+        store.clone(),
+        reqwest::Client::new(),
+    ))
+    .await
+    .unwrap();
     assert_eq!(done.records, 3, "two documents and one memory");
     assert_eq!(done.chunks as i64, indexed_chunks);
     assert_eq!(store.vec_count().unwrap(), indexed_chunks);
 
     // Same query, same neighbours, in the same order.
     for (q, was) in questions.iter().zip(&before) {
-        let v = e.embed_query(q, "t").await.unwrap();
+        let v = query(&e, q).await.unwrap();
         let now = store
-            .vec_search(Some("personal"), "document", &v, 3)
+            .vec_search("personal", "document", "stub-embed", &v, 3)
             .unwrap();
         let ids = |hits: &Vec<tracon::store::vectors::Neighbour>| {
             hits.iter()
@@ -803,9 +803,13 @@ async fn a_rebuild_on_a_node_that_does_not_embed_is_refused() {
     let (store, _e) = setup(&base);
     let mut cfg = Config::default();
     cfg.embed.enabled = false;
-    let err = tracon::embed::rebuild(Arc::new(cfg), store.clone(), reqwest::Client::new(), "t")
-        .await
-        .unwrap_err();
+    let err = tracon::embed::rebuild(&Embedder::new(
+        Arc::new(cfg),
+        store.clone(),
+        reqwest::Client::new(),
+    ))
+    .await
+    .unwrap_err();
     assert!(err.to_string().contains("[embed] is off"), "{err}");
 }
 
@@ -827,16 +831,9 @@ async fn a_query_nothing_resembles_finds_nothing() {
     // No topic word, and no word of the document either: the stub embeds it
     // orthogonally to everything indexed.
     let question = "note-zxqv-plork";
-    let near = tracon::embed::neighbours(
-        &cfg,
-        &store,
-        &reqwest::Client::new(),
-        "t",
-        Some("personal"),
-        question,
-        8,
-    )
-    .await;
+    let near = Embedder::new(cfg.clone(), store.clone(), reqwest::Client::new())
+        .neighbours(Some("personal"), question, 8)
+        .await;
     let hits = store
         .doc_search_hybrid(Some("personal"), None, question, 8, &near.hits)
         .unwrap();
@@ -847,16 +844,9 @@ async fn a_query_nothing_resembles_finds_nothing() {
 
     // The floor must not cost the semantic match it exists beside.
     let question = "how do I check my work";
-    let near = tracon::embed::neighbours(
-        &cfg,
-        &store,
-        &reqwest::Client::new(),
-        "t",
-        Some("personal"),
-        question,
-        8,
-    )
-    .await;
+    let near = Embedder::new(cfg.clone(), store.clone(), reqwest::Client::new())
+        .neighbours(Some("personal"), question, 8)
+        .await;
     let hits = store
         .doc_search_hybrid(Some("personal"), None, question, 8, &near.hits)
         .unwrap();
@@ -865,4 +855,299 @@ async fn a_query_nothing_resembles_finds_nothing() {
         Some("guide-testing"),
         "{hits:#?}"
     );
+}
+
+/// Another model of the same length: nothing about the text or the vectors'
+/// shape says so, only the model each was recorded under.
+#[tokio::test]
+async fn a_model_swapped_for_one_of_the_same_length_re_embeds() {
+    state::isolate();
+    let (stub, base) = stub().await;
+    let (store, e) = setup(&base);
+    memory(&store, "personal", "m1", "the check command is pest");
+    assert_eq!(indexed(&e, &store).await, 1);
+    assert_eq!(indexed(&e, &store).await, 0);
+    let mut cfg = (*config(&base)).clone();
+    cfg.embed.model = "another".into();
+    let e = Embedder::new(Arc::new(cfg), store.clone(), reqwest::Client::new());
+    assert_eq!(indexed(&e, &store).await, 1);
+    assert_eq!(
+        store.vec_indexed("memory", "m1").unwrap()[0].model,
+        "another"
+    );
+    let near = e.neighbours(Some("personal"), "testing", 5).await;
+    assert_eq!(near.hits.len(), 1);
+    assert_eq!(
+        stub.seen.lock().unwrap().last().unwrap()["model"],
+        "another"
+    );
+}
+
+// ---- a model per channel (#1670) ----
+
+/// Every call the node made through its own gateway: `(channel, model)`.
+type Calls = Arc<Mutex<Vec<(String, String)>>>;
+
+/// A node with the feature on, no `[embed]`, and providers `local` and `host`
+/// answered by the stub. A model named `…-long` answers twice the length, as
+/// `grown` says any does.
+struct PerChannel {
+    store: Arc<Store>,
+    e: Embedder,
+    stub: Stub,
+    calls: Calls,
+    grown: Arc<Mutex<bool>>,
+}
+
+async fn per_channel() -> PerChannel {
+    let (stub, base) = stub().await;
+    let mut cfg = Config::default();
+    cfg.providers.clear();
+    for (name, shape) in [
+        ("local", "openai"),
+        ("host", "openai"),
+        ("claude", "anthropic"),
+    ] {
+        cfg.providers.insert(
+            name.into(),
+            tracon::config::Provider {
+                upstream: base.clone(),
+                shape: shape.into(),
+                ..Default::default()
+            },
+        );
+    }
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    store
+        .kv_put("labs", r#"{"channel-embedding": true}"#)
+        .unwrap();
+    let calls = Calls::default();
+    let grown = Arc::new(Mutex::new(false));
+    let shared = Arc::new(tracon::embed::Shared::default());
+    let (seen, longer) = (calls.clone(), grown.clone());
+    shared.set_gateway(Arc::new(move |call: tracon::embed::Call| {
+        let (seen, longer, base) = (seen.clone(), longer.clone(), base.clone());
+        Box::pin(async move {
+            let model = serde_json::from_slice::<Value>(&call.body).unwrap()["model"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            seen.lock().unwrap().push((call.channel, model.clone()));
+            let res = reqwest::Client::new()
+                .post(format!("{base}/v1/embeddings"))
+                .header("content-type", "application/json")
+                .body(call.body)
+                .send()
+                .await
+                .map_err(|e| e.to_string())?;
+            let status = res.status().as_u16();
+            let mut body: Value = res.json().await.unwrap_or(Value::Null);
+            if model.ends_with("-long") || *longer.lock().unwrap() {
+                for d in body["data"].as_array_mut().into_iter().flatten() {
+                    let v = d["embedding"].as_array_mut().unwrap();
+                    v.extend(vec![json!(0.0); DIM]);
+                }
+            }
+            Ok((status, body.to_string().into_bytes()))
+        })
+    }));
+    let e = Embedder::new(Arc::new(cfg), store.clone(), reqwest::Client::new()).sharing(shared);
+    PerChannel {
+        store,
+        e,
+        stub,
+        calls,
+        grown,
+    }
+}
+
+fn choose(store: &Store, channel: &str, model: Option<&str>) {
+    let bindings = match model {
+        Some(model) => json!({ "embed": { "model": model } }),
+        None => json!({}),
+    };
+    store
+        .channel_put(channel, b"ring", &bindings.to_string())
+        .unwrap();
+}
+
+#[tokio::test]
+async fn channels_on_models_of_two_lengths_each_search_their_own() {
+    state::isolate();
+    let n = per_channel().await;
+    choose(&n.store, "personal", Some("local/small"));
+    choose(&n.store, "work", Some("host/big-long"));
+    memory(&n.store, "personal", "p", "the check command is pest");
+    memory(&n.store, "work", "w", "verify with the suite");
+    assert_eq!(indexed(&n.e, &n.store).await, 2);
+    // One request never holds two channels' text, and each goes to its own
+    // channel's model, by the id the provider knows.
+    let mut calls = n.calls.lock().unwrap().clone();
+    calls.sort();
+    let named = |c: &str, m: &str| (c.to_string(), m.to_string());
+    assert_eq!(
+        calls,
+        [named("personal", "small"), named("work", "big-long")]
+    );
+
+    for (channel, id) in [("personal", "p"), ("work", "w")] {
+        let near = n.e.neighbours(Some(channel), "testing", 5).await;
+        let ids: Vec<&str> = near.hits.iter().map(|h| h.source_id.as_str()).collect();
+        assert_eq!(ids, [id], "{channel}");
+    }
+    // Together, the query is embedded once for each model.
+    n.calls.lock().unwrap().clear();
+    let near = n.e.neighbours(None, "testing", 5).await;
+    assert_eq!(near.hits.len(), 2);
+    assert!(!near.degraded);
+    assert_eq!(n.calls.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn changing_one_channels_model_embeds_that_channel_again_and_no_other() {
+    state::isolate();
+    let n = per_channel().await;
+    choose(&n.store, "personal", Some("local/small"));
+    choose(&n.store, "work", Some("local/small"));
+    memory(&n.store, "personal", "p", "the check command is pest");
+    memory(&n.store, "work", "w", "verify with the suite");
+    assert_eq!(indexed(&n.e, &n.store).await, 2);
+    // Another model of the same length.
+    n.calls.lock().unwrap().clear();
+    choose(&n.store, "work", Some("host/small"));
+    assert!(n
+        .e
+        .neighbours(Some("work"), "testing", 5)
+        .await
+        .hits
+        .is_empty());
+    n.calls.lock().unwrap().clear();
+    assert_eq!(indexed(&n.e, &n.store).await, 1);
+    assert_eq!(n.calls.lock().unwrap()[0].0, "work");
+    assert_eq!(
+        n.store.vec_indexed("memory", "p").unwrap()[0].model,
+        "local/small"
+    );
+    assert_eq!(
+        n.store.vec_indexed("memory", "w").unwrap()[0].model,
+        "host/small"
+    );
+}
+
+/// Another model served under the same name: only the length of what it
+/// answers says so, and a query is what finds out.
+#[tokio::test]
+async fn a_model_that_answers_another_length_starts_the_channel_over() {
+    state::isolate();
+    let n = per_channel().await;
+    choose(&n.store, "personal", Some("local/small"));
+    choose(&n.store, "work", Some("local/small"));
+    for (channel, id) in [("personal", "p1"), ("personal", "p2"), ("work", "w")] {
+        memory(&n.store, channel, id, "the check command is pest");
+    }
+    assert_eq!(indexed(&n.e, &n.store).await, 3);
+    *n.grown.lock().unwrap() = true;
+    assert!(n
+        .e
+        .neighbours(Some("personal"), "testing", 5)
+        .await
+        .hits
+        .is_empty());
+    assert!(n.store.vec_indexed("memory", "p1").unwrap().is_empty());
+    assert_eq!(n.store.vec_indexed("memory", "w").unwrap()[0].dim, DIM);
+    assert_eq!(indexed(&n.e, &n.store).await, 2);
+    assert_eq!(n.store.vec_indexed("memory", "p2").unwrap()[0].dim, 2 * DIM);
+    assert_eq!(
+        n.e.neighbours(Some("personal"), "testing", 5)
+            .await
+            .hits
+            .len(),
+        2
+    );
+}
+
+#[tokio::test]
+async fn a_channel_with_no_model_or_none_it_can_reach_is_searched_by_keyword() {
+    state::isolate();
+    let n = per_channel().await;
+    // No choice and no [embed]: nothing is asked, and nothing fell short.
+    choose(&n.store, "personal", None);
+    choose(&n.store, "quiet", Some("off"));
+    choose(&n.store, "work", Some("elsewhere/embeds"));
+    choose(&n.store, "wrong", Some("claude/embeds"));
+    for channel in ["personal", "quiet", "work", "wrong"] {
+        memory(&n.store, channel, channel, "the check command is pest");
+    }
+    for (channel, short) in [
+        ("personal", false),
+        ("quiet", false),
+        ("work", true),
+        ("wrong", true),
+    ] {
+        let near = n.e.neighbours(Some(channel), "testing", 5).await;
+        assert!(near.hits.is_empty(), "{channel}");
+        assert_eq!(near.degraded, short, "{channel}");
+    }
+    assert!(tracon::embed::rebuild(&n.e).await.is_err());
+    assert!(n.calls.lock().unwrap().is_empty());
+    let why = n.e.standing("work").unwrap().error.unwrap();
+    assert_eq!(why, "this node has no provider named `elsewhere`");
+    assert!(n
+        .e
+        .standing("wrong")
+        .unwrap()
+        .error
+        .unwrap()
+        .contains("`anthropic`-shaped"));
+
+    // A model that stops answering says so, and stops once it answers.
+    choose(&n.store, "work", Some("local/small"));
+    *n.stub.fail.lock().unwrap() = true;
+    assert!(n.e.neighbours(Some("work"), "testing", 5).await.degraded);
+    let standing = n.e.standing("work").unwrap();
+    assert!(standing.error.unwrap().contains("500"));
+    assert_eq!((standing.indexed, standing.chunks), (0, 1));
+    *n.stub.fail.lock().unwrap() = false;
+    // The rest of the corpus is no error of the rebuild's.
+    assert_eq!(tracon::embed::rebuild(&n.e).await.unwrap().chunks, 1);
+    let standing = n.e.standing("work").unwrap();
+    assert_eq!(standing.error, None);
+    assert_eq!((standing.indexed, standing.chunks), (1, 1));
+}
+
+/// The background task applies a choice made while it runs, forgets a channel
+/// turned off, and with the flag off a channel's choice means nothing.
+#[tokio::test]
+async fn a_choice_applies_without_a_restart() {
+    state::isolate();
+    let n = per_channel().await;
+    choose(&n.store, "personal", None);
+    memory(&n.store, "personal", "p", "the check command is pest");
+    let bus = tracon::stream::Bus::new();
+    let shared = n.e.shared();
+    let store = n.store.clone();
+    let task = tokio::spawn(tracon::embed::run(n.e, bus.clone()));
+    for (model, chunks) in [
+        (Some("local/small"), 1),
+        (Some("off"), 0),
+        (Some("host/x-long"), 1),
+    ] {
+        choose(&store, "personal", model);
+        shared.wake();
+        let mut tries = 0;
+        while store.vec_count().unwrap() != chunks {
+            tries += 1;
+            assert!(tries < 500, "{model:?} never applied");
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    }
+    task.abort();
+    n.calls.lock().unwrap().clear();
+    store.kv_put("labs", "{}").unwrap();
+    let e = Embedder::new(
+        Arc::new(Config::default()),
+        store.clone(),
+        reqwest::Client::new(),
+    );
+    assert_eq!(e.target("personal"), Ok(None));
 }

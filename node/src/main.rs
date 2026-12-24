@@ -5239,12 +5239,26 @@ async fn doc_command(cmd: DocCommand) -> Result<()> {
         }
         DocCommand::Reindex => {
             let v = node_call(Method::POST, "/api/docs/reindex", None, None).await?;
+            let models: Vec<String> = v["models"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|m| {
+                    format!(
+                        "{} at dim {}",
+                        m["model"].as_str().unwrap_or(""),
+                        m["dim"].as_i64().unwrap_or_default()
+                    )
+                })
+                .collect();
             println!(
-                "rebuilt {} chunks from {} records with {} at dim {}",
+                "rebuilt {} chunks from {} records with {}",
                 v["chunks"].as_i64().unwrap_or_default(),
                 v["records"].as_i64().unwrap_or_default(),
-                v["model"].as_str().unwrap_or(""),
-                v["dim"].as_i64().unwrap_or_default(),
+                match models.is_empty() {
+                    true => "no text to embed".to_string(),
+                    false => models.join(", "),
+                },
             );
             Ok(())
         }
