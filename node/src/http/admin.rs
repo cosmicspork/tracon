@@ -228,7 +228,6 @@ fn overview(s: &AppState, local: bool) -> ApiResult<Value> {
             // Whether this node signs the mesh's node list: a member the hub
             // lists but the list does not is added here.
             "sign_node_list": crate::node_list::writer(&s.cfg).unwrap_or(false),
-            "share_existing_channel_with_hub": s.mesh.is_some(),
             "edit_member_channels": {
                 "available": false,
                 "reason": "the current hub protocol can add handoffs but cannot retract one channel from a member; remove the member and enrol it again with the intended channels",
@@ -604,43 +603,6 @@ pub async fn list_member(
     // Its held frames open, and its card for the mesh settles (#1658).
     mesh.after_membership_record(crate::node_list::KEY);
     Ok(Json(json!({ "listed": id })))
-}
-
-#[derive(Deserialize)]
-pub struct HubShareBody {
-    channels: Vec<String>,
-    confirm: bool,
-}
-
-/// `POST /api/admin/mesh/hub-share`: share existing selected channel keys with
-/// the hub replica so that its opt-in aggregate can process those channels.
-pub async fn share_with_hub(
-    _admin: Administrator,
-    State(s): State<AppState>,
-    AdminAction(Json(body)): AdminAction<Json<HubShareBody>>,
-) -> ApiResult<Json<Value>> {
-    if !body.confirm {
-        return Err(ApiError::new(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "confirm sharing these existing channel keys with the hub replica",
-        ));
-    }
-    let channels = checked_channels(&s, body.channels)?;
-    if channels.is_empty() {
-        return Err(ApiError::new(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "select at least one existing channel to share with the hub",
-        ));
-    }
-    let mesh = hub(&s)?;
-    let shared =
-        crate::mesh::enroll::share_with_hub(s.store(), mesh.identity(), &mesh.hub_url(), &channels)
-            .await
-            .map_err(enrollment_error)?;
-    Ok(Json(json!({
-        "shared": shared,
-        "effect": "the hub replica now holds these channel keys for its declared processing role",
-    })))
 }
 
 /// `GET /api/admin/maintenance`: bounded facts about this serving node's

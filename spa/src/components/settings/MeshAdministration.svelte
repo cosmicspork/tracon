@@ -21,8 +21,6 @@
   let invitations = $state<MeshInvitation[]>([])
   let matched = $state<Record<string, boolean>>({})
   let invitationChannels = $state<string[]>([])
-  let shareChannels = $state<string[]>([])
-  let shareConfirmed = $state(false)
   let removing = $state<string | null>(null)
   let busy = $state('')
   let error = $state('')
@@ -139,16 +137,6 @@
       await admin.listMember(id)
       await load()
       return `${name} is on the mesh's node list now. Every node takes its frames once the list reaches it.`
-    })
-  }
-
-  function shareWithHub() {
-    if (!shareConfirmed || shareChannels.length === 0) return
-    void act('share', async () => {
-      const result = await admin.shareWithHub(shareChannels)
-      shareConfirmed = false
-      await load()
-      return `${result.effect}: ${result.shared.join(', ')}.`
     })
   }
 
@@ -326,20 +314,6 @@
     {/if}
   </Card>
 
-  <Card title="Share a channel with the hub" note="The hub gets these channel keys to aggregate summaries. It can't run work.">
-    <div class="choices">
-      {#each availableChannels as channel (channel.name)}
-        <label><input type="checkbox" bind:group={shareChannels} value={channel.name} disabled={busy !== ''} /> {channel.name}</label>
-      {/each}
-    </div>
-    <label class="confirm"><input type="checkbox" bind:checked={shareConfirmed} disabled={busy !== '' || shareChannels.length === 0} /> I understand the selected channel keys are being handed to this hub replica.</label>
-    <button class="btn p" onclick={shareWithHub} disabled={busy !== '' || !shareConfirmed || shareChannels.length === 0}>{busy === 'share' ? 'Sharing selected keys…' : 'Share selected channels with hub'}</button>
-    <small class="footnote">{data.capabilities.edit_member_channels.reason}</small>
-    {#if feedbackFor('share')}
-      {#if error}<p class="note crit" role="alert">{error}</p>{/if}
-      {#if note}<p class="note ok" role="status">{note}</p>{/if}
-    {/if}
-  </Card>
 {/if}
 
 <style>
@@ -361,7 +335,6 @@
   .remove-confirm { display: grid; gap: 6px; margin-top: 4px; border-top: 1px solid var(--rule); padding-top: 9px; }
   .remove-confirm p { margin: 0; }
   .choices + .btn, .confirm + .btn { justify-self: start; }
-  .footnote { font: 12.5px var(--sans); color: var(--dim); }
   @media (max-width: 700px) {
     .choices { flex-direction: column; align-items: flex-start; }
     .main > .kv.two { grid-template-columns: max-content minmax(0, 1fr); }

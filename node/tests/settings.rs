@@ -1225,7 +1225,7 @@ async fn without_a_token_the_mesh_routes_answer_only_the_machine() {
         (
             "POST",
             "/api/mesh/init",
-            Some(json!({ "hub_url": "https://hub.example.com" })),
+            Some(json!({ "home_url": "https://mesh.example.org" })),
         ),
         (
             "POST",
@@ -1243,7 +1243,7 @@ async fn without_a_token_the_mesh_routes_answer_only_the_machine() {
 #[tokio::test]
 async fn mesh_urls_are_validated_before_configuration_changes() {
     let n = node();
-    for hub_url in [
+    for home_url in [
         "http://hub.example.com",
         "http://2130706433",
         "http://127.1",
@@ -1257,13 +1257,13 @@ async fn mesh_urls_are_validated_before_configuration_changes() {
             "POST",
             "/api/mesh/init",
             Some(LOCAL),
-            Some(json!({ "hub_url": hub_url })),
+            Some(json!({ "home_url": home_url })),
         )
         .await;
         assert_eq!(
             status,
             StatusCode::UNPROCESSABLE_ENTITY,
-            "{hub_url}: {body}"
+            "{home_url}: {body}"
         );
         assert!(n
             .store
@@ -1542,19 +1542,32 @@ async fn unpairing_clears_the_hub_and_keeps_the_mesh_channel() {
     let (s, _) = call(&n, "POST", "/api/mesh/unpair", Some(LOCAL), None).await;
     assert_eq!(s, StatusCode::OK);
 
+    // The first node is its mesh's home: it makes the channel, and dials no
+    // hub but its own.
     let (s, v) = call(
         &n,
         "POST",
         "/api/mesh/init",
         Some(LOCAL),
-        Some(json!({ "hub_url": "https://hub.example.com" })),
+        Some(json!({ "home_url": "https://mesh.example.org/" })),
     )
     .await;
     assert_eq!(s, StatusCode::OK, "{v}");
-    assert_eq!(
-        Config::try_load().unwrap().mesh.hub_url.as_deref(),
-        Some("https://hub.example.com")
-    );
+    let mesh = Config::try_load().unwrap().mesh;
+    assert!(mesh.home);
+    assert_eq!(mesh.home_url.as_deref(), Some("https://mesh.example.org"));
+    assert_eq!(mesh.hub_url, None);
+
+    tracon::config::edit(
+        &n.store,
+        &[tracon::config::Op::set(
+            tracon::config::KeyPath::keys(&["mesh", "hub_url"]),
+            "https://hub.example.com",
+        )],
+        None,
+        "a test",
+    )
+    .unwrap();
 
     let (s, v) = call(&n, "POST", "/api/mesh/unpair", Some(LOCAL), None).await;
     assert_eq!(s, StatusCode::OK, "{v}");

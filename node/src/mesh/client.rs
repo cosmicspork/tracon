@@ -3085,18 +3085,6 @@ impl MeshClient {
         sent
     }
 
-    /// Queue privacy-preserving aggregates only for channels whose members
-    /// explicitly shared their key with the hub replica. Failure is local to
-    /// the optional rollup: documents, work, and local metrics never depend on
-    /// its delivery.
-    pub fn send_rollups(&self) {
-        for (channel, payload) in frames::rollups(&self.store, &self.node_id()) {
-            if let Err(error) = self.enqueue(&channel, None, &payload) {
-                tracing::debug!(channel, error = %error, "hub rollup not queued");
-            }
-        }
-    }
-
     /// Refresh the member list: peers' sealing keys and channel bindings, and
     /// a placeholder node row for any member we have not heard from.
     pub async fn refresh_members(&self) -> Result<usize, HubError> {
@@ -3136,8 +3124,8 @@ impl MeshClient {
                     .unwrap()
                     .insert(id.to_string(), x.to_string());
             }
-            // The hub as a replica is a member with a sealing key, never a
-            // peer node: it says no hello and runs no session.
+            // A replica an older standalone hub kept of itself is a member with
+            // a sealing key, never a peer node: it says no hello and runs no session.
             if m["role"].as_str() == Some("hub") {
                 continue;
             }
@@ -3378,7 +3366,6 @@ impl MeshClient {
             let hub_up = matches!(self.state.borrow().hub, HubState::Connected);
             if hub_up && n.is_multiple_of(10) {
                 self.send_snapshots();
-                self.send_rollups();
                 self.repo_tick_at(now_ms());
                 self.send_mesh_settings();
                 // Also what picks up a rollout `tracon policy push` wrote to
@@ -3569,28 +3556,6 @@ impl MeshClient {
             });
         }
         Ok(serde_json::from_str(&text).unwrap_or(Value::Null))
-    }
-
-    /// Read the hub's aggregate for one channel. This is deliberately narrower
-    /// than exposing the transport helper: callers cannot turn the node into a
-    /// signed arbitrary-hub proxy.
-    pub async fn rollups(&self, channel: &str) -> Result<Value, HubError> {
-        if !proto::frame::valid_channel(channel) || channel == MESH_CHANNEL {
-            return Err(HubError::Local("invalid rollup channel".into()));
-        }
-        let path = format!("/v0/rollups?channel={channel}");
-        match self.get_json(&path).await {
-            Ok(value) => {
-                self.set_state_ok();
-                Ok(value)
-            }
-            Err(error) => {
-                if error.is_unreachable() {
-                    self.set_state_down(error.to_string());
-                }
-                Err(error)
-            }
-        }
     }
 
     async fn get_json(&self, path: &str) -> Result<Value, HubError> {

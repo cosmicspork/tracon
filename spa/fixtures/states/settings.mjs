@@ -448,37 +448,9 @@ const ADMIN_MESH = {
   capabilities: {
     invite: true,
     remove_member: true,
-    share_existing_channel_with_hub: true,
     edit_member_channels: { available: false, reason: 'A member’s channels change by inviting it again with the channels it should hold; keys already handed over are not taken back.' },
   },
 }
-const rollup = (channel, state, summaries, missing = [], stale = []) => ({
-  channel,
-  state,
-  summaries,
-  coverage: { expected_nodes: [SELF, PEER], missing_nodes: missing, stale_nodes: stale, partial_nodes: [], current_complete: state === 'current_complete' },
-})
-const sum = (node_id, freshness, running, waiting, work, docs, captured) => ({
-  node_id,
-  seq: 88,
-  captured_ms: captured,
-  received_ms: captured + 900,
-  complete: true,
-  freshness,
-  session_counts: { running },
-  queued_permissions: waiting,
-  queued_reviews: 1,
-  work_items: work,
-  documents: docs,
-  memories: 31,
-})
-const ROLLUPS = (req) => {
-  const ch = req.query.channel
-  if (ch === 'personal') return rollup('personal', 'current_complete', [sum(SELF, 'current', 2, 1, 14, 63, -40000), sum(PEER, 'current', 0, 0, 3, 63, -55000)])
-  if (ch === 'work') return rollup('work', 'partial', [sum(PEER, 'stale', 1, 3, 22, 18, -3600000)], [GONE], [PEER])
-  return { status: 403, body: { error: { code: 403, message: 'this channel has not been shared a key with the hub' } } }
-}
-
 const bundle = (version, sha) => ({
   toml: `version = ${version}\n\n[[rule]]\nid = "read-anything"\nverdict = "allow"\nkinds = ["read", "glob", "grep"]\nreason = "Reading the workspace is the job."\n\n[[rule]]\nid = "shell-ask"\nverdict = "ask"\nkinds = ["bash"]\nreason = "A shell command can reach beyond the workspace."\n\n[[rule]]\nid = "force-push-deny"\nverdict = "deny"\nkinds = ["bash"]\nmatches = ["git push --force*", "git push -f*"]\nreason = "History on a shared branch is never rewritten."\n`,
   signature: 'MEUCIQDx3…',
@@ -780,7 +752,6 @@ const BASE = {
   '/api/authority/grants': AUTHORITY,
   '/api/admin/access': ACCESS,
   '/api/admin/mesh': ADMIN_MESH,
-  '/api/mesh/rollups': ROLLUPS,
   '/api/admin/policy': POLICY,
   '/api/admin/maintenance': MAINTENANCE,
   '/api/maintenance/data': DATA,
@@ -1684,13 +1655,13 @@ export default [
     },
   }),
   S('mesh-first-node-prepared', '/settings#everywhere', 'Mesh: first node prepared, join log failed', {
-    note: 'Prepared first node with the hub admission value; a failed join attempt log above.',
+    note: 'This node made home, with where it listens; a failed join attempt log above.',
     over: {
       '/api/mesh': MESH_OFF,
       '/api/nodes': [selfNode()],
       '/api/admin/access': { authenticated: false, token_configured: false, local: true },
       '/api/admin/mesh': fail(401, 'administrator access required'),
-      'POST /api/mesh/init': { hub_url: 'https://hub.example.net', admit_with: 'tracon-admit:v1:q3x9Lw0b8Yk2mH7tR1cV5nP4sJ6dA0fEz2uGy8oIkM4hN1bQe7rT5cW3vX0aS9dF', restart_required: true },
+      'POST /api/mesh/init': { home_url: 'https://mesh.example.net', home_listen: '127.0.0.1:7430', node_id: SELF, restart_required: true },
       'POST /api/mesh/enroll': {},
       '/api/mesh/enroll': { lines: ['resolving hub.example.net', 'fetching invitation 7Q4-K2M', 'checking hub identity'], done: true, error: 'invitation 7Q4-K2M has expired; ask for a new one with `tracon mesh invite`', channels: [], restart_required: false },
     },
@@ -1698,8 +1669,8 @@ export default [
       await page.getByPlaceholder('full invitation URL').fill('https://hub.example.net/join#7Q4-K2M')
       await click(page, 'Join hub')
       await page.waitForTimeout(300)
-      await page.getByPlaceholder('https://hub.example.com').fill('https://hub.example.net')
-      await click(page, 'Prepare first node')
+      await page.getByPlaceholder('https://mesh.example.org').fill('https://mesh.example.net')
+      await click(page, 'Make this node home')
     },
   }),
   S('mesh-invitation-received', '/settings#everywhere', 'Mesh: invitation answered, fingerprint check', {

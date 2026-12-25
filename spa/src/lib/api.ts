@@ -43,7 +43,6 @@ import type {
   EnrollStatus,
   Event,
   ForgeList,
-  HubRollups,
   ManagedRepo,
   Memory,
   AwakeState,
@@ -382,9 +381,6 @@ export const api = {
     call<RestartStatus>('POST', nodePath(node, '/api/admin/restart'), { mode, expected_hash, confirm }),
   cancelRestart: (node = '') => call<RestartStatus>('DELETE', nodePath(node, '/api/admin/restart')),
   channels: (node = '') => call<ChannelInfo[]>('GET', nodePath(node, '/api/channels')),
-  /** Optional hub aggregate; never substitutes for this node's local metrics. */
-  hubRollups: (channel: string) =>
-    call<HubRollups>('GET', `/api/mesh/rollups?channel=${encodeURIComponent(channel)}`),
   /** Shared channel rules: save locally, then report whether distribution was queued. */
   putChannelBindings: (name: string, patch: Record<string, unknown>, node = '') =>
     call<{
@@ -1124,9 +1120,10 @@ export const api = {
     }),
   deviceDeny: (id: string) =>
     call<{ id: string; status: string }>('POST', `/api/auth/device/approvals/${encodeURIComponent(id)}/deny`),
-  meshInit: (hubUrl: string) =>
-    call<{ hub_url: string; node_id: string; admit_with: string }>('POST', '/api/mesh/init', {
-      hub_url: hubUrl,
+  /** Make this node its mesh's home. `homeUrl` is where other nodes reach it. */
+  meshInit: (homeUrl: string) =>
+    call<{ home_url: string | null; home_listen: string; node_id: string }>('POST', '/api/mesh/init', {
+      home_url: homeUrl || null,
     }),
   startEnroll: (invitation: string) =>
     call<{ started: boolean }>('POST', '/api/mesh/enroll', { invitation }),

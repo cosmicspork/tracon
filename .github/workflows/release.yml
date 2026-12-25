@@ -123,8 +123,8 @@ jobs:
             git push origin HEAD:${{ fromJson(steps.rp.outputs.pr).headBranchName }}
           fi
 
-  # The images: the hub, and the node for pod-hosted nodes. Sessions run on
-  # the stock sandbox base below with the harness from the bundle.
+  # The node's image, for pod-hosted nodes. Sessions run on the stock sandbox
+  # base below with the harness from the bundle.
   image:
     needs: release-please
     if: ${{ needs.release-please.outputs.release_created == 'true' }}
@@ -133,14 +133,8 @@ jobs:
       contents: read
       packages: write
     strategy:
-      # One image failing must not cancel the others: the hub and node images
-      # are what deployed nodes update from.
-      fail-fast: false
       matrix:
         include:
-          - name: tracon-hub
-            file: Dockerfile
-            context: .
           - name: tracon-node
             file: Dockerfile.node
             context: .
@@ -324,10 +318,9 @@ jobs:
             services/tracon-browser-*-${{ matrix.arch }}.tar.gz \
             services/tracon-browser-*-${{ matrix.arch }}.tar.gz.sha256 --clobber
 
-  # The binaries with the SPA embedded, attached to the release: a static
-  # Linux x86_64 hub, and `tracon-agent`, the native harness's binary, for
-  # both architectures a sandbox runs on (an Apple Silicon Mac's machine is
-  # arm64). `tracon-sandbox`, the in-sandbox supervisor, goes to the same two
+  # The binaries with the SPA embedded, attached to the release:
+  # `tracon-agent`, the native harness's binary, for both architectures a
+  # sandbox runs on (an Apple Silicon Mac's machine is arm64). `tracon-sandbox`, the in-sandbox supervisor, goes to the same two
   # architectures, and the bundle job fetches both from here. The node
   # itself, `tracon`, is built once per platform by the `gui` job, which
   # carries it as the desktop app's sidecar and attaches it here too.
@@ -339,7 +332,7 @@ jobs:
         include:
           - target: x86_64-unknown-linux-musl
             os: ubuntu-24.04
-            bins: --bin tracon-hub --bin tracon-agent --bin tracon-sandbox
+            bins: --bin tracon-agent --bin tracon-sandbox
           - target: aarch64-unknown-linux-musl
             os: ubuntu-24.04-arm
             bins: --bin tracon-agent --bin tracon-sandbox

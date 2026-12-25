@@ -327,8 +327,9 @@ impl FrameStore for FsFrames {
 
 // ---------------------------------------------------------------- members
 
-/// What kind of member: a node, or the hub itself as a replica. Nodes skip a
-/// hub member when listing peers — it never says hello and runs no sessions.
+/// What kind of member: a node, or the replica an older standalone hub kept of
+/// itself. No hub runs one any more; a stored one still loads, is no peer to
+/// any node, and `tracon mesh move-home` leaves it behind.
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum MemberRole {
@@ -857,6 +858,20 @@ mod tests {
             assert!(s.remove("aa").unwrap());
             assert!(!s.remove("aa").unwrap());
         }
+    }
+
+    /// A member an older standalone hub wrote for its own replica.
+    #[test]
+    fn a_stored_hub_member_still_loads() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = FsMembers::new(dir.path()).unwrap();
+        let old: Member = serde_json::from_str(
+            r#"{"node_id":"cc","x25519_pub":"dd","name":"hub","channels":["@mesh","personal"],"admitted_ms":1,"admitted_by":"self","role":"hub"}"#,
+        )
+        .unwrap();
+        s.put(&old).unwrap();
+        let s = FsMembers::new(dir.path()).unwrap();
+        assert_eq!(s.get("cc").unwrap().unwrap().role, MemberRole::Hub);
     }
 
     #[test]

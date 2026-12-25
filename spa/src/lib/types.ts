@@ -339,35 +339,6 @@ export interface MeshState {
   last_refusal: string | null
 }
 
-/** An opt-in aggregate retained by a hub that holds this channel's key. */
-export interface HubRollup {
-  node_id: string
-  seq: number
-  captured_ms: number
-  received_ms: number
-  complete: boolean
-  freshness: 'current' | 'stale'
-  session_counts: Record<string, number>
-  queued_permissions: number
-  queued_reviews: number
-  work_items: number
-  documents: number
-  memories: number
-}
-
-export interface HubRollups {
-  channel: string
-  state: 'current_complete' | 'partial' | 'stale'
-  summaries: HubRollup[]
-  coverage: {
-    expected_nodes: string[]
-    missing_nodes: string[]
-    stale_nodes: string[]
-    partial_nodes: string[]
-    current_complete: boolean
-  }
-}
-
 export interface TransferFile {
   path: string
   mode: number

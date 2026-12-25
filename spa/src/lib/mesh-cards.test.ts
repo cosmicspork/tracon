@@ -6,10 +6,10 @@ const card = (args: Record<string, unknown>, tool = 'mesh_unlisted_member') => (
 })
 
 test('an unlisted member card reads its facts, defaulting what is missing', () => {
-  const m = meshMemberCard(card({ node_id: 'ab'.repeat(32), binding: 'valid', hub: { admitted_by: 'env', admitted_by_line: "the hub's start-up admit list (TRACON_HUB_ADMIT)" } }))
+  const m = meshMemberCard(card({ node_id: 'ab'.repeat(32), binding: 'valid', hub: { admitted_by: 'env', admitted_by_line: "the hub itself, as it started" } }))
   expect(m?.binding).toBe('valid')
   expect(m?.held.count).toBe(0)
-  expect(m?.hub.admitted_by_line).toContain('TRACON_HUB_ADMIT')
+  expect(m?.hub.admitted_by_line).toContain('as it started')
   expect(m?.removable).toBe(false)
 })
 

@@ -1044,9 +1044,9 @@ async fn every_former_loopback_writer_goes_ahead_once_confirmed() {
         (
             "POST",
             "/api/mesh/init",
-            Box::new(|_| Some(json!({ "hub_url": "https://hub.example.com" }))),
+            Box::new(|_| Some(json!({ "home_url": "https://mesh.example.org" }))),
             StatusCode::OK,
-            "Start a mesh with the hub at \"https://hub.example.com\"",
+            "Start a mesh with this node as its home, reached at \"https://mesh.example.org\"",
         ),
         (
             "POST",

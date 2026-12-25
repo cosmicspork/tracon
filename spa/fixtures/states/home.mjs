@@ -633,7 +633,6 @@ const settings = (o = {}) =>
       capabilities: {
         invite: true,
         remove_member: true,
-        share_existing_channel_with_hub: true,
         edit_member_channels: { available: false, reason: 'membership is changed by re-inviting the node' },
       },
     },
@@ -838,7 +837,7 @@ export default [
         memberCard({}, {
           binding: 'missing',
           held: { count: 0, first_ms: null, last_ms: null, as_of_ms: at(-300000) },
-          hub: { admitted_by: 'env', admitted_by_line: "the hub's start-up admit list (TRACON_HUB_ADMIT)", admitted_ms: at(-86400000), connected: false, last_seen_ms: at(-3600000), channels: [] },
+          hub: { admitted_by: 'env', admitted_by_line: "the hub itself, as it started", admitted_ms: at(-86400000), connected: false, last_seen_ms: at(-3600000), channels: [] },
           removable: true,
         }),
       ),
@@ -2481,54 +2480,5 @@ export default [
       await page.getByText(/Push from .* to this device/).click()
       await page.waitForSelector('.note')
     },
-  },
-  {
-    id: 'home-hub-rollups',
-    area: 'home',
-    route: '/settings#everywhere',
-    title: 'Hub summaries: one complete, one partial',
-    note: 'HubRollups card at the bottom of Mesh: personal current and complete, work with a missing and a stale member.',
-    api: settings({
-      '/api/mesh/rollups': (req) => {
-        const summary = (nodeId, o = {}) => ({
-          node_id: nodeId,
-          seq: 412,
-          captured_ms: -90000,
-          received_ms: -85000,
-          complete: true,
-          freshness: 'current',
-          session_counts: { running: 1, closed: 14 },
-          queued_permissions: 1,
-          queued_reviews: 1,
-          work_items: 9,
-          documents: 37,
-          memories: 120,
-          ...o,
-        })
-        return req.query.channel === 'work'
-          ? {
-              channel: 'work',
-              state: 'partial',
-              summaries: [summary(PEER, { freshness: 'stale', captured_ms: -5400000, complete: false, session_counts: {} })],
-              coverage: { expected_nodes: [PEER, PEER2], missing_nodes: [PEER2], stale_nodes: [PEER], partial_nodes: [PEER], current_complete: false },
-            }
-          : {
-              channel: 'personal',
-              state: 'current_complete',
-              summaries: [summary(SELF), summary(PEER, { session_counts: { running: 0 }, queued_permissions: 0, work_items: 2, documents: 4 })],
-              coverage: { expected_nodes: [SELF, PEER], missing_nodes: [], stale_nodes: [], partial_nodes: [], current_complete: true },
-            }
-      },
-    }),
-  },
-  {
-    id: 'home-hub-rollups-unavailable',
-    area: 'home',
-    route: '/settings#everywhere',
-    title: 'Hub summaries: hub refused',
-    note: 'The rollup request fails for a reason other than an unshared channel: the unavailable line.',
-    api: settings({
-      '/api/mesh/rollups': { status: 502, body: { error: { code: 502, message: 'hub answered 503 Service Unavailable' } } },
-    }),
   },
 ]

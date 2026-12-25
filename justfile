@@ -49,15 +49,6 @@ check:
 fmt:
     cargo fmt --all
 
-# Run a hub from source, in memory. Pass the first node's id to admit it:
-# `just hub admit=<node id>`.
-hub admit="":
-    TRACON_HUB_ADMIT={{admit}} cargo run --bin tracon-hub
-
-# Build the hub image as the release pipeline does.
-hub-image:
-    podman build -t localhost/tracon-hub .
-
 # `just sandbox-base`, then `just sandbox-smoke target/harness-bundle/<version>/<arch>`.
 # The stock sandbox base image, for this host's architecture.
 sandbox-base tag="dev":
@@ -106,7 +97,7 @@ musl: spa
     if ! command -v x86_64-linux-musl-gcc >/dev/null 2>&1 && ! command -v musl-gcc >/dev/null 2>&1; then
         build=zigbuild
     fi
-    cargo $build --release --target x86_64-unknown-linux-musl --bin tracon --bin tracon-hub --bin tracon-agent
+    cargo $build --release --target x86_64-unknown-linux-musl --bin tracon --bin tracon-agent
     file target/x86_64-unknown-linux-musl/release/tracon
 
 # A static Linux `tracon-agent` for the architecture this host's Podman runs,

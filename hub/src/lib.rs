@@ -4,19 +4,16 @@
 //! brokers enrollment slots. It holds no channel keys and opens no frame.
 //!
 //! [`app`] builds the router over trait-object stores so tests run the same
-//! router in-process on memory stores; [`main`](../main.rs) wires the
-//! filesystem stores under the data directory.
+//! router in-process on memory stores; [`home`] opens the filesystem stores a
+//! home node (`[mesh] home = true`) keeps under its state directory.
 
 pub mod auth;
 pub mod home;
-pub mod identity;
 pub mod moved;
 pub mod nonce;
 pub mod pokes;
-pub mod replica;
 pub mod routes;
 pub mod sandbox_relay;
-pub mod snapshot;
 pub mod store;
 
 use std::sync::Arc;
@@ -65,15 +62,14 @@ pub struct AppState {
     pub enroll: Arc<EnrollSlots>,
     pub claims: Arc<Claims>,
     pub limiter: Arc<RateLimit>,
-    /// The replica half, when the hub has an identity and a data directory.
-    pub replica: Option<Arc<replica::Replica>>,
     /// The sandbox relay, when the hub has a relay domain.
     pub relay: Option<Arc<sandbox_relay::SandboxRelay>>,
     /// Where the mesh moved, once it has (`tracon mesh move-home`).
     pub moved: Arc<moved::Moved>,
 }
 
-/// Admit the bootstrap keys (`TRACON_HUB_ADMIT`) into `@mesh` if absent.
+/// Admit these keys into `@mesh` if absent: how a home node gets in to the hub
+/// it serves.
 pub fn admit_bootstrap(
     members: &dyn MemberStore,
     node_ids: &[String],
@@ -83,7 +79,7 @@ pub fn admit_bootstrap(
     for id in node_ids {
         let id = id.trim().to_ascii_lowercase();
         if proto::keys::key32(&id).is_none() {
-            tracing::warn!(node_id = %id, "TRACON_HUB_ADMIT entry is not a 32-byte hex key; skipped");
+            tracing::warn!(node_id = %id, "a key to admit is not a 32-byte hex key; skipped");
             continue;
         }
         if members.get(&id)?.is_none() {
@@ -103,15 +99,9 @@ pub fn admit_bootstrap(
     Ok(added)
 }
 
-/// Build the hub router over the given stores, relay only.
+/// Build the hub router over the given stores.
 pub fn app(frames: Arc<dyn FrameStore>, members: Arc<dyn MemberStore>, cfg: HubConfig) -> Router {
-    app_with_state(state_for(
-        frames,
-        members,
-        cfg,
-        Arc::new(PokeHub::new()),
-        None,
-    ))
+    app_with_state(state_for(frames, members, cfg, Arc::new(PokeHub::new())))
 }
 
 pub fn state_for(
@@ -119,7 +109,6 @@ pub fn state_for(
     members: Arc<dyn MemberStore>,
     cfg: HubConfig,
     pokes: Arc<PokeHub>,
-    replica: Option<Arc<replica::Replica>>,
 ) -> AppState {
     AppState {
         frames,
@@ -130,39 +119,9 @@ pub fn state_for(
         enroll: Arc::new(EnrollSlots::new()),
         claims: Arc::new(Claims::new()),
         limiter: Arc::new(RateLimit::new()),
-        replica,
         relay: None,
         moved: Arc::new(moved::Moved::in_memory()),
     }
-}
-
-/// The hub as a member of `@mesh` under its own identity, so nodes can seal
-/// handoffs to it and it can read the channels it is handed.
-pub fn admit_self(
-    members: &dyn MemberStore,
-    replica: &replica::Replica,
-    now_ms: i64,
-) -> std::io::Result<()> {
-    let id = replica.node_id();
-    let existing = members.get(&id)?;
-    let mut channels = vec![proto::frame::MESH_CHANNEL.to_string()];
-    if let Some(e) = &existing {
-        for c in &e.channels {
-            if !channels.contains(c) {
-                channels.push(c.clone());
-            }
-        }
-    }
-    members.put(&Member {
-        node_id: id,
-        x25519_pub: replica.x25519_hex(),
-        binding_sig: replica.binding_sig(),
-        name: "hub".into(),
-        channels,
-        admitted_ms: existing.map(|e| e.admitted_ms).unwrap_or(now_ms),
-        admitted_by: "self".into(),
-        role: store::MemberRole::Hub,
-    })
 }
 
 pub fn app_with_state(state: AppState) -> Router {
@@ -175,7 +134,6 @@ pub fn app_with_state(state: AppState) -> Router {
         )
         .route("/v0/events", get(routes::events))
         .route("/v0/members", get(routes::list_members))
-        .route("/v0/rollups", get(routes::get_rollups))
         .route(
             "/v0/enroll/{code}",
             put(routes::open_enroll)

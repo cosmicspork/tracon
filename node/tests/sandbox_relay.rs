@@ -260,7 +260,6 @@ async fn start_hub(admitted: &[&Identity], max_streams_per_node: usize) -> Hub {
         members.clone(),
         hub::HubConfig::default(),
         Arc::new(hub::pokes::PokeHub::new()),
-        None,
     );
     state.relay = Some(relay.clone());
     let app = hub::app_with_state(state);

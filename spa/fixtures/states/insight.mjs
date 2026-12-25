@@ -133,7 +133,6 @@ const nodesApi = (o = {}) => ({
   '/api/authority/grants': { policy: { version: 0, rules: [], trusted: false }, grants: [] },
   '/api/admin/access': { authenticated: false, token_configured: true, local: true },
   '/api/admin/mesh': err(401, 'administrator access required'),
-  '/api/mesh/rollups': hang,
   '/api/node': o.self ?? self,
   '/api/nodes': o.nodes ?? [self, pod],
   '/api/mesh': o.mesh ?? meshConnected,

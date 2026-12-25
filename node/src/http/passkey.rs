@@ -491,9 +491,6 @@ pub fn route_summary(method: &Method, path: &str) -> Option<String> {
         ("DELETE", ["api", "admin", "mesh", "members", _]) => {
             "Remove a node from the mesh".to_string()
         }
-        ("POST", ["api", "admin", "mesh", "hub-share"]) => {
-            "Share channels with the hub".to_string()
-        }
         ("POST", ["api", "external", channel, "start"])
         | ("DELETE", ["api", "external", channel, "stop"]) => {
             format!("Reopen {channel} to external harnesses")

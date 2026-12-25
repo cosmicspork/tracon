@@ -27,7 +27,6 @@
   import AddLocalServer from '../components/settings/AddLocalServer.svelte'
   import { providerChannelSeed } from '../lib/channel'
   import { connectableProviders } from '../lib/providers'
-  import HubRollups from '../components/HubRollups.svelte'
   import AdminAccess from '../components/settings/AdminAccess.svelte'
   import Passkeys from '../components/settings/Passkeys.svelte'
   import Maintenance from '../components/settings/Maintenance.svelte'
@@ -558,27 +557,13 @@
       if (res.restart_required) void store.refreshRestart()
     })
   }
-  let hubUrl = $state('')
+  let homeUrl = $state('')
   let meshInit = $state<Awaited<ReturnType<typeof api.meshInit>> | null>(null)
-  let admitCopied = $state(false)
-  let admitCopyError = $state('')
   function initMesh() {
     return act('mesh', async () => {
-      meshInit = await api.meshInit(hubUrl.trim())
-      admitCopied = false
-      admitCopyError = ''
+      meshInit = await api.meshInit(homeUrl.trim())
       void store.refreshRestart()
     })
-  }
-  async function copyAdmit() {
-    if (!meshInit) return
-    admitCopyError = ''
-    try {
-      await navigator.clipboard.writeText(meshInit.admit_with)
-      admitCopied = true
-    } catch (e) {
-      admitCopyError = e instanceof Error ? e.message : String(e)
-    }
   }
 
   let invitation = $state('')
@@ -872,25 +857,23 @@
         <p class="lbl-caps">Set up the first node</p>
         <div class="fgrid">
           <label class="field s2">
-            <span>Hub URL</span>
-            <input class="input mono" bind:value={hubUrl} placeholder="https://hub.example.com" spellcheck="false" />
-            <small>Creates the mesh channel and trusts this hub.</small>
+            <span>Address other nodes reach it at</span>
+            <input class="input mono" bind:value={homeUrl} placeholder="https://mesh.example.org" spellcheck="false" />
+            <small>This node becomes the mesh's home and serves the hub itself. Invitations name this address; it can be set later.</small>
           </label>
         </div>
         <div class="form-acts">
-          <button class="btn" onclick={initMesh} disabled={!hubUrl.trim() || busy !== ''}>{busy === 'mesh' ? 'Preparing…' : 'Prepare first node'}</button>
+          <button class="btn" onclick={initMesh} disabled={busy !== ''}>{busy === 'mesh' ? 'Preparing…' : 'Make this node home'}</button>
         </div>
         {#if meshInit}
           <div class="srow mesh-result">
             <div class="grow">
-              <div class="nm">Serving node prepared</div>
-              <div class="qrow-meta"><span>hub URL <code>{meshInit.hub_url}</code></span></div>
-              <label class="field"><span>Hub admission value</span><input class="input mono" value={meshInit.admit_with} readonly /></label>
-              <div class="form-acts">
-                <button class="lnk" onclick={copyAdmit}>{admitCopied ? 'Copied' : 'Copy'}</button>
-                {#if admitCopyError}<small class="note crit">{admitCopyError}</small>{/if}
+              <div class="nm">This node is the mesh's home</div>
+              <div class="qrow-meta">
+                <span>listens on <code>{meshInit.home_listen}</code></span>
+                {#if meshInit.home_url}<span>reached at <code>{meshInit.home_url}</code></span>{/if}
               </div>
-              <ol><li>Configure and start the hub with that exact value.</li><li>Restart tracon on this node so it dials the hub.</li></ol>
+              <ol><li>Restart tracon on this node.</li><li>Publish that listener at the address other nodes use, then invite them here.</li></ol>
             </div>
           </div>
         {/if}
@@ -900,7 +883,6 @@
   <NodeList />
   <SharedSignIns />
   <MeshAdministration />
-  <HubRollups />
   <Passkeys />
   <Labs />
   {#if !desktopUpdate && !desktopSetup && !desktopUpdatesAvailable()}

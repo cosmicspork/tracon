@@ -887,11 +887,6 @@ async fn every_moved_admin_route_needs_a_passkey_off_loopback() {
             format!("/api/admin/mesh/members/{member}"),
             Some(json!({ "confirm": true })),
         ),
-        (
-            "POST",
-            "/api/admin/mesh/hub-share".into(),
-            Some(json!({ "channels": ["personal"], "confirm": true })),
-        ),
         ("DELETE", format!("/api/passkeys/{}", key.id()), None),
         (
             "POST",
