@@ -1,7 +1,7 @@
 //! Settings › Nodes › Providers › Add › Local server (`crate::local_server`):
 //! what the form asks before it saves a provider through
-//! `POST /api/providers`. Both make this node send a request, so both are
-//! admin actions, as adding a provider is.
+//! `POST /api/providers`. Each makes this node send a request, so each is an
+//! admin action, as adding a provider is.
 
 use axum::{extract::State, http::StatusCode, Json};
 use serde::Deserialize;
@@ -89,4 +89,25 @@ pub async fn check(
         .map_err(|e| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, e))?;
     let (_, _, cfg) = super::config_api::read_now()?;
     Ok(Json(shown(&cfg, server)))
+}
+
+#[derive(Deserialize)]
+pub struct Embeds {
+    upstream: String,
+    #[serde(default)]
+    key: Option<String>,
+    model: String,
+}
+
+/// `POST /api/local-server/embeds`: whether `model` on a server just saved
+/// embeds, before a channel is searched with it. `{ "error": null }` when it
+/// does, else why not.
+pub async fn embeds(
+    State(s): State<AppState>,
+    AdminAction(Json(body)): AdminAction<Json<Embeds>>,
+) -> Result<Json<Value>, super::config_api::Refused> {
+    enabled(&s)?;
+    let key = body.key.as_deref().map(str::trim).filter(|k| !k.is_empty());
+    let tried = local_server::embeds(&body.upstream, key, body.model.trim()).await;
+    Ok(Json(json!({ "error": tried.err() })))
 }

@@ -2698,9 +2698,13 @@ async fn a_local_server_is_checked_only_with_the_labs_flag_on() {
         axum::routing::get(move || async move { models }),
     );
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let check = json!({ "upstream": format!("{base}/v1/") });
+    let check = json!({ "upstream": format!("{base}/v1/"), "model": "llama3:8b" });
 
-    for uri in ["/api/local-server/find", "/api/local-server/check"] {
+    for uri in [
+        "/api/local-server/find",
+        "/api/local-server/check",
+        "/api/local-server/embeds",
+    ] {
         let (s, v) = call(&n, "POST", uri, Some(LOCAL), Some(check.clone())).await;
         assert_eq!(s, StatusCode::NOT_FOUND, "{v}");
         assert!(v.to_string().contains("Labs"), "{v}");

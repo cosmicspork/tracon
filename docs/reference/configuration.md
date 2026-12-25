@@ -1080,6 +1080,9 @@ either says the model embeds, so it is never offered to a session. Neither are t
 provider's list shows to be embedding models: llama.cpp's running with `--embeddings` or
 `--embedding`, and OpenAI's `text-embedding-*`.
 
+With the "Local server" flag on too, saving a local server offers it for search: pick the
+model and the channels, and the server is asked for one embedding before they are set.
+
 `[metrics] listen` serves `GET /metrics` in the OpenMetrics text format on a
 listener of its own: no credential, no input, nothing of the operator's API, and
 the shipped harness NetworkPolicy does not admit its port. The families: pod

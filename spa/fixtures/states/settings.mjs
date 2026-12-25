@@ -1170,6 +1170,33 @@ export default [
       await page.getByText('llama-cpp saved to node.toml').waitFor()
     },
   }),
+  S('local-server-search', '/settings#nodes', 'Add a provider: a local server saved, offered for search', {
+    note: 'Both Labs flags on. The server marks no embedding model, so one is picked, and the server says it does not embed.',
+    over: {
+      ...LOCAL_SERVER_ON,
+      '/api/labs': {
+        ...LOCAL_SERVER_ON['/api/labs'],
+        flags: [
+          ...LOCAL_SERVER_ON['/api/labs'].flags,
+          { id: 'channel-embedding', title: 'Search model per channel', description: '', added_in: '0.81.0', on: true },
+        ],
+      },
+      'POST /api/local-server/find': { pod: false, servers: [{ ...LLAMA, embeddings: [] }] },
+      'POST /api/local-server/embeds': { error: 'the server answered 400: this model does not support embeddings' },
+      'POST /api/credentials/import': { imported: ['llama-cpp'] },
+      'POST /api/providers': { created: 'llama-cpp', restart_required: true },
+    },
+    act: async (page) => {
+      await openLocalServer(page)
+      await page.locator('button.server').first().click()
+      await click(page, 'Save provider')
+      await page.getByLabel('Embedding model').selectOption({ index: 1 })
+      await page.locator('fieldset input[type=checkbox]').first().check()
+      await click(page, 'Use for search')
+      await page.getByText('did not embed').waitFor()
+      await scrollTo(page, 'Channels to search with it')
+    },
+  }),
   S('connections-editing', '/settings#channels', 'Channels: replacing a token, confirming a share', {
     note: 'GitHub token editor (with the peer-copy warning), GitLab remove confirm is not reachable without a token, and a sealed-share confirmation.',
     act: async (page) => {
