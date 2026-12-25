@@ -72,9 +72,12 @@ async fn a_report_is_acknowledged_without_a_repository_or_a_publication_path() {
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    let (status, evidence) = call(&h.operator, "GET", "/api/evidence/candidates", None).await;
-    assert_eq!(status, StatusCode::OK, "{evidence}");
-    assert_eq!(evidence["items"], json!([]));
+    let (_, details) = call(&h.operator, "GET", &format!("/api/reviews/{id}"), None).await;
+    assert!(details["evidence"].is_null(), "{details}");
+    assert!(
+        (h.store.review_revisions(&id).unwrap()).is_empty(),
+        "a report captures no candidate"
+    );
     let (status, result) = call(
         &h.operator,
         "POST",

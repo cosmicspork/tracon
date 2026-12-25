@@ -302,10 +302,6 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/docs/{channel}/{slug}/preview", post(api::preview_doc))
         .route(
-            "/api/evidence/candidates/{candidate_id}/summary",
-            get(evidence::candidate_summary),
-        )
-        .route(
             "/api/memories",
             get(api::list_memories).post(api::add_memory),
         )
@@ -605,19 +601,6 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/api/reviews/{id}/review-session",
             get(api::get_review_session).post(api::start_review_session),
-        )
-        .route("/api/evidence/candidates", get(evidence::list_candidates))
-        .route(
-            "/api/evidence/candidates/by-commit/{head_sha}",
-            get(api::candidate_by_commit),
-        )
-        .route(
-            "/api/evidence/candidates/{id}",
-            get(api::candidate_evidence),
-        )
-        .route(
-            "/api/evidence/candidates/{id}/demonstrations",
-            post(api::attach_demonstration),
         )
         .route("/api/queue", get(api::queue))
         .route("/api/login", post(auth::login))

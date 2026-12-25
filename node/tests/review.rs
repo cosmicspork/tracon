@@ -4741,14 +4741,21 @@ async fn a_demonstration_reports_when_its_document_has_since_changed() {
         .unwrap_or_else(|| panic!("{v}"))
         .to_string();
 
-    let (status, body) = f
-        .call(
-            "POST",
-            &format!("/api/evidence/candidates/{candidate_id}/demonstrations"),
-            Some(json!({ "slug": "playbook", "label": "How this was verified" })),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
+    // Attached by an older release: nothing writes one now, and a stored one
+    // still shows.
+    let document = f.store.doc_get("work", "playbook").unwrap().unwrap();
+    f.store
+        .attach_demonstration(&tracon::store::DemonstrationRow {
+            id: "demo-1".into(),
+            candidate_id,
+            channel: "work".into(),
+            document_id: document.id,
+            document_slug: document.slug,
+            document_hash: document.hash,
+            label: "How this was verified".into(),
+            created_ms: 1,
+        })
+        .unwrap();
 
     let (status, body) = f.call("GET", &format!("/api/reviews/{id}"), None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
