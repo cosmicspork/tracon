@@ -733,3 +733,56 @@ async fn continuing_published_work_is_told_where_it_landed() {
         "{note}"
     );
 }
+
+/// A session started from a link keeps the page it came from, and so does
+/// each session that continues it. Only an `https` page is one, and only
+/// with App links on in Labs.
+#[tokio::test]
+async fn an_origin_is_an_https_page_kept_through_a_continuation() {
+    let h = harness().await;
+    ready(&h).await;
+    let page = "https://board.example.com/items/42";
+    let spec = |origin: &str| {
+        Some(json!({
+            "channel": "personal", "repo_path": "forge.invalid/o/r", "model": "m/a",
+            "initial_prompt": "Fix the invoices", "origin": origin,
+        }))
+    };
+    let (st, v) = call(&h.operator, "POST", "/api/sessions", spec(page)).await;
+    assert_eq!(st, StatusCode::CONFLICT, "off until turned on: {v}");
+    assert!(v.to_string().contains("App links"), "{v}");
+
+    h.store.kv_put("labs", r#"{"app-links": true}"#).unwrap();
+    for bad in [
+        "http://board.example.com/items/42",
+        "javascript:alert(1)",
+        "https://me:secret@board.example.com/",
+        "/items/42",
+        "",
+    ] {
+        let (st, v) = call(&h.operator, "POST", "/api/sessions", spec(bad)).await;
+        assert_eq!(st, StatusCode::CONFLICT, "{bad}: {v}");
+        assert!(v.to_string().contains("https address"), "{bad}: {v}");
+        let compose = json!({
+            "channel": "personal", "title": "Fix the invoices",
+            "repo_path": "forge.invalid/o/r", "model": "m/a", "origin": bad,
+        });
+        let (st, v) = call(&h.operator, "POST", "/api/compose", Some(compose)).await;
+        assert_eq!(st, StatusCode::CONFLICT, "{bad}: {v}");
+    }
+    assert!(h.store.list_sessions(None).unwrap().is_empty());
+    assert!(h.store.work_list("personal", None).unwrap().is_empty());
+
+    let (st, row) = call(&h.operator, "POST", "/api/sessions", spec(page)).await;
+    assert_eq!(st, StatusCode::CREATED, "{row}");
+    assert_eq!(row["origin"], page);
+
+    let mut first = session_row("first", "n1", "personal");
+    first.state = "suspended".into();
+    first.origin = Some(page.into());
+    h.store.insert_session(&first).unwrap();
+    let (st, next) = call(&h.operator, "POST", "/api/sessions/first/continue", None).await;
+    assert_eq!(st, StatusCode::CREATED, "{next}");
+    assert_eq!(next["continued_from"], "first");
+    assert_eq!(next["origin"], page);
+}

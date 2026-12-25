@@ -964,10 +964,40 @@ const channelSearch = (over) => ({
   },
 })
 
+const APP_LINKS_ON = { flags: [{ id: 'app-links', title: 'App links', description: '', added_in: '0.81.0', on: true }], scope: 'mesh', writable: true, refused: null }
+/** This device's navigation for the baseline node, with one app link second. */
+const withAppLink = () => {
+  try {
+    localStorage.setItem(
+      'tracon-nav:9f31c6a870d24b5e8c1f0a6d3e7b2905a4c8d1e6f0b3a7c2d5e8f1a4b7c0d3e6',
+      JSON.stringify([
+        { kind: 'builtin', id: 'home' },
+        { kind: 'link', name: 'Workboard', url: 'https://board.example.com/', icon: 'plan_update' },
+      ]),
+    )
+  } catch {
+    /* no storage: the default navigation */
+  }
+}
+
 export default [
   // --- General ---------------------------------------------------------------
   S('general', '/settings#device', 'General: appearance and versions', {
     note: 'This device: the theme segmented control, the navigation list with its order and Shown boxes, push for this device off, and three registered devices. The per-node versions are on Everywhere now (settings-mesh).',
+  }),
+  S('general-app-links', '/settings#device', 'Navigation with an app link, and adding another', {
+    note: 'With App links on in Labs: Workboard is a link, drawn in the rail with its own icon and opened in a new tab; the form takes a name, an https address and an icon, and refuses anything else.',
+    since: '#1681',
+    init: withAppLink,
+    over: { '/api/labs': APP_LINKS_ON },
+    act: async (page) => {
+      await scrollTo(page, 'Add an app link')
+      await page.getByRole('button', { name: 'Add an app link' }).click()
+      await page.getByLabel('Name', { exact: true }).fill('Hours')
+      await page.getByLabel('Address', { exact: true }).fill('http://hora.example.com')
+      await page.getByRole('radio', { name: 'Clock' }).check()
+      await page.getByRole('button', { name: 'Add link' }).click()
+    },
   }),
   S('general-mark-side', '/settings#device', 'General on a phone: the mark side and the petals note', {
     note: 'Navigation gains "Mark side": Left / Right, shown only at phone width, kept per device. The note says the first six shown are petals.',

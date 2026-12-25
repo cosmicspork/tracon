@@ -250,6 +250,7 @@ impl Node {
 
 fn spec(model: &str, harness: Option<&str>) -> NewSession {
     NewSession {
+        origin: None,
         channel: "personal".into(),
         repo_path: "/nonexistent/repo".into(),
         branch: None,

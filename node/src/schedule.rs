@@ -575,6 +575,7 @@ async fn start(manager: &Manager, row: &ScheduleRow, run: &ScheduleRun) -> Resul
     let spec: Start = serde_json::from_value(row.start.clone())
         .map_err(|e| format!("its start cannot be read: {e}"))?;
     let new = NewSession {
+        origin: None,
         channel: row.channel.clone(),
         repo_path: spec.repo_path.clone(),
         branch: spec.branch.clone(),

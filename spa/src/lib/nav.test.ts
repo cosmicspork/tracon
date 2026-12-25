@@ -1,18 +1,22 @@
 import { expect, test } from 'bun:test'
 import {
   activeKey,
+  addLink,
   addPlugin,
   addable,
+  appLink,
   defaultNav,
   drawNav,
   entryKey,
   isDefaultNav,
+  linkAttrs,
   loadNav,
   moveEntry,
   normalizeNav,
   petals,
   PHONE_BAR,
   phoneNav,
+  removeLink,
   removePlugin,
   saveNav,
   setHidden,
@@ -160,4 +164,32 @@ test("a plugin's page is its entry's while it has one, on any channel; Plugins' 
   expect(activeKey('/sessions/s1', drawn)).toBe('sessions')
   expect(activeKey('/reviews/r1', drawn)).toBe('reviews')
   expect(activeKey('/reviews', drawn)).toBe('reviews')
+})
+
+test('an app link is drawn after its flag is on, opens in a new tab, and is kept by its address', () => {
+  const s = memory()
+  const board = appLink(' Workboard ', 'https://board.example.com', 'plan_update')
+  if ('error' in board) throw new Error(board.error)
+  expect(board).toEqual({ kind: 'link', name: 'Workboard', url: 'https://board.example.com/', icon: 'plan_update' })
+  let list = addLink(defaultNav(), board)
+  expect(drawNav(list, []).some((e) => e.external)).toBe(false)
+  const drawn = drawNav(list, [], true).at(-1)!
+  expect(drawn).toMatchObject({ key: 'link:https://board.example.com/', label: 'Workboard', href: 'https://board.example.com/', external: true })
+  expect(linkAttrs(drawn)).toEqual({ target: '_blank', rel: 'noopener noreferrer' })
+  expect(linkAttrs(drawNav(list, [], true)[0])).toEqual({})
+  saveNav('n1', list, s)
+  expect(loadNav('n1', s).at(-1)).toEqual(board)
+  // The same address again is the same link, renamed.
+  list = addLink(list, { ...board, name: 'Board' })
+  expect(list.filter((e) => e.kind === 'link')).toHaveLength(1)
+  expect(removeLink(list, board.url)).toEqual(defaultNav())
+})
+
+test('an app link must be an https address, whether typed or stored', () => {
+  for (const bad of ['http://a.example', 'javascript:alert(1)', 'https://me:pw@a.example', '', 'a.example'])
+    expect(appLink('App', bad, 'fetch')).toHaveProperty('error')
+  expect(appLink('  ', 'https://a.example', 'fetch')).toHaveProperty('error')
+  expect(normalizeNav([{ kind: 'link', name: 'x', url: 'javascript:alert(1)', icon: 'fetch' }])).toEqual(defaultNav())
+  // An icon this release does not offer draws as the first.
+  expect(appLink('App', 'https://a.example', 'nope')).toMatchObject({ icon: 'fetch' })
 })

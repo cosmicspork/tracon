@@ -748,6 +748,7 @@ async fn an_external_item_named_by_its_worktree_joins_the_project_a_session_ther
         .manager
         .create_with(
             tracon::session::NewSession {
+                origin: None,
                 channel: "work".into(),
                 repo_path: clone.to_string_lossy().into_owned(),
                 branch: None,
@@ -2984,6 +2985,7 @@ async fn an_item_in_use_takes_its_sessions_project_and_is_not_closed_or_deleted_
         .manager
         .create_with(
             tracon::session::NewSession {
+                origin: None,
                 channel: "work".into(),
                 repo_path: clone.to_string_lossy().into_owned(),
                 branch: None,

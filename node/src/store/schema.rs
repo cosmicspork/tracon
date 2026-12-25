@@ -2329,6 +2329,11 @@ const MIGRATIONS: &[&str] = &[
     DROP TABLE IF EXISTS embedding_vec;
     DELETE FROM embedding;
     "#,
+    // 125: the page a session's work came from, when a link named one
+    // (#1681). NULL for every other session.
+    r#"
+    ALTER TABLE session ADD COLUMN origin TEXT;
+    "#,
 ];
 
 /// Migrations that SQL alone cannot express, run right after the numbered

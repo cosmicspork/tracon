@@ -131,6 +131,7 @@ fn repo() -> String {
 
 fn spec(repo: &str, model: &str) -> NewSession {
     NewSession {
+        origin: None,
         channel: "personal".into(),
         repo_path: repo.into(),
         branch: None,

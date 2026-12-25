@@ -356,9 +356,9 @@ impl Store {
                 last_error, turn_active, draft, draft_updated_ms, created_ms, started_mono_ms,
                 ended_mono_ms, updated_ms, project_id, phase, policy_version, review_id,
                 harness_agent, harness_found, harness_protocol, parent_session, continued_from,
-                forked_from, request_id, started_by)
+                forked_from, request_id, started_by, origin)
              VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,
-                ?23,?24,?25,?26,?27,?28,?29,?30,?31,?32,?33,?34,?35,?36,?37,?38,?39)",
+                ?23,?24,?25,?26,?27,?28,?29,?30,?31,?32,?33,?34,?35,?36,?37,?38,?39,?40)",
             rusqlite::params![
                 s.id,
                 s.node_id,
@@ -398,7 +398,8 @@ impl Store {
                 s.continued_from,
                 s.forked_from,
                 s.request_id,
-                s.started_by
+                s.started_by,
+                s.origin
             ],
         )?;
         // A session taking an item a plugin created changes who holds it.
@@ -2114,10 +2115,10 @@ impl Store {
                 ended_mono_ms, updated_ms, project_id, phase, policy_version, review_id,
                 harness_agent, harness_found, harness_protocol, legacy_ms, parent_session,
                 continued_from, forked_from, request_id, runs_on, runs_on_tier, started_by,
-                held_on, sandbox_paused_ms, paused_for)
+                held_on, sandbox_paused_ms, paused_for, origin)
              VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,NULL,
                 NULL,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31,?32,?33,?34,?35,?36,?37,?38,?39,?40,?41,
-                ?42,?43)
+                ?42,?43,?44)
              ON CONFLICT(id) DO UPDATE SET node_id=?2, channel=?3, work_item_id=?4, repo_path=?5,
                 worktree_path=?6, branch=?7, harness_id=?8, harness_version=?9,
                 harness_session_id=?10, container_name=?11, model=?12, budget_tokens=?13,
@@ -2129,7 +2130,7 @@ impl Store {
                 continued_from=?35, forked_from=?36, request_id=COALESCE(?37, request_id),
                 runs_on=COALESCE(?38, runs_on), runs_on_tier=COALESCE(?39, runs_on_tier),
                 started_by=COALESCE(?40, started_by), held_on=?41, sandbox_paused_ms=?42,
-                paused_for=?43",
+                paused_for=?43, origin=COALESCE(?44, origin)",
             rusqlite::params![
                 s.id,
                 s.node_id,
@@ -2173,7 +2174,8 @@ impl Store {
                 s.started_by,
                 s.held_on.as_ref().map(|v| v.to_string()),
                 s.sandbox_paused_ms,
-                s.paused_for.as_ref().map(|v| v.to_string())
+                s.paused_for.as_ref().map(|v| v.to_string()),
+                s.origin
             ],
         )?;
         Ok(())
@@ -3662,6 +3664,11 @@ mod records {
         /// omitted from the wire when absent.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub paused_for: Option<serde_json::Value>,
+        /// The `https` page its work came from, when it was started from a
+        /// link that named one ([`crate::session::origin`]). A session that
+        /// continues this one keeps it; omitted from the wire when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub origin: Option<String>,
     }
 
     fn default_phase() -> String {
@@ -3726,6 +3733,7 @@ mod records {
                     .get::<_, Option<String>>("paused_for")
                     .unwrap_or(None)
                     .and_then(|text| serde_json::from_str(&text).ok()),
+                origin: r.get("origin").unwrap_or(None),
             })
         }
     }
@@ -5254,6 +5262,7 @@ mod tests {
                 held_on: None,
                 sandbox_paused_ms: None,
                 paused_for: None,
+                origin: None,
                 request_id: None,
             })
             .unwrap();

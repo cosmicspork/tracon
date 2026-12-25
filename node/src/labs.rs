@@ -67,6 +67,15 @@ pub const FLAGS: &[Flag] = &[
                   channel again, and sends its text to the provider you pick.",
         added_in: "0.81.0",
     },
+    Flag {
+        id: crate::http::api::APP_LINKS,
+        title: "App links",
+        description:
+            "Adds links to your own apps to Settings, This device, Navigation, and lets a \
+                  link from one fill in a new session on Home. A link starts nothing: you read \
+                  what it filled in and press Start.",
+        added_in: "0.81.0",
+    },
 ];
 
 /// The flag named `id`, if this release lists it.

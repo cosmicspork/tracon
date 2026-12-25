@@ -11,6 +11,8 @@
 // moved, hidden and shown again. Nothing saved is today's navigation.
 
 import { BLOOM_PETALS, petalPlan } from '@tracon/ui/bloom'
+import { ICON, type IconName } from './icons'
+import { httpsUrl } from './prefill'
 import type { PluginSummary } from './types'
 
 export type BuiltIn = 'home' | 'tasks' | 'sessions' | 'reviews' | 'schedules' | 'docs' | 'memories' | 'plugins' | 'usage'
@@ -31,6 +33,25 @@ export const BUILT_INS: readonly BuiltIn[] = [
 export type NavEntry =
   | { kind: 'builtin'; id: BuiltIn; hidden?: boolean }
   | { kind: 'plugin'; name: string; hidden?: boolean }
+  /** An app of the operator's own, opened in a new tab (Labs `app-links`). */
+  | { kind: 'link'; name: string; url: string; icon: IconName; hidden?: boolean }
+
+/** The icons an app link can have, of the interface's own set, by what each looks like. */
+export const LINK_ICONS: readonly { icon: IconName; label: string }[] = [
+  { icon: 'fetch', label: 'Globe' },
+  { icon: 'plan_update', label: 'Checklist' },
+  { icon: 'duration', label: 'Clock' },
+  { icon: 'read', label: 'Page' },
+  { icon: 'repo', label: 'Book' },
+  { icon: 'report_message', label: 'Message' },
+  { icon: 'usage', label: 'Chart' },
+  { icon: 'cost_or_image', label: 'Package' },
+  { icon: 'operator', label: 'Person' },
+  { icon: 'memory', label: 'Light bulb' },
+  { icon: 'orientation', label: 'Compass' },
+  { icon: 'execute', label: 'Terminal' },
+]
+const LINK_NAME_MAX = 40
 
 export const BUILT_IN_INFO: Record<BuiltIn | 'settings', { label: string; href: string; hint: string }> = {
   home: { label: 'Home', href: '/', hint: 'What is waiting on you, and what is running' },
@@ -51,13 +72,14 @@ export function defaultNav(): NavEntry[] {
 
 /** A stable key for an entry, and for the screen it stands for. */
 export function entryKey(e: NavEntry): string {
-  return e.kind === 'builtin' ? e.id : `plugin:${e.name}`
+  return e.kind === 'builtin' ? e.id : e.kind === 'plugin' ? `plugin:${e.name}` : `link:${e.url}`
 }
 
 /**
  * A stored list made whole: every built-in exactly once (a missing one is
  * put back where today's order has it, after its predecessor), Home shown,
- * plugin entries kept once each by name, and anything unreadable dropped.
+ * plugin entries kept once each by name and app links by address, and
+ * anything unreadable dropped.
  */
 export function normalizeNav(stored: unknown): NavEntry[] {
   if (!Array.isArray(stored)) return defaultNav()
@@ -72,6 +94,10 @@ export function normalizeNav(stored: unknown): NavEntry[] {
       e = { kind: 'builtin', id: r.id as BuiltIn, ...(hidden && r.id !== 'home' ? { hidden: true } : {}) }
     else if (r.kind === 'plugin' && typeof r.name === 'string' && r.name)
       e = { kind: 'plugin', name: r.name, ...(hidden ? { hidden: true } : {}) }
+    else if (r.kind === 'link') {
+      const made = appLink(String(r.name ?? ''), String(r.url ?? ''), String(r.icon ?? ''))
+      if (!('error' in made)) e = { ...made, ...(hidden ? { hidden: true } : {}) }
+    }
     if (!e || seen.has(entryKey(e))) continue
     seen.add(entryKey(e))
     out.push(e)
@@ -160,6 +186,25 @@ export function removePlugin(list: NavEntry[], name: string): NavEntry[] {
   return list.filter((e) => !(e.kind === 'plugin' && e.name === name))
 }
 
+/** An app link as typed, or what is wrong with it. */
+export function appLink(name: string, url: string, icon: string): Extract<NavEntry, { kind: 'link' }> | { error: string } {
+  const label = name.trim().slice(0, LINK_NAME_MAX)
+  if (!label) return { error: 'give it a name' }
+  const href = httpsUrl(url)
+  if (!href) return { error: 'its address must start with https:// and hold no name or password' }
+  const known = LINK_ICONS.find((i) => i.icon === icon) ?? LINK_ICONS[0]
+  return { kind: 'link', name: label, url: href, icon: known.icon }
+}
+
+/** `list` with `link` at the end, in place of one to the same address. */
+export function addLink(list: NavEntry[], link: Extract<NavEntry, { kind: 'link' }>): NavEntry[] {
+  return [...removeLink(list, link.url), link]
+}
+
+export function removeLink(list: NavEntry[], url: string): NavEntry[] {
+  return list.filter((e) => !(e.kind === 'link' && e.url === url))
+}
+
 /** A plugin with a page that is offered on at least one channel: one the navigation can open. */
 export function navigable(p: PluginSummary | undefined): boolean {
   return !!p && p.state !== 'removed' && !!p.active?.ui && (p.offered_on?.length ?? 0) > 0
@@ -180,6 +225,15 @@ export type DrawnEntry = {
   builtin: BuiltIn | null
   /** A plugin's icon address, or null for the generic plugin glyph. */
   icon: string | null
+  /** An app link's icon, as its character. */
+  glyph?: string
+  /** An app link: opens in a new tab. */
+  external?: true
+}
+
+/** Where an entry's link opens: a new tab with no way back to this page, for an app link. */
+export function linkAttrs(e: Pick<DrawnEntry, 'external'>): { target?: '_blank'; rel?: string } {
+  return e.external ? { target: '_blank', rel: 'noopener noreferrer' } : {}
 }
 
 export function pluginIconUrl(p: PluginSummary): string | null {
@@ -191,15 +245,21 @@ export function pluginIconUrl(p: PluginSummary): string | null {
  * The visible entries in order, ready to draw. A plugin entry whose plugin
  * is not installed, has no page or is offered on no channel is skipped, and
  * stays in the list, so it comes back with the plugin. `plugins` null (not
- * loaded yet) skips every plugin entry.
+ * loaded yet) skips every plugin entry. App links are drawn only with
+ * `links`, whether their Labs flag is on.
  */
-export function drawNav(list: NavEntry[], plugins: PluginSummary[] | null): DrawnEntry[] {
+export function drawNav(list: NavEntry[], plugins: PluginSummary[] | null, links = false): DrawnEntry[] {
   const out: DrawnEntry[] = []
   for (const e of list) {
     if (e.hidden) continue
     if (e.kind === 'builtin') {
       const info = BUILT_IN_INFO[e.id]
       out.push({ key: e.id, label: info.label, href: info.href, hint: info.hint, builtin: e.id, icon: null })
+      continue
+    }
+    if (e.kind === 'link') {
+      if (links)
+        out.push({ key: entryKey(e), label: e.name, href: e.url, hint: new URL(e.url).host, builtin: null, icon: null, glyph: ICON[e.icon], external: true })
       continue
     }
     const p = plugins?.find((x) => x.name === e.name)

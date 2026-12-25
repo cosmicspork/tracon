@@ -28,6 +28,7 @@
   import { eventsOf, readOnlyReason, spendOf, spendWords, statusTone, stoppable, subagentsOf } from '../lib/subagents'
   import { addAttachments, ATTACH_ACCEPT, pastedName, sizeText, toUpload } from '../lib/attachments'
   import { askMode, compactOffered, compactionRunning, composerState, sessionControls } from '../lib/session-actions'
+  import { httpsUrl } from '../lib/prefill'
   import { router } from '../lib/router.svelte'
   import { chipLabel, nodeById, unreachableReason } from '../lib/nodes'
   import { outOfMemory, roomierRuntimes, sessionRunsOn, tierName } from '../lib/runtimes'
@@ -414,6 +415,8 @@
   // A session's work is carried on once, from its workspace: Continue after
   // it failed, was stopped or cut off, Execute after a plan it wrote. Once it
   // has been, link to the session that carries it on.
+  /** The page its work came from; a mirrored row is another node's word, so it is checked here too. */
+  const cameFrom = $derived(session?.origin ? httpsUrl(session.origin) : null)
   const continuedAs = $derived(
     [...store.sessions.values()].find((s) => s.continued_from === id),
   )
@@ -730,6 +733,11 @@
       <b>· from review <Name kind="review" id={p.review_id} href="/reviews/{p.review_id}" class="lnk" /></b>
     </div>
   {/each}
+  {#if cameFrom}
+    <div class="banner dim">
+      came from <a class="lnk" href={cameFrom} target="_blank" rel="noopener noreferrer">{cameFrom}</a>
+    </div>
+  {/if}
   {#if session.continued_from}
     <div class="banner dim">
       continues <Name kind="session" id={session.continued_from} href="/sessions/{session.continued_from}" class="lnk" />

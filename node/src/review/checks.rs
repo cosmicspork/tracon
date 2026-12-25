@@ -1794,6 +1794,7 @@ pub(crate) mod tests {
             held_on: None,
             sandbox_paused_ms: None,
             paused_for: None,
+            origin: None,
             request_id: None,
             review_id: None,
             budget_tokens: 0,

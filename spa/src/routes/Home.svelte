@@ -35,6 +35,8 @@
   import { ICON } from '../lib/icons'
   import { combineLoads, hasAnswer, loadPhase } from '../lib/load'
   import { eligibleNodes, isHeldReason, modelsForChannel } from '../lib/nodes'
+  import { labs } from '../lib/labs.svelte'
+  import { parsePrefill } from '../lib/prefill'
   import { router } from '../lib/router.svelte'
   import { nextUp, untilLabel } from '../lib/schedules'
   import { store } from '../lib/store.svelte'
@@ -185,6 +187,8 @@
   // Addressed with an item: the work screen sending a phase here to start.
   const params = $derived(new URLSearchParams(router.search))
   const itemId = $derived(params.get('item'))
+  // Addressed by an app's link: its text, in the fragment, fills the form.
+  const prefill = $derived(!itemId && labs.on('app-links') ? parsePrefill(router.hash) : null)
   // Nothing has run anywhere yet: the first-task card, every segment's label,
   // and the lanes' empty lines.
   const firstTask = $derived(!itemId && hasAnswer(store.loads.sessions) && store.sessions.size === 0)
@@ -213,10 +217,11 @@
     {#if firstTask}
       <FirstTaskGuide node={store.node?.name ?? 'this node'} />
     {/if}
-    {#key itemId}
+    {#key itemId ?? (prefill ? router.hash : null)}
       <Composer
         {item}
         {phase}
+        {prefill}
         preferredNodeId={composerNodeId}
         preferredChannel={composerChannel}
         labels={firstTask}

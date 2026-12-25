@@ -605,6 +605,7 @@ async fn start(
             None
         };
         let spec = NewSession {
+            origin: None,
             channel: ctx.channel.clone(),
             repo_path: s.repository.trim().to_string(),
             branch: s.branch.clone().filter(|b| !b.trim().is_empty()),
