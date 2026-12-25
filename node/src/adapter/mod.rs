@@ -64,29 +64,21 @@ pub fn is_enabled(cfg: &Config, harness_id: &str) -> bool {
 
 /// Harnesses this node once ran and no longer has: omp until the 2026-09-13
 /// cutover, OpenCode until tracon's own harness replaced it. A `node.toml`
-/// that still names one is migrated to Claude Code as it loads
-/// (`crate::legacy::migrate_config`); a config that reaches the adapter
-/// naming one anyway reads the migration path rather than a bare "no adapter
-/// for harness".
+/// that names one is refused as it loads, with what replaced it rather than
+/// a bare "no adapter for harness". The sessions they ran were archived
+/// read-only by store migration 125.
 pub const RETIRED: &[&str] = &["omp", "opencode"];
 
 pub fn is_retired(harness_id: &str) -> bool {
     RETIRED.contains(&harness_id)
 }
 
-/// What that operator is told. The sessions a retired harness ran are not
-/// lost — they are archived read-only, keeping their harness identity and
-/// version — and the way to carry one forward is a new session under a
-/// supported harness, not a relaunch of a harness that is gone.
+/// What the operator of a node set to `harness_id` is told.
 pub fn retired_message(harness_id: &str) -> String {
     format!(
         "the `{harness_id}` harness was removed from tracon. \
-         A node.toml that names it is migrated to \"claude\" when the node loads it; \
-         this configuration was not. \
-         Set [harness] id = \"claude\" in node.toml, then run `tracon setup` to build \
-         the images and `tracon session archive-legacy` to put its sessions away \
-         read-only. Carry one forward with \
-         `tracon session reopen <id> --harness claude` (or `native`)."
+         Set [harness] id in node.toml to \"claude\" or \"native\"; \
+         the sessions `{harness_id}` ran stay readable."
     )
 }
 
@@ -873,13 +865,10 @@ mod tests {
         assert!(err.contains("native"), "{err}");
     }
 
-    /// A retired harness is not merely unknown. An operator whose node.toml
-    /// still names one gets the migration path — the supported ids, the
-    /// archive step, and how to carry one session forward — rather than a
-    /// list of adapter names that leaves them to guess what happened to their
-    /// sessions.
+    /// A retired harness is not merely unknown: the refusal says it was
+    /// removed, what replaced it, and that its sessions are still there.
     #[test]
-    fn a_retired_harness_is_refused_with_the_migration_path() {
+    fn a_retired_harness_is_refused_naming_its_replacements() {
         for retired in RETIRED {
             let mut cfg = Config::default();
             cfg.harness.id = (*retired).into();
@@ -891,9 +880,9 @@ mod tests {
                 err.contains(&format!("`{retired}` harness was removed")),
                 "{err}"
             );
-            assert!(err.contains("archive-legacy"), "{err}");
-            assert!(err.contains("session reopen"), "{err}");
             assert!(err.contains("claude"), "{err}");
+            assert!(err.contains("native"), "{err}");
+            assert!(err.contains("stay readable"), "{err}");
         }
     }
 

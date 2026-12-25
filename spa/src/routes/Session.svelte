@@ -719,8 +719,8 @@
       archived · ran <code>{session.harness_id} {session.harness_version}</code>, a harness this
       node no longer has
       <b
-        >· readable, never launchable again · its workspace is kept; carry the work forward with
-        <code>tracon session reopen {session.id} --harness claude</code></b
+        >· readable, never launchable again · its workspace is kept; start a new session to carry the work
+        on</b
       >
     </div>
   {/if}

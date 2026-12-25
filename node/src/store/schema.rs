@@ -2329,6 +2329,28 @@ const MIGRATIONS: &[&str] = &[
     DROP TABLE IF EXISTS embedding_vec;
     DELETE FROM embedding;
     "#,
+    // 125: the sessions the removed omp and OpenCode harnesses ran are put
+    // away read-only, as `tracon session archive-legacy` did by hand
+    // (#1685). Nothing of theirs is deleted. One that never ended is ended
+    // with why, since its process is long gone and it would read as running
+    // for ever; one that had ended keeps what it ended for. Their pending
+    // approvals are closed, since nothing can answer them.
+    r#"
+    UPDATE permission_request
+       SET state = 'expired', resolved_mono_ms = 0,
+           answer_option_id = 'closed: the harness that asked was retired'
+     WHERE state = 'new'
+       AND session_id IN (SELECT id FROM session WHERE harness_id IN ('omp', 'opencode'));
+    UPDATE session
+       SET legacy_ms = CAST(strftime('%s', 'now') AS INTEGER) * 1000,
+           updated_ms = CAST(strftime('%s', 'now') AS INTEGER) * 1000,
+           archived_ms = COALESCE(archived_ms, CAST(strftime('%s', 'now') AS INTEGER) * 1000),
+           end_reason = CASE WHEN state IN ('closed', 'killed_budget', 'failed')
+                             THEN end_reason ELSE 'harness_retired' END,
+           state = CASE WHEN state IN ('closed', 'killed_budget', 'failed')
+                        THEN state ELSE 'closed' END
+     WHERE harness_id IN ('omp', 'opencode') AND legacy_ms IS NULL;
+    "#,
 ];
 
 /// Migrations that SQL alone cannot express, run right after the numbered

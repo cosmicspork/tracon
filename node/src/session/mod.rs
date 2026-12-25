@@ -360,36 +360,16 @@ impl Phase {
     }
 }
 
-/// The phase a reopened session starts in. A plan session reopens as one;
-/// anything else reopens as ordinary work on the same workspace. A review
-/// session is deliberately not reopened as a review: reviews are spawned by
+/// The phase a continued session starts in. A plan session continues as one;
+/// anything else continues as ordinary work on the same workspace. A review
+/// session is deliberately not continued as a review: reviews are spawned by
 /// the node against a specific review id, and a second one for a decision
 /// that was already made is not what the operator asked for.
-fn reopen_phase(stored: &str) -> Phase {
+fn continued_phase(stored: &str) -> Phase {
     match stored {
         "plan" => Phase::Plan,
         _ => Phase::Execute,
     }
-}
-
-/// What the new session is told, as its first prompt.
-///
-/// The new harness inherits nothing: not the old one's context window, not
-/// its plan, not what it had already tried. Saying so explicitly is the whole
-/// point — an agent handed a workspace with no account of how it got that way
-/// re-derives it, badly, and calls the result progress.
-fn handoff_note(ctx: &handoff::Context, harness: &str, carried: &[ReviewRow]) -> String {
-    let old = &ctx.old;
-    let why = format!(
-        "This session continues {} (id {}, `{}` {}), which ran a harness this node no \
-         longer has and which is now archived read-only. You are {harness}: its conversation \
-         stays with it, and what it left is handed to you below.",
-        crate::names::session(&old.id),
-        old.id,
-        old.harness_id,
-        old.harness_version,
-    );
-    handoff_prompt(ctx, &why, carried)
 }
 
 /// What the operator asks a session that ended or was suspended with.
@@ -955,10 +935,8 @@ pub enum SessionError {
     /// Asked to launch, resume, or otherwise run a session whose harness this
     /// build has no adapter for. Carries what to do instead.
     #[error(
-        "session {id} ran the retired `{harness}` harness and cannot be launched again. \
-             Carry its work forward with `tracon session reopen {id} --harness claude` \
-             (or `native`); \
-             its workspace and transcript are kept."
+        "session {id} ran the `{harness}` harness, which was removed, so it cannot be launched \
+             again. Its transcript and workspace are kept, to read"
     )]
     Legacy { id: String, harness: String },
     #[error(transparent)]
@@ -1381,104 +1359,11 @@ impl Manager {
         &self.plugin_uis
     }
 
-    /// Create a session on this node with the node's own adapter, for
-    /// sessions the node spawns itself (review sessions).
-    /// Carry a session's work forward under a harness this build can run.
-    ///
-    /// The legacy session is never relaunched and never reused: its id names
-    /// a transcript produced by a harness that is gone, and a second session
-    /// writing under that id would make the transcript unreadable. This makes
-    /// a new session instead — same channel, same workspace, same work item —
-    /// records where it came from on both rows' terms (`parent_session`,
-    /// `continued_from`), and gives it an explicit handoff note as its first
-    /// prompt, because the new harness inherits none of the old one's context
-    /// and pretending otherwise is how an agent redoes finished work.
-    ///
-    /// The new session runs the old one's model unless `model` names another,
-    /// and either is checked against `harness` as a session start is.
-    pub async fn reopen(
-        &self,
-        id: &str,
-        harness: &str,
-        model: Option<&str>,
-    ) -> Result<SessionRow, SessionError> {
-        let old = self.store.get_session(id)?.ok_or(SessionError::NotFound)?;
-        if !crate::adapter::KNOWN.contains(&harness) {
-            return Err(SessionError::Rejected(format!(
-                "no harness `{harness}`; this node knows {}",
-                crate::adapter::KNOWN.join(", ")
-            )));
-        }
-        let model = match model.map(str::trim).filter(|m| !m.is_empty()) {
-            Some(named) => named.to_string(),
-            None => {
-                // As a continuation does: the old model or a refusal, never
-                // a quiet swap to the node's default, which can put a local
-                // model's work on a credential its harness cannot run. Named
-                // here, where `create` could only say no model is usable. A
-                // peer's session is checked by the peer.
-                if old.node_id == self.node_id
-                    && !old.model.trim().is_empty()
-                    && !self.model_usable(&old.channel, &old.model, &self.bindings(&old.channel))
-                {
-                    return Err(SessionError::Rejected(format!(
-                        "session {} ran {}, which channel `{}` no longer offers; name another \
-                         model to reopen it",
-                        old.id, old.model, old.channel
-                    )));
-                }
-                old.model.clone()
-            }
-        };
-        // The old session's workspace, as `continue_work` takes it:
-        // seeding afresh would put the old branch name on a new base and
-        // leave the work in the old volume behind.
-        let workspace_id = old
-            .repo_path
-            .strip_prefix("workspace://")
-            .unwrap_or(&old.id)
-            .to_string();
-        let carried = self.store.carried_reviews(&old.id)?;
-        let budget = successor_budget(&old, None)?;
-        let ctx = self.handoff_context(&old).await;
-        let note = handoff_note(&ctx, harness, &carried);
-        let spec = NewSession {
-            channel: old.channel.clone(),
-            repo_path: old.repo_path.clone(),
-            branch: Some(ctx.branch().to_string()),
-            base: None,
-            work_item_id: old.work_item_id.clone(),
-            model,
-            budget_tokens: Some(budget),
-            initial_prompt: Some(note),
-            node_id: Some(old.node_id.clone()),
-            phase: reopen_phase(&old.phase),
-            review_id: None,
-            base_sha: None,
-            workspace_id: Some(workspace_id),
-            parent_session: Some(old.id.clone()),
-            continued_from: Some(old.id.clone()),
-            forked_from: None,
-            harness: Some(harness.to_string()),
-            on_exhaustion: None,
-            told_reviews: told_reviews(&carried),
-            execute_on: None,
-            started_by: StartedBy::Operator,
-            sessions_budget_tokens: None,
-            also_read: None,
-            request_id: None,
-            project_id: old.project_id.clone(),
-        };
-        let row = self.create(spec).await?;
-        self.carry_starter(&old, &row);
-        Ok(row)
-    }
-
     /// Carry on the work a node restart interrupted, or that a provider's
     /// exhaustion ended.
     ///
     /// The harness process that held the conversation is gone, so this is a
-    /// new session, like `reopen`: same channel, workspace, branch, work item,
+    /// new session: same channel, workspace, branch, work item,
     /// model and harness, the lineage on the row, and a handoff note that says
     /// what was lost. Offered once per interrupted session; a second
     /// continuation of the same one is refused and names the first.
@@ -1683,7 +1568,7 @@ impl Manager {
             budget_tokens: Some(budget),
             initial_prompt: Some(note),
             node_id: Some(old.node_id.clone()),
-            phase: reopen_phase(&old.phase),
+            phase: continued_phase(&old.phase),
             review_id: None,
             base_sha: None,
             workspace_id: Some(workspace_id),
@@ -3437,13 +3322,13 @@ impl Manager {
 
     /// Refuse anything that would put a legacy session back to work.
     ///
-    /// A session archived by `archive-legacy` is read-only for good: no
-    /// adapter resolves its harness, so there is nothing to launch, and a
-    /// second process writing under its id would make its transcript
-    /// unreadable. The refusal names the reopen path rather than leaving the
-    /// operator with a session that merely will not start.
+    /// A session of a retired harness is read-only for good: no adapter
+    /// resolves its harness, so there is nothing to launch, and a second
+    /// process writing under its id would make its transcript unreadable.
+    /// The store migration that archived them marked the ones there then
+    /// (`legacy_ms`); the harness says it of one that arrived since.
     pub fn refuse_legacy(row: &SessionRow) -> Result<(), SessionError> {
-        if row.legacy_ms.is_some() {
+        if row.legacy_ms.is_some() || crate::adapter::is_retired(&row.harness_id) {
             return Err(SessionError::Legacy {
                 id: row.id.clone(),
                 harness: row.harness_id.clone(),

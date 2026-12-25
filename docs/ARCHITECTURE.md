@@ -536,8 +536,9 @@ over its server API, went the same way once `tracon-agent` covered the models it
 taking its gateway mount, its web interface, its terminal and the owner streams that
 relayed them to other nodes. What survived both is the shared vocabulary the adapters
 translate into (`node/src/adapter/types.rs` — tool calls, permission options, usage).
-Sessions a retired harness ran are archived read-only rather than deleted; see
-`tracon session archive-legacy` in RECOVERY.md. A few concrete adapters behind one
+Sessions a retired harness ran are archived read-only rather than deleted, by the store
+migration that came with its removal; see "A node that ran a retired harness" in
+RECOVERY.md. A few concrete adapters behind one
 trait is the whole ambition; a plugin system for harnesses is not.
 
 The second is tracon's own: `tracon-agent` (`agent/`), for models that are not Claude

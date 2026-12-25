@@ -760,7 +760,7 @@ pub fn strip_removed_keys_file(path: &std::path::Path, text: String) -> String {
     let Some((stripped, removed)) = strip_removed_keys(&text) else {
         return text;
     };
-    let backup = crate::legacy::config_backup_path(path, "models");
+    let backup = crate::config::config_backup_path(path, "models");
     let written = (|| {
         if !backup.exists() {
             std::fs::copy(path, &backup)?;

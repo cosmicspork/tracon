@@ -65,8 +65,7 @@ node_name = "<hostname>"            # how this node is named in the mesh
 [harness]
 id = "claude"                       # "claude" or "native": the harness for a model the node cannot
                                     # classify; the rest follow their credential. An unknown id
-                                    # refuses to start; a retired one (omp, opencode) is migrated to
-                                    # "claude" as the file loads, with the original kept beside it
+                                    # refuses to start; so does a retired one (omp, opencode)
                                     # (docs/RECOVERY.md).
 version = "2.1.335"                 # pinned; empty means the version this node's release
                                     # carries. Checked twice — `--version` in the runner, and the
