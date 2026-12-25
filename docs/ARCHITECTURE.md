@@ -809,44 +809,44 @@ node that cannot enforce must not quietly run credential-adjacent work with a la
 on it. Refusal is the honest state, verified at startup, and a refusing node still
 serves its interface and relays so the refusal is visible from anywhere.
 
-The boundary is capability-driven, not tied to an OS or product. Four
-implementations exist — rootless Podman on a Linux host and Apple Containerization on a
-Mac (each sandbox capability-dropped with no network at all, its one route the sandbox
-protocol's socket to the node), Kubernetes (one sandbox pod per run, a NetworkPolicy
-making the node pod's sandbox port its only route) and Fly Sprites (one Firecracker
-microVM of Fly's per run, a Fly network policy of address rules making the node's
-address, or the hub relay's, its only route). Over that one connection the node
-serves the MCP and model gateway, the allowlist CONNECT proxy and the egress proxy as
-tunnels on the sandbox's loopback. All answer the same checks behind the same seam.
-A runtime is a driver (`driver::Driver`, listed in `driver::registry`): it makes,
-reaches, reads back and removes sandboxes and proves its own boundary, while what the
-node does the same way on every runtime (runners over the sandbox protocol, egress
-grants, the trees it keeps in its files store) is written once over any driver
-(`driver::Boundary`). Each runtime is one module under `driver/` and one line in the
-registry; what only some runtimes have (committing a sandbox, a builder, volumes of
-their own, a cluster's room and evictions) is an optional part of the trait with a
-default, never a branch on the runtime's name. The interface holds no list of runtimes
-either: each driver names itself (`provider::described::Described`, its title and a line
-on what it is), the node's own row lists every runtime its build carries
-(`known_runtimes`), and each runtime a node offers carries its title in the row the mesh
-passes on, so a peer on a newer release that runs a runtime this build has never heard of
-is still named as it names itself. A node may declare several runtimes, one per driver
-(`boundary::Backends`, a backend each, sharing one set of egress grants): what is tied to
-a session, snapshot or volume runs on the runtime it was made on (the session's
-`runs_on`), what looks after every runtime (checks, setup, sweeps, the hello's runtimes)
-goes through each, and a start walks them in the order `[placement] order` gives
-(`session::placing`), the first verified, with room and meeting the session's requirements
-taking it. The walk is a list of candidates tried in turn (`provider::place`), so a
-further condition on a runtime is one more predicate on its candidate. The
-harness reaches exactly two things: allowlisted provider hosts through the proxy, and
-the node through the forward. A third tunnel carries the node's per-client egress proxy,
-which opens nothing to a caller that presents no grant. The proxy never dials this machine or its link for a grant. In a cluster it sits
-beside the API server and every service, so there it, and the allowlist proxy the node
-serves there, also refuse private and carrier-grade NAT addresses,
-`[runtime.kubernetes] internal_cidrs`, and cluster names (`.svc`, `.cluster.local`,
-`.internal`, or no dot), before any lookup. Each looks a name up once, as absolute so no
-search domain completes it, and dials only the addresses it checked, so a name that
-answers differently a second time is never asked again.
+The boundary is capability-driven, not tied to an OS or product. Four implementations
+exist — rootless Podman on a Linux host and Apple Containerization on a Mac (each
+sandbox capability-dropped with no network at all, its one route the sandbox protocol's
+socket to the node), Kubernetes (one sandbox pod per run, a NetworkPolicy making the
+node pod's sandbox port its only route) and Fly Sprites (one Firecracker microVM of
+Fly's per run, a Fly network policy that denies everything, with the node connecting in
+through Fly's API). Over that one connection the node serves the MCP and model gateway,
+the allowlist CONNECT proxy and the egress proxy as tunnels on the sandbox's loopback.
+All answer the same checks behind the same seam. A runtime is a driver
+(`driver::Driver`, listed in `driver::registry`): it makes, reaches, reads back and
+removes sandboxes and proves its own boundary, while what the node does the same way on
+every runtime (runners over the sandbox protocol, egress grants, the trees it keeps in
+its files store) is written once over any driver (`driver::Boundary`). Each runtime is
+one module under `driver/` and one line in the registry; what only some runtimes have
+(committing a sandbox, a builder, volumes of their own, a cluster's room and evictions)
+is an optional part of the trait with a default, never a branch on the runtime's name.
+The interface holds no list of runtimes either: each driver names itself
+(`provider::described::Described`, its title and a line on what it is), the node's own
+row lists every runtime its build carries (`known_runtimes`), and each runtime a node
+offers carries its title in the row the mesh passes on, so a peer on a newer release
+that runs a runtime this build has never heard of is still named as it names itself. A
+node may declare several runtimes, one per driver (`boundary::Backends`, a backend each,
+sharing one set of egress grants): what is tied to a session, snapshot or volume runs on
+the runtime it was made on (the session's `runs_on`), what looks after every runtime
+(checks, setup, sweeps, the hello's runtimes) goes through each, and a start walks them
+in the order `[placement] order` gives (`session::placing`), the first verified, with
+room and meeting the session's requirements taking it. The walk is a list of candidates
+tried in turn (`provider::place`), so a further condition on a runtime is one more
+predicate on its candidate. The harness reaches exactly two things: allowlisted provider
+hosts through the proxy, and the node through the forward. A third tunnel carries the
+node's per-client egress proxy, which opens nothing to a caller that presents no grant.
+The proxy never dials this machine or its link for a grant. In a cluster it sits beside
+the API server and every service, so there it, and the allowlist proxy the node serves
+there, also refuse private and carrier-grade NAT addresses, `[runtime.kubernetes]
+internal_cidrs`, and cluster names (`.svc`, `.cluster.local`, `.internal`, or no dot),
+before any lookup. Each looks a name up once, as absolute so no search domain completes
+it, and dials only the addresses it checked, so a name that answers differently a second
+time is never asked again.
 
 Three things collapse the boundary and must be verified per environment:
 
@@ -969,56 +969,49 @@ caps the count. A node that cannot read them places by count and records why
 
 **A remote runtime: Fly Sprites.** `driver::sprites` makes each sandbox a sprite through
 the Sprites REST API, with the API token read from the node's credential store for each
-call. Nothing is mounted and nothing of the node's machine is used. Which way the
-sandbox's connection goes is `[runtime.sprites] dial`.
+call. Nothing is mounted and nothing of the node's machine is used.
 
-Dialling in (the default), the node opens every connection. Where the node gives its
-sprites this release's own bundle (no `[sandbox] bundle`, and `build_info::build()` says
-this binary is the release its version names), a new sprite first fetches the release's
-linux/amd64 archive itself (`sprites::bootstrap::FETCH`, as root, kept only if it matches
-the digest the node read from the release's `.sha256`) while its network is still Fly's
-default: nothing of the node's is in it, and nothing from the archive is unpacked or run.
-Then its network policy is set to one rule denying every domain and read back as exactly
-that (an empty list of rules is an open network, so none is ever set); it is checked for a
-container runtime's socket; and a root script (`UNPACK`) checks the archive against the
-node's digest again, relying on nothing the open phase did, and only then unpacks it to a
+The node opens every connection. Where the node gives its sprites this release's own
+bundle (no `[sandbox] bundle`, and `build_info::build()` says this binary is the release
+its version names), a new sprite first fetches the release's linux/amd64 archive itself
+(`sprites::bootstrap::FETCH`, as root, kept only if it matches the digest the node read
+from the release's `.sha256`) while its network is still Fly's default: nothing of the
+node's is in it, and nothing from the archive is unpacked or run. Then its network
+policy is set to one rule denying every domain and read back as exactly that (an empty
+list of rules is an open network, so none is ever set); it is checked for a container
+runtime's socket; and a root script (`UNPACK`) checks the archive against the node's
+digest again, relying on nothing the open phase did, and only then unpacks it to a
 root-owned `/opt/tracon`. Otherwise (an unreleased build, `[sandbox] bundle`, a release
 with no digest to read, a fetch that failed or an archive that did not match) the node's
-own linux/amd64 bundle (`sprites::deliver`, packed once per process with its digest taken
-as it is written) goes in through the API's file writes once the deny rule reads back, in
-parts, as root, and a root script joins them, checks the digest and only then unpacks
-them; the node logs why. Then the run's one-time token goes in and `tracon-sandbox` starts
-as a sprite service listening on a socket in the sprite. The node connects through the API's WebSocket exec
-(`sprites::opener`, an `Opener` for `SandboxServer::connect_with` and
-`keep_connecting_with`): the exec runs `tracon-sandbox relay` to that socket, the
-exec's stdin and stdout carry the sandbox protocol's TLS, and the token is in the
-upgrade's header alone. A connection that ends without the command's exit has its exec
-session killed, since Fly keeps it, and its slot, otherwise; the supervisor keeps
-listening and the node's next connection, proving the run's resume secret, takes over.
+own linux/amd64 bundle (`sprites::deliver`, packed once per process with its digest
+taken as it is written) goes in through the API's file writes once the deny rule reads
+back, in parts, as root, and a root script joins them, checks the digest and only then
+unpacks them; the node logs why. Then the run's one-time token goes in and
+`tracon-sandbox` starts as a sprite service listening on a socket in the sprite. The
+node connects through the API's WebSocket exec (`sprites::opener`, an `Opener` for
+`SandboxServer::connect_with` and `keep_connecting_with`): the exec runs `tracon-sandbox
+relay` to that socket, the exec's stdin and stdout carry the sandbox protocol's TLS, and
+the token is in the upgrade's header alone. A connection that ends without the command's
+exit has its exec session killed, since Fly keeps it, and its slot, otherwise; the
+supervisor keeps listening and the node's next connection, proving the run's resume
+secret, takes over.
 
-Dialling out, the sprite fetches the release's linux/amd64 bundle itself (checked against
-the digest the node read from the release's `.sha256`) while its network is still Fly's
-default and nothing secret is in it. Then its network policy is set to address rules
-allowing the node's address (or the hub relay's) and read back as written, it is checked
-for a container runtime's socket, and only then is the run's one-time token written into
-it and `tracon-sandbox` started as a sprite service (an exec would end after ten minutes)
-that dials the node's sprite listener.
-
-A domain rule that allows is never written: Fly's proxy ends TLS for one, which the pinned
-connection refuses and which would show Fly the traffic. Under either policy a sprite has
-no resolver, TLS anywhere else is cut, and plain HTTP reaches only Fly's egress proxy,
-which refuses it. Auto-idle is off at create, so Fly never suspends a sprite under a
-running session; a session put away is suspended (memory and disk kept) with the run held,
-so the node opens nothing to it (an exec would start it), and brought back the node
-connects in at once (dialling out, its supervisor redials on resume). The node owns,
-there, only what it named `<prefix>-<node8>-…`, listed by that prefix; a sprite whose
-session is over goes as the node sees the session end or as it starts, unless a reattach
-record keeps it to carry the session on. It keeps no images, volumes or snapshots there,
-so a repository's `prepare` runs in each session's sprite. The runtime check reads the
-API and the bundle each sprite is given (or the way back and the release's bundle)
-without making a sprite (each is billed); every sprite is held to the policy and the
-socket check as it is made, and `--deep` makes one probe sprite and tries the way out
-from inside it.
+A domain rule that allows is never written: Fly's proxy ends TLS for one, which the
+pinned connection refuses and which would show Fly the traffic. Under the deny rule a
+sprite has no resolver, TLS anywhere else is cut, and plain HTTP reaches only Fly's
+egress proxy, which refuses it. Auto-idle is off at create, so Fly never suspends a
+sprite under a running session; a session put away is suspended (memory and disk kept)
+with the run held, so the node opens nothing to it (an exec would start it), and brought
+back the node connects in at once. The node owns, there, only what it named
+`<prefix>-<node8>-…`, listed by that prefix; a sprite whose session is over goes as the
+node sees the session end or as it starts, unless a reattach record keeps it to carry
+the session on. A sprite an older release made to dial the node (its policy allows an
+address) cannot be taken back: its session ends as the node starts, and the sprite is
+removed. It keeps no images, volumes or snapshots there, so a repository's `prepare`
+runs in each session's sprite. The runtime check reads the API and the bundle each
+sprite is given without making a sprite (each is billed); every sprite is held to the
+policy and the socket check as it is made, and `--deep` makes one probe sprite and tries
+the way out from inside it.
 
 **The checks verify what runs.** They render the same run specification a session
 uses onto a probe that is created but never started, so a mutating admission webhook
@@ -2077,17 +2070,15 @@ it holds.
 
 **The hub is the always-on node (home).** `[mesh] home = true` makes `tracon serve` open
 the hub's stores under `<state>/home` and serve its routes (`/v0/*`: membership, relay,
-ordering, the sandbox relay's listen and connect) on `[mesh] home_listen`, a listener of
-its own that answers nothing else: the interface and `/api` are refused there. Home admits
-the node itself, which dials its own listener when `hub_url` is unset, and holds its
-channels as a member like any other. The hub was once a binary of its own (`tracon-hub`),
-kept apart so rented infrastructure never held channel keys or the policy key; with one
-operator whose always-on node is trusted like the others, that separation protects
-nothing, and it was retired. The `hub` crate is the home node's library. Every node's
-requests to the hub may carry `[mesh] home_headers` (each a broker credential's `TOKEN`,
-read per request) for an access proxy that wants a service token; the node's signature is
-still what authorises it. The relay stays outside any login proxy: its gate is the TLS
-pinned to the node and the one-time token inside it.
+ordering) on `[mesh] home_listen`, a listener of its own that answers nothing else: the
+interface and `/api` are refused there. Home admits the node itself, which dials its own
+listener when `hub_url` is unset, and holds its channels as a member like any other. The
+hub was once a binary of its own (`tracon-hub`), kept apart so rented infrastructure
+never held channel keys or the policy key; with one operator whose always-on node is
+trusted like the others, that separation protects nothing, and it was retired. The `hub`
+crate is the home node's library. Every node's requests to the hub may carry `[mesh]
+home_headers` (each a broker credential's `TOKEN`, read per request) for an access proxy
+that wants a service token; the node's signature is still what authorises it.
 
 **A mesh moves home under the operator's signature.** `tracon mesh move-home --to <url>`,
 at the home node while it still dials an old standalone hub, signs `tracon-mesh-move/v1`
@@ -2116,70 +2107,6 @@ never handed stays ciphertext there. Opaque is the absence of a key, not a flag.
 source text, so the vector index never replicates: each node embeds its own replica
 and searches locally. A hub outage costs the other nodes' writes, not the ability to
 search meaningfully. The index is derived state — delete it and it rebuilds.
-
-### Sandbox relay
-
-Fly Sprites is the one runtime that makes a sandbox on a remote provider; by default the
-node connects in to its sprites and the relay is not used. With `[runtime.sprites] dial =
-"out"` and `relay = true` its sprites reach the node through the hub's relay, and
-otherwise at a public address of the node's own. What follows is how the relay works.
-
-A sandbox on a remote provider can dial only what its egress allowlist admits, and a
-laptop node has no public address at all. When home runs the relay
-(`[mesh] home_relay_domain`) and a node turns on `[mesh.sandbox_relay]`, the sandbox
-dials the hub instead, naming the node in SNI as `<label>.<domain>`: `label` is the
-first 32 hex characters of the node id (a whole id is longer than a DNS label),
-derived rather than chosen so no member can register another's name. The hub reads
-the ClientHello only as far as that name, then forwards every byte it read, unchanged,
-onto a WebSocket the node dialled out to it for that one connection, answering an
-`open` on the signed listen stream the node holds (`GET /v0/relay/listen`). The node
-bridges the WebSocket to its local sandbox listener. TLS is the sandbox's to the node,
-pinned to the node's certificate, and the first thing inside it is the run's one-time
-token; the hub holds no key for it, so it relays ciphertext it cannot read or answer.
-
-The sandbox reaches the hub by one of two carriers, which differ only outside that
-TLS:
-
-- **The hub's own URL** (`[mesh] hub_url`, or on a home node with none, the
-  `home_url` members reach it at). The sandbox opens a WebSocket to
-  `wss://<hub>/v0/relay/connect`, unauthenticated as a sandbox holds no member key,
-  and sends its TLS as binary messages; an empty message is a half-close. This works
-  wherever the hub's HTTPS does, including behind a proxy that terminates TLS and
-  passes only HTTP and WebSockets (a Cloudflare tunnel). The relay domain is then a
-  routing name only and needs no DNS record. Behind a provider's HTTP proxy the
-  sandbox goes out through it (`HTTPS_PROXY`, `CONNECT`), where the provider's egress
-  allowlist names the hub's host.
-- **The relay listener** (`[mesh] home_relay_listen`): raw TLS to 443 on a public
-  address, with a wildcard record for the domain pointing at it. It needs a stable
-  address and its own TCP port (a load balancer), and cannot sit behind a proxy that
-  terminates TLS, but it is the route for a provider whose egress admits only
-  addresses or ranges.
-
-What the hub's-URL carrier cannot promise, stated plainly. A sandbox allowed to
-reach the hub's host reaches everything at that origin, not just the relay: the
-hub's other public routes (`/v0/info`, `POST /v0/enroll/{code}`, rate-limited) and
-anything else served there. And a provider's proxy may check only the host name in
-`CONNECT`. A hub behind a shared front such as Cloudflare shares its addresses with
-every other site on that front, so the sandbox can send TLS naming any of those
-sites through the same tunnel (domain fronting). Both are ways out for data, not
-ways in: anything reaching
-the node still has to present the node's pinned certificate and the run's one-time
-token. A provider whose resolver answers any name lets names carry data out
-regardless (`dns: provider-open`). For that reason a sandbox reached this way would
-report its route as `unverified`, and work that requires `node-only` would not be
-placed there.
-
-The mesh's own connection is signed requests and an SSE stream of pokes, which
-cannot carry a byte stream, so each relayed connection is its own dial-back rather
-than a stream multiplexed inside one: no framing of our own, and each connection
-keeps TCP's flow control instead of sharing one window across sandboxes. Only a
-node member holding the listen stream is a target; a name nobody serves, a hello
-without SNI, a node at its stream limit (16), or one
-that does not dial back in 15 seconds is closed without a byte written (on the
-WebSocket carrier, a close frame and nothing else). Because the WebSocket route is
-public, one client (by `CF-Connecting-IP`, else `X-Forwarded-For`, else its address)
-may hold only 8 of the 256 connections in handshake, and a WebSocket has 3 seconds
-to send its ClientHello; a sandbox sends it as soon as the upgrade completes.
 
 ### Mesh frames
 

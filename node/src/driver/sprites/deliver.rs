@@ -1,5 +1,4 @@
-//! How a sprite the node connects in to (`dial = "in"`) gets its harness
-//! bundle from the node, since once it is closed its network reaches
+//! How a sprite gets its harness bundle from the node, since once it is closed its network reaches
 //! nothing, release downloads included: where `[sandbox] bundle` is set,
 //! where this build is not the published release its version names, or
 //! where the sprite could not fetch the release's archive itself before it

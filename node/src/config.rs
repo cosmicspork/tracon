@@ -404,7 +404,6 @@ pub fn listening_ports(config: &Config) -> Vec<u16> {
     ports.extend(config.metrics.listen.map(|a| a.port()));
     ports.push(config.remote.listen.port());
     ports.push(config.mesh.home_listen.port());
-    ports.extend(config.mesh.home_relay_listen.map(|a| a.port()));
     ports
 }
 
@@ -462,6 +461,19 @@ fn written_models(text: &str) -> std::collections::BTreeSet<String> {
         .flatten()
         .filter(|(_, section)| section.get("models").is_some())
         .map(|(name, _)| name.clone())
+        .collect()
+}
+
+/// The sandbox relay's `[mesh]` keys `text` still sets, as `table.key`:
+/// nothing relays a sandbox's connection now, so nothing reads them.
+fn retired_relay_keys(text: &str) -> Vec<String> {
+    let Ok(value) = toml::from_str::<toml::Value>(text) else {
+        return Vec::new();
+    };
+    ["sandbox_relay", "home_relay_domain", "home_relay_listen"]
+        .into_iter()
+        .filter(|key| value.get("mesh").and_then(|mesh| mesh.get(*key)).is_some())
+        .map(|key| format!("mesh.{key}"))
         .collect()
 }
 
@@ -2842,11 +2854,8 @@ pub struct Mesh {
     /// when the hub cannot be reached. Any node of the mesh may set it with the
     /// operator's word (Settings › Everywhere offers to).
     pub renew_credentials: bool,
-    /// Serve the hub's sandbox relay, so a sandbox that can only dial a
-    /// public address reaches this node through the hub.
-    pub sandbox_relay: SandboxRelay,
     /// Be the mesh's home: serve the hub's routes (membership, relay,
-    /// ordering, the sandbox relay) from this node, on [`Mesh::home_listen`],
+    /// ordering) from this node, on [`Mesh::home_listen`],
     /// so the mesh needs no separate hub. Members point `hub_url` at that
     /// listener; this node reaches it itself when `hub_url` is unset.
     pub home: bool,
@@ -2859,13 +2868,6 @@ pub struct Mesh {
     /// behind an access proxy that wants a service token. The node's
     /// signature is still what authorises a request.
     pub home_headers: std::collections::BTreeMap<String, String>,
-    /// The sandbox relay's domain when this node is home: a sandbox reaches
-    /// a node at `<label>.<domain>` over the WebSocket carrier on the home
-    /// listener. Unset leaves the relay off.
-    pub home_relay_domain: Option<String>,
-    /// Also a raw TLS listener for the relay, for a sandbox provider whose
-    /// egress admits only addresses. Needs `home_relay_domain`.
-    pub home_relay_listen: Option<SocketAddr>,
     /// Days of frames home keeps per channel.
     pub home_retain_days: u64,
     /// The address members reach home at (`https://mesh.example.org`), named
@@ -2877,30 +2879,6 @@ pub struct Mesh {
 /// Where a node that is home answers the mesh unless `home_listen` says.
 pub const DEFAULT_HOME_LISTEN: &str = "127.0.0.1:7430";
 
-/// `[mesh.sandbox_relay]`: while on, the node holds a listen stream to the
-/// hub and bridges each connection the hub relays for it to `target`. The
-/// TLS inside is the sandbox's to this node; the hub only reads its SNI.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(default)]
-pub struct SandboxRelay {
-    pub enabled: bool,
-    /// The node's local sandbox listener, `host:port`.
-    pub target: String,
-    /// Relayed connections bridged at once. An offer past this is left to
-    /// time out at the hub, which closes it unanswered.
-    pub max_streams: usize,
-}
-
-impl Default for SandboxRelay {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            target: String::new(),
-            max_streams: 16,
-        }
-    }
-}
-
 impl Mesh {
     /// The hub an invitation from this node names: `home_url` on a home
     /// node that sets it, else [`Mesh::hub`].
@@ -2908,18 +2886,6 @@ impl Mesh {
         match &self.home_url {
             Some(url) if self.home => Some(url.trim_end_matches('/').to_string()),
             _ => self.hub(),
-        }
-    }
-
-    /// The hub as a machine elsewhere reaches it, such as a sandbox on
-    /// another provider: `hub_url`, or, on a home node without one, the
-    /// address members reach home at (`home_url`), never the loopback
-    /// listener [`Mesh::hub`] gives (#1387).
-    pub fn public_hub(&self) -> Option<&str> {
-        match (&self.hub_url, self.home) {
-            (Some(url), _) => Some(url.as_str()),
-            (None, true) => self.home_url.as_deref(),
-            (None, false) => None,
         }
     }
 
@@ -2944,20 +2910,8 @@ impl Mesh {
     }
 }
 
-/// `[mesh] home_*`: the relay listener needs a domain, the header names
-/// must be headers, and home's listener is not one the node already holds.
+/// `[mesh] home_*`: the header names must be headers, and home's listener is not one the node already holds.
 pub fn validate_home(mesh: &Mesh) -> Result<(), String> {
-    if mesh.home_relay_listen.is_some() && mesh.home_relay_domain.is_none() {
-        return Err("[mesh] home_relay_listen needs home_relay_domain".into());
-    }
-    if let Some(domain) = &mesh.home_relay_domain {
-        let domain = domain.trim_matches('.');
-        if domain.is_empty() || !domain.contains('.') {
-            return Err(format!(
-                "[mesh] home_relay_domain: {domain:?} is not a domain (relay.example.org)"
-            ));
-        }
-    }
     for (name, credential) in &mesh.home_headers {
         if axum::http::HeaderName::from_bytes(name.as_bytes()).is_err() {
             return Err(format!(
@@ -2996,12 +2950,9 @@ impl Default for Mesh {
             stream_max_response_bytes: 256 * 1024 * 1024,
             stream_max_concurrent: 16,
             renew_credentials: false,
-            sandbox_relay: SandboxRelay::default(),
             home: false,
             home_listen: DEFAULT_HOME_LISTEN.parse().expect("a socket address"),
             home_headers: std::collections::BTreeMap::new(),
-            home_relay_domain: None,
-            home_relay_listen: None,
             home_retain_days: 14,
             home_url: None,
         }
@@ -4236,6 +4187,13 @@ impl Config {
                 path.display()
             );
         }
+        for key in retired_relay_keys(text) {
+            tracing::warn!(
+                "{}: {key} configured the hub's sandbox relay, which was removed; it is \
+                 ignored, and can go",
+                path.display()
+            );
+        }
         if let Some(section) = retired_qa_section(text) {
             tracing::warn!(
                 "{}: [qa] is ignored; candidate QA deploys, browser runs and prototype builds were removed ({section})",
@@ -4819,6 +4777,29 @@ mod tests {
         assert_eq!(kept.review.max_diff_lines, 800);
         assert_eq!(kept.review.max_files, 60);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The sandbox relay's keys load whatever they hold, change nothing, and
+    /// are named.
+    #[test]
+    fn the_retired_sandbox_relay_keys_still_load_and_are_named() {
+        let text = "[mesh]\nhome = true\nhome_relay_domain = \"relay.example.org\"\n\
+                    home_relay_listen = \"0.0.0.0:7443\"\n\n[mesh.sandbox_relay]\n\
+                    enabled = true\ntarget = \"127.0.0.1:7443\"\nmax_streams = 4\n";
+        let path = Path::new("node.toml");
+        let mesh = |text: &str| {
+            toml::Value::try_from(Config::from_toml(text, path).unwrap().mesh).unwrap()
+        };
+        assert_eq!(mesh(text), mesh("[mesh]\nhome = true\n"));
+        assert_eq!(
+            retired_relay_keys(text),
+            [
+                "mesh.sandbox_relay",
+                "mesh.home_relay_domain",
+                "mesh.home_relay_listen"
+            ]
+        );
+        assert!(retired_relay_keys("[mesh]\nhome = true\n").is_empty());
     }
 
     #[test]

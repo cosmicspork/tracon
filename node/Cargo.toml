@@ -144,9 +144,8 @@ tracon = { path = ".", features = ["test-support"] }
 futures-util = { version = "0.3", default-features = false }
 # `start_paused`, so a test can drive a wait without serving it in real time.
 tokio = { workspace = true, features = ["test-util"] }
-# The sandbox relay test's TLS client and the node's stand-in sandbox
-# listener. ring, as reqwest's rustls already uses, never aws-lc.
-rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+# The stand-in TLS upstream in `tests/upstreams.rs`. ring, as reqwest's
+# rustls already uses, never aws-lc.
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
 # Archives a hostile sandbox could send, which the `tar` crate's own path
 # setters would refuse to write.

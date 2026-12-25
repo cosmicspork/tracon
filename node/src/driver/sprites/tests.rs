@@ -17,12 +17,10 @@ use crate::runner::{Mount, RunKind, RunLabels};
 
 const NODE: &str = "1234abcdef00112233";
 
+/// A node that gives its sprites a bundle every test shares.
 fn config(extra: &str) -> Arc<Config> {
-    let text = format!(
-        "[runtime.sprites]\ncredential = \"sprites\"\ndial = \"out\"\n\
-         node_address = \"1.1.1.1:7443\"\nlisten = \"127.0.0.1:0\"\n{extra}\n"
-    );
-    Arc::new(Config::from_toml(&text, std::path::Path::new("node.toml")).unwrap())
+    static BUNDLE: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+    config_in(BUNDLE.get_or_init(bundle_dir).path(), extra)
 }
 
 fn driver_with(stub: &Stub, cfg: &Arc<Config>, token: &str) -> SpritesDriver {
@@ -123,100 +121,11 @@ fn a_sprite_is_named_for_the_node_and_the_run() {
     assert_eq!(d.named(&Handle(own("h-abc"))).unwrap(), own("h-abc"));
 }
 
-/// The whole start, as the live API was seen to take it: made with
-/// auto-idle off and no labels, the bundle fetched and checked as root,
-/// the network closed to the node's address alone and read back, and only
-/// then the token sent in and the supervisor started as a service.
-#[tokio::test]
-async fn a_start_makes_the_sprite_the_way_the_api_takes_it() {
-    let stub = Stub::start().await;
-    let cfg = config("memory = \"2G\"\ncpu = 1");
-    let d = driver(&stub, &cfg);
-    let handle = create(&d, "tracon-h-s1", &bootstrap("run-token-1"))
-        .await
-        .unwrap();
-    assert_eq!(handle.0, own("h-s1"));
-
-    let seen = stub.seen();
-    assert!(seen
-        .iter()
-        .all(|s| s.authorized && s.version.as_deref() == Some(api::API_VERSION)));
-    let order: Vec<String> = seen
-        .iter()
-        .map(|s| format!("{} {}", s.method, s.path.replace(&own("h-s1"), "S")))
-        .collect();
-    assert_eq!(
-        order,
-        [
-            "DELETE /v1/sprites/S",
-            "POST /v1/sprites",
-            "POST /v1/sprites/S/exec",
-            "POST /v1/sprites/S/exec",
-            "POST /v1/sprites/S/policy/network",
-            "GET /v1/sprites/S/policy/network",
-            "POST /v1/sprites/S/start",
-            "POST /v1/sprites/S/exec",
-            "PUT /v1/sprites/S/services/tracon-sandbox",
-        ]
-    );
-    let made = &seen[1].body;
-    assert_eq!(made["name"], own("h-s1"));
-    assert_eq!(made["start"], true);
-    assert_eq!(made["config"]["auto_idle"], false);
-    assert_eq!(made["config"]["max_cpus"], 1);
-    assert_eq!(made["config"]["max_ram_gb"], 2);
-    assert_eq!(
-        made["config"]["image_url"],
-        "ghcr.io/cosmicspork/tracon-sandbox-base@sha256:aa"
-    );
-    assert!(made.get("labels").is_none());
-
-    let install = &seen[3].body;
-    assert_eq!(install["user"], "root");
-    assert_eq!(
-        install["env"]["TRACON_BUNDLE_URL"],
-        format!(
-            "{}/releases/v0.80.0/tracon-bundle-0.80.0-amd64.tar.gz",
-            stub.url
-        )
-    );
-    assert_eq!(install["env"]["TRACON_BUNDLE_SHA256"], "ab".repeat(32));
-    assert!(install["env"].get("TRACON_TOKEN").is_none());
-
-    // Address rules only: never a domain rule.
-    let policy = &seen[4].body;
-    assert_eq!(
-        policy,
-        &json!({"rules": [{"address": "1.1.1.1", "protocol": "tcp", "port": 7443}]})
-    );
-
-    let prepare = &seen[7].body;
-    assert_eq!(prepare["user"], "root");
-    assert_eq!(prepare["env"]["TRACON_TOKEN"], "run-token-1");
-    assert_eq!(prepare["env"]["TRACON_UID"], "1001");
-    assert_eq!(
-        prepare["env"]["TRACON_DIRS"],
-        "/home/harness\n/work\n/cache"
-    );
-
-    let service = &stub.sprite(&own("h-s1")).unwrap().services["tracon-sandbox"];
-    assert_eq!(service["restart"], "never");
-    assert_eq!(
-        service["process"]["argv"],
-        json!(["/opt/tracon/bin/tracon-sandbox"])
-    );
-    let env = &service["process"]["env"];
-    assert_eq!(env["TRACON_SANDBOX_ADDR"], "1.1.1.1:7443");
-    assert_eq!(env["TRACON_SANDBOX_SERVER_NAME"], "tracon-node");
-    assert_eq!(env["TRACON_SANDBOX_TOKEN_FILE"], "/run/tracon/token");
-    assert!(!service.to_string().contains("run-token-1"));
-}
-
 /// Every process in a sprite inherits its supervisor's environment, the
 /// service's, and a sprite has none of the node's own: the harness's home
 /// and proxies are there, and its `NO_PROXY` keeps the gateway at loopback
 /// direct under a session's egress grant, which sets only the proxy
-/// variables. The supervisor dials the hub directly all the same.
+/// variables.
 #[tokio::test]
 async fn the_harness_in_a_sprite_reaches_the_gateway_directly() {
     let stub = Stub::start().await;
@@ -232,7 +141,6 @@ async fn the_harness_in_a_sprite_reaches_the_gateway_directly() {
         .iter()
         .map(|(k, v)| (k.clone(), v.as_str().unwrap().to_string()))
         .collect();
-    let gateway = cfg.gateway.forward_port;
     assert_eq!(env["HOME"], crate::sandbox_images::HOME);
     assert_eq!(
         env["CLAUDE_CONFIG_DIR"],
@@ -255,116 +163,11 @@ async fn the_harness_in_a_sprite_reaches_the_gateway_directly() {
     assert_eq!(harness["HTTPS_PROXY"], grant.url());
     for name in ["NO_PROXY", "no_proxy"] {
         assert!(
-            tracon_sandbox::carrier::websocket::bypasses(&harness[name], GATEWAY_HOST, gateway),
+            harness[name].split(',').any(|host| host == GATEWAY_HOST),
             "{name} {:?}",
             harness[name]
         );
     }
-
-    let relay = tracon_sandbox::carrier::websocket::RelayUrl::from_env(
-        "wss://hub.example.com/v0/relay/connect",
-        |name| env.get(name).cloned(),
-    )
-    .unwrap();
-    assert_eq!(relay.proxy(), None);
-}
-
-#[tokio::test]
-async fn the_sprite_that_dials_back_is_the_run_and_the_user_is_held() {
-    let stub = Stub::start().await;
-    let me = std::fs::metadata("/proc/self").map(|m| {
-        use std::os::unix::fs::MetadataExt as _;
-        (m.uid(), m.gid())
-    });
-    let (uid, gid) = me.unwrap();
-    stub.with(|inner| inner.uid = (uid, gid));
-    let cfg = config("");
-    let d = driver(&stub, &cfg);
-    let server = crate::runner::protocol::node_server().unwrap();
-    let run = "tracon-h-s2:run";
-    let token = server.tokens().issue(run.to_string());
-    let boot = Bootstrap {
-        run: run.into(),
-        cert_pin: server.pin().to_string(),
-        token: token.clone(),
-    };
-    let handle = create(&d, "tracon-h-s2", &boot).await.unwrap();
-    // The sprite's supervisor, as its service would run it, dialling the
-    // node's listener.
-    let listen = d.listening_on().unwrap();
-    let pin = CertPin::parse(&boot.cert_pin).unwrap();
-    let supervisor = std::thread::spawn(move || {
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .enable_all()
-            .build()
-            .unwrap();
-        let _ = runtime.block_on(inside::run(inside::Config::new(
-            Dial::Tcp(listen.to_string()),
-            pin,
-            token,
-        )));
-        runtime.shutdown_timeout(Duration::from_secs(1));
-    });
-    let conn = d
-        .connect(&handle, &server, Duration::from_secs(20))
-        .await
-        .unwrap();
-    assert_eq!(conn.run(), run);
-    assert!(d
-        .connect(&handle, &server, Duration::from_secs(1))
-        .await
-        .is_err());
-    d.reattach(&handle, &server, &conn).await.unwrap();
-    d.destroy(&handle).await.unwrap();
-    drop(conn);
-    server.tokens().revoke(run);
-    let _ = supervisor;
-}
-
-#[tokio::test]
-async fn a_sprite_that_never_dials_is_named_with_where_it_dials() {
-    let stub = Stub::start().await;
-    let cfg = config("");
-    let d = driver(&stub, &cfg);
-    let server = crate::runner::protocol::node_server().unwrap();
-    let handle = create(&d, "tracon-h-s3", &bootstrap("t3")).await.unwrap();
-    let Err(error) = d
-        .connect(&handle, &server, Duration::from_millis(200))
-        .await
-    else {
-        panic!("connected");
-    };
-    let error = error.to_string();
-    assert!(
-        error.contains("did not connect to the node within"),
-        "{error}"
-    );
-    assert!(error.contains("1.1.1.1:7443"), "{error}");
-    assert!(error.contains("runtime.sprites.listen"), "{error}");
-}
-
-/// A policy that reads back otherwise (a rule the node did not write) is
-/// a boundary not held: the sprite goes before any token is sent.
-#[tokio::test]
-async fn a_policy_read_back_otherwise_removes_the_sprite_before_the_token() {
-    let stub = Stub::start().await;
-    stub.with(|inner| {
-        inner.extra_rule = Some(json!({"domain": "*.github.com", "action": "allow"}))
-    });
-    let cfg = config("");
-    let d = driver(&stub, &cfg);
-    let error = create(&d, "tracon-h-s4", &bootstrap("secret-run-token"))
-        .await
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("network policy read back as"), "{error}");
-    assert!(stub.names().is_empty(), "{:?}", stub.names());
-    assert!(stub.calls("/services/").is_empty());
-    assert!(!stub
-        .seen()
-        .iter()
-        .any(|s| s.body.to_string().contains("secret-run-token")));
 }
 
 #[tokio::test]
@@ -469,8 +272,6 @@ async fn sprites_own_image_is_used_when_the_token_may_not_choose() {
         .check(&DESCRIBED.capabilities_in(&node_image))
         .is_ok());
     assert_eq!(driver(&stub, &node_image).own_image(), None);
-    // Nor is a sprite a probe's to make: the running node's deep check is.
-    assert!(d.probe_refused().unwrap().contains("check-boundary --deep"));
 }
 
 /// Where every sprite runs Sprites' own image, the base is pinned as
@@ -728,16 +529,16 @@ async fn a_refused_token_is_named_by_its_credential_and_never_shown() {
 #[tokio::test]
 async fn the_check_names_what_to_set() {
     let stub = Stub::start().await;
-    let text = "[runtime.sprites]\ncredential = \"sprites\"\ndial = \"out\"\n\
-                listen = \"127.0.0.1:0\"\n";
-    let cfg = Arc::new(Config::from_toml(text, std::path::Path::new("node.toml")).unwrap());
+    let mut unset = (*config("")).clone();
+    table::settings_mut(&mut unset).credential.clear();
+    let cfg = Arc::new(unset);
     let d = driver(&stub, &cfg);
     let report = d.check(&cfg, false).await;
     assert!(!report.checks[0].ok);
     assert!(
         report.checks[0]
             .detail
-            .starts_with("runtime.sprites.node_address is not set"),
+            .starts_with("runtime.sprites.credential is not set"),
         "{}",
         report.checks[0].detail
     );
@@ -749,22 +550,6 @@ async fn the_check_names_what_to_set() {
     assert!(report.checks.iter().all(|c| c.ok), "{report:?}");
     assert!(
         report.checks[0].detail.contains("1 of this node's sprites"),
-        "{}",
-        report.checks[0].detail
-    );
-    assert!(
-        report.checks[3].detail.contains("tcp 1.1.1.1:7443"),
-        "{}",
-        report.checks[3].detail
-    );
-
-    let cfg = config("relay = true");
-    let mut changed = (*cfg).clone();
-    table::settings_mut(&mut changed).node_address.clear();
-    let cfg = Arc::new(changed);
-    let report = driver(&stub, &cfg).check(&cfg, false).await;
-    assert!(
-        report.checks[0].detail.contains("[mesh.sandbox_relay]"),
         "{}",
         report.checks[0].detail
     );
@@ -801,35 +586,6 @@ async fn the_deep_check_probes_a_sprite_and_removes_it() {
     assert!(stub.names().is_empty());
 }
 
-/// Through the hub relay with no address of the node's own, a sprite's
-/// policy allows the hub's addresses, which a hub behind a CDN shares: the
-/// route is not the node's alone, and nothing says it is.
-#[test]
-fn a_route_through_the_hubs_addresses_is_unverified() {
-    let relayed = Config::from_toml(
-        "[runtime.sprites]\ncredential = \"sprites\"\ndial = \"out\"\nrelay = true\n\
-         listen = \"127.0.0.1:0\"\n[mesh.sandbox_relay]\nenabled = true\ntarget = \"127.0.0.1:0\"\n",
-        std::path::Path::new("node.toml"),
-    )
-    .unwrap();
-    assert!(through_shared_addresses(table::settings(&relayed)));
-    assert_eq!(DESCRIBED.capabilities_in(&relayed).route, Route::Unverified);
-    let required = crate::provider::requirements::Requirements {
-        route: Some(vec![Route::NodeOnly]),
-        ..Default::default()
-    };
-    assert!(required
-        .check(&DESCRIBED.capabilities_in(&relayed))
-        .is_err());
-    // The relay with an address of the node's own, or the address alone,
-    // is the node's route.
-    for direct in [config("relay = true"), config("")] {
-        assert!(!through_shared_addresses(table::settings(&direct)));
-        assert_eq!(DESCRIBED.capabilities_in(&direct).route, Route::NodeOnly);
-        assert!(required.check(&DESCRIBED.capabilities_in(&direct)).is_ok());
-    }
-}
-
 #[tokio::test]
 async fn observe_reads_the_policy_back() {
     let stub = Stub::start().await;
@@ -838,7 +594,7 @@ async fn observe_reads_the_policy_back() {
     let observed = d.observe(&handle).await.unwrap();
     let caps = observed.isolation.unwrap();
     assert_eq!((caps.route, caps.dns), (Route::NodeOnly, Dns::None));
-    assert_eq!(observed.network.unwrap().destinations, ["tcp 1.1.1.1:7443"]);
+    assert!(observed.network.unwrap().destinations.is_empty());
     assert_eq!(
         observed.image.unwrap(),
         ImageIdentity::Exact {
@@ -946,8 +702,6 @@ async fn gc_is_offered_this_nodes_sprites_with_the_session_each_is_for() {
     );
 }
 
-// ---- Dialling in (`dial = "in"`, the default) ----
-
 /// A linux/amd64 bundle as a release unpacks one, in a directory the test
 /// keeps.
 fn bundle_dir() -> tempfile::TempDir {
@@ -972,8 +726,7 @@ fn bundle_dir() -> tempfile::TempDir {
     dir
 }
 
-/// A node that connects in to its sprites, giving them the bundle at
-/// `bundle`.
+/// A node that gives its sprites the bundle at `bundle`.
 fn config_in(bundle: &std::path::Path, extra: &str) -> Arc<Config> {
     let text = format!(
         "[sandbox]\nbundle = {:?}\n[runtime.sprites]\ncredential = \"sprites\"\n{extra}\n",
@@ -982,8 +735,9 @@ fn config_in(bundle: &std::path::Path, extra: &str) -> Arc<Config> {
     Arc::new(Config::from_toml(&text, std::path::Path::new("node.toml")).unwrap())
 }
 
-/// The whole start, connecting in: the network closed to everything and
-/// read back before anything else goes in, the bundle written in and its
+/// The whole start, as the live API was seen to take it: made with
+/// auto-idle off and no labels, the network closed to everything and read
+/// back before anything else goes in, the bundle written in and its
 /// digest checked inside before anything from it runs, and only then the
 /// token and the supervisor, listening, with nothing of the node's to
 /// dial.
@@ -991,7 +745,7 @@ fn config_in(bundle: &std::path::Path, extra: &str) -> Arc<Config> {
 async fn a_sprite_connected_in_to_is_closed_before_anything_goes_in() {
     let stub = Stub::start().await;
     let bundle = bundle_dir();
-    let cfg = config_in(bundle.path(), "");
+    let cfg = config_in(bundle.path(), "memory = \"2G\"\ncpu = 1");
     let d = driver(&stub, &cfg);
     let handle = create(&d, "tracon-h-i1", &bootstrap("run-token-in"))
         .await
@@ -1018,6 +772,20 @@ async fn a_sprite_connected_in_to_is_closed_before_anything_goes_in() {
             "PUT /v1/sprites/S/services/tracon-sandbox",
         ]
     );
+    assert!(seen
+        .iter()
+        .all(|s| s.authorized && s.version.as_deref() == Some(api::API_VERSION)));
+    let made = &seen[1].body;
+    assert_eq!(made["name"], own("h-i1"));
+    assert_eq!(made["start"], true);
+    assert_eq!(made["config"]["auto_idle"], false);
+    assert_eq!(made["config"]["max_cpus"], 1);
+    assert_eq!(made["config"]["max_ram_gb"], 2);
+    assert_eq!(
+        made["config"]["image_url"],
+        "ghcr.io/cosmicspork/tracon-sandbox-base@sha256:aa"
+    );
+    assert!(made.get("labels").is_none());
     assert_eq!(
         seen[2].body,
         json!({"rules": [{"domain": "*", "action": "deny"}]})
@@ -1045,23 +813,24 @@ async fn a_sprite_connected_in_to_is_closed_before_anything_goes_in() {
 
     let prepare = &seen[9].body;
     assert_eq!(prepare["env"]["TRACON_TOKEN"], "run-token-in");
-    assert_eq!(prepare["env"]["TRACON_HOSTS"], "");
+    assert_eq!(prepare["user"], "root");
+    assert_eq!(prepare["env"]["TRACON_UID"], "1001");
+    assert_eq!(
+        prepare["env"]["TRACON_DIRS"],
+        "/home/harness\n/work\n/cache"
+    );
 
     let service = &sprite.services["tracon-sandbox"];
+    assert_eq!(service["restart"], "never");
+    assert_eq!(
+        service["process"]["argv"],
+        json!(["/opt/tracon/bin/tracon-sandbox"])
+    );
     let env = &service["process"]["env"];
     assert_eq!(env["TRACON_SANDBOX_LISTEN"], opener::SOCKET);
     assert_eq!(env["TRACON_SANDBOX_TOKEN_FILE"], "/run/tracon/token");
-    for dial in [
-        "TRACON_SANDBOX_ADDR",
-        "TRACON_SANDBOX_RELAY",
-        "TRACON_SANDBOX_SERVER_NAME",
-        "TRACON_SANDBOX_NO_PROXY",
-    ] {
-        assert!(env.get(dial).is_none(), "{dial}: {env}");
-    }
+    assert!(env.get("TRACON_SANDBOX_ADDR").is_none(), "{env}");
     assert!(!service.to_string().contains("run-token-in"));
-    // The node listens for nothing.
-    assert!(d.listening_on().is_none());
 }
 
 /// A bundle that arrives otherwise than it was sent is never unpacked, and
@@ -1108,7 +877,7 @@ async fn a_bundle_that_arrives_otherwise_is_never_run() {
     assert!(!packed.sha256.is_empty());
 }
 
-/// Dialling in, a policy that reads back as anything but the one deny rule
+/// A policy that reads back as anything but the one deny rule
 /// removes the sprite before the bundle or the token goes in; and no
 /// policy is ever set empty, which would open the sprite's network.
 #[tokio::test]
@@ -1330,7 +1099,75 @@ async fn the_node_connects_in_and_takes_the_sprite_back() {
     let _ = supervisor.join();
 }
 
-/// What a node that connects in says of its sprites: the route is the
+/// A sprite an earlier release made to dial the node, left running over an
+/// upgrade: nothing listens for it now, so taking its session back fails and
+/// the sprite is removed rather than left billing. One of this release's is
+/// taken back, and so is one whose policy could not be read.
+#[tokio::test]
+async fn a_leftover_sprite_that_dials_the_node_is_removed_not_taken_back() {
+    use crate::runner::{protocol::ProtocolRunner, reattach, Runner as _, RunnerCommand};
+    let stub = Stub::start().await;
+    let d = driver(&stub, &config(""));
+    let deny = json!({"domain": "*", "action": "deny"});
+    let node = json!({"address": "203.0.113.7", "protocol": "tcp", "port": 7443});
+    let left = |name: &str, policy: &Value| {
+        stub.add(&own(name), "running", 1);
+        stub.with(|inner| {
+            let sprite = inner.sprites.get_mut(&own(name)).unwrap();
+            sprite.policy = vec![policy.clone()];
+        });
+    };
+
+    left("h-old", &node);
+    reattach::keep(&reattach::Record {
+        name: "tracon-h-old".into(),
+        run: "tracon-h-old:run".into(),
+        handle: own("h-old"),
+        digest: hex::encode([7u8; 32]),
+        harness: None,
+        in_turn: false,
+        image: None,
+        paused_ms: None,
+    })
+    .unwrap();
+    let runner = ProtocolRunner::new(Arc::new(d.clone()), "claude", "base");
+    let Err(error) = runner
+        .spawn(RunnerCommand {
+            name: "tracon-h-old".into(),
+            argv: vec!["true".into()],
+            ..Default::default()
+        })
+        .await
+    else {
+        panic!("taken back");
+    };
+    let error = error.to_string();
+    assert!(
+        error.contains("203.0.113.7") && error.contains("cannot be taken back"),
+        "{error}"
+    );
+    assert!(stub.names().is_empty(), "{:?}", stub.names());
+    assert!(!reattach::is_kept("tracon-h-old"));
+    assert!(d.opener(&Handle(own("h-old"))).is_none());
+
+    let server = crate::runner::protocol::node_server().unwrap();
+    left("h-new", &deny);
+    left("h-unread", &node);
+    for (name, unread) in [("h-new", false), ("h-unread", true)] {
+        if unread {
+            stub.queue("/policy/network", 400, None, "{}");
+        }
+        let run = format!("{name}:run");
+        let conn = server.restore(&run, [8u8; 32]);
+        let handle = Handle(own(name));
+        d.reattach(&handle, &server, &conn).await.unwrap();
+        assert!(d.opener(&handle).is_some(), "{name}");
+        server.end_run(&run);
+        d.destroy(&handle).await.unwrap();
+    }
+}
+
+/// What the node says of its sprites: the route is the
 /// node's alone, with no resolver, and observe says so only while the one
 /// deny rule reads back.
 #[tokio::test]
@@ -1341,8 +1178,6 @@ async fn connecting_in_the_route_is_the_nodes_while_the_deny_rule_holds() {
     let caps = DESCRIBED.capabilities_in(&cfg);
     assert_eq!((caps.route, caps.dns), (Route::NodeOnly, Dns::None));
     let d = driver(&stub, &cfg);
-    assert!(d.probe_refused().is_none());
-    assert!(d.checked_by_serving_node().is_none());
     let handle = create(&d, "tracon-h-i6", &bootstrap("t6")).await.unwrap();
     let observed = d.observe(&handle).await.unwrap();
     let caps = observed.isolation.unwrap();
@@ -1387,10 +1222,9 @@ async fn connecting_in_the_route_is_the_nodes_while_the_deny_rule_holds() {
     assert_eq!(stub.names(), [own("h-i6")]);
 }
 
-// ---- Dialling in with this release's own bundle: the sprite fetches it ----
+// ---- With this release's own bundle: the sprite fetches it ----
 
-/// A node that connects in to its sprites and gives them this release's
-/// bundle (no `[sandbox] bundle`).
+/// A node that gives its sprites this release's bundle (no `[sandbox] bundle`).
 fn config_release(extra: &str) -> Arc<Config> {
     let text = format!("[runtime.sprites]\ncredential = \"sprites\"\n{extra}\n");
     Arc::new(Config::from_toml(&text, std::path::Path::new("node.toml")).unwrap())

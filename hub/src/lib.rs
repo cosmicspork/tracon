@@ -13,7 +13,6 @@ pub mod moved;
 pub mod nonce;
 pub mod pokes;
 pub mod routes;
-pub mod sandbox_relay;
 pub mod store;
 
 use std::sync::Arc;
@@ -62,8 +61,6 @@ pub struct AppState {
     pub enroll: Arc<EnrollSlots>,
     pub claims: Arc<Claims>,
     pub limiter: Arc<RateLimit>,
-    /// The sandbox relay, when the hub has a relay domain.
-    pub relay: Option<Arc<sandbox_relay::SandboxRelay>>,
     /// Where the mesh moved, once it has (`tracon mesh move-home`).
     pub moved: Arc<moved::Moved>,
 }
@@ -119,7 +116,6 @@ pub fn state_for(
         enroll: Arc::new(EnrollSlots::new()),
         claims: Arc::new(Claims::new()),
         limiter: Arc::new(RateLimit::new()),
-        relay: None,
         moved: Arc::new(moved::Moved::in_memory()),
     }
 }
@@ -142,8 +138,6 @@ pub fn app_with_state(state: AppState) -> Router {
         )
         .route("/v0/claims", post(routes::claim))
         .route("/v0/claims/{key}/renewed", post(routes::claim_renewed))
-        .route("/v0/relay/listen", get(sandbox_relay::listen))
-        .route("/v0/relay/streams/{id}", get(sandbox_relay::stream))
         .route("/v0/move", post(routes::move_mesh))
         .route("/v0/admit", post(routes::admit))
         .route("/v0/admit/{node_id}", delete(routes::remove_member))
@@ -160,9 +154,6 @@ pub fn app_with_state(state: AppState) -> Router {
         .route("/health", get(routes::health))
         .route("/v0/info", get(routes::info))
         .route("/v0/enroll/{code}", post(routes::fill_enroll))
-        // A sandbox has no member key. What it relays is TLS pinned to its
-        // node and a one-time token inside it, which only the node checks.
-        .route(proto::relay::CONNECT_PATH, get(sandbox_relay::connect))
         .merge(authed)
         .layer(middleware::from_fn_with_state(state.clone(), moved::layer))
         .layer(DefaultBodyLimit::max(auth::MAX_BODY))

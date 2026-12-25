@@ -357,20 +357,6 @@ pub trait Driver: Send + Sync {
         None
     }
 
-    /// Why only the serving node can check this runtime, where that is so:
-    /// its sandboxes reach the node through something `tracon serve` alone
-    /// holds (a hub relay stream). `None` where any process with the node's
-    /// configuration can.
-    fn checked_by_serving_node(&self) -> Option<String> {
-        None
-    }
-
-    /// Why `tracon sandbox probe` cannot make a sandbox here, said before it
-    /// fetches anything. `None` where it can.
-    fn probe_refused(&self) -> Option<String> {
-        None
-    }
-
     /// Why no sandbox can be made for `harness` now, which a runner made
     /// meanwhile says on its first command rather than when it is made.
     fn unavailable(&self, harness: &str) -> Option<String> {

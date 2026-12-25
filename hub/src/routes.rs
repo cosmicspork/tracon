@@ -69,10 +69,6 @@ pub async fn info(State(s): State<AppState>) -> Json<Value> {
         "max_frame": MAX_FRAME_BYTES,
         "enroll_ttl_secs": s.cfg.enroll_ttl_secs,
         "moved": s.moved.get(),
-        "sandbox_relay": s.relay.as_ref().map(|r| json!({
-            "domain": r.domain(),
-            "connect": proto::relay::CONNECT_PATH,
-        })),
     }))
 }
 

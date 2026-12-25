@@ -152,15 +152,11 @@ pub struct SpendLimit {
     pub reached: bool,
 }
 
-/// One rule of a sprite's network policy as the node writes it: an address
-/// allowed, for a sprite that dials the node, or every domain denied, for
-/// one the node connects in to. Never a domain allowed (a domain rule has
-/// Fly's proxy end TLS, which the supervisor's pinned connection to the
-/// node refuses and which would show Fly the traffic), and never no rule at
-/// all: an empty policy is Fly's open egress.
+/// The one rule of a sprite's network policy the node writes. Never a
+/// domain or an address allowed, and never no rule at all: an empty policy
+/// is Fly's open egress.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PolicyRule {
-    Allow(AddressRule),
     /// `{"domain": "*", "action": "deny"}`: nothing is reached, by name or
     /// by address.
     DenyAll,
@@ -169,13 +165,12 @@ pub enum PolicyRule {
 impl PolicyRule {
     pub fn json(&self) -> Value {
         match self {
-            PolicyRule::Allow(rule) => json!(rule),
             PolicyRule::DenyAll => json!({ "domain": "*", "action": "deny" }),
         }
     }
 
-    /// A rule as the API reads it back: one of the two kinds the node
-    /// writes, exactly, or its JSON.
+    /// A rule as the API reads it back: the one the node writes, exactly, or
+    /// its JSON.
     pub fn read(rule: Value) -> Result<PolicyRule, Value> {
         let Some(fields) = rule.as_object() else {
             return Err(rule);
@@ -183,46 +178,15 @@ impl PolicyRule {
         if fields.len() == 2 && rule["domain"] == "*" && rule["action"] == "deny" {
             return Ok(PolicyRule::DenyAll);
         }
-        let allow = fields.get("action").is_none_or(|a| a == "allow");
-        match (fields.get("domain"), allow) {
-            (None, true) => serde_json::from_value(rule.clone())
-                .map(PolicyRule::Allow)
-                .map_err(|_| rule),
-            _ => Err(rule),
-        }
+        Err(rule)
     }
 }
 
 impl std::fmt::Display for PolicyRule {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            PolicyRule::Allow(rule) => rule.fmt(f),
             PolicyRule::DenyAll => f.write_str("deny every domain"),
         }
-    }
-}
-
-/// An address a sprite's network policy allows.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-pub struct AddressRule {
-    pub address: String,
-    pub protocol: String,
-    pub port: u16,
-}
-
-impl AddressRule {
-    pub fn tcp(address: impl Into<String>, port: u16) -> Self {
-        Self {
-            address: address.into(),
-            protocol: "tcp".into(),
-            port,
-        }
-    }
-}
-
-impl std::fmt::Display for AddressRule {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{} {}:{}", self.protocol, self.address, self.port)
     }
 }
 

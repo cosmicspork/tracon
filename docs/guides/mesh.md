@@ -362,16 +362,15 @@ step and why), or pending, saying when a pending node is away. A node whose runt
 cannot build images does not rebuild at all, and is listed as not building there.
 The data export carries these too (`repo_build`).
 
-## Home on the internet: three hostnames
+## Home on the internet: two hostnames
 
-A home node that members reach over the internet is published under three names, each
+A home node that members reach over the internet is published under two names, each
 behind what suits it:
 
 | Hostname | Points at | In front of it |
 |---|---|---|
 | `tracon.example.org` (interface) | the node's own listener | an access proxy with a browser login (Cloudflare Access, for one); passkeys confirm admin actions inside it |
 | `mesh.example.org` (mesh) | `[mesh] home_listen` | the same proxy, wanting a **service token**: members send it with `[mesh] home_headers`, each value a credential's `TOKEN` (`CF-Access-Client-Id` and `CF-Access-Client-Secret` for Cloudflare). A node's signature is still what authorises it |
-| `*.relay.example.org` (relay) | `home_listen`, or `[mesh] home_relay_listen` for raw TLS | **nothing**: a sandbox cannot hold a token. The TLS inside is the sandbox's to its node, pinned to that node's certificate and never terminated at home, with a one-time token only the node checks |
 
 Members set `hub_url = "https://mesh.example.org"` and the same `home_headers`, with
 the credentials in their own stores (`tracon credential import`, each with the token as its
