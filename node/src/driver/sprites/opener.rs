@@ -1,11 +1,10 @@
-//! The node's way in to a sprite whose network reaches nothing (`dial =
-//! "in"`): each sandbox connection is `tracon-sandbox relay <socket>` run in
-//! the sprite through the API's WebSocket exec (`Api::exec_socket`), its
-//! stdin and stdout carrying the connection to the supervisor listening on
-//! that socket. It runs in the node process, with the driver's API client:
-//! the token is read from the node's credential store for each open and
-//! sent in a header to the API alone, never in an argument, an environment
-//! or a log line.
+//! The node's way in to a sprite whose network reaches nothing: each sandbox
+//! connection is `tracon-sandbox relay <socket>` run in the sprite through
+//! the API's WebSocket exec (`Api::exec_socket`), its stdin and stdout
+//! carrying the connection to the supervisor listening on that socket. It
+//! runs in the node process, with the driver's API client: the token is read
+//! from the node's credential store for each open and sent in a header to the
+//! API alone, never in an argument, an environment or a log line.
 //!
 //! The API keeps an exec session running when its WebSocket drops, and each
 //! holds one of the sprite's exec slots and keeps it awake, so a connection

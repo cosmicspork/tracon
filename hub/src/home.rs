@@ -1,5 +1,5 @@
 //! The hub's role inside a node (`[mesh] home = true` on `tracon serve`):
-//! the routes, stores and sandbox relay, opened under a directory of the
+//! the routes and stores, opened under a directory of the
 //! node's and served on a listener of their own. The home node holds its
 //! channels as a member like any other; nothing here opens a frame.
 
@@ -10,7 +10,6 @@ use std::time::Duration;
 use axum::{http::StatusCode, response::IntoResponse, Json, Router};
 
 use crate::pokes::PokeHub;
-use crate::sandbox_relay::{RelayConfig, SandboxRelay};
 use crate::store::{Claims, FrameStore, FsFrames, FsMembers, MemberStore};
 use crate::{admit_bootstrap, app_with_state, state_for, sweep, HubConfig};
 
@@ -23,17 +22,12 @@ pub struct HomeOptions {
     /// Admitted into `@mesh` if absent: the home node itself, so it can
     /// reach the hub it serves.
     pub admit: Vec<String>,
-    /// The sandbox relay's domain; `None` leaves the relay off.
-    pub relay_domain: Option<String>,
-    pub relay_max_streams: usize,
 }
 
 /// The hub as a node serves it.
 pub struct Home {
     /// Only the hub's routes, and a refusal for anything else.
     pub router: Router,
-    /// The sandbox relay, when it is on, for a raw TLS listener of its own.
-    pub relay: Option<Arc<SandboxRelay>>,
     pub members: Arc<dyn MemberStore>,
     pub frames: Arc<dyn FrameStore>,
 }
@@ -81,16 +75,9 @@ pub fn open(opts: HomeOptions) -> std::io::Result<Home> {
     );
     state.claims = Arc::new(Claims::open(&opts.data_dir)?);
     state.moved = Arc::new(crate::moved::Moved::open(&opts.data_dir)?);
-    let relay = opts.relay_domain.as_deref().map(|domain| {
-        let mut relay_cfg = RelayConfig::new(domain);
-        relay_cfg.max_streams_per_node = opts.relay_max_streams;
-        SandboxRelay::new(relay_cfg, members.clone())
-    });
-    state.relay = relay.clone();
     let router = app_with_state(state).fallback(not_here);
     Ok(Home {
         router,
-        relay,
         members,
         frames,
     })

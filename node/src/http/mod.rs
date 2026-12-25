@@ -732,7 +732,7 @@ pub fn harness_router(state: AppState) -> Router {
         .with_state(state)
 }
 
-/// `[mesh] home = true`: the hub's routes, stores and sandbox relay, on a
+/// `[mesh] home = true`: the hub's routes and stores, on a
 /// listener of their own (`home_listen`) that serves nothing else. Frames
 /// and members are kept under `<state>/home`.
 pub async fn serve_home(cfg: &Config, node_id: &str) -> Result<()> {
@@ -744,23 +744,13 @@ pub async fn serve_home(cfg: &Config, node_id: &str) -> Result<()> {
             ..hub::HubConfig::default()
         },
         admit: vec![node_id.to_string()],
-        relay_domain: mesh.home_relay_domain.clone(),
-        relay_max_streams: mesh.sandbox_relay.max_streams,
     })
     .context("open the mesh's home stores")?;
-    if let (Some(relay), Some(at)) = (&home.relay, mesh.home_relay_listen) {
-        let listener = tokio::net::TcpListener::bind(at)
-            .await
-            .with_context(|| format!("bind the home sandbox relay listener {at}"))?;
-        tracing::info!(listen = %at, "home sandbox relay TLS listener");
-        tokio::spawn(relay.clone().serve(listener));
-    }
     let listener = tokio::net::TcpListener::bind(mesh.home_listen)
         .await
         .with_context(|| format!("bind the home listener {}", mesh.home_listen))?;
     tracing::info!(
         listen = %mesh.home_listen,
-        relay = mesh.home_relay_domain.as_deref().unwrap_or("off"),
         "this node is the mesh's home"
     );
     crate::mesh::move_home::set_home(crate::mesh::move_home::HomeStores {
@@ -769,13 +759,7 @@ pub async fn serve_home(cfg: &Config, node_id: &str) -> Result<()> {
     });
     let router = home.router;
     tokio::spawn(async move {
-        // The peer's address keys the relay's per-client handshake limit.
-        if let Err(error) = axum::serve(
-            listener,
-            router.into_make_service_with_connect_info::<SocketAddr>(),
-        )
-        .await
-        {
+        if let Err(error) = axum::serve(listener, router).await {
             tracing::error!(%error, "home listener stopped");
         }
     });
@@ -1057,15 +1041,6 @@ pub async fn serve(listen: SocketAddr) -> Result<()> {
         bus.with_tap(client.spawn());
         manager.set_mesh(client.clone());
         tracing::info!(hub = %url, "mesh client started");
-        let relay = &cfg.mesh.sandbox_relay;
-        if relay.enabled && relay.target.is_empty() {
-            tracing::warn!("[mesh.sandbox_relay] is on but names no target; not serving the relay");
-        } else if relay.enabled {
-            let relay =
-                crate::mesh::sandbox_relay::SandboxRelay::new(client.identity_shared(), url, relay);
-            relay.publish();
-            relay.spawn();
-        }
         client
     });
     if mesh.is_none() {

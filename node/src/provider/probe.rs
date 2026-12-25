@@ -48,9 +48,6 @@ pub async fn run(options: ProbeOptions) -> Result<()> {
         .map_err(|error| anyhow::anyhow!("node.toml does not load: {error}"))?;
     let def = crate::driver::registry::of(options.provider)
         .ok_or_else(|| anyhow::anyhow!("no {} driver", options.provider.as_str()))?;
-    if let Some(why) = (def.build)(&Arc::new(cfg.clone()), &Default::default()).probe_refused() {
-        bail!("{} cannot be probed from here: {why}", def.name);
-    }
     let bundle = match &options.bundle {
         Some(bundle) => bundle.clone(),
         None => {

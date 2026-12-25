@@ -1063,54 +1063,6 @@
       "editable_by_peer": true,
       "exec_path": false,
       "fs_path": false,
-      "key": "mesh.sandbox_relay.enabled",
-      "path": null,
-      "secret": false,
-      "shape": {
-        "kind": "bool",
-        "optional": false
-      }
-    },
-    {
-      "admin": true,
-      "apply": "restart",
-      "editable": true,
-      "editable_at_node": true,
-      "editable_by_peer": true,
-      "exec_path": false,
-      "fs_path": false,
-      "key": "mesh.sandbox_relay.target",
-      "path": null,
-      "secret": false,
-      "shape": {
-        "kind": "string",
-        "optional": false
-      }
-    },
-    {
-      "admin": true,
-      "apply": "restart",
-      "editable": true,
-      "editable_at_node": true,
-      "editable_by_peer": true,
-      "exec_path": false,
-      "fs_path": false,
-      "key": "mesh.sandbox_relay.max_streams",
-      "path": null,
-      "secret": false,
-      "shape": {
-        "kind": "integer",
-        "optional": false
-      }
-    },
-    {
-      "admin": true,
-      "apply": "restart",
-      "editable": true,
-      "editable_at_node": true,
-      "editable_by_peer": true,
-      "exec_path": false,
-      "fs_path": false,
       "key": "mesh.home",
       "path": null,
       "secret": false,
@@ -1149,38 +1101,6 @@
       "shape": {
         "kind": "string",
         "optional": false
-      }
-    },
-    {
-      "admin": true,
-      "apply": "restart",
-      "editable": true,
-      "editable_at_node": true,
-      "editable_by_peer": true,
-      "exec_path": false,
-      "fs_path": false,
-      "key": "mesh.home_relay_domain",
-      "path": null,
-      "secret": false,
-      "shape": {
-        "kind": "string",
-        "optional": true
-      }
-    },
-    {
-      "admin": true,
-      "apply": "restart",
-      "editable": true,
-      "editable_at_node": true,
-      "editable_by_peer": true,
-      "exec_path": false,
-      "fs_path": false,
-      "key": "mesh.home_relay_listen",
-      "path": null,
-      "secret": false,
-      "shape": {
-        "kind": "string",
-        "optional": true
       }
     },
     {
@@ -2243,90 +2163,6 @@
       "secret": false,
       "shape": {
         "kind": "string",
-        "optional": false
-      }
-    },
-    {
-      "admin": true,
-      "apply": "restart",
-      "editable": true,
-      "editable_at_node": true,
-      "editable_by_peer": true,
-      "exec_path": false,
-      "fs_path": false,
-      "key": "runtime.sprites.dial",
-      "path": null,
-      "secret": false,
-      "shape": {
-        "choices": [
-          "in",
-          "out"
-        ],
-        "kind": "enum",
-        "optional": false
-      }
-    },
-    {
-      "admin": true,
-      "apply": "restart",
-      "editable": true,
-      "editable_at_node": true,
-      "editable_by_peer": true,
-      "exec_path": false,
-      "fs_path": false,
-      "key": "runtime.sprites.listen",
-      "path": null,
-      "secret": false,
-      "shape": {
-        "kind": "string",
-        "optional": false
-      }
-    },
-    {
-      "admin": true,
-      "apply": "restart",
-      "editable": true,
-      "editable_at_node": true,
-      "editable_by_peer": true,
-      "exec_path": false,
-      "fs_path": false,
-      "key": "runtime.sprites.node_address",
-      "path": null,
-      "secret": false,
-      "shape": {
-        "kind": "string",
-        "optional": false
-      }
-    },
-    {
-      "admin": true,
-      "apply": "restart",
-      "editable": true,
-      "editable_at_node": true,
-      "editable_by_peer": true,
-      "exec_path": false,
-      "fs_path": false,
-      "key": "runtime.sprites.server_name",
-      "path": null,
-      "secret": false,
-      "shape": {
-        "kind": "string",
-        "optional": false
-      }
-    },
-    {
-      "admin": true,
-      "apply": "restart",
-      "editable": true,
-      "editable_at_node": true,
-      "editable_by_peer": true,
-      "exec_path": false,
-      "fs_path": false,
-      "key": "runtime.sprites.relay",
-      "path": null,
-      "secret": false,
-      "shape": {
-        "kind": "bool",
         "optional": false
       }
     },

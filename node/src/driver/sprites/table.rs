@@ -3,7 +3,6 @@
 //! is a node credential (`credential` names it), read from the broker each
 //! time the driver calls the API.
 
-use std::net::{SocketAddr, SocketAddrV4};
 use std::sync::LazyLock;
 
 use serde::{Deserialize, Serialize};
@@ -15,40 +14,11 @@ use crate::config_schema::{live, restart, KeySpec};
 /// Where the Sprites API is when `api` is not set.
 pub const DEFAULT_API: &str = "https://api.sprites.dev";
 
-/// Where the node takes its sprites' connections when `listen` is not set
-/// and they dial it (`dial = "out"`): its own loopback, which the hub
-/// relay's bridge reaches; a node whose sprites dial it directly sets an
-/// address its public one forwards to.
-pub const DEFAULT_LISTEN: &str = "127.0.0.1:7443";
-
-/// Which way a sandbox connection between the node and a sprite is made.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Dial {
-    /// The node opens it: a command run in the sprite through the Sprites
-    /// API (`tracon-sandbox relay`) carries it to the supervisor, which
-    /// listens on a socket inside. The sprite's network allows nothing.
-    #[default]
-    In,
-    /// The sprite opens it: its supervisor dials the node at
-    /// `node_address`, or through the hub relay, which its network allows.
-    Out,
-}
-
-impl Dial {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Dial::In => "in",
-            Dial::Out => "out",
-        }
-    }
-}
-
 /// `image` naming Sprites' own image rather than one of the node's.
 pub const SPRITES_IMAGE: &str = "sprites";
 
 /// Sprites' own part of `[runtime.sprites]`.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct SpritesRuntime {
     /// The node credential (kind `env`) whose `TOKEN` is the Sprites API
@@ -64,28 +34,6 @@ pub struct SpritesRuntime {
     /// public registry with a tag or digest.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub image: String,
-    /// Which way the node and a sprite connect: `in` (the node opens it
-    /// through the API; the sprite's network allows nothing) or `out` (the
-    /// sprite dials the node, at `node_address` or through the relay).
-    pub dial: Dial,
-    /// Where the node listens for its sprites, `ip:port`, with `dial =
-    /// "out"`: what `node_address` forwards to, or the hub relay's
-    /// `[mesh.sandbox_relay] target`. Empty: [`DEFAULT_LISTEN`].
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub listen: String,
-    /// What a sprite dials, as a public IPv4 `ip:port`: the node's public
-    /// address, or the hub relay listener's with `relay`. Its network policy
-    /// allows this one address and nothing else, so it is an address, never
-    /// a name.
-    pub node_address: String,
-    /// The name a sprite puts in SNI. Empty: the hub relay's name for this
-    /// node with `relay`, else `tracon-node`.
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub server_name: String,
-    /// Reach the node through the hub relay (`[mesh.sandbox_relay]`):
-    /// `node_address` is then the relay listener's, and SNI names this node
-    /// there.
-    pub relay: bool,
     /// The most each sprite may spend in a month, in US dollars, set on it
     /// as it is made: a sprite that reaches it is stopped by Fly. A token
     /// that may not set it fails every create rather than running without.
@@ -107,71 +55,12 @@ pub const USD_PER_CPU_HOUR: f64 = 0.0385;
 /// And of its memory, per GB an hour.
 pub const USD_PER_GB_HOUR: f64 = 0.021875;
 
-/// What a sprite sends in SNI when nothing else names the node.
-pub const DEFAULT_SERVER_NAME: &str = "tracon-node";
-
-impl Default for SpritesRuntime {
-    fn default() -> Self {
-        Self {
-            credential: String::new(),
-            api: String::new(),
-            image: String::new(),
-            dial: Dial::In,
-            listen: String::new(),
-            node_address: String::new(),
-            server_name: String::new(),
-            relay: false,
-            spend_limit_usd: None,
-            usd_per_hour: None,
-        }
-    }
-}
-
 impl SpritesRuntime {
     pub fn api(&self) -> String {
         match self.api.trim() {
             "" => DEFAULT_API.to_string(),
             url => url.trim_end_matches('/').to_string(),
         }
-    }
-
-    /// `listen`, or [`DEFAULT_LISTEN`] where it is not set.
-    pub fn listen(&self) -> &str {
-        match self.listen.trim() {
-            "" => DEFAULT_LISTEN,
-            listen => listen,
-        }
-    }
-
-    /// [`Self::listen`], parsed.
-    pub fn listen_addr(&self) -> Result<SocketAddr, String> {
-        self.listen()
-            .parse()
-            .map_err(|_| format!("runtime.sprites.listen {:?} is not ip:port", self.listen))
-    }
-
-    /// The node opens each sprite's connection (`dial = "in"`).
-    pub fn dials_in(&self) -> bool {
-        self.dial == Dial::In
-    }
-
-    /// `node_address`, parsed; `Err` naming the key while it is unset.
-    pub fn node_addr(&self) -> Result<SocketAddrV4, String> {
-        let given = self.node_address.trim();
-        if given.is_empty() {
-            return Err(
-                "runtime.sprites.node_address is not set: a sprite dials the node at a public \
-                 IPv4 ip:port (the node's own, or the hub relay listener's with relay = true), \
-                 and its network policy allows that address alone"
-                    .into(),
-            );
-        }
-        given.parse().map_err(|_| {
-            format!(
-                "runtime.sprites.node_address {given:?} is not an IPv4 ip:port; a sprite's \
-                 network policy allows addresses, not names"
-            )
-        })
     }
 
     /// The image every sprite runs, as the create names it: `None` for
@@ -220,11 +109,6 @@ const KEYS: &[KeySpec] = &[
     restart("runtime.sprites.credential"),
     restart("runtime.sprites.api"),
     restart("runtime.sprites.image"),
-    restart("runtime.sprites.dial"),
-    restart("runtime.sprites.listen"),
-    restart("runtime.sprites.node_address"),
-    restart("runtime.sprites.server_name"),
-    restart("runtime.sprites.relay"),
     restart("runtime.sprites.spend_limit_usd"),
     restart("runtime.sprites.usd_per_hour"),
     restart("runtime.sprites.memory"),
@@ -244,34 +128,51 @@ pub static TABLE: Table = Table {
     paths: |_| Vec::new(),
     mount: None,
     host_only: &[],
-    ports,
-    retired: |_: &toml::Table, _: &mut Retired| {},
+    ports: |_| Vec::new(),
+    retired,
     rename: |_| Vec::new(),
     edited: |_, _| Ok(()),
 };
 
-/// The listener's port, where it is on this machine: only sprites that dial
-/// the node have one.
-fn ports(runtime: &Declared) -> Vec<(&'static str, u16)> {
-    runtime
-        .own::<SpritesRuntime>()
-        .filter(|own| !own.dials_in())
-        .and_then(|own| own.listen_addr().ok())
-        .map(|addr| vec![("runtime.sprites.listen", addr.port())])
-        .unwrap_or_default()
+/// What only a sprite that dialled the node read.
+const DIAL_OUT_KEYS: [&str; 4] = ["listen", "node_address", "server_name", "relay"];
+
+/// The keys that chose which way a sprite and the node connect: the node
+/// always connects in now. `dial = "out"` asked for what is gone, so it is
+/// refused rather than read as `"in"`; the rest configured nothing else.
+fn retired(table: &toml::Table, out: &mut Retired) {
+    match table.get("dial").map(|dial| dial.as_str()) {
+        None => {}
+        Some(Some("in")) => out.ignored.push(
+            "[runtime.sprites] dial is ignored; the node always connects in to its sprites \
+             now, so the line can go"
+                .into(),
+        ),
+        Some(dial) => {
+            let dial = dial.unwrap_or("out");
+            out.refused = Some(format!(
+                "[runtime.sprites] dial = {dial:?} is no longer supported: the node connects in \
+                 to each sprite through the Sprites API, and a sprite's network allows nothing. \
+                 Remove the key, and listen, node_address, server_name and relay beside it, which \
+                 nothing reads any more. A sprite left from before is removed when the node next \
+                 takes its session back"
+            ));
+            return;
+        }
+    }
+    for key in DIAL_OUT_KEYS {
+        if table.get(key).is_some() {
+            out.ignored.push(format!(
+                "runtime.sprites.{key} configured sprites that dialled the node, which were \
+                 removed; it is ignored, and the line can go"
+            ));
+        }
+    }
 }
 
-/// What only sprites that dial the node read: refused with `dial = "in"`,
-/// where the node opens every connection and a sprite reaches nothing, so
-/// none of them would do anything.
-const DIAL_OUT_ONLY: &str = "listen, node_address, server_name and relay are for sprites that \
-                             dial the node; with dial = \"in\" (the default) the node opens \
-                             each sprite's connection and a sprite reaches nothing: leave them \
-                             out, or set dial = \"out\"";
-
-/// Refuse what no sprite could run with. An unset `credential` or
-/// `node_address` loads, and the runtime's check says what to set: the
-/// node still serves everything else.
+/// Refuse what no sprite could run with. An unset `credential` loads, and
+/// the runtime's check says what to set: the node still serves everything
+/// else.
 fn settle(runtime: &mut Declared) -> Result<(), String> {
     if let Some(cpu) = runtime.common.cpu {
         if !(1.0..=16.0).contains(&cpu) || cpu.fract() != 0.0 {
@@ -283,22 +184,6 @@ fn settle(runtime: &mut Declared) -> Result<(), String> {
     let own = runtime
         .own::<SpritesRuntime>()
         .ok_or("[runtime.sprites] is not Sprites'")?;
-    if own.dials_in() {
-        for (key, set) in [
-            ("listen", !own.listen.trim().is_empty()),
-            ("node_address", !own.node_address.trim().is_empty()),
-            ("server_name", !own.server_name.trim().is_empty()),
-            ("relay", own.relay),
-        ] {
-            if set {
-                return Err(format!("runtime.sprites.{key} is set: {DIAL_OUT_ONLY}"));
-            }
-        }
-    }
-    own.listen_addr()?;
-    if !own.node_address.trim().is_empty() {
-        own.node_addr()?;
-    }
     if let Some(usd) = own.spend_limit_usd {
         if !usd.is_finite() || usd <= 0.0 || usd > 1_000_000.0 {
             return Err(format!(
@@ -314,17 +199,6 @@ fn settle(runtime: &mut Declared) -> Result<(), String> {
                  leave it out to count each sprite at its size"
             ));
         }
-    }
-    if !own.server_name.is_empty()
-        && !own
-            .server_name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
-    {
-        return Err(format!(
-            "runtime.sprites.server_name {:?} is not a host name",
-            own.server_name
-        ));
     }
     let api = own.api();
     match url::Url::parse(&api) {
@@ -357,20 +231,18 @@ mod tests {
     #[test]
     fn the_table_holds_what_it_is_given() {
         let c = load(
-            "[runtime.sprites]\ncredential = \"sprites\"\ndial = \"out\"\n\
-             node_address = \"203.0.113.7:443\"\nlisten = \"0.0.0.0:7443\"\nspend_limit_usd = 2.5\nmemory = \"2G\"\ncpu = 2\n\
-             max_sessions = 3\n",
+            "[runtime.sprites]\ncredential = \"sprites\"\nspend_limit_usd = 2.5\n\
+             memory = \"2G\"\ncpu = 2\nmax_sessions = 3\n",
         )
         .unwrap();
         let s = settings(&c);
         assert_eq!(s.credential, "sprites");
         assert_eq!(s.api(), DEFAULT_API);
-        assert_eq!(s.node_addr().unwrap().to_string(), "203.0.113.7:443");
         assert_eq!(s.spend_limit_cents(), Some(250));
         // 2 CPUs and 4 GB at Fly's listed rates.
         assert!((s.price_per_hour(2, 4) - 0.1645).abs() < 1e-9);
         assert_eq!(c.runtime.common_of("sprites").max_sessions, Some(3));
-        assert_eq!(c.runtime.ports(), vec![("runtime.sprites.listen", 7443)]);
+        assert!(c.runtime.ports().is_empty());
         // The node's base, Sprites' own, or one named.
         assert_eq!(s.image_for(&c), Some(c.sandbox.base_image_ref()));
         let own = SpritesRuntime {
@@ -383,66 +255,63 @@ mod tests {
     #[test]
     fn a_table_no_sprite_could_run_with_is_refused() {
         for (text, says) in [
-            (
-                "node_address = \"tracon.example.com:443\"",
-                "not an IPv4 ip:port",
-            ),
-            (
-                "node_address = \"[2001:db8::1]:443\"",
-                "not an IPv4 ip:port",
-            ),
-            ("listen = \"7443\"", "runtime.sprites.listen"),
             ("cpu = 0.5", "whole vCPUs"),
             ("cpu = 32", "whole vCPUs"),
             ("spend_limit_usd = 0", "spend_limit_usd"),
             ("spend_limit_usd = -1", "spend_limit_usd"),
             ("usd_per_hour = -0.5", "usd_per_hour"),
-            ("server_name = \"a b\"", "not a host name"),
             ("api = \"ftp://x\"", "not an http(s) URL"),
             ("image = \"ubuntu:latest\"", "refuses `latest`"),
             ("max_sessions = 0", "leave it out"),
         ] {
-            let error = load(&format!("[runtime.sprites]\ndial = \"out\"\n{text}\n")).unwrap_err();
+            let error = load(&format!("[runtime.sprites]\n{text}\n")).unwrap_err();
             assert!(error.contains(says), "{text}: {error}");
         }
     }
 
-    /// The node opens every connection by default, so what only a sprite
-    /// that dials the node reads is refused rather than quietly unused.
+    /// `dial = "out"` is refused, naming the key and what to do; it is never
+    /// read as `"in"`.
     #[test]
-    fn what_only_dialling_out_reads_is_refused_dialling_in() {
-        let c = load("[runtime.sprites]\ncredential = \"sprites\"\n").unwrap();
-        assert_eq!(settings(&c).dial, Dial::In);
-        assert!(c.runtime.ports().is_empty());
+    fn dialling_out_is_refused_at_load() {
         for text in [
-            "listen = \"127.0.0.1:7443\"",
-            "node_address = \"203.0.113.7:443\"",
-            "server_name = \"tracon-node\"",
-            "relay = true",
+            "dial = \"out\"",
+            "dial = \"out\"\nnode_address = \"203.0.113.7:443\"\nrelay = true",
         ] {
-            for dial in ["", "dial = \"in\"\n"] {
-                let error = load(&format!("[runtime.sprites]\n{dial}{text}\n")).unwrap_err();
-                let key = text.split(' ').next().unwrap();
-                assert!(
-                    error.contains(&format!("runtime.sprites.{key} is set"))
-                        && error.contains("dial = \"out\""),
-                    "{text}: {error}"
-                );
+            let error = load(&format!(
+                "[runtime.sprites]\ncredential = \"sprites\"\n{text}\n"
+            ))
+            .unwrap_err();
+            for says in ["dial = \"out\"", "connects in", "Remove the key"] {
+                assert!(error.contains(says), "{text}: {error}");
             }
         }
         assert!(load("[runtime.sprites]\ndial = \"sideways\"\n").is_err());
     }
 
-    /// Unset, the runtime still loads: its check names what to set.
+    /// Every other key of that shape loads, changes nothing, and is named in
+    /// the log.
     #[test]
-    fn an_unset_address_loads_and_names_its_key() {
-        let c = load("[runtime.sprites]\ndial = \"out\"\n").unwrap();
-        let why = settings(&c).node_addr().unwrap_err();
-        assert!(
-            why.starts_with("runtime.sprites.node_address is not set"),
-            "{why}"
-        );
-        assert_eq!(settings(&c).listen(), DEFAULT_LISTEN);
-        assert_eq!(c.runtime.ports(), vec![("runtime.sprites.listen", 7443)]);
+    fn the_other_dialling_keys_are_ignored_and_named() {
+        let plain = load("[runtime.sprites]\ncredential = \"sprites\"\n").unwrap();
+        for (key, value) in [
+            ("dial", "\"in\""),
+            ("listen", "\"127.0.0.1:7443\""),
+            ("node_address", "\"203.0.113.7:443\""),
+            ("server_name", "\"tracon-node\""),
+            ("relay", "true"),
+        ] {
+            let line = format!("{key} = {value}\n");
+            let c = load(&format!(
+                "[runtime.sprites]\ncredential = \"sprites\"\n{line}"
+            ))
+            .unwrap();
+            assert_eq!(settings(&c), settings(&plain), "{key}");
+            assert!(c.runtime.ports().is_empty(), "{key}");
+            let mut found = Retired::default();
+            retired(&toml::from_str(&line).unwrap(), &mut found);
+            assert!(found.refused.is_none(), "{key}");
+            assert_eq!(found.ignored.len(), 1, "{key}");
+            assert!(found.ignored[0].contains(key), "{:?}", found.ignored);
+        }
     }
 }

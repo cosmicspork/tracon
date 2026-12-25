@@ -22,11 +22,8 @@ async fn home_behind_proxy(admit: &[String]) -> (String, tempfile::TempDir) {
         data_dir: dir.path().join("home"),
         cfg: hub::HubConfig::default(),
         admit: admit.to_vec(),
-        relay_domain: Some("relay.example.org".into()),
-        relay_max_streams: 4,
     })
     .unwrap();
-    assert!(home.relay.is_some(), "the relay is on with a domain");
     let app = home.router.layer(axum::middleware::from_fn(
         |req: axum::extract::Request, next: axum::middleware::Next| async move {
             let token = req
@@ -140,12 +137,10 @@ fn a_home_node_dials_its_own_listener_unless_it_names_a_hub() {
 
     let refused =
         |text: &str| Config::from_toml(text, std::path::Path::new("node.toml")).unwrap_err();
-    assert!(refused("[mesh]\nhome_relay_listen = \"0.0.0.0:443\"\n").contains("home_relay_domain"));
     assert!(refused("[mesh]\nhome_headers = { \"bad header\" = \"x\" }\n").contains("header name"));
-    assert!(refused("[mesh]\nhome_relay_domain = \"nodots\"\n").contains("not a domain"));
     assert!(refused("[mesh]\nhome_url = \"mesh.example.org\"\n").contains("http(s)"));
     let ok = Config::from_toml(
-        "[mesh]\nhome = true\nhome_listen = \"0.0.0.0:7430\"\nhome_relay_domain = \"relay.example.org\"\nhome_headers = { \"CF-Access-Client-Id\" = \"cf-id\" }\n",
+        "[mesh]\nhome = true\nhome_listen = \"0.0.0.0:7430\"\nhome_headers = { \"CF-Access-Client-Id\" = \"cf-id\" }\n",
         std::path::Path::new("node.toml"),
     )
     .unwrap();
@@ -236,8 +231,6 @@ async fn a_mesh_moves_home_and_its_members_follow_the_signed_notice() {
         data_dir: dir.path().join("home"),
         cfg: hub::HubConfig::default(),
         admit: vec![a_id.node_id()],
-        relay_domain: None,
-        relay_max_streams: 4,
     })
     .unwrap();
     tracon::mesh::move_home::set_home(tracon::mesh::move_home::HomeStores {

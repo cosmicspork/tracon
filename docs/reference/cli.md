@@ -42,21 +42,20 @@ Every `tracon` command. `--help` on any of them says more.
 | `tracon gc [--apply] [--caches] [--builder] [--legacy] [--adopt-unlabelled] [--all]` | runtime storage and images whose owner is over, the image builder's cache and its size (reclaimed only with `--builder`, and only on Apple; Podman and Kubernetes list it with the command to clear it by hand), sandboxes a remote runtime keeps (`sandbox`: this node's sprites no open session runs in, at once where their session is over, else a day old), and when the `[gc]` schedule last ran |
 | `tracon sandbox probe` | make one sandbox with a provider outside any session, connect to it, run a command, read its isolation back from the provider, and remove it |
 
-Most commands talk to the running node over its API. The node is `TRACON_URL` when it
-is set; else `http://` and `TRACON_LISTEN`, the address `serve` binds; else the address
-the node serving this state directory recorded in `<state dir>/serve.json` (ignored, with
-a warning, when the process it names is gone); else `http://127.0.0.1:7420`. Before
+Most commands talk to the running node over its API. The node is `TRACON_URL` when it is
+set; else `http://` and `TRACON_LISTEN`, the address `serve` binds; else the address the
+node serving this state directory recorded in `<state dir>/serve.json` (ignored, with a
+warning, when the process it names is gone); else `http://127.0.0.1:7420`. Before
 anything is changed, the node must be the one whose identity is in the state directory;
 one that is not is refused, with its name. The check is skipped only for a node named by
 `TRACON_URL` with `TRACON_STATE_DIR` left unset, which is how another node (through a
 port-forward, say) is driven from a machine that runs its own; with `TRACON_STATE_DIR`
 set and no identity in it, only an explicit `TRACON_URL` is written to. `TRACON_URL` and
 `TRACON_TOKEN` point the commands at a remote node. The ones that act on this machine
-itself ignore both: `setup`, `update`, `check-boundary` (which asks this machine's node only when
-that node holds the Kubernetes sandbox port or, for Sprites dialling the node through the hub relay, the
-relay stream; with no node running, the latter fails saying to start it), `service`, `enroll`, `mesh id`,
-`credential import|ls|rm`, `policy keygen|init|sign|show`, and `session show` and
-`data show`, which read a file and need no node at all. `--help` on any of them says more.
+itself ignore both: `setup`, `update`, `check-boundary` (which asks this machine's node
+only when that node holds the Kubernetes sandbox port), `service`, `enroll`, `mesh id`,
+`credential import|ls|rm`, `policy keygen|init|sign|show`, and `session show` and `data
+show`, which read a file and need no node at all. `--help` on any of them says more.
 
 Most commands work on the node's own machine with no token, because the node takes a
 loopback caller as the operator. The administrator routes never do: they take the

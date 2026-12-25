@@ -38,7 +38,6 @@ pub mod keys;
 pub mod moved;
 pub mod names;
 pub mod operator_assertion;
-pub mod relay;
 pub mod repo_record;
 pub mod setting_record;
 

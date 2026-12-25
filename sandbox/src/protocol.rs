@@ -17,9 +17,8 @@ use serde::{Deserialize, Serialize};
 /// of speaking HTTP/2 to something else.
 pub const ALPN: &[u8] = b"tracon-sandbox/1";
 
-/// The name the sandbox sends as SNI when none is configured. The pin, not the
-/// name, authenticates the node; a relay that routes by SNI can be given a
-/// per-node name instead.
+/// The name the sandbox sends as SNI. The pin, not the name, authenticates the
+/// node.
 pub const DEFAULT_SERVER_NAME: &str = "tracon-node";
 
 /// Hello and ack are each one length-prefixed JSON object, no larger than this.

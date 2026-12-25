@@ -56,8 +56,6 @@ pub struct Config {
     pub dial: Dial,
     pub pin: CertPin,
     pub token: String,
-    /// Sent as SNI; see [`DEFAULT_SERVER_NAME`].
-    pub server_name: String,
     pub keepalive: Duration,
     /// How long to keep dialling a node that is not answering yet, or to
     /// wait for it to connect to a listening sandbox.
@@ -72,7 +70,6 @@ impl Config {
             dial,
             pin,
             token: token.into(),
-            server_name: DEFAULT_SERVER_NAME.into(),
             keepalive: DEFAULT_KEEPALIVE,
             connect_timeout: Duration::from_secs(30),
             stop_grace: Duration::from_secs(5),
@@ -124,8 +121,7 @@ async fn dial(target: &Dial, within: Duration) -> Result<BoxedIo, RunError> {
     let deadline = Instant::now() + within;
     let mut delay = Duration::from_millis(50);
     loop {
-        // A WebSocket dial is several exchanges, any of which a proxy can
-        // leave unanswered; none may outlast the window.
+        // A connection left unanswered may not outlast the window.
         let left = deadline.saturating_duration_since(Instant::now());
         let attempt = match tokio::time::timeout(left, target.connect()).await {
             Ok(attempt) => attempt,
@@ -220,22 +216,20 @@ type TlsStream = tokio_rustls::client::TlsStream<BoxedIo>;
 /// TLS against the pin, the hello with `credential`, the node's ack, then
 /// HTTP/2 with the roles reversed.
 async fn handshake(
-    config: &Config,
     client: Arc<rustls::ClientConfig>,
     io: BoxedIo,
     credential: &str,
 ) -> Result<Connected, RunError> {
-    let tls = tls_connect(config, client, io).await?;
+    let tls = tls_connect(client, io).await?;
     prove(tls, credential).await
 }
 
 /// TLS against the pin: the peer is the node once this has passed.
 async fn tls_connect(
-    config: &Config,
     client: Arc<rustls::ClientConfig>,
     io: BoxedIo,
 ) -> Result<TlsStream, RunError> {
-    let server_name = rustls::pki_types::ServerName::try_from(config.server_name.clone())
+    let server_name = rustls::pki_types::ServerName::try_from(DEFAULT_SERVER_NAME)
         .map_err(|e| RunError::Tls(e.to_string()))?;
     let tls = tokio_rustls::TlsConnector::from(client)
         .connect(server_name, io)
@@ -304,7 +298,7 @@ async fn connect(
     handshake_within: Duration,
 ) -> Result<Connected, RunError> {
     let io = dial(&config.dial, within).await?;
-    tokio::time::timeout(handshake_within, handshake(config, client, io, credential))
+    tokio::time::timeout(handshake_within, handshake(client, io, credential))
         .await
         .map_err(|_| RunError::Handshake("timed out".into()))?
 }
@@ -445,7 +439,6 @@ impl Listening {
         let handshaking = Arc::default();
         let accepting = tokio::spawn(accept_node(
             listener,
-            config.clone(),
             client,
             expected,
             send,
@@ -495,13 +488,11 @@ async fn next_incoming(listening: &mut Option<&mut Listening>) -> Incoming {
 /// rate.
 async fn accept_node(
     listener: UnixListener,
-    config: Config,
     client: Arc<rustls::ClientConfig>,
     expected: watch::Receiver<String>,
     send: mpsc::Sender<Incoming>,
     handshaking: Arc<std::sync::Mutex<Option<Instant>>>,
 ) {
-    let config = Arc::new(config);
     let mut pending = JoinSet::new();
     let mut strangers = Strangers::default();
     loop {
@@ -515,14 +506,14 @@ async fn accept_node(
                         continue;
                     }
                 };
-                let (config, client, expected, send) =
-                    (config.clone(), client.clone(), expected.clone(), send.clone());
+                let (client, expected, send) =
+                    (client.clone(), expected.clone(), send.clone());
                 let deadline = Instant::now() + HANDSHAKE_WITHIN;
                 *handshaking.lock().unwrap() = Some(deadline);
                 pending.spawn(async move {
                     let tls = match tokio::time::timeout_at(
                         deadline,
-                        tls_connect(&config, client, Box::new(stream)),
+                        tls_connect(client, Box::new(stream)),
                     )
                     .await
                     {

@@ -3572,7 +3572,6 @@ dependencies = [
  "rusqlite",
  "rust-embed",
  "rustix",
- "rustls",
  "serde",
  "serde_json",
  "sha1",
@@ -3666,7 +3665,6 @@ name = "tracon-hub"
 version = "0.80.0"
 dependencies = [
  "axum",
- "futures-util",
  "hex",
  "rand_core 0.6.4",
  "serde",
@@ -3675,7 +3673,6 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-stream",
- "tokio-tungstenite",
  "tower",
  "tower-http",
  "tracing",
@@ -3725,11 +3722,9 @@ dependencies = [
  "thiserror 2.0.20",
  "tokio",
  "tokio-rustls",
- "tokio-tungstenite",
  "tokio-util",
  "tracing",
  "tracing-subscriber",
- "webpki-roots",
 ]
 
 [[package]]

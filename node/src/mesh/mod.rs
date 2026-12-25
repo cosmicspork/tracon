@@ -14,7 +14,6 @@ pub mod lag;
 pub mod mirror;
 pub mod move_home;
 pub mod review_events;
-pub mod sandbox_relay;
 
 use serde::Serialize;
 

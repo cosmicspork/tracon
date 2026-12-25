@@ -1499,13 +1499,13 @@ async fn main() -> Result<()> {
 }
 
 /// `tracon check-boundary`: the checks run here, or, where this host's
-/// serving node holds what they need (a Kubernetes node's sandbox port, a
-/// hub relay stream), by that node, which is asked over its loopback API.
+/// serving node holds what they need (a Kubernetes node's sandbox port),
+/// by that node, which is asked over its loopback API.
 /// Either way the same lines and the same exit status.
 async fn check_boundary(deep: bool) -> Result<()> {
     let cfg = boundary_config()?;
     let checked = match serving_node_holds(&cfg) {
-        Some(Held::Port(port)) => match running_node().await? {
+        Some(port) => match running_node().await? {
             Some(url) => {
                 eprintln!(
                     "port {port} is taken by the node serving its sandboxes here: \
@@ -1514,16 +1514,6 @@ async fn check_boundary(deep: bool) -> Result<()> {
                 serving_node_check(deep).await?
             }
             None => local_boundary_check(&cfg, deep).await,
-        },
-        Some(Held::Stream(why)) => match running_node().await? {
-            Some(url) => {
-                eprintln!("{why}: asking it ({url}) to run the checks");
-                serving_node_check(deep).await?
-            }
-            None => anyhow::bail!(
-                "{why}, so that node runs these checks: start it (`tracon serve`, or its \
-                 service) and run `tracon check-boundary` again, which asks it"
-            ),
         },
         None => local_boundary_check(&cfg, deep).await,
     };
@@ -1575,39 +1565,16 @@ async fn local_boundary_check(cfg: &config::Config, deep: bool) -> serde_json::V
     serde_json::json!({ "checks": report, "providers": providers })
 }
 
-/// What only the node serving on this host holds of what the checks need.
-#[derive(Debug, PartialEq)]
-enum Held {
-    /// The one port the runtime listens on for every sandbox, taken by the
-    /// serving node, so this process cannot listen there to run the checks.
-    Port(u16),
-    /// A stream to the hub only `tracon serve` holds, whatever is running
-    /// (`Driver::checked_by_serving_node`): why, as it says it.
-    Stream(String),
-}
-
-/// Whether a runtime `cfg` declares needs the serving node for its checks:
-/// one whose sandboxes reach the node only through what that process holds,
-/// or one whose fixed sandbox port (`Driver::sandbox_port`) a serving node
-/// has taken. Where each sandbox gets a socket of its own, a serving node
-/// holds none.
-fn serving_node_holds(cfg: &config::Config) -> Option<Held> {
+/// The one port a runtime `cfg` declares listens on for every sandbox
+/// (`Driver::sandbox_port`), where the node serving on this host has taken
+/// it, so this process cannot listen there to run the checks. Where each
+/// sandbox gets a socket of its own, a serving node holds none.
+fn serving_node_holds(cfg: &config::Config) -> Option<u16> {
     let shared = std::sync::Arc::new(cfg.clone());
-    let drivers: Vec<_> = cfg
-        .runtime
-        .all()
-        .iter()
-        .map(|runtime| (runtime.def.build)(&shared, &Default::default()))
-        .collect();
-    drivers
-        .iter()
-        .find_map(|driver| driver.checked_by_serving_node().map(Held::Stream))
-        .or_else(|| {
-            drivers.iter().find_map(|driver| {
-                let port = driver.sandbox_port()?;
-                port_in_use(SocketAddr::from(([0, 0, 0, 0], port))).then_some(Held::Port(port))
-            })
-        })
+    cfg.runtime.all().iter().find_map(|runtime| {
+        let port = (runtime.def.build)(&shared, &Default::default()).sandbox_port()?;
+        port_in_use(SocketAddr::from(([0, 0, 0, 0], port))).then_some(port)
+    })
 }
 
 /// The runtimes `tracon sandbox probe --provider` takes, as a sentence
@@ -7086,37 +7053,6 @@ mod tests {
         drop(held);
         assert!(!super::port_in_use(addr));
         assert!(!super::port_in_use("127.0.0.1:0".parse().unwrap()));
-    }
-
-    /// Sprites reached through the hub relay are checked by the serving
-    /// node, which alone holds the relay stream; reached at an address of
-    /// their own, or connected in to, here as any runtime with nothing held.
-    #[test]
-    fn a_relay_reached_runtime_is_checked_by_the_serving_node() {
-        let load = |text: &str| {
-            tracon::config::Config::from_toml(text, std::path::Path::new("node.toml")).unwrap()
-        };
-        let relayed = load(
-            "[runtime.sprites]\ncredential = \"sprites\"\ndial = \"out\"\nrelay = true\n\
-             listen = \"127.0.0.1:0\"\n[mesh.sandbox_relay]\nenabled = true\n\
-             target = \"127.0.0.1:0\"\n",
-        );
-        match super::serving_node_holds(&relayed) {
-            Some(super::Held::Stream(why)) => {
-                assert!(why.contains("runtime.sprites.relay"), "{why}")
-            }
-            other => panic!("{other:?}"),
-        }
-        let direct = load(
-            "[runtime.sprites]\ncredential = \"sprites\"\ndial = \"out\"\n\
-             node_address = \"1.1.1.1:7443\"\nlisten = \"127.0.0.1:0\"\n",
-        );
-        assert_eq!(super::serving_node_holds(&direct), None);
-        let dialled_in = load(
-            "[runtime.sprites]\ncredential = \"sprites\"\n[mesh.sandbox_relay]\n\
-             enabled = true\ntarget = \"127.0.0.1:0\"\n",
-        );
-        assert_eq!(super::serving_node_holds(&dialled_in), None);
     }
 
     /// `sandbox probe --provider` takes, and its help lists, every driver.

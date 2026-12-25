@@ -206,15 +206,9 @@ const SHARED: &[KeySpec] = &[
     restart("mesh.stream_max_response_bytes"),
     restart("mesh.stream_max_concurrent"),
     restart("mesh.renew_credentials"),
-    // [mesh.sandbox_relay]
-    restart("mesh.sandbox_relay.enabled"),
-    restart("mesh.sandbox_relay.target"),
-    restart("mesh.sandbox_relay.max_streams"),
     restart("mesh.home"),
     restart("mesh.home_listen"),
     restart("mesh.home_headers.*"),
-    restart("mesh.home_relay_domain"),
-    restart("mesh.home_relay_listen"),
     restart("mesh.home_retain_days"),
     live("mesh.home_url"),
     // [[repo]]: replaced whole when saved (`Config::repos`).
