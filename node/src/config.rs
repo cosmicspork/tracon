@@ -425,25 +425,6 @@ fn node_ports(config: &Config) -> Vec<(&'static str, u16)> {
     taken
 }
 
-/// The tables an older `node.toml` may still carry for OpenCode, which is
-/// gone: its native interface (`[ui]`) and its plugin approvals
-/// (`[launch]`). Ignored either way, and worth one line in the log rather
-/// than silence.
-fn retired_opencode_sections(text: &str) -> Vec<&'static str> {
-    let Ok(value) = toml::from_str::<toml::Value>(text) else {
-        return Vec::new();
-    };
-    ["ui", "launch"]
-        .into_iter()
-        .filter(|key| {
-            value
-                .get(*key)
-                .and_then(toml::Value::as_table)
-                .is_some_and(|t| !t.is_empty())
-        })
-        .collect()
-}
-
 /// What a `[qa]` table in an older `node.toml` still configures, if anything.
 /// The feature is gone and the table is ignored, but a configured target is
 /// worth one line in the log rather than silence.
@@ -877,6 +858,10 @@ pub struct McpServer {
     /// How long one call may take. Zero takes the default.
     #[serde(skip_serializing_if = "is_zero")]
     pub timeout_secs: u64,
+    /// Also offer its tools to agents through a `[remote]` gateway, on the
+    /// same channels, each call decided by the same lists and policy.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub remote: bool,
 }
 
 impl McpServer {
@@ -3053,11 +3038,8 @@ impl Github {
 pub struct Harness {
     /// The default harness: `claude` or `native`. A session's harness follows
     /// its model's credential, so this only breaks a tie. An unknown id
-    /// refuses to start. A `node.toml` that still names a retired harness
-    /// (`omp`, `opencode`) is migrated to `claude` as it loads
-    /// (`crate::legacy::migrate_config`); a config that names one anyway is
-    /// refused with the migration path rather than a bare refusal
-    /// (`crate::adapter::retired_message`).
+    /// refuses to start, and a retired one (`omp`, `opencode`) is refused
+    /// naming what replaced it (`crate::adapter::retired_message`).
     pub id: String,
     /// The tools a session may use at all, by the harness's own names. Empty
     /// means the adapter's default set, which is the default here: for Claude
@@ -4069,17 +4051,6 @@ impl Config {
     pub fn try_load_from(path: &Path) -> Result<Self, String> {
         match std::fs::read_to_string(path) {
             Ok(text) => {
-                // Before parsing into the struct: the retired harness is a
-                // value the struct accepts and the node then refuses, and
-                // every load — `serve`'s and `setup`'s alike — should see the
-                // file the node can run.
-                let text = match crate::legacy::migrate_config(&text) {
-                    Some(migration) => {
-                        crate::legacy::apply_config_migration(path, &migration);
-                        migration.text
-                    }
-                    None => text,
-                };
                 let text = runtimes_migration::migrate_file(path, text);
                 let text = limits::migrate_file(path, text);
                 let text = crate::catalogue::strip_removed_keys_file(path, text);
@@ -4181,12 +4152,6 @@ impl Config {
                 path.display()
             );
         }
-        for section in retired_opencode_sections(text) {
-            tracing::warn!(
-                "{}: [{section}] is ignored; it configured the OpenCode harness, which was removed",
-                path.display()
-            );
-        }
         for key in retired_relay_keys(text) {
             tracing::warn!(
                 "{}: {key} configured the hub's sandbox relay, which was removed; it is \
@@ -4264,15 +4229,21 @@ impl Config {
     }
 }
 
-/// `text` as a start reads it, without writing anything: the retired
-/// harness, the runtimes and the old limit spellings migrated in memory, as
-/// a start migrates the file itself.
+/// Where a migration keeps the original of the `node.toml` it rewrites:
+/// `node.toml.pre-<migration>`, beside the file.
+pub fn config_backup_path(path: &Path, migration: &str) -> PathBuf {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "node.toml".into());
+    path.with_file_name(format!("{name}.pre-{migration}"))
+}
+
+/// `text` as a start reads it, without writing anything: the runtimes and
+/// the old limit spellings migrated in memory, as a start migrates the file
+/// itself.
 pub fn migrated_text(text: &str) -> String {
-    let text = match crate::legacy::migrate_config(text) {
-        Some(migration) => migration.text,
-        None => text.to_string(),
-    };
-    let text = runtimes_migration::migrate(&text).map_or(text, |(migrated, _)| migrated);
+    let text = runtimes_migration::migrate(text).map_or(text.to_string(), |(migrated, _)| migrated);
     limits::migrate(&text).map_or(text, |(migrated, _)| migrated)
 }
 
@@ -5214,15 +5185,24 @@ base = "coding-base-2"
         assert!(!written.contains("run_containers"), "{written}");
     }
 
-    /// The OpenCode harness's own tables still load, and are named rather
-    /// than silently dropped.
+    /// The tables the removed OpenCode harness had do not stop a node.
     #[test]
-    fn retired_opencode_sections_still_load_and_are_named() {
+    fn a_file_with_the_opencode_harnesss_tables_still_loads() {
         let text = "[ui]\nopencode_listen = \"127.0.0.1:7423\"\n\n[launch]\nplugins = [\"a@1\"]\n";
-        toml::from_str::<Config>(text).expect("an old [ui] or [launch] must not stop the node");
-        assert_eq!(retired_opencode_sections(text), ["ui", "launch"]);
-        assert!(retired_opencode_sections("[ui]\n").is_empty());
-        assert!(retired_opencode_sections("[review]\nmax_files = 1\n").is_empty());
+        Config::from_toml(text, Path::new("node.toml")).unwrap();
+    }
+
+    /// A retired harness is refused at load by name, with the ones that
+    /// replaced it.
+    #[test]
+    fn a_retired_harness_id_is_refused_at_load_naming_its_replacements() {
+        for retired in crate::adapter::RETIRED {
+            let text = format!("[harness]\nid = \"{retired}\"\n");
+            let error = Config::from_toml(&text, Path::new("node.toml")).unwrap_err();
+            for named in [&format!("`{retired}`"), "\"claude\"", "\"native\""] {
+                assert!(error.contains(named), "{error}");
+            }
+        }
     }
 
     /// A server name that could run into the separator, an address that is

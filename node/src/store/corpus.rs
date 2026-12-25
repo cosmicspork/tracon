@@ -554,6 +554,50 @@ impl Store {
         Ok(rows)
     }
 
+    /// Every item of every channel this node holds, closed ones included and
+    /// deleted ones not, oldest first: what `tracon work export` prints.
+    /// Each has its project whole and its dependencies by id, so it reads on
+    /// its own where the ledger is not.
+    pub fn work_export(&self) -> Result<Vec<Value>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT w.*, p.name AS project_name, p.remote_url AS project_remote,
+                    (SELECT s.id FROM session s
+                      WHERE s.work_item_id = w.id AND s.phase != 'review'
+                        AND s.state NOT IN ('closed', 'killed_budget', 'failed')
+                      ORDER BY s.created_ms LIMIT 1) AS holder
+               FROM work_item w LEFT JOIN project p ON p.id = w.project_id
+              WHERE w.deleted = 0 ORDER BY w.created_ms, w.id",
+        )?;
+        let rows = stmt
+            .query_map([], |r| {
+                let w = work_from_row(r)?;
+                let name: Option<String> = r.get("project_name")?;
+                let remote: Option<String> = r.get("project_remote")?;
+                let holder: Option<String> = r.get("holder")?;
+                Ok(json!({
+                    "id": w.id,
+                    "channel": w.channel,
+                    "title": w.title,
+                    "body": w.body,
+                    "state": w.state,
+                    "priority": w.priority,
+                    "project": w.project_id.map(|id| json!({
+                        "id": id, "name": name, "repo_remote": remote,
+                    })),
+                    "deps": w.deps,
+                    "holder": holder,
+                    "change": w.change_url.map(|url| json!({
+                        "url": url, "state": w.change_state,
+                    })),
+                    "created_ms": w.created_ms,
+                    "updated_ms": w.updated_ms,
+                }))
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
     /// Every live item on a channel (optionally one project), unordered.
     pub fn work_list(&self, channel: &str, project_id: Option<&str>) -> Result<Vec<WorkItem>> {
         let conn = self.conn.lock().unwrap();

@@ -581,35 +581,6 @@ enum SessionCommand {
         jsonl: bool,
     },
 
-    /// Put every session that ran a retired harness away read-only.
-    ///
-    /// The migration step when a harness is retired. Each session keeps its
-    /// harness identity and version, its transcript, its evidence and its
-    /// workspace; what it loses is the ability to run, which it had already
-    /// lost when the harness was removed. Pending approvals on them are
-    /// closed, because nothing can answer them. Idempotent.
-    ArchiveLegacy {
-        /// The retired harness id. Defaults to every harness this build no
-        /// longer has.
-        #[arg(long)]
-        harness: Option<String>,
-    },
-    /// Carry an archived session's work forward under a supported harness.
-    ///
-    /// A new session, with a new id, on the same workspace and branch,
-    /// recording where it came from and opening with an explicit handoff
-    /// note. The archived session is untouched and stays readable.
-    Reopen {
-        id: String,
-        /// The harness the new session runs: either supported one, since the
-        /// node holds an image for each.
-        #[arg(long, default_value = "claude")]
-        harness: String,
-        /// The model it runs (`provider/model`). Defaults to the archived
-        /// session's.
-        #[arg(long)]
-        model: Option<String>,
-    },
     /// Carry on a session a node restart cut off: a new session on the same
     /// workspace, branch and harness, opening with a handoff note.
     Continue { id: String },
@@ -797,6 +768,9 @@ enum WorkCommand {
         #[arg(long)]
         project: Option<String>,
     },
+    /// Print every item of every channel, closed ones included, as one JSON
+    /// object a line.
+    Export,
     /// Show one item, its sessions, and what was discovered from it.
     /// Ids here and below may be a unique prefix or the `task-…` name `ls` prints.
     Show {
@@ -1304,14 +1278,6 @@ async fn main() -> Result<()> {
                         boundary::reconcile::exclusive(backend.setup(&cfg, rebuild)).await??;
                         println!("{} boundary is in place", backend.kind());
                     }
-                }
-            }
-            // A credential with no client left is a credential nobody is
-            // watching. Retired by name, and said out loud rather than
-            // quietly: the broker is untouched.
-            for artifact in tracon::legacy::retire_credentials() {
-                if artifact.removed {
-                    println!("removed {} — {}", artifact.path.display(), artifact.what);
                 }
             }
             Ok(())
@@ -3933,79 +3899,6 @@ async fn session_command(cmd: SessionCommand) -> Result<()> {
             println!("\n`--jsonl` prints every record, evidence included.");
             Ok(())
         }
-        SessionCommand::ArchiveLegacy { harness } => {
-            let body = harness.map(|h| serde_json::json!({ "harness": h }));
-            let v = node_call(Method::POST, "/api/sessions/archive-legacy", body, None).await?;
-            let harness = v["harness"].as_str().unwrap_or("");
-            let archived = v["archived"].as_i64().unwrap_or_default();
-            if archived == 0 {
-                println!("No {harness} sessions left to archive.");
-                return Ok(());
-            }
-            println!("Archived {archived} {harness} session(s), read-only:");
-            for row in v["sessions"].as_array().cloned().unwrap_or_default() {
-                println!(
-                    "  {}  {:<12} {:<28} {}",
-                    row["id"].as_str().unwrap_or(""),
-                    row["channel"].as_str().unwrap_or(""),
-                    row["branch"].as_str().unwrap_or(""),
-                    row["harness"].as_str().unwrap_or("")
-                );
-            }
-            let closed = v["approvals_closed"].as_i64().unwrap_or_default();
-            if closed > 0 {
-                println!("\nClosed {closed} pending approval(s): nothing can answer them now.");
-            }
-            let kept = v["workspaces_retained"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default();
-            if !kept.is_empty() {
-                println!("\nWorkspaces kept on this node ({}):", kept.len());
-                for path in kept.iter().take(20) {
-                    println!("  {}", path.as_str().unwrap_or(""));
-                }
-            }
-            let elsewhere = v["workspaces_elsewhere"].as_u64().unwrap_or_default();
-            if elsewhere > 0 {
-                println!(
-                    "\n{elsewhere} more workspace(s) recorded for these sessions are not on this node \
-                     (held by another node, or gone)."
-                );
-            }
-            println!(
-                "\nThese sessions stay readable and can never be launched again.\n\
-                 Carry one forward with `tracon session reopen <id> --harness claude` (or `native`)."
-            );
-            Ok(())
-        }
-        SessionCommand::Reopen { id, harness, model } => {
-            let id = session_resolve(&id).await?;
-            let v = node_call(
-                Method::POST,
-                &format!("/api/sessions/{id}/reopen"),
-                Some(serde_json::json!({ "harness": harness, "model": model })),
-                None,
-            )
-            .await?;
-            println!(
-                "reopened {id} as {} on {}",
-                v["id"].as_str().unwrap_or("?"),
-                v["branch"].as_str().unwrap_or("?")
-            );
-            println!("  harness      {harness}");
-            println!("  model        {}", v["model"].as_str().unwrap_or(""));
-            println!("  workspace    {}", v["repo_path"].as_str().unwrap_or(""));
-            println!(
-                "  continues    {}",
-                v["continued_from"].as_str().unwrap_or("")
-            );
-            println!(
-                "\nThe new session opens with a handoff note: it inherits the workspace, \
-                 not the old session's context."
-            );
-            Ok(())
-        }
         SessionCommand::Fork {
             id,
             to,
@@ -5717,6 +5610,19 @@ async fn work_command(cmd: WorkCommand) -> Result<()> {
             for i in v["items"].as_array().cloned().unwrap_or_default() {
                 println!("{}", work_line(&i, &names));
             }
+            Ok(())
+        }
+        WorkCommand::Export => {
+            use std::io::Write;
+            let v = node_call(Method::GET, "/api/work/export", None, None).await?;
+            let items = v["items"]
+                .as_array()
+                .ok_or_else(|| anyhow::anyhow!("the node did not answer with its items"))?;
+            let mut out = std::io::stdout().lock();
+            for item in items {
+                writeln!(out, "{item}")?;
+            }
+            out.flush()?;
             Ok(())
         }
         WorkCommand::Ready { channel, project } => {

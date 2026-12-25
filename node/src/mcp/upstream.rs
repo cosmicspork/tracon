@@ -895,6 +895,7 @@ impl Registry {
                     "name": server.name,
                     "url": server.url,
                     "channels": server.channels,
+                    "remote": server.remote,
                     "credential": server.credential,
                     "listed": listing.is_some_and(|l| l.fetched.is_some()),
                     "listed_secs_ago": listing.and_then(|l| l.fetched).map(|at| at.elapsed().as_secs()),

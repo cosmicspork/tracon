@@ -652,6 +652,7 @@ const MCP_SERVERS = {
       name: 'linear',
       url: 'https://mcp.linear.app/mcp',
       channels: ['personal'],
+      remote: true,
       credential: 'linear',
       listed: true,
       listed_secs_ago: 140,

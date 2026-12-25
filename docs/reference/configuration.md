@@ -65,8 +65,7 @@ node_name = "<hostname>"            # how this node is named in the mesh
 [harness]
 id = "claude"                       # "claude" or "native": the harness for a model the node cannot
                                     # classify; the rest follow their credential. An unknown id
-                                    # refuses to start; a retired one (omp, opencode) is migrated to
-                                    # "claude" as the file loads, with the original kept beside it
+                                    # refuses to start; so does a retired one (omp, opencode)
                                     # (docs/RECOVERY.md).
 version = "2.1.335"                 # pinned; empty means the version this node's release
                                     # carries. Checked twice — `--version` in the runner, and the
@@ -556,6 +555,8 @@ driver = "podman"                   # after its driver (podman, apple, kubernete
 # deny = ["delete_*"]               # refused. Deny wins over ask, ask over allow; a tool no list names
                                     # is asked unless a policy rule allows `<name>__<tool>` by name
 # timeout_secs = 60                 # how long one call may take
+# remote = false                    # true also offers its tools to agents through a `[remote]` gateway,
+                                    # on the channels above, decided by the same lists and policy
 
 # [[provider_cli]]                  # a provider's command-line tool the node runs on its own host for
                                     # an agent (`provider_cli_run`), which names only the tool and its

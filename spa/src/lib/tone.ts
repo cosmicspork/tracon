@@ -53,6 +53,7 @@ export function sessionIcon(session: Pick<Session, 'state' | 'end_reason' | 'pha
       return ICON.failed
     case 'closed':
       if (session.end_reason === 'phase_done') return session.phase === 'plan' ? ICON.plan_update : ICON.merged
+      if (session.end_reason === 'merged') return ICON.merged
       return sessionTone(session) === 'crit' ? ICON.failed : ICON.closed
     case 'suspended':
       return ICON.merged
@@ -105,6 +106,8 @@ function stateLabel(session: Session): string {
                 ? 'Continued'
             : session.end_reason === 'item_close'
               ? 'Ended · task closed'
+            : session.end_reason === 'merged'
+              ? 'Ended · merged'
             : session.end_reason === 'change_landed'
               ? 'Ended · change landed'
               : session.end_reason === 'phase_done'

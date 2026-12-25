@@ -3039,6 +3039,23 @@
     {
       "admin": true,
       "apply": "live",
+      "array": "mcp_server",
+      "editable": true,
+      "editable_at_node": true,
+      "editable_by_peer": true,
+      "exec_path": false,
+      "fs_path": false,
+      "key": "mcp_server.remote",
+      "path": null,
+      "secret": false,
+      "shape": {
+        "kind": "bool",
+        "optional": false
+      }
+    },
+    {
+      "admin": true,
+      "apply": "live",
       "array": "provider_cli",
       "editable": true,
       "editable_at_node": true,

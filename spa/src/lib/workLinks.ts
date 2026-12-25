@@ -19,6 +19,7 @@ const ENDED: Record<string, string> = {
   provider_exhausted: 'provider exhausted',
   harness_died: 'harness died',
   moved: 'moved to another node',
+  merged: 'its change merged',
   change_landed: 'its change landed',
   continued: 'continued',
   error: 'failed',
