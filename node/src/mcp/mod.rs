@@ -573,8 +573,8 @@ pub enum Audience {
     Session(crate::session::Phase),
     External,
     /// An agent through a `[remote]` gateway: [`Tools::REMOTE_TOOLS`] and
-    /// the channel's plugins' tools, never a `[[mcp_server]]`'s
-    /// ([`Tools::remote_offers`] narrows that further).
+    /// the channel's plugins' tools, and a `[[mcp_server]]`'s only where its
+    /// entry says `remote = true` (`Tools::audience_offers`).
     Remote,
 }
 
@@ -646,7 +646,8 @@ impl Audience {
             Self::Remote => format!(
                 "{name} is not offered to a remote agent: an agent off the node's host reads \
                  and writes the channel's issues, work items, documents, memories and plugins, and \
-                 nothing that manages the node, its sessions, reviews or checks"
+                 the MCP servers whose [[mcp_server]] entry says remote = true; nothing that \
+                 manages the node, its sessions, reviews or checks"
             ),
         }
     }
@@ -880,7 +881,8 @@ impl Tools {
     ];
 
     /// What an agent through a `[remote]` gateway is offered, besides the
-    /// channel's plugins' tools: the channel's content, read and written as
+    /// tools of the channel's plugins and of each `[[mcp_server]]` with
+    /// `remote = true`: the channel's content, read and written as
     /// the policy decides. Issues on the forge, documents (not deleted or
     /// archived), memories, the channel's work items (read, filed and edited,
     /// never closed or deleted), and how a call the policy asked about came
@@ -912,21 +914,21 @@ impl Tools {
     ];
 
     /// Whether `audience` is offered `name` here: as [`Audience::offers`],
-    /// and for a remote agent, a namespaced tool only when it is a plugin's,
-    /// not a `[[mcp_server]]`'s.
+    /// and for a remote agent, a `[[mcp_server]]`'s tool only when its entry
+    /// offers it to them.
     fn audience_offers(&self, audience: Audience, name: &str) -> bool {
-        audience.offers(name) && (audience != Audience::Remote || !self.is_mcp_server_tool(name))
+        audience.offers(name) && (audience != Audience::Remote || !self.withheld_from_remote(name))
     }
 
-    /// Whether `name` is one of a `[[mcp_server]]`'s tools.
-    fn is_mcp_server_tool(&self, name: &str) -> bool {
+    /// Whether `name` is a tool of a `[[mcp_server]]` with no `remote = true`.
+    fn withheld_from_remote(&self, name: &str) -> bool {
         name.split_once(upstream::SEPARATOR)
             .is_some_and(|(prefix, _)| {
                 self.cfg
                     .live()
                     .mcp_server
                     .iter()
-                    .any(|server| server.name == prefix)
+                    .any(|server| server.name == prefix && !server.remote)
             })
     }
 
@@ -4840,11 +4842,15 @@ impl Tools {
         };
         let ctx = self.approval_call_context(access, &approval);
         // A remote agent's call runs only while its gateway still admits it
-        // on the channel: one taken out of `[remote]` since leaves nothing
-        // behind to run. Refusing the card stays possible.
+        // on the channel, and only a tool still offered to remote agents: one
+        // taken out of `[remote]`, or an MCP server whose `remote` is off,
+        // since leaves nothing behind to run. Refusing the card stays possible.
         if ctx.is_remote() && answer.option_id.starts_with("allow") {
             if let Err(error) = access.manager.caller_active(&ctx) {
                 return Err(rejected(&error.to_string()));
+            }
+            if !self.audience_offers(Audience::Remote, &approval.tool) {
+                return Err(rejected(&Audience::Remote.refusal(&approval.tool)));
             }
         }
         // What runs is the operator's rewrite, and a refusal is final whoever

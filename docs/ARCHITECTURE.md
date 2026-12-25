@@ -1166,7 +1166,8 @@ signed (`crate::remote`), never loopback, and puts the verified identity on the
 request; `Caller::Remote` carries it, with the lane `remote:<gateway>/<sub>`
 derived from it. It goes through the same `serve` and is logged like an external
 call, under `caller = "remote"`. `Audience::Remote` is a positive list
-(`Tools::REMOTE_TOOLS`) plus the channel's plugins' tools; approvals are keyed
+(`Tools::REMOTE_TOOLS`) plus the tools of the channel's plugins and of each
+`[[mcp_server]]` whose entry says `remote = true`; approvals are keyed
 and read per remote lane. The node-local `remote_stopped` binding fences it apart
 from `external_stopped`.
 

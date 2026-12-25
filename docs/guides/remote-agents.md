@@ -38,12 +38,16 @@ grants as every other call:
 - every tool of the channel's plugins, each as its plugin's entry and the
   policy decide (a plugin sees an `agent` caller whose harness is
   `remote:<gateway>`);
+- every tool of an `[[mcp_server]]` whose entry says `remote = true`, on the
+  channels the entry lists, each call decided as for a harness you run: a signed
+  denial, then the entry's `deny`, `ask` and `allow`, and a tool nobody names is
+  asked;
 - `approval_status`, for a call the policy asked you about.
 
 Nothing that manages the node or runs work on it is offered, and a call to one
 is refused by name: no sessions, reviews or verdicts, checks (`check_run`, the
 forge's CI and pipelines), repository setup, a provider's CLI, the stash, egress
-or `web_fetch`, and no `[[mcp_server]]` tools.
+or `web_fetch`, and no tools of an `[[mcp_server]]` without `remote = true`.
 
 What a remote agent asks for is its own. Its cards are keyed by its lane, so the
 same call from another agent is another card; `approval_status` finds only its

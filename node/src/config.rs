@@ -865,6 +865,10 @@ pub struct McpServer {
     /// How long one call may take. Zero takes the default.
     #[serde(skip_serializing_if = "is_zero")]
     pub timeout_secs: u64,
+    /// Also offer its tools to agents through a `[remote]` gateway, on the
+    /// same channels, each call decided by the same lists and policy.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub remote: bool,
 }
 
 impl McpServer {

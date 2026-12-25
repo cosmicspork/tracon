@@ -19,7 +19,9 @@ its `allow` list runs it unattended (only while the policy bundle is valid). A t
 no list names is asked, unless a policy rule allows `<name>__<tool>` by name. An
 asked call is an approval like any other, holding the exact arguments the session
 sent, and runs once you allow it. A server that cannot be reached is reported to
-the caller, not put to you. `GET /api/mcp-servers` lists each server, whether it
+the caller, not put to you. An agent that comes through a `[remote]` gateway is offered
+its tools only where the entry says `remote = true` (see [Remote agents](remote-agents.md)),
+which Settings shows on each server. `GET /api/mcp-servers` lists each server, whether it
 could be listed, and how a call to each tool is answered now. Only streamable HTTP
 is supported; a stdio server is not.
 
