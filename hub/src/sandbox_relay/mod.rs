@@ -1,5 +1,5 @@
 //! The sandbox relay: TLS the hub does not terminate. A sandbox reaches it two
-//! ways: a TCP connection to the relay listener (`TRACON_HUB_RELAY_ADDR`), or
+//! ways: a TCP connection to the relay listener (`[mesh] home_relay_listen`), or
 //! a WebSocket to [`proto::relay::CONNECT_PATH`] on the hub's own URL, which
 //! works behind a proxy that terminates TLS and passes only HTTP; that
 //! carries the same bytes in binary messages ([`ws_bytes`]). Either way the
@@ -598,7 +598,6 @@ mod tests {
             relay.members.clone(),
             crate::HubConfig::default(),
             Arc::new(crate::pokes::PokeHub::new()),
-            None,
         );
         state.relay = Some(relay.clone());
         let app = crate::app_with_state(state);

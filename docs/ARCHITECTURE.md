@@ -71,7 +71,7 @@ boundary like any other harness.
 - One operator. Every node answers to a single operator identity, and what a node
   holds (credentials, repositories, documents) is decided by the channels it is given.
   The always-on node is the mesh's meeting point: with `[mesh] home = true` it serves
-  the hub's routes itself (*The hub*, below), and *Mesh frames* describes what runs.
+  the hub's routes (*The hub*, below), and *Mesh frames* describes what runs.
 - Build on the existing ledger, documents, workspace snapshots, evidence, scoped grants
   and launch manifests. Do not replace the store, and keep any agent loop out of the
   node: `tracon-agent` is a separate harness binary run inside the boundary.
@@ -98,7 +98,7 @@ homelab node keeps running the hub and serving the phone.
 
 ```
                         ┌──────────────────────┐
-                        │  hub (cluster)       │
+                        │  hub (home node)     │
                         │  always-on, relays   │
                         │  ciphertext          │
                         └──────────┬───────────┘
@@ -1197,7 +1197,7 @@ Bundles are signed with a key never present on the hub, so a compromised hub can
 serve stale policy but not new policy.
 
 **Administration is an explicit operator capability, not a loopback exemption.**
-Mesh admission, removal, and hub-key sharing, starting, joining and leaving a mesh,
+Mesh admission and removal, starting, joining and leaving a mesh,
 and every `node.toml` edit accept authenticated administrators from the remote UI,
 each confirmed there with a passkey (see [Reaching a node](#reaching-a-node)). So are
 policy signing and installation, on any node that holds the operator key (below).
@@ -2073,35 +2073,34 @@ review content, and nothing else of it.
 
 ## The hub
 
-A peer with a role, not a service tier: relay (routes ciphertext frames, keyed per
-channel) and replica/processor (ordering, the nightly batch, for channels it was
-explicitly handed). Both halves are one binary; the relay half never needs plaintext
-and the work channel never gives it any.
+A role, not a service tier: it routes sealed frames, keyed per channel, and orders them.
+It holds no channel key and opens nothing. Each node batches the memories of the channels
+it holds.
 
-**The hub can be the always-on node (home).** `[mesh] home = true` makes `tracon serve`
-open the hub's stores under `<state>/home` and serve its routes (`/v0/*`: membership,
-relay, ordering, the sandbox relay's listen and connect) on `[mesh] home_listen`, a
-listener of its own that answers nothing else: the interface and `/api` are refused
-there. Home admits the node itself, which dials its own listener when `hub_url` is
-unset, and runs no replica, since it already holds its channels as a member. The hub
-was kept apart so rented infrastructure never held channel keys or the policy key;
-with one operator whose always-on node is trusted like the others, that separation
-protects nothing. Every node's requests to the hub may carry `[mesh] home_headers`
-(each a broker credential's `TOKEN`, read per request) for an access proxy that wants
-a service token; the node's signature is still what authorises it. The relay stays
-outside any login proxy: its gate is the TLS pinned to the node and the one-time token
-inside it. The standalone `tracon-hub` keeps working for one release.
+**The hub is the always-on node (home).** `[mesh] home = true` makes `tracon serve` open
+the hub's stores under `<state>/home` and serve its routes (`/v0/*`: membership, relay,
+ordering, the sandbox relay's listen and connect) on `[mesh] home_listen`, a listener of
+its own that answers nothing else: the interface and `/api` are refused there. Home admits
+the node itself, which dials its own listener when `hub_url` is unset, and holds its
+channels as a member like any other. The hub was once a binary of its own (`tracon-hub`),
+kept apart so rented infrastructure never held channel keys or the policy key; with one
+operator whose always-on node is trusted like the others, that separation protects
+nothing, and it was retired. The `hub` crate is the home node's library. Every node's
+requests to the hub may carry `[mesh] home_headers` (each a broker credential's `TOKEN`,
+read per request) for an access proxy that wants a service token; the node's signature is
+still what authorises it. The relay stays outside any login proxy: its gate is the TLS
+pinned to the node and the one-time token inside it.
 
 **A mesh moves home under the operator's signature.** `tracon mesh move-home --to <url>`,
-at the home node while it still dials the old hub, signs `tracon-mesh-move/v1` (the
-address and when) with the operator key and records it on the old hub (`POST /v0/move`,
-any `@mesh` member). From then on that hub refuses writes with `410 Gone`, answers reads,
-puts the notice on every response (`x-tracon-moved`) and lets the recording member read
-every channel. Home raises each channel's numbering past the old hub's latest first,
-then copies members (not the old hub's replica) and frames at their seqs, so no cursor
-moves. The hub cannot check the signature, since it pins no key; members do, and follow
-only a notice their pinned operator key signed, rewriting `hub_url` and redialling at
-once. A member that recorded a forged notice can stop the old hub taking writes, but
+at the home node while it still dials an old standalone hub, signs `tracon-mesh-move/v1`
+(the address and when) with the operator key and records it on the old hub (`POST
+/v0/move`, any `@mesh` member). From then on that hub refuses writes with `410 Gone`,
+answers reads, puts the notice on every response (`x-tracon-moved`) and lets the recording
+member read every channel. Home raises each channel's numbering past the old hub's latest
+first, then copies members (not the old hub's replica) and frames at their seqs, so no
+cursor moves. The hub cannot check the signature, since it pins no key; members do, and
+follow only a notice their pinned operator key signed, rewriting `hub_url` and redialling
+at once. A member that recorded a forged notice can stop the old hub taking writes, but
 moves nobody.
 
 **The hub is authoritative for ordering, never for availability.** Every node holds
@@ -2111,10 +2110,9 @@ writes, hub-assigned global order, HLC last-write-wins per record, tombstones fo
 deletes. Distributed SQLite options were evaluated and rejected — they all assume a
 sync layer that can read the data, which the hub cannot for work channels.
 
-**Trust asymmetry is resolved by key possession, not policy.** The cluster is
-rented infrastructure, so the hub is the highest-value target and least-controlled
-box at once. Channels the operator shares with it, it opens; a channel never shared
-stays ciphertext. Opaque is the absence of a key, not a flag.
+**Trust is resolved by key possession, not policy.** The hub's stores are ciphertext to
+it. The home node opens the channels it was handed as a member, and a channel it was
+never handed stays ciphertext there. Opaque is the absence of a key, not a flag.
 
 **Vectors are not a safe form of encrypted content.** Embedding inversion recovers
 source text, so the vector index never replicates: each node embeds its own replica
@@ -2129,8 +2127,8 @@ node connects in to its sprites and the relay is not used. With `[runtime.sprite
 otherwise at a public address of the node's own. What follows is how the relay works.
 
 A sandbox on a remote provider can dial only what its egress allowlist admits, and a
-laptop node has no public address at all. When the hub runs the relay
-(`TRACON_HUB_RELAY_DOMAIN`) and a node turns on `[mesh.sandbox_relay]`, the sandbox
+laptop node has no public address at all. When home runs the relay
+(`[mesh] home_relay_domain`) and a node turns on `[mesh.sandbox_relay]`, the sandbox
 dials the hub instead, naming the node in SNI as `<label>.<domain>`: `label` is the
 first 32 hex characters of the node id (a whole id is longer than a DNS label),
 derived rather than chosen so no member can register another's name. The hub reads
@@ -2153,7 +2151,7 @@ TLS:
   routing name only and needs no DNS record. Behind a provider's HTTP proxy the
   sandbox goes out through it (`HTTPS_PROXY`, `CONNECT`), where the provider's egress
   allowlist names the hub's host.
-- **The relay listener** (`TRACON_HUB_RELAY_ADDR`): raw TLS to 443 on a public
+- **The relay listener** (`[mesh] home_relay_listen`): raw TLS to 443 on a public
   address, with a wildcard record for the domain pointing at it. It needs a stable
   address and its own TCP port (a load balancer), and cannot sit behind a proxy that
   terminates TLS, but it is the route for a provider whose egress admits only
@@ -2178,7 +2176,7 @@ cannot carry a byte stream, so each relayed connection is its own dial-back rath
 than a stream multiplexed inside one: no framing of our own, and each connection
 keeps TCP's flow control instead of sharing one window across sandboxes. Only a
 node member holding the listen stream is a target; a name nobody serves, a hello
-without SNI, a node at its stream limit (`TRACON_HUB_RELAY_MAX_STREAMS`, 16), or one
+without SNI, a node at its stream limit (16), or one
 that does not dial back in 15 seconds is closed without a byte written (on the
 WebSocket carrier, a close frame and nothing else). Because the WebSocket route is
 public, one client (by `CF-Connecting-IP`, else `X-Forwarded-For`, else its address)
@@ -2314,10 +2312,7 @@ Invariants on top of the wire:
   handoff from the inviter alone: filling the slot returns the id of the node
   that opened it, `tracon enroll` prints that node's fingerprint for the operator
   to compare with the one the inviter printed, and a direct frame from any other
-  sender is left for the running node to judge. The hub's replica takes a
-  `key_handoff` only for a channel the sender is a member of by the hub's member
-  records (signed channel membership, which would not trust those records, is
-  not part of this).
+  sender is left for the running node to judge.
 - **A command expires when its sender stops waiting.** A command sent with a
   timeout carries `not_after_ms`; past it (with 30 seconds' leeway for clock skew)
   the owner refuses it unrun, so a command the operator was told failed never runs
@@ -2847,7 +2842,7 @@ Three surfaces, three answers, and the differences are the point.
   The cookie is enough to use the node, not to change who may use it or what it
   lends: setting or removing the operator token, authority grants, credential
   import, share and forge tokens, provider keys, sign-ins and channels, channel
-  bindings, boundary setup, mesh invitation, admission, removal and hub sharing,
+  bindings, boundary setup, mesh invitation, admission and removal,
   reopening a channel to external harnesses, giving a repository's setup to a
   channel and choosing between nodes' setups, and passkeys themselves. So are
   the approval answers that change the node rather than let one call run:
@@ -3057,8 +3052,8 @@ Three surfaces, three answers, and the differences are the point.
 
 ## Data lifecycle
 
-Encrypted snapshots of the hub's volume to object storage, with a restore path that
-has been exercised — hub failure without a tested restore costs years of context.
+The hub's frames and members are under `<state>/home` on the home node, covered by the
+state directory's own backup; every member holds a full replica of its channels besides.
 Retention is decided (2026-09-29): the node keeps everything, and the operator deletes
 by hand, or on a schedule the operator sets; only runtime storage, never session rows,
 logs or evidence. `[gc]` runs `tracon gc --apply` on a timer (off unless `every_secs`

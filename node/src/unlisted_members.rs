@@ -2,7 +2,7 @@
 //!
 //! The hub routes for it, but every node parks its frames unopened and
 //! grants it no channel ([`crate::node_list`]). Such a member is one the hub
-//! holds by its own means (`TRACON_HUB_ADMIT`, an older build, a member
+//! holds by its own means (home's own start, an older build, a member
 //! calling `POST /v0/admit`), so no operator-key evidence exists for it by
 //! construction. What does exist is put in front of the operator on one card
 //! for the mesh, each fact labelled by who vouches for it:
@@ -302,12 +302,12 @@ pub fn discard_declined(store: &Store) -> usize {
     n
 }
 
-/// Who admitted it, as the hub says: a member's name and id, the hub's
-/// start-up list, the member itself, or the raw value.
+/// Who admitted it, as the hub says: a member's name and id, the hub itself
+/// as it started, the member itself, or the raw value.
 fn admitted_by_line(store: &Store, admitted_by: &str) -> String {
     match admitted_by {
         "" => "not recorded".into(),
-        "env" => "the hub's start-up admit list (TRACON_HUB_ADMIT)".into(),
+        "env" => "the hub itself, as it started".into(),
         "self" => "itself".into(),
         id if id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()) => {
             let name = store
@@ -362,7 +362,7 @@ fn arguments(store: &Store, self_id: &str, entry: &HubEntry) -> Value {
 }
 
 /// Whether `entry` is a member the list leaves out and that waits for the
-/// operator: not this node, not the hub replica, with a list, and not named
+/// operator: not this node, not an old hub's replica, with a list, and not named
 /// on it, and not declined as it stands.
 fn waits(store: &Store, self_id: &str, entry: &HubEntry) -> bool {
     let Some(listed) = crate::node_list::listed(store) else {
@@ -533,9 +533,12 @@ mod tests {
     }
 
     #[test]
-    fn the_hub_start_up_list_reads_as_such() {
+    fn a_member_the_hub_admitted_as_it_started_reads_as_such() {
         let store = Store::open_in_memory().unwrap();
-        assert!(admitted_by_line(&store, "env").contains("TRACON_HUB_ADMIT"));
+        assert_eq!(
+            admitted_by_line(&store, "env"),
+            "the hub itself, as it started"
+        );
         assert_eq!(admitted_by_line(&store, "self"), "itself");
     }
 }

@@ -214,6 +214,16 @@ async fn a_mesh_moves_home_and_its_members_follow_the_signed_notice() {
         0,
     )
     .await;
+    // As an older standalone hub's directory has it: a member for the replica
+    // it kept of itself. It loads, and is left behind.
+    let replica: hub::store::Member = serde_json::from_value(serde_json::json!({
+        "node_id": Identity::from_seed(&[9u8; 32]).node_id(),
+        "x25519_pub": Identity::from_seed(&[9u8; 32]).x25519_hex(),
+        "name": "hub", "channels": [MESH_CHANNEL, "personal"],
+        "admitted_ms": 1, "admitted_by": "self", "role": "hub",
+    }))
+    .unwrap();
+    hub::store::MemberStore::put(old.members.as_ref(), &replica).unwrap();
     for _ in 0..2 {
         assert_eq!(post_frame(&b_id, &old.url, "personal").await.0, 201);
     }
@@ -263,6 +273,7 @@ async fn a_mesh_moves_home_and_its_members_follow_the_signed_notice() {
         .await
         .unwrap();
     assert_eq!((moved.members, moved.frames), (2, 2), "{moved:?}");
+    assert!(home.members.get(&replica.node_id).unwrap().is_none());
     assert_eq!(a.hub_url(), home_url, "home dials its own listener");
     let page = home.frames.read("personal", 0, 10, 1 << 20).unwrap();
     assert_eq!(

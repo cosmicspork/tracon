@@ -4,26 +4,16 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "tracon hub: the always-on relay that routes sealed frames between nodes, keyed per channel."
+description = "The hub a tracon mesh's home node serves: the always-on relay that routes sealed frames between nodes, keyed per channel."
 
 [lib]
 name = "hub"
 path = "src/lib.rs"
 
-[[bin]]
-name = "tracon-hub"
-path = "src/main.rs"
-
 [dependencies]
 tracon-proto.workspace = true
-tracon-sync.workspace = true
-rusqlite.workspace = true
-x25519-dalek = "2"
 rand_core = { version = "0.6", features = ["getrandom"] }
-clap.workspace = true
-hmac = "0.12"
 sha2.workspace = true
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "blocking"] }
 axum.workspace = true
 hex.workspace = true
 serde.workspace = true
@@ -33,7 +23,6 @@ tokio-stream.workspace = true
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 tower-http = { version = "0.6", features = ["trace", "cors"] }
 tracing.workspace = true
-tracing-subscriber.workspace = true
 tempfile = "3"
 
 [dev-dependencies]
