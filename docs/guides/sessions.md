@@ -414,13 +414,11 @@ never removed: the untagged layers no name, container or owner label ties to any
 prune: each would take other nodes' images and your own. On Kubernetes the BuildKit
 daemon is listed with the `buildctl … prune --keep-storage` command and is not
 measured or pruned; bound its cache with `gckeepstorage` in its `buildkitd.toml`.
-Dependency preparation runs first as its own credential-free command in an
-isolated cache: a `devcontainer.json` may name a digest-pinned image, but hooks,
-mounts, sockets, and privilege in it are refused rather than partly honoured, and
-`[sandbox] approved_images` is the operator's list of anything else acceptable. A
-repository whose `devcontainer.json` names no image prepares in the image its `[[repo]]`
-entry names, so what preparation validates is what its checks run in, and reaches the
-registries that entry's `egress` names and nothing else.
+What a repository needs installed is its `[[repo]]` entry's `prepare`, run in the image
+that entry names and reaching the registries its `egress` names and nothing else. The
+hooks, mounts, sockets and privilege in a `devcontainer.json` are never run or granted;
+the composer names each one before launch, and says whether an image the file names is
+acceptable: one pinned by digest, or listed in `[sandbox] approved_images`.
 
 ## What a session is told
 
@@ -1277,9 +1275,9 @@ A resubmission that changes only the title, description, or ticket prose reuses
 the code evidence of the same candidate and says so; changed code, checks, or
 image runs again. Every decision — yours or a policy grant's — is recorded
 against the revision it decided, with the requirements pinned as they were when
-it was submitted. A curated demonstration (a document with commands, output,
-and images) can be attached beside the authoritative record; it is linked and
-hashed, never executed, and flagged stale if the document changed since.
+it was submitted. A demonstration (a document linked by its hash) attached in an
+earlier release still shows beside the record, flagged stale if the document
+changed since; nothing attaches new ones.
 
 A review carries three texts from the agent, each with one reader. The **title
 and body** (or `forge.description`, and `forge.comment`) are for the repository's

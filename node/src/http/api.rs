@@ -2236,35 +2236,6 @@ pub async fn readiness(
     ))
 }
 
-#[derive(Deserialize)]
-pub struct CloneBody {
-    channel: String,
-    forge: String,
-    host: String,
-    owner: String,
-    name: String,
-}
-
-/// Clone into the managed root, with the forge credential injected through
-/// the environment. Idempotent: an existing clone answers with its path.
-pub async fn clone_repo(
-    State(s): State<AppState>,
-    Json(b): Json<CloneBody>,
-) -> ApiResult<Json<serde_json::Value>> {
-    let forge = crate::forge::Forge::parse(&b.forge)
-        .ok_or_else(|| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "no such forge"))?;
-    let dest = crate::forge::ensure_clone(
-        &s.tools.broker,
-        &b.channel,
-        &s.node_id,
-        forge,
-        (&b.host, &b.owner, &b.name),
-    )
-    .await
-    .map_err(|e| ApiError::new(clone_status(&e), e.to_string()))?;
-    Ok(Json(json!({ "repo_path": dest })))
-}
-
 /// The status a clone that could not be made is answered with.
 pub(super) fn clone_status(e: &crate::forge::CloneError) -> StatusCode {
     use crate::forge::CloneError;
@@ -2368,15 +2339,6 @@ pub async fn import_workspace(
     ))
 }
 
-/// Materialize a node-owned snapshot for an explicit export operation.
-pub async fn export_workspace(
-    State(s): State<AppState>,
-    Path(id): Path<String>,
-) -> ApiResult<Json<serde_json::Value>> {
-    let _snapshot = s.manager.snapshot_workspace_or_session(&id).await?;
-    Ok(Json(json!({ "workspace_id": id, "exported": true })))
-}
-
 #[derive(Deserialize)]
 pub struct PreparationQuery {
     repo: String,
@@ -2402,46 +2364,6 @@ pub async fn preparation_preview(
         repo,
         &environment,
     )))
-}
-
-/// Prepare lockfile dependencies in a separate, credential-free runtime. The
-/// project can select only a pinned or explicitly approved image; it cannot
-/// supply a setup command.
-pub async fn prepare_workspace(
-    State(s): State<AppState>,
-    Path(id): Path<String>,
-) -> ApiResult<Json<crate::environment::PreparedEnvironment>> {
-    let snapshot = s.manager.snapshot_workspace_or_session(&id).await?;
-    let workspace = crate::workspace::Workspace {
-        id: id.clone(),
-        volume: crate::workspace::volume_name(&id),
-        snapshot,
-    };
-    // Prepare in the repository's own toolchain image, so what preparation
-    // validates is what its required checks will run in. `id` is a session or
-    // the workspace a session imported, which carries that session's id, so
-    // either is traced back to the repository it came from.
-    let repo = crate::environment::origin_repo(s.store(), Some(&id))
-        .ok()
-        .flatten();
-    // On the runtime that holds the workspace.
-    let backend = s
-        .manager
-        .backends()
-        .holding(&workspace.volume)
-        .await
-        .clone();
-    let environment =
-        crate::repo_image::environment(backend.as_ref(), &s.cfg, s.store(), repo.as_deref())
-            .await
-            .map_err(|e| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, e))?;
-    let plan = crate::environment::inspect(&workspace.snapshot, &environment)
-        .map_err(|e| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, e.to_string()))?;
-    let prepared =
-        crate::environment::prepare(backend.as_ref(), &s.cfg, &workspace, &plan, &environment)
-            .await
-            .map_err(|e| ApiError::new(StatusCode::BAD_GATEWAY, e.to_string()))?;
-    Ok(Json(prepared))
 }
 
 /// Download a workspace snapshot as a bounded zip. Symlinks were refused at
@@ -4964,92 +4886,6 @@ fn record_operator_decision_event(
             json!({ "source": "operator", "review_id": review_id, "decision": decision, "waiting_ms": waiting_ms }),
         );
     }
-}
-
-#[derive(Deserialize)]
-pub struct CandidateLookup {
-    pub channel: String,
-}
-
-/// Candidate evidence is selected by a persisted immutable id, never by a
-/// worktree path. The channel query makes commit lookup explicit across the
-/// node's isolated channels.
-pub async fn candidate_by_commit(
-    State(s): State<AppState>,
-    Path(head_sha): Path<String>,
-    Query(query): Query<CandidateLookup>,
-) -> ApiResult<Json<serde_json::Value>> {
-    let candidate = s
-        .store()
-        .candidate_by_commit(&query.channel, &head_sha)?
-        .ok_or(ApiError(
-            StatusCode::NOT_FOUND,
-            "no candidate on that channel for this commit".into(),
-        ))?;
-    let evidence = s.store().candidate_evidence(&candidate.id)?;
-    Ok(Json(json!({ "evidence": evidence })))
-}
-
-pub async fn candidate_evidence(
-    State(s): State<AppState>,
-    Path(id): Path<String>,
-) -> ApiResult<Json<serde_json::Value>> {
-    let evidence = s
-        .store()
-        .candidate_evidence(&id)
-        .map_err(|error| match error {
-            crate::store::StoreError::Invalid(_) => {
-                ApiError(StatusCode::NOT_FOUND, "no such candidate".into())
-            }
-            other => ApiError::from(other),
-        })?;
-    Ok(Json(json!({ "evidence": evidence })))
-}
-
-#[derive(Deserialize)]
-pub struct DemonstrationBody {
-    pub slug: String,
-    pub label: String,
-}
-
-/// Link a curated document snapshot to a candidate. This deliberately does
-/// not execute the document — Showboat-style command blocks remain a human
-/// authored demonstration, not an untrusted command surface in review.
-pub async fn attach_demonstration(
-    State(s): State<AppState>,
-    Path(id): Path<String>,
-    Json(body): Json<DemonstrationBody>,
-) -> ApiResult<Json<crate::store::DemonstrationRow>> {
-    let candidate = s
-        .store()
-        .candidate(&id)?
-        .ok_or(ApiError(StatusCode::NOT_FOUND, "no such candidate".into()))?;
-    let label = body.label.trim();
-    if label.is_empty() || label.chars().count() > 200 {
-        return Err(ApiError(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "demonstration label must be between 1 and 200 characters".into(),
-        ));
-    }
-    let document = s
-        .store()
-        .doc_get(&candidate.channel, &body.slug)?
-        .ok_or(ApiError(
-            StatusCode::NOT_FOUND,
-            "no current document with that slug on the candidate channel".into(),
-        ))?;
-    let demonstration = crate::store::DemonstrationRow {
-        id: uuid::Uuid::now_v7().to_string(),
-        candidate_id: candidate.id,
-        channel: candidate.channel,
-        document_id: document.id,
-        document_slug: document.slug,
-        document_hash: document.hash,
-        label: label.to_string(),
-        created_ms: crate::store::now_ms(),
-    };
-    s.store().attach_demonstration(&demonstration)?;
-    Ok(Json(demonstration))
 }
 
 /// Called when the operator leaves the review screen. Explicit release is the
@@ -10043,12 +9879,11 @@ impl crate::mesh::forward::CommandExecutor for AppState {
             tracing::info!(from = %sender, actor = %admitted.actor(), summary = %admitted.summary, "admin command from a peer admitted");
         }
         let r: Result<serde_json::Value, ApiError> = match command {
-            C::EvidenceCandidate { request } => {
-                crate::http::evidence::forwarded_candidate_evidence(self, sender, request)
-            }
-            C::EvidenceCandidates { query } => {
-                crate::http::evidence::forwarded_candidates(self, sender, query)
-            }
+            // Only a node on an older build still sends these.
+            C::EvidenceCandidate { .. } | C::EvidenceCandidates { .. } => Err(ApiError::new(
+                StatusCode::GONE,
+                "candidate evidence is no longer served on its own; open its review",
+            )),
             C::ReviewWatch { request } => forwarded_review_watch(self, sender, request).await,
             C::ReviewUnwatch { request } => forwarded_review_unwatch(self, sender, request).await,
             C::ReviewRead { request } => forwarded_review_read(self, sender, request).await,

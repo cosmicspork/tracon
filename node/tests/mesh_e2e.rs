@@ -526,13 +526,12 @@ async fn a_session_on_b_is_driven_from_a() {
 }
 
 #[tokio::test]
-async fn remote_evidence_refuses_a_third_nodes_claimed_owner() {
+async fn an_older_nodes_ask_for_candidate_evidence_is_refused_with_the_reason() {
     state::isolate();
     let (a, b) = pair().await;
-    let (ai, bi) = (a.id.node_id(), b.id.node_id());
+    let bi = b.id.node_id();
 
-    // The mesh envelope authenticates A, but it must not let A ask B to
-    // forward a candidate that claims to belong to a third owner.
+    // A stands in for a node on an older build, which still sends the command.
     let result = a
         .client
         .command(
@@ -541,7 +540,7 @@ async fn remote_evidence_refuses_a_third_nodes_claimed_owner() {
                 request: json!({
                     "candidate_id": "commit:personal",
                     "channel": "personal",
-                    "owner": ai,
+                    "owner": bi,
                 }),
             },
             Duration::from_secs(5),
@@ -550,7 +549,7 @@ async fn remote_evidence_refuses_a_third_nodes_claimed_owner() {
     assert!(matches!(
         result,
         Err(CommandError::Refused(message))
-            if message.contains("evidence owner does not match this node")
+            if message.contains("no longer served")
     ));
 }
 

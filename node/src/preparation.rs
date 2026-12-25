@@ -17,7 +17,7 @@ use serde_json::Value;
 
 use crate::config::Config;
 use crate::environment::{
-    approved_image, non_empty, RepoEnvironment, LOCKFILES, UNSAFE_DEVCONTAINER_KEYS,
+    image_approved, non_empty, RepoEnvironment, LOCKFILES, UNSAFE_DEVCONTAINER_KEYS,
 };
 
 pub const DEVCONTAINER: &str = ".devcontainer/devcontainer.json";
@@ -147,7 +147,7 @@ fn devcontainer(
     }
     match object.get("image") {
         Some(Value::String(image)) if !image.trim().is_empty() => {
-            if asked && approved_image(environment, cfg, Some(image)).is_err() {
+            if asked && !image_approved(cfg, image) {
                 incompatible.push(found(
                     DEVCONTAINER,
                     "image",

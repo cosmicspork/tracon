@@ -24,7 +24,7 @@ be rescued from a live harness:
 
 | | |
 |---|---|
-| the files | Workspaces → download, or `GET /api/workspaces/{id}/download` — a zip, and `{id}` may name the session instead |
+| the files | `tracon session download <id>` — a zip of a session's files, uncommitted ones included; `<id>` is the session's id, prefix or name, or an imported workspace's id |
 | the documents | `tracon doc export <dir>` — plain `<slug>.md`, archived ones under `archive/` |
 | an HTML document | Documents → download (the original file, or a ZIP of the bundle) |
 | a candidate and its evidence | a session's export: a signed package, readable offline (below) |

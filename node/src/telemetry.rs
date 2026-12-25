@@ -732,8 +732,6 @@ pub enum Purpose {
     Warm,
     /// A repository setup trial's.
     Trial,
-    /// `environment::prepare`.
-    Environment,
 }
 
 impl Purpose {
@@ -743,7 +741,6 @@ impl Purpose {
             Self::Session => "session",
             Self::Warm => "warm",
             Self::Trial => "trial",
-            Self::Environment => "environment",
         }
     }
 }

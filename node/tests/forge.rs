@@ -19,6 +19,7 @@ use serde_json::json;
 use tracon::{
     broker::{Broker, Credential, SharedBroker},
     config::Config,
+    forge::{ensure_clone, CloneError, Forge},
     http::api::AppState,
     mcp::Tools,
     session::Manager,
@@ -338,40 +339,38 @@ async fn a_forge_with_no_credential_is_absent_not_an_error() {
 
 #[tokio::test]
 async fn cloning_without_a_usable_credential_is_refused_with_the_reason() {
-    let app = node_with(Broker::default().shared());
-    let (status, body) = call(
-        &app,
-        "POST",
-        "/api/repos/clone",
-        Some(json!({
-            "channel": "personal", "forge": "github",
-            "host": "github.com", "owner": "me", "name": "proj"
-        })),
+    state::isolate();
+    let refused = ensure_clone(
+        &Broker::default().shared(),
+        "personal",
+        "n1",
+        Forge::Github,
+        ("github.com", "me", "proj"),
     )
-    .await;
-    assert_eq!(status, 409);
-    assert!(body["error"]["message"].as_str().unwrap().contains("gh"));
+    .await
+    .unwrap_err();
+    assert!(matches!(refused, CloneError::Credential(_)), "{refused}");
+    assert!(refused.to_string().contains("gh"), "{refused}");
 }
 
 #[tokio::test]
 async fn hostile_clone_paths_are_refused_before_anything_runs() {
+    state::isolate();
     let broker = Broker::default().shared();
     broker.write().unwrap().put(
         "gh",
         cred(&[("GH_TOKEN", "fake-token-for-tests")], &["personal"]),
     );
-    let app = node_with(broker);
-    let (status, _) = call(
-        &app,
-        "POST",
-        "/api/repos/clone",
-        Some(json!({
-            "channel": "personal", "forge": "github",
-            "host": "github.com", "owner": "..", "name": "proj"
-        })),
+    let refused = ensure_clone(
+        &broker,
+        "personal",
+        "n1",
+        Forge::Github,
+        ("github.com", "..", "proj"),
     )
-    .await;
-    assert_eq!(status, 422);
+    .await
+    .unwrap_err();
+    assert!(matches!(refused, CloneError::Name(_)), "{refused}");
 }
 
 #[tokio::test]
@@ -381,25 +380,23 @@ async fn an_existing_managed_clone_answers_with_its_path() {
         "gh",
         cred(&[("GH_TOKEN", "fake-token-for-tests")], &["personal"]),
     );
-    let app = node_with(broker);
+    let app = node_with(broker.clone());
     // isolate() pointed the state dir at scratch; plant a clone there.
     let dest = tracon::forge::managed_root(&Config::state_dir())
         .join("github.com")
         .join("me")
         .join("proj");
     std::fs::create_dir_all(dest.join(".git")).unwrap();
-    let (status, body) = call(
-        &app,
-        "POST",
-        "/api/repos/clone",
-        Some(json!({
-            "channel": "personal", "forge": "github",
-            "host": "github.com", "owner": "me", "name": "proj"
-        })),
+    let answered = ensure_clone(
+        &broker,
+        "personal",
+        "n1",
+        Forge::Github,
+        ("github.com", "me", "proj"),
     )
-    .await;
-    assert_eq!(status, 200);
-    assert_eq!(body["repo_path"].as_str().unwrap(), dest.to_str().unwrap());
+    .await
+    .unwrap();
+    assert_eq!(answered, dest);
     // And the recents endpoint offers it before any session ran.
     let (_, body) = call(&app, "GET", "/api/repos/recent", None).await;
     assert!(
@@ -419,25 +416,23 @@ async fn a_gitlab_group_path_clones_under_its_host() {
         "glab",
         cred(&[("GITLAB_TOKEN", "fake-token-for-tests")], &["work"]),
     );
-    let app = node_with(broker);
+    let app = node_with(broker.clone());
     let dest = tracon::forge::managed_root(&Config::state_dir())
         .join("gitlab.example")
         .join("group")
         .join("sub")
         .join("tool");
     std::fs::create_dir_all(dest.join(".git")).unwrap();
-    let (status, body) = call(
-        &app,
-        "POST",
-        "/api/repos/clone",
-        Some(json!({
-            "channel": "work", "forge": "gitlab",
-            "host": "gitlab.example", "owner": "group/sub", "name": "tool"
-        })),
+    let answered = ensure_clone(
+        &broker,
+        "work",
+        "n1",
+        Forge::Gitlab,
+        ("gitlab.example", "group/sub", "tool"),
     )
-    .await;
-    assert_eq!(status, 200, "{body}");
-    assert_eq!(body["repo_path"].as_str().unwrap(), dest.to_str().unwrap());
+    .await
+    .unwrap();
+    assert_eq!(answered, dest);
     // The recents list is shared with the other clone tests in this process.
     let (_, body) = call(&app, "GET", "/api/repos/recent", None).await;
     let managed = body["managed"].as_array().unwrap();

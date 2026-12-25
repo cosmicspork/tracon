@@ -822,16 +822,13 @@ pub enum Command {
         #[serde(default)]
         device_ids: Vec<String>,
     },
-    /// A bounded, read-only detail view from the node that captured one
-    /// candidate. The request binds both the owner and ordinary channel so the
-    /// receiver can reject a third-node relay or cross-channel lookup.
+    /// No longer sent or served: an older node asked for one candidate's
+    /// detail with this. Kept so its request is refused with the reason.
     EvidenceCandidate {
         request: Value,
     },
-    /// A bounded read of immutable candidate evidence from the node that
-    /// captured it. The owner validates the request shape and shared-channel
-    /// membership before returning any rows; an older peer rejects this
-    /// additive command rather than treating it as a local lookup.
+    /// No longer sent or served, as [`Command::EvidenceCandidate`]: an older
+    /// node browsed a peer's candidates with this.
     EvidenceCandidates {
         query: Value,
     },
