@@ -586,3 +586,174 @@ async fn a_modern_client_discovers_and_lists_with_no_handshake() {
     assert!(names.contains(&"doc_read"), "{names:?}");
     assert!(!names.contains(&"submit_review"), "{names:?}");
 }
+
+/// An MCP server listing `read_note`, `add_note` and `drop_note`, which
+/// answers each call with the tool's name.
+async fn notes_server() -> String {
+    use axum::{response::IntoResponse, routing::post, Json};
+    let answer = |Json(msg): Json<Value>| async move {
+        let result = match msg["method"].as_str().unwrap_or_default() {
+            "initialize" => json!({
+                "protocolVersion": "2025-06-18",
+                "capabilities": { "tools": {} },
+                "serverInfo": { "name": "notes", "version": "1" },
+            }),
+            "tools/list" => {
+                let tools = ["read_note", "add_note", "drop_note"]
+                    .map(|name| json!({ "name": name, "inputSchema": { "type": "object" } }));
+                json!({ "tools": tools })
+            }
+            "tools/call" => json!({ "content": [{
+                "type": "text",
+                "text": format!("ran {}", msg["params"]["name"].as_str().unwrap()),
+            }] }),
+            _ => return StatusCode::ACCEPTED.into_response(),
+        };
+        Json(json!({ "jsonrpc": "2.0", "id": msg["id"], "result": result })).into_response()
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let app = axum::Router::new().route("/mcp", post(answer));
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    format!("http://{addr}/mcp")
+}
+
+/// Two servers on `CHANNEL`, one offered to remote agents, and a third
+/// offered to them on another channel only.
+async fn with_servers() -> Harness {
+    harness_with(servers(&notes_server().await)).await
+}
+
+fn servers(url: &str) -> Config {
+    let entry = |name: &str, remote: bool, channel: &str| tracon::config::McpServer {
+        name: name.into(),
+        url: url.into(),
+        channels: vec![channel.into()],
+        allow: vec!["read_note".into(), "drop_note".into()],
+        remote,
+        ..Default::default()
+    };
+    let mut cfg = config();
+    cfg.mcp_server = vec![
+        entry("open", true, CHANNEL),
+        entry("kept", false, CHANNEL),
+        entry("elsewhere", true, "personal"),
+    ];
+    cfg
+}
+
+#[tokio::test]
+async fn an_mcp_servers_tools_reach_remote_agents_only_with_remote_and_on_its_channels() {
+    state::isolate();
+    let h = with_servers().await;
+    let tools = listed(&h, "ana").await;
+    let namespaced: Vec<&String> = tools.iter().filter(|t| t.contains("__")).collect();
+    assert_eq!(
+        namespaced,
+        ["open__read_note", "open__add_note", "open__drop_note"]
+    );
+
+    let (_, v) = mcp_as(&h, "ana", CHANNEL, tool_call("open__read_note", json!({}))).await;
+    assert_eq!(outcome(&v), (false, json!("ran read_note")), "{v}");
+
+    let (_, v) = mcp_as(&h, "ana", CHANNEL, tool_call("kept__read_note", json!({}))).await;
+    let (err, out) = outcome(&v);
+    let said = out.as_str().unwrap_or_default();
+    assert!(
+        err && said.contains("kept__read_note is not offered to a remote agent"),
+        "{out}"
+    );
+    assert!(said.contains("remote = true"), "{out}");
+    let (_, v) = mcp_as(
+        &h,
+        "ana",
+        CHANNEL,
+        tool_call("elsewhere__read_note", json!({})),
+    )
+    .await;
+    assert!(outcome(&v).0, "{v}");
+    assert!(h.store.open_permission_views().unwrap().is_empty());
+
+    // A harness of the operator's is offered both, as before.
+    let (_, v) = external(&h, tool_call("kept__read_note", json!({}))).await;
+    assert_eq!(outcome(&v), (false, json!("ran read_note")), "{v}");
+}
+
+#[tokio::test]
+async fn an_mcp_servers_asked_call_is_a_card_of_the_remote_agents_lane() {
+    state::isolate();
+    let url = notes_server().await;
+    let h = harness_with(servers(&url)).await;
+    let (_, v) = mcp_as(&h, "ana", CHANNEL, tool_call("open__add_note", json!({}))).await;
+    let (err, out) = outcome(&v);
+    assert!(!err, "{out}");
+    assert_eq!(out["state"], "awaiting_operator", "{out}");
+    let id = out["approval_id"].as_str().unwrap().to_string();
+    let row = h.store.get_approval(&id).unwrap().unwrap();
+    assert_eq!(row.lane.as_deref(), Some("remote:homelab/ana"));
+    let (err, out) = status_as(&h, Some("ana"), &id).await;
+    assert!(!err, "{out}");
+    assert_eq!(out["state"], "still_waiting", "{out}");
+    assert!(status_as(&h, Some("bo"), &id).await.0);
+
+    // Allowed after the operator stopped offering the server, it runs
+    // nothing; offered again, it runs as the agent that asked.
+    let path = state::scratch("remote-mcp-live").join("node.toml");
+    let apply = |cfg: Config, file: &str| {
+        std::fs::write(&path, file).unwrap();
+        let hash = tracon::config::edit::file_hash(&path).unwrap();
+        h.state.cfg.apply_live_at(&path, &cfg, &hash);
+    };
+    let answer = || async {
+        call(
+            &h.operator,
+            "POST",
+            &format!("/api/permissions/{id}/answer"),
+            Some(json!({ "option_id": "allow_once" })),
+        )
+        .await
+    };
+    let mut withheld = servers(&url);
+    withheld.mcp_server[0].remote = false;
+    apply(withheld, "# withheld");
+    let (status, v) = answer().await;
+    assert_ne!(status, StatusCode::OK, "{v}");
+    assert!(
+        v.to_string().contains("not offered to a remote agent"),
+        "{v}"
+    );
+    apply(servers(&url), "# offered");
+    let (status, v) = answer().await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    let mut out = Value::Null;
+    for _ in 0..100 {
+        out = status_as(&h, Some("ana"), &id).await.1;
+        if !matches!(out["state"].as_str(), Some("still_waiting" | "running")) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(out["state"], "succeeded", "{out}");
+}
+
+#[tokio::test]
+async fn a_signed_denial_wins_over_an_mcp_servers_allow_for_a_remote_agent() {
+    state::isolate();
+    let h = with_servers().await;
+    h.tools.policy.write().rules.insert(
+        0,
+        tracon::policy::Rule {
+            id: "no-dropping".into(),
+            verdict: tracon::policy::Verdict::Deny,
+            reason: "notes are kept".into(),
+            kinds: vec!["tool".into()],
+            matches: vec!["open__drop_note".into()],
+            args: Default::default(),
+            channels: vec![],
+        },
+    );
+    let (_, v) = mcp_as(&h, "ana", CHANNEL, tool_call("open__drop_note", json!({}))).await;
+    let (err, out) = outcome(&v);
+    assert!(err && out.to_string().contains("no-dropping"), "{out}");
+    assert!(h.store.open_permission_views().unwrap().is_empty());
+}

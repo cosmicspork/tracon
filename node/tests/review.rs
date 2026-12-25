@@ -240,9 +240,9 @@ async fn fixture_on(
     store
         .put_node(&{
             let mut r = support::rows::node_row("n1", "t");
-            r.harness_id = "omp".into();
-            r.harness_pinned = "18.0.4".into();
-            r.harness_found = Some("18.0.4".into());
+            r.harness_id = "claude".into();
+            r.harness_pinned = "2.5.0".into();
+            r.harness_found = Some("2.5.0".into());
             r.models_json = None;
             r
         })
@@ -258,8 +258,8 @@ async fn fixture_on(
             r.project_id = Some(SESSION_PROJECT.into());
             r.worktree_path = None;
             r.branch = "feat/x".into();
-            r.harness_id = "omp".into();
-            r.harness_version = "18.0.4".into();
+            r.harness_id = "claude".into();
+            r.harness_version = "2.5.0".into();
             r.started_mono_ms = Some(0);
             r
         })
@@ -8176,8 +8176,8 @@ async fn a_plan_session_shows_proposals_only() {
             let mut r = support::rows::session_row("p1", "n1", "work");
             r.repo_path = format!("workspace://s1-{}", test_name!());
             r.branch = "feat/x".into();
-            r.harness_id = "omp".into();
-            r.harness_version = "18.0.4".into();
+            r.harness_id = "claude".into();
+            r.harness_version = "2.5.0".into();
             r.phase = "plan".into();
             r.started_mono_ms = Some(0);
             r
@@ -8457,8 +8457,8 @@ async fn work_cannot_be_shown_on_another_sessions_review() {
             let mut r = support::rows::session_row("s2", "n1", "work");
             r.repo_path = format!("workspace://s1-{}", test_name!());
             r.branch = "feat/x".into();
-            r.harness_id = "omp".into();
-            r.harness_version = "18.0.4".into();
+            r.harness_id = "claude".into();
+            r.harness_version = "2.5.0".into();
             r.started_mono_ms = Some(0);
             r
         })

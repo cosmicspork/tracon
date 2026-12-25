@@ -168,7 +168,7 @@ pub struct Renamed {
 }
 
 /// The name a migrated file's original is kept under: `node.toml.pre-limits`
-/// (`legacy::config_backup_path`).
+/// (`config::config_backup_path`).
 pub const MIGRATION: &str = "limits";
 
 /// What Settings says of that migration.
@@ -231,7 +231,7 @@ pub fn migrate_file(path: &std::path::Path, text: String) -> String {
         .map(|r| format!("{} -> {}", r.from, r.to))
         .collect::<Vec<_>>()
         .join(", ");
-    let backup = crate::legacy::config_backup_path(path, MIGRATION);
+    let backup = crate::config::config_backup_path(path, MIGRATION);
     let written = (|| {
         if !backup.exists() {
             std::fs::copy(path, &backup)?;

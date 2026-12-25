@@ -536,8 +536,9 @@ over its server API, went the same way once `tracon-agent` covered the models it
 taking its gateway mount, its web interface, its terminal and the owner streams that
 relayed them to other nodes. What survived both is the shared vocabulary the adapters
 translate into (`node/src/adapter/types.rs` — tool calls, permission options, usage).
-Sessions a retired harness ran are archived read-only rather than deleted; see
-`tracon session archive-legacy` in RECOVERY.md. A few concrete adapters behind one
+Sessions a retired harness ran are archived read-only rather than deleted, by the store
+migration that came with its removal; see "A node that ran a retired harness" in
+RECOVERY.md. A few concrete adapters behind one
 trait is the whole ambition; a plugin system for harnesses is not.
 
 The second is tracon's own: `tracon-agent` (`agent/`), for models that are not Claude
@@ -1166,7 +1167,8 @@ signed (`crate::remote`), never loopback, and puts the verified identity on the
 request; `Caller::Remote` carries it, with the lane `remote:<gateway>/<sub>`
 derived from it. It goes through the same `serve` and is logged like an external
 call, under `caller = "remote"`. `Audience::Remote` is a positive list
-(`Tools::REMOTE_TOOLS`) plus the channel's plugins' tools; approvals are keyed
+(`Tools::REMOTE_TOOLS`) plus the tools of the channel's plugins and of each
+`[[mcp_server]]` whose entry says `remote = true`; approvals are keyed
 and read per remote lane. The node-local `remote_stopped` binding fences it apart
 from `external_stopped`.
 
@@ -2439,7 +2441,10 @@ publishing its change does not close it either: publishing marks the item publis
 open through CI and review until that change merges. Following the change carries its
 state onto the item (`published`, `merged`, or `closed` without merging), and the merge
 closes the item and ends the session holding it, a suspended one at once, so a task
-ends at merge with no extra step. A task ends when its change merges or when the
+ends at merge with no extra step (`end_reason` is `merged`; `item_close` is an operator's
+close). A session that published with no item ends at the merge too
+(`Manager::change_merged`): the last of the sessions that continued one another, unless
+it waits on something or another review of that work is still open. A task ends when its change merges or when the
 operator closes it (`POST /api/work/{id}/close`, whatever its state), nothing else.
 These columns replicate with the item (sync schema step 11), so every node and
 `work_list`/`work_show` read the published-but-unmerged state the same way

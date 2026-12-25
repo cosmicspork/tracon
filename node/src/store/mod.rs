@@ -92,29 +92,6 @@ pub struct Store {
     conn: Mutex<Connection>,
 }
 
-/// Why a session that had not ended was ended by the legacy archive. Stored
-/// on the row, so the home says what happened rather than showing a session
-/// that stopped for no stated reason.
-pub const LEGACY_END_REASON: &str = "harness_retired";
-
-/// Why a pending approval on a legacy session was closed. It lands in
-/// `answer_option_id`, which is what the approval card renders, so an
-/// operator reading the history sees the reason and not a blank answer.
-pub const LEGACY_APPROVAL_REASON: &str = "closed: the harness that asked was retired";
-
-/// What one `archive-legacy` run put away, for the operator who ran it.
-#[derive(Debug, Clone, Default)]
-pub struct LegacyArchive {
-    /// The sessions, as they now are.
-    pub sessions: Vec<SessionRow>,
-    /// Pending approvals closed because nothing could answer them.
-    pub approvals_closed: usize,
-    /// The workspaces those sessions leave behind. Retained here: the work in
-    /// them is the operator's, and a reopened session is given one back.
-    /// Only an operator's storage sweep (`crate::gc`) removes them.
-    pub workspaces: Vec<String>,
-}
-
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
     #[error(transparent)]
@@ -629,97 +606,6 @@ impl Store {
             }
         }
         Ok(AgedArchive { archived, held })
-    }
-
-    /// How many sessions of `harness_id` are not yet marked legacy: what
-    /// `archive_legacy_sessions` would put away.
-    pub fn unarchived_legacy_sessions(&self, harness_id: &str) -> Result<i64> {
-        let conn = self.conn.lock().unwrap();
-        Ok(conn.query_row(
-            "SELECT COUNT(*) FROM session WHERE harness_id=?1 AND legacy_ms IS NULL",
-            [harness_id],
-            |r| r.get(0),
-        )?)
-    }
-
-    /// Put every session that ran `harness_id` away read-only.
-    ///
-    /// This is the migration step for a harness this build no longer has an
-    /// adapter for. It is deliberately not deletion: the row keeps its
-    /// harness identity and version, its transcript, its evidence and its
-    /// workspace, so the session stays readable and interpretable against the
-    /// thing that produced it. What it loses is the ability to run — nothing
-    /// resolves its harness, and `legacy_ms` says so durably rather than
-    /// leaving it to be re-derived.
-    ///
-    /// A session that had not ended is ended here, because the process behind
-    /// it is long gone and a row that says `running` for ever is a lie the
-    /// home would keep showing. Its pending approvals are closed for the same
-    /// reason: nothing is waiting on the answer, and an approval card that can
-    /// never be answered is worse than none.
-    ///
-    /// Idempotent: a session already marked legacy is left exactly as it is,
-    /// so running it twice reports nothing the second time.
-    pub fn archive_legacy_sessions(&self, harness_id: &str, ms: i64) -> Result<LegacyArchive> {
-        let ids: Vec<String> = {
-            let conn = self.conn.lock().unwrap();
-            let mut stmt =
-                conn.prepare("SELECT id FROM session WHERE harness_id=?1 AND legacy_ms IS NULL")?;
-            let ids = stmt
-                .query_map([harness_id], |r| r.get::<_, String>(0))?
-                .collect::<std::result::Result<Vec<_>, _>>()?;
-            ids
-        };
-        if ids.is_empty() {
-            return Ok(LegacyArchive::default());
-        }
-        let approvals_closed = {
-            let conn = self.conn.lock().unwrap();
-            // Ended, archived, and marked legacy in one statement so a crash
-            // between them cannot leave a session launchable but archived.
-            conn.execute(
-                "UPDATE session
-                 SET legacy_ms=?2,
-                     archived_ms=COALESCE(archived_ms, ?2),
-                     state=CASE WHEN state IN ('closed','killed_budget','failed')
-                                THEN state ELSE 'closed' END,
-                     -- Only a session this run actually ended gets the
-                     -- reason. One that had already ended keeps whatever it
-                     -- ended for, including nothing: claiming the retirement
-                     -- ended a session that closed on its own months earlier
-                     -- would be a plausible-looking lie in the one place the
-                     -- operator goes to find out what happened.
-                     end_reason=CASE WHEN state IN ('closed','killed_budget','failed')
-                                     THEN end_reason ELSE ?3 END,
-                     updated_ms=?2
-                 WHERE harness_id=?1 AND legacy_ms IS NULL",
-                rusqlite::params![harness_id, ms, LEGACY_END_REASON],
-            )?;
-            conn.execute(
-                "UPDATE permission_request
-                 SET state='expired', answer_option_id=?2, resolved_mono_ms=0
-                 WHERE state='new'
-                   AND session_id IN (SELECT id FROM session WHERE harness_id=?1)",
-                rusqlite::params![harness_id, LEGACY_APPROVAL_REASON],
-            )?
-        };
-        let mut sessions = Vec::with_capacity(ids.len());
-        for id in ids {
-            if let Some(row) = self.get_session(&id)? {
-                sessions.push(row);
-            }
-        }
-        let mut workspaces: Vec<String> = sessions
-            .iter()
-            .filter_map(|row| row.worktree_path.clone())
-            .collect();
-        workspaces.sort();
-        workspaces.dedup();
-        Ok(LegacyArchive {
-            sessions,
-            approvals_closed,
-            workspaces,
-        })
     }
 
     /// Every repository sessions have run against, most recently used first.
@@ -3588,12 +3474,11 @@ mod records {
         /// every session a supported harness ran.
         #[serde(default)]
         pub legacy_ms: Option<i64>,
-        /// The session this one was created from, when it was. Set by
-        /// `reopen`, which never reuses a legacy session's id.
+        /// The session this one was created from, when it was.
         #[serde(default)]
         pub parent_session: Option<String>,
-        /// The session whose work this one continues. Set by `reopen`
-        /// alongside `parent_session`; they are separate because a fork has a
+        /// The session whose work this one continues. Set alongside
+        /// `parent_session`; they are separate because a fork has a
         /// parent and continues nothing.
         #[serde(default)]
         pub continued_from: Option<String>,

@@ -58,6 +58,7 @@
           <div class="nm">{server.name} <span class="where">{server.command ? `${server.command} (stdio)` : server.url}</span></div>
           <div class="qrow-meta">
             <span>{server.channels.length ? `channels: ${server.channels.join(', ')}` : 'serves no channel'}</span>
+            <span>{server.remote ? 'offered to remote agents' : 'not offered to remote agents'}</span>
             {#if server.command}<span>{server.running?.length ? `running for ${server.running.join(', ')}` : 'not running'}</span>{/if}
             {#if server.credential}<span>credential <code>{server.credential}</code></span>{/if}
             {#if server.listed}<span>{server.tools.length} tool{server.tools.length === 1 ? '' : 's'}, listed {age(server.listed_secs_ago)}</span>{/if}

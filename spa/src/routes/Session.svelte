@@ -722,8 +722,8 @@
       archived · ran <code>{session.harness_id} {session.harness_version}</code>, a harness this
       node no longer has
       <b
-        >· readable, never launchable again · its workspace is kept; carry the work forward with
-        <code>tracon session reopen {session.id} --harness claude</code></b
+        >· readable, never launchable again · its workspace is kept; start a new session to carry the work
+        on</b
       >
     </div>
   {/if}
@@ -885,6 +885,8 @@
     </div>
   {:else if session.end_reason === 'item_close'}
     <div class="banner ok">ended at task close <b>· the task is closed{#if session.work_item_id}{' · '}<Name kind="task" id={session.work_item_id} href="/tasks/{session.work_item_id}" />{/if}</b></div>
+  {:else if session.end_reason === 'merged'}
+    <div class="banner ok">ended once its change merged{#if session.work_item_id} <b>· <Name kind="task" id={session.work_item_id} href="/tasks/{session.work_item_id}" /> is closed</b>{/if}</div>
   {:else if session.end_reason === 'change_landed'}
     <div class="banner ok">ended once its change landed <b>· every change it put up for review was merged or closed, and it waited on nothing</b></div>
   {:else if session.end_reason === 'phase_done'}

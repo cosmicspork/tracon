@@ -228,7 +228,7 @@ pub(crate) fn view(s: &AppState) -> Result<Value, Refused> {
     v["migrations"] = json!([crate::config::limits::MIGRATION]
         .into_iter()
         .filter_map(|name| {
-            let backup = crate::legacy::config_backup_path(&path, name);
+            let backup = crate::config::config_backup_path(&path, name);
             backup.exists().then(|| {
                 json!({
                     "name": name,

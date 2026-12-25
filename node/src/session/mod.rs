@@ -364,36 +364,16 @@ impl Phase {
     }
 }
 
-/// The phase a reopened session starts in. A plan session reopens as one;
-/// anything else reopens as ordinary work on the same workspace. A review
-/// session is deliberately not reopened as a review: reviews are spawned by
+/// The phase a continued session starts in. A plan session continues as one;
+/// anything else continues as ordinary work on the same workspace. A review
+/// session is deliberately not continued as a review: reviews are spawned by
 /// the node against a specific review id, and a second one for a decision
 /// that was already made is not what the operator asked for.
-fn reopen_phase(stored: &str) -> Phase {
+fn continued_phase(stored: &str) -> Phase {
     match stored {
         "plan" => Phase::Plan,
         _ => Phase::Execute,
     }
-}
-
-/// What the new session is told, as its first prompt.
-///
-/// The new harness inherits nothing: not the old one's context window, not
-/// its plan, not what it had already tried. Saying so explicitly is the whole
-/// point — an agent handed a workspace with no account of how it got that way
-/// re-derives it, badly, and calls the result progress.
-fn handoff_note(ctx: &handoff::Context, harness: &str, carried: &[ReviewRow]) -> String {
-    let old = &ctx.old;
-    let why = format!(
-        "This session continues {} (id {}, `{}` {}), which ran a harness this node no \
-         longer has and which is now archived read-only. You are {harness}: its conversation \
-         stays with it, and what it left is handed to you below.",
-        crate::names::session(&old.id),
-        old.id,
-        old.harness_id,
-        old.harness_version,
-    );
-    handoff_prompt(ctx, &why, carried)
 }
 
 /// The longest `origin` a session keeps.
@@ -977,10 +957,8 @@ pub enum SessionError {
     /// Asked to launch, resume, or otherwise run a session whose harness this
     /// build has no adapter for. Carries what to do instead.
     #[error(
-        "session {id} ran the retired `{harness}` harness and cannot be launched again. \
-             Carry its work forward with `tracon session reopen {id} --harness claude` \
-             (or `native`); \
-             its workspace and transcript are kept."
+        "session {id} ran the `{harness}` harness, which was removed, so it cannot be launched \
+             again. Its transcript and workspace are kept, to read"
     )]
     Legacy { id: String, harness: String },
     #[error(transparent)]
@@ -1403,105 +1381,11 @@ impl Manager {
         &self.plugin_uis
     }
 
-    /// Create a session on this node with the node's own adapter, for
-    /// sessions the node spawns itself (review sessions).
-    /// Carry a session's work forward under a harness this build can run.
-    ///
-    /// The legacy session is never relaunched and never reused: its id names
-    /// a transcript produced by a harness that is gone, and a second session
-    /// writing under that id would make the transcript unreadable. This makes
-    /// a new session instead — same channel, same workspace, same work item —
-    /// records where it came from on both rows' terms (`parent_session`,
-    /// `continued_from`), and gives it an explicit handoff note as its first
-    /// prompt, because the new harness inherits none of the old one's context
-    /// and pretending otherwise is how an agent redoes finished work.
-    ///
-    /// The new session runs the old one's model unless `model` names another,
-    /// and either is checked against `harness` as a session start is.
-    pub async fn reopen(
-        &self,
-        id: &str,
-        harness: &str,
-        model: Option<&str>,
-    ) -> Result<SessionRow, SessionError> {
-        let old = self.store.get_session(id)?.ok_or(SessionError::NotFound)?;
-        if !crate::adapter::KNOWN.contains(&harness) {
-            return Err(SessionError::Rejected(format!(
-                "no harness `{harness}`; this node knows {}",
-                crate::adapter::KNOWN.join(", ")
-            )));
-        }
-        let model = match model.map(str::trim).filter(|m| !m.is_empty()) {
-            Some(named) => named.to_string(),
-            None => {
-                // As a continuation does: the old model or a refusal, never
-                // a quiet swap to the node's default, which can put a local
-                // model's work on a credential its harness cannot run. Named
-                // here, where `create` could only say no model is usable. A
-                // peer's session is checked by the peer.
-                if old.node_id == self.node_id
-                    && !old.model.trim().is_empty()
-                    && !self.model_usable(&old.channel, &old.model, &self.bindings(&old.channel))
-                {
-                    return Err(SessionError::Rejected(format!(
-                        "session {} ran {}, which channel `{}` no longer offers; name another \
-                         model to reopen it",
-                        old.id, old.model, old.channel
-                    )));
-                }
-                old.model.clone()
-            }
-        };
-        // The old session's workspace, as `continue_work` takes it:
-        // seeding afresh would put the old branch name on a new base and
-        // leave the work in the old volume behind.
-        let workspace_id = old
-            .repo_path
-            .strip_prefix("workspace://")
-            .unwrap_or(&old.id)
-            .to_string();
-        let carried = self.store.carried_reviews(&old.id)?;
-        let budget = successor_budget(&old, None)?;
-        let ctx = self.handoff_context(&old).await;
-        let note = handoff_note(&ctx, harness, &carried);
-        let spec = NewSession {
-            origin: None,
-            channel: old.channel.clone(),
-            repo_path: old.repo_path.clone(),
-            branch: Some(ctx.branch().to_string()),
-            base: None,
-            work_item_id: old.work_item_id.clone(),
-            model,
-            budget_tokens: Some(budget),
-            initial_prompt: Some(note),
-            node_id: Some(old.node_id.clone()),
-            phase: reopen_phase(&old.phase),
-            review_id: None,
-            base_sha: None,
-            workspace_id: Some(workspace_id),
-            parent_session: Some(old.id.clone()),
-            continued_from: Some(old.id.clone()),
-            forked_from: None,
-            harness: Some(harness.to_string()),
-            on_exhaustion: None,
-            told_reviews: told_reviews(&carried),
-            execute_on: None,
-            started_by: StartedBy::Operator,
-            sessions_budget_tokens: None,
-            also_read: None,
-            request_id: None,
-            project_id: old.project_id.clone(),
-        };
-        let row = self.create(spec).await?;
-        self.carry_starter(&old, &row);
-        Ok(row)
-    }
-
     /// Carry on the work a node restart interrupted, or that a provider's
     /// exhaustion ended.
     ///
     /// The harness process that held the conversation is gone, so this is a
-    /// new session, like `reopen`: same channel, workspace, branch, work item,
+    /// new session: same channel, workspace, branch, work item,
     /// model and harness, the lineage on the row, and a handoff note that says
     /// what was lost. Offered once per interrupted session; a second
     /// continuation of the same one is refused and names the first.
@@ -1707,7 +1591,7 @@ impl Manager {
             budget_tokens: Some(budget),
             initial_prompt: Some(note),
             node_id: Some(old.node_id.clone()),
-            phase: reopen_phase(&old.phase),
+            phase: continued_phase(&old.phase),
             review_id: None,
             base_sha: None,
             workspace_id: Some(workspace_id),
@@ -2473,11 +2357,9 @@ impl Manager {
     }
 
     /// End `id` when it is suspended here with no work item, waits on
-    /// nothing, and every review it submitted is done with: at least one
-    /// whose change the node followed to merged or closed, and any other
-    /// rejected or gone. A review whose change is still open keeps it,
-    /// since feedback there brings it back. `end_if_item_closed` covers a
-    /// session with an item.
+    /// nothing, and every review of its work is done with ([`Self::landed`]).
+    /// A review whose change is still open keeps it, since feedback there
+    /// brings it back. `end_if_item_closed` covers a session with an item.
     pub(crate) fn end_if_reviews_landed(&self, id: &str) -> bool {
         let Ok(Some(row)) = self.store.get_session(id) else {
             return false;
@@ -2489,23 +2371,107 @@ impl Manager {
         {
             return false;
         }
-        let Ok(reviews) = self.store.reviews_of_session(id) else {
+        let Some((reason, landed)) = self.landed(id) else {
             return false;
         };
+        self.end_suspended(id, reason, json!({ "reviews": landed }))
+            .unwrap_or(false)
+    }
+
+    /// The change a review of session `id` published was seen merged: the
+    /// session carrying that work now (`id`, or the last one that continued
+    /// it) ends, once its turn is over when it is live, as it does when a
+    /// merge closes its item. It is kept while it waits on something, while
+    /// another review of the work is undecided or its change open, and while
+    /// it holds an item that is still open, which the item's own merge ends.
+    pub(crate) async fn change_merged(&self, id: &str) {
+        let Some(last) = self.continuations(id).pop() else {
+            return;
+        };
+        if last.node_id != self.node_id || SessionState::from_stored(&last.state).is_terminal() {
+            return;
+        }
+        let holds_open_item = last
+            .work_item_id
+            .as_deref()
+            .and_then(|item| self.store.work_get(item).ok().flatten())
+            .is_some_and(|item| item.state != tracon_sync::work::CLOSED);
+        if holds_open_item || !self.waits().open(&last.id).is_empty() {
+            return;
+        }
+        let Some((EndReason::Merged, landed)) = self.landed(&last.id) else {
+            return;
+        };
+        self.end_merged(&last.id, json!({ "reviews": landed }))
+            .await;
+    }
+
+    /// End `id` as merged: a live session once its turn is over, a suspended
+    /// one here now. One not live here is left alone.
+    async fn end_merged(&self, id: &str, detail: serde_json::Value) {
+        if self
+            .send(id, Command::EndAfterTurn(EndReason::Merged))
+            .await
+            .is_err()
+            && self
+                .store
+                .get_session(id)
+                .is_ok_and(|row| row.is_some_and(|row| row.node_id == self.node_id))
+        {
+            let _ = self.end_suspended(id, EndReason::Merged, detail);
+        }
+    }
+
+    /// `id` and the sessions it continues and is continued by, oldest first.
+    /// Neither a fork nor a session another one started is among them.
+    fn continuations(&self, id: &str) -> Vec<SessionRow> {
+        let linked = self.store.session_lineage(id).unwrap_or_default();
+        let mut chain: Vec<SessionRow> = Vec::new();
+        let mut before = Some(id.to_string());
+        while let Some(at) = before {
+            let Some(row) = linked.iter().find(|row| row.id == at) else {
+                break;
+            };
+            if chain.iter().any(|seen| seen.id == row.id) {
+                break;
+            }
+            before = row.continued_from.clone();
+            chain.insert(0, row.clone());
+        }
+        while let Some(next) = chain.last().and_then(|last| {
+            linked
+                .iter()
+                .find(|row| row.continued_from.as_deref() == Some(last.id.as_str()))
+                .filter(|row| !chain.iter().any(|seen| seen.id == row.id))
+        }) {
+            chain.push(next.clone());
+        }
+        chain
+    }
+
+    /// The changes session `id`'s work published that are merged or closed,
+    /// and the reason a session ends for them, when every review of the work
+    /// is done with: at least one whose change the node followed to merged or
+    /// closed, and any other rejected, acknowledged or gone. `None` while one
+    /// is undecided or its change is open, and when none was published.
+    fn landed(&self, id: &str) -> Option<(EndReason, Vec<serde_json::Value>)> {
+        let ids: Vec<String> = self.continuations(id).into_iter().map(|s| s.id).collect();
         let mut landed = Vec::new();
-        for review in &reviews {
-            if let Some(state) = self.landed_change(id, &review.id) {
+        let mut reason = EndReason::ChangeLanded;
+        for review in self.store.reviews_of_sessions(&ids).ok()? {
+            let by = review.session_id.as_deref().unwrap_or(id);
+            if let Some(state) = self.landed_change(by, &review.id) {
+                if state == "merged" {
+                    reason = EndReason::Merged;
+                }
                 landed.push(json!({ "review_id": review.id, "change": state }));
                 continue;
             }
-            if !matches!(review.state.as_str(), "rejected" | "gone") {
-                return false;
+            if !matches!(review.state.as_str(), "rejected" | "gone" | "acknowledged") {
+                return None;
             }
         }
-        !landed.is_empty()
-            && self
-                .end_suspended(id, EndReason::ChangeLanded, json!({ "reviews": landed }))
-                .unwrap_or(false)
+        (!landed.is_empty()).then_some((reason, landed))
     }
 
     /// How the change published for `review_id` last stood, as followed for
@@ -3381,13 +3347,13 @@ impl Manager {
 
     /// Refuse anything that would put a legacy session back to work.
     ///
-    /// A session archived by `archive-legacy` is read-only for good: no
-    /// adapter resolves its harness, so there is nothing to launch, and a
-    /// second process writing under its id would make its transcript
-    /// unreadable. The refusal names the reopen path rather than leaving the
-    /// operator with a session that merely will not start.
+    /// A session of a retired harness is read-only for good: no adapter
+    /// resolves its harness, so there is nothing to launch, and a second
+    /// process writing under its id would make its transcript unreadable.
+    /// The store migration that archived them marked the ones there then
+    /// (`legacy_ms`); the harness says it of one that arrived since.
     pub fn refuse_legacy(row: &SessionRow) -> Result<(), SessionError> {
-        if row.legacy_ms.is_some() {
+        if row.legacy_ms.is_some() || crate::adapter::is_retired(&row.harness_id) {
             return Err(SessionError::Legacy {
                 id: row.id.clone(),
                 harness: row.harness_id.clone(),
@@ -6738,12 +6704,13 @@ impl Manager {
         }
     }
 
-    /// The item a session holds was closed: record it and end the session
-    /// once its turn is over. A suspended one here, which has no turn and no
-    /// supervisor, ends now. A session not live here (ended, or another
-    /// node's) is left alone; the close itself replicates, and the node that
-    /// owns a suspended one ends it there (`end_closed_suspended`).
-    pub async fn item_closed(&self, id: &str, summary: &str) {
+    /// The item a session holds was closed, by the operator or, `merged`, by
+    /// its change's merge: record it and end the session once its turn is
+    /// over. A suspended one here, which has no turn and no supervisor, ends
+    /// now. A session not live here (ended, or another node's) is left alone;
+    /// the close itself replicates, and the node that owns a suspended one
+    /// ends it there (`end_closed_suspended`).
+    pub async fn item_closed(&self, id: &str, summary: &str, merged: bool) {
         self.record(NewEvent {
             session_id: id.to_string(),
             work_item_id: None,
@@ -6753,6 +6720,9 @@ impl Manager {
             at_ms: now_ms(),
             mono_ms: 0,
         });
+        if merged {
+            return self.end_merged(id, json!({})).await;
+        }
         if self
             .send(id, Command::EndAfterTurn(EndReason::ItemClose))
             .await

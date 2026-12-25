@@ -125,97 +125,20 @@ worst case is a change with a thin history, not an unreviewed merge. What would
 not be acceptable is making this the ordinary path — at which point the
 guarantees are gone and nothing says so.
 
-## Migrating a node off a retired harness
+## A node that ran a retired harness
 
-tracon has retired two harnesses. Its first was omp, removed at the 2026-09-13
-cutover to OpenCode; OpenCode was removed in its turn once `tracon-agent` ran the
-models it had (the Codex subscription, local and OpenAI-compatible providers).
-Versions before the omp cutover wrote `node.toml` in full, so a node may still say
-`[harness] id = "omp"` without anyone having chosen it, and an OpenCode node says
-`id = "opencode"`.
+tracon has removed two harnesses, omp and then OpenCode. A node that still names one
+does not start: `[harness] id = "omp"` or `"opencode"` is refused at load. Set it to
+`"claude"` or `"native"`, or take the line out.
 
-The node migrates that file the first time anything loads it — `tracon serve`
-under the service, `tracon setup`, or any other command — and logs a warning
-naming what it changed:
+The sessions they ran were archived read-only when the store was brought forward: each
+keeps its transcript, evidence and workspace, and the harness and version that produced
+it. One that had not ended was ended (`harness_retired`), and its pending approvals were
+closed. Nothing can launch one again. To carry its work on, start a new session and point
+it at the old one.
 
-- `[harness] id` becomes `"claude"`, and a pinned `version` is cleared (empty is
-  the version this node's harness bundle carries);
-- `[boundary] harness_image` and `[runtime.kubernetes] harness_image` are
-  removed only when they are a retired harness's own defaults
-  (`localhost/tracon-harness`, `localhost/tracon-harness-opencode`, and their
-  `ghcr.io/cosmicspork/…:<tag>` counterparts); an image you chose is kept, and
-  ignored with a line in the log, since neither key configures anything now. A file
-  that names one of those images under a supported id is migrated for the image
-  alone.
-
-The original is kept beside it as `node.toml.pre-omp` or `node.toml.pre-opencode`
-(written once, never overwritten). Keys the file did not have are left out, so they
-keep following the defaults; comments in a hand-written file are not carried over,
-which is what the backup is for. A harness id that is neither retired nor supported
-is still refused at startup rather than guessed at. A `[ui]` or `[launch]` table,
-which configured OpenCode's web interface and its plugins, is ignored with a warning.
-
-What is left is two steps, and neither is needed for the node to serve:
-
-```sh
-tracon setup                       # retires omp's leftovers (the node builds its images itself)
-tracon session archive-legacy      # puts the retired harnesses' sessions away, read-only
-```
-
-Until the second runs, the node logs how many sessions of each retired harness are
-unarchived at every start: the ones that never ended still read as running, which
-holds up anything waiting for the node to be idle — the desktop app's restart onto
-a newer node after an update among them. `tracon gc` lists what OpenCode left in the
-state directory (`opencode-ui/`, `opencode-state/`, `opencode-state-work/`) for
-removal; the OpenCode image itself is yours to `podman rmi`.
-
-A session's harness follows its model's credential whatever `[harness] id` says:
-an Anthropic credential runs on Claude Code, every other provider on
-`tracon-agent`. The setting only breaks the tie for a model the node cannot
-classify.
-
-`tracon setup` removes what omp left in node-owned state and prints each thing
-it removed — today that is `harness-state/agent/`, its login credential
-database and the provider document it persisted. It does **not** touch
-`credentials.sealed`: the tokens the node holds are provider credentials, they
-still work, and the harness they were obtained through is irrelevant to them.
-Nor does it touch workspaces or `node.db`.
-
-`tracon session archive-legacy` marks every session of a retired harness
-read-only, for good (`--harness` names one). It is deliberately not deletion:
-
-- the row keeps `harness_id` and `harness_version`, so the transcript stays
-  interpretable against the thing that produced it;
-- transcripts, evidence, candidates and **workspaces are all retained**;
-- a session that had not ended is ended, because the process behind it is long
-  gone and a row that says `running` for ever is a lie;
-- its pending approvals are closed with a visible reason, because nothing can
-  answer them;
-- nothing can launch it again. The refusal names the way forward rather than
-  reading as a session that merely will not start.
-
-To carry one forward:
-
-```sh
-tracon session reopen <id> --harness claude    # or native
-```
-
-That is a **new session, with a new id**, on the same workspace and branch,
-recording where it came from (`parent_session`, `continued_from`). It opens
-with an explicit handoff note, because the new harness inherits the workspace
-and nothing else — not the old conversation, not its plan, not what it had
-already tried. The archived session stays readable at its own id; ask the new
-session to read from it rather than assuming it can.
-
-`--harness` may name either supported harness the session's model can run on:
-`tracon setup` builds an image for each, and a session runs the one it names
-whatever `[harness] id` says. A session on an Anthropic credential reopens on
-Claude Code only, and one on any other provider on `native` only.
-
-The new session runs the archived one's model; `--model provider/model` names
-another, and the pairing is checked as a session start checks it. A model the
-channel no longer offers is refused by name rather than swapped for the node's
-default, so pass `--model` to carry the work onto one it does.
+`tracon gc` lists what the two left behind (`opencode-ui/`, `opencode-state/`,
+`opencode-state-work/`, volumes and images) for removal.
 
 ## SQL
 
