@@ -2236,35 +2236,6 @@ pub async fn readiness(
     ))
 }
 
-#[derive(Deserialize)]
-pub struct CloneBody {
-    channel: String,
-    forge: String,
-    host: String,
-    owner: String,
-    name: String,
-}
-
-/// Clone into the managed root, with the forge credential injected through
-/// the environment. Idempotent: an existing clone answers with its path.
-pub async fn clone_repo(
-    State(s): State<AppState>,
-    Json(b): Json<CloneBody>,
-) -> ApiResult<Json<serde_json::Value>> {
-    let forge = crate::forge::Forge::parse(&b.forge)
-        .ok_or_else(|| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "no such forge"))?;
-    let dest = crate::forge::ensure_clone(
-        &s.tools.broker,
-        &b.channel,
-        &s.node_id,
-        forge,
-        (&b.host, &b.owner, &b.name),
-    )
-    .await
-    .map_err(|e| ApiError::new(clone_status(&e), e.to_string()))?;
-    Ok(Json(json!({ "repo_path": dest })))
-}
-
 /// The status a clone that could not be made is answered with.
 pub(super) fn clone_status(e: &crate::forge::CloneError) -> StatusCode {
     use crate::forge::CloneError;
@@ -2368,15 +2339,6 @@ pub async fn import_workspace(
     ))
 }
 
-/// Materialize a node-owned snapshot for an explicit export operation.
-pub async fn export_workspace(
-    State(s): State<AppState>,
-    Path(id): Path<String>,
-) -> ApiResult<Json<serde_json::Value>> {
-    let _snapshot = s.manager.snapshot_workspace_or_session(&id).await?;
-    Ok(Json(json!({ "workspace_id": id, "exported": true })))
-}
-
 #[derive(Deserialize)]
 pub struct PreparationQuery {
     repo: String,
@@ -2402,46 +2364,6 @@ pub async fn preparation_preview(
         repo,
         &environment,
     )))
-}
-
-/// Prepare lockfile dependencies in a separate, credential-free runtime. The
-/// project can select only a pinned or explicitly approved image; it cannot
-/// supply a setup command.
-pub async fn prepare_workspace(
-    State(s): State<AppState>,
-    Path(id): Path<String>,
-) -> ApiResult<Json<crate::environment::PreparedEnvironment>> {
-    let snapshot = s.manager.snapshot_workspace_or_session(&id).await?;
-    let workspace = crate::workspace::Workspace {
-        id: id.clone(),
-        volume: crate::workspace::volume_name(&id),
-        snapshot,
-    };
-    // Prepare in the repository's own toolchain image, so what preparation
-    // validates is what its required checks will run in. `id` is a session or
-    // the workspace a session imported, which carries that session's id, so
-    // either is traced back to the repository it came from.
-    let repo = crate::environment::origin_repo(s.store(), Some(&id))
-        .ok()
-        .flatten();
-    // On the runtime that holds the workspace.
-    let backend = s
-        .manager
-        .backends()
-        .holding(&workspace.volume)
-        .await
-        .clone();
-    let environment =
-        crate::repo_image::environment(backend.as_ref(), &s.cfg, s.store(), repo.as_deref())
-            .await
-            .map_err(|e| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, e))?;
-    let plan = crate::environment::inspect(&workspace.snapshot, &environment)
-        .map_err(|e| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, e.to_string()))?;
-    let prepared =
-        crate::environment::prepare(backend.as_ref(), &s.cfg, &workspace, &plan, &environment)
-            .await
-            .map_err(|e| ApiError::new(StatusCode::BAD_GATEWAY, e.to_string()))?;
-    Ok(Json(prepared))
 }
 
 /// Download a workspace snapshot as a bounded zip. Symlinks were refused at

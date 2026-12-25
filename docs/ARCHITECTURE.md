@@ -2690,7 +2690,7 @@ scrape 7425 until an overlay adds an ingress rule admitting the scraper alone.
 | `tracon_session_duration_seconds` | harness, reason (end reason, or `suspended`) |
 | `tracon_checks_total` | origin (`review`, `trial`, `verify`), repo, outcome |
 | `tracon_check_duration_seconds` | origin, outcome |
-| `tracon_preparations_total` | purpose (`check`, `session`, `warm`, `trial`, `environment`), repo, outcome |
+| `tracon_preparations_total` | purpose (`check`, `session`, `warm`, `trial`), repo, outcome |
 | `tracon_preparation_duration_seconds` | purpose, outcome |
 | `tracon_take_back_duration_seconds` | kind (`session`, `prepare`, `fetch`, …), outcome (`ok`, `failed`, `timed_out`) |
 | `tracon_image_builds_total` | image (`base`, `session`), repo, outcome (`built`, `failed`, `transient`) |

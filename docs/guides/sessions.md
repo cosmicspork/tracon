@@ -414,13 +414,11 @@ never removed: the untagged layers no name, container or owner label ties to any
 prune: each would take other nodes' images and your own. On Kubernetes the BuildKit
 daemon is listed with the `buildctl … prune --keep-storage` command and is not
 measured or pruned; bound its cache with `gckeepstorage` in its `buildkitd.toml`.
-Dependency preparation runs first as its own credential-free command in an
-isolated cache: a `devcontainer.json` may name a digest-pinned image, but hooks,
-mounts, sockets, and privilege in it are refused rather than partly honoured, and
-`[sandbox] approved_images` is the operator's list of anything else acceptable. A
-repository whose `devcontainer.json` names no image prepares in the image its `[[repo]]`
-entry names, so what preparation validates is what its checks run in, and reaches the
-registries that entry's `egress` names and nothing else.
+What a repository needs installed is its `[[repo]]` entry's `prepare`, run in the image
+that entry names and reaching the registries its `egress` names and nothing else. The
+hooks, mounts, sockets and privilege in a `devcontainer.json` are never run or granted;
+the composer names each one before launch, and says whether an image the file names is
+acceptable: one pinned by digest, or listed in `[sandbox] approved_images`.
 
 ## What a session is told
 
