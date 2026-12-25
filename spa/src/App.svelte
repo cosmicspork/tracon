@@ -44,7 +44,7 @@
   import { nameLookup, screenFor } from './lib/routes'
   import NameLookup from './components/NameLookup.svelte'
   import NavIcon from './components/NavIcon.svelte'
-  import { activeKey, drawNav, petals } from './lib/nav'
+  import { activeKey, drawNav, linkAttrs, petals, type Petal } from './lib/nav'
   import { Bloom } from '@tracon/ui/svelte'
   import { markSide } from './lib/markSide.svelte'
   import { navigation } from './lib/navigation.svelte'
@@ -140,11 +140,15 @@
   // The navigation is the operator's list for this node (lib/nav.ts), the
   // same on the rail, the phone bar and More.
   $effect(() => navigation.use(store.node?.id))
-  const drawn = $derived(drawNav(navigation.list, navigation.plugins))
+  const drawn = $derived(drawNav(navigation.list, navigation.plugins, navigation.links))
   /** Which entry the screen belongs to. Enrolling a node is part of Settings. */
   const nav = $derived(activeKey(router.path, drawn))
   /** The phone's mark: the first six entries as petals, then More. */
   const marked = $derived(petals(drawn, nav, waiting))
+  function openPetal(p: Petal) {
+    if (p.entry?.external) window.open(p.href, '_blank', 'noopener,noreferrer')
+    else router.go(p.href)
+  }
   /** A plugin's page has the whole of main: no padding, no gap. */
   const fullPage = $derived(screen.name === 'plugin')
   const cannotRun = $derived(servingBanner(store.nodes))
@@ -223,7 +227,7 @@
       </div>
     {/if}
     {#each drawn as e (e.key)}
-      <a href={e.href} class:on={nav === e.key} title={collapsed ? e.label : undefined} aria-label={collapsed ? e.label : undefined}>
+      <a href={e.href} {...linkAttrs(e)} class:on={nav === e.key} title={collapsed ? e.label : undefined} aria-label={collapsed ? e.label : undefined}>
         <NavIcon entry={e} />
         <span class="lbl">{e.label}</span>
         {#if e.key === 'home' && waiting > 0}<span class="n">{waiting}</span>{/if}
@@ -303,7 +307,7 @@
        to a destination, release. Its scrim covers plugin frames too, so it
        belongs to the shell. The rail stays the desktop's. -->
   {#if surface.phone}
-    <Bloom items={marked} side={markSide.side} dot={waiting > 0} onselect={(p) => router.go(p.href)}>
+    <Bloom items={marked} side={markSide.side} dot={waiting > 0} onselect={openPetal}>
       {#snippet icon(p)}
         {#if p.entry}<NavIcon entry={p.entry} size={19} />{:else}<svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.3" /><circle cx="12" cy="12" r="1.3" /><circle cx="18" cy="12" r="1.3" /></svg>{/if}
       {/snippet}

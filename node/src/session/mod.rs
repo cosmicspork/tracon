@@ -222,6 +222,10 @@ pub struct NewSession {
     /// worked out from the repository as for any session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_id: Option<String>,
+    /// The `https` page the work came from ([`origin`]). Absent: the origin
+    /// of the session this one continues, if it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
     /// The runtime the session executes on, of those its node offers
     /// (`placing::offered`). Absent: the node's placement rules decide, as
     /// they always have. Named: that runtime, or a refusal that says why,
@@ -370,6 +374,24 @@ fn continued_phase(stored: &str) -> Phase {
         "plan" => Phase::Plan,
         _ => Phase::Execute,
     }
+}
+
+/// The longest `origin` a session keeps.
+const ORIGIN_MAX: usize = 2048;
+
+/// `named` as the page a session's work came from: an `https` address with a
+/// host and no sign-in in it, since the interface offers it as a link.
+pub fn origin(named: &str) -> Result<String, String> {
+    let named = named.trim();
+    let url = url::Url::parse(named)
+        .ok()
+        .filter(|url| url.scheme() == "https" && url.has_host())
+        .filter(|url| url.username().is_empty() && url.password().is_none())
+        .ok_or("origin must be an https address, with no name or password in it")?;
+    if url.as_str().len() > ORIGIN_MAX {
+        return Err(format!("origin is longer than {ORIGIN_MAX} characters"));
+    }
+    Ok(url.into())
 }
 
 /// What the operator asks a session that ended or was suspended with.
@@ -1559,6 +1581,7 @@ impl Manager {
         };
         let budget = successor_budget(old, budget)?;
         let spec = NewSession {
+            origin: None,
             channel: old.channel.clone(),
             repo_path: old.repo_path.clone(),
             branch: Some(ctx.branch().to_string()),
@@ -1934,6 +1957,7 @@ impl Manager {
             .then(|| crate::provider::ProviderKind::parse(was.runs_on.as_deref()?))
             .flatten();
         let spec = NewSession {
+            origin: None,
             channel: was.channel.clone(),
             repo_path: was.repo_path.clone(),
             branch: Some(was.branch.clone()),
@@ -3247,6 +3271,7 @@ impl Manager {
                     held_on: None,
                     sandbox_paused_ms: None,
                     paused_for: None,
+                    origin: None,
                     request_id: None,
                 })
                 .expect("test session row");
@@ -3721,6 +3746,9 @@ impl Manager {
         if let Some(request_id) = spec.request_id.as_deref() {
             check_request_id(request_id)?;
         }
+        if let Some(named) = spec.origin.take() {
+            spec.origin = Some(origin(&named).map_err(SessionError::Rejected)?);
+        }
         // Asked to run elsewhere: the owner validates and starts it; its row
         // arrives back both in the ack and, shortly, as a mirrored session.
         if let Some(node) = spec.node_id.as_deref().filter(|n| *n != self.node_id) {
@@ -4102,6 +4130,11 @@ impl Manager {
                 .clone()
                 .unwrap_or_else(|| format!("feat/tracon-{slug}")),
         };
+        let origin = match (&spec.origin, &spec.continued_from) {
+            (Some(named), _) => Some(named.clone()),
+            (None, Some(from)) => self.store.get_session(from)?.and_then(|old| old.origin),
+            (None, None) => None,
+        };
         let row = SessionRow {
             id: id.clone(),
             node_id: self.node_id.clone(),
@@ -4155,6 +4188,7 @@ impl Manager {
             held_on: None,
             sandbox_paused_ms: None,
             paused_for: None,
+            origin,
         };
         self.store.insert_session(&row)?;
         self.store.exhaustion_choose(&id, &on_exhaustion)?;
@@ -7138,6 +7172,7 @@ impl Manager {
             .map_err(SessionError::Rejected)?;
         let (model, _) = self.resolve_model(spec, &bindings)?;
         self.resolve_harness(&NewSession {
+            origin: None,
             model,
             ..spec.clone()
         })?;

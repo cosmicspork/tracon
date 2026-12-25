@@ -5,7 +5,8 @@
   // Reordering is by buttons, so it works by keyboard and on a phone.
   import NavIcon from '../NavIcon.svelte'
   import PluginIcon from '../PluginIcon.svelte'
-  import { addable, BUILT_IN_INFO, entryKey, isDefaultNav, pluginIconUrl, type NavEntry } from '../../lib/nav'
+  import { addable, BUILT_IN_INFO, entryKey, isDefaultNav, LINK_ICONS, pluginIconUrl, type NavEntry } from '../../lib/nav'
+  import { ICON } from '../../lib/icons'
   import { navigation } from '../../lib/navigation.svelte'
   import { markSide } from '../../lib/markSide.svelte'
   import { surface } from '../../lib/surface.svelte'
@@ -22,6 +23,21 @@
     })),
   )
   let picking = $state(false)
+  // An app link being typed (Labs `app-links`).
+  let linking = $state(false)
+  let linkName = $state('')
+  let linkUrl = $state('')
+  let linkIcon = $state<string>(LINK_ICONS[0].icon)
+  let linkError = $state<string | null>(null)
+  function saveLink(e: SubmitEvent) {
+    e.preventDefault()
+    linkError = navigation.addLink(linkName, linkUrl, linkIcon)
+    if (linkError) return
+    linking = false
+    linkName = ''
+    linkUrl = ''
+    linkIcon = LINK_ICONS[0].icon
+  }
 
   $effect(() => {
     void navigation.refreshPlugins()
@@ -29,10 +45,12 @@
 
   function label(e: NavEntry): string {
     if (e.kind === 'builtin') return BUILT_IN_INFO[e.id].label
+    if (e.kind === 'link') return e.name
     const p = navigation.plugins?.find((x) => x.name === e.name)
     return p?.active?.ui_title || e.name
   }
   function missing(e: NavEntry): string | null {
+    if (e.kind === 'link') return navigation.links ? new URL(e.url).host : 'not shown while App links is off in Labs'
     if (e.kind !== 'plugin' || navigation.plugins === null) return null
     const p = navigation.plugins.find((x) => x.name === e.name)
     if (!p || p.state === 'removed') return 'not installed; shown again once it is'
@@ -42,6 +60,7 @@
   }
   function icon(e: NavEntry) {
     if (e.kind === 'builtin') return { builtin: e.id, icon: null }
+    if (e.kind === 'link') return { builtin: null, icon: null, glyph: ICON[e.icon] }
     const p = navigation.plugins?.find((x) => x.name === e.name)
     return { builtin: null, icon: p ? pluginIconUrl(p) : null }
   }
@@ -82,6 +101,8 @@
           {/if}
           {#if e.kind === 'plugin'}
             <button class="lnk" type="button" onclick={() => navigation.removePlugin(e.name)} aria-label="Remove {name} from navigation">Remove</button>
+          {:else if e.kind === 'link'}
+            <button class="lnk" type="button" onclick={() => navigation.removeLink(e.url)} aria-label="Remove {name} from navigation">Remove</button>
           {/if}
         </span>
       </li>
@@ -113,8 +134,26 @@
         {/each}
         <button class="lnk" type="button" onclick={() => (picking = false)}>Cancel</button>
       </div>
+    {:else if linking}
+      <form class="link" onsubmit={saveLink} aria-label="Add an app link">
+        <label>Name <input class="input" bind:value={linkName} maxlength="40" placeholder="Workboard" /></label>
+        <label>Address <input class="input mono" bind:value={linkUrl} type="url" placeholder="https://board.example.com" spellcheck="false" /></label>
+        <div class="icons" role="radiogroup" aria-label="Icon">
+          {#each LINK_ICONS as i (i.icon)}
+            <label class="linkicon" class:sel={linkIcon === i.icon} title={i.label}>
+              <input type="radio" name="link-icon" value={i.icon} bind:group={linkIcon} aria-label={i.label} />
+              <span aria-hidden="true">{ICON[i.icon]}</span>
+            </label>
+          {/each}
+        </div>
+        {#if linkError}<p class="note crit" role="alert">{linkError}</p>{/if}
+        <span class="note">It opens in a new tab.</span>
+        <button class="btn" type="submit">Add link</button>
+        <button class="lnk" type="button" onclick={() => ((linking = false), (linkError = null))}>Cancel</button>
+      </form>
     {:else}
       <button class="btn" type="button" onclick={() => (picking = true)}>Add</button>
+      {#if navigation.links}<button class="btn" type="button" onclick={() => (linking = true)}>Add an app link</button>{/if}
     {/if}
     <button class="lnk" type="button" disabled={isDefaultNav(navigation.list)} onclick={() => navigation.reset()}>Reset to default</button>
   </div>
@@ -202,6 +241,54 @@
   }
   .picker {
     margin-top: 0;
+  }
+  .link {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: 10px 14px;
+  }
+  .link > label {
+    display: grid;
+    gap: 4px;
+    font-size: 13px;
+    color: var(--ink2);
+  }
+  .link .note {
+    flex-basis: 100%;
+    margin: 0;
+  }
+  .icons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .linkicon {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    font: 16px var(--mono);
+    color: var(--ink2);
+    cursor: pointer;
+  }
+  .linkicon input {
+    position: absolute;
+    inset: 0;
+    margin: 0;
+    opacity: 0;
+    cursor: pointer;
+  }
+  .linkicon.sel {
+    border-color: var(--acc);
+    color: var(--ink);
+  }
+  .linkicon:focus-within {
+    outline: 2px solid var(--acc);
+    outline-offset: 1px;
   }
   .picker .btn {
     display: inline-flex;

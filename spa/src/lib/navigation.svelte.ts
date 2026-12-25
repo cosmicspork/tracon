@@ -6,15 +6,19 @@
 
 import { api } from './api'
 import {
+  addLink,
   addPlugin,
+  appLink,
   defaultNav,
   loadNav,
   moveEntry,
+  removeLink,
   removePlugin,
   saveNav,
   setHidden,
   type NavEntry,
 } from './nav'
+import { labs } from './labs.svelte'
 import type { PluginSummary } from './types'
 
 class Navigation {
@@ -23,6 +27,11 @@ class Navigation {
   list = $state<NavEntry[]>(defaultNav())
   plugins = $state<PluginSummary[] | null>(null)
   private reading = 0
+
+  /** Whether app links are drawn: their feature is on in Labs. */
+  get links(): boolean {
+    return labs.on('app-links')
+  }
 
   /** Switch to `node`'s list (and read its plugins), once per node. */
   use(node: string | undefined | null) {
@@ -58,6 +67,16 @@ class Navigation {
   }
   removePlugin(name: string) {
     this.set(removePlugin(this.list, name))
+  }
+  /** Add an app link; what is wrong with it when it is not one. */
+  addLink(name: string, url: string, icon: string): string | null {
+    const made = appLink(name, url, icon)
+    if ('error' in made) return made.error
+    this.set(addLink(this.list, made))
+    return null
+  }
+  removeLink(url: string) {
+    this.set(removeLink(this.list, url))
   }
   reset() {
     this.set(defaultNav())

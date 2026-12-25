@@ -4885,6 +4885,7 @@ async fn start_review_session(
         .map_err(|e| failed(&e))?;
     let bindings = manager.bindings(&r.channel);
     let spec = crate::session::NewSession {
+        origin: None,
         channel: r.channel.clone(),
         repo_path: String::new(),
         branch: Some(branch),

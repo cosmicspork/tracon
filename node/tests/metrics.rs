@@ -78,6 +78,7 @@ fn session(id: &str, channel: &str, phase: &str, item: Option<&str>) -> SessionR
         held_on: None,
         sandbox_paused_ms: None,
         paused_for: None,
+        origin: None,
         request_id: None,
     }
 }

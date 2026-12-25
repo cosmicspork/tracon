@@ -7,14 +7,14 @@
   import { navigation } from '../lib/navigation.svelte'
   import { store } from '../lib/store.svelte'
 
-  const rest = $derived(phoneNav(drawNav(navigation.list, navigation.plugins)).more)
+  const rest = $derived(phoneNav(drawNav(navigation.list, navigation.plugins, navigation.links)).more)
 </script>
 
 <div class="h4">More <b>{store.node?.name ?? 'this node'}</b></div>
 
 <nav class="more" aria-label="More destinations">
   {#each rest as e (e.key)}
-    <Row href={e.href} gap={14} minHeight={56}>
+    <Row href={e.href} external={e.external} gap={14} minHeight={56}>
       <NavIcon entry={e} size={20} />
       <span><b>{e.label}</b><small>{e.hint}</small></span>
     </Row>

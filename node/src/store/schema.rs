@@ -2351,6 +2351,11 @@ const MIGRATIONS: &[&str] = &[
                         THEN state ELSE 'closed' END
      WHERE harness_id IN ('omp', 'opencode') AND legacy_ms IS NULL;
     "#,
+    // 126: the page a session's work came from, when a link named one
+    // (#1681). NULL for every other session.
+    r#"
+    ALTER TABLE session ADD COLUMN origin TEXT;
+    "#,
 ];
 
 /// Migrations that SQL alone cannot express, run right after the numbered

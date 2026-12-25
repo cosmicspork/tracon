@@ -461,7 +461,7 @@ const PLAN = {
   body: '# Draft, try and propose a repository entry from a session\n\n## What changes\n\n1. `repo_setup_draft` reads the checkout and writes an entry.\n2. `repo_setup_try` builds it and runs its checks.\n3. `repo_setup_propose` puts it to the operator.\n\n## How it is verified\n\nA stub forge, a repository with a `Dockerfile`, and one without.\n\n## Unsure\n\nWhether a trial keeps its image after it fails.\n',
 }
 const PLANNED = continuation(S.plan, { decisions: { plan: 'plan', answered: [] } })
-const CONTINUED = session('0b1c2d3e-4f50-4617-8829-3a4b5c6d7e8f', { state: 'running', turn_active: 1, continued_from: S.restart.id, branch: S.restart.branch, created_ms: -900000, updated_ms: -10000, tokens_used: 61000 })
+const CONTINUED = session('0b1c2d3e-4f50-4617-8829-3a4b5c6d7e8f', { origin: 'https://board.example.com/items/42', state: 'running', turn_active: 1, continued_from: S.restart.id, branch: S.restart.branch, created_ms: -900000, updated_ms: -10000, tokens_used: 61000 })
 const RESUMED_FROM_SUSPEND = session('1c2d3e4f-5061-4728-9930-4b5c6d7e8f90', { state: 'running', continued_from: S.suspended.id, branch: S.suspended.branch, created_ms: -600000, updated_ms: -20000, tokens_used: 22000 })
 
 const exhaustionWaiting = {

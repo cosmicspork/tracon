@@ -46,6 +46,7 @@
   import { store } from '../lib/store.svelte'
   import { startBlock, startLabel as startLabelFor } from '../lib/composerStart'
   import { defaultWhen, ruleOf, whenLabel, type WhenForm } from '../lib/schedules'
+  import type { Prefill } from '../lib/prefill'
   import type { ManagedRepo, NodeInfo, PreparationPreview as Preparation, RepoNeeds, RepoReadiness, WorkView } from '../lib/types'
 
   let {
@@ -54,6 +55,7 @@
     preferredNodeId = null,
     preferredChannel = null,
     labels = false,
+    prefill = null,
     ontargetchange = undefined,
   }: {
     item?: WorkView | null
@@ -62,10 +64,15 @@
     preferredChannel?: string | null
     /** Show every segment's label at once (the first task, before any session). */
     labels?: boolean
+    /** What the link that opened this page filled in. It starts nothing. */
+    prefill?: Prefill | null
     ontargetchange?: (target: { nodeId: string | null; channel: string }) => void
   } = $props()
 
-  let prompt = $state('')
+  // The page is keyed by the link, so another link is another composer.
+  // svelte-ignore state_referenced_locally
+  let prompt = $state(prefill?.prompt ?? '')
+  const origin = $derived(prefill?.origin ?? undefined)
   let channel = $state('')
   let repo = $state('')
   let modelScope = $state<string | null>(null)
@@ -284,14 +291,14 @@
       .then((d) => (managedRepos = d.managed))
       .catch(() => (managedRepos = []))
   })
-  // An item's project names its repository, on any runner: a peer is sent the
+  // An item's project names its repository, and a link can, on any runner: a peer is sent the
   // identity and clones it itself. Undefined while it is looked up, so the
   // channel's last repository does not get there first.
   let itemRepo = $state<string | null | undefined>(undefined)
   $effect(() => {
     const current = item
     if (!current?.project_id) {
-      itemRepo = null
+      itemRepo = prefill?.repository ?? null
       return
     }
     itemRepo = undefined
@@ -608,6 +615,7 @@
         node_id: selectedNode && !selectedNode.is_self ? selectedNode.id : undefined,
         execute_on: runtime || undefined,
         harness: harness || undefined,
+        origin,
       }
       if (coordinator) {
         const session = await api.createSession({
@@ -619,6 +627,7 @@
           node_id: selectedNode && !selectedNode.is_self ? selectedNode.id : undefined,
           execute_on: runtime || undefined,
           harness: harness || undefined,
+          origin,
           initial_prompt: prompt.trim(),
           request_id: startRequest.idFor({ channel, phase: 'coordinator', initial_prompt: prompt.trim() }),
         })
@@ -730,6 +739,12 @@
         <a href="/tasks/{item.id}">open task</a>
       </div>
     {:else}
+      {#if prefill}
+        <Banner tone="info" icon={ICON.fetch} class="cbanner" data-testid="prefilled"
+          >Filled in by a link{#if prefill.origin}{' '}from <a class="lnk" href={prefill.origin} target="_blank" rel="noopener noreferrer">{new URL(prefill.origin).host}</a>{/if}. Read it before you start it.
+          <button type="button" class="lnk" onclick={() => router.go('/')}>Clear</button></Banner
+        >
+      {/if}
       <textarea
         class="cta grow"
         bind:this={textarea}
@@ -1227,6 +1242,13 @@
     font: 12.5px/1.5 var(--sans);
     border-radius: 10px 10px 0 0;
     background: var(--wash-crit);
+  }
+  /* News rather than a refusal: a link filled the form in. */
+  .cbox > :global(.banner.info.cbanner) {
+    background: color-mix(in srgb, var(--acc) 12%, transparent);
+  }
+  .cbox > :global(.banner.info.cbanner a.lnk) {
+    margin-left: 0;
   }
   .cbox > :global(.banner.cbanner + .banner.cbanner) {
     border-radius: 0;

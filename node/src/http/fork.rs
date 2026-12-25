@@ -410,6 +410,7 @@ async fn fork_here(
         bundle: crate::session::handoff::Bundle::Here,
     });
     let mut spec = NewSession {
+        origin: None,
         channel: channel.clone(),
         repo_path: String::new(),
         branch: Some(fork.branch.clone()),

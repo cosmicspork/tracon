@@ -553,6 +553,8 @@ export const api = {
     execute_on?: string
     phase?: 'plan' | 'execute' | 'coordinator'
     harness?: string
+    /** The https page the work came from, kept on the session and what continues it. */
+    origin?: string
     /** A coordinator's: what the sessions it starts may spend between them. */
     sessions_budget_tokens?: number
     /** Other repositories it reads, by forge identity; absent takes its repository's default. */
@@ -588,6 +590,7 @@ export const api = {
     /** One runtime the node offers; absent lets its placement rules decide. */
     execute_on?: string
     harness?: string
+    origin?: string
   }) => call<{ work: WorkView; session: Session }>('POST', '/api/compose', c),
   /** Put an ended session away, or bring it back. Nothing is deleted. */
   archiveSession: (id: string) => call<Session>('POST', `/api/sessions/${id}/archive`),

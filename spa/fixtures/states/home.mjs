@@ -1015,6 +1015,15 @@ export default [
     },
   },
   {
+    id: 'home-composer-prefilled',
+    area: 'home',
+    route: `/#${new URLSearchParams({ title: 'Fix the invoice total', prompt: 'It is rounded twice: once per line, once in the sum.', repository: 'github.com/acme/orbit', origin: 'https://board.example.com/items/42' })}`,
+    title: 'The composer filled in by a link from an app',
+    note: 'With App links on in Labs, the fragment fills the message box and the repository. The banner says where the text came from and that nothing has started; Clear empties the form.',
+    since: '#1681',
+    api: base({ '/api/labs': { flags: [{ id: 'app-links', title: 'App links', description: '', added_in: '0.81.0', on: true }], scope: 'mesh', writable: true, refused: null } }),
+  },
+  {
     id: 'home-composer-also-read',
     area: 'home',
     route: '/',

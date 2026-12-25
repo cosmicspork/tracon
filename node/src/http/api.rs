@@ -1561,6 +1561,7 @@ pub(super) async fn import_staged(
         work_item_id = chosen.item().map(str::to_string);
     }
     let mut spec = NewSession {
+        origin: None,
         channel: channel.clone(),
         repo_path: String::new(),
         branch: Some(branch.clone()),
@@ -2427,6 +2428,9 @@ pub async fn create_session(
     State(s): State<AppState>,
     super::strict::StrictJson(spec): super::strict::StrictJson<NewSession>,
 ) -> Response {
+    if let Err(e) = origin_offered(&s, spec.origin.as_deref()) {
+        return e.into_response();
+    }
     match s.manager.create(spec).await {
         Ok(row) => (StatusCode::CREATED, Json(json!(row))).into_response(),
         Err(e) => {
@@ -2451,6 +2455,21 @@ pub async fn create_session(
                 .into_response()
         }
     }
+}
+
+/// The Labs flag for app links in the navigation, and for a link that fills
+/// in a new session and names where it came from.
+pub const APP_LINKS: &str = "app-links";
+
+/// Refuse a start that names an `origin` while that is not turned on.
+fn origin_offered(s: &AppState, origin: Option<&str>) -> ApiResult<()> {
+    if origin.is_some() && !crate::labs::on(s.store(), APP_LINKS) {
+        return Err(ApiError(
+            StatusCode::CONFLICT,
+            "a session keeps an origin only with App links on in Settings, Everywhere, Labs".into(),
+        ));
+    }
+    Ok(())
 }
 
 /// One prompt: the work item and the session that starts on it.
@@ -2486,6 +2505,9 @@ pub struct ComposeBody {
     /// node's placement rules decide (`NewSession::execute_on`).
     #[serde(default, deserialize_with = "crate::provider::de_execute_on")]
     pub execute_on: Option<crate::provider::ProviderKind>,
+    /// The page the work came from (`NewSession::origin`).
+    #[serde(default)]
+    pub origin: Option<String>,
 }
 
 fn plan_phase() -> Phase {
@@ -2509,6 +2531,11 @@ pub async fn compose(
 }
 
 async fn compose_inner(s: AppState, c: ComposeBody) -> ApiResult<Response> {
+    origin_offered(&s, c.origin.as_deref())?;
+    // Refused before the item is written, as the checks below are.
+    if let Some(named) = &c.origin {
+        crate::session::origin(named).map_err(|why| ApiError(StatusCode::CONFLICT, why))?;
+    }
     // A new item has no plan, and execute requires one, so this could only
     // ever write an item and then refuse the session. Refused before the write.
     if c.phase == Phase::Execute {
@@ -2543,6 +2570,7 @@ async fn compose_inner(s: AppState, c: ComposeBody) -> ApiResult<Response> {
     )
     .map_err(work_err)?;
     let spec = NewSession {
+        origin: c.origin,
         channel: c.channel,
         repo_path: c.repo_path,
         workspace_id: c.workspace_id,

@@ -77,6 +77,7 @@ fn session_row(id: &str, harness: &str, state: &str) -> SessionRow {
         held_on: None,
         sandbox_paused_ms: None,
         paused_for: None,
+        origin: None,
         request_id: None,
     }
 }
@@ -209,6 +210,11 @@ fn upgraded(fill: impl FnOnce(&Store)) -> Store {
     let store = Store::open(&path).unwrap();
     store.put_node(&node_row("claude", "1")).unwrap();
     fill(&store);
+    // What later migrations added, which the older release's store had not.
+    store
+        .conn()
+        .execute_batch("ALTER TABLE session DROP COLUMN origin;")
+        .unwrap();
     store
         .conn()
         .pragma_update(None, "user_version", ARCHIVES - 1)

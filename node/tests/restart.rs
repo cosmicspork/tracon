@@ -168,6 +168,7 @@ async fn eventually(what: &str, mut done: impl FnMut() -> bool) {
 
 fn spec() -> NewSession {
     NewSession {
+        origin: None,
         channel: "personal".into(),
         repo_path: "/r".into(),
         branch: None,

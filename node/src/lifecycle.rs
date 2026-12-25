@@ -271,6 +271,7 @@ pub async fn carry_on(
     let carried = store.carried_reviews(&old.id)?;
     let published = store.session_publications(&old.id)?;
     let spec = NewSession {
+        origin: None,
         channel: old.channel.clone(),
         repo_path: old.repo_path.clone(),
         branch: Some(ctx.branch().to_string()),

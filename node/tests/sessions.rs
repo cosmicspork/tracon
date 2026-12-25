@@ -235,6 +235,7 @@ async fn an_explicit_model_the_channel_cannot_authenticate_is_refused_by_create_
     let refused = h
         .manager
         .preflight(&tracon::session::NewSession {
+            origin: None,
             channel: "personal".into(),
             repo_path: "/nonexistent/repo".into(),
             branch: None,
@@ -1067,6 +1068,7 @@ fn insert_session_for_item(store: &Arc<Store>, budget: i64, item: Option<&str>) 
             held_on: None,
             sandbox_paused_ms: None,
             paused_for: None,
+            origin: None,
             request_id: None,
         })
         .unwrap();
@@ -2110,6 +2112,7 @@ async fn reconcile_after_restart_closes_paused_sessions_and_keeps_an_external_fe
             held_on: None,
             sandbox_paused_ms: None,
             paused_for: None,
+            origin: None,
             request_id: None,
         })
         .unwrap();
@@ -3613,6 +3616,7 @@ async fn orientation_on(
     let row = manager
         .create_with(
             tracon::session::NewSession {
+                origin: None,
                 channel: "personal".into(),
                 repo_path: repo.to_string_lossy().into_owned(),
                 branch: None,
@@ -3777,6 +3781,7 @@ async fn an_execute_session_starts_on_its_plan_without_a_nudge() {
     let row = manager
         .create_with(
             tracon::session::NewSession {
+                origin: None,
                 channel: "personal".into(),
                 repo_path: repo.to_string_lossy().into_owned(),
                 branch: None,
@@ -5553,6 +5558,7 @@ async fn a_review_sent_back_while_its_continuation_is_made_is_told_once() {
     assert_eq!(carried.len(), 1);
     assert_eq!(carried[0].state, "new");
     let spec = tracon::session::NewSession {
+        origin: None,
         channel: old.channel.clone(),
         repo_path: old.repo_path.clone(),
         branch: Some(old.branch.clone()),
@@ -6003,6 +6009,7 @@ async fn a_harness_that_never_starts_fails_the_session_visibly_and_removes_the_h
     let row = manager
         .create_with(
             tracon::session::NewSession {
+                origin: None,
                 channel: "personal".into(),
                 repo_path: repo.to_string_lossy().into_owned(),
                 branch: None,
@@ -8752,6 +8759,7 @@ async fn a_moved_session_takes_over_a_peers_item_and_project_but_not_its_review(
     let row = h
         .manager
         .create(tracon::session::NewSession {
+            origin: None,
             channel: "personal".into(),
             repo_path: String::new(),
             branch: Some("feat/moved".into()),

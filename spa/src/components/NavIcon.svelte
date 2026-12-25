@@ -1,10 +1,10 @@
 <script lang="ts">
   // A navigation entry's icon: a built-in's own glyph, or a plugin's icon
-  // (PluginIcon). The surrounding nav styles size and stroke the SVGs.
+  // (PluginIcon), or an app link's, from the interface's icon font. The surrounding nav styles size and stroke the SVGs.
   import PluginIcon from './PluginIcon.svelte'
   import type { DrawnEntry } from '../lib/nav'
 
-  let { entry, size = 17 }: { entry: Pick<DrawnEntry, 'builtin' | 'icon'> | { builtin: 'settings'; icon: null }; size?: number } = $props()
+  let { entry, size = 17 }: { entry: Pick<DrawnEntry, 'builtin' | 'icon' | 'glyph'> | { builtin: 'settings'; icon: null }; size?: number } = $props()
 </script>
 
 {#if entry.builtin === 'home'}
@@ -27,6 +27,18 @@
   <svg viewBox="0 0 24 24"><path d="M5 19V11M10 19V5M15 19v-6M20 19V8" /></svg>
 {:else if entry.builtin === 'settings'}
   <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3" /><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1" /></svg>
+{:else if 'glyph' in entry && entry.glyph}
+  <span class="glyph" style:width="{size}px" style:font-size="{size}px" aria-hidden="true">{entry.glyph}</span>
 {:else}
   <PluginIcon src={entry.icon} {size} />
 {/if}
+
+<style>
+  .glyph {
+    display: inline-block;
+    flex-shrink: 0;
+    font-family: var(--mono);
+    line-height: 1;
+    text-align: center;
+  }
+</style>

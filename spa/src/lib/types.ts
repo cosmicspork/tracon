@@ -578,6 +578,8 @@ export interface Session {
   /** Paused by the node for you: what it waits on. Absent while it runs, when you paused it, and for an exhaustion
    * pause the node wakes by itself. */
   paused_for?: PausedFor | null
+  /** The https page its work came from, when a link that started it named one. */
+  origin?: string | null
   channel: string
   work_item_id: string | null
   repo_path: string

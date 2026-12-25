@@ -8,6 +8,7 @@
 
   let {
     href,
+    external = false,
     onclick,
     title,
     expanded,
@@ -21,6 +22,8 @@
   }: {
     /** A link to open. */
     href?: string
+    /** The link leaves for another site: it opens in a new tab, with no way back to this page. */
+    external?: boolean
     /** Or what a click does, making the row a button. */
     onclick?: (event: MouseEvent) => void
     title?: string
@@ -46,7 +49,7 @@
 
 <div class="tr-line">
   {#if href && !off}
-    <a class={toned} {href} {title} {style}>{@render lead?.()}{@render children?.()}</a>
+    <a class={toned} {href} target={external ? '_blank' : undefined} rel={external ? 'noopener noreferrer' : undefined} {title} {style}>{@render lead?.()}{@render children?.()}</a>
   {:else if onclick && !off}
     <button class={toned} type="button" {onclick} {title} aria-expanded={expanded} {style}
       >{@render lead?.()}{@render children?.()}</button

@@ -659,6 +659,7 @@ async fn a_meshed_node_refuses_sessions_on_channels_without_keys() {
         Arc::new(tracon::runner::local::LocalBackend),
     );
     let spec = NewSession {
+        origin: None,
         channel: "work".into(),
         repo_path: "/r".into(),
         branch: None,

@@ -91,6 +91,25 @@ a plain session away. A task page offers **Plan** (**Plan again** once a plan ex
 **Close** and **Delete**. A task ends when its change merges or when you close it,
 nothing else.
 
+### From your own apps
+
+With **App links** on in **Settings › Everywhere › Labs**:
+
+- **Settings › This device › Navigation** takes links to your own apps: a name, an
+  `https` address and an icon. Each shows in the rail, and among the mark's petals or
+  under More on a phone, and opens in a new tab.
+- An app can link to a filled-in start:
+  `https://<your node>/#prompt=…&repository=…&title=…&origin=…`, each value
+  URL-encoded. `title` becomes the first line of the message, `repository` is
+  `host/owner/name` or its `https` address, and `origin` is the `https` page the work
+  came from. Everything is optional, but a link needs a prompt, a title or a repository.
+
+A link only fills the form in. Nothing starts until you press Start, and the form says
+which site the text came from. The values are in the address's fragment, which a browser
+sends to no server, so they are in no server's log. A session keeps its `origin`, as
+does every session that continues it, and its page links back to it. A start kept for
+later (**when**) does not keep one.
+
 ### Schedules
 
 A start can be kept to run later or on a repeat: dependency advisories, link checks or
