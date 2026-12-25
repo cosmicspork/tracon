@@ -421,7 +421,6 @@ pub fn router(state: AppState) -> Router {
         .route("/api/repos/recent", get(api::recent_repos))
         .route("/api/repos/branches", get(api::repo_branches))
         .route("/api/repos/needs", get(api::repo_needs))
-        .route("/api/repos/clone", post(api::clone_repo))
         .route(
             "/api/repos/environments",
             get(environments::list).put(environments::save),
@@ -442,8 +441,6 @@ pub fn router(state: AppState) -> Router {
                 crate::workspace::MAX_IMPORT_BYTES as usize + 1024 * 1024,
             )),
         )
-        .route("/api/workspaces/{id}/export", post(api::export_workspace))
-        .route("/api/workspaces/{id}/prepare", post(api::prepare_workspace))
         .route("/api/preparation", get(api::preparation_preview))
         .route("/api/repos/also-read", get(api::also_read_default))
         .route(
