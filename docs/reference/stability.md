@@ -34,7 +34,7 @@ changed, not a complete list of what broke.
   package and a document export are read by every later release with no node running.
   The data contract's own versioning rule decides what is additive there.
 - **Nothing is dropped silently.** When a feature is removed, what it stored stays
-  readable or is archived read-only (`tracon session archive-legacy` is the pattern),
+  readable or is archived read-only (the pattern: store migration 125 archives the sessions of a removed harness),
   and the release that removes it says where it went.
 
 ### Versioned

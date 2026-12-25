@@ -22,7 +22,7 @@ use toml_edit::{DocumentMut, Item, Table};
 use crate::driver::registry;
 
 /// The name a migrated file's original is kept under: `node.toml.pre-drivers`
-/// (`legacy::config_backup_path`).
+/// (`config::config_backup_path`).
 pub const MIGRATION: &str = "drivers";
 
 /// What Settings says of that migration.
@@ -355,7 +355,7 @@ pub fn migrate_file(path: &std::path::Path, text: String) -> String {
     let Some((migrated, said)) = migrate(&text) else {
         return text;
     };
-    let backup = crate::legacy::config_backup_path(path, MIGRATION);
+    let backup = crate::config::config_backup_path(path, MIGRATION);
     let written = (|| {
         if !backup.exists() {
             std::fs::copy(path, &backup)?;
