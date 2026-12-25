@@ -1,5 +1,69 @@
 # Changelog
 
+## [0.81.0](https://github.com/cosmicspork/tracon/compare/v0.80.0...v0.81.0) (2026-12-25)
+
+
+### ⚠ BREAKING CHANGES
+
+* **runtime:** `[runtime.sprites] dial = "out"` is refused and the sandbox relay is gone; the node always connects in ([#1698](https://github.com/cosmicspork/tracon/issues/1698))
+* **mesh:** the standalone tracon-hub, its image, `mesh init --hub` and `channel share --hub` are gone; a node is the mesh's home ([#1697](https://github.com/cosmicspork/tracon/issues/1697))
+* **session:** `session archive-legacy` and `session reopen` are gone, and `[harness] id = "omp"` or `"opencode"` is refused ([#1695](https://github.com/cosmicspork/tracon/issues/1695))
+* **placement:** client = true is refused at load; use require route and dns ([#1647](https://github.com/cosmicspork/tracon/issues/1647))
+* **config:** a runtime is a [runtime.<name>] table with a driver; [runtime] kind is refused and no runtime is chosen from the host ([#1636](https://github.com/cosmicspork/tracon/issues/1636))
+* **node:** DigitalOcean sandboxes and their templates are removed; [digitalocean] and [placement] digitalocean are ignored ([#1627](https://github.com/cosmicspork/tracon/issues/1627))
+
+### Features
+
+* **cli:** `tracon session download` writes a session's files as a zip ([#1692](https://github.com/cosmicspork/tracon/issues/1692)) ([0fa022e](https://github.com/cosmicspork/tracon/commit/0fa022e9f935103213dcffe76aa338c0d907316c))
+* **cli:** add `tracon update` for standalone node installs ([#1625](https://github.com/cosmicspork/tracon/issues/1625)) ([82ecc45](https://github.com/cosmicspork/tracon/commit/82ecc457b959e1ad9824f8c519533227317ee9a5))
+* **config:** a runtime is a [runtime.&lt;name&gt;] table with a driver; [runtime] kind is refused and no runtime is chosen from the host ([#1636](https://github.com/cosmicspork/tracon/issues/1636)) ([6866c65](https://github.com/cosmicspork/tracon/commit/6866c6554c661d1e95e55525f4e5af459d538a22))
+* **desktop:** show the waiting count on the Dock, the tray, the KDE taskbar, the browser tab and the installed web app ([#1639](https://github.com/cosmicspork/tracon/issues/1639)) ([b66cc89](https://github.com/cosmicspork/tracon/commit/b66cc899c79c3581d25a2a50d70859fb0865aa0b))
+* **memory:** index project and channel memories at session start and ask agents to retain ([#1668](https://github.com/cosmicspork/tracon/issues/1668)) ([909a267](https://github.com/cosmicspork/tracon/commit/909a267c19d0fae8fa28eef4402bb6c543fdcafa))
+* **mesh:** a hub member the signed node list leaves out raises a card showing the evidence for it, answerable from any node ([#1664](https://github.com/cosmicspork/tracon/issues/1664)) ([47b45b6](https://github.com/cosmicspork/tracon/commit/47b45b6cc82a2ff5e6b502b56b889b86a254709d))
+* **mesh:** a joining node's answer to an invitation, and a window waiting on a device approval, are cards on every node ([#1666](https://github.com/cosmicspork/tracon/issues/1666)) ([ea4b3eb](https://github.com/cosmicspork/tracon/commit/ea4b3eb112f67220ae7ad167cbce5e7d26277f7f))
+* **mesh:** the standalone tracon-hub, its image, `mesh init --hub` and `channel share --hub` are gone; a node is the mesh's home ([#1697](https://github.com/cosmicspork/tracon/issues/1697)) ([b37a9da](https://github.com/cosmicspork/tracon/commit/b37a9da7e77954ff1fc7f00344374e81097010bf))
+* **node:** a runtime with no image builder runs build steps in a sandbox ([#1640](https://github.com/cosmicspork/tracon/issues/1640)) ([a6af402](https://github.com/cosmicspork/tracon/commit/a6af4022fafc77670806f124bb2b620de6807dee))
+* **node:** DigitalOcean sandboxes and their templates are removed; [digitalocean] and [placement] digitalocean are ignored ([#1627](https://github.com/cosmicspork/tracon/issues/1627)) ([52c195d](https://github.com/cosmicspork/tracon/commit/52c195d89c7922bc7d46426b9da0ae2959b6d1ea))
+* **placement:** a node may declare several runtimes, tried in the order [placement] order gives ([#1643](https://github.com/cosmicspork/tracon/issues/1643)) ([b21c06d](https://github.com/cosmicspork/tracon/commit/b21c06dc5e9ca398c31071577368ea055d90e876))
+* **policy:** a pending policy pin offer is a card on the member, accepted with its own passkey from any device ([#1663](https://github.com/cosmicspork/tracon/issues/1663)) ([8f2e921](https://github.com/cosmicspork/tracon/commit/8f2e9217ca858dc599b96423d1d26e0b94f5ebb3))
+* **providers:** add a local model server from Settings, in Labs ([#1676](https://github.com/cosmicspork/tracon/issues/1676)) ([110a278](https://github.com/cosmicspork/tracon/commit/110a2785d6c9339753d9a0b62cb531e86a88a948))
+* **providers:** offer a local server's model for a channel's search, in Labs ([#1687](https://github.com/cosmicspork/tracon/issues/1687)) ([045ee6c](https://github.com/cosmicspork/tracon/commit/045ee6c663953501aa4216672bddb6086035bae0))
+* **remote:** an MCP server can be offered to remote agents, per server ([#1693](https://github.com/cosmicspork/tracon/issues/1693)) ([3f750dd](https://github.com/cosmicspork/tracon/commit/3f750dd5551b30cce7751529538e728ee76caaef))
+* **runtime:** `[runtime.sprites] dial = "out"` is refused and the sandbox relay is gone; the node always connects in ([#1698](https://github.com/cosmicspork/tracon/issues/1698)) ([8ab73c4](https://github.com/cosmicspork/tracon/commit/8ab73c4ac2ea776a33921452098f41c60ce25576))
+* **runtime:** Fly Sprites as a runtime ([runtime.sprites]) ([#1645](https://github.com/cosmicspork/tracon/issues/1645)) ([a5113dc](https://github.com/cosmicspork/tracon/commit/a5113dcdcde35884930063542aa4af0263911c81))
+* **runtime:** the node dials into its sprites, which then reach nothing ([runtime.sprites] dial) ([#1651](https://github.com/cosmicspork/tracon/issues/1651)) ([e2c2dc0](https://github.com/cosmicspork/tracon/commit/e2c2dc068b6ab7eb38cf6b27a5f99a176f803eeb))
+* **sandbox:** a node's own build steps make a tools image every repository starts from ([#1642](https://github.com/cosmicspork/tracon/issues/1642)) ([e77267c](https://github.com/cosmicspork/tracon/commit/e77267c988549fd16601c258862bcfdfc8497f48))
+* **sandbox:** a stdio relay and connections opened by any command ([#1644](https://github.com/cosmicspork/tracon/issues/1644)) ([45c960d](https://github.com/cosmicspork/tracon/commit/45c960d666d2cec2c7808bde8d191148daf72bf7))
+* **search:** each channel picks its embedding model, in Labs, and embedding calls are held to their channel ([#1678](https://github.com/cosmicspork/tracon/issues/1678)) ([670f337](https://github.com/cosmicspork/tracon/commit/670f337d1e42818d26e997fe741dd96b787df688))
+* **session:** `session archive-legacy` and `session reopen` are gone, and `[harness] id = "omp"` or `"opencode"` is refused ([#1695](https://github.com/cosmicspork/tracon/issues/1695)) ([6fe91a8](https://github.com/cosmicspork/tracon/commit/6fe91a8a2d67251e14c808febfe37b4dc20a5713))
+* **session:** a plan travels with the session, not a task or a document ([#1675](https://github.com/cosmicspork/tracon/issues/1675)) ([e8e7d21](https://github.com/cosmicspork/tracon/commit/e8e7d213fc8eef27d7db309233678e1610d8e28d))
+* **session:** a waiting session's sandbox is paused where its runtime can, and released after an hour or when the node needs the room ([#1641](https://github.com/cosmicspork/tracon/issues/1641)) ([a9802f9](https://github.com/cosmicspork/tracon/commit/a9802f979056282209ce565bc0a30e37aad33dd4))
+* **settings:** Labs, new features behind a flag in Settings › Everywhere, the same on every node ([#1669](https://github.com/cosmicspork/tracon/issues/1669)) ([1e58d24](https://github.com/cosmicspork/tracon/commit/1e58d24cedbe5d74b5362227721e05cb01b2f31e))
+* **ui:** app links in the navigation, and a link that fills in a new session (Labs) ([#1696](https://github.com/cosmicspork/tracon/issues/1696)) ([d38c58a](https://github.com/cosmicspork/tracon/commit/d38c58ae801b2d4bb417a5f0b785f2e16ec8f0b4))
+* **work:** a merged change ends its session, and `tracon work export` prints the ledger as JSONL ([#1694](https://github.com/cosmicspork/tracon/issues/1694)) ([1c1ce40](https://github.com/cosmicspork/tracon/commit/1c1ce40522d4224ecb693f14c66fb44be1461905))
+
+
+### Bug Fixes
+
+* **mesh:** channel records waiting for the operator key are a card on Home with a push ([#1662](https://github.com/cosmicspork/tracon/issues/1662)) ([678c537](https://github.com/cosmicspork/tracon/commit/678c53788c168071c30d5c33abf32cb8e422f53c))
+* **runtime:** a sprite's harness reaches the node's gateway directly ([#1648](https://github.com/cosmicspork/tracon/issues/1648)) ([c55550d](https://github.com/cosmicspork/tracon/commit/c55550dfc88addc6757a9605ac8e583ce2a859a4))
+* **runtime:** Sprites report the image they run and an unverified route through a hub's shared addresses ([#1649](https://github.com/cosmicspork/tracon/issues/1649)) ([6798fa5](https://github.com/cosmicspork/tracon/commit/6798fa5900f0f9aecd9aa82c219f61220eab7990))
+* **sandbox:** a listening supervisor takes the node's next connection at once and is not ended by a stranger on its socket ([#1650](https://github.com/cosmicspork/tracon/issues/1650)) ([519efe6](https://github.com/cosmicspork/tracon/commit/519efe68e53374abfb15e8a094fa4a35a51bb585))
+* **sandbox:** command openers hide split and encoded secrets, and a connect attempt ends within its limit ([#1646](https://github.com/cosmicspork/tracon/issues/1646)) ([e3fe719](https://github.com/cosmicspork/tracon/commit/e3fe7196ccc48853c0b0ef8ce87ae3cecbbf5fc3))
+* **search:** weigh keyword and vector matches equally and never cross a memory tier ([#1677](https://github.com/cosmicspork/tracon/issues/1677)) ([5a40c9d](https://github.com/cosmicspork/tracon/commit/5a40c9df5f35cdca57178aff82ef8efc0fae9fc1))
+* **session:** a session the node pauses for the operator is pushed once and counted as waiting on you ([#1660](https://github.com/cosmicspork/tracon/issues/1660)) ([027bd6d](https://github.com/cosmicspork/tracon/commit/027bd6d43b3abde691c91abf8c9af3a51774be79))
+* **transfers:** a staged session package waits on Home with a push, not only in the Import panel ([#1661](https://github.com/cosmicspork/tracon/issues/1661)) ([44756b8](https://github.com/cosmicspork/tracon/commit/44756b828378402c42b8a4291c6a1ef7eaff7b5a))
+
+
+### Performance Improvements
+
+* **runtime:** a dial-in sprite fetches this release's bundle itself before it is closed off ([#1652](https://github.com/cosmicspork/tracon/issues/1652)) ([72475bb](https://github.com/cosmicspork/tracon/commit/72475bb7e0ab1380ad88d88d06c7d8c05781a603))
+
+
+### Code Refactoring
+
+* **placement:** client = true is refused at load; use require route and dns ([#1647](https://github.com/cosmicspork/tracon/issues/1647)) ([7fd7a6c](https://github.com/cosmicspork/tracon/commit/7fd7a6cf2879b3a9c4f5139a6359adb0404dac02))
+
 ## [0.80.0](https://github.com/cosmicspork/tracon/compare/v0.79.0...v0.80.0) (2026-12-17)
 
 
