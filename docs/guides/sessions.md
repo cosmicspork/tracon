@@ -1694,14 +1694,18 @@ paused, and the session suspended; asking the session again brings the sandbox b
 and starts its harness again in it on the same conversation, and the cap still runs
 from the original pause.
 
-A suspended session with no task ends on its own once nothing is left for it: it
-waits on nothing, and every review it submitted had its change merged or closed on
-the forge (any other was rejected). It ends as *Ended · change landed*
-(`change_landed`) as soon as the node sees the change land, or on its next sweep
-(every 15 seconds). One whose change is still open stays suspended, since review feedback on
-the change brings it back. A suspended session with a task ends when the task
-closes. **End** on a suspended session's page ends it by hand, as Stop ends a
-running one.
+A session ends on its own when the change it published merges, with a task or without
+one: *Ended · merged* (`merged`), once its turn is over if one is running. Work carried
+on in a new session (**Continue**) counts as one piece of work, so the last session of it
+is the one that ends. It is kept while it waits on something, or while another review it
+submitted is undecided or has its change open. A merge that closes the task ends the
+session holding it whatever else is open.
+
+A suspended session with no task also ends when its changes were all closed on the forge
+without merging: *Ended · change landed* (`change_landed`), as soon as the node sees it
+or on its next sweep (every 15 seconds). One whose change is still open stays suspended,
+since review feedback on the change brings it back. **End** on a suspended session's page
+ends it by hand, as Stop ends a running one.
 
 **Access & devices** manages this browser's subscription and device tests.
 Shared channel notification rules live under **Channels & repositories** and have an explicit

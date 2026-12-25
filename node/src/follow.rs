@@ -12,8 +12,8 @@
 //! `pr_status` or `mr_status`.
 //!
 //! What the request does is carried onto the session's work item too: open,
-//! merged, or closed without merging. Its merge closes the item, unless the
-//! item waits for the operator to accept the candidate that merged.
+//! merged, or closed without merging. Its merge closes the item, and ends the
+//! session that carries the work, with an item or without one.
 //!
 //! A request is followed until it is merged or closed. Following only reads
 //! the forge: it never merges, approves, retries or comments. Polling only — webhooks
@@ -722,8 +722,12 @@ pub async fn tick(tools: &Tools) -> Vec<Followed> {
             mono_ms: 0,
         });
         settle_item(manager, &session_id, &publication, &now).await;
-        // A suspended session that had nothing left but this change ends now
-        // rather than on the next sweep.
+        // The work is done once its change merges, with an item or without
+        // one: the session carrying it ends. One suspended with nothing left
+        // but this change ends now rather than on the next sweep.
+        if now.state == "merged" {
+            manager.change_merged(&session_id).await;
+        }
         if now.closed() {
             manager.end_if_reviews_landed(&session_id);
         }

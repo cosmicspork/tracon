@@ -797,6 +797,9 @@ enum WorkCommand {
         #[arg(long)]
         project: Option<String>,
     },
+    /// Print every item of every channel, closed ones included, as one JSON
+    /// object a line.
+    Export,
     /// Show one item, its sessions, and what was discovered from it.
     /// Ids here and below may be a unique prefix or the `task-…` name `ls` prints.
     Show {
@@ -5797,6 +5800,19 @@ async fn work_command(cmd: WorkCommand) -> Result<()> {
             for i in v["items"].as_array().cloned().unwrap_or_default() {
                 println!("{}", work_line(&i, &names));
             }
+            Ok(())
+        }
+        WorkCommand::Export => {
+            use std::io::Write;
+            let v = node_call(Method::GET, "/api/work/export", None, None).await?;
+            let items = v["items"]
+                .as_array()
+                .ok_or_else(|| anyhow::anyhow!("the node did not answer with its items"))?;
+            let mut out = std::io::stdout().lock();
+            for item in items {
+                writeln!(out, "{item}")?;
+            }
+            out.flush()?;
             Ok(())
         }
         WorkCommand::Ready { channel, project } => {

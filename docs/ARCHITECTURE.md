@@ -2440,7 +2440,10 @@ publishing its change does not close it either: publishing marks the item publis
 open through CI and review until that change merges. Following the change carries its
 state onto the item (`published`, `merged`, or `closed` without merging), and the merge
 closes the item and ends the session holding it, a suspended one at once, so a task
-ends at merge with no extra step. A task ends when its change merges or when the
+ends at merge with no extra step (`end_reason` is `merged`; `item_close` is an operator's
+close). A session that published with no item ends at the merge too
+(`Manager::change_merged`): the last of the sessions that continued one another, unless
+it waits on something or another review of that work is still open. A task ends when its change merges or when the
 operator closes it (`POST /api/work/{id}/close`, whatever its state), nothing else.
 These columns replicate with the item (sync schema step 11), so every node and
 `work_list`/`work_show` read the published-but-unmerged state the same way

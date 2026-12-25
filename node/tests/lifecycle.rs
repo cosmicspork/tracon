@@ -687,9 +687,12 @@ async fn a_suspended_session_with_no_item_ends_when_its_changes_land() {
     for (id, _, _, want) in cases {
         let row = h.store.get_session(id).unwrap().unwrap();
         assert_eq!(row.state, want, "{id}");
-        if want == "closed" {
-            assert_eq!(row.end_reason.as_deref(), Some("change_landed"), "{id}");
-        }
+        let reason = match id {
+            "merged" => Some("merged"),
+            "unmerged" => Some("change_landed"),
+            _ => None,
+        };
+        assert_eq!(row.end_reason.as_deref(), reason, "{id}");
     }
 }
 
@@ -732,4 +735,81 @@ async fn continuing_published_work_is_told_where_it_landed() {
         note.contains("https://github.test/me/repo/pull/149"),
         "{note}"
     );
+}
+
+/// `tracon work export` reads the whole ledger from here: every channel,
+/// closed items included, deleted ones not, each with its project, what it
+/// waits on, who holds it and what it published.
+#[tokio::test]
+async fn the_export_has_every_item_whole() {
+    use tracon::corpus::work;
+    let h = harness().await;
+    h.store
+        .project_put(&tracon::store::corpus::ProjectRow {
+            id: "p1".into(),
+            channel: "personal".into(),
+            name: "invoices".into(),
+            remote_url: Some("github.com/owner/invoices".into()),
+            created_ms: now_ms(),
+        })
+        .unwrap();
+    let create = |channel: &str, title: &str, project: Option<&str>, deps: Vec<String>| {
+        work::create(
+            &h.store,
+            &h.bus,
+            "n1",
+            work::NewWork {
+                channel: channel.into(),
+                project_id: project.map(Into::into),
+                title: title.into(),
+                body: "line one\nline two".into(),
+                deps,
+                priority: 2,
+                discovered_from: None,
+                discovered_by_session: None,
+                discovered_by_lane: None,
+                origin_plugin: None,
+                origin_ref: None,
+            },
+        )
+        .unwrap()
+    };
+    let done = create("personal", "Done", None, vec![]);
+    let held = create("personal", "Held", Some("p1"), vec![done.id.clone()]);
+    let other = create("work", "Elsewhere", None, vec![]);
+    let gone = create("personal", "Gone", None, vec![]);
+    work::close(&h.store, &h.bus, "n1", &done.id, None).unwrap();
+    work::remove(&h.store, &h.bus, "n1", &gone.id).unwrap();
+    let mut s = session_row("s1", "n1", "personal");
+    s.work_item_id = Some(held.id.clone());
+    h.store.insert_session(&s).unwrap();
+    let url = "https://github.test/owner/invoices/pull/1";
+    work::record_published(&h.store, &h.bus, "n1", &held.id, url, "c1").unwrap();
+
+    let (st, v) = call(&h.operator, "GET", "/api/work/export", None).await;
+    assert!(st.is_success(), "{st} {v}");
+    let items = v["items"].as_array().unwrap();
+    let ids: Vec<&str> = items.iter().filter_map(|i| i["id"].as_str()).collect();
+    assert_eq!(ids.len(), 3, "{v}");
+    for id in [&done.id, &held.id, &other.id] {
+        assert!(ids.contains(&id.as_str()), "{v}");
+    }
+    let of = |id: &str| items.iter().find(|i| i["id"] == id).unwrap();
+    assert_eq!(of(&done.id)["state"], "closed");
+    assert_eq!(of(&done.id)["project"], Value::Null);
+    assert_eq!(of(&done.id)["holder"], Value::Null);
+    assert_eq!(of(&done.id)["change"], Value::Null);
+    assert_eq!(of(&other.id)["channel"], "work");
+    let row = of(&held.id);
+    assert_eq!(row["title"], "Held");
+    assert_eq!(row["body"], "line one\nline two");
+    assert_eq!(row["state"], "open");
+    assert_eq!(row["priority"], 2);
+    assert_eq!(
+        row["project"],
+        json!({ "id": "p1", "name": "invoices", "repo_remote": "github.com/owner/invoices" })
+    );
+    assert_eq!(row["deps"], json!([done.id]));
+    assert_eq!(row["holder"], "s1");
+    assert_eq!(row["change"], json!({ "url": url, "state": "published" }));
 }

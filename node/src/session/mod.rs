@@ -2448,11 +2448,9 @@ impl Manager {
     }
 
     /// End `id` when it is suspended here with no work item, waits on
-    /// nothing, and every review it submitted is done with: at least one
-    /// whose change the node followed to merged or closed, and any other
-    /// rejected or gone. A review whose change is still open keeps it,
-    /// since feedback there brings it back. `end_if_item_closed` covers a
-    /// session with an item.
+    /// nothing, and every review of its work is done with ([`Self::landed`]).
+    /// A review whose change is still open keeps it, since feedback there
+    /// brings it back. `end_if_item_closed` covers a session with an item.
     pub(crate) fn end_if_reviews_landed(&self, id: &str) -> bool {
         let Ok(Some(row)) = self.store.get_session(id) else {
             return false;
@@ -2464,23 +2462,107 @@ impl Manager {
         {
             return false;
         }
-        let Ok(reviews) = self.store.reviews_of_session(id) else {
+        let Some((reason, landed)) = self.landed(id) else {
             return false;
         };
+        self.end_suspended(id, reason, json!({ "reviews": landed }))
+            .unwrap_or(false)
+    }
+
+    /// The change a review of session `id` published was seen merged: the
+    /// session carrying that work now (`id`, or the last one that continued
+    /// it) ends, once its turn is over when it is live, as it does when a
+    /// merge closes its item. It is kept while it waits on something, while
+    /// another review of the work is undecided or its change open, and while
+    /// it holds an item that is still open, which the item's own merge ends.
+    pub(crate) async fn change_merged(&self, id: &str) {
+        let Some(last) = self.continuations(id).pop() else {
+            return;
+        };
+        if last.node_id != self.node_id || SessionState::from_stored(&last.state).is_terminal() {
+            return;
+        }
+        let holds_open_item = last
+            .work_item_id
+            .as_deref()
+            .and_then(|item| self.store.work_get(item).ok().flatten())
+            .is_some_and(|item| item.state != tracon_sync::work::CLOSED);
+        if holds_open_item || !self.waits().open(&last.id).is_empty() {
+            return;
+        }
+        let Some((EndReason::Merged, landed)) = self.landed(&last.id) else {
+            return;
+        };
+        self.end_merged(&last.id, json!({ "reviews": landed }))
+            .await;
+    }
+
+    /// End `id` as merged: a live session once its turn is over, a suspended
+    /// one here now. One not live here is left alone.
+    async fn end_merged(&self, id: &str, detail: serde_json::Value) {
+        if self
+            .send(id, Command::EndAfterTurn(EndReason::Merged))
+            .await
+            .is_err()
+            && self
+                .store
+                .get_session(id)
+                .is_ok_and(|row| row.is_some_and(|row| row.node_id == self.node_id))
+        {
+            let _ = self.end_suspended(id, EndReason::Merged, detail);
+        }
+    }
+
+    /// `id` and the sessions it continues and is continued by, oldest first.
+    /// Neither a fork nor a session another one started is among them.
+    fn continuations(&self, id: &str) -> Vec<SessionRow> {
+        let linked = self.store.session_lineage(id).unwrap_or_default();
+        let mut chain: Vec<SessionRow> = Vec::new();
+        let mut before = Some(id.to_string());
+        while let Some(at) = before {
+            let Some(row) = linked.iter().find(|row| row.id == at) else {
+                break;
+            };
+            if chain.iter().any(|seen| seen.id == row.id) {
+                break;
+            }
+            before = row.continued_from.clone();
+            chain.insert(0, row.clone());
+        }
+        while let Some(next) = chain.last().and_then(|last| {
+            linked
+                .iter()
+                .find(|row| row.continued_from.as_deref() == Some(last.id.as_str()))
+                .filter(|row| !chain.iter().any(|seen| seen.id == row.id))
+        }) {
+            chain.push(next.clone());
+        }
+        chain
+    }
+
+    /// The changes session `id`'s work published that are merged or closed,
+    /// and the reason a session ends for them, when every review of the work
+    /// is done with: at least one whose change the node followed to merged or
+    /// closed, and any other rejected, acknowledged or gone. `None` while one
+    /// is undecided or its change is open, and when none was published.
+    fn landed(&self, id: &str) -> Option<(EndReason, Vec<serde_json::Value>)> {
+        let ids: Vec<String> = self.continuations(id).into_iter().map(|s| s.id).collect();
         let mut landed = Vec::new();
-        for review in &reviews {
-            if let Some(state) = self.landed_change(id, &review.id) {
+        let mut reason = EndReason::ChangeLanded;
+        for review in self.store.reviews_of_sessions(&ids).ok()? {
+            let by = review.session_id.as_deref().unwrap_or(id);
+            if let Some(state) = self.landed_change(by, &review.id) {
+                if state == "merged" {
+                    reason = EndReason::Merged;
+                }
                 landed.push(json!({ "review_id": review.id, "change": state }));
                 continue;
             }
-            if !matches!(review.state.as_str(), "rejected" | "gone") {
-                return false;
+            if !matches!(review.state.as_str(), "rejected" | "gone" | "acknowledged") {
+                return None;
             }
         }
-        !landed.is_empty()
-            && self
-                .end_suspended(id, EndReason::ChangeLanded, json!({ "reviews": landed }))
-                .unwrap_or(false)
+        (!landed.is_empty()).then_some((reason, landed))
     }
 
     /// How the change published for `review_id` last stood, as followed for
@@ -6703,12 +6785,13 @@ impl Manager {
         }
     }
 
-    /// The item a session holds was closed: record it and end the session
-    /// once its turn is over. A suspended one here, which has no turn and no
-    /// supervisor, ends now. A session not live here (ended, or another
-    /// node's) is left alone; the close itself replicates, and the node that
-    /// owns a suspended one ends it there (`end_closed_suspended`).
-    pub async fn item_closed(&self, id: &str, summary: &str) {
+    /// The item a session holds was closed, by the operator or, `merged`, by
+    /// its change's merge: record it and end the session once its turn is
+    /// over. A suspended one here, which has no turn and no supervisor, ends
+    /// now. A session not live here (ended, or another node's) is left alone;
+    /// the close itself replicates, and the node that owns a suspended one
+    /// ends it there (`end_closed_suspended`).
+    pub async fn item_closed(&self, id: &str, summary: &str, merged: bool) {
         self.record(NewEvent {
             session_id: id.to_string(),
             work_item_id: None,
@@ -6718,6 +6801,9 @@ impl Manager {
             at_ms: now_ms(),
             mono_ms: 0,
         });
+        if merged {
+            return self.end_merged(id, json!({})).await;
+        }
         if self
             .send(id, Command::EndAfterTurn(EndReason::ItemClose))
             .await

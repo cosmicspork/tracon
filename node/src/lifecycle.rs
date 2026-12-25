@@ -363,6 +363,7 @@ fn handoff(
             _ => "lost its harness".to_string(),
         },
         Some("phase_done") => "finished its phase".to_string(),
+        Some("merged") => "ended once its change merged".to_string(),
         Some("budget") => "spent its budget".to_string(),
         Some("killed_user") => "was stopped by the operator".to_string(),
         Some(other) => match old.last_error.as_deref() {
@@ -410,14 +411,16 @@ pub async fn close_task(
     let item = crate::corpus::work::close(store, manager.bus(), manager.node_id(), item_id, None)
         .map_err(|e| SessionError::Rejected(e.to_string()))?;
     if let Some(h) = holder {
-        manager.item_closed(&h.id, "closed by the operator").await;
+        manager
+            .item_closed(&h.id, "closed by the operator", false)
+            .await;
     }
     Ok(item)
 }
 
-/// Close an item whose work has landed: its change merged. The session holding it ends as it does when
-/// the operator closes the task. Returns the closed item, or `None` when the
-/// item is not done yet (or is closed already).
+/// Close an item whose work has landed: its change merged. The session holding
+/// it ends as `merged`, once its turn is over when it is live. Returns the
+/// closed item, or `None` when the item is not done yet (or is closed already).
 pub async fn land(
     manager: &crate::session::Manager,
     item: WorkItem,
@@ -435,7 +438,7 @@ pub async fn land(
             Err(_) => return Ok(None),
         };
     if let Some(h) = holder {
-        manager.item_closed(&h.id, summary).await;
+        manager.item_closed(&h.id, summary, true).await;
     }
     Ok(Some(closed))
 }

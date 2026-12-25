@@ -877,6 +877,8 @@
     </div>
   {:else if session.end_reason === 'item_close'}
     <div class="banner ok">ended at task close <b>· the task is closed{#if session.work_item_id}{' · '}<Name kind="task" id={session.work_item_id} href="/tasks/{session.work_item_id}" />{/if}</b></div>
+  {:else if session.end_reason === 'merged'}
+    <div class="banner ok">ended once its change merged{#if session.work_item_id} <b>· <Name kind="task" id={session.work_item_id} href="/tasks/{session.work_item_id}" /> is closed</b>{/if}</div>
   {:else if session.end_reason === 'change_landed'}
     <div class="banner ok">ended once its change landed <b>· every change it put up for review was merged or closed, and it waited on nothing</b></div>
   {:else if session.end_reason === 'phase_done'}
