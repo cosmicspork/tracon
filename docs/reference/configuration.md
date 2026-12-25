@@ -566,6 +566,8 @@ driver = "podman"                   # after its driver (podman, apple, kubernete
 # deny = ["delete_*"]               # refused. Deny wins over ask, ask over allow; a tool no list names
                                     # is asked unless a policy rule allows `<name>__<tool>` by name
 # timeout_secs = 60                 # how long one call may take
+# remote = false                    # true also offers its tools to agents through a `[remote]` gateway,
+                                    # on the channels above, decided by the same lists and policy
 
 # [[provider_cli]]                  # a provider's command-line tool the node runs on its own host for
                                     # an agent (`provider_cli_run`), which names only the tool and its

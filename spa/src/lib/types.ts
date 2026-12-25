@@ -2662,6 +2662,8 @@ export interface McpServerStatus {
   /** Its last start failure or exit, with the tail of its stderr. */
   last_exit?: string | null
   channels: string[]
+  /** Whether agents through a `[remote]` gateway are offered its tools. */
+  remote?: boolean
   credential: string | null
   listed: boolean
   listed_secs_ago: number | null
