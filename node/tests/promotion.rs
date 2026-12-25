@@ -191,3 +191,20 @@ async fn an_object_verdict_edits_the_body_of_a_promoted_memory() {
         "a rejected item's body is never edited"
     );
 }
+
+/// A channel once shared with a standalone hub still says the hub batches
+/// it. No hub does any more, so the node does.
+#[tokio::test]
+async fn a_channel_a_hub_once_batched_is_batched_on_the_node() {
+    state::isolate();
+    let (app, store) = operator().await;
+    store
+        .channel_put("personal", b"{}", r#"{"processing":"hub"}"#)
+        .unwrap();
+    let memory = json!({"channel": "personal", "kind": "lesson", "body": "retry the pull once", "state": "candidate", "confidence": 0.8});
+    let (st, v) = call(&app, "POST", "/api/memories", Some(memory)).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    let (st, v) = call(&app, "POST", "/api/promotions/batch", None).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert_eq!(v["created"].as_array().unwrap().len(), 1, "{v}");
+}

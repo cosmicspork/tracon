@@ -8,8 +8,8 @@ continue and queued items deliver when it returns. A peer shows as reachable whi
 the hub sees it connected; the hub tells every node the moment one comes or goes,
 so nodes do not announce themselves on a timer.
 
-The hub can be a node: the always-on one, with `[mesh] home = true`, serves the hub's
-routes on a listener of its own and needs no separate deployment.
+The hub is a node: the always-on one, with `[mesh] home = true`, serves the hub's
+routes on a listener of its own. That node is the mesh's home.
 
 ```sh
 # the first node, always-on, as the mesh's home: in its node.toml
@@ -17,17 +17,20 @@ routes on a listener of its own and needs no separate deployment.
 #   home = true
 #   home_listen = "0.0.0.0:7430"
 #   home_url = "https://mesh.example.org"     # what invitations name
-# then restart it (or run `tracon mesh init --home`, which sets home), and
+# then restart it. `tracon mesh init --home` sets home and makes the mesh's own
+# channel, as **Settings → Everywhere › Hub › Make this node home** does. Then
 tracon channel create personal
 ```
 
-Every other node points `hub_url` at the home listener's public address (`home_url`,
-which this node's invitations name) and works as it would with a separate hub. Sessions still start and run while home is unreachable; frames
-wait in each node's outbox.
+Every other node points `hub_url` at the home listener's public address (`home_url`, which
+this node's invitations name). Sessions still start and run while home is unreachable;
+frames wait in each node's outbox. The frames and members home keeps are under
+`<state>/home`, so a backup of the state directory covers them.
 
-A mesh that runs on a standalone hub moves to a home node with `tracon mesh move-home`,
-run at the node that will be home (with `[mesh] home = true`, restarted, and holding the
-operator key) while it still dials the old hub:
+A mesh that still runs on a standalone `tracon-hub`, which earlier releases shipped, moves
+to a home node with `tracon mesh move-home`, run at the node that will be home (with
+`[mesh] home = true`, restarted, and holding the operator key) while it still dials the
+old hub:
 
 ```sh
 tracon mesh move-home --to https://mesh.example.org
@@ -51,18 +54,11 @@ member that pins none stays, and says so. Frames a member queued meanwhile wait 
 to home. Keep the old hub running until every member has moved, offline ones included:
 one that comes back after the old hub is gone needs `hub_url` set by hand.
 
-The standalone `tracon-hub` still works, for this release; it will then be retired in
-favour of a home node:
-
-```sh
-# the hub, once, somewhere always-on (also ghcr.io/cosmicspork/tracon-hub)
-TRACON_HUB_ADMIT=<first node id> TRACON_HUB_DATA_DIR=/var/lib/tracon-hub tracon-hub
-
-# the first node
-tracon mesh id                                # for TRACON_HUB_ADMIT
-tracon mesh init --hub https://hub.example.com
-tracon channel create personal
-```
+The standalone `tracon-hub` is gone: no release ships its binary or its image any more,
+and a hub no longer keeps a replica of a channel, batches its memories, sums up its counts
+or writes snapshots. One already deployed keeps running as it was, on the release it was
+built from, until its mesh has moved. A channel that was shared with it has its memories
+batched by its nodes again.
 
 To enroll another machine, open **Settings → Everywhere** (or use `tracon mesh invite`).
 Choose the existing channels to share and create an invitation. It includes a QR,
@@ -120,13 +116,13 @@ Provider login stays on the selected node; credential listings show names and
 bindings, never secret values. Sessions can be started, prompted, reviewed, and
 stopped from another channel member.
 
-Mesh invitations, admission, removal, and explicit hub channel sharing require
-administrator authentication, including on loopback, and work from an authenticated
-remote browser. **Maintenance** service changes additionally require local access,
-the fixed supported supervisor, and no active sessions. A scheduled restart is not
-a completed restart; unsupported or ambiguous service identities are refused. The
-restart that applies a `node.toml` change (see [Configuration](../reference/configuration.md#configuration)) drains
-active sessions instead of refusing them.
+Mesh invitations, admission and removal require administrator authentication, including on
+loopback, and work from an authenticated remote browser. **Maintenance** service changes
+additionally require local access, the fixed supported supervisor, and no active sessions.
+A scheduled restart is not a completed restart; unsupported or ambiguous service
+identities are refused. The restart that applies a `node.toml` change (see
+[Configuration](../reference/configuration.md#configuration)) drains active sessions
+instead of refusing them.
 
 **Permissions & policies** separates verified installed files from the running
 process policy. On a managing node, initialize a missing policy. When the build ships
@@ -232,9 +228,6 @@ takes the card away and leaves the package in Sessions → Import.
 
 A package can also be delivered as a file, with no mesh. Each package is imported
 once, and a repeated import reuses the workspace it made rather than leaking another.
-The hub can also roll up a channel's session and queue counts for nodes it has been
-explicitly handed that channel's key for. That is opt-in per channel, and revoked the
-moment the hub loses the key.
 
 ## One sign-in at home
 
@@ -385,22 +378,3 @@ the credentials in their own stores (`tracon credential import`, each with the t
 `TOKEN`).
 The home listener answers only the hub's routes (`/v0/*`, `/health`): asking it for the
 interface or `/api` is refused, so publishing it exposes nothing else of the node.
-
-## The hub
-
-`tracon-hub` ships as a static Linux binary and as `ghcr.io/cosmicspork/tracon-hub`,
-configured by environment:
-
-| Variable | Default | |
-|---|---|---|
-| `TRACON_HUB_ADDR` | `127.0.0.1:8080` | listen address (the image sets `0.0.0.0:8080`) |
-| `TRACON_HUB_DATA_DIR` | in memory, with a warning | durable frames, members and the replica |
-| `TRACON_HUB_ADMIT` | — | node ids, comma-separated, admitted at startup so something can connect |
-| `TRACON_HUB_RETAIN_DAYS` | 14 | how long frames are kept |
-| `TRACON_HUB_MAX_SKEW_SECS`, `TRACON_HUB_MAX_CHANNEL_BYTES`, `TRACON_HUB_ENROLL_TTL_SECS`, `TRACON_HUB_ENROLL_RATE_PER_MIN` | 300, 256 MiB, 600, 10 | limits |
-| `TRACON_HUB_REPLICA` | on when there is a data dir | the hub's own replica of what it can open |
-| `TRACON_HUB_PROMOTE_AT` | `03:00` | the hub-side promotion batch |
-| `TRACON_HUB_SNAPSHOT_ENDPOINT`, `_BUCKET`, `_ACCESS_KEY`, `_SECRET_KEY`, `_PREFIX`, `_EVERY_HOURS`, `_KEEP`, `_PUBKEY` | off; when on, every 24 hours, 14 kept | encrypted snapshots to S3-compatible storage; `tracon-hub snapshot-key` makes the key |
-| `TRACON_HUB_RESTORE_SEED` | — | for `tracon-hub restore` |
-| `TRACON_HUB_RELAY_DOMAIN`, `TRACON_HUB_RELAY_MAX_STREAMS` | off; 16 per node | the sandbox relay: TLS the hub does not terminate, routed by its SNI, `<node label>.<domain>`, to a node that serves it over a connection it dialled out. The domain alone turns on `GET /v0/relay/connect`, a WebSocket on the hub's own address that carries that TLS, so it works behind a proxy that terminates TLS and passes WebSockets; the domain then needs no DNS record |
-| `TRACON_HUB_RELAY_ADDR` | off | also a raw TLS listener for the relay, for a provider whose egress admits only addresses: publish it on 443 at a public address with a wildcard DNS record for the domain. It cannot sit behind a proxy that terminates TLS. Needs `TRACON_HUB_RELAY_DOMAIN` |

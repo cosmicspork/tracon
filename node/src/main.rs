@@ -984,18 +984,14 @@ enum CredentialCommand {
 #[derive(Subcommand)]
 enum MeshCommand {
     /// Print this node's id and fingerprint, generating the identity if needed.
-    /// The id is what a hub's TRACON_HUB_ADMIT takes.
     Id,
-    /// The first node: create the `@mesh` channel key here and point this node
-    /// at a hub that admits it (`TRACON_HUB_ADMIT=<node id>` on the hub), or,
-    /// with `--home`, make this node the mesh's home, serving the hub itself.
+    /// The first node: create the `@mesh` channel key here and make this node
+    /// the mesh's home (`[mesh] home = true`), serving the hub's routes on
+    /// `[mesh] home_listen` and admitting itself.
     Init {
-        /// The hub's URL, e.g. https://hub.example.com
-        #[arg(long, required_unless_present = "home", conflicts_with = "home")]
-        hub: Option<String>,
-        /// Be the mesh's home (`[mesh] home = true`): this node serves the
-        /// hub's routes on `[mesh] home_listen`, and admits itself.
-        #[arg(long)]
+        /// Be the mesh's home. The only way to start a mesh, so it is asked
+        /// for by name.
+        #[arg(long, required = true)]
         home: bool,
     },
     /// Move the mesh from its standalone hub to this node, which is home
@@ -1064,15 +1060,6 @@ enum ChannelCommand {
         /// sealed cannot be opened again.
         #[arg(long)]
         forget_key: bool,
-    },
-    /// Share channels with the hub's replica: it can then open and index
-    /// them, and run the nightly batch for them. Never do this for a work
-    /// channel; the hub is rented infrastructure.
-    Share {
-        #[arg(value_delimiter = ',')]
-        channels: Vec<String>,
-        #[arg(long)]
-        hub: bool,
     },
 }
 
@@ -1855,7 +1842,8 @@ async fn mesh_command(cmd: MeshCommand) -> Result<()> {
             );
             Ok(())
         }
-        MeshCommand::Init { hub: None, .. } => {
+        // Clap takes it only with `--home`.
+        MeshCommand::Init { home: _ } => {
             let (id, _) = identity::load_or_generate()?;
             let store =
                 std::sync::Arc::new(tracon::store::Store::open(&config::Config::db_path())?);
@@ -1874,26 +1862,6 @@ async fn mesh_command(cmd: MeshCommand) -> Result<()> {
             println!(
                 "then `tracon serve`; other nodes set [mesh] hub_url to home's public address and join with `tracon mesh invite`"
             );
-            Ok(())
-        }
-        MeshCommand::Init { hub: Some(hub), .. } => {
-            let (id, _) = identity::load_or_generate()?;
-            let store =
-                std::sync::Arc::new(tracon::store::Store::open(&config::Config::db_path())?);
-            tracon::mesh::channels::create(&store, &id, proto::frame::MESH_CHANNEL)?;
-            let hub = hub.trim_end_matches('/').to_string();
-            config::update(&store, "tracon mesh init", |_| {
-                Ok::<_, config::EditError>(vec![config::Op::set(
-                    config::KeyPath::keys(&["mesh", "hub_url"]),
-                    hub.as_str(),
-                )])
-            })?
-            .settle()
-            .await;
-            println!("hub:         {hub}");
-            println!("node id:     {}", id.node_id());
-            println!("admit it on the hub with TRACON_HUB_ADMIT={}", id.node_id());
-            println!("then `tracon serve`; other nodes join with `tracon mesh invite`");
             Ok(())
         }
         MeshCommand::Remove { node_id } => {
@@ -2112,21 +2080,6 @@ async fn invite_command(channels: Vec<String>, ttl: u64, yes: bool) -> Result<()
 async fn channel_command(cmd: ChannelCommand) -> Result<()> {
     let store = tracon::store::Store::open(&config::Config::db_path())?;
     match cmd {
-        ChannelCommand::Share { channels, hub } => {
-            if !hub {
-                anyhow::bail!("only --hub is supported; a node gets channels by enrollment");
-            }
-            let cfg = node_config()?;
-            let hub_url = cfg
-                .mesh
-                .hub_url
-                .clone()
-                .ok_or_else(|| anyhow::anyhow!("no hub configured"))?;
-            let (id, _) = tracon::mesh::identity::load_or_generate()?;
-            let n = tracon::mesh::enroll::share_with_hub(&store, &id, &hub_url, &channels).await?;
-            println!("shared {} with the hub's replica", n.join(", "));
-            Ok(())
-        }
         ChannelCommand::Create { name } => {
             let (id, _) = tracon::mesh::identity::load_or_generate()?;
             let cfg = node_config()?;

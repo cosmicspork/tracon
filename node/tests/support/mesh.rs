@@ -78,7 +78,6 @@ async fn serve(frames: Arc<MemoryFrames>, members: Arc<MemoryMembers>) -> TestHu
         members.clone(),
         HubConfig::default(),
         Arc::new(hub::pokes::PokeHub::new()),
-        None,
     );
     let app = hub::app_with_state(state.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

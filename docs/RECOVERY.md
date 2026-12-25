@@ -503,9 +503,9 @@ a replica, so documents, memories, and the ledger re-replicate from the hub.
 Sessions, candidates, and evidence do not — they are node-local, and `node.db`
 is the only copy.
 
-The hub has its own story: `TRACON_HUB_SNAPSHOT_*` writes encrypted snapshots
-to object storage and `tracon-hub restore` reads one back with
-`TRACON_HUB_RESTORE_SEED`.
+The mesh's home keeps the hub's frames, members and claims under `home/` in the same
+state directory, so its backup covers the hub too: restore that directory with the rest
+and members carry on where they were.
 
 ## The operator key
 

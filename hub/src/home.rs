@@ -1,8 +1,7 @@
 //! The hub's role inside a node (`[mesh] home = true` on `tracon serve`):
-//! the same routes, stores and sandbox relay as the `tracon-hub` binary,
-//! opened under a directory of the node's and served on a listener of their
-//! own. No replica: the home node already holds its channels as a member,
-//! and nothing here opens a frame.
+//! the routes, stores and sandbox relay, opened under a directory of the
+//! node's and served on a listener of their own. The home node holds its
+//! channels as a member like any other; nothing here opens a frame.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -18,8 +17,7 @@ use crate::{admit_bootstrap, app_with_state, state_for, sweep, HubConfig};
 /// What a home node runs the hub with.
 #[derive(Clone, Debug)]
 pub struct HomeOptions {
-    /// Frames, members and claims, kept as `tracon-hub` keeps them under
-    /// `TRACON_HUB_DATA_DIR`.
+    /// Where frames, members and claims are kept.
     pub data_dir: PathBuf,
     pub cfg: HubConfig,
     /// Admitted into `@mesh` if absent: the home node itself, so it can
@@ -80,7 +78,6 @@ pub fn open(opts: HomeOptions) -> std::io::Result<Home> {
         members.clone(),
         opts.cfg,
         Arc::new(PokeHub::new()),
-        None,
     );
     state.claims = Arc::new(Claims::open(&opts.data_dir)?);
     state.moved = Arc::new(crate::moved::Moved::open(&opts.data_dir)?);

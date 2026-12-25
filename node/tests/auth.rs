@@ -1257,7 +1257,7 @@ async fn a_request_relayed_by_a_same_host_proxy_is_not_local() {
         (
             "POST",
             "/api/mesh/init",
-            Some(json!({ "hub_url": "https://hub.example.com" })),
+            Some(json!({ "home_url": "https://mesh.example.org" })),
         ),
         ("POST", "/api/mesh/unpair", Some(json!({}))),
         (

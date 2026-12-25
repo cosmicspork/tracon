@@ -698,7 +698,7 @@ warn_direct = true                  # warn when a review pushes straight to its 
 # "owner/name" = ["renovate.yaml"]  # file names in .github/workflows; read at startup
 
 [mesh]
-# hub_url = "https://hub.example.com"   # set by tracon mesh init / enroll
+# hub_url = "https://hub.example.com"   # where home is reached; set by tracon enroll
 heartbeat_secs = 60                 # a hello when something changed; snapshots every 10th; the member list every 5th
 poll_secs = 30
 command_timeout_secs = 15
@@ -708,8 +708,9 @@ command_timeout_secs = 15
 # stream_max_response_bytes = 268435456  # the largest response it carries back, an event stream included (256 MiB)
 # stream_max_concurrent = 16        # owner streams this node may have open at once
 # renew_credentials = true          # on an always-on node: renew shared subscription sign-ins first
-# home = true                       # be the mesh's home: serve the hub's routes from this node, so the
-                                    # mesh needs no separate hub; members point hub_url at home_listen,
+# home = true                       # be the mesh's home: serve the hub's routes from this
+                                    # node (set by tracon mesh init --home); members point
+                                    # hub_url at home_listen,
                                     # and this node dials it itself when hub_url is unset
 # home_listen = "127.0.0.1:7430"    # only the hub's routes (/v0/*, /health); the interface and /api are refused
 # home_url = "https://mesh.example.org"  # where members reach home; named in this node's invitations

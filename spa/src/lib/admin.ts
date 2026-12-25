@@ -87,7 +87,6 @@ export interface MeshAdministration {
     remove_member: boolean
     /** Whether this node signs the mesh's node list (it holds the operator key). */
     sign_node_list?: boolean
-    share_existing_channel_with_hub: boolean
     edit_member_channels: { available: false; reason: string }
   }
 }
@@ -165,11 +164,6 @@ export const admin = {
     }>('DELETE', `/api/admin/mesh/members/${encodeURIComponent(id)}`, { confirm: true }),
   listMember: (id: string) =>
     call<{ listed: string }>('POST', `/api/admin/mesh/members/${encodeURIComponent(id)}/list`, { confirm: true }),
-  shareWithHub: (channels: string[]) =>
-    call<{ shared: string[]; effect: string }>('POST', '/api/admin/mesh/hub-share', {
-      channels,
-      confirm: true,
-    }),
   maintenance: () => call<Maintenance>('GET', '/api/admin/maintenance'),
   boundaryCheck: () => call<BoundaryResult>('POST', '/api/admin/maintenance/boundary-check'),
   /** Set the boundary up again in the node's own process, which pins its sandbox base. */

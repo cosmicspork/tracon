@@ -2535,7 +2535,6 @@ checksum = "eddd3ca559203180a307f12d114c268abf583f59b03cb906fd0b3ff8646c1147"
 dependencies = [
  "base64 0.22.1",
  "bytes",
- "futures-channel",
  "futures-core",
  "futures-util",
  "http",
@@ -3667,13 +3666,9 @@ name = "tracon-hub"
 version = "0.80.0"
 dependencies = [
  "axum",
- "clap",
  "futures-util",
  "hex",
- "hmac",
  "rand_core 0.6.4",
- "reqwest",
- "rusqlite",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -3684,10 +3679,7 @@ dependencies = [
  "tower",
  "tower-http",
  "tracing",
- "tracing-subscriber",
  "tracon-proto",
- "tracon-sync",
- "x25519-dalek",
 ]
 
 [[package]]

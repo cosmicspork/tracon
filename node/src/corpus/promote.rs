@@ -1,7 +1,7 @@
-//! Promotion on the node: the nightly batch for channels this node
-//! processes, and the operator's verdicts on any batch. A channel whose
-//! binding says `processing: "hub"` is the hub's to batch; verdicts are
-//! always local writes and converge like any other change.
+//! Promotion on the node: the nightly batch for every channel this node
+//! holds, and the operator's verdicts on any batch. A stored `processing:
+//! "hub"` binding, from when a standalone hub could batch a channel, is
+//! ignored. Verdicts are local writes and converge like any other change.
 
 use std::sync::Arc;
 
@@ -19,18 +19,7 @@ use crate::{
 /// still running is not asked about mid-thought.
 pub const MIN_AGE_MS: i64 = 6 * 3600 * 1000;
 
-/// Whether this node batches a channel: not when the hub does.
-pub fn batches_here(store: &Store, channel: &str) -> bool {
-    store
-        .channel_get(channel)
-        .ok()
-        .flatten()
-        .and_then(|c| serde_json::from_str::<Value>(&c.bindings_json).ok())
-        .map(|b| b["processing"].as_str() != Some("hub"))
-        .unwrap_or(true)
-}
-
-/// Build batches now for every channel this node processes. Returns the
+/// Build batches now for every channel this node holds. Returns the
 /// promotion ids created.
 pub fn batch_now(store: &Store, bus: &Bus, site: &str, min_age_ms: i64) -> Vec<String> {
     let mut channels: Vec<String> = store
@@ -46,9 +35,6 @@ pub fn batch_now(store: &Store, bus: &Bus, site: &str, min_age_ms: i64) -> Vec<S
     }
     let mut out = Vec::new();
     for channel in channels {
-        if !batches_here(store, &channel) {
-            continue;
-        }
         let id = corpus::new_id();
         let plan = {
             let conn = store.conn();

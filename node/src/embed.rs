@@ -8,8 +8,7 @@
 //!
 //! Every node embeds its own replica. Vectors do not replicate (see
 //! `store::vectors`), so a node that cannot embed its own copy cannot search
-//! it semantically, and the `processing` binding — which picks *one* node to
-//! batch promotions — deliberately does not apply.
+//! it semantically.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};

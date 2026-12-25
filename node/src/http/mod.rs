@@ -160,7 +160,6 @@ pub fn router(state: AppState) -> Router {
             "/api/admin/mesh/members/{id}/list",
             post(admin::list_member),
         )
-        .route("/api/admin/mesh/hub-share", post(admin::share_with_hub))
         .route("/api/admin/mesh/move-home", post(admin::move_home))
         .route("/api/admin/maintenance", get(admin::maintenance))
         .route(
@@ -368,7 +367,6 @@ pub fn router(state: AppState) -> Router {
             post(api::node_disconnect_provider),
         )
         .route("/api/mesh", get(api::get_mesh))
-        .route("/api/mesh/rollups", get(api::get_mesh_rollups))
         .route(
             "/api/transfers",
             get(api::list_transfers).post(api::export_transfer),

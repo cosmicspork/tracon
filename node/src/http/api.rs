@@ -785,48 +785,6 @@ pub async fn get_mesh(State(s): State<AppState>) -> ApiResult<Json<serde_json::V
     Ok(Json(json!(state)))
 }
 
-#[derive(Deserialize)]
-pub struct MeshRollupQuery {
-    channel: String,
-}
-
-/// Proxy one bounded hub rollup read through the node's signed mesh client.
-/// There is intentionally no local fallback: local metrics answer a different
-/// API, and pretending they were a mesh aggregate would hide a hub outage.
-pub async fn get_mesh_rollups(
-    State(s): State<AppState>,
-    Query(q): Query<MeshRollupQuery>,
-) -> ApiResult<Json<serde_json::Value>> {
-    if !proto::frame::valid_channel(&q.channel) || q.channel.starts_with('@') {
-        return Err(ApiError::new(
-            StatusCode::BAD_REQUEST,
-            "name one ordinary channel",
-        ));
-    }
-    if s.store().channel_get(&q.channel)?.is_none() {
-        return Err(ApiError::new(
-            StatusCode::FORBIDDEN,
-            "this node does not hold that channel",
-        ));
-    }
-    let mesh = s.mesh.as_ref().ok_or_else(|| {
-        ApiError::new(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "hub rollups are optional and this node has no hub configured",
-        )
-    })?;
-    mesh.rollups(&q.channel).await.map(Json).map_err(|error| {
-        let status = match &error {
-            crate::mesh::client::HubError::Refused { status: 403, .. } => StatusCode::FORBIDDEN,
-            crate::mesh::client::HubError::Refused { status: 404, .. } => StatusCode::NOT_FOUND,
-            crate::mesh::client::HubError::Local(_) => StatusCode::BAD_REQUEST,
-            crate::mesh::client::HubError::Refused { .. }
-            | crate::mesh::client::HubError::Transport(_) => StatusCode::BAD_GATEWAY,
-        };
-        ApiError::new(status, format!("hub rollup unavailable: {error}"))
-    })
-}
-
 /// How the ledger names priorities here, for the interface's pickers.
 fn work_json(s: &AppState) -> serde_json::Value {
     let work = s.cfg.live().work.clone();
@@ -11254,8 +11212,11 @@ pub async fn delete_manifest_item(
 }
 
 #[derive(Deserialize)]
-pub struct HubBody {
-    pub hub_url: String,
+pub struct MeshInitBody {
+    /// The address other nodes reach this one's home listener at
+    /// (`[mesh] home_url`), which its invitations name. Set later when absent.
+    #[serde(default)]
+    pub home_url: Option<String>,
 }
 
 fn validate_hub_base(value: &str) -> ApiResult<String> {
@@ -11297,21 +11258,27 @@ fn validate_hub_base(value: &str) -> ApiResult<String> {
     Ok(trimmed.trim_end_matches('/').to_string())
 }
 
-/// The first node: mint the mesh channel here and point this node at a hub.
-/// An admin action, named in the prompt by the hub: this decides which hub
-/// the node trusts, as `mesh.hub_url` does.
+/// The first node: mint the mesh channel here and make this node the mesh's
+/// home, as `tracon mesh init --home` does. An admin action, named in the
+/// prompt by the address the mesh is reached at.
 pub async fn mesh_init(
     State(s): State<AppState>,
     req: super::passkey::AdminRequest,
 ) -> Result<Json<serde_json::Value>, super::passkey::Refusal> {
-    let body: HubBody = req.json()?;
-    let hub = validate_hub_base(&body.hub_url)?;
+    let body: MeshInitBody = req.json()?;
+    let home_url = match body.home_url.as_deref().map(str::trim) {
+        None | Some("") => None,
+        Some(url) => Some(validate_hub_base(url)?),
+    };
     req.confirm(
         &s,
-        &format!(
-            "Start a mesh with the hub at {}",
-            super::config_prompt::quote(&hub)
-        ),
+        &match &home_url {
+            Some(url) => format!(
+                "Start a mesh with this node as its home, reached at {}",
+                super::config_prompt::quote(url)
+            ),
+            None => "Start a mesh with this node as its home".to_string(),
+        },
     )
     .await?;
     let identity = crate::mesh::identity::load_or_generate()
@@ -11319,21 +11286,22 @@ pub async fn mesh_init(
         .0;
     crate::mesh::channels::create(s.store(), &identity, proto::frame::MESH_CHANNEL)
         .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    crate::config::edit(
-        s.store(),
-        &[crate::config::Op::set(
-            crate::config::KeyPath::keys(&["mesh", "hub_url"]),
-            hub.as_str(),
-        )],
-        None,
-        "Settings (start a mesh)",
-    )?;
+    let mut ops = vec![crate::config::Op::set(
+        crate::config::KeyPath::keys(&["mesh", "home"]),
+        true,
+    )];
+    if let Some(url) = &home_url {
+        ops.push(crate::config::Op::set(
+            crate::config::KeyPath::keys(&["mesh", "home_url"]),
+            url.as_str(),
+        ));
+    }
+    crate::config::edit(s.store(), &ops, None, "Settings (start a mesh)")?;
     Ok(Json(json!({
-        "hub_url": hub,
+        "home_url": home_url,
+        "home_listen": s.cfg.mesh.home_listen.to_string(),
         "node_id": identity.node_id(),
-        // The hub only talks to a node it has been told to admit, and this
-        // node only dials out once it restarts with the new config.
-        "admit_with": format!("TRACON_HUB_ADMIT={}", identity.node_id()),
+        // The home listener opens once the node restarts with the new config.
         "restart_required": true,
     })))
 }
