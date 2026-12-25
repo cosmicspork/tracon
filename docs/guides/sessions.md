@@ -1275,9 +1275,9 @@ A resubmission that changes only the title, description, or ticket prose reuses
 the code evidence of the same candidate and says so; changed code, checks, or
 image runs again. Every decision — yours or a policy grant's — is recorded
 against the revision it decided, with the requirements pinned as they were when
-it was submitted. A curated demonstration (a document with commands, output,
-and images) can be attached beside the authoritative record; it is linked and
-hashed, never executed, and flagged stale if the document changed since.
+it was submitted. A demonstration (a document linked by its hash) attached in an
+earlier release still shows beside the record, flagged stale if the document
+changed since; nothing attaches new ones.
 
 A review carries three texts from the agent, each with one reader. The **title
 and body** (or `forge.description`, and `forge.comment`) are for the repository's

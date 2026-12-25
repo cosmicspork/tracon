@@ -1724,10 +1724,10 @@ sessions. Trials are held in memory: a restart drops a report, not a decision.
 
 **The node vouches for the revision and the checks; what an agent shows is its own
 account.** The candidate's tree, the required checks run against it and every decision
-bound to it are records the node made. An attached demonstration — commands, output,
-images — is the agent's or the operator's account, linked and hashed, never executed,
-and flagged stale once it changes. It exists to help the operator judge a change, not to
-settle it, and it stays with the review rather than going to the forge.
+bound to it are records the node made. What an agent shows helps the operator judge a
+change, not settle it, and stays with the review rather than going to the forge. A
+document an earlier release attached as a demonstration still shows, linked by its hash
+and flagged stale once it changes; nothing attaches new ones.
 
 `show_work` is how an agent gives that account itself: evidence that the change works,
 captured running. It needs `paths` (a page, screenshot, recording or output file); the
