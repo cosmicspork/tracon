@@ -1353,3 +1353,152 @@ async fn credential_commands_with_a_bad_or_unreachable_node_change_nothing() {
         "nothing was written to the state directory"
     );
 }
+
+/// A session on a workspace whose working tree holds a committed and an
+/// uncommitted file.
+async fn session_with_files(node: &Served, id: &str, state: &str) {
+    let from = state::scratch(&format!("cli-download-{id}"));
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&from)
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+    };
+    git(&["init", "-q", "-b", "main"]);
+    std::fs::write(from.join("committed.txt"), "kept").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "one"]);
+    std::fs::write(from.join("uncommitted.txt"), "not yet").unwrap();
+    let workspace = tracon::workspace::Workspace {
+        id: id.into(),
+        volume: tracon::workspace::volume_name(id),
+        snapshot: tracon::workspace::snapshot_path(id),
+    };
+    tracon::workspace::import(&tracon::runner::local::LocalBackend, &workspace, &from)
+        .await
+        .unwrap();
+    let mut row = support::rows::session_row(id, &node.state.node_id, "personal");
+    row.repo_path = format!("workspace://{id}");
+    row.worktree_path = None;
+    row.state = state.into();
+    let store = node.state.manager.store();
+    store.ensure_peer_node(&node.state.node_id).unwrap();
+    store.insert_session(&row).unwrap();
+}
+
+fn zip_names(bytes: Vec<u8>) -> Vec<String> {
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    (0..archive.len())
+        .map(|i| archive.by_index(i).unwrap().name().to_string())
+        .collect()
+}
+
+async fn download(node: &Served, dir: &Path, args: &[&str]) -> std::process::Output {
+    tracon(dir, &[&["session", "download"], args].concat())
+        .env("TRACON_URL", &node.url)
+        .current_dir(dir)
+        .output()
+        .await
+        .unwrap()
+}
+
+fn listing(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+#[tokio::test]
+async fn session_download_writes_the_files_of_running_and_ended_sessions() {
+    let node = serve_node("n-download").await;
+    let dir = state::scratch("cli-download-out");
+    for (id, state) in [
+        ("0190aaaa-0000-7000-8000-0000000d0001", "idle"),
+        ("0190aaaa-0000-7000-8000-0000000d0002", "done"),
+    ] {
+        session_with_files(&node, id, state).await;
+        let out = download(&node, &dir, &[id]).await;
+        let (stdout, stderr) = text(&out);
+        assert!(out.status.success(), "{stderr}");
+        let name = format!("workspace-{id}.zip");
+        assert_eq!(stdout.trim(), name);
+        let names = zip_names(std::fs::read(dir.join(&name)).unwrap());
+        for file in ["committed.txt", "uncommitted.txt"] {
+            assert!(names.iter().any(|n| n == file), "{state}: {names:?}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn session_download_replaces_a_file_only_with_force_and_writes_to_stdout() {
+    let node = serve_node("n-download-force").await;
+    let dir = state::scratch("cli-download-force");
+    let id = "0190aaaa-0000-7000-8000-0000000d0003";
+    session_with_files(&node, id, "idle").await;
+    std::fs::write(dir.join("mine.zip"), "mine").unwrap();
+
+    let out = download(&node, &dir, &[id, "-o", "mine.zip"]).await;
+    assert!(!out.status.success());
+    assert!(text(&out).1.contains("--force"), "{:?}", text(&out));
+    assert_eq!(std::fs::read(dir.join("mine.zip")).unwrap(), b"mine");
+
+    let out = download(&node, &dir, &[id, "-o", "mine.zip", "--force"]).await;
+    assert!(out.status.success(), "{:?}", text(&out));
+    assert!(!zip_names(std::fs::read(dir.join("mine.zip")).unwrap()).is_empty());
+
+    let before = listing(&dir);
+    let out = download(&node, &dir, &[id, "-o", "-"]).await;
+    assert!(out.status.success(), "{:?}", text(&out));
+    assert!(zip_names(out.stdout).iter().any(|n| n == "uncommitted.txt"));
+    assert_eq!(listing(&dir), before);
+}
+
+#[tokio::test]
+async fn session_download_takes_an_imported_workspace_that_ran_no_session() {
+    let node = serve_node("n-download-import").await;
+    let dir = state::scratch("cli-download-import");
+    let boundary = "tracon-test";
+    let imported: serde_json::Value = reqwest::Client::new()
+        .post(format!("{}/api/workspaces/import", node.url))
+        .header(
+            "content-type",
+            format!("multipart/form-data; boundary={boundary}"),
+        )
+        .body(format!(
+            "--{boundary}\r\ncontent-disposition: form-data; name=\"files\"; \
+             filename=\"notes/a.txt\"\r\n\r\nhello\r\n--{boundary}--\r\n"
+        ))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let id = imported["workspace_id"].as_str().expect("an import");
+    let out = download(&node, &dir, &[id, "-o", "import.zip"]).await;
+    assert!(out.status.success(), "{:?}", text(&out));
+    let names = zip_names(std::fs::read(dir.join("import.zip")).unwrap());
+    assert!(names.iter().any(|n| n == "notes/a.txt"), "{names:?}");
+}
+
+#[tokio::test]
+async fn session_download_of_an_unknown_id_or_a_peer_fails_and_leaves_no_file() {
+    let node = serve_node("n-download-unknown").await;
+    let dir = state::scratch("cli-download-unknown");
+    for given in ["0190aaaa-0000-7000-8000-0000000dffff", "nobody"] {
+        let out = download(&node, &dir, &[given]).await;
+        assert!(!out.status.success(), "{given}: {:?}", text(&out));
+        assert!(!text(&out).1.trim().is_empty(), "{given}");
+    }
+    let out = download(&node, &dir, &["nobody", "--node", "homelab"]).await;
+    assert!(!out.status.success());
+    assert!(text(&out).1.contains("on that node"), "{:?}", text(&out));
+    assert_eq!(listing(&dir), Vec::<String>::new());
+}

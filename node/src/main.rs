@@ -625,6 +625,20 @@ enum SessionCommand {
         #[arg(long, requires = "index")]
         export: Option<std::path::PathBuf>,
     },
+    /// Write a session's files as a zip: its working tree as it stands,
+    /// uncommitted changes included, whether or not the session has ended.
+    Download {
+        /// A session's id, a unique prefix of it, or its name; or the full
+        /// id of an imported workspace no session has run in.
+        id: String,
+        /// Where to write it; `-` writes to stdout. Unset:
+        /// `workspace-<id>.zip` in the current directory.
+        #[arg(short = 'o', long, value_name = "FILE")]
+        output: Option<std::path::PathBuf>,
+        /// Replace the file if it is there already.
+        #[arg(long)]
+        force: bool,
+    },
     /// Fork a session: a new session from its branch and context, on a
     /// branch of its own, here or on another node of its channel, while the
     /// session itself keeps running with its own task.
@@ -3705,6 +3719,25 @@ async fn node_send(
     body: Option<NodeBody>,
     if_match: Option<&str>,
 ) -> Result<serde_json::Value> {
+    let res = node_response(method, path, body, if_match).await?;
+    let text = res.text().await.unwrap_or_default();
+    Ok(serde_json::from_str(&text).unwrap_or(serde_json::Value::Null))
+}
+
+/// A read the node answers with a file rather than JSON, to be streamed. Of
+/// the target node only: a peer's answer crosses the mesh as JSON.
+async fn node_get_raw(path: &str) -> Result<reqwest::Response> {
+    node_response(reqwest::Method::GET, path, None, None).await
+}
+
+/// The node's answer to one request, its body unread; a refusal is a
+/// [`NodeRefusal`].
+async fn node_response(
+    method: reqwest::Method,
+    path: &str,
+    body: Option<NodeBody>,
+    if_match: Option<&str>,
+) -> Result<reqwest::Response> {
     let url = format!("{}{path}", node_url()?);
     let mut req = reqwest::Client::new().request(method, &url);
     // A node on this machine knows the caller is the operator by the loopback
@@ -3734,9 +3767,9 @@ async fn node_send(
         anyhow::anyhow!("{url} (from {source}): {e} (is `tracon serve` running? set TRACON_URL)")
     })?;
     let status = res.status();
-    let text = res.text().await.unwrap_or_default();
-    let v: serde_json::Value = serde_json::from_str(&text).unwrap_or(serde_json::Value::Null);
     if !status.is_success() {
+        let text = res.text().await.unwrap_or_default();
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap_or(serde_json::Value::Null);
         let mut message = v["error"]["message"].as_str().unwrap_or(&text).to_string();
         let token_sent = std::env::var("TRACON_TOKEN").is_ok_and(|t| !t.is_empty());
         if let Some(hint) = admin_refusal_hint(status, &message, token_sent) {
@@ -3749,7 +3782,7 @@ async fn node_send(
         }
         .into());
     }
-    Ok(v)
+    Ok(res)
 }
 
 /// `export` asks the running node, which owns the store; `show` reads a file
@@ -4201,7 +4234,65 @@ async fn session_command(cmd: SessionCommand) -> Result<()> {
             print!("{}", v["conversation"].as_str().unwrap_or(""));
             Ok(())
         }
+        SessionCommand::Download { id, output, force } => {
+            session_download(&id, output, force).await
+        }
     }
+}
+
+/// Stream a session's zip from the node into a file or stdout. The file is
+/// written under a temporary name beside its own and moved into place whole,
+/// so a download that fails leaves nothing.
+async fn session_download(
+    given: &str,
+    output: Option<std::path::PathBuf>,
+    force: bool,
+) -> Result<()> {
+    use std::io::Write;
+
+    if PEER.get().is_some() {
+        // A request to a peer is answered in JSON, never in a file.
+        anyhow::bail!("a download is not sent from another node: run it on that node");
+    }
+    let id = session_resolve(given).await?;
+    let to_stdout = output.as_deref() == Some(std::path::Path::new("-"));
+    let path = output.unwrap_or_else(|| format!("workspace-{id}.zip").into());
+    let taken = || anyhow::anyhow!("{} is there already: --force replaces it", path.display());
+    if !to_stdout && !force && path.symlink_metadata().is_ok() {
+        return Err(taken());
+    }
+    let mut res = node_get_raw(&format!("/api/workspaces/{}/download", urlencoding(&id))).await?;
+    if to_stdout {
+        let mut out = std::io::stdout().lock();
+        while let Some(chunk) = res.chunk().await? {
+            out.write_all(&chunk)?;
+        }
+        out.flush()?;
+        return Ok(());
+    }
+    let dir = match path.parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => dir,
+        _ => std::path::Path::new("."),
+    };
+    let mut file = tempfile::Builder::new()
+        .prefix(".tracon-download-")
+        .tempfile_in(dir)
+        .map_err(|e| anyhow::anyhow!("writing in {}: {e}", dir.display()))?;
+    while let Some(chunk) = res.chunk().await? {
+        file.write_all(&chunk)?;
+    }
+    file.as_file().sync_all()?;
+    if force {
+        file.persist(&path)?;
+    } else {
+        file.persist_noclobber(&path)
+            .map_err(|e| match e.error.kind() {
+                std::io::ErrorKind::AlreadyExists => taken(),
+                _ => e.into(),
+            })?;
+    }
+    println!("{}", path.display());
+    Ok(())
 }
 
 /// The label `tracon external lane` prints: `<repository>:<branch>`. The
