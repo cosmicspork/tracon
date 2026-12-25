@@ -210,6 +210,11 @@ fn upgraded(fill: impl FnOnce(&Store)) -> Store {
     let store = Store::open(&path).unwrap();
     store.put_node(&node_row("claude", "1")).unwrap();
     fill(&store);
+    // What later migrations added, which the older release's store had not.
+    store
+        .conn()
+        .execute_batch("ALTER TABLE session DROP COLUMN origin;")
+        .unwrap();
     store
         .conn()
         .pragma_update(None, "user_version", ARCHIVES - 1)
