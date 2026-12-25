@@ -7767,6 +7767,12 @@ pub async fn list_work(
     Ok(Json(json!({ "items": items })))
 }
 
+/// `GET /api/work/export`: every item of every channel this node holds, for
+/// `tracon work export`.
+pub async fn export_work(State(s): State<AppState>) -> ApiResult<Json<serde_json::Value>> {
+    Ok(Json(json!({ "items": s.store().work_export()? })))
+}
+
 /// `GET /api/projects?channel=`: the projects this node knows on a channel,
 /// each with how many items belong to it, open and in all.
 pub async fn list_projects(
@@ -7907,7 +7913,9 @@ pub async fn put_work(
     )
     .map_err(work_err)?;
     if let Some(h) = holder {
-        s.manager.item_closed(&h.id, "closed by the operator").await;
+        s.manager
+            .item_closed(&h.id, "closed by the operator", false)
+            .await;
     }
     Ok(Json(json!(item)))
 }

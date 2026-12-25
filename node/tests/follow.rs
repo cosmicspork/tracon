@@ -399,6 +399,83 @@ async fn a_merge_closes_the_task_it_published() {
     assert!(said.iter().any(|k| k == "work_closed"), "{said:?}");
 }
 
+/// The state and end reason `id` has.
+fn ended(h: &support::harness::Harness, id: &str) -> (String, Option<String>) {
+    let row = h.store.get_session(id).unwrap().unwrap();
+    (row.state, row.end_reason)
+}
+
+fn suspend(h: &support::harness::Harness, id: &str) {
+    h.store
+        .conn()
+        .execute("UPDATE session SET state = 'suspended' WHERE id = ?1", [id])
+        .unwrap();
+}
+
+/// A merge ends the session holding the item it closes, as `merged` rather
+/// than as an operator's close.
+#[tokio::test]
+async fn a_merge_ends_the_session_holding_its_task() {
+    let (h, forge, _) = published_item().await;
+    suspend(&h, "s1");
+    tracon::follow::tick(&h.tools).await;
+    assert_eq!(ended(&h, "s1"), ("suspended".into(), None));
+
+    set(&forge, false, "closed", true, 0, "success");
+    tracon::follow::tick(&h.tools).await;
+    assert_eq!(ended(&h, "s1"), ("closed".into(), Some("merged".into())));
+}
+
+/// With no item, the session carrying the work now ends: the last that
+/// continued the one that published, never a fork or a child of it. Another
+/// review of that work still open keeps it.
+#[tokio::test]
+async fn a_merge_ends_the_last_session_of_its_lineage() {
+    for other_open in [false, true] {
+        let (h, forge, item) = published_item().await;
+        let node = h.manager.node_id().to_string();
+        h.store
+            .conn()
+            .execute(
+                "UPDATE session SET work_item_id = NULL, state = 'closed',
+                    end_reason = 'continued' WHERE id = 's1'",
+                [],
+            )
+            .unwrap();
+        let mut next = session_row("s2", &node, "personal");
+        next.continued_from = Some("s1".into());
+        let mut fork = session_row("fork", &node, "personal");
+        fork.forked_from = Some("s1".into());
+        let mut child = session_row("child", &node, "personal");
+        child.parent_session = Some("s1".into());
+        for row in [&next, &fork, &child] {
+            h.store.insert_session(row).unwrap();
+            suspend(&h, &row.id);
+        }
+        if other_open {
+            let mut second = review(&node);
+            second.id = "r2".into();
+            second.session_id = Some("s2".into());
+            second.state = "new".into();
+            h.store.insert_review(&second).unwrap();
+        }
+        tracon::follow::tick(&h.tools).await;
+        set(&forge, false, "closed", true, 0, "success");
+        tracon::follow::tick(&h.tools).await;
+
+        let want = if other_open {
+            ("suspended".to_string(), None)
+        } else {
+            ("closed".to_string(), Some("merged".to_string()))
+        };
+        assert_eq!(ended(&h, "s2"), want, "another review open: {other_open}");
+        assert_eq!(ended(&h, "fork"), ("suspended".into(), None));
+        assert_eq!(ended(&h, "child"), ("suspended".into(), None));
+        assert_eq!(ended(&h, "s1").1.as_deref(), Some("continued"));
+        let _ = item;
+    }
+}
+
 /// `work_update` no longer takes `acceptance`: a call that still passes it
 /// is refused naming the argument, and changes nothing.
 #[tokio::test]

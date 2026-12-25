@@ -7,6 +7,7 @@ test('an ended session is green only when its work landed', () => {
   expect(sessionTone({ state: 'closed', end_reason: 'phase_done' })).toBe('ok')
   expect(sessionTone({ state: 'closed', end_reason: 'item_close' })).toBe('ok')
   expect(sessionTone({ state: 'closed', end_reason: 'change_landed' })).toBe('ok')
+  expect(sessionTone({ state: 'closed', end_reason: 'merged' })).toBe('ok')
   expect(sessionTone({ state: 'closed', end_reason: null })).toBe('ok')
 })
 
@@ -40,6 +41,7 @@ test('each session state has its gutter icon', () => {
   expect(at('closed', 'phase_done')).toBe(ICON.merged)
   expect(at('closed', 'phase_done', 'plan')).toBe(ICON.plan_update)
   expect(at('closed', 'item_close')).toBe(ICON.closed)
+  expect(at('closed', 'merged')).toBe(ICON.merged)
   expect(at('closed', 'harness_died')).toBe(ICON.failed)
   expect(at('failed')).toBe(ICON.failed)
 })
