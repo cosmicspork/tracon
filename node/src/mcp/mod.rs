@@ -2593,7 +2593,7 @@ impl Tools {
 
     /// Whether a call to another server's tool can be made for this caller
     /// at all: the server serves its channel, the channel may use its
-    /// credential, and the server has listed the tool. Checked before the
+    /// credentials, and the server has listed the tool. Checked before the
     /// call is decided, so an unreachable server or a tool it does not have
     /// never becomes an approval.
     async fn upstream_ready(&self, ctx: &CallContext, name: &str) -> Result<(), String> {
@@ -2606,12 +2606,10 @@ impl Tools {
                 server.name, ctx.channel
             ));
         }
-        if let Some(credential) = &server.credential {
+        {
             let broker = self.broker.read().unwrap();
-            if !broker
-                .available_to(&ctx.channel, &ctx.node_id)
-                .contains(&credential.as_str())
-            {
+            let available = broker.available_to(&ctx.channel, &ctx.node_id);
+            if let Some(credential) = server.credentials().find(|c| !available.contains(c)) {
                 return Err(format!(
                     "MCP server {} needs credential {credential}, which channel {} may not use",
                     server.name, ctx.channel

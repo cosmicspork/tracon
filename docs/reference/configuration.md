@@ -549,6 +549,12 @@ driver = "podman"                   # after its driver (podman, apple, kubernete
                                     # With command, an env credential whose every field is the
                                     # process's environment
 # header = "X-Api-Key"              # send TOKEN as it is in this header instead (url only)
+# headers = { "CF-Access-Client-Id" = "cf-id", "CF-Access-Client-Secret" = "cf-secret" }
+                                    # more headers sent with every request (url only), each a broker
+                                    # credential whose TOKEN is the value as it is, for a server that
+                                    # wants several or sits behind an access proxy; with or without
+                                    # `credential`. Each is bound to the calling channel too, or the
+                                    # server is not offered there
 # allow = ["list_*", "get_*"]       # by the server's own tool names, `*` a wildcard: run unattended
                                     # unless a signed policy rule denies them (and the bundle is valid)
 # ask = ["get_secret"]              # always put to the operator, with the exact arguments

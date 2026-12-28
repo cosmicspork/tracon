@@ -2974,6 +2974,23 @@
       "editable_by_peer": true,
       "exec_path": false,
       "fs_path": false,
+      "key": "mcp_server.headers.*",
+      "path": null,
+      "secret": false,
+      "shape": {
+        "kind": "string",
+        "optional": false
+      }
+    },
+    {
+      "admin": true,
+      "apply": "live",
+      "array": "mcp_server",
+      "editable": true,
+      "editable_at_node": true,
+      "editable_by_peer": true,
+      "exec_path": false,
+      "fs_path": false,
       "key": "mcp_server.allow",
       "path": null,
       "secret": false,

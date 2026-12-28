@@ -255,6 +255,7 @@ const SHARED: &[KeySpec] = &[
     live("mcp_server.channels"),
     live("mcp_server.credential"),
     live("mcp_server.header"),
+    live("mcp_server.headers.*"),
     live("mcp_server.allow"),
     live("mcp_server.ask"),
     live("mcp_server.deny"),

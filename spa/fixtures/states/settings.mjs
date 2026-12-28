@@ -673,6 +673,20 @@ const MCP_SERVERS = {
       error: 'MCP server figma is unreachable: error sending request for url (http://127.0.0.1:3845/mcp)',
       tools: [],
     },
+    // A server behind an access proxy: a header each for two credentials.
+    {
+      name: 'pages',
+      url: 'https://pages.example.org/mcp',
+      channels: ['personal'],
+      credential: null,
+      headers: { 'CF-Access-Client-Id': 'pages-id', 'CF-Access-Client-Secret': 'pages-secret' },
+      listed: true,
+      listed_secs_ago: 75,
+      error: null,
+      tools: [
+        { name: 'pages__list', remote: 'list', description: 'List published pages.', setting: 'allow', decision: 'allow', rule_id: 'mcp_server.pages.allow' },
+      ],
+    },
     // A server the node starts itself, over stdio (#1507).
     {
       name: 'mail',
