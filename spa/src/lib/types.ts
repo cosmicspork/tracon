@@ -2638,6 +2638,8 @@ export interface McpServerStatus {
   /** Whether agents through a `[remote]` gateway are offered its tools. */
   remote?: boolean
   credential: string | null
+  /** Header name to the credential sent in it, beside `credential`. */
+  headers?: Record<string, string>
   listed: boolean
   listed_secs_ago: number | null
   error: string | null

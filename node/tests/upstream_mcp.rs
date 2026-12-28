@@ -40,6 +40,8 @@ struct Fake {
     forget: AtomicBool,
     /// Responses the client sent back to the server's own requests.
     answers: parking_lot::Mutex<Vec<Value>>,
+    /// The headers of every request, in order.
+    headers: parking_lot::Mutex<Vec<HeaderMap>>,
 }
 
 async fn mcp(
@@ -47,6 +49,7 @@ async fn mcp(
     headers: HeaderMap,
     Json(msg): Json<Value>,
 ) -> Response {
+    fake.headers.lock().push(headers.clone());
     let method = msg["method"].as_str().unwrap_or_default().to_string();
     let session = headers
         .get("mcp-session-id")
@@ -187,6 +190,18 @@ fn rig(servers: Vec<McpServer>) -> Rig {
             channels = ["personal"]
             [credentials.fake.env]
             TOKEN = "s3cret"
+            [credentials.access-id]
+            channels = ["personal"]
+            [credentials.access-id.env]
+            TOKEN = "id.access"
+            [credentials.access-secret]
+            channels = ["personal"]
+            [credentials.access-secret.env]
+            TOKEN = "hush\n"
+            [credentials.elsewhere]
+            channels = ["work"]
+            [credentials.elsewhere.env]
+            TOKEN = "not-here"
         "#,
         )
         .unwrap(),
@@ -315,6 +330,89 @@ async fn an_allowed_call_runs_with_the_brokered_credential() {
     let out = rig.call("fake__broken", json!({})).await;
     assert_eq!(out["isError"], true);
     assert!(text(&out).contains("it broke"), "{out}");
+}
+
+fn headers(pairs: &[(&str, &str)]) -> std::collections::BTreeMap<String, String> {
+    pairs
+        .iter()
+        .map(|(header, credential)| (header.to_string(), credential.to_string()))
+        .collect()
+}
+
+/// A server behind an access proxy that wants a service token as two
+/// headers: each is sent with every request, the handshake and the listing
+/// too, valued from its own credential.
+#[tokio::test]
+async fn each_named_header_carries_its_own_credential_on_every_request() {
+    let (url, fake) = fake_server().await;
+    let rig = rig(vec![McpServer {
+        credential: None,
+        headers: headers(&[
+            ("CF-Access-Client-Id", "access-id"),
+            ("CF-Access-Client-Secret", "access-secret"),
+        ]),
+        ..entry("fake", &url)
+    }]);
+    let out = rig.call("fake__echo", json!({ "text": "hi" })).await;
+    assert_eq!(out["isError"], false, "{out}");
+    let seen = fake.headers.lock().clone();
+    assert!(seen.len() >= 4, "{seen:?}");
+    for request in &seen {
+        assert_eq!(request["cf-access-client-id"], "id.access");
+        assert_eq!(request["cf-access-client-secret"], "hush");
+        assert!(request.get("authorization").is_none());
+    }
+    // The operator sees which credentials it uses, never their values.
+    let status = &rig.tools.upstream_status()[0];
+    assert_eq!(
+        status["headers"],
+        json!({ "CF-Access-Client-Id": "access-id", "CF-Access-Client-Secret": "access-secret" })
+    );
+}
+
+#[tokio::test]
+async fn named_headers_are_sent_beside_the_servers_credential() {
+    let (url, fake) = fake_server().await;
+    let rig = rig(vec![McpServer {
+        headers: headers(&[("X-Proxy-Token", "access-id")]),
+        ..entry("fake", &url)
+    }]);
+    let out = rig.call("fake__echo", json!({ "text": "hi" })).await;
+    assert_eq!(out["isError"], false, "{out}");
+    for request in fake.headers.lock().iter() {
+        assert_eq!(request["authorization"], "Bearer s3cret");
+        assert_eq!(request["x-proxy-token"], "id.access");
+    }
+}
+
+/// A header's credential narrows a server as `credential` does: a channel it
+/// is not bound to is offered none of the tools and can call none.
+#[tokio::test]
+async fn a_header_credential_the_channel_may_not_use_withholds_the_server() {
+    let (url, fake) = fake_server().await;
+    let rig = rig(vec![McpServer {
+        channels: vec!["personal".into(), "work".into()],
+        credential: None,
+        headers: headers(&[("X-Proxy-Token", "elsewhere")]),
+        ..entry("fake", &url)
+    }]);
+    let work = CallContext::session("s2", "work", "n1");
+    assert!(rig
+        .listed(&work)
+        .await
+        .iter()
+        .any(|t| t["name"] == "fake__echo"));
+    assert!(rig
+        .listed(&rig.ctx)
+        .await
+        .iter()
+        .all(|t| !t["name"].as_str().unwrap().starts_with("fake__")));
+    let out = rig
+        .call("fake__create_issue", json!({ "title": "x" }))
+        .await;
+    assert_eq!(out["isError"], true, "{out}");
+    assert!(text(&out).contains("needs credential elsewhere"), "{out}");
+    assert!(fake.calls.lock().is_empty());
 }
 
 #[tokio::test]

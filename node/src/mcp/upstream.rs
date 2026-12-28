@@ -302,10 +302,11 @@ pub fn decide(
 
 fn fingerprint(server: &McpServer) -> String {
     format!(
-        "{}\u{1f}{}\u{1f}{}\u{1f}{}\u{1f}{}",
+        "{}\u{1f}{}\u{1f}{}\u{1f}{:?}\u{1f}{}\u{1f}{}",
         server.url,
         server.credential.as_deref().unwrap_or_default(),
         server.header.as_deref().unwrap_or_default(),
+        server.headers,
         server.command,
         server.args.join("\u{1e}"),
     )
@@ -348,31 +349,37 @@ fn lend(
     })
 }
 
-/// The headers that carry a server's credential for a call on `channel`, as
-/// the broker lends it: bound to that channel and this node, or not at all.
+/// The headers that carry a server's credentials for a call on `channel`, as
+/// the broker lends them: each bound to that channel and this node, or no
+/// request at all.
 fn credential_headers(
     server: &McpServer,
     broker: &SharedBroker,
     channel: &str,
     node_id: &str,
 ) -> Result<Vec<(String, String)>, String> {
-    let Some(name) = server.credential.as_deref() else {
-        return Ok(Vec::new());
+    let broker = broker.read().unwrap();
+    let token = |name: &str| -> Result<String, String> {
+        broker
+            .env_for(name, channel, node_id)
+            .map_err(|e| e.to_string())?
+            .get(TOKEN_ENV)
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty())
+            .ok_or_else(|| format!("credential {name} has no {TOKEN_ENV}"))
     };
-    let env = broker
-        .read()
-        .unwrap()
-        .env_for(name, channel, node_id)
-        .map_err(|e| e.to_string())?;
-    let token = env
-        .get(TOKEN_ENV)
-        .map(|t| t.trim())
-        .filter(|t| !t.is_empty())
-        .ok_or_else(|| format!("credential {name} has no {TOKEN_ENV}"))?;
-    Ok(vec![match server.header.as_deref() {
-        Some(header) => (header.to_string(), token.to_string()),
-        None => ("authorization".to_string(), format!("Bearer {token}")),
-    }])
+    let mut out = Vec::new();
+    if let Some(name) = server.credential.as_deref() {
+        let token = token(name)?;
+        out.push(match server.header.as_deref() {
+            Some(header) => (header.to_string(), token),
+            None => ("authorization".to_string(), format!("Bearer {token}")),
+        });
+    }
+    for (header, name) in &server.headers {
+        out.push((header.clone(), token(name)?));
+    }
+    Ok(out)
 }
 
 /// `<server>__<tool>`, with any character a function name cannot carry
@@ -425,7 +432,7 @@ pub fn bounded(text: &str, max: usize) -> String {
 impl Registry {
     /// The definitions of every tool the servers serving `channel` list, for
     /// `tools/list`. `credentials` is what the channel may use on this node:
-    /// a server whose credential it may not use is not offered.
+    /// a server with a credential it may not use is not offered.
     pub fn definitions(
         &self,
         servers: &[McpServer],
@@ -435,11 +442,7 @@ impl Registry {
         let listings = self.listings.read();
         let mut out = Vec::new();
         for server in servers.iter().filter(|s| s.serves(channel)) {
-            if server
-                .credential
-                .as_deref()
-                .is_some_and(|c| !credentials.contains(&c))
-            {
+            if server.credentials().any(|c| !credentials.contains(&c)) {
                 continue;
             }
             let Some(listing) = listings.get(&server.name) else {
@@ -897,6 +900,7 @@ impl Registry {
                     "channels": server.channels,
                     "remote": server.remote,
                     "credential": server.credential,
+                    "headers": server.headers,
                     "listed": listing.is_some_and(|l| l.fetched.is_some()),
                     "listed_secs_ago": listing.and_then(|l| l.fetched).map(|at| at.elapsed().as_secs()),
                     "error": listing.and_then(|l| l.error.clone()),

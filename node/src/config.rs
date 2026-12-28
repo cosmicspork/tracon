@@ -862,6 +862,12 @@ pub struct McpServer {
     /// same channels, each call decided by the same lists and policy.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub remote: bool,
+    /// More headers sent with every request, header name to a broker
+    /// credential whose `TOKEN` is the value as it is, for a server that
+    /// wants several or sits behind an access proxy. Each credential must be
+    /// bound to the calling channel too.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub headers: std::collections::BTreeMap<String, String>,
 }
 
 impl McpServer {
@@ -891,6 +897,15 @@ impl McpServer {
     pub fn serves(&self, channel: &str) -> bool {
         self.channels.iter().any(|c| c == channel)
     }
+
+    /// Every credential a request to it carries. A channel is offered the
+    /// server only when it may use them all.
+    pub fn credentials(&self) -> impl Iterator<Item = &str> {
+        self.credential
+            .iter()
+            .chain(self.headers.values())
+            .map(String::as_str)
+    }
 }
 
 /// Headers the node writes itself on every MCP request, which a credential
@@ -916,6 +931,18 @@ pub fn namespace_name_ok(name: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
         && !name.starts_with('-')
+}
+
+/// Whether a credential may be sent to the server `name` in `header`.
+fn mcp_credential_header(name: &str, header: &str) -> Result<(), String> {
+    if reqwest::header::HeaderName::from_bytes(header.as_bytes()).is_err()
+        || MCP_RESERVED_HEADERS.contains(&header.to_ascii_lowercase().as_str())
+    {
+        return Err(format!(
+            "mcp_server {name}: header {header:?} is not one a credential can be sent in"
+        ));
+    }
+    Ok(())
 }
 
 /// A server's name is the prefix its tools are offered under and split back
@@ -960,6 +987,12 @@ pub fn validate_mcp_servers(servers: &[McpServer]) -> Result<(), String> {
                      credential as environment"
                 ));
             }
+            if !server.headers.is_empty() {
+                return Err(format!(
+                    "mcp_server {name}: headers are for an HTTP server; a command is lent its \
+                     credential as environment"
+                ));
+            }
             if server.args.iter().any(|a| a.contains('\0')) {
                 return Err(format!(
                     "mcp_server {name}: an argument contains a NUL byte"
@@ -1000,12 +1033,24 @@ pub fn validate_mcp_servers(servers: &[McpServer]) -> Result<(), String> {
                      credential is named"
                 ));
             }
-            let lower = header.to_ascii_lowercase();
-            if reqwest::header::HeaderName::from_bytes(header.as_bytes()).is_err()
-                || MCP_RESERVED_HEADERS.contains(&lower.as_str())
-            {
+            mcp_credential_header(name, header)?;
+        }
+        let mut sent = std::collections::BTreeSet::new();
+        if server.credential.is_some() {
+            let header = server.header.as_deref().unwrap_or("authorization");
+            sent.insert(header.to_ascii_lowercase());
+        }
+        for (header, credential) in &server.headers {
+            mcp_credential_header(name, header)?;
+            if credential.trim().is_empty() {
                 return Err(format!(
-                    "mcp_server {name}: header {header:?} is not one a credential can be sent in"
+                    "mcp_server {name}: header {header} names no credential (a broker credential \
+                     whose TOKEN is the value)"
+                ));
+            }
+            if !sent.insert(header.to_ascii_lowercase()) {
+                return Err(format!(
+                    "mcp_server {name}: header {header} would be sent twice"
                 ));
             }
         }
@@ -5349,6 +5394,12 @@ base = "coding-base-2"
 
     #[test]
     fn an_mcp_server_entry_the_node_could_not_honour_is_refused_at_load() {
+        let named = |pairs: &[(&str, &str)]| {
+            pairs
+                .iter()
+                .map(|(h, c)| (h.to_string(), c.to_string()))
+                .collect::<std::collections::BTreeMap<_, _>>()
+        };
         let ok = McpServer {
             name: "linear".into(),
             url: "https://mcp.linear.app/mcp".into(),
@@ -5390,6 +5441,13 @@ base = "coding-base-2"
                     ..stdio.clone()
                 },
                 "header is for an HTTP server",
+            ),
+            (
+                McpServer {
+                    headers: named(&[("X-Api-Key", "key")]),
+                    ..stdio.clone()
+                },
+                "headers are for an HTTP server",
             ),
             (
                 McpServer {
@@ -5455,6 +5513,51 @@ base = "coding-base-2"
             ),
             (
                 McpServer {
+                    headers: named(&[("bad header", "key")]),
+                    ..ok.clone()
+                },
+                "not one a credential",
+            ),
+            (
+                McpServer {
+                    headers: named(&[("Mcp-Session-Id", "key")]),
+                    ..ok.clone()
+                },
+                "not one a credential",
+            ),
+            (
+                McpServer {
+                    headers: named(&[("X-Api-Key", " ")]),
+                    ..ok.clone()
+                },
+                "names no credential",
+            ),
+            (
+                McpServer {
+                    headers: named(&[("X-Api-Key", "a"), ("x-api-key", "b")]),
+                    ..ok.clone()
+                },
+                "sent twice",
+            ),
+            (
+                McpServer {
+                    credential: Some("key".into()),
+                    headers: named(&[("Authorization", "a")]),
+                    ..ok.clone()
+                },
+                "sent twice",
+            ),
+            (
+                McpServer {
+                    credential: Some("key".into()),
+                    header: Some("X-Api-Key".into()),
+                    headers: named(&[("x-api-key", "a")]),
+                    ..ok.clone()
+                },
+                "sent twice",
+            ),
+            (
+                McpServer {
                     deny: vec![" ".into()],
                     ..ok.clone()
                 },
@@ -5471,6 +5574,20 @@ base = "coding-base-2"
         let parsed: Config = toml::from_str(text).unwrap();
         assert_eq!(parsed.mcp_server[0].allow, vec!["list_*".to_string()]);
         assert_eq!(parsed.mcp_server[0].timeout_secs(), 60);
+        // Headers need no `credential` beside them.
+        let text = "[[mcp_server]]\nname = \"share\"\nurl = \"https://x/mcp\"\nheaders = { \"CF-Access-Client-Id\" = \"id\", \"CF-Access-Client-Secret\" = \"secret\" }\n";
+        let parsed: Config = toml::from_str(text).unwrap();
+        validate_mcp_servers(&parsed.mcp_server).unwrap();
+        assert_eq!(
+            parsed.mcp_server[0].headers,
+            named(&[
+                ("CF-Access-Client-Id", "id"),
+                ("CF-Access-Client-Secret", "secret")
+            ])
+        );
+        let written = toml::to_string(&parsed.mcp_server[0]).unwrap();
+        let read: McpServer = toml::from_str(&written).unwrap();
+        assert_eq!(read, parsed.mcp_server[0]);
     }
 
     #[test]
