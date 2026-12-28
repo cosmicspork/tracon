@@ -647,7 +647,8 @@ pub fn set_dock_policy(app: &tauri::AppHandle, window_visible: bool, hide_when_c
     #[cfg(target_os = "macos")]
     {
         use tauri::ActivationPolicy;
-        let policy = if window_visible || !hide_when_closed {
+        let in_dock = window_visible || !hide_when_closed;
+        let policy = if in_dock {
             ActivationPolicy::Regular
         } else {
             ActivationPolicy::Accessory
@@ -656,7 +657,7 @@ pub fn set_dock_policy(app: &tauri::AppHandle, window_visible: bool, hide_when_c
             eprintln!("tracon: could not set the activation policy: {e}");
         }
         // Back in the Dock, the tile is new and has no badge yet.
-        if matches!(policy, ActivationPolicy::Regular) {
+        if in_dock {
             badge::reapply(app);
         }
     }
