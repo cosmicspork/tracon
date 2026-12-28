@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.82.0](https://github.com/cosmicspork/tracon/compare/v0.81.0...v0.82.0) (2026-12-28)
+
+
+### Features
+
+* **mcp:** an MCP server entry can send several credential headers ([#1699](https://github.com/cosmicspork/tracon/issues/1699)) ([2d3076c](https://github.com/cosmicspork/tracon/commit/2d3076cd91a9541463ae444223814bfbfbb5dd83))
+
+
+### Bug Fixes
+
+* **desktop:** compile the macOS app again ([#1700](https://github.com/cosmicspork/tracon/issues/1700)) ([89f614a](https://github.com/cosmicspork/tracon/commit/89f614acd115bfa8f4e392482ec34e11591fa122))
+
 ## [0.81.0](https://github.com/cosmicspork/tracon/compare/v0.80.0...v0.81.0) (2026-12-25)
 
 
