@@ -56,6 +56,7 @@ pub fn policy_decision(
         command: None,
         arguments: Some(args),
         doc_kinds: None,
+        server_read_hint: false,
     })
 }
 

@@ -599,8 +599,13 @@ async fn notes_server() -> String {
                 "serverInfo": { "name": "notes", "version": "1" },
             }),
             "tools/list" => {
-                let tools = ["read_note", "add_note", "drop_note"]
-                    .map(|name| json!({ "name": name, "inputSchema": { "type": "object" } }));
+                let tools = ["read_note", "add_note", "drop_note"].map(|name| {
+                    json!({
+                        "name": name,
+                        "inputSchema": { "type": "object" },
+                        "annotations": { "readOnlyHint": name == "read_note" },
+                    })
+                });
                 json!({ "tools": tools })
             }
             "tools/call" => json!({ "content": [{
@@ -756,4 +761,17 @@ async fn a_signed_denial_wins_over_an_mcp_servers_allow_for_a_remote_agent() {
     let (err, out) = outcome(&v);
     assert!(err && out.to_string().contains("no-dropping"), "{out}");
     assert!(h.store.open_permission_views().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_trusted_mcp_servers_reads_run_unasked_for_a_remote_agent_too() {
+    state::isolate();
+    let mut cfg = servers(&notes_server().await);
+    cfg.mcp_server[0].allow.clear();
+    cfg.mcp_server[0].trust_read_hints = true;
+    let h = harness_with(cfg).await;
+    let (_, v) = mcp_as(&h, "ana", CHANNEL, tool_call("open__read_note", json!({}))).await;
+    assert_eq!(outcome(&v), (false, json!("ran read_note")), "{v}");
+    let (_, v) = mcp_as(&h, "ana", CHANNEL, tool_call("open__add_note", json!({}))).await;
+    assert_eq!(outcome(&v).1["state"], "awaiting_operator", "{v}");
 }
