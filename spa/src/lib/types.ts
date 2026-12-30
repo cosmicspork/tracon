@@ -2640,6 +2640,8 @@ export interface McpServerStatus {
   credential: string | null
   /** Header name to the credential sent in it, beside `credential`. */
   headers?: Record<string, string>
+  /** Whether it is asked to preview the calls put to the operator. */
+  preview?: boolean
   listed: boolean
   listed_secs_ago: number | null
   error: string | null

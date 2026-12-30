@@ -261,6 +261,7 @@ const SHARED: &[KeySpec] = &[
     live("mcp_server.deny"),
     live("mcp_server.timeout_secs"),
     live("mcp_server.remote"),
+    live("mcp_server.preview"),
     // [[provider_cli]]
     live("provider_cli.name"),
     live("provider_cli.binary").exec(),

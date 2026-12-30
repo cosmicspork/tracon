@@ -42,6 +42,15 @@ struct Fake {
     answers: parking_lot::Mutex<Vec<Value>>,
     /// The headers of every request, in order.
     headers: parking_lot::Mutex<Vec<HeaderMap>>,
+    /// What `tracon/preview` answers: a `result` or an `error` member, or
+    /// null for nothing at all. The method is unknown while this is `None`.
+    preview: parking_lot::Mutex<Option<Value>>,
+    /// The params of each `tracon/preview` received.
+    previews: parking_lot::Mutex<Vec<Value>>,
+    /// The `_meta` of each call, null for none.
+    metas: parking_lot::Mutex<Vec<Value>>,
+    /// Refuse a call as made against something that moved.
+    moved: AtomicBool,
 }
 
 async fn mcp(
@@ -111,6 +120,13 @@ async fn mcp(
                 .and_then(|v| v.to_str().ok())
                 .map(str::to_string);
             fake.calls.lock().push((tool.clone(), args.clone(), auth));
+            fake.metas.lock().push(msg["params"]["_meta"].clone());
+            if fake.moved.load(Ordering::SeqCst) {
+                return Json(json!({ "jsonrpc": "2.0", "id": msg["id"], "error": {
+                    "code": -32002, "message": "the issue moved", "data": { "stale": true },
+                } }))
+                .into_response();
+            }
             let result = if tool == "broken" {
                 json!({ "content": [{ "type": "text", "text": "it broke" }], "isError": true })
             } else {
@@ -125,6 +141,21 @@ async fn mcp(
                 json!({ "jsonrpc": "2.0", "id": msg["id"], "result": result }),
             );
             ([("content-type", "text/event-stream")], body).into_response()
+        }
+        "tracon/preview" if fake.preview.lock().is_some() => {
+            fake.previews.lock().push(msg["params"].clone());
+            let mut answer = fake.preview.lock().clone().unwrap();
+            if answer.is_null() {
+                tokio::time::sleep(Duration::from_secs(30)).await;
+            }
+            answer["jsonrpc"] = json!("2.0");
+            answer["id"] = msg["id"].clone();
+            Json(answer).into_response()
+        }
+        "tracon/preview" => {
+            fake.previews.lock().push(msg["params"].clone());
+            Json(json!({ "jsonrpc": "2.0", "id": msg["id"], "error": { "code": -32601, "message": "no" } }))
+                .into_response()
         }
         _ => Json(json!({ "jsonrpc": "2.0", "id": msg["id"], "error": { "code": -32601, "message": "no" } }))
             .into_response(),
@@ -569,6 +600,7 @@ async fn a_stdio_server_the_node_starts_is_brokered_as_an_http_one_is() {
         allow: vec!["envelope_list".into(), "env".into()],
         ask: vec!["message_compose".into()],
         deny: vec!["delete_*".into()],
+        preview: true,
         ..Default::default()
     }]);
     let tools = rig.listed(&rig.ctx).await;
@@ -599,6 +631,19 @@ async fn a_stdio_server_the_node_starts_is_brokered_as_an_http_one_is() {
     assert_eq!(out["isError"], true);
     assert!(text(&out).contains("mcp_server.mail.deny"), "{out}");
 
+    // Previewed over the same pipe, as its entry says.
+    let held = rig
+        .call("mail__message_compose", json!({ "to": "y" }))
+        .await;
+    let held: Value = serde_json::from_str(&text(&held)).unwrap();
+    let id = held["approval_id"].as_str().unwrap();
+    let shown = rig.open(id).await.unwrap();
+    assert_eq!(shown["preview"]["summary"], "would run message_compose");
+    rig.answer(id, ALLOW, Some(&shown), None).await.unwrap();
+    let settled = rig.settled(id).await;
+    let result = settled.result.unwrap();
+    assert!(result.contains("ran message_compose on v1"), "{result}");
+
     // The status says it is a command and where it runs.
     let status = rig
         .tools
@@ -608,4 +653,263 @@ async fn a_stdio_server_the_node_starts_is_brokered_as_an_http_one_is() {
         .unwrap();
     assert_eq!(status["command"], program.display().to_string());
     assert_eq!(status["running"], json!(["personal"]));
+}
+
+/// `entry` with previews on.
+fn previewing(url: &str) -> McpServer {
+    McpServer {
+        preview: true,
+        ..entry("fake", url)
+    }
+}
+
+fn preview_of(body: &str, token: &str) -> Option<Value> {
+    Some(json!({ "result": {
+        "previewable": true, "summary": "opens OPS-7", "body": body, "token": token,
+    } }))
+}
+
+impl Rig {
+    /// Call `create_issue`, which is asked, and answer its approval's id.
+    async fn ask(&self, args: Value) -> String {
+        let out = self.call("fake__create_issue", args).await;
+        let held: Value = serde_json::from_str(&text(&out)).unwrap();
+        assert_eq!(held["state"], "awaiting_operator", "{held}");
+        held["approval_id"].as_str().unwrap().to_string()
+    }
+
+    /// What the card is shown when it opens.
+    async fn open(&self, id: &str) -> Option<Value> {
+        let row = self.store.get_approval(id).unwrap().unwrap();
+        let args = serde_json::from_str(&row.arguments).unwrap();
+        self.tools.approval_preview(&row, &args).await
+    }
+
+    async fn answer(
+        &self,
+        id: &str,
+        option: &str,
+        read: Option<&Value>,
+        edit: Option<Value>,
+    ) -> Result<(), tracon::session::SessionError> {
+        let answer = OperatorAnswer {
+            option_id: option.into(),
+            arguments: edit,
+            preview_hash: read
+                .and_then(|r| r["preview"]["token_sha256"].as_str())
+                .map(str::to_string),
+            ..Default::default()
+        };
+        self.tools.answer_approval(id, answer).await
+    }
+
+    async fn settled(&self, id: &str) -> approvals::ApprovalRow {
+        for _ in 0..200 {
+            let row = self.store.get_approval(id).unwrap().unwrap();
+            if row.state != approvals::PENDING && row.state != approvals::RUNNING {
+                return row;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("the approved call did not settle");
+    }
+}
+
+const ALLOW: &str = tracon::adapter::types::OPTION_ALLOW_ONCE;
+const REJECT: &str = tracon::adapter::types::OPTION_REJECT_ONCE;
+
+#[tokio::test]
+async fn a_servers_preview_is_shown_and_the_allowed_call_carries_its_token() {
+    let (url, fake) = fake_server().await;
+    let rig = rig(vec![previewing(&url)]);
+    *fake.preview.lock() = preview_of("+ Rotate keys", "v1");
+    // A call that runs unasked is never previewed, and carries no token.
+    rig.call("fake__echo", json!({ "text": "hi" })).await;
+    assert!(fake.previews.lock().is_empty());
+    assert_eq!(fake.metas.lock()[0], Value::Null);
+
+    let args = json!({ "title": "Rotate keys" });
+    let id = rig.ask(args.clone()).await;
+    // Nothing is shown yet, so nothing can be allowed.
+    let unseen = rig.answer(&id, ALLOW, None, None).await.unwrap_err();
+    assert!(
+        unseen.to_string().contains("open the card to allow it")
+            && unseen.to_string().contains("`preview = false`"),
+        "{unseen}"
+    );
+
+    let shown = rig.open(&id).await.expect("a preview");
+    assert_eq!(shown["preview"]["status"], "shown", "{shown}");
+    assert_eq!(shown["preview"]["summary"], "opens OPS-7");
+    assert_eq!(shown["preview"]["body"], "+ Rotate keys");
+    assert!(shown["preview"].get("token").is_none(), "{shown}");
+    assert!(shown.get("allow_blocked").is_none(), "{shown}");
+    // The server's own name for the tool and the arguments, and no more.
+    assert_eq!(
+        fake.previews.lock().clone(),
+        [json!({ "name": "create_issue", "arguments": args })]
+    );
+    let sent = fake.headers.lock().last().unwrap().clone();
+    assert_eq!(sent["authorization"], "Bearer s3cret");
+    let row = rig.store.get_approval(&id).unwrap().unwrap();
+    assert_eq!(row.title, "fake: create_issue · opens OPS-7");
+    assert_eq!(
+        rig.tools.previewing_server("fake__create_issue"),
+        Some(json!({ "name": "fake", "tool": "create_issue" }))
+    );
+
+    rig.answer(&id, ALLOW, Some(&shown), None).await.unwrap();
+    let settled = rig.settled(&id).await;
+    assert_eq!(settled.state, approvals::SUCCEEDED, "{:?}", settled.reason);
+    assert_eq!(fake.calls.lock().last().unwrap().1, args);
+    assert_eq!(
+        *fake.metas.lock().last().unwrap(),
+        json!({ "tracon": { "preview_token": "v1" } })
+    );
+}
+
+#[tokio::test]
+async fn a_server_that_gives_no_preview_holds_allow_and_says_why() {
+    let (url, fake) = fake_server().await;
+    let rig = rig(vec![McpServer {
+        timeout_secs: 1,
+        ..previewing(&url)
+    }]);
+    let id = rig.ask(json!({ "title": "x" })).await;
+    for (answer, said) in [
+        (None, None),
+        (
+            Some(json!({ "error": { "code": -32000, "message": "no such project" } })),
+            Some("no such project"),
+        ),
+        (Some(Value::Null), Some("did not answer tracon/preview")),
+        (
+            Some(json!({ "result": { "previewable": true, "summary": "s", "body": 3 } })),
+            Some("body is not a string"),
+        ),
+    ] {
+        *fake.preview.lock() = answer.clone();
+        let shown = rig.open(&id).await.expect("a reason");
+        let why = shown["allow_blocked"].as_str().unwrap();
+        assert!(
+            why.contains("fake offered no preview") && why.contains("[[mcp_server]]"),
+            "{why}"
+        );
+        match said {
+            Some(said) => {
+                assert_eq!(shown["preview"]["status"], "refused", "{answer:?}");
+                let error = shown["preview"]["error"].as_str().unwrap();
+                assert!(error.contains(said), "{error}");
+                assert!(!error.contains("mutation-outcome-unknown"), "{error}");
+            }
+            None => assert!(shown.get("preview").is_none(), "{shown}"),
+        }
+        assert!(rig.answer(&id, ALLOW, None, None).await.is_err());
+    }
+    // One it cannot show the effect of counts as shown.
+    *fake.preview.lock() = Some(json!({ "result": {
+        "previewable": false, "summary": "a read", "body": "It changes nothing.", "token": null,
+    } }));
+    let shown = rig.open(&id).await.unwrap();
+    assert!(shown.get("allow_blocked").is_none(), "{shown}");
+    // Turning a call down never needs one.
+    *fake.preview.lock() = None;
+    rig.open(&id).await;
+    rig.answer(&id, REJECT, None, None).await.unwrap();
+    assert!(fake.calls.lock().is_empty());
+}
+
+#[tokio::test]
+async fn a_target_that_moves_before_or_after_allow_changes_nothing() {
+    let (url, fake) = fake_server().await;
+    let rig = rig(vec![previewing(&url)]);
+    *fake.preview.lock() = preview_of("one", "v1");
+    let id = rig.ask(json!({ "title": "x" })).await;
+    let read = rig.open(&id).await.unwrap();
+    *fake.preview.lock() = preview_of("two", "v2");
+    let refused = rig.answer(&id, ALLOW, Some(&read), None).await.unwrap_err();
+    assert!(
+        matches!(refused, tracon::session::SessionError::Stale(_)),
+        "{refused:?}"
+    );
+    let row = rig.store.get_approval(&id).unwrap().unwrap();
+    assert_eq!(row.state, approvals::PENDING);
+    assert!(fake.calls.lock().is_empty());
+
+    // Read again it is allowed, and the server finds that it moved since.
+    let read = rig.open(&id).await.unwrap();
+    assert_eq!(read["preview"]["body"], "two");
+    fake.moved.store(true, Ordering::SeqCst);
+    rig.answer(&id, ALLOW, Some(&read), None).await.unwrap();
+    let settled = rig.settled(&id).await;
+    assert_eq!(settled.state, approvals::FAILED);
+    let reason = settled.reason.unwrap();
+    assert!(reason.starts_with(approvals::STALE_REASON), "{reason}");
+}
+
+#[tokio::test]
+async fn an_edit_is_previewed_as_edited_and_runs_on_its_own_token() {
+    let (url, fake) = fake_server().await;
+    let rig = rig(vec![previewing(&url)]);
+    *fake.preview.lock() = preview_of("one", "v1");
+    let id = rig.ask(json!({ "title": "x" })).await;
+    let read = rig.open(&id).await.unwrap();
+    let edit = json!({ "title": "y" });
+    assert!(rig
+        .answer(&id, ALLOW, Some(&read), Some(edit.clone()))
+        .await
+        .is_err());
+    *fake.preview.lock() = preview_of("two", "v2");
+    let row = rig.store.get_approval(&id).unwrap().unwrap();
+    let read = rig.tools.preview_edit(&row, &edit).await.unwrap().unwrap();
+    assert_eq!(fake.previews.lock().last().unwrap()["arguments"], edit);
+    rig.answer(&id, ALLOW, Some(&read), Some(edit.clone()))
+        .await
+        .unwrap();
+    assert_eq!(rig.settled(&id).await.state, approvals::SUCCEEDED);
+    assert_eq!(fake.calls.lock().last().unwrap().1, edit);
+    assert_eq!(
+        fake.metas.lock().last().unwrap()["tracon"]["preview_token"],
+        "v2"
+    );
+}
+
+#[tokio::test]
+async fn a_server_without_the_key_is_never_asked_for_a_preview() {
+    let (url, fake) = fake_server().await;
+    let rig = rig(vec![entry("fake", &url)]);
+    *fake.preview.lock() = preview_of("one", "v1");
+    let id = rig.ask(json!({ "title": "x" })).await;
+    assert_eq!(rig.open(&id).await, None);
+    assert_eq!(rig.tools.previewing_server("fake__create_issue"), None);
+    rig.answer(&id, ALLOW, None, None).await.unwrap();
+    assert_eq!(rig.settled(&id).await.state, approvals::SUCCEEDED);
+    assert!(fake.previews.lock().is_empty());
+    assert_eq!(*fake.metas.lock(), [Value::Null]);
+}
+
+/// The answers a plugin may give are the ones a server may.
+#[tokio::test]
+async fn a_server_answers_in_the_shapes_a_plugin_does() {
+    let (url, fake) = fake_server().await;
+    let rig = rig(vec![previewing(&url)]);
+    let id = rig.ask(json!({ "title": "x" })).await;
+    let shapes: Value =
+        serde_json::from_str(include_str!("fixtures/plugin_contract/preview_shapes.json")).unwrap();
+    for case in shapes["cases"].as_array().unwrap() {
+        let name = &case["name"];
+        *fake.preview.lock() = Some(json!({ "result": case["answer"] }));
+        let shown = rig.open(&id).await.unwrap()["preview"].clone();
+        if let Some(refused) = case["refused"].as_str() {
+            assert_eq!(shown["status"], "refused", "{name}");
+            assert!(shown["error"].as_str().unwrap().contains(refused), "{name}");
+            continue;
+        }
+        assert_eq!(shown["status"], "shown", "{name}: {shown}");
+        assert_eq!(shown["body"], case["answer"]["body"], "{name}");
+        for member in ["changes", "table"] {
+            let kept = case[format!("keeps_{member}")] == true;
+            assert_eq!(shown.get(member).is_some(), kept, "{name}: {member}");
+        }
+    }
 }

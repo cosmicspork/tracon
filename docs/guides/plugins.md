@@ -18,7 +18,9 @@ refuses it; the entry's `deny` list refuses it, its `ask` list puts it to you, a
 its `allow` list runs it unattended (only while the policy bundle is valid). A tool
 no list names is asked, unless a policy rule allows `<name>__<tool>` by name. An
 asked call is an approval like any other, holding the exact arguments the session
-sent, and runs once you allow it. A server that cannot be reached is reported to
+sent, and runs once you allow it. Where the entry says `preview = true`, the card also
+shows what the server says the call would do, and Allow waits until it has (the server has
+to implement it: [An MCP server's previews](../reference/plugins.md#an-mcp-servers-previews)). A server that cannot be reached is reported to
 the caller, not put to you. An agent that comes through a `[remote]` gateway is offered
 its tools only where the entry says `remote = true` (see [Remote agents](remote-agents.md)),
 which Settings shows on each server. `GET /api/mcp-servers` lists each server, whether it
@@ -268,7 +270,7 @@ changes always stay open. The node enforces this when it records the answer, so 
 from the API, a peer or the queue's inline card is held to the same rule; one that showed
 no preview is told to open the card, and a push for such a card opens it. Calls the
 policy or the entry allow outright never make a card, so they are unaffected, as are
-node tools and `[[mcp_server]]` tools. The preview's token, the
+node tools and the tools of an `[[mcp_server]]` without `preview = true`. The preview's token, the
 version it was taken against, stays with the node; the page is shown only its hash,
 and your answer sends that hash back, so an answer read from an older preview (another
 tab opened since) decides nothing. An approved call carries the token as

@@ -14,6 +14,9 @@ while IFS= read -r line; do
       printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"fake","version":"1"}}}\n' "$id" ;;
     tools/list)
       printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"envelope_list","description":"List envelopes.","inputSchema":{"type":"object"}},{"name":"message_compose","inputSchema":{"type":"object"}},{"name":"delete_all","inputSchema":{"type":"object"}},{"name":"env","inputSchema":{"type":"object"}},{"name":"sample","inputSchema":{"type":"object"}},{"name":"change","inputSchema":{"type":"object"}},{"name":"slow","inputSchema":{"type":"object"}},{"name":"garble","inputSchema":{"type":"object"}}]}}\n' "$id" ;;
+    tracon/preview)
+      name=$(printf '%s' "$line" | sed -n 's/.*"name":"\([^"]*\)".*/\1/p')
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"previewable":true,"summary":"would run %s","body":"b","token":"v1"}}\n' "$id" "$name" ;;
     tools/call)
       name=$(printf '%s' "$line" | sed -n 's/.*"name":"\([^"]*\)".*/\1/p')
       case "$name" in
@@ -31,7 +34,10 @@ while IFS= read -r line; do
           text="changed" ;;
         slow) sleep 5; text="slow" ;;
         garble) echo "this is not json"; text="garbled" ;;
-        *) text="ran $name" ;;
+        *)
+          text="ran $name"
+          read_as=$(printf '%s' "$line" | sed -n 's/.*"preview_token":"\([^"]*\)".*/\1/p')
+          [ -n "$read_as" ] && text="$text on $read_as" ;;
       esac
       printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"%s"}]}}\n' "$id" "$text" ;;
   esac

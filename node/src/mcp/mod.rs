@@ -480,6 +480,62 @@ impl PluginTool {
     }
 }
 
+/// Whose words a held call's preview is in: what `tracon/preview` is asked
+/// of when its card opens.
+enum Previewer {
+    Plugin(Box<PluginTool>),
+    /// An `[[mcp_server]]` whose entry says `preview = true`, and its own
+    /// name for the tool.
+    Server(Box<crate::config::McpServer>, String),
+}
+
+impl Previewer {
+    fn name(&self) -> &str {
+        match self {
+            Previewer::Plugin(pt) => &pt.plugin,
+            Previewer::Server(server, _) => &server.name,
+        }
+    }
+
+    fn tool(&self) -> &str {
+        match self {
+            Previewer::Plugin(pt) => &pt.tool,
+            Previewer::Server(_, remote) => remote,
+        }
+    }
+
+    fn label(&self) -> String {
+        match self {
+            Previewer::Plugin(pt) => format!("plugin {}", pt.plugin),
+            Previewer::Server(server, _) => format!("MCP server {}", server.name),
+        }
+    }
+
+    /// Whether Allow needs a preview of the call to have been shown. A
+    /// server is asked for one only where the operator turned that on, so
+    /// there it always does.
+    fn required(&self) -> bool {
+        match self {
+            Previewer::Plugin(pt) => pt.requires_preview(),
+            Previewer::Server(..) => true,
+        }
+    }
+
+    /// The setting that lets the call be allowed without one.
+    fn opt_out(&self) -> String {
+        match self {
+            Previewer::Plugin(pt) => format!(
+                "`require_preview = false` under `[[plugin]] name = \"{}\"`",
+                pt.plugin
+            ),
+            Previewer::Server(server, _) => format!(
+                "`preview = false` under `[[mcp_server]] name = \"{}\"`",
+                server.name
+            ),
+        }
+    }
+}
+
 /// The argument a consequential call is recorded and replayed under.
 const OPERATION_ID: &str = "operation_id";
 
@@ -527,7 +583,8 @@ struct PluginCallParts {
     timeout: std::time::Duration,
 }
 
-/// The method a plugin's card asks for what a call would do.
+/// The method a card asks a plugin, or an MCP server whose entry says
+/// `preview = true`, for what a call would do.
 const PREVIEW_METHOD: &str = "tracon/preview";
 
 /// How long a card's preview may hold up opening it, at most.
@@ -1841,7 +1898,8 @@ impl Tools {
             .map_err(OperatorCallError::Tool)
     }
 
-    /// What a waiting call to a plugin's tool would do, in the plugin's own
+    /// What a waiting call to a plugin's tool, or to a tool of a server whose
+    /// entry says `preview = true`, would do, in the plugin's or server's own
     /// words: `tracon/preview`, asked when its card opens, as an asked call
     /// would be made (no approval, nothing lent only on approval). The
     /// token it returns is kept with the approval for the approved dispatch
@@ -1859,7 +1917,7 @@ impl Tools {
         {
             return None;
         }
-        let pt = self.plugin_tool(&approval.tool)?;
+        let by = self.previewer(&approval.tool)?;
         // What Allow is held to: a preview shown of exactly this call.
         let shown_for = crate::store::approvals::arguments_hash(&args.to_string());
         let keep = |token: Option<&str>, shown: Option<&Value>| {
@@ -1876,18 +1934,16 @@ impl Tools {
         };
         // Unless the operator opted the plugin out, a call it offered no
         // preview of cannot be allowed, and the card says why.
-        let blocked = pt
-            .requires_preview()
-            .then(|| no_preview_offered(&pt.plugin));
+        let blocked = by.required().then(|| no_preview_offered(&by));
         let refused = |error: String| {
-            tracing::info!(approval = %approval.id, plugin = %pt.plugin, %error, "a plugin refused a preview");
+            tracing::info!(approval = %approval.id, by = %by.label(), %error, "a preview was refused");
             let mut out = json!({ "preview": { "status": "refused", "error": error } });
             if let Some(why) = &blocked {
                 out["allow_blocked"] = json!(why);
             }
             out
         };
-        let result = match self.ask_preview(access, approval, &pt, args).await {
+        let result = match self.ask_preview(access, approval, &by, args).await {
             Ok(Some(result)) => result,
             Ok(None) => {
                 keep(None, None);
@@ -1898,7 +1954,7 @@ impl Tools {
                 return Some(refused(error));
             }
         };
-        let label = format!("plugin {}", pt.plugin);
+        let label = by.label();
         match preview_shape(&result) {
             Ok(preview) => {
                 // What the operator reads, kept with the approval so its
@@ -1915,13 +1971,13 @@ impl Tools {
                     shown["table"] = table.clone();
                 }
                 keep(preview.token, Some(&shown));
-                // The plugin's own one line titles the card, behind the call
+                // The preview's own one line titles the card, behind the call
                 // as the node reads it, once it is of the call as asked
                 // rather than an operator's edit of it.
                 if shown_for == approval.arguments_hash() {
                     let asked = serde_json::from_str(&approval.arguments).unwrap_or(Value::Null);
                     if let Some(title) =
-                        preview_title(&pt.plugin, &pt.tool, &asked, preview.summary)
+                        preview_title(by.name(), by.tool(), &asked, preview.summary)
                     {
                         match access.store.set_approval_title(&approval.id, &title) {
                             Ok(true) => access.manager.publish_queue().await,
@@ -1946,18 +2002,67 @@ impl Tools {
         }
     }
 
-    /// Ask the plugin behind `pt` for `tracon/preview` of `args` as
-    /// `approval`'s call would be made: what it answered, `None` when it
-    /// offers no previews, or why it gave none. Nothing is kept.
+    /// Who a held call to `name` is previewed by: the plugin it belongs to,
+    /// or the `[[mcp_server]]` whose entry turns previews on. `None` for
+    /// any other tool, which has none.
+    fn previewer(&self, name: &str) -> Option<Previewer> {
+        if let Some(pt) = self.plugin_tool(name) {
+            return Some(Previewer::Plugin(Box::new(pt)));
+        }
+        let (server, remote) = self.upstream_tool(name)?;
+        server
+            .preview
+            .then(|| Previewer::Server(Box::new(server), remote))
+    }
+
+    /// The `[[mcp_server]]` that previews a held call, for its card:
+    /// `None` for a plugin's tool, and for a server without `preview`.
+    pub fn previewing_server(&self, name: &str) -> Option<Value> {
+        match self.previewer(name)? {
+            Previewer::Server(server, remote) => {
+                Some(json!({ "name": server.name, "tool": remote }))
+            }
+            Previewer::Plugin(_) => None,
+        }
+    }
+
+    /// Ask `by` for `tracon/preview` of `args` as `approval`'s call would be
+    /// made: what it answered, `None` when it offers no previews, or why it
+    /// gave none. Nothing is kept.
     async fn ask_preview(
         &self,
         access: &SessionAccess,
         approval: &crate::store::approvals::ApprovalRow,
-        pt: &PluginTool,
+        by: &Previewer,
         args: &Value,
     ) -> Result<Option<Value>, String> {
         use crate::plugin::context;
         let ctx = self.approval_call_context(access, approval);
+        let pt = match by {
+            Previewer::Plugin(pt) => pt,
+            Previewer::Server(server, remote) => {
+                if !server.serves(&ctx.channel) {
+                    return Err(format!(
+                        "{} is not offered on channel {}",
+                        by.label(),
+                        ctx.channel
+                    ));
+                }
+                return self
+                    .upstream
+                    .preview(
+                        server,
+                        &self.broker,
+                        &ctx.channel,
+                        &ctx.node_id,
+                        PREVIEW_METHOD,
+                        remote,
+                        args,
+                        PREVIEW_TIMEOUT,
+                    )
+                    .await;
+            }
+        };
         let parts = self.plugin_call_parts(&ctx, pt, args, None).await?;
         let supervisor = access.manager.plugins();
         let endpoint = &parts.lease.endpoint;
@@ -3616,6 +3721,14 @@ impl Tools {
                             Err(format!("{other} runs only once the operator allows it"))
                         }
                         Verdict::Allow | Verdict::Ask => {
+                            // What the operator read, for the server to
+                            // apply the call against.
+                            let token = match (approval, server.preview, self.session.get()) {
+                                (Some(id), true, Some(access)) => {
+                                    access.store.preview_token(id).map_err(|e| e.to_string())?
+                                }
+                                _ => None,
+                            };
                             self.upstream
                                 .call(
                                     &server,
@@ -3624,6 +3737,7 @@ impl Tools {
                                     &ctx.node_id,
                                     &remote,
                                     args,
+                                    token.as_deref(),
                                 )
                                 .await
                         }
@@ -4823,18 +4937,18 @@ impl Tools {
                 return Err(SessionError::Unfit(errors));
             }
         }
-        // A plugin's tool whose entry requires it is allowed only once a
-        // preview of the call as it would run, the edit included, has been
+        // A plugin's tool whose entry requires it, or a tool of a server whose
+        // entry turns previews on, is allowed only once a preview of the call as it would run, the edit included, has been
         // shown. Held here, not only on the page, so an answer from anywhere
         // meets it; refusing or asking for changes never needs one.
-        let needs_preview = match self.plugin_tool(&approval.tool) {
-            Some(pt) if pt.requires_preview() => {
+        let needs_preview = match self.previewer(&approval.tool) {
+            Some(by) if by.required() => {
                 let runs = answer.arguments.as_ref().unwrap_or(&original);
                 let want = crate::store::approvals::arguments_hash(&runs.to_string());
                 if access.store.preview_shown_for(id)?.as_deref() != Some(want.as_str()) {
-                    return Err(rejected(&no_preview_shown(&pt.plugin)));
+                    return Err(rejected(&no_preview_shown(&by)));
                 }
-                Some((pt.plugin, want))
+                Some((by, want))
             }
             _ => None,
         };
@@ -4877,11 +4991,11 @@ impl Tools {
         // Taken again now, so a target that has moved since (another card
         // changed the same row) is refused here, before anything is
         // decided, and the page shows the fresh preview. A preview that
-        // cannot be taken now leaves it to the plugin's own check at
+        // cannot be taken now leaves it to the previewer's own check at
         // dispatch, which also catches a change that lands after this.
         if let Some(kept) = preview_token.as_deref() {
-            if let Some(pt) = self.plugin_tool(&approval.tool) {
-                if let Ok(Some(fresh)) = self.ask_preview(access, &approval, &pt, &run_args).await {
+            if let Some(by) = self.previewer(&approval.tool) {
+                if let Ok(Some(fresh)) = self.ask_preview(access, &approval, &by, &run_args).await {
                     let token = preview_shape(&fresh).ok().and_then(|p| p.token);
                     if token.is_some_and(|token| token != kept) {
                         return Err(SessionError::Stale(
@@ -4906,7 +5020,7 @@ impl Tools {
             ..Default::default()
         };
         if !access.store.decide_approval(id, &decision)? {
-            if let Some((plugin, want)) = &needs_preview {
+            if let Some((by, want)) = &needs_preview {
                 // Still waiting, but no longer previewed for this call: the
                 // card was previewed again since (another tab), and failed.
                 let still = access
@@ -4914,7 +5028,7 @@ impl Tools {
                     .get_approval(id)?
                     .is_some_and(|a| a.state == PENDING);
                 if still && access.store.preview_shown_for(id)?.as_deref() != Some(want.as_str()) {
-                    return Err(rejected(&no_preview_shown(plugin)));
+                    return Err(rejected(&no_preview_shown(by)));
                 }
             }
             return Err(no_longer_waiting());
@@ -6065,23 +6179,25 @@ fn preview_table(table: &Value) -> Result<(), String> {
     Ok(())
 }
 
-/// What a plugin tool's card says when Allow is held for want of a preview:
-/// the plugin answered none, or its preview failed.
-fn no_preview_offered(plugin: &str) -> String {
+/// What a card says when Allow is held for want of a preview: the plugin or
+/// server answered none, or its preview failed.
+fn no_preview_offered(by: &Previewer) -> String {
     format!(
-        "{plugin} offered no preview of this call; allow without one by setting \
-         `require_preview = false` under `[[plugin]] name = \"{plugin}\"`"
+        "{} offered no preview of this call; allow without one by setting {}",
+        by.name(),
+        by.opt_out()
     )
 }
 
 /// What an answer to Allow is told when no preview of the call as it would
 /// run has been shown: an answer from anywhere that shows none (a CLI, the
 /// queue's card, the API) is sent to the card.
-fn no_preview_shown(plugin: &str) -> String {
+fn no_preview_shown(by: &Previewer) -> String {
     format!(
         "no preview of this call as it would run has been shown, so it cannot be allowed \
-         here; open the card to allow it. {plugin} requires one: allow without it by setting \
-         `require_preview = false` under `[[plugin]] name = \"{plugin}\"`"
+         here; open the card to allow it. {} requires one: allow without it by setting {}",
+        by.name(),
+        by.opt_out()
     )
 }
 

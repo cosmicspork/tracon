@@ -3665,6 +3665,9 @@ pub async fn get_approval(
         // A plugin's build, what it says the tool does and reaches, and what
         // an approved run is lent: facts about the build, not a live read.
         "plugin": s.tools.plugin_approval_context(&a, None),
+        // The MCP server that previews the call, where its entry turns that
+        // on: the page is laid out as a plugin's is.
+        "server": s.tools.previewing_server(&a.tool),
     });
     // Asked only because the running policy predates a rule the shipped one
     // has: said while it waits, read against the policy running now.

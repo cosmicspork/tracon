@@ -617,7 +617,8 @@ impl Registry {
                     params,
                     LIST_TIMEOUT,
                 )
-                .await?;
+                .await
+                .map_err(|f| f.describe(&server_label(server)))?;
             for tool in page_tools(&page) {
                 let Some(name) = namespaced(&server.name, &tool.remote) else {
                     tracing::warn!(server = %server.name, tool = %tool.remote, "an MCP tool's name does not fit; not offered");
@@ -640,6 +641,9 @@ impl Registry {
     /// Call `remote` on `server` for a caller on `channel`, with the
     /// arguments as they were decided. The result is the server's own
     /// content; a result the server marks as an error is returned as one.
+    /// `preview_token` is the token of the preview the operator allowed the
+    /// call on, sent back for the server to apply it against.
+    #[allow(clippy::too_many_arguments)]
     pub async fn call(
         &self,
         server: &McpServer,
@@ -648,9 +652,14 @@ impl Registry {
         node_id: &str,
         remote: &str,
         args: &Value,
+        preview_token: Option<&str>,
     ) -> Result<Value, String> {
         let timeout = Duration::from_secs(server.timeout_secs());
         let label = server_label(server);
+        let mut params = json!({ "name": remote, "arguments": args });
+        if let Some(token) = preview_token {
+            params["_meta"] = json!({ "tracon": { "preview_token": token } });
+        }
         let result = self
             .server_request(
                 server,
@@ -658,11 +667,45 @@ impl Registry {
                 channel,
                 node_id,
                 "tools/call",
-                json!({ "name": remote, "arguments": args }),
+                params,
                 timeout,
             )
-            .await?;
+            .await
+            .map_err(|f| f.describe(&label))?;
         call_result(result, &label, remote)
+    }
+
+    /// What a call to `remote` on `server` would do, in the server's own
+    /// words (`method`, `tracon/preview`), asked over the connection and with
+    /// the credentials of a call: `None` when the server has no such method.
+    /// Starting the server or its session counts toward `wait`.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn preview(
+        &self,
+        server: &McpServer,
+        broker: &SharedBroker,
+        channel: &str,
+        node_id: &str,
+        method: &str,
+        remote: &str,
+        args: &Value,
+        wait: Duration,
+    ) -> Result<Option<Value>, String> {
+        let label = server_label(server);
+        let wait = wait.min(Duration::from_secs(server.timeout_secs()));
+        let late = || format!("{label} did not answer {method} within {}s", wait.as_secs());
+        let params = json!({ "name": remote, "arguments": args });
+        let asked = self.server_request(server, broker, channel, node_id, method, params, wait);
+        match tokio::time::timeout(wait, asked).await {
+            Err(_) => Err(late()),
+            Ok(Ok(result)) => Ok(Some(result)),
+            Ok(Err(Failure::Rpc { code, .. })) if code == METHOD_NOT_FOUND => Ok(None),
+            // A preview changes nothing, so there is no outcome to wonder about.
+            Ok(Err(Failure::Unknown(why))) => {
+                Err(format!("{label} did not answer {method}: {why}"))
+            }
+            Ok(Err(failure)) => Err(failure.describe(&label)),
+        }
     }
 
     /// One request to `server` for a caller on `channel`, with the
@@ -678,22 +721,18 @@ impl Registry {
         method: &str,
         params: Value,
         timeout: Duration,
-    ) -> Result<Value, String> {
-        let label = server_label(server);
+    ) -> Result<Value, Failure> {
         if server.is_stdio() {
-            let lent =
-                lend(server, broker, channel, node_id).map_err(|e| format!("{label}: {e}"))?;
+            let lent = lend(server, broker, channel, node_id).map_err(Failure::Refused)?;
             return Box::pin(
                 self.stdio
                     .request(server, channel, lent, method, params, timeout),
             )
-            .await
-            .map_err(|f| f.describe(&label));
+            .await;
         }
-        let headers = credential_headers(server, broker, channel, node_id)?;
-        Box::pin(self.request(server, &headers, channel, method, params, timeout))
-            .await
-            .map_err(|f| f.describe(&label))
+        let headers =
+            credential_headers(server, broker, channel, node_id).map_err(Failure::Refused)?;
+        Box::pin(self.request(server, &headers, channel, method, params, timeout)).await
     }
 
     /// Call `tool` on the plugin instance at `endpoint` for a caller on
@@ -901,6 +940,7 @@ impl Registry {
                     "remote": server.remote,
                     "credential": server.credential,
                     "headers": server.headers,
+                    "preview": server.preview,
                     "listed": listing.is_some_and(|l| l.fetched.is_some()),
                     "listed_secs_ago": listing.and_then(|l| l.fetched).map(|at| at.elapsed().as_secs()),
                     "error": listing.and_then(|l| l.error.clone()),

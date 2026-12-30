@@ -1380,8 +1380,14 @@ as it binds the preview token, so a preview that failed in another tab since is 
 decided past. The check sits in the decide path, not the page, so an API, peer or
 inline-card answer meets it and is told to open the card; the card itself is told why
 (`allow_blocked`) and names the setting. Reject and Request changes never need a
-preview, and calls that make no card (allowed outright, node tools, `[[mcp_server]]`
-tools) never meet it.
+preview, and calls that make no card (allowed outright), node tools, and the tools of an
+`[[mcp_server]]` without `preview` never meet it.
+
+An `[[mcp_server]]` whose entry says `preview = true` is asked the same way
+(`mcp::Previewer`), over its own connection and with a call's credentials but no caller
+context. Its answer, token and Allow rule are a plugin's; the approved call carries the
+token as `_meta.tracon.preview_token`, unsigned, since a server shares no secret with the
+node to check a signature by.
 
 **A plugin call's card is titled in words.** `Tools::approval_title` titles a held
 plugin call with `mcp::plugin_title`: the plugin and tool, its `profile` or `key`

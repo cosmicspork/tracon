@@ -1105,3 +1105,60 @@ async fn a_session_paused_for_the_operator_is_pushed_once_per_pause() {
     quiet().await;
     assert_eq!(svc.sent().len(), 3);
 }
+
+/// A call to a tool of an MCP server that previews its calls is allowed on its
+/// card too; one of a server that does not is pushed as any other call.
+#[tokio::test]
+async fn a_previewing_servers_call_opens_its_card() {
+    state::isolate();
+    for (preview, path, body) in [
+        (
+            true,
+            "/approvals/a1",
+            "share__update · open the card to allow",
+        ),
+        (false, "/sessions/s1", "share__update"),
+    ] {
+        let (svc, base) = push_service(StatusCode::CREATED).await;
+        let store = store_with_channel("{}");
+        session(&store, "s1");
+        svc.subscribe(&store, &base, "phone", None);
+        let mut cfg = Config::default();
+        cfg.notify.contact = Some("mailto:ops@tracon.example".into());
+        cfg.mcp_server = vec![tracon::config::McpServer {
+            name: "share".into(),
+            preview,
+            ..Default::default()
+        }];
+        let bus = notifier_with(store.clone(), cfg).await;
+        let approval = tracon::store::approvals::ApprovalRow {
+            id: "a1".into(),
+            channel: "personal".into(),
+            session_id: Some("s1".into()),
+            node_id: "n1".into(),
+            lane: None,
+            tool: "share__update".into(),
+            arguments: r#"{"slug":"a"}"#.into(),
+            request_key: "k".into(),
+            title: "share__update".into(),
+            state: tracon::store::approvals::PENDING.into(),
+            answer_option_id: None,
+            edited_arguments: None,
+            result: None,
+            reason: None,
+            operator_note: None,
+            claimed_ms: None,
+            created_ms: now_ms(),
+            decided_ms: None,
+            finished_ms: None,
+            expires_ms: now_ms() + 60_000,
+        };
+        store.insert_approval(&approval).unwrap();
+        bus.publish(Frame::Queue {
+            waiting: store.open_permission_views().unwrap(),
+        });
+        let sent = svc.wait(1, 2_000).await;
+        assert_eq!(sent[0].payload["path"], path, "{preview}");
+        assert_eq!(sent[0].payload["body"], body, "{preview}");
+    }
+}

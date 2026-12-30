@@ -137,6 +137,8 @@ describe('the meta line and who asked', () => {
     expect(askedBy(card)).toBe('plugin hoja 0.5.0, for external')
     expect(metaParts(details({ plugin: null }), card)).toEqual(['hoja 0.5.0', 'raised by the plugin', 'external', 'personal'])
     expect(metaParts(details(), null)).toEqual(['jira-review 0.4.0', 'update', 'external', 'personal'])
+    const server = details({ plugin: null, server: { name: 'share', tool: 'doc_edit' } })
+    expect(metaParts(server, null)).toEqual(['MCP server share', 'doc_edit', 'external', 'personal'])
   })
 
   test('an agent that is not the external door still says it came from outside', () => {
@@ -157,6 +159,8 @@ describe('what Allow does', () => {
     expect(bold).toEqual(['WRK-2210', 'jira'])
     const noToken = details({ preview: shown('update WRK-2210 on acme.atlassian.net', null) })
     expect(text(allowSentence(noToken, { key: 'WRK-2210' }, null, false))).not.toContain('changed after')
+    const server = { ...d, plugin: null, server: { name: 'share', tool: 'doc_edit' } }
+    expect(text(allowSentence(server, {}, null, false))).toBe('Allowing makes this call to share. If what it changes moves first, it is refused.')
   })
 
   test('a card: tells the plugin, in its own words, and runs nothing on the node', () => {
